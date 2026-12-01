@@ -191,6 +191,147 @@ class PersonAsks(unittest.TestCase):
             self.asked("Next one?")
         self.assertEqual([x["q"] for x in self.asks()], ["Next one?"])
 
+    def cli(self, *argv, env=None):
+        """shepherdr-task's own entry, as a shell or the app runs it; a job or another machine fails the test."""
+        import shepherdr_task.cli as cli
+        import shepherdr_task.link as link
+        ran, done = [], mock.Mock(returncode=0, stdout="", stderr="")
+        err = self.io.StringIO()
+        with mock.patch.object(sys, "argv", ["shepherdr-task", *argv]), mock.patch.dict(os.environ, env or {}), \
+                mock.patch.object(link, "local_action", lambda *a, **k: ran.append(("job", a)) or done), \
+                mock.patch.object(cli, "remote", lambda *a, **k: ran.append(("on", a)) or 0), \
+                mock.patch.object(cli, "remote_run", lambda *a, **k: ran.append(("on", a))), \
+                mock.patch.object(sys, "stderr", err), self.redirect(self.io.StringIO()):
+            code = cli.main()
+        return code, ran, err.getvalue()
+
+    def test_an_agent_cant_answer_by_a_job_or_another_machine(self):
+        # review of #756: the command's own check can't see the terminal once it runs as a job (--detach) or on
+        # another machine (--on): refused before it goes anywhere, whichever way it is sent
+        ref = self.add("Dark theme", here=True)["ref"]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(ref).update(state="ready")
+            s.dirty = True
+        a = self.asked("Accept Dark theme?", accept=ref)["ask"]
+        for lead in (["--detach"], ["--on", "mini"], []):
+            code, ran, err = self.cli(*lead, "ask-answer", a, "--accept", "--folder", self.folder, env={"HC_TERMINAL_ID": "t5"})
+            self.assertEqual((code, ran), (1, []), lead)
+            self.assertIn("never from an agent's terminal", err)
+        self.assertEqual(self.task(ref)["state"], "ready")
+        self.assertTrue(self.pa.is_open(self.asks()[0]))
+        # the person's own shell: answered
+        code, ran, _ = self.cli("ask-answer", a, "--text=Later", "--folder", self.folder)
+        self.assertEqual((code, ran), (0, []))
+        self.assertEqual(self.asks()[0]["answered"]["text"], "Later")
+
+    def test_words_that_look_like_a_flag_stay_words(self):
+        # review of #756: the app sends the words as --text=<words>, so a reply "--accept" is never an Accept
+        ref = self.add("Dark theme", here=True)["ref"]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(ref).update(state="ready")
+            s.dirty = True
+        a = self.asked("Accept Dark theme?", accept=ref)["ask"]
+        code, _, _ = self.cli("ask-answer", a, "--text=--accept", "--folder", self.folder)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.task(ref)["state"], "ready")
+        x = self.asks()[0]["answered"]
+        self.assertEqual((x["how"], x["text"]), ("words", "--accept"))
+
+    def test_a_card_asked_again_since_is_read_again(self):
+        # review of #756: a tap on the card as it showed binds to its revision, and an Accept to its task
+        one = self.add("Dark theme", here=True)["ref"]
+        two = self.add("Light theme", here=True)["ref"]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            for r in (one, two):
+                s.find(r).update(state="ready")
+            s.dirty = True
+        a = self.asked("Accept this one?", accept=one)["ask"]
+        shown = self.pa.rev_of(self.asks()[0])
+        with mock.patch.object(self.pa, "now", lambda: shown + 5):
+            self.asked("Accept this one?", ask=a, accept=two)   # asked again: now for the other task
+        self.refused(lambda **kw: self.run_cmd(self.pa.cmd_ask_answer, ask_id=a, text="", accept=True, rev=shown,
+                                               accept_task=one, **kw), "asked again", "read it again")
+        self.refused(lambda **kw: self.run_cmd(self.pa.cmd_ask_answer, ask_id=a, text="", accept=True,
+                                               rev=self.pa.rev_of(self.asks()[0]), accept_task=one, **kw),
+                     "not the task its card showed")
+        self.assertEqual((self.task(one)["state"], self.task(two)["state"]), ("ready", "ready"))
+        self.assertTrue(self.pa.is_open(self.asks()[0]))
+        # the card as it shows now: accepted
+        self.run_cmd(self.pa.cmd_ask_answer, ask_id=a, text="", accept=True, rev=self.pa.rev_of(self.asks()[0]),
+                     accept_task=two)
+        self.assertEqual((self.task(one)["state"], self.task(two)["state"]), ("ready", "done"))
+
+    def test_an_accept_carries_the_vision_pair_the_card_showed(self):
+        # review of #756: a vision-held task accepts only with the pair its card shows, as its own card sends it
+        ref = self.add("Dark theme", here=True)["ref"]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(ref).update(state="ready")
+            s.dirty = True
+        a = self.asked("Accept Dark theme?", accept=ref)["ask"]
+        got = []
+        import shepherdr_task.commands as commands
+        real = commands.cmd_accept
+        with mock.patch.object(commands, "cmd_accept", lambda args: got.append((args.head, args.base, args.by_agent)) or real(args)):
+            self.run_cmd(self.pa.cmd_ask_answer, ask_id=a, text="", accept=True, head="a" * 40, base="b" * 40)
+        self.assertEqual(got, [("a" * 40, "b" * 40, False)])
+
+    def test_an_answer_is_kept_until_an_assistant_runs(self):
+        # review of #756: with no Assistant running in the space (or the hold failing), the answer is kept untold and
+        # the news pass hands it over once one runs; never sent to the terminal that asked, gone by then
+        import shepherdr_task.launch as launch
+        a = self.asked()["ask"]
+        with mock.patch.object(launch, "coordinator_in", lambda space: None):
+            out = self.answered(a, "Ship it")
+        self.assertIsNone(out["to"])
+        self.assertEqual(self.held, [])
+        [x] = self.asks()
+        self.assertTrue(self.pa.untold(x))
+        self.assertFalse(self.pa.is_open(x))
+        # kept past a day while untold
+        later = self.pa.now() + self.pa.KEEP_MS + 1
+        with mock.patch.object(self.pa, "now", lambda: later):
+            self.asked("Next one?")
+        self.assertIn(a, [x["id"] for x in self.asks()])
+        # the hold failing keeps it untold too
+        import shepherdr_task.news as news
+
+        def boom(*a, **k):
+            raise OSError("disk full")
+        with mock.patch.object(news, "hold", boom), self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            self.pa.tell_pass(s)
+        self.assertTrue(self.pa.untold(next(x for x in self.asks() if x["id"] == a)))
+        # the news pass reads the list to write because of it, and hands it over to the running Assistant, once
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.assertTrue(self.pa.any_untold(s.data))
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            self.pa.tell_pass(s)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            self.pa.tell_pass(s)
+        self.assertEqual(len(self.held), 1)
+        self.assertEqual(self.held[0][0], "t5")
+        self.assertIn("Ship it", self.held[0][1])
+        self.assertFalse(self.pa.untold(next(x for x in self.asks() if x["id"] == a)))
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.assertFalse(self.pa.any_untold(s.data))
+
+    def test_switched_off_nothing_is_asked(self):
+        # review of #756: with the plugin off no card shows, so the Assistant is told to use its question tool
+        path = os.path.join(self.folder, "settings-off.json")
+        with open(path, "w") as f:
+            json.dump({"everywhere": {"plugins_off": ["person-asks"]}}, f)
+        with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": path}):
+            self.refused(self.asked, "question cards are off", "question tool")
+        self.assertEqual(self.asks(), [])
+
+    def test_the_news_pass_hands_over_kept_answers(self):
+        """dmalis/shepherdr#756 pins news_pass's hook: a list with an untold answer is read to write, and tell_pass runs."""
+        import inspect
+        import shepherdr_task.news as news
+        src = inspect.getsource(news.news_pass)
+        self.assertIn("person_ask.any_untold(d)", src)
+        self.assertIn("person_ask.tell_pass(s)", src)
+        self.assertIn("held_pass(report)", src)
+
     def test_the_seams_it_relies_on(self):
         """dmalis/shepherdr#756 pins upstream's names it calls: an alert hook, the person's Accept, the news hold."""
         import inspect

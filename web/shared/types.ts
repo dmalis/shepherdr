@@ -1704,6 +1704,9 @@ export interface PersonAsk {
   again?: number
   /** an Accept card: the Ready task (its id) whose own Accept is its button */
   accept?: { task: string; name: string }
+  /** answered, but its Assistant isn't running: kept, and sent when one runs again. Not counted: nothing is the
+   *  person's to do */
+  sent?: { at: number; text: string }
 }
 
 /** One of Triage's yes cards: a draft it holds until you say (another machine's or space's words, or a privacy
@@ -1891,7 +1894,7 @@ export interface FeedbackList {
 export type Action =
   | { type: 'plugin'; plugin: string; method: string; input?: unknown; cid: string }
   /** dmalis/shepherdr#756: the answer to an Assistant's own question card: its words, or its task's Accept as the person's */
-  | { type: 'person-ask'; ask: string; text?: string; accept?: true }
+  | { type: 'person-ask'; ask: string; rev?: number; text?: string; accept?: true; task?: string; head?: string; base?: string }
   /** read every machine's plan limits again, unless they were read a moment ago */
   | { type: 'limits-check' }
   | { type: 'voice-check' }

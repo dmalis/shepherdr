@@ -10,11 +10,19 @@ export const askKey = (a: Pick<PersonAsk, 'id'>) => `ask:${a.id}`
 
 type Snap = Pick<Snapshot, 'places'> & Partial<Pick<Snapshot, 'personAsks'>>
 
-/** the open asks that show: each in a space this snapshot lists (one from a space gone has nowhere to answer it) */
-export function asksShown(snap: Snap): PersonAsk[] {
+function listed(snap: Snap): PersonAsk[] {
   const places = new Set((snap.places ?? []).map((p) => p.id))
   return (snap.personAsks ?? []).filter((a) => a && typeof a.id === 'string' && places.has(a.place))
 }
+
+/** the open asks that show: each in a space this snapshot lists (one from a space gone has nowhere to answer it) */
+export const asksShown = (snap: Snap): PersonAsk[] => listed(snap).filter((a) => !a.sent)
+
+/** the answered ones whose Assistant isn't running: a quiet card in their space's chat, uncounted, until it gets it */
+export const asksSent = (snap: Snap): PersonAsk[] => listed(snap).filter((a) => !!a.sent)
+
+/** the revision a card sends back with its answer: asked again at, else asked at (shepherdr-task ask-answer --rev) */
+export const askRev = (a: Pick<PersonAsk, 'at' | 'again'>) => a.again ?? a.at
 
 /** the spaces with an open ask of their Assistant's: its card says the question, so the plain-words read of the same
  *  chat (web/shared/plain-ask.ts) adds no second action */

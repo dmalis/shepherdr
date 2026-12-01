@@ -23386,9 +23386,10 @@ class AskingThePerson(unittest.TestCase):
         with open(os.path.join(BIN, "..", "..", "..", "templates", "assistant.md")) as f:
             self.assertNotIn("Asking the person", f.read())
 
-    def test_never_a_message_of_its_own_and_a_shell_in_front_never(self):
-        # a chat the app marks stopped can still have its CLI in front, or lose it just before the send: the row alone
-        # sends nothing (its next start's note has it), so it can never reach or start one again
+    def test_alone_to_a_running_chat_and_a_shell_in_front_never(self):
+        # dmalis/shepherdr#756: a running Assistant learns the new words at once, the row alone too (before, it waited
+        # for another setting to change or its next start, so a running one kept the question tool that holds its
+        # turn). A chat whose agent ended (a plain shell in front) is never sent it: its next start's note has it
         self.assistant()
         self.aset.session_note("t5")
         told = self.aset.parse(self.terminals["t5"]["labels"]["shepherdr.settings"])
@@ -23396,12 +23397,14 @@ class AskingThePerson(unittest.TestCase):
         self.terminals["t5"]["labels"]["shepherdr.settings"] = before
         self.assistant("t6", "sp2", **{"shepherdr.settings": before})
         self.terminals["t6"]["foreground"] = {"name": "zsh"}  # its agent ended: a plain shell in front
-        report = {}
-        self.aset.settings_pass(report, {})
-        self.assertEqual(self.sent, [])
-        self.assertNotIn("settings", report)
-        # noted as told, so no pass sends it later
-        self.assertIn("asking", self.aset.parse(self.terminals["t5"]["labels"]["shepherdr.settings"]))
+        self.aset.settings_pass({}, {})
+        self.assertEqual([k for k, _ in self.sent], ["t5"])
+        self.assertIn('name="asking"', self.sent[0][1])
+        self.assertIn("--ask", self.sent[0][1])
+        # noted as told on both, so no pass sends it again, and never to the shell
+        for k in ("t5", "t6"):
+            self.assertIn("asking", self.aset.parse(self.terminals[k]["labels"]["shepherdr.settings"]))
+        self.sent.clear()
         self.aset.settings_pass({}, {})
         self.assertEqual(self.sent, [])
         # another setting changed: it rides along to the running chat, never to the shell

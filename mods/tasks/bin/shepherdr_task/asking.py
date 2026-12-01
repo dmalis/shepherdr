@@ -38,12 +38,14 @@ def for_running(changed, k):
 
 
 def not_alone(changed, k):
-    """settings_pass, the rows that changed: this row never sends a message of its own, so it can never reach or start
-    again a chat that is stopped or about to be (its next start's settings note has the row). It rides along only when
-    another row goes to a running agent anyway; alone, it is just noted ([]: labelled, nothing sent). changed may be
+    """settings_pass, the rows that changed: this row goes to a chat whose agent is running now, alone too
+    (dmalis/shepherdr#756: a running Assistant learns the card the moment its words change, not at its next start), and
+    never to one a shell is in front of, so it can never reach or start again a chat that is stopped (its next start's
+    settings note has the row). There it is just noted ([] when it was alone: labelled, nothing sent). changed may be
     None already (urgent.for_running)."""
     if not changed or not any(r.get("key") == KEY for r in changed):
         return changed
     from .urgent import running
-    rest = [r for r in changed if r.get("key") != KEY]
-    return changed if rest and running(k) else rest
+    if running(k):
+        return changed
+    return [r for r in changed if r.get("key") != KEY]

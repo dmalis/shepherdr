@@ -606,6 +606,8 @@ export const PERSON_ASKS: PersonAsk[] = [
     choices: ['Ship today, the review follows', 'Wait for the review', 'Ship it behind a switch'] },
   { id: 'pa-accept', q: 'Merge Faster product search?', place: P.shop, at: NOW - 12 * min, why: 'Search results show in about 80 ms, down from 400.',
     accept: { task: 'SHOP-12', name: 'Faster product search' } },
+  // answered while the space's Assistant wasn't running: kept for it, a quiet card (review of #756)
+  { id: 'pa-kept', q: 'Publish the spring post on Monday or Tuesday?', place: P.blog, at: NOW - 50 * min, sent: { at: NOW - 6 * min, text: 'Tuesday, after the newsletter' } },
 ]
 const personAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: PERSON_ASKS })
 

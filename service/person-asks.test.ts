@@ -9,7 +9,7 @@ import { answerAsk, askWhere, personAsksOf, readAsks } from "./person-asks.ts";
 import { attentionOf } from "../web/shared/attention.ts";
 import { waiting } from "../web/shared/alerts.ts";
 import { needsChats, needsItems } from "../web/shared/needs-open.ts";
-import { acceptable, askingPlaces } from "../web/shared/person-asks.ts";
+import { acceptable, askingPlaces, asksSent, asksShown } from "../web/shared/person-asks.ts";
 import { needsCount } from "../web/shared/view.ts";
 
 const NOW = 1_800_000_000_000;
@@ -109,7 +109,7 @@ test("the answer goes back by shepherdr-task ask-answer, where the ask's list li
   const ok = async (args: string[], folder: string, machine: string | null) => { calls.push([args, folder, machine]); return { code: 0, stdout: '{"ask":"a1b2c3","answered":true}\n', stderr: "" }; };
   expect(await answerAsk({ ask: "a1b2c3", text: " Ship today " }, ok)).toEqual({ ok: true });
   expect(await answerAsk({ ask: "vm:far", accept: true }, ok)).toEqual({ ok: true });
-  expect(calls).toEqual([[["ask-answer", "a1b2c3", "Ship today"], "/w/shop", null], [["ask-answer", "far", "--accept"], "/w/far", "vm"]]);
+  expect(calls).toEqual([[["ask-answer", "a1b2c3", "--text=Ship today"], "/w/shop", null], [["ask-answer", "far", "--accept"], "/w/far", "vm"]]);
   // refused: a closed one, no words, too many words, and shepherdr-task's own no
   expect(await answerAsk({ ask: "nope", text: "x" }, ok)).toEqual({ ok: false, error: "That question isn't open any more." });
   expect(await answerAsk({ ask: "a1b2c3", text: "  " }, ok)).toMatchObject({ ok: false, error: "Nothing to send." });
@@ -118,4 +118,33 @@ test("the answer goes back by shepherdr-task ask-answer, where the ask's list li
   expect(await answerAsk({ ask: "a1b2c3", accept: true }, no)).toEqual({ ok: false, error: "Not accepted: its checks failed. The question stays open." });
   expect(calls.length).toBe(2);
   expect(askWhere("a1b2c3")).toEqual({ folder: "/w/shop", machine: null, ask: "a1b2c3" });
+});
+
+test("the answer is bound to the card as it showed, and words stay words", async () => {
+  // review of #756: its revision, an Accept's task (here, without another machine's name) and a vision hold's pair go
+  // with it; the words go as one --text= option, so a reply "--accept" is never an Accept
+  readAsks([listOf([ask()]), listOf([ask({ id: "far", space: "p:shop" })], { machine: "vm", folder: "/w/far" })]);
+  const calls: string[][] = [];
+  const ok = async (args: string[]) => { calls.push(args); return { code: 0, stdout: "{}\n", stderr: "" }; };
+  const head = "a".repeat(40), base = "b".repeat(40);
+  await answerAsk({ ask: "a1b2c3", text: "--accept", rev: NOW - 20 * min }, ok);
+  await answerAsk({ ask: "vm:far", accept: true, rev: NOW, task: "vm:SD-1", head, base }, ok);
+  await answerAsk({ ask: "a1b2c3", accept: true, rev: "1; rm", task: "SD-2", head: "short", base }, ok);
+  expect(calls).toEqual([
+    ["ask-answer", "a1b2c3", "--rev", String(NOW - 20 * min), "--text=--accept"],
+    ["ask-answer", "far", "--rev", String(NOW), "--accept", "--task", "SD-1", "--head", head, "--base", base],
+    ["ask-answer", "a1b2c3", "--accept", "--task", "SD-2"],
+  ]);
+});
+
+test("an answer its Assistant hasn't got yet: a quiet card in its space, never counted or pushed", () => {
+  // review of #756: no Assistant ran in the space when it was answered, so shepherdr-task keeps it until one does
+  const kept = ask({ answered: { at: NOW - min, text: "Ship today", how: "words", told: false } });
+  const { asks } = personAsksOf([listOf([kept, ask({ id: "told", answered: { at: NOW, text: "x", how: "words", told: NOW } })])]);
+  expect(asks).toEqual([expect.objectContaining({ id: "a1b2c3", sent: { at: NOW - min, text: "Ship today" } })]);
+  const snap = snapOf({ personAsks: asks });
+  expect(asksSent(snap).map((a) => a.id)).toEqual(["a1b2c3"]);
+  expect(asksShown(snap)).toEqual([]);
+  const s = surfaces(snap);
+  expect([s.count, s.items.length, s.pushes.length, s.badge]).toEqual([0, 0, 0, 0]);
 });

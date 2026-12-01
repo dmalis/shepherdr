@@ -8,6 +8,7 @@ import * as T from "../core/toasts.js";
 import { notifies } from "../web/shared/alerts.ts";
 import { actionUrl } from "../web/shared/action-link.ts";
 import type { Action } from "../web/shared/attention.ts";
+import { visionPairArgs } from "../web/shared/vision-changes.ts";
 
 const MAX_CHOICES = 4;
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -24,7 +25,9 @@ export function personAsksOf(lists: any[]): { asks: PersonAsk[]; where: Map<stri
     const machine: string | null = l?.machine ?? null, folder = str(l?.folder);
     if (!folder || !Array.isArray(l?.person_asks)) continue;
     for (const x of l.person_asks) {
-      if (!x || typeof x !== "object" || x.answered || x.withdrawn) continue;
+      // an answer kept for an Assistant that isn't running (told: false) shows as sent, until it gets it
+      const untold = !!x && typeof x === "object" && x.answered?.told === false && !x.withdrawn;
+      if (!x || typeof x !== "object" || ((x.answered || x.withdrawn) && !untold)) continue;
       const own = str(x.id), q = str(x.q), space = str(x.space), at = ms(x.at);
       if (!own || !q || !space || !at) continue;
       const id = machine ? `${machine}:${own}` : own;
@@ -34,6 +37,7 @@ export function personAsksOf(lists: any[]): { asks: PersonAsk[]; where: Map<stri
         ...(str(x.why) ? { why: str(x.why) } : {}),
         ...(choices.length ? { choices } : {}),
         ...(ms(x.asked_again) ? { again: ms(x.asked_again) } : {}),
+        ...(untold ? { sent: { at: ms(x.answered.at) || at, text: str(x.answered.text).slice(0, 2000) } } : {}),
         // its task as the snapshot names it (compat.ts taskId: machine:ref for another machine's)
         ...(task ? { accept: { task: machine ? `${machine}:${task}` : task, name: str(x.accept?.name) || task } } : {}) });
       where.set(id, { folder, machine, ask: own });
@@ -82,7 +86,13 @@ export async function answerAsk(b: any, run: Run): Promise<{ ok: true } | { ok: 
   const text = typeof b.text === "string" ? b.text.trim() : "";
   if (!accept && !text) return { ok: false, error: "Nothing to send." };
   if (text.length > ANSWER_MAX) return { ok: false, error: `That's too long for an answer: keep it under ${ANSWER_MAX} characters.` };
-  const r = await run(["ask-answer", w.ask, ...(accept ? ["--accept"] : [text])], w.folder, w.machine);
+  // bound to the card as it showed: its revision, and for an Accept its task (here, without another machine's name)
+  // and the vision pair it showed. The words go as one --text= option, so words that start with - are never a flag
+  const rev = typeof b.rev === "number" && Number.isSafeInteger(b.rev) && b.rev > 0 ? ["--rev", String(b.rev)] : [];
+  const own = typeof b.task === "string" ? b.task.slice(0, 200) : "";
+  const task = own && w.machine && own.startsWith(`${w.machine}:`) ? own.slice(w.machine.length + 1) : own;
+  const args = accept ? ["--accept", ...(task ? ["--task", task] : []), ...visionPairArgs(b)] : [`--text=${text}`];
+  const r = await run(["ask-answer", w.ask, ...rev, ...args], w.folder, w.machine);
   let out: any = null;
   try { out = JSON.parse(r.stdout.trim().split("\n").pop() || ""); } catch {}
   if (r.code !== 0 || out?.error) return { ok: false, error: String(out?.error || r.stderr.trim().split("\n").pop() || "It wasn't sent.") };

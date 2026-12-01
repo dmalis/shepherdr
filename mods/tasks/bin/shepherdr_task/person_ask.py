@@ -9,10 +9,15 @@ tasks' questions wait unseen. This is Shepherdr's own card instead, which holds 
   you (web/shared/attention.ts, `ask:<id>`), and the command returns at once. Asked again with the same words (or
   `--ask <id>`), it is the same card with the new words. `--accept <task>` makes the card's button that Ready task's own
   Accept. `alert --ask <id> --settled` withdraws it.
-- `shepherdr-task ask-answer <id> "<the answer>"` | `--accept`: the person's answer, from Shepherdr's app or their own
-  shell, never from an agent's terminal. It is kept on the ask, and goes to the space's Assistant as one typed news
-  line, `<shepherdr-news event="answer" ask="<id>">`, through classic's hold (sent while the Assistant rests, held while
-  it works). `--accept` runs the task's own Accept first, as the person's (commands.cmd_accept).
+- `shepherdr-task ask-answer <id> --text=<the answer>` | `--accept`: the person's answer, from Shepherdr's app or their
+  own shell, never from an agent's terminal (cli.main refuses one before it goes anywhere). `--rev` (and `--task` for an
+  Accept) bind it to the card as it showed: a question asked again since is refused, to be read again. It is kept on
+  the ask, untold, and goes to the space's running Assistant as one typed news line, `<shepherdr-news event="answer"
+  ask="<id>">`, through classic's hold (sent while the Assistant rests, held while it works). With none running, or
+  the hold failing, it stays untold and the scheduler's news pass sends it once one runs (tell_pass); meanwhile its
+  card says so. `--accept` runs the task's own Accept first, as the person's (commands.cmd_accept), with the vision
+  pair the card showed (--head, --base).
+- Switched off (plugin `person-asks` in plugins_off) nothing is asked: the Assistant is told to use its question tool.
 
 Nothing here reads a screen, answers an agent's own prompt or types into an agent: the answer goes by herdr-core's own
 send to an Assistant that rests (AGENTS.md "Nothing that risks a ban")."""
@@ -24,11 +29,16 @@ import json
 import os
 import secrets
 
-from .base import Fail, now
+from .base import Fail, now, plugin_off
 from .output import say
 from .store import Busy, open_store
 
 KEY = "person_asks"   # the space's task list's field: every ask of its Assistant's, the open ones and those just closed
+PLUGIN = "person-asks"   # Settings › Plugins (web/plugins.json): off, no card shows, so nothing is asked this way
+AGENT_REFUSED = ("Only the person answers their questions, from Shepherdr's app or their own shell, never from an "
+                 "agent's terminal. Nothing was answered.")
+OFF = ("Shepherdr's question cards are off (Settings › Plugins), so nothing was asked: ask with your question tool "
+       "instead (Claude Code: AskUserQuestion), or end your message with one full question.")
 Q_MAX = 300
 WHY_MAX = 600
 ANSWER_MAX = 2000
@@ -52,7 +62,7 @@ def asks_of(s):
 def prune(s, at):
     """Drops the closed asks older than KEEP_MS (the list's own field, saved with the next change)."""
     xs = asks_of(s)
-    keep = [x for x in xs if isinstance(x, dict) and (is_open(x) or at - closed_at(x) < KEEP_MS)]
+    keep = [x for x in xs if isinstance(x, dict) and (is_open(x) or untold(x) or at - closed_at(x) < KEEP_MS)]
     if len(keep) != len(xs):
         s.data[KEY] = keep
         s.dirty = True
@@ -60,6 +70,18 @@ def prune(s, at):
 
 def closed_at(x):
     return (x.get("answered") or {}).get("at") or x.get("withdrawn") or 0
+
+
+def untold(x):
+    """An answer saved but not yet handed to the space's Assistant (tell_pass sends it). Kept past KEEP_MS: pruned only
+    once told."""
+    a = x.get("answered") if isinstance(x, dict) else None
+    return isinstance(a, dict) and a.get("told") is False
+
+
+def rev_of(x):
+    """The card's revision: asked again at, else asked at (what the page shows and sends back with --rev)."""
+    return x.get("asked_again") or x.get("at") or 0
 
 
 def space_of(me):
@@ -72,10 +94,40 @@ def caller():
 
 
 def assistant_of(x):
-    """Where its answer goes: the space's Assistant running now, else the one that asked (held for it, or its chat
-    started again with it: news.held_pass)."""
+    """Where its answer goes: the space's Assistant running now, or None (it stays untold for tell_pass). Never the
+    terminal that asked once it has ended: the held queue drops a message for a terminal that is gone."""
     from .launch import coordinator_in
-    return coordinator_in(x.get("space")) or x.get("by")
+    return coordinator_in(x.get("space"))
+
+
+def tell(x):
+    """Hands an untold answer to the space's running Assistant (held while it works, sent once it rests). -> the
+    address it went to, or None (none runs, or the hold failed: it stays untold)."""
+    a = x.get("answered") or {}
+    try:
+        to = assistant_of(x)
+        if not to:
+            return None
+        from .news import hold
+        hold(to, answer_line(x, a.get("text") or "", a.get("how") or "words"), how="news")
+        return to
+    except Exception:  # noqa: BLE001: kept untold, the next pass tries again
+        return None
+
+
+def tell_pass(s):
+    """news.news_pass, for each list it reads with a write lock: the answers still untold go to their space's running
+    Assistant now (news_pass's held_pass right after sends them). Marked told once handed over."""
+    for x in asks_of(s):
+        if untold(x) and tell(x):
+            x["answered"]["told"] = now()
+            s.dirty = True
+
+
+def any_untold(d):
+    """news_pass's read of a list's raw data: whether it has an answer to tell (it then opens the list to write)."""
+    xs = d.get(KEY) if isinstance(d, dict) else None
+    return isinstance(xs, list) and any(untold(x) for x in xs)
 
 
 def esc(text):
@@ -103,6 +155,8 @@ def cmd_ask_person(args):
     if me.get("shepherdr.role") != "coordinator":
         raise Fail("Only a space's Assistant asks the person this way: a task's worker asks its Assistant with "
                    "shepherdr-task ask, and alert --task hands a task's wait up to the person. Nothing was asked.")
+    if plugin_off(PLUGIN):
+        raise Fail(OFF)
     space = space_of(me)
     if not space:
         raise Fail("herdr-core didn't say which space this Assistant is in, so nothing was asked: run it again.")
@@ -184,10 +238,11 @@ def withdraw(args, ask_id, space):
 
 def accept_now(args, ref):
     """The task's own Accept, as the person's (their app or shell: cmd_accept tells it by the caller, vision_hold.
-    by_person), its output read here so this command says one thing. Its refusal raises as it would."""
+    by_person), with the vision pair the card showed (--head, --base, as the task's own card sends them), its output
+    read here so this command says one thing. Its refusal raises as it would."""
     from .commands import cmd_accept
-    a = argparse.Namespace(folder=getattr(args, "folder", None), id=ref, json=True, head=None, base=None, by_agent=False,
-                           space=None)
+    a = argparse.Namespace(folder=getattr(args, "folder", None), id=ref, json=True, head=getattr(args, "head", None),
+                           base=getattr(args, "base", None), by_agent=False, space=None)
     out = io.StringIO()
     code = 0
     with contextlib.redirect_stdout(out):
@@ -212,26 +267,40 @@ def accept_now(args, ref):
 def cmd_ask_answer(args):
     """The person answers one of the Assistant's asks: their words, or (--accept) the task's own Accept."""
     from .feedback_page import in_agent_terminal
-    if in_agent_terminal():
-        raise Fail("Only the person answers their questions, from Shepherdr's app or their own shell, never from an "
-                   "agent's terminal. Nothing was answered.")
+    if in_agent_terminal():   # cli.main refuses one first, before --detach or --on: this is the command's own check
+        raise Fail(AGENT_REFUSED)
     ask_id = words(args.ask_id)
-    text = words(getattr(args, "text", None))
+    given = getattr(args, "text_opt", None)
+    text = words(given if given is not None else getattr(args, "text", None))
     accepting = bool(getattr(args, "accept", False))
     if accepting == bool(text):
         raise Fail("Give the answer's words, or --accept on an Accept card (not both). Nothing was answered.")
     if len(text) > ANSWER_MAX:
         raise Fail(f"Keep the answer under {ANSWER_MAX} characters. Nothing was answered.")
+    rev, task = getattr(args, "rev", None), words(getattr(args, "accept_task", None) or "")
+
+    def check(x):
+        """The ask as the card showed it: still open, not asked again since, and an Accept still for that task."""
+        if not x:
+            raise Fail("That question isn't here any more: nothing was answered.")
+        if not is_open(x):
+            raise Fail("That question was " + ("answered" if x.get("answered") else "withdrawn") + " already: nothing "
+                       "was sent again.")
+        if rev is not None and rev != rev_of(x):
+            raise Fail("That question was asked again with new words since: read it again. Nothing was answered.")
+        if accepting:
+            acc = x.get("accept")
+            if not acc:
+                raise Fail("That question has no Accept: answer it in words. Nothing was answered.")
+            if task and task not in (acc.get("ref"), acc.get("task")):
+                raise Fail(f"That question's Accept is for {acc.get('name') or acc.get('ref')} now, not the task its "
+                           "card showed: read it again. Nothing was accepted.")
+        return x
+
     with open_store(args, write=False, wait=LOCK_WAIT) as s:
-        x = next((x for x in asks_of(s) if isinstance(x, dict) and x.get("id") == ask_id), None)
-    if not x:
-        raise Fail("That question isn't here any more: nothing was answered.")
-    if not is_open(x):
-        raise Fail("That question was " + ("answered" if x.get("answered") else "withdrawn") + " already: nothing was sent again.")
+        x = check(next((x for x in asks_of(s) if isinstance(x, dict) and x.get("id") == ask_id), None))
     how = "words"
     if accepting:
-        if not x.get("accept"):
-            raise Fail("That question has no Accept: answer it in words. Nothing was answered.")
         done = accept_now(args, x["accept"]["ref"])
         how = "accept"
         text = done.get("accepted") and f"{x['accept']['name']} accepted ({done['accepted']})" or f"{x['accept']['name']} accepted"
@@ -241,17 +310,24 @@ def cmd_ask_answer(args):
             x = next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
             if not x or not is_open(x):
                 raise Fail("That question closed meanwhile: nothing was sent.")
-            x["answered"] = {"at": at, "text": text, "how": how}
+            # kept untold first: a crash or a hold that fails after this leaves it for tell_pass, never lost
+            x["answered"] = {"at": at, "text": text, "how": how, "told": False}
             prune(s, at)
             s.dirty = True
     except Busy:
         raise Fail("Not saved: busy, try again. The task list was busy, so nothing was answered. Run the same command again.")
-    line = answer_line(x, text, how)
-    to = assistant_of(x)
+    to = tell(x)
     if to:
-        from .news import hold, held_pass
-        hold(to, line, how="news")   # held while the Assistant works, sent once it rests (never typed into a turn)
-        held_pass({}, only={to})
+        try:
+            with open_store(args, wait=LOCK_WAIT) as s:
+                y = next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
+                if y and untold(y):
+                    y["answered"]["told"] = now()
+                    s.dirty = True
+        except Busy:
+            pass   # held already: at worst tell_pass hands the same answer over once more
+        from .news import held_pass
+        held_pass({}, only={to})   # sent now if the Assistant rests, else once its turn ends (never typed into a turn)
     say(args, {"ask": ask_id, "how": how, "answer": text, "to": to},
         "Answered: Shepherdr gets it now, or as soon as its turn ends." if to else
-        "Answered: kept on the question (no Assistant runs in that space now).")
+        "Answered: kept on the question, and sent to that space's Assistant when it runs again.")

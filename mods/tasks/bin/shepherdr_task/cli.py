@@ -237,6 +237,11 @@ def main():
         print(f"shepherdr-task: {verb} runs on the machine that has the task, from its own agent's terminal: nothing sent.",
               file=sys.stderr)
         return 1
+    if verb == "ask-answer" and in_agent_terminal():
+        # dmalis/shepherdr#756: only the person answers an Assistant's card (its --accept merges): refused here, before
+        # it goes to another machine or runs as a job, where the terminal that asked can't be read any more
+        from .person_ask import AGENT_REFUSED
+        return _refused(argparse.Namespace(json="--json" in argv), AGENT_REFUSED)
     if verb in ("accept", "merge", "done") and lead and in_agent_terminal() and "--by-agent" not in rest:
         # dmalis/shepherdr#616 (#730: its Merge too): an agent's accept sent to another machine or run as a job says so
         # there, where its terminal can't be read: a vision hold is the person's own Accept (vision_hold.refused), and an
@@ -555,7 +560,15 @@ def main():
             "\"<the answer>\", or --accept on an Accept card. Never from an agent's terminal", id=False)
     c.add_argument("ask_id", help="the question's id")
     c.add_argument("text", nargs="?", default="", help="the answer, sent to the space's Assistant")
+    c.add_argument("--text", dest="text_opt", metavar="WORDS",
+                   help="the answer as one option (--text=<words>: words that start with - are never read as a flag)")
     c.add_argument("--accept", action="store_true", help="the card's Accept: the task's own Accept, as the person's")
+    c.add_argument("--rev", type=int, help="the card's revision as it showed (asked again at, else asked at): a "
+                                          "question asked again since is refused, to be read again")
+    c.add_argument("--task", dest="accept_task", metavar="TASK",
+                   help="with --accept: the task the card showed; refused when the question now names another")
+    c.add_argument("--head", help="with --accept: a vision hold's head commit, as the card showed it")
+    c.add_argument("--base", help="with --accept: a vision hold's base commit, as the card showed it")
     # Stalls 2d (fork/specs/typed-asks.md): a worker's typed question and its Assistant's typed answer
     c = cmd("ask", cmd_ask, "worker: ask your Assistant, typed: ask <task> \"Rename the flag or keep it?\" [--choice Rename "
             "--choice Keep], then end your turn; the answer comes as a <shepherdr-answer> line with the same wait id")
