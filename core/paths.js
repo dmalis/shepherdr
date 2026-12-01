@@ -34,9 +34,10 @@ export const KINDS = {
 
 const abs = (p) => (typeof p === "string" && p.startsWith("/") ? p.replace(/\/+$/, "") : null);
 
-/** { config, data, state, cache } for a home and its environment (SHEPHERDR_HOME, then XDG_*, then defaults). */
+/** { config, data, state, cache } for a home and its environment (a channel's root SHEPHERDR_ROOT, then SHEPHERDR_HOME,
+ *  then XDG_*, then defaults). */
 export function roots(home, env = {}, mac = false) {
-  const one = abs(env.SHEPHERDR_HOME);
+  const one = abs(env.SHEPHERDR_ROOT) ?? abs(env.SHEPHERDR_HOME);
   const templates = templatesDir(home, env);
   if (one) return { config: `${one}/config`, data: `${one}/data`, state: `${one}/state`, cache: `${one}/cache`, templates };
   const x = (v, dflt) => `${abs(env[v]) ?? `${home}/${dflt}`}/shepherdr`;
@@ -84,12 +85,13 @@ export function pathsFrom(home, r, migrated = false) {
 export const isMigrated = (layoutText, rolledBack = false, env = {}) => {
   const w = String(layoutText ?? "").trim().split(/\s+/)[0];
   const n = /^\d+$/.test(w) ? Number(w) : null;
+  if (abs(env.SHEPHERDR_ROOT)) return true;   // a channel's root has no old data (dmalis/shepherdr#848)
   return !rolledBack && ((n ?? 0) >= LAYOUT || (n === null && !!abs(env.SHEPHERDR_HOME)));
 };
 
 /** A task worktree's path (any machine, any root this or an older Shepherdr made them in): kept out of the lists of
  *  folders people work in. */
-export const WORKTREE_RE = /\/(\.herdr|shepherdr)\/worktrees\//;
+export const WORKTREE_RE = /\/(\.herdr|shepherdr|shepherdr-[a-z]+\/data)\/worktrees\//;
 export const isWorktreePath = (p) => !!p && WORKTREE_RE.test(`${p}/`);
 
 const shVar = (k) => "SHEP_" + k.toUpperCase().replace(/-/g, "_");
@@ -98,12 +100,13 @@ const shVar = (k) => "SHEP_" + k.toUpperCase().replace(/-/g, "_");
 // kind (SHEP_TASKS, SHEP_SETTINGS, SHEP_ARTIFACTS, ...), each the new path once that machine's data moved, else its
 // old one. Put it first in a `sh -c` script.
 export const SH = [
-  'if [ -n "${SHEPHERDR_HOME:-}" ]; then SHEP_CONFIG="$SHEPHERDR_HOME/config"; SHEP_DATA="$SHEPHERDR_HOME/data"; '
-    + 'SHEP_STATE="$SHEPHERDR_HOME/state"; else SHEP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/shepherdr"; '
+  'shep_one="${SHEPHERDR_ROOT:-${SHEPHERDR_HOME:-}}"',
+  'if [ -n "$shep_one" ]; then SHEP_CONFIG="$shep_one/config"; SHEP_DATA="$shep_one/data"; '
+    + 'SHEP_STATE="$shep_one/state"; else SHEP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/shepherdr"; '
     + 'SHEP_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/shepherdr"; SHEP_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/shepherdr"; fi',
-  `if { [ "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | cut -c1)" = "${LAYOUT}" ] || { [ -n "\${SHEPHERDR_HOME:-}" ] `
+  `if [ -n "\${SHEPHERDR_ROOT:-}" ] || { { [ "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | cut -c1)" = "${LAYOUT}" ] || { [ -n "$shep_one" ] `
     + `&& [ -z "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | tr -dc 0-9)" ]; }; } `
-    + `&& [ ! -e "$HOME/${LEGACY}/${ROLLBACK}" ]; then`,
+    + `&& [ ! -e "$HOME/${LEGACY}/${ROLLBACK}" ]; }; then`,
   Object.entries(KINDS).map(([k, [, b, rel]]) => `${shVar(k)}="$SHEP_${b.toUpperCase()}/${rel}";`).join(" "),
   "else",
   Object.entries(KINDS).map(([k, [old]]) => `${shVar(k)}="$HOME/${old}";`).join(" "),
@@ -120,7 +123,8 @@ export const PY = `
 def SHEP(rel, _t=${pyTable}):
     H, E = os.path.expanduser("~"), os.environ
     a = lambda v: E.get(v) if (E.get(v) or "").startswith("/") else None
-    one = a("SHEPHERDR_HOME")
+    root = a("SHEPHERDR_ROOT")
+    one = root or a("SHEPHERDR_HOME")
     R = dict((k, os.path.join(one, k)) for k in ("config", "data", "state")) if one else {
         "config": os.path.join(a("XDG_CONFIG_HOME") or os.path.join(H, ".config"), "shepherdr"),
         "data": os.path.join(a("XDG_DATA_HOME") or os.path.join(H, ".local", "share"), "shepherdr"),
@@ -131,7 +135,7 @@ def SHEP(rel, _t=${pyTable}):
         n = int(w[0]) if w else None
     except (OSError, ValueError):
         n = None
-    if ((one and n is None) or (n or 0) >= ${LAYOUT}) and not os.path.lexists(os.path.join(H, "${LEGACY}", "${ROLLBACK}")):
+    if root or ((one and n is None) or (n or 0) >= ${LAYOUT}) and not os.path.lexists(os.path.join(H, "${LEGACY}", "${ROLLBACK}")):
         for old, (base, new) in _t.items():
             if rel == old or rel.startswith(old + "/"):
                 return os.path.join(R[base], new + rel[len(old):])

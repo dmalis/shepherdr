@@ -511,6 +511,8 @@ class OwnRoot(Home):
     folders, so a throwaway service can't list or delete their artifacts. The person's data is on the old layout
     (~/.herdr) in one case and moved in the other, and the root has no LAYOUT file in both."""
 
+    var = "SHEPHERDR_HOME"
+
     def setUp(self):
         super().setUp()
         realistic(self.home)
@@ -532,9 +534,9 @@ class OwnRoot(Home):
         out["worktrees"] = w.worktrees()
         ns = {"os": os}
         exec(L.PY, ns)
-        with mock.patch.dict(os.environ, {"HOME": self.home, "SHEPHERDR_HOME": self.one}):
+        with mock.patch.dict(os.environ, {"HOME": self.home, self.var: self.one}):
             out.update({f"SHEP({old})": ns["SHEP"](old) for old, _b, _r, _t, _big in L.KINDS.values()})
-        sh = subprocess.run(["sh", "-c", L.SH + "set"], env={"HOME": self.home, "SHEPHERDR_HOME": self.one,
+        sh = subprocess.run(["sh", "-c", L.SH + "set"], env={"HOME": self.home, self.var: self.one,
                             "PATH": os.environ["PATH"]}, capture_output=True, text=True).stdout
         for line in sh.splitlines():
             k, _, v = line.partition("=")
@@ -542,20 +544,20 @@ class OwnRoot(Home):
                 out[f"sh {k}"] = v.strip("'")
         out["shepherdr-browser"] = json.loads(subprocess.run(
             ["sh", os.path.join(ROOT, "bin", "shepherdr-browser"), "--task", "dev-shop#2", "--name"],
-            env={"HOME": self.home, "SHEPHERDR_HOME": self.one, "PATH": os.environ["PATH"]},
+            env={"HOME": self.home, self.var: self.one, "PATH": os.environ["PATH"]},
             capture_output=True, text=True).stdout)["profile"]
         art = subprocess.run([sys.executable, os.path.join(ROOT, "mods", "artifacts", "bin", "shepherdr-artifact"), "where"],
-                             env={"HOME": self.home, "SHEPHERDR_HOME": self.one, "PATH": os.environ["PATH"]},
+                             env={"HOME": self.home, self.var: self.one, "PATH": os.environ["PATH"]},
                              cwd=self.home, capture_output=True, text=True)
         out["shepherdr-artifact"] = json.loads(art.stdout)["store"]
         if BUN:
             # as service/paths.ts where() reads it
             js = subprocess.run([BUN, "-e", "import * as P from './core/paths.js'; import { readFileSync } from 'node:fs'; "
-                                 "const env = {SHEPHERDR_HOME: process.argv[1]}; const r = P.roots(process.argv[2], env); "
+                                 "const env = {[process.argv[3]]: process.argv[1]}; const r = P.roots(process.argv[2], env); "
                                  "let t = ''; try { t = readFileSync(r.data + '/LAYOUT', 'utf8'); } catch {} "
                                  "const p = P.pathsFrom(process.argv[2], r, P.isMigrated(t, false, env)); "
                                  "delete p.roots; delete p.migrated; delete p.templates; console.log(JSON.stringify(p))",
-                                 self.one, self.home], cwd=ROOT, capture_output=True, text=True)
+                                 self.one, self.home, self.var], cwd=ROOT, capture_output=True, text=True)
             out.update({f"js {k}": v for k, v in json.loads(js.stdout).items()})
         return out
 
@@ -794,16 +796,141 @@ class ProjectId(unittest.TestCase):
                 self.assertEqual(query.call_count, 3)
 
 
+class ChannelRoot(Home):
+    """dmalis/shepherdr#848 (fork/specs/channels.md): SHEPHERDR_ROOT is a channel's one root. Every copy of the rule
+    resolves inside it, it never reads or moves the person's old data, and the root is chosen before anything else."""
+
+    var = "SHEPHERDR_ROOT"
+    every_path = OwnRoot.every_path
+    assert_own = OwnRoot.assert_own
+
+    def setUp(self):
+        super().setUp()
+        realistic(self.home)          # Stable's old data in ~/.herdr: a root must never touch it
+        self.before = snapshot(os.path.join(self.home, ".herdr"))
+        self.one = os.path.join(self.home, ".local", "share", "shepherdr-insiders")
+        L.write_marker(self.one, "insiders")
+        self.env = {"SHEPHERDR_ROOT": self.one}
+
+    def test_every_reader_stays_inside_the_root(self):
+        self.assertEqual(self.migrate()["state"], "migrated")
+        self.assert_own(self.every_path())
+        self.assertEqual(snapshot(os.path.join(self.home, ".herdr")), self.before)
+
+    def test_on_the_new_layout_before_any_move(self):
+        # a reader that runs before the first install made the folders still never reads ~/.herdr
+        self.assert_own(self.every_path())
+
+    def test_no_old_data_is_moved_healed_or_rolled_back(self):
+        w = self.w()
+        self.migrate()
+        self.assertEqual(L.heal(w), [])
+        self.assertEqual(L.heal_back(w), [])
+        self.assertEqual(L.rollback(home=self.home, env=self.env, mac=False)["state"], "refused")
+        self.assertIn("nothing to clean up", L.cleanup_legacy(home=self.home, env=self.env, mac=False)[0])
+        self.assertEqual(snapshot(os.path.join(self.home, ".herdr")), self.before)
+        self.assertFalse(os.path.lexists(os.path.join(self.home, ".local", "share", "shepherdr")))
+        self.assertNotIn(os.path.join(self.home, L.LEGACY_WORKTREES), w.worktree_roots())
+
+    def test_places(self):
+        p = L.places(self.home, self.env)
+        self.assertEqual(p["channel"], "insiders")
+        self.assertEqual(p["install"], os.path.join(self.one, "current"))
+        self.assertEqual(p["commands"], os.path.join(self.one, "bin"))
+        self.assertEqual(p["app_home"], os.path.join(self.one, "herdr-app"))
+        self.assertEqual((p["session"], p["port"], p["template_prefix"]), ("shepherdr-insiders", 7789, "insiders-"))
+        self.assertEqual(p["tmp"], "/var/tmp/shepherdr-insiders")
+        # herdr-core reads one templates folder per account: shared, told apart by the prefix
+        self.assertEqual(p["templates"], os.path.join(self.home, ".config", "herdr-core", "templates"))
+
+    def test_stable_keeps_todays_places(self):
+        p = L.places(self.home, {})
+        self.assertEqual((p["channel"], p["session"], p["port"], p["template_prefix"]), ("stable", "shepherdr", 7788, ""))
+        self.assertEqual(p["install"], os.path.join(self.home, ".local", "share", "shepherdr"))
+        self.assertEqual(p["commands"], os.path.join(self.home, ".local", "bin"))
+        self.assertEqual(p["app_home"], os.path.join(self.home, ".config", "herdr-app"))
+        self.assertEqual(p["tmp"], "/var/tmp/shepherdr")
+        self.assertEqual(L.channel_env({}), ({}, ()))
+
+    def test_its_processes_keep_the_root_and_drop_the_callers_core(self):
+        env = dict(self.env, HC_SESSION="shepherdr", HC_SOCKET="/run/x.sock", HC_TERMINAL_ID="t1")
+        put, drop = L.channel_env(env, self.home)
+        self.assertEqual(put, {"SHEPHERDR_ROOT": self.one, "SHEPHERDR_SESSION": "shepherdr-insiders",
+                               "HC_SESSION": "shepherdr-insiders", "HERDR_APP_HOME": os.path.join(self.one, "herdr-app")})
+        self.assertEqual(set(drop), {"HC_SOCKET", "HC_CORE_ID", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET"})
+
+    def test_a_worktree_folder_outside_the_root_is_refused(self):
+        outside = os.path.join(self.home, "elsewhere")
+        self.assertIn("outside", L.worktree_root_problem(outside, self.env))
+        self.assertEqual(self.w().worktrees(outside), os.path.join(self.one, "data", "worktrees"))
+        inside = os.path.join(self.one, "data", "wt")
+        self.assertIsNone(L.worktree_root_problem(inside, self.env))
+        self.assertIsNone(L.worktree_root_problem(outside, {}))   # Stable: as today
+
+    def test_a_root_without_its_marker_is_refused(self):
+        os.remove(os.path.join(self.one, L.MARKER))
+        with self.assertRaises(L.RootRefused):
+            L.channel(self.env)
+        with self.assertRaises(L.RootRefused):
+            L.choose_root([], dict(self.env))
+
+
+class ChooseRoot(unittest.TestCase):
+    """The root is the first thing an entry point picks (fork/specs/channels.md, "The root is chosen first")."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="shep-choose-")
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.ins = L.channel_root("insiders", self.home)
+
+    def release(self, r):
+        L.write_marker(r, "insiders")
+        f = os.path.join(r, "releases", "abc123", "bin", "shepherdr")
+        write(f, "")
+        os.symlink(os.path.join(r, "releases", "abc123"), os.path.join(r, "current"))
+        return os.path.join(r, "current", "bin", "shepherdr")   # as a command link reaches it
+
+    def test_installed_code_takes_the_root_it_sits_in(self):
+        here = self.release(self.ins)
+        env = {}
+        self.assertEqual(L.choose_root([], env, here=here, home=self.home), self.ins)
+        self.assertEqual(env["SHEPHERDR_ROOT"], self.ins)
+
+    def test_a_disagreeing_variable_is_refused(self):
+        here = self.release(self.ins)
+        with self.assertRaises(L.RootRefused):
+            L.choose_root([], {"SHEPHERDR_ROOT": os.path.join(self.home, "other")}, here=here, home=self.home)
+
+    def test_a_checkout_given_the_channel_takes_its_fixed_root(self):
+        L.write_marker(self.ins, "insiders")
+        env = {}
+        self.assertEqual(L.choose_root(["install", "--channel", "insiders"], env, here=ROOT + "/bin/shepherdr", home=self.home), self.ins)
+        self.assertEqual(L.choose_root(["--channel=insiders"], {}, home=self.home), self.ins)
+
+    def test_the_first_install_may_make_the_marker_nothing_else_may(self):
+        with self.assertRaises(L.RootRefused):
+            L.choose_root(["--channel", "insiders"], {}, home=self.home)
+        self.assertEqual(L.choose_root(["--channel", "insiders"], {}, home=self.home, allow_missing=True), self.ins)
+
+    def test_stable_is_untouched(self):
+        env = {}
+        self.assertIsNone(L.choose_root(["install"], env, here=ROOT + "/bin/shepherdr", home=self.home))
+        self.assertNotIn("SHEPHERDR_ROOT", env)
+        with self.assertRaises(L.RootRefused):
+            L.choose_root(["--channel", "nightly"], {}, home=self.home)
+
+
 class OneTable(unittest.TestCase):
     """layout.py is the one source; core/paths.js, shepherdr-secret's and shepherdr-artifact's copies say the same."""
 
     def test_python_copies(self):
-        for f in ("bin/shepherdr-secret", "mods/artifacts/bin/shepherdr-artifact"):
+        for f, want in (("bin/shepherdr-secret", L.PY), ("mods/artifacts/bin/shepherdr-artifact", L.PY),
+                        ("bin/shepherdr-browser", L.SH)):
             text = open(os.path.join(ROOT, f)).read()
             a = text.index("# ---- SHEP:")
             a = text.index("\n", a) + 1
             b = text.index("# ---- end SHEP ----")
-            self.assertEqual(text[a:b], L.PY.lstrip("\n"), f"{f}: run bin/sync-shared (it writes layout.py's PY there)")
+            self.assertEqual(text[a:b], want.lstrip("\n"), f"{f}: run bin/sync-shared (it writes layout.py's block there)")
 
     def test_js_says_the_same(self):
         if not BUN:
