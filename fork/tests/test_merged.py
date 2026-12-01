@@ -763,7 +763,7 @@ class WebWaits(unittest.TestCase):
             return install.web_served(s, sleep=self.sleep)
 
     def test_refused_for_a_few_seconds_then_served_passes(self):
-        """The reported rollbacks: the first ask was refused while the service started; the same check passed after."""
+        """A service still starting refuses the first asks; the same check passes once it serves."""
         d = self.serve()
         with open(os.path.join(d, "service.json")) as f:
             up = json.load(f)["port"]
