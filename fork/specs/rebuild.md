@@ -141,8 +141,8 @@ token, push subscriptions, media).
   copied tools included. `--ensure` starts nothing while a rollback's fence is up
   ([Which way](#which-way-the-core-is-rebuilt)). How the owner starts with no user manager and no CLI traffic, and
   how starts and the fence are ordered, are 5b's must-adds, settled in its design note. herdr-core stays the one
-  place the owner runs, and itself stays under the channel's own supervision, which channels.md owns. Turned down: running the owner under systemd or
-  launchd, which would give it two supervisors on a serving machine.
+  place the owner runs, and itself stays under the channel's own supervision, which channels.md owns. Turned
+  down: running the owner under systemd or launchd, which would give it two supervisors on a serving machine.
 - **When the owner is down:** herdr-core starts it again, and install health (layer 4) checks it. Reads fall back to
   the files, read-only (as reads take no lock today); a write is refused with words, never done around the owner.
   A down owner is visible, which two writers racing never were.
@@ -787,8 +787,8 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   herdr-core restarted (leaving a shell), the timer brings it back and a scheduled start runs, with no command
   typed, on a machine with a user manager and on a task-only one that got copied tools, and as its design note
   settles with no user manager; with the rollback's fence up, neither the timer nor a call starts it; the same on
-  a serving one; on an empty task-only install with no owner running, the first
-  `shepherdr-task add` starts it and its write succeeds; **the rollback after writes:** with the
+  a serving one; on an empty task-only install with no owner running, the first `shepherdr-task add` starts it
+  and its write succeeds; **the rollback after writes:** with the
   owner having accepted task changes on a populated throwaway copy, the rollback and its down step
   ([Which way](#which-way-the-core-is-rebuilt)) take it back to the previous install tag, that tag's code reads
   every change, and a crash mid-rollback is finished before any writer starts; a daily backup restores. Numbers: the big-list fixture, "task list busy" count,
