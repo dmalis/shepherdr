@@ -1882,7 +1882,8 @@ class FlowCheck(unittest.TestCase):
                          (aid, "reply", True, "Rename the flag or keep it?"))
         told = [x["text"] for x in self.raw["typed"] if x["to"] == "a1" and "shepherdr-news" in x["text"]]
         self.assertEqual(told, [f'<shepherdr-news task="FLOW-1" event="waiting" needs="reply" wait="{aid}" ask="typed">"Fix the login" '
-                                f"is waiting: Rename the flag or keep it? · Choices: Rename / Keep · Answer with shepherdr-task "
+                                f"is waiting: Rename the flag or keep it? · Choices: Rename / Keep · Review: 1 of 1 round "
+                                f"left; no final check · Answer with shepherdr-task "
                                 f'answer FLOW-1 --wait {aid} "‹the answer›", or --settled</shepherdr-news>'])
         self.assertEqual(self.waits("typed", "told-waiting"), [("shepherdr", None, "Rename the flag or keep it?", True)])
         answer = self.at("typed", "answer")
