@@ -640,7 +640,7 @@ All the paths below without a folder are under `mods/tasks/bin/shepherdr_task/`.
   - The tick's queue loop never calls `queues.queue_reason`, which reads the queue another way.
   - **Real failures:**
     - **#757 had to fix the provider stop in three paths:** each scheduler round, new runs, and a check's late
-      answer. A fourth, inside one tick, is on an open branch (`7f96af2b`).
+      answer. A fourth path, inside one tick, needed its own fix a day later (#765).
     - **A queued task whose predecessor was done didn't start** (`848e68f2`, #746).
     - **A task never started after one that ended without merging** (`b6111ea5`, on a branch).
 - **Solution:** `start_gate.py`, with one interface:
