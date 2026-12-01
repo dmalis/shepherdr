@@ -706,18 +706,35 @@ WEB_INDEX = os.path.join("web", "dist", "index.html")
 NO_BUILD = "FORK_REHEARSE_NO_BUILD"                # the rehearsal installed without a build: no web app to read
 
 
-def web_served(s, timeout=5):
+def web_served(s, timeout=5, sleep=time.sleep):
     """The installed web app: its built page is in Shepherdr's folder and (live) the running service serves it, not
-    its "isn't built" page. The service is asked on 127.0.0.1 with its own token, as the CLI asks it. None, or why
-    not."""
+    its "isn't built" page. The service is asked on 127.0.0.1 with its own token, as the CLI asks it. The update has
+    just restarted it, so one that isn't up yet (NotUp) is asked again until health_wait_s() runs out; a wrong
+    answer fails at once. None, or why not."""
     if s.live or os.environ.get(NO_BUILD) != "1":
         if not os.path.isfile(os.path.join(s.share, WEB_INDEX)):
             return "the built web app isn't installed (web/dist/index.html)"
-    return service_page(s, timeout) if s.live else None
+    if not s.live:
+        return None
+    last = []
+
+    def settled():
+        last.append(service_page(s, timeout))
+        return not isinstance(last[-1], NotUp)
+    wait = health_wait_s()
+    if until(settled, wait, sleep):
+        return last[-1]
+    return f"the service didn't come up in {wait:g} s ({len(last)} tries; last: {last[-1]})"
+
+
+class NotUp(str):
+    """service_page's why when the service isn't up yet (still restarting): the web line asks again."""
 
 
 def service_page(s, timeout=5):
-    """The running service serves the built page at / (live only). None, or why not."""
+    """The running service serves the built page at / (live only). None, or why not: a NotUp while it isn't up yet
+    (no service.json, which it removes when it stops and writes once it serves; a connection refused, reset or timed
+    out), a plain why for a wrong answer."""
     v = probe(s, "service", s.home, "live")
     if not v or not v.get("dir"):
         return "the installed shepherdr-task can't say where the service's files are"
@@ -727,8 +744,12 @@ def service_page(s, timeout=5):
         port, sid = int(info["port"]), info["id"]
         with open(os.path.join(v["dir"], "token"), encoding="utf-8") as f:
             token = f.read().strip()
+    except FileNotFoundError as e:
+        return NotUp(f"no {os.path.basename(e.filename or 'service.json')} yet")
     except (OSError, ValueError, KeyError, TypeError):
         return "the service's port or token can't be read"
+    import socket
+    import urllib.error
     import urllib.request
     auth = {"Authorization": f"Bearer {token}"}
 
@@ -744,6 +765,9 @@ def service_page(s, timeout=5):
     except (OSError, ValueError, AttributeError) as e:
         if hasattr(e, "close"):
             e.close()                   # an HTTPError holds its response open
+        reason = e.reason if isinstance(e, urllib.error.URLError) and not isinstance(e, urllib.error.HTTPError) else e
+        if isinstance(reason, (ConnectionError, TimeoutError, socket.timeout)):   # socket.timeout: Python 3.9's
+            return NotUp(f"port {port}: {type(reason).__name__}")
         return f"the service doesn't serve the web app ({type(e).__name__})"
     if code != 200 or b"<html" not in page[:4000].lower():
         return "the service doesn't serve the built web app"
@@ -1370,7 +1394,7 @@ def health_lines(s, repo_folder, sha, ins, update, candidate=True, sleep=time.sl
     if not line("files", installed_files_differ(s, repo_folder, sha, rec)):
         return out
     # what the trial covered, read in seconds (our merges skip the trial): the web app built and served, shepherdr-task
-    if not line("web", web_served(s)):
+    if not line("web", web_served(s, sleep=sleep)):
         return out
     if not line("tasks", tasks_answer(s)):
         return out

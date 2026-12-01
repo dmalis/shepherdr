@@ -720,5 +720,105 @@ class Page(unittest.TestCase):
         self.assertIn("another app", self.check(self.serve(sid="other")))
 
 
+def a_closed_port():
+    """A port on 127.0.0.1 nothing listens on: a call there is refused."""
+    import socket
+    with socket.socket() as so:
+        so.bind(("127.0.0.1", 0))
+        return so.getsockname()[1]
+
+
+class WebWaits(unittest.TestCase):
+    """health's web line right after the update restarted the service (feedback 64d43ebc83): one still starting
+    (connection refused, no service.json yet) is asked again until health_wait_s() runs out, on install's clock; a
+    wrong answer fails at once."""
+    serve = Page.serve
+
+    def setUp(self):
+        self.t, self.events = 0.0, []
+        for patch in (mock.patch.object(install, "clock", lambda: self.t),
+                      mock.patch.dict(os.environ, {"FORK_SYNC_HEALTH_WAIT_S": "30"})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.share = tempfile.mkdtemp(prefix="fork-share-")
+        self.addCleanup(shutil.rmtree, self.share, True)
+        os.makedirs(os.path.join(self.share, "web", "dist"))
+        with open(os.path.join(self.share, install.WEB_INDEX), "w") as f:
+            f.write("<html></html>")
+
+    def sleep(self, d):
+        self.t += d
+        for ev in [e for e in self.events if e[0] <= self.t]:
+            self.events.remove(ev)
+            ev[1]()
+
+    def point(self, d, port):
+        """service.json in d names this port (the new start's, written once it serves)."""
+        with open(os.path.join(d, "service.json"), "w") as f:
+            json.dump({"port": port, "id": "s1"}, f)
+
+    def web(self, d):
+        s = types.SimpleNamespace(live=True, home="/h", share=self.share)
+        with mock.patch.object(install, "probe", return_value={"dir": d}):
+            return install.web_served(s, sleep=self.sleep)
+
+    def test_refused_for_a_few_seconds_then_served_passes(self):
+        """The reported rollbacks: the first ask was refused while the service started; the same check passed after."""
+        d = self.serve()
+        with open(os.path.join(d, "service.json")) as f:
+            up = json.load(f)["port"]
+        self.point(d, a_closed_port())
+        self.events.append((6, lambda: self.point(d, up)))
+        self.assertIsNone(self.web(d))
+        self.assertGreaterEqual(self.t, 6)
+        self.assertLess(self.t, 10)
+
+    def test_no_service_json_yet_then_served_passes(self):
+        """A stopped service has removed its service.json; the new one writes it once it serves."""
+        d = self.serve()
+        with open(os.path.join(d, "service.json")) as f:
+            up = json.load(f)["port"]
+        os.remove(os.path.join(d, "service.json"))
+        self.events.append((4, lambda: self.point(d, up)))
+        self.assertIsNone(self.web(d))
+        self.assertGreaterEqual(self.t, 4)
+
+    def test_never_up_fails_after_the_wait_with_its_last_error(self):
+        d = self.serve()
+        port = a_closed_port()
+        self.point(d, port)
+        why = self.web(d)
+        self.assertTrue(why.startswith("the service didn't come up in 30 s ("), why)
+        self.assertIn(f"last: port {port}: ConnectionRefusedError)", why)
+        self.assertGreaterEqual(self.t, 30)
+        self.assertLess(self.t, 33)
+        self.assertEqual(install.step_words("web", why), "web")
+
+    def test_another_app_on_the_port_fails_at_once(self):
+        why = self.web(self.serve(sid="other"))
+        self.assertIn("another app answers on port", why)
+        self.assertEqual(self.t, 0)
+
+    def test_the_isnt_built_page_fails_at_once(self):
+        why = self.web(self.serve(b"The web app isn't built: run bun run build.", 503))
+        self.assertEqual(why, "the service doesn't serve the web app (HTTPError)")
+        self.assertEqual(self.t, 0)
+
+    def test_health_lines_hands_the_web_line_its_sleep(self):
+        """health_lines' own sleep (the tests' fake one, the scheduler line's) reaches the web line's wait."""
+        got = {}
+        with mock.patch.object(install, "record", return_value={"version": "1", "source": "/f", "at": "x",
+                                                                "whole": True}), \
+                mock.patch.object(install, "version_at", return_value="1"), \
+                mock.patch.object(install, "same_path", return_value=True), \
+                mock.patch.object(install, "stamp_epoch", return_value=10), \
+                mock.patch.object(install, "installed_files_differ", return_value=None), \
+                mock.patch.object(install, "web_served", side_effect=lambda s, sleep: got.update(sleep=sleep) or "x"):
+            out = install.health_lines(types.SimpleNamespace(live=True, folder="/f"), "/r", "x", {}, {"at": 1000},
+                                       candidate=False, sleep=self.sleep)
+        self.assertEqual(out[-1], ("web", False, "x"))
+        self.assertEqual(got["sleep"], self.sleep)
+
+
 if __name__ == "__main__":
     unittest.main()
