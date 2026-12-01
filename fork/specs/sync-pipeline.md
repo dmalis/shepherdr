@@ -112,8 +112,8 @@ Each step names its `fork/bin/sync` call. A step that fails ends the run in the 
 | **Installed** | Health passed on the candidate | Baseline := candidate. Tag `ours-<v>-<n>` pushed. A "Live since" comment on each issue whose fix it brought; never a body rewrite. | `ready --told "<what's new>"` |
 | **Held** | A gate, a trial or a patch stopped it; or no update permission yet | Held record ([Held runs](#held-runs-codex-point-15)); `sync-blocked` issue | Draft pushed or merge aborted, own branch reset, then `ready --told "Held: …"` |
 | **Rolled back** | Health failed; rollback verified on the baseline | Candidate quarantined; `pipeline` issue with sanitized outcomes | `ready --told "Rolled back: …"` |
-| **Unknown: update** | The update's state can't be read, or still says running 40 minutes after it began | Phase stays `installing`; lease kept | `shepherdr-task alert`, then `ready --told "Update outcome unknown: …"`. The next run resumes. |
-| **Unknown: rollback failed** | The rollback's update failed, or health fails on the baseline too | Phase `broken`; both SHAs quarantined; lease kept | `shepherdr-task alert`, then `ready --told`. No later run installs anything until the person clears the phase. |
+| **Unknown: update** | The update's state still can't be read, or still says running, 40 minutes after it began (one failed read is no outcome) | Phase stays `installing`; lease kept | `shepherdr-task alert`, then `ready --told "Update outcome unknown: …"`. The next run resumes. |
+| **Unknown: rollback failed** | The rollback's update failed, or health fails on the baseline too | Phase `broken`; both SHAs quarantined; lease kept | `shepherdr-task alert`, then `ready --told`; when the update itself had no outcome, both say why (#739 review). No later run installs anything until the person clears the phase. |
 
 The 24-hour question is the one outcome that waits: the run asks with its question tool and stays open
 ([Held runs](#held-runs-codex-point-15)).
@@ -258,6 +258,11 @@ Exit codes say little: `--status` always exits 0, and the installer can print `N
 2. Still `running` 40 minutes after its `at` (the runner stops an update after 30): **unknown: update**.
 3. `failed`: health still runs (the install may have half-landed), then rollback.
 4. `ok`: health.
+5. A read that fails (dmalis/shepherdr#739) is no outcome: the call waits as for `running` (outcome `wait`, the phase
+   and the watchdog's timer as they were, saying the state can't be read just now) and the next call or look reads
+   again. A step that already read the update's state (a rollback or recover checking its ask was made) takes its
+   outcome from that read, never asking twice. Only a state still unread 40 minutes after the update began (its `at`
+   when a read saw it, else the ask) is **unknown**, and a rollback's or recover's then `broken`, saying why.
 
 ### Health (Codex point 3)
 
@@ -416,8 +421,10 @@ before its call (`sent: false`) and marked `sent: true` after it, so a step that
 an update that failed: called again, with no update begun since the ask, it runs its checks again (and finds the
 folder at its target) and makes the ask once; a check that fails is refused, nothing asked. An unmarked ask whose
 update's state can't be read is refused with `wait`, the phase as it was: never read as made (an older update would
-be taken for its failure) nor as unmade (it could be asked twice). An ask with no `sent` (older state) is taken as
-made. A resumed install that hadn't asked yet sets the timer again before it moves anything.
+be taken for its failure) nor as unmade (it could be asked twice), until 40 minutes after the ask was recorded, as
+for a made one: then the phase is `broken`, saying why, and nothing is asked again (#739 review). An ask with no
+`sent` (older state) is taken as made. A resumed install that hadn't asked yet sets the timer again before it moves
+anything.
 
 So a stall whose run is still open is acted on at the first look 20 minutes after the phase last moved (looks are 5
 minutes apart: 20 to 25 minutes), once the look's checks pass. That is no promise of a finished install: an update
@@ -517,7 +524,10 @@ The reviewer reviews only our side. Upstream's own commits are not reviewed.
    SHA equal to the state's expected head.
 2. **Review**: `shepherdr-task show <run> --json`'s last recorded round (`review_rounds.last.head`) is exactly that head
    SHA. A round on an earlier commit doesn't count, even when the rounds are used up: then the run is **held** and the
-   person decides.
+   person decides. Only a clear verdict line last in the round (`Verdict: nothing to fix`, read by shepherdr-task's own
+   reader) merges; must fix, or no verdict line, holds. A round the worker records itself (`reviewed --report`) keeps
+   its lines (dmalis/shepherdr#739), so its risk and verdict lines read as written; one recorded before, flattened to
+   one line, still reads as no verdict.
 3. **Up to date**: origin/main's tip is an ancestor of the head, so the merge commit's tree is the head's tree.
 4. **Ancestry**: the release SHA is an ancestor of the head.
 5. **Checks**: the check runs named `check` and `fork-check` for exactly the head SHA (`gh api

@@ -1359,7 +1359,8 @@ def cmd_reviewed(args):
                        "the card (its details) that the last fix wasn't reviewed again.")
         from .vision import SEEN, seen_by_worker  # dmalis/shepherdr#623: the vision answers this round checked
         seen = seen_by_worker(t, getattr(args, "vision", None))
-        text = " ".join(str(args.report or "").split())[:2000]
+        from .review_log import report_kept  # dmalis/shepherdr#739: its lines kept, so its verdict reads as written
+        text = report_kept(args.report)
         t.setdefault("reviews", []).append({"round": used + 1, "result": "report", "text": text, "at": now(), "head": head,
                                             "by": os.environ.get("HC_TERMINAL_ID"), **(art or {}),
                                             **({SEEN: seen} if seen else {})})

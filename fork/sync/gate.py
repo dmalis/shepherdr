@@ -585,8 +585,9 @@ def gates(p, reviewer, repo, pr, v, branch, head, rel, now=time.time, sleep=time
     if verdict == "must_fix":
         raise held(f"the last review round on {head[:12]} ends in must fix", "review")
     if verdict != "clear":
-        # only the reviewer's own clear verdict merges: a round with none (a worker's --report, saved on one line, so
-        # a must fix in it can't be read) holds like must fix (the review of #733)
+        # only a clear verdict line, last in the round, merges: a round with none holds like must fix (the review of
+        # #733). A worker's --report keeps its lines (#739), so its verdict and risk lines read as written; one
+        # recorded before, flattened to one line, still has none
         raise held(f"the last review round on {head[:12]} has no clear verdict (Verdict: nothing to fix)", "review")
     main = release.fetch_main(repo)                                             # 3
     if not is_ancestor(repo, main, head):
@@ -742,7 +743,10 @@ def finish(p, run, folder, repo, says=None, cfg_hostname=None, wait_ci=False):
         if phase == "broken" and (snap.get("install") or {}).get("broken") == "hooks":
             what = "An agent's hook file changed during the install"
         rel = ((snap.get("release") or {}).get("tag")) or "the candidate"
-        told = f"{what}: {rel} ({(snap.get('candidate') or '')[:12]}). Nothing installs until it is looked at."
+        # #739 review: why it broke, when the update's own outcome said it (fixed words, install.broken's `why`)
+        why = (snap.get("rollback") or {}).get("why") if phase == "broken" else None
+        told = (f"{what}: {rel} ({(snap.get('candidate') or '')[:12]})" + (f"; {why}" if why else "") +
+                ". Nothing installs until it is looked at.")
         # the same checks as every --told: a merged branch fetched, the worktree in a state the command accepts
         if (r or {}).get("merged"):
             fetch_for_finish(repo)

@@ -14,6 +14,7 @@ import contextlib  # noqa: E402
 import io  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
+import shlex  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
@@ -1171,6 +1172,46 @@ class Recover(World):
         self.assertEqual(self.rollback()["outcome"], "rolled-back")
         self.assertEqual(len(self.asks()), 2, "asked once")
 
+    def test_an_unsent_recover_ask_unread_past_its_time_limit_is_broken(self):
+        """#739 review: as a rollback's, a recover's unmarked ask unread 40 minutes on is broken, never asked again."""
+        self.set(plan=["ok"])
+        with mock.patch.object(install, "ask_update", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.recover()
+        asked = self.st()["rollback"]["ask"]["asked"] / 1000
+        with Resume.unread_at(self, 1, always=True), self.assertRaises(Refused) as e:
+            self.recover(now=lambda: asked + 39 * 60)
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"]), ("wait", "rolling-back"))
+        with Resume.unread_at(self, 1, always=True), self.assertRaises(Refused) as e:
+            self.recover(now=lambda: asked + 41 * 60)
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"], len(self.asks())), ("broken", "broken", 1))
+        self.assertIn("the recover's update has no outcome", self.st()["rollback"]["why"])
+
+    def test_a_recover_found_ok_then_one_failed_read_is_not_broken(self):
+        """#739: the recover died after its ask; the next call's never_sent finds the update ok, and a read right after
+        it fails: that read is never made, the ok is the outcome."""
+        self.set(plan=["ok"])
+        real = install.ask_update
+
+        def made_then_died(*a):
+            real(*a)
+            raise KeyboardInterrupt
+        with mock.patch.object(install, "ask_update", side_effect=made_then_died):
+            with self.assertRaises(KeyboardInterrupt):
+                self.recover()
+        with Resume.unread_at(self, 2):
+            out = self.rollback()                                  # the walk resumes a recover with rollback
+        self.assertEqual((out["outcome"], self.st()["phase"], len(self.asks())), ("rolled-back", "rolled-back", 2))
+
+    def test_a_recover_whose_later_read_fails_once_waits(self):
+        self.set(plan=["running"])
+        with self.assertRaises(Refused):
+            self.recover()
+        with Resume.unread_at(self, 1), self.assertRaises(Refused) as e:
+            self.recover()
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"]), ("wait", "rolling-back"))
+        self.assertIn("can't be read just now", e.exception.why)
+
     def test_a_later_break_after_the_runs_finish(self):
         """The run finished (the lease let go) and is still open: its own terminal recovers, taking the free lease
         and letting go of it again. Once the run is done, the update can't be asked: refused, nothing moved."""
@@ -1434,12 +1475,74 @@ class Resume(World):
 
     def unread_once(self):
         """update_status can't be read on its first call (the service restarting), then reads as before."""
+        return Resume.unread_at(self, 1)
+
+    def unread_at(self, n, always=False):
+        """update_status can't be read on its nth call (or from it on, `always`), else reads as before."""
         real, calls = install.update_status, []
 
         def status(*a, **kw):
             calls.append(a)
-            return None if len(calls) == 1 else real(*a, **kw)
+            return None if len(calls) == n or (always and len(calls) >= n) else real(*a, **kw)
         return mock.patch.object(install, "update_status", side_effect=status)
+
+    def died_after_its_ask_while_running(self):
+        """The rollback's ask made (its update running), then the call died before marking it sent."""
+        self.set(plan=["failed", "running"])
+        with self.assertRaises(Refused):
+            self.install()
+        real = install.ask_update
+
+        def made_then_died(*a):
+            real(*a)
+            raise KeyboardInterrupt
+        with mock.patch.object(install, "ask_update", side_effect=made_then_died):
+            with self.assertRaises(KeyboardInterrupt):
+                self.rollback()
+        self.assertIs(self.st()["rollback"]["ask"]["sent"], False)
+
+    def ends_ok(self):
+        self.load_cfg()
+        u = self.cfg["updates"][self.RUN]
+        __import__("installworld").fake_update(self.cfg)
+        u.update(state="ok", done_at=u["at"] + 1)
+        self.save_cfg()
+
+    def test_a_running_rollback_whose_next_read_fails_once_waits(self):
+        """#739's blocker: interrupted after its ask; never_sent finds the update running, and a read right after it
+        failed broke the rollback while its update ran. Now that first read is the outcome's first look, and a
+        later failed read waits; the phase stays rolling-back, asked once."""
+        self.died_after_its_ask_while_running()
+        with self.unread_at(2), self.assertRaises(Refused) as e:
+            self.rollback()
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"]), ("wait", "rolling-back"))
+        self.assertIn("is still running", e.exception.why)
+        # a call that polls (a minute's share, a clock a second a look): its second read fails, the third reads
+        clock = iter(range(int(time.time()), int(time.time()) + 10 ** 6))
+        with mock.patch.dict(os.environ, FORK_SYNC_CALL_WAIT_S="60"), self.unread_at(2) as status, \
+                self.assertRaises(Refused) as e:
+            self.rollback(sleep=lambda s: None, now=lambda: next(clock))
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"]), ("wait", "rolling-back"))
+        self.assertGreater(status.call_count, 2, "read again after the failed read")
+        self.ends_ok()
+        out = self.rollback()
+        self.assertEqual((out["outcome"], self.st()["phase"], len(self.asks())), ("rolled-back", "rolled-back", 2))
+
+    def test_a_rollback_unread_past_its_time_limit_is_broken_saying_why(self):
+        self.set(plan=["failed", "running"])
+        with self.assertRaises(Refused):
+            self.install()
+        with self.assertRaises(Refused) as e:
+            self.rollback()
+        self.assertEqual(e.exception.fields["outcome"], "wait")
+        later = time.time()
+        with self.unread_at(1, always=True), self.assertRaises(Refused) as e:
+            self.rollback(now=lambda: later + 39 * 60)
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"]), ("wait", "rolling-back"))
+        with self.unread_at(1, always=True), self.assertRaises(Refused) as e:
+            self.rollback(now=lambda: later + 41 * 60)
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"]), ("broken", "broken"))
+        self.assertIn("has no outcome: its state can't be read 40 minutes after it was asked for", e.exception.why)
 
     def test_a_rollback_whose_unsent_ask_cant_be_read_waits(self):
         """Final review: the ask never marked sent and the update's state can't be read: refused `wait`, the phase
@@ -1451,6 +1554,25 @@ class Resume(World):
                          ("wait", "rolling-back", 1))
         out = self.rollback()
         self.assertEqual((out["outcome"], self.st()["phase"], len(self.asks())), ("rolled-back", "rolled-back", 2))
+
+    def test_an_unsent_rollback_ask_unread_past_its_time_limit_is_broken_saying_why(self):
+        """#739 review: an unmarked ask whose state can't be read waits only until 40 minutes after it was recorded,
+        as a sent one's; then broken, saying why, nothing asked again, and the run's finish alerts with the reason."""
+        self.died_between_its_record_and_its_ask()
+        asked = self.st()["rollback"]["ask"]["asked"] / 1000
+        with self.unread_at(1, always=True), self.assertRaises(Refused) as e:
+            self.rollback(now=lambda: asked + 39 * 60)
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"]), ("wait", "rolling-back"))
+        with self.unread_at(1, always=True), self.assertRaises(Refused) as e:
+            self.rollback(now=lambda: asked + 41 * 60)
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"], len(self.asks())), ("broken", "broken", 1))
+        self.assertIn("can't be read 40 minutes after it was recorded; nothing was asked again", e.exception.why)
+        self.assertIn(e.exception.why, self.st()["rollback"]["why"])
+        with mock.patch.object(gate, "fetch_for_finish"), mock.patch.object(gate, "branch_problem"):  # no worktree here
+            out = gate.finish(self.p, self.RUN, self.space, self.space)
+        self.assertEqual(out["outcome"], "unknown")
+        self.assertIn("; the rollback's update has no outcome: it may not have been asked for", out["told"])
+        self.assertEqual(shlex.split(out["before"][0])[-2:], ["--body", out["told"]], "the alert's body says why")
 
     def test_a_rollback_that_died_between_its_record_and_its_ask_checks_again(self):
         self.died_between_its_record_and_its_ask()
