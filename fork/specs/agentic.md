@@ -81,9 +81,10 @@ This plan was written at `a87b8052`. It was read again against main at `cbebd285
 - **The order is deep-modules.md's three lanes** ([the order](#the-order-with-the-first-plan)). The settings' read
   side moves from last to first.
 - **[communication.md](communication.md) designs Delivery,** how a question travels, and how the proposal's card
-  and its undo travel. It is on main since 2026-12-01 and was read against this plan. Where this plan says
-  Delivery, it needs three things from it: an id per message, `state(id)`, and the at-rest gate (its send gate).
-  What Part 2 takes from it, and the one place the two differ: [With communication.md](#with-communicationmd).
+  and its undo travel. It is on main since 2026-12-01 and was read against this plan, #816's edit too. Where this
+  plan says Delivery, it needs three things from it: an id per message, `state(id)`, and the at-rest gate (its send
+  gate). What Part 2 takes from it, and the two places the two differ:
+  [With communication.md](#with-communicationmd).
 
 The person's words for Part 2, from 2026-12-01:
 
@@ -539,6 +540,9 @@ schema: Ask me after's 5 is in `web/shared/ask-after.ts:10` alone.
 **Looked at and not added:**
 
 - **A merge method switch and snooze lengths.** Nothing the person said or the run found asks for either.
+- **The limits that only show** (how long before a quiet agent or a waiting message is shown: communication.md's
+  `limits` table, which leaves the call to this plan). They are not settings: a limit decides when something is
+  shown, never what Shepherdr does. They stay in its kinds file.
 - **A task agent's permission mode** (Feedback c5baf01346, "isn't a setting"). It is one already: Settings ›
   Agents, the Tasks row's picker, has Permissions, and one task takes `add|edit|start --permission`
   (docs/settings.md, "Permissions"). What the Feedback met is that it is hard to find: it sits inside a picker,
@@ -804,6 +808,12 @@ again "a setting of its own". Here the record is the Settings module's:
 - **`rev` is the file's one revision,** not a count per key. It only grows, so for one key in one place a later
   change always has the higher number. That is what communication.md needs to never tell an agent an older value
   after a newer one.
+  - Since #816 communication.md has two numbers: a `revision` per key and place, which names the change, and a
+    `seq` for the whole machine, which orders changes for an agent across places. `rev` is that `seq`. It also
+    names the change, so this plan needs no second number, and the message's id carries it.
+  - Its "a save never goes back in `seq`" is kept here by the lock, with nothing to compare: the record line and
+    the file are one write under `settings.json.lock`, and a write that never landed is marked failed on the
+    next read, before any other write. No older change can be finished after a newer one.
 
 Nothing the person sees differs: one card, three answers, each undone from Settings. communication.md's next edit
 takes this in ([deep-modules.md](deep-modules.md#what-communicationmd-settled)).

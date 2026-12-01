@@ -73,7 +73,9 @@ its six setups still fail. This section says what that changes. The rest of the 
 **Two commits, not one.** The run tested main at `c3d83a022`. This plan was read against main at `ef09bd4af`, five
 commits later: Ban risk's Off value (#809), the iPhone app's screen (#812), the milestone rule (#811), the run's own
 report (#813) and communication.md (#814). None of the five was run end to end, and none changes how a message is
-delivered.
+delivered. A sixth, communication.md's second edit (#816, `0051a7c4c`), landed as this recheck was handed in. It
+changes that spec only, and was read for what it asks of this plan
+([what communication.md settled](#what-communicationmd-settled)).
 
 ### What changed in the plan
 
@@ -369,7 +371,7 @@ These are the person's final answers, passed on by the Assistant. They win over 
 
 ### The module
 
-One module, **Needs**, owns the whole concern. Its interface is two writes and one read:
+One module, **Needs**, owns the whole concern. Its interface is two writes and two reads:
 
 - **`raise(need)`:** a source says "this needs someone", with a key it mints itself. Raising the same key again
   updates the record. It never makes a second one.
@@ -377,6 +379,10 @@ One module, **Needs**, owns the whole concern. Its interface is two writes and o
   gone.
 - **`needsOf(scope)`:** every open need in a space, a task or everywhere. Each comes once, with its level and owner
   already worked out.
+- **A second read, from communication.md: `may_settle(need, caller)`.** Who is shown a need (its owner) and who
+  may answer it are two facts. This one is worked out from Who decides when it is asked, never stored at `raise`,
+  so a switch changed while a question is open holds from that moment. It is the same rule table, read for
+  another column ([what communication.md settled](#what-communicationmd-settled)).
 
 **What moves behind it:**
 
@@ -957,6 +963,12 @@ the message. What follows is the first plan's, kept as that spec's starting poin
       under the same record.
   - It asks the Review ledger for `covers_head`, and never reads `t["reviews"]`.
   - It owns `merged(t)` (candidate 9).
+  - **An approval is for one exact pair of head and base** (communication.md, "Ids that another module owns").
+    `land` merges a pair only on an approval of that pair. When the head or the base moves, the gate's own
+    `carries(old pair, new pair) -> yes | no, with why` says whether the review still speaks for the change: a
+    merge of the base that touches no reviewed code, or a commit that leaves the reviewed change as it was. The
+    rule is the gate's, grown from today's `base-moved` hold; Delivery only takes its answer. An approval the
+    gate carries is a new record line, by `shepherdr`, naming the one it came from.
   - A hold whose owner is the person is raised as a need by the caller's one line (Needs, source `hold`). The card
     shows that need, so `mergeHold` and the other TypeScript copies are deleted.
   - Deleted: the six-step prelude at five call sites, `policy`'s writes and its old-task branch (once no task from
@@ -1304,7 +1316,8 @@ then the communication core. Mostly yes.
 ## What communication.md settled
 
 [communication.md](communication.md) landed on main while this recheck was being written, and was read against
-this plan on 2026-12-01. It designs lane C. What this plan had left open for it:
+this plan on 2026-12-01, and again after its second edit (#816) the same day. It designs lane C. What this plan
+had left open for it:
 
 | This plan left open | communication.md's answer |
 |---|---|
@@ -1314,13 +1327,27 @@ this plan on 2026-12-01. It designs lane C. What this plan had left open for it:
 | The settings' write side: a change as an event, the card, the undo | A change is one `setting` message to every running agent it applies to. A proposal is one `proposal` message, shown as the card. An undo is a new change (its slice 13, after this plan's settings slices) |
 | The ledger's link from a reviewer slot to its terminal | The ledger gives Delivery a result's id (round, slot and attempt). Agent state keeps the one list of a task's agents |
 
-**Needs takes four additions from it** (its "Where this differs from deep-modules.md"):
+**Needs takes four additions from it** (its "Where this differs from deep-modules.md", as of #816):
 
 - two sources, `message` and `stall` ([the record](#the-record));
 - a need's id is its message's id, for the kinds that want something;
 - a hand-up's one need names every task it covers, and `needsOf` gives it back for each;
-- `settle` reads a need's owner from Needs, to refuse a caller who doesn't own it. That is one more reader of
-  `needsOf`, not a fourth call.
+- a fourth call, `may_settle(need, caller)`: `settle` asks it, to refuse a caller who may not answer that need
+  now. Its first version read the need's owner from `needsOf`; #816 split who is shown a need from who may
+  answer it, and the second is worked out from Who decides at that moment. It is Needs', since Needs holds the
+  rule ([the module](#the-module)).
+
+**The Merge gate takes one:** `carries(old pair, new pair)`, and an approval that lands only the exact head and
+base it names ([5. Merge gate](#5-merge-gate)).
+
+**Settings takes one, and answers one:**
+
+- **Taken:** changes are ordered for an agent by one counter for the whole machine, its `seq`. That is the
+  Settings record's `rev` ([agentic.md](agentic.md#with-communicationmd)).
+- **Answered:** communication.md leaves to this recheck whether the person may tune its limits (how long before
+  a quiet agent or a waiting message is shown). No: they are not settings. A limit only decides when something
+  is shown, nobody asked to change one, and this plan makes the list shorter. They stay in its kinds file, and
+  one that proves wrong on real work is changed there, for everyone.
 
 **The person's two of 2026-12-01 are tested twice, on purpose** (Feedback d712b176f6, fa175e12ea). This plan's
 tests are at Needs' interface ("Tests at the interface"): what `needsOf` gives. Its slice 10 has them through the
