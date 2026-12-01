@@ -18,10 +18,12 @@ Copyright (c) Microsoft Corporation; LICENSE-playwright-cli.txt), vercel-react-b
 vercel-labs/agent-skills (https://github.com/vercel-labs/agent-skills, MIT, Vercel;
 LICENSE-vercel-react-best-practices.txt), and mobile-ios-design from wshobson/agents
 (https://github.com/wshobson/agents, MIT, Copyright (c) 2024 Seth Hobson; LICENSE-mobile-ios-design.txt).
-Also unchanged: api-and-interface-design, deprecation-and-migration, observability-and-instrumentation and
+Also copied: api-and-interface-design, deprecation-and-migration, observability-and-instrumentation and
 ci-cd-and-automation from addyosmani/agent-skills (https://github.com/addyosmani/agent-skills, MIT, Copyright (c)
 2025 Addy Osmani; LICENSE-<name>.txt for each), and vercel-composition-patterns from vercel-labs/agent-skills
 (MIT, Vercel; LICENSE-vercel-composition-patterns.txt). playwright-best-practices is a trimmed copy of
 currents-dev/playwright-best-practices-skill (https://github.com/currents-dev/playwright-best-practices-skill, MIT,
 Copyright (c) 2026 Currents Software Inc.; LICENSE-playwright-best-practices.txt): it keeps only the references this
-repo uses, with links to the dropped ones taken out and its SKILL.md's index cut to match.
+repo uses, with links to the dropped ones taken out and its SKILL.md's index cut to match. Each is unchanged except
+that deprecation-and-migration, ci-cd-and-automation and playwright-best-practices end with an "In this repo"
+section of our own.

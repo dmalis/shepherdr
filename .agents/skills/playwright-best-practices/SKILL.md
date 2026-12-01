@@ -135,8 +135,14 @@ After writing or modifying tests:
 3. **Only proceed when all tests pass**
 4. **Run multiple times** for critical tests: `npx playwright test --repeat-each=5`
 
-## This copy
+## In this repo
 
-A trimmed copy of currents-dev/playwright-best-practices-skill: only the references above are kept, the ones this
-repo's web app tests use. The rest (component, API, visual, security, Electron, extension, framework and other CI
-providers' guides) are at the source, https://github.com/currents-dev/playwright-best-practices-skill.
+This section is Shepherdr's own; the rest of this file is the source's index, cut to the references kept.
+
+- A trimmed copy of currents-dev/playwright-best-practices-skill: only the references above are kept, the ones this
+  repo's web app tests use. The rest (component, API, visual, security, Electron, extension, framework and other CI
+  providers' guides) are at the source, https://github.com/currents-dev/playwright-best-practices-skill.
+- **The test runner isn't here yet.** The repo has `playwright-core` only, driven by Bun scripts in `web/demo/`
+  (`*-check.ts`, `shots.ts`; docs/develop.md says how to run them), not `@playwright/test`. Until the web app's
+  end-to-end suite adds that runner, the `npx playwright test` commands in this skill are examples for it: check a
+  change with the existing scripts, and take the locator, waiting, fixture, clock and WebSocket advice as written.

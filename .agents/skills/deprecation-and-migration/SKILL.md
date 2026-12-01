@@ -250,3 +250,15 @@ After a database schema migration:
 - [ ] Old and new code are both valid against the schema at every deploy step
 - [ ] Each migration has a tested down path; backfills run in throttled batches
 - [ ] Destructive steps (drop/rename) ship in their own deploy after no code references the old shape
+
+## In this repo
+
+This section is Shepherdr's own, added to the copy above; everything above it is the source's text.
+
+- **A rollback is proven after the new owner has accepted writes** (#850's decision). An install tag restores only
+  code, and the expand/contract steps above are not all reversible on their own: once the old copy stops being
+  written (step 5), rolling the reader back serves stale data, and a dropped field comes back empty. Before each
+  switch-over, run the new owner, write through it, roll back, and show that nothing saved is lost or stale; plan
+  the back-fill or the dual write that makes that true.
+- The rebuild's records are mostly files (task and settings JSON) and SQLite, not a server database: read "column"
+  and "table" as the record's fields and files, and "deploy" as an install.

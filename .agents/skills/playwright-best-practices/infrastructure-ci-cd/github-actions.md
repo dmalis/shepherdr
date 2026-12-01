@@ -7,7 +7,6 @@
 3. [Scenario Guide](#scenario-guide)
 4. [Common Mistakes](#common-mistakes)
 5. [Troubleshooting](#troubleshooting)
-6. [Related](#related)
 
 > **When to use**: Automating Playwright tests on pull requests, main branch merges, or scheduled runs.
 
