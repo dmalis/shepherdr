@@ -548,12 +548,20 @@ export const RADAR_PAID = 'SHOP-14'
 
 // dmalis/shepherdr#730: ?case=more has a task On hold: handed in, its last fix not reviewed again, and its Assistant
 // couldn't decide its landing. Working, its row says why; its card stays for the person's Accept or close
-const HELD_WHY = 'On hold: its last fix changes the refund rules, and the review didn’t check it'
+// (its card leads with the hold's first line, the rest under it, its choices the one the why recommends first; a
+// second one, SHOP-27, recommends closing, so two hold cards can be told apart at a glance)
+const HELD_WHY = 'Its last fix changes the refund rules, and the review didn’t check it.\nThe fix rounds a partial refund down to the cent, so a third of 10.00 refunds 3.33 three times and keeps a cent. I recommend one more review round.'
+const heldFacts = (why: string) => ({ onHold: `On hold: ${why.split('\n')[0]!.replace(/[.\s]+$/, '')}`, onHoldWhy: why, onHoldNext: ON_HOLD_NEXT })
 const ON_HOLD: Task = task('SHOP-26', 'Partial refunds', P.shop, 'work', { started: NOW - 70 * min, repo: 'branch', worktree: true,
   branch: 'task/partial-refunds', base: 'main', pr: { number: 219, url: 'https://github.com/example/shop/pull/219', checks: 'passed' },
   summary: 'Refunds can now cover part of an order: one item, or an amount you type.', agentIdle: true,
-  report: { msg: HELD_WHY, progress: 100 },
-  settings: { repo: '/Users/sam/dev/shop', mode: 'worktree', base: 'main', onHold: HELD_WHY, onHoldNext: ON_HOLD_NEXT } })
+  report: { msg: heldFacts(HELD_WHY).onHold, progress: 100 },
+  settings: { repo: '/Users/sam/dev/shop', mode: 'worktree', base: 'main', ...heldFacts(HELD_WHY) } })
+const HELD_WHY_2 = 'The checkout rework already shows gift cards, so this one isn’t needed.\nMerging both would add a second gift card field to checkout. I recommend closing it.'
+const ON_HOLD_2: Task = task('SHOP-27', 'Gift cards at checkout', P.shop, 'work', { started: NOW - 55 * min, repo: 'branch', worktree: true,
+  branch: 'task/gift-cards-at-checkout', base: 'main', summary: 'Checkout takes a gift card code beside the coupon field.', agentIdle: true,
+  report: { msg: heldFacts(HELD_WHY_2).onHold, progress: 100 },
+  settings: { repo: '/Users/sam/dev/shop', mode: 'worktree', base: 'main', ...heldFacts(HELD_WHY_2) } })
 
 const HANDUP: Record<string, Partial<Task>> = {
   'EV-13': { wait: { id: 'w-ev13', gen: 1, kind: 'reply', first: NOW - 20 * min, deadline: NOW - 15 * min, up: LEVELS_UP } },
@@ -641,7 +649,7 @@ export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | '
       // a wait whose Ask me after time passed (SHOP-21)
       if (mode === 'handup' && HANDUP[t.id]) t = { ...t, ...HANDUP[t.id] }
       return t.agent && settings ? { ...t, agent: { ...t.agent, settings } } : t
-    }).concat(mode === 'more' ? [ON_HOLD] : []),
+    }).concat(mode === 'more' ? [ON_HOLD, ON_HOLD_2] : []),
     automations: empty ? {} : automations,
     artifacts: empty ? [] : artifacts,
     asks: {},

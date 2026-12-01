@@ -342,6 +342,145 @@ class AnAgentCantAccept(Base):
             self.assertIn(landing.MERGE_ASK, landing.refused(self.store, self.task, argparse.Namespace(by_agent=True)))
 
 
+class OnHoldCardIsThePersons(Base):
+    """dmalis/shepherdr#730: an On hold task's card offers One more review round (the service runs review-more as the
+    person, from no terminal), Merge anyway (accept) and Close it. Only the person's own tap counts: from an agent's
+    terminal each is refused, here or sent on to another machine or a job."""
+
+    must_fix_used = ShepherdrDecides.must_fix_used
+    WHY = "the fix changes what the login page promises"
+
+    def setUp(self):
+        super().setUp()
+        self.must_fix_used()
+        self.decide("hold", self.WHY)
+        self.assertIsNone(self.ready())
+        self.assertEqual(self.policy("auto"), "ask")
+        self.assertIn("at", self.task.get("on_hold", {}), "On hold, and when")
+
+    def add(self, labels, terminal):
+        env = {"HC_TERMINAL_ID": "w1"} if terminal else {}
+        with mock.patch.dict(os.environ, env, clear=False), \
+                mock.patch("shepherdr_task.feedback_page.in_agent_terminal", lambda env=None: terminal):
+            return commands.add_round(self.store, self.task, labels)
+
+    def test_an_agents_terminal_cant_add_the_cards_round(self):
+        for labels, terminal in (({}, True), ({"shepherdr.task": self.store.key(self.task)}, True),
+                                 ({"shepherdr.role": "reviewer"}, True), ({"shepherdr.role": "helper"}, True)):
+            with self.assertRaises(Fail, msg=f"{labels} {terminal}"):
+                self.add(labels, terminal)
+        self.assertNotIn("review_rounds_added", self.task, "no round was added")
+        # nor sent on to another machine or run as a job from there, where it would pass for the person's
+        with mock.patch("shepherdr_task.feedback_page.in_agent_terminal", lambda env=None: True):
+            for argv in (["--detach", "review-more", "T-1"], ["--on", "mini", "review-more", "T-1"]):
+                self.assertIsNotNone(overrides.refusal(argv), argv)
+
+    def test_an_agents_merge_anyway_or_close_is_refused_too(self):
+        self.assertIn("On hold", landing.refused(self.store, self.task, argparse.Namespace(by_agent=True)))
+
+    def test_the_persons_tap_adds_it_after_the_hold(self):
+        self.add({}, False)
+        self.assertEqual(self.task["review_rounds_added"], 1)
+        g = self.task["round_grants"][-1]
+        self.assertEqual(g["by"], "person")
+        self.assertGreaterEqual(g["at"], self.task["on_hold"]["at"], "its card says the round was added")
+
+    def done(self, labels=None, **more):
+        """shepherdr-task done, as the command runs it: -> its refusal's words, or None when it closed."""
+        args = argparse.Namespace(id="SHEP-1", folder=None, json=False, by_agent=False, **more)
+        with mock.patch("shepherdr_task.launch.caller_labels", lambda: labels or {}), \
+                mock.patch("shepherdr_task.feedback_page.in_agent_terminal", lambda env=None: bool(labels)):
+            try:
+                commands.cmd_state(args, "done")
+            except Fail as e:
+                return str(e)
+        return None
+
+    def test_an_agent_never_closes_it_with_done(self):
+        """review blocker 1: Close it is the person's: shepherdr-task done from an agent's terminal, the Assistant's, or
+        sent on as an agent's (--by-agent), closes nothing"""
+        self.task["state"] = "ready"   # handed in, On hold (ready took it; this harness checks ready's review alone)
+        for labels in ({"shepherdr.role": "worker", "shepherdr.task": "SHEP-1"}, {"shepherdr.role": "coordinator"},
+                       {"shepherdr.role": "reviewer"}):
+            self.assertIn("Only the person closes", self.done(labels) or "", labels)
+            self.assertEqual(self.task["state"], "ready", labels)
+        with self.assertRaises(Fail) as e:
+            commands.cmd_state(argparse.Namespace(id="SHEP-1", folder=None, json=False, by_agent=True), "done")
+        self.assertIn("Only the person closes", str(e.exception), "--by-agent: an agent's, sent on")
+        self.assertEqual(self.task["state"], "ready")
+        # sent to another machine or run as a job from an agent's terminal, it says so there (cli.main)
+        from shepherdr_task import cli, feedback_page
+        sent = []
+        with mock.patch.object(feedback_page, "in_agent_terminal", lambda env=None: True), \
+                mock.patch.object(cli, "remote", lambda machine, argv: (sent.append(argv), 0)[1]), \
+                mock.patch.object(sys, "argv", ["shepherdr-task", "--on", "vmb", "done", "SHEP-1"]):
+            try:
+                cli.main()
+            except SystemExit:
+                pass
+        self.assertTrue(sent and "--by-agent" in sent[0], sent)
+        # the person's own (their card, their shell) closes it
+        self.assertIsNone(self.done())
+        self.assertEqual(self.task["state"], "done")
+
+    def test_merge_anyway_accepts_only_the_commit_its_card_showed(self):
+        """review blocker 4: accept --on-hold <the card's commit>: a newer hand-in since is refused, not accepted"""
+        self.task["state"] = "ready"
+        shown = self.task["on_hold"]["head"]
+        self.assertIsNone(landing.held_moved(self.task, shown), "the card's own commit: on to the person's accept")
+        self.assertIsNone(landing.held_moved(self.task, shown[:7]), "its short form too")
+        new = self.commit("a newer hand-in")
+        self.head()
+        no = landing.held_moved(self.task, shown)
+        self.assertIn(f"On hold at commit {shown[:7]}", no or "")
+        self.assertIn(new[:7], no)
+        self.assertEqual(landing.refused(self.store, self.task, argparse.Namespace(by_agent=False, on_hold=shown)), no,
+                         "accept says it before anything merges")
+        self.assertIsNotNone(landing.held_moved(self.task, "abc"), "a commit too short to name one")
+        # the command itself, as the card's Merge anyway runs it: refused, nothing merged
+        from shepherdr_task import cli
+        err = io.StringIO()
+        with mock.patch.object(sys, "argv", ["shepherdr-task", "accept", "SHEP-1", "--on-hold", shown]), \
+                mock.patch("shepherdr_task.launch.caller_labels", lambda: {}), \
+                mock.patch("shepherdr_task.feedback_page.in_agent_terminal", lambda env=None: False), \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(), 1)
+        self.assertIn(f"On hold at commit {shown[:7]}", err.getvalue())
+        self.assertEqual(self.task["state"], "ready")
+        self.assertFalse(self.task.get("merged") or self.task.get("accepted_at"))
+
+
+class OnHoldWhyKeepsItsLines(Base):
+    """review blocker 3: a hold's why keeps its own line breaks, from the Assistant's answer to what its card gets (the
+    heading is its first line, the rest under it); any other answer stays one line"""
+
+    must_fix_used = ShepherdrDecides.must_fix_used
+    WHY = "Its last fix changes the refund rules,   unreviewed.\n\nThe fix rounds down.\nI recommend one more review round."
+    KEPT = "Its last fix changes the refund rules, unreviewed.\nThe fix rounds down.\nI recommend one more review round."
+
+    def test_shepherdr_task_answer_land_hold_keeps_them_to_the_task(self):
+        """the Assistant's own command (shepherdr-task answer --land hold), then the policy: on_hold.why whole"""
+        from shepherdr_task import asks
+        self.must_fix_used()
+        a = self.task["ask"]
+        args = argparse.Namespace(id="SHEP-1", folder=None, json=False, wait=a["id"], text=self.WHY, land="hold",
+                                  settled=False, follow_up=None, review_more=False, final_check=None)
+        with mock.patch.object(asks, "open_store", lambda args, write=True, wait=None: self.store), \
+                mock.patch.object(asks, "caller", lambda: {"shepherdr.role": "coordinator"}), \
+                mock.patch.object(asks, "say", lambda *x, **k: None), \
+                mock.patch.object(asks, "worker_of", lambda s, t: None):   # its worker: none live here, the answer kept
+            asks.cmd_answer(args)
+        self.assertEqual(self.policy("auto"), "ask")
+        self.assertEqual(self.task["on_hold"]["why"], self.KEPT)
+        self.assertEqual(landing.on_hold_line(self.task), "On hold: " + " ".join(self.KEPT.split()),
+                         "its row's line, its refusals: one line, as before")
+
+    def test_any_other_answer_stays_one_line(self):
+        self.assertEqual(landing.answer_words("a  b\n\n c ", "hold"), "a b\nc")
+        self.assertEqual(landing.answer_words("a  b\n c", "merge"), "a b c")
+        self.assertEqual(landing.answer_words("a\nb", None), "a b", "an ordinary answer: one line, as before")
+
+
 class OldTasksAndRetiredKeys(Base):
 
     def test_a_task_briefed_before_keeps_its_old_path(self):
@@ -399,7 +538,9 @@ class TheSwitches(unittest.TestCase):
     def test_on_hold_line_is_the_apps(self):
         with open(os.path.join(ROOT, "core", "tasks.js")) as f:
             js = f.read()
-        self.assertIn("return `On hold: ${h.why || \"" + landing.UNDECIDED + "\"}`;", js)
+        self.assertIn("return `On hold: ${String(h.why || \"\").split(/\\s+/).filter(Boolean).join(\" \") || \""
+                      + landing.UNDECIDED + "\"}`;", js)
+        self.assertEqual(landing.on_hold_line({"on_hold": {"why": "a\nb  c"}}), "On hold: a b c", "one line, as the app's")
         self.assertIsNone(landing.on_hold_line({"on_hold": {"why": "x", "head": "a"}, "head": "b"}), "another commit")
         self.assertEqual(landing.on_hold_line({"on_hold": {}}), "On hold: " + landing.UNDECIDED)
 

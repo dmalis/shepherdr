@@ -125,7 +125,8 @@ export const ON_HOLD_NEXT = "Next: read why, then Accept merges it as it is, or 
 export function onHoldLine(task) {
   const h = task.on_hold;
   if (!h || typeof h !== "object" || (h.head && task.head && h.head !== task.head)) return null;
-  return `On hold: ${h.why || "its Assistant couldn't decide its landing"}`;
+  // one line, as a row shows it: its why keeps its own lines for its card (onHoldWhy)
+  return `On hold: ${String(h.why || "").split(/\s+/).filter(Boolean).join(" ") || "its Assistant couldn't decide its landing"}`;
 }
 
 // Ready only when the person must act (SHEP-175), as shepherdr-task's ready_wait(): a task said ready is Ready (and its
