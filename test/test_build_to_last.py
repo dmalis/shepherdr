@@ -17,6 +17,7 @@ from shepherdr_task import assistant_settings, build_to_last, switch_offer  # no
 import shepherdr_task.settings as settings_mod  # noqa: E402
 import test_shepherdr_task  # noqa: E402  (its classes reused below, never imported by name: they would run here too)
 import test_review_records  # noqa: E402
+import test_project_vision  # noqa: E402
 
 # #794's words, as the issue gives them
 WORKER = ("Build for the next change, not only this one. Before you write, find the code that already owns this and change "
@@ -39,9 +40,16 @@ PROMPT = ("Each gets a short title for the person and a full prompt: the goal, t
 KEEP = ("A ready task's follow-ups about the code's shape (a second way to do one thing, a wrong name, a test that proves "
         "little) are kept, not dropped. When two tasks leave one in the same area, add one small cleanup task for that area "
         "with both in its brief and don't start it: it waits under Up next. Say so in one line. Never ask about it.")
+# P5 and P6 condensed for the Assistant's session note, as its Assistant decided on review (the note shares Claude
+# Code's 10,000-character hook cap with the project's vision), naming the command with the full text
+CONDENSED = ("briefs name the code that owns the area, its interface and the project's words, read from the code (ask the "
+             "person only decisions); one behaviour per task, a plan task first if too big. Keep a ready task's shape "
+             "follow-ups; two in one area: one cleanup task, unstarted.")
+ROW = f"- Build to last: on (advice): {CONDENSED} Full text: `shepherdr-task build-to-last --folder <repo>`"
 # a phrase of each that names no skill and isn't in upstream's templates
 MARKS = ("Build for the next change", "read the change as whoever changes this area next",
-         "one behaviour through every layer it needs", "follow-ups about the code's shape")
+         "one behaviour through every layer it needs", "follow-ups about the code's shape",
+         "briefs name the code that owns the area")
 
 
 class TheBrief(unittest.TestCase):
@@ -157,8 +165,8 @@ class TheAssistantsNote(unittest.TestCase):
         row = self.rows({})["build_to_last"]
         self.assertEqual((row["label"], row["value"], row["by"]), ("Build to last", "on", None))
         note = assistant_settings.block(list(self.rows({}).values()))
-        self.assertIn("- Build to last: on (advice: Shepherdr doesn't check it). When you split an ask into tasks: "
-                      f"{SPLIT} {PROMPT} {KEEP}", note)
+        self.assertIn(ROW + "\n", note)
+        self.assertLess(len(ROW), 360)   # the Assistant's bound: about 350 characters of words
         # in the Working group, after Proof, as Settings › Tasks shows it
         keys = list(self.rows({}))
         self.assertEqual(keys[keys.index("proof") + 1], "build_to_last")
@@ -183,6 +191,96 @@ class TheAssistantsNote(unittest.TestCase):
         self.assertIn("Build to last: on (advice: tasks build for the next change too, and reviewers read for it)", working)
         for mark in MARKS:
             self.assertNotIn(mark, text)
+
+
+class TheSessionNoteAndAVision(test_project_vision.Base):
+    """The Assistant's session note beside its project's vision: Claude Code keeps a hook's context whole only up to
+    10,000 characters, so Build to last's row never keeps a vision out or puts the note over it."""
+
+    def note(self, agent="codex"):
+        from shepherdr_task import assistant_settings as a
+        k = {"labels": {"shepherdr.role": "coordinator", "shepherdr.space": "sp1", "shepherdr.agent": agent}}
+        self.patch(a, "hc_json", lambda *x: k)
+        self.patch(a, "run", lambda *x, **y: None)
+        self.patch(a, "space_folder", lambda space, d=None: self.main)
+        note = a.session_note("t1")
+        self.assertLessEqual(len(note) + a.HOOK_WORDS, a.NOTE_MAX)
+        return note
+
+    def test_without_a_vision_the_note_has_the_condensed_words(self):
+        self.assertIn(ROW + "\n", self.note())
+
+    def test_a_short_vision_stays_whole_and_the_row_names_only_the_command(self):
+        from shepherdr_task import vision
+        self.put(self.main, "VISION.md", test_project_vision.TEXT)
+        note = self.note()
+        self.assertIn("A calm tool for one developer. Never hide what agents do.", note)
+        self.assertIn("- Build to last: on: run `shepherdr-task build-to-last`\n", note)
+        self.assertNotIn(CONDENSED, note)
+        # within the note's room, never "command" (vision.assistant_gets uses the same short row)
+        self.assertNotEqual(vision.assistant_gets(self.main, "VISION.md", test_project_vision.TEXT, "sp1"), "command")
+        self.use({"everywhere": {"tasks": {"build_to_last": False}}})
+        self.assertIn("A calm tool for one developer.", self.note())
+        self.assertIn("- Build to last: off; ", self.note())
+
+    def test_a_vision_too_long_for_the_note_is_named_and_the_note_stays_under_the_cap(self):
+        # the condensed words stay while they fit beside its fallback line, which names the folder: how long that
+        # is decides it (a throwaway folder's long path doesn't leave the room)
+        self.put(self.main, "VISION.md", test_project_vision.PLAIN + "A line of direction for this project.\n" * 240)
+        note = self.note()   # its own check: within the cap
+        self.assertIn("too long for this note): run `shepherdr-task vision --folder", note)
+        self.assertIn("- Build to last: on", note)
+
+    def test_a_long_folder_path_gives_way_to_the_short_form_never_over_the_cap(self):
+        deep = os.path.join(self.main, *(["a-rather-long-folder-name-for-the-cap"] * 2))
+        os.makedirs(deep)
+        self.put(deep, "VISION.md", test_project_vision.PLAIN + "A line of direction for this project.\n" * 240)
+        self.main = deep
+        note = self.note()   # its own check: within the cap
+        self.assertIn("- Build to last: on: run `shepherdr-task build-to-last`\n", note)
+
+
+class TheCommand(test_project_vision.Base):
+    """`shepherdr-task build-to-last --folder <repo>`: #794's full words for the Assistant, by that repo's setting."""
+
+    def run_it(self, folder=None):
+        import argparse
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            build_to_last.cmd_build_to_last(argparse.Namespace(folder=folder or self.main, space=None, json=True))
+        return json.loads(out.getvalue())
+
+    def test_on_by_default_it_prints_p5_and_p6_whole(self):
+        got = self.run_it()
+        self.assertEqual((got["on"], got["from"], got["text"]), (True, "default", f"{SPLIT} {PROMPT} {KEEP}"))
+
+    def test_off_it_says_so_with_none_of_the_words(self):
+        self.use({"everywhere": {"tasks": {"build_to_last": False}}})
+        got = self.run_it()
+        self.assertEqual((got["on"], got["from"]), (False, "Everywhere"))
+        self.assertNotIn("text", got)
+
+    def test_a_repos_own_value_wins_for_that_repo(self):
+        self.use({"repos": {self.main: {"tasks": {"build_to_last": False}}}})
+        got = self.run_it()
+        self.assertEqual((got["on"], got["from"]), (False, "repo"))
+        self.assertNotIn("text", got)
+        other = os.path.join(self.main, "..", "other")
+        os.makedirs(other)
+        self.assertTrue(self.run_it(other)["on"])   # another folder keeps the default
+
+    def test_the_command_line_runs_it(self):
+        import contextlib
+        import io
+        from unittest import mock
+        from shepherdr_task import cli
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["shepherdr-task", "build-to-last", "--folder", self.main]), \
+                contextlib.redirect_stdout(out):
+            cli.main()
+        self.assertIn("When you split an ask into tasks: " + SPLIT, out.getvalue())
 
 
 class TheTemplatesStayUpstreams(unittest.TestCase):

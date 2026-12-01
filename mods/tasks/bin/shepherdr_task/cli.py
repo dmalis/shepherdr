@@ -995,6 +995,14 @@ def main():
     c.add_argument("--json", action="store_true")
     c.add_argument("--text", action="store_true", help="with --json: its text too")
     c.set_defaults(fn=lambda a: __import__("shepherdr_task.vision", fromlist=["cmd_vision"]).cmd_vision(a))
+    # dmalis/shepherdr#794: Build to last's full words for the Assistant, by the repo's own setting
+    c = sub.add_parser("build-to-last", help="Build to last's advice for splitting an ask into tasks, for a repo: the "
+                                             "full text while it's on there, else that it's off")
+    c.add_argument("--folder", help="the repo the work is in (default: here)")
+    c.add_argument("--space", help="the space whose settings apply (default: none)")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=lambda a: __import__("shepherdr_task.build_to_last", fromlist=["cmd_build_to_last"])
+                   .cmd_build_to_last(a))
     c = sub.add_parser("_task-tmp")  # a task's temp folder, made for the web app's terminal opened before its agent (task_tmp.py)
     c.add_argument("id")
     c.add_argument("--folder")
