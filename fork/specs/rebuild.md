@@ -138,10 +138,10 @@ token, push subscriptions, media).
   not work runs. `--keep` never re-runs a lost program (it leaves a shell), so **one rule:** every `shepherdr-task`
   call runs `--ensure` first (the client path), and so does a per-user timer each minute where a user manager
   exists (a systemd user timer, a launchd agent's `StartInterval`), set up by every install, a task-only machine's
-  copied tools included. Where no user manager exists, a stopped owner with no call to start it shows as a stall,
-  with its cause, until the next call. `--ensure` starts nothing while a rollback's fence is up
-  ([Which way](#which-way-the-core-is-rebuilt)). herdr-core stays the one place the owner runs, and itself stays
-  under the channel's own supervision, which channels.md owns. Turned down: running the owner under systemd or
+  copied tools included. `--ensure` starts nothing while a rollback's fence is up
+  ([Which way](#which-way-the-core-is-rebuilt)). How the owner starts with no user manager and no CLI traffic, and
+  how starts and the fence are ordered, are 5b's must-adds, settled in its design note. herdr-core stays the one
+  place the owner runs, and itself stays under the channel's own supervision, which channels.md owns. Turned down: running the owner under systemd or
   launchd, which would give it two supervisors on a serving machine.
 - **When the owner is down:** herdr-core starts it again, and install health (layer 4) checks it. Reads fall back to
   the files, read-only (as reads take no lock today); a write is refused with words, never done around the owner.
@@ -771,7 +771,11 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
 - **Must add:** #844's items; the #774 gap 1 (Feedback 631898790e, 7a7ef87883, a85f87e2ee; "task list busy" 94
   times; big lists hung status); #821 (redone narrowly: #826 was held for data-loss risks, and its review's failure
   cases become tests); #820's 8 MiB case kept; #599's leftovers that are the store's (a zero-byte copy never counts
-  as a save).
+  as a save). For 5b's design note, one line each, its Codex rounds settle how:
+  - the owner starts with no user manager and no CLI traffic;
+  - starting the owner is admitted one at a time with the rollback's fence, and a start already admitted finishes
+    before the writers stop, that interleaving tested;
+  - the install step starts the owner before its health check.
 - **Proof:** hundreds of done tasks end small and every reader still finds each; a failed save or move loses
   nothing; a 200-task, 8 MiB list reads fast; a rename keeps tasks visible; two writers can't interleave. For 5b:
   only the owner writes (a CLI write with the owner down is refused, never done around it); a caller of another Unix
@@ -781,9 +785,9 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   terminal; each task command's permission holds through the owner as it did through the CLI; **the owner killed
   comes back** with no client and no service: on an idle task-only throwaway machine, the owner killed and then
   herdr-core restarted (leaving a shell), the timer brings it back and a scheduled start runs, with no command
-  typed, on a machine with a user manager and on a task-only one that got copied tools; with no user manager, the
-  stopped owner shows as a stall with its cause and the next call starts it; with the rollback's fence up, neither
-  the timer nor a call starts it; the same on a serving one; on an empty task-only install with no owner running, the first
+  typed, on a machine with a user manager and on a task-only one that got copied tools, and as its design note
+  settles with no user manager; with the rollback's fence up, neither the timer nor a call starts it; the same on
+  a serving one; on an empty task-only install with no owner running, the first
   `shepherdr-task add` starts it and its write succeeds; **the rollback after writes:** with the
   owner having accepted task changes on a populated throwaway copy, the rollback and its down step
   ([Which way](#which-way-the-core-is-rebuilt)) take it back to the previous install tag, that tag's code reads
@@ -876,12 +880,9 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
 - **Two parts, two starts:** the ledger and the gate's decisions start once 3b and 3c land, beside layer 5. The
   holds only the developer may clear (#750, #747, the vision hold) switch over only after 5b's `caller()`, and
   their proof (an agent's clear refused, the developer's accepted) runs then; until that, today's clearing holds.
-- **The exact base is held at the merge, by GitHub:** `land` keeps `--match-head-commit` for the head, and a
-  project with landing on has its base branch's "Require branches to be up to date before merging" rule on, so
-  GitHub itself refuses a merge whose base moved after the gate's last read. Where the rule is off, `decide`
-  returns a hold naming it ("the base isn't pinned at the merge"), never a merge. A base that moved to a commit
-  already in the head's history passes, and is safe by definition: what lands is exactly the reviewed head. Test:
-  the base advanced past the head's history after the final read is refused by GitHub, held, and read again.
+- **The exact base, a must-add for 8's design note** (its Codex rounds settle how): the landing merges only at
+  the exact approved base SHA, the head pinned with `--match-head-commit`; any other base, even one already in
+  the head's history, runs the checks again first.
 - **Must add (#832):** rounds by facts, not wording; `could-not-run` uses no round and never reads passed or must
   fix; the round cap on the ledger, changed only by a recorded act; a decision lapses only for the changed range,
   keyed by reviewed range; the review packet carries every amendment and refuses a cut; research tasks' rounds
