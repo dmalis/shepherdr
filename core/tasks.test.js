@@ -52,6 +52,14 @@ describe("a task's status (as shepherdr-task's task_status)", () => {
     expect(at({ id: 1, state: "running", started: NOW - 600_000, own_work: true }, [{ address: "t1", status: "blocked" }])).toMatchObject({ section: "needs", needs: "asks" });
     expect(at({ id: 1, state: "running", started: NOW - 600_000, own_work: true })).toMatchObject({ section: "needs", needs: "stopped" });
   });
+  test("quiet on a command its worker runs: working, its row says what and since when (dmalis/shepherdr#756)", () => {
+    const since = new Date(NOW).setHours(9, 5, 0, 0);
+    const running = { cmd: "bun test core", since };
+    for (const status of ["working", "idle"])
+      expect(at({ id: 1, state: "running", started: NOW - 3_600_000, running }, [{ address: "t1", status }])).toMatchObject({ section: "working", needs: null, why: "Running bun test core since 9:05" });
+    // its agent gone: stopped, whatever its last command was
+    expect(at({ id: 1, state: "running", started: NOW - 3_600_000, running })).toMatchObject({ section: "needs", needs: "stopped" });
+  });
   test("a machine still loading gives no verdict", () => {
     expect(at({ id: 1, state: "running", started: NOW - 600_000 }, [], false).section).toBe("working");
   });

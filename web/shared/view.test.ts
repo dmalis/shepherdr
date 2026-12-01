@@ -167,7 +167,7 @@ test('needs you: a space\'s tasks under Needs you and Ready for review, and its 
   expect(needsCount(s, 'blog')).toBe(1)
   expect(needsCount(s, 'home')).toBe(4)
   const groups = nowGroups(withAttention(s).tasks)
-  expect(groups.map((g) => [g.name, g.tasks.map((t) => t.id)])).toEqual([['Needs you', ['a', 'b', 'd']], ['Working', ['c', 'f', 'g']], ['Up next', []], ['Done', []], ['Archived', ['e']]])
+  expect(groups.map((g) => [g.name, g.tasks.map((t) => t.id)])).toEqual([['Needs you', ['a', 'b', 'd']], ['Working', ['c', 'f']], ['Paused', ['g']], ['Up next', []], ['Done', []], ['Archived', ['e']]])
 })
 
 test("a space's folder: home as ~, the whole path, another machine named (SHEP-302)", () => {

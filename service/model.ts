@@ -410,7 +410,9 @@ export class Model {
         urgent: isUrgent(task),
         // 3.2: the facts the app works a status out from (service/next.ts enrich), as shepherdr-task keeps them
         // x.startup_wait: the agent its startup wait names, as this hub names it (#560): a Send waits while it has no status
-        x: { startup_wait: asked.trust_ask ?? null, mode: task.mode ?? null, merged: !!task.merged, quiet: task.quiet ?? null, told: task.told ?? null, automation: task.automation ?? null, stopped_by: task.stopped_by ?? null, stopped_why: task.stopped_why ?? null,
+        x: { startup_wait: asked.trust_ask ?? null, mode: task.mode ?? null, merged: !!task.merged, quiet: task.quiet ?? null, told: task.told ?? null, automation: task.automation ?? null, stopped_by: task.stopped_by ?? null, stopped_why: task.stopped_why ?? null, stopped_at: task.stopped_at ?? null,
+          // dmalis/shepherdr#756: what a paused task keeps for its resume (ghnews.resting), said on its row
+          stopped_kept: task.stopped_by === "you" ? [...(task.heads_up ? ["its base moved"] : []), ...(task.pr?.news || task.attention ? ["news on its pull request"] : [])] : null,
           merge_failed: task.merge_failed ?? null, attention_at: task.attention_at ?? null, after: task.after ?? null,
           // dmalis/shepherdr#706: why a queued task can't start by itself (core queueHeld), for its row
           queue_held: queueHeld(task),

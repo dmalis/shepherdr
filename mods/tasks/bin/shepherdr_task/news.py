@@ -24,6 +24,7 @@ from .answered import prompt_answered
 from . import urgent
 from . import wait_record
 from . import stall_history
+from . import running_cmd
 from . import queue_owed
 from . import queue_stall  # dmalis/shepherdr#745
 from . import person_ask  # dmalis/shepherdr#756: answers to the Assistant still to hand over
@@ -63,14 +64,20 @@ def stall_of(task, v, live):
     if v["status"] != "working" or task["state"] != "running" or starting(task):
         return None
     last = activity(task, live)
+    p = task.get("progress") or {}
+    said = isinstance(p.get("left"), (int, float)) and p.get("at")
+    eta, gone = (p["left"] // 60000, (now() - p["at"]) // 60000) if said else (0, 0)
+    # dmalis/shepherdr#756: a command its worker runs (a test run, a build) is work until its own limit, which counts
+    # apart from the quiet timer: its agent's own words meanwhile never hide a command past it
+    cmd = running_cmd.running(live)
+    if cmd:
+        if now() - last >= QUIET_MS or said and gone > eta + max(eta, 20):
+            v["running"] = {"cmd": cmd["cmd"], "since": cmd["since"]}  # the row says so (core/tasks.js)
+        return running_cmd.stall(cmd)
     if now() - last >= QUIET_MS:
         return f"quiet:{last}", f"went quiet: nothing for {(now() - last) // 60000} min"
-    p = task.get("progress") or {}
-    if isinstance(p.get("left"), (int, float)) and p.get("at"):
-        eta = p["left"] // 60000
-        gone = (now() - p["at"]) // 60000
-        if gone > eta + max(eta, 20):
-            return f"late:{p['at']}", f"is far past its time: said {minutes(eta)} left, {minutes(gone)} ago"
+    if said and gone > eta + max(eta, 20):
+        return f"late:{p['at']}", f"is far past its time: said {minutes(eta)} left, {minutes(gone)} ago"
     return None
 
 
@@ -337,6 +344,13 @@ def news_pass(report, folder=None):
                         t["own_work"] = True
                     else:
                         t.pop("own_work", None)
+                    s.dirty = True
+                # dmalis/shepherdr#756: quiet, but its worker runs a command (stall_of): "Running <command> since <time>"
+                if s.write and t.get("running") != v.get("running"):
+                    if v.get("running"):
+                        t["running"] = v["running"]
+                    else:
+                        t.pop("running", None)
                     s.dirty = True
                 # feedback 5e26511521: an open typed ask, told only while its task runs and the person didn't stop it
                 # (`answer` refuses it then; it comes back once the task runs again). A crash or a usage limit keeps it:

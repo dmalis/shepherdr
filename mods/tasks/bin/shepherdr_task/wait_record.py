@@ -341,6 +341,9 @@ def _track(t, v, live, settings, began, wrote, asked):
             return False, None
         if not gone and holds_typed(t, v, wrote):
             return False, None  # Stalls 2d: a typed ask waits on its answer while its worker works on
+        up = w.get("up") if isinstance(w.get("up"), dict) else None
+        if not gone and v.get("stopped_by") == "you" and up and not up.get("settled"):
+            return False, None  # dmalis/shepherdr#756: handed up before the person's Stop: it stays theirs while paused
         how = ("gone" if gone else "paused" if v.get("stopped_by") == "you"
                else "person" if v.get("status") == "needs" and v.get("needs") == "asks" else "moved-on")
         a = open_ask(t)

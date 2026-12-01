@@ -222,13 +222,17 @@ export function place(list, task, { live = [], helpers = [], loaded = true, now 
   // Quiet, but on its own background work (SHEP-53, shepherdr-task's own_work()): a background shell or
   // Monitor still running, or its fresh status line says it waits on CI or a review. Kept on the task
   // by its scheduler (task.own_work); Working, with its own status line.
-  else if (live.length && task.own_work && st === "running") section = "working";
+  // dmalis/shepherdr#756: or a command its worker runs (a test run, a build; task.running, kept by its scheduler from
+  // the process tree): at work until the command's own limit, when the scheduler reports a stall
+  else if (live.length && (task.own_work || task.running) && st === "running") section = "working";
   // Just gone quiet: still Working for GRACE_MS (settles: when it would need the person).
   else if (live.length && quietSince(live) && now - quietSince(live) < GRACE_MS) { section = "working"; settles = quietSince(live) + GRACE_MS; }
   // Quiet without saying ready (shepherdr-task ready): alive, it ended its turn (on what: task.waits);
   // its process gone, the agent stopped.
   else if (live.length) need("reply", task.waits ?? REASONS.reply);
   else need("stopped", REASONS.stopped);
+  // dmalis/shepherdr#756: quiet on a command its worker runs: the row says what, and since when (not a stall)
+  if (section === "working" && !why && st === "running" && live.length && task.running?.cmd) why = runningWords(task.running, now);
   return { list, task, live, status, section, needs, why, ...(settles ? { settles } : {}) };
 }
 
@@ -339,6 +343,9 @@ export function day(ms, now = Date.now()) {
   if (Math.abs(ms - now) < 6 * 86400000) return `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()]} ${hm}`;
   return `${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()]} ${d.getDate()} ${hm}`;
 }
+
+// dmalis/shepherdr#756: a command its worker runs, as its row says it: "Running bun test since 9:05"
+export const runningWords = (r, now = Date.now()) => `Running ${r.cmd} since ${day(r.since, now)}`;
 
 export function ago(ms, suffix = true, now = Date.now()) {
   const m = Math.floor((now - ms) / 60000);

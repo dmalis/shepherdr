@@ -179,6 +179,9 @@ export function taskFacts(task: any, ref?: string): Omit<TaskSettingFacts, "repo
     if (typeof h.head === "string" && /^[0-9a-f]{7,40}$/.test(h.head)) out.onHoldHead = h.head;
     // a review round the person added since it went On hold (review-more from its card): the card says so
     if (num(h.at) && (Array.isArray(t.round_grants) ? t.round_grants : []).some((g: any) => obj(g).by === "person" && (num(obj(g).at) ?? 0) >= h.at)) out.onHoldRound = true;
+    // dmalis/shepherdr#756: since when, for its Needs you action (a new hold is a new one)
+    const at = num(h.at);
+    if (at) out.onHoldAt = at;
   }
   return out;
 }

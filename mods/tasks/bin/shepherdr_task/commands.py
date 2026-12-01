@@ -2276,7 +2276,7 @@ def last_agent(t):
     return t["agents"][-1] if t["agents"] else None
 
 
-def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None, nudge=None):
+def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None, nudge=None, hold_first=False):
     """Starts an agent for the task: the last agent's own session when it's the same kind of agent
     and the session is known; else a fresh one with a handoff. `message` goes after either; `nudge`
     is a resumed session's first message when no `message` is given (a handoff needs none)."""
@@ -2293,7 +2293,8 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
         nudge = marked(nudge)  # dmalis/shepherdr#653: Herdr's own words, never someone writing to an open ask
     try:
         first = message or (nudge if kept else None)
-        out = _start_again(s, t, space, key, argv_json, "\n\n".join(x for x in (first, kept) if x) or None, parent, nudge)
+        out = _start_again(s, t, space, key, argv_json, "\n\n".join(x for x in (first, kept) if x) or None, parent, nudge,
+                           **({"hold_first": True} if hold_first else {}))  # only when set: callers and fakes of the 8-argument shape keep working
     except BaseException:
         put_back(s.key(t), taken)  # kept again, as they were, for the next start
         raise
@@ -2329,7 +2330,7 @@ def restart_argv(s, t, space, key, argv_json):
     return argv
 
 
-def _start_again(s, t, space, key, argv_json, message, parent, nudge):
+def _start_again(s, t, space, key, argv_json, message, parent, nudge, hold_first=False):
     prev = last_agent(t)
     parent = parent_for(parent or (prev or {}).get("parent"), space)
     argv = restart_argv(s, t, space, key, argv_json)
@@ -2340,11 +2341,25 @@ def _start_again(s, t, space, key, argv_json, message, parent, nudge):
     held = still_running_words(s, t)
     if res:
         first = "\n\n".join(x for x in (message or nudge, held) if x) or None
+        if hold_first:
+            return _first_held(s, t, launch(s, t, argv, space, None, parent=parent, resume=res), first), True
         return launch(s, t, argv, space, first, parent=parent, resume=res), True
     message = "\n\n".join(x for x in (message, held) if x) or None
     text = handoff(s, t, prev, parent, argv) + (("\n\n" + message) if message else "")
     t["review_gate"] = True
+    if hold_first:
+        return _first_held(s, t, launch(s, t, argv, space, None, parent=parent), text), False
     return launch(s, t, argv, space, text, parent=parent), False
+
+
+def _first_held(s, t, a, text):
+    """dmalis/shepherdr#756: a task the person paused starts its new agent with no first message (a turn would end the
+    pause, agents.carried_on). Its handoff waits for the resume: held for the task (news.hold for_task, as long as a
+    stopped task's kept messages), sent by held_pass once the person carries it on."""
+    if text and (a or {}).get("address"):
+        from .news import TASK_KEEP_MS, hold
+        hold(a["address"], text, keep_ms=TASK_KEEP_MS, for_task=s.key(t))
+    return a
 
 
 # SHEP-189: what a resumed agent hears first. Its session comes back with no message, so without this
@@ -2428,10 +2443,16 @@ def cmd_switch(args):
             # sat on "Interrupted" with nothing to do. Its worktree and session stay for the new agent.
             end_agent(s, t, old["address"])
             ended.append(old["address"])
+        note = getattr(args, "note", None) or None
+        # dmalis/shepherdr#756: a task the person paused stays Paused on its new agent: no "carry on" nudge (its turn
+        # would end the pause, agents.carried_on), its Stop kept; a note to it carries on, as any message does
+        pause = None if note or t.get("stopped_by") != "you" else {k: t[k] for k in ("stopped_by", "stopped_why", "stopped_at") if k in t}
         try:
-            a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent,
-                                     message=getattr(args, "note", None) or None,
-                                     nudge=None if when_idle else SWITCH_NUDGE)
+            a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=note,
+                                     nudge=None if when_idle or pause else SWITCH_NUDGE, hold_first=bool(pause))
+            if pause:
+                t.update(pause, stopped_turns={})
+                s.dirty = True
         except Fail as e:
             if ended:
                 raise Fail(f"{e} The old agent {ended[0]} already ended: its work is kept, `shepherdr-task resume "

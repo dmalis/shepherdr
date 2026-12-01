@@ -62,7 +62,9 @@ function waitingOf(a: Action): Waiting {
   const base = { at: a.since, place: a.place, ...(a.task ? { task: a.task } : {}), action: a }
   if (a.alert) return { ...base, key: `alert:${a.alert.id}`, type: 'alert', alert: a.alert }
   if (a.need) return { ...base, key: `need:${a.need.chat}:${a.need.id}`, type: 'need', need: a.need }
-  return { ...base, key: a.task ? `task:${a.task}` : a.id, type: a.task ? 'task' : 'need' }
+  // dmalis/shepherdr#756: a question of its own while its task works on (a settings request) is keyed by itself, beside
+  // any other action of its task
+  return { ...base, key: a.task && a.kind !== 'question' ? `task:${a.task}` : a.id, type: a.task ? 'task' : 'need' }
 }
 
 /**

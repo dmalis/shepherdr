@@ -13,10 +13,13 @@ const KINDS = new Set(["reply", "attention", "stopped"]);
 export function waitRecordOf(raw: unknown, needs: string | null | undefined, ref?: string): WaitRecord | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const w = raw as Record<string, unknown>;
-  if (w.outcome || typeof w.id !== "string" || !w.id || !KINDS.has(String(w.kind)) || w.kind !== needs) return undefined;
+  const up = handUpOf(w.up, ref);
+  // dmalis/shepherdr#756: a wait handed up to the person before their Stop stays theirs while the task is paused
+  // (shepherdr_task/wait_record.py keeps it open), though the task itself now says "stopped"
+  const kept = needs === "stopped" && !!up && !up.settled;
+  if (w.outcome || typeof w.id !== "string" || !w.id || !KINDS.has(String(w.kind)) || (w.kind !== needs && !kept)) return undefined;
   const first = Number(w.first), deadline = Number(w.deadline);
   if (!Number.isFinite(first) || first <= 0 || !Number.isFinite(deadline)) return undefined;
-  const up = handUpOf(w.up, ref);
   // Stalls 4b: a reply wait whose worker's words ask nothing (shepherdr_task/wait_record.py statement())
   const statement = w.kind === "reply" && w.statement === true;
   return { id: w.id.slice(0, 64), gen: Math.max(1, Math.floor(Number(w.gen) || 1)), kind: w.kind as WaitRecord["kind"], first, deadline, ...(statement ? { statement: true as const } : {}), ...(up ? { up } : {}) };

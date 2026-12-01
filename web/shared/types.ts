@@ -456,8 +456,9 @@ export interface Task {
   /** its source keeps wait records and this wait's hasn't landed yet: it stays Shepherdr's, quiet, until it does */
   waitPending?: true | number
   /** 3.2, facts the status is worked out from (web/shared/view.ts), never guessed from a screen: */
-  /** the agent stopped: by the person (Stop), by an error or a crash, or at its plan's limit; why, in its own words */
-  stopped?: { by: 'you' | 'error' | 'limit'; why?: string }
+  /** the agent stopped: by the person (Stop), by an error or a crash, or at its plan's limit; why, in its own words;
+   *  at: since when (ms); kept: what a paused one keeps for its resume, in words (dmalis/shepherdr#756) */
+  stopped?: { by: 'you' | 'error' | 'limit'; why?: string; at?: number; kept?: string[] }
   /** what kind of block the agent reports (OSC 7501): none when it gives no kind */
   blocked?: 'permission' | 'question' | 'auth' | 'prompt'
   /** it waits for a Mac's one desktop, which another agent is using */
@@ -2234,6 +2235,8 @@ export interface TaskSettingFacts {
   onHoldRound?: boolean
   /** dmalis/shepherdr#730: the commit it went On hold at: Merge anyway on its card accepts only that one */
   onHoldHead?: string
+  /** dmalis/shepherdr#756: when it was put On hold (ms): its Needs you action's since */
+  onHoldAt?: number
   /** its project's rows where its own space's older settings differ from the folder's first (settings.py repo_own) */
   applies?: AppliesRow[]
   /** its checkout when added; its base, set for it or its project's then */
