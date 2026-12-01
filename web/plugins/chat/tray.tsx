@@ -14,6 +14,7 @@ import { focusBox } from '@client/commands.ts'
 import { I } from '@client/ui.tsx'
 import { assistantDown, openQuestions, type OpenQuestion, type TrayScope } from '@shared/open-questions.ts'
 import type { Snapshot } from '@shared/types.ts'
+import { LandingAnswer, landingPlace } from './landing-answer.tsx'
 import type { QuestionCard } from './cards.tsx'
 import type { handUpOf, HandUpCard } from '@plugins/alerts/hand-up.tsx'
 import './tray.css'
@@ -176,6 +177,8 @@ function HandUpAnswer({ snap, q, parts: { HandUpCard, handUpOf } }: { snap: Snap
 /** a worker's typed ask: its choices, answered in its task's chat (a message of yours there answers it) */
 function TypedAnswer({ snap, q, thread }: { snap: Snapshot; q: OpenQuestion; thread: Thread }) {
   const picks = q.typed?.choices
+  // dmalis/shepherdr#799: a landing decision is answered through its space's Assistant (--land), not in its task's chat
+  if (q.typed?.landing && picks?.length && landingPlace(snap, q.tasks[0])) return <LandingAnswer snap={snap} task={q.tasks[0]} choices={picks} />
   return <InChat snap={snap} task={q.tasks[0]} thread={thread} words={picks?.length ? `Choices: ${picks.join(' / ')}` : undefined} />
 }
 

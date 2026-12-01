@@ -1,0 +1,5 @@
+/* dmalis/shepherdr#799: a wait Shepherdr handles is one line, as a collapsed timeline event: its words cut with an
+   ellipsis there and all of them under the fold; its time and the chevron stay outside the cut */
+.fold.quiet.newsone .ql{display:flex;min-width:0}
+.fold.quiet.newsone .qg{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fold.quiet.newsone .qm{flex:none}

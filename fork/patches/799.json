@@ -1,0 +1,29 @@
+{
+  "issue": 799,
+  "name": "Assistant's waits stay quiet",
+  "files": [
+    "web/plugins/chat/news.ts",
+    "web/plugins/chat/wait-owner.ts",
+    "web/plugins/chat/assistant-waits.css",
+    "web/plugins/chat/client.tsx",
+    "web/plugins/chat/assistant-waits.test.ts",
+    "web/plugins/chat/news.test.ts",
+    "web/plugins/chat/landing-answer.tsx",
+    "web/plugins/chat/landing-answer.test.tsx",
+    "web/plugins/chat/tray.tsx",
+    "service/landing-ask.ts",
+    "service/typed-ask.ts",
+    "web/shared/types.ts",
+    "web/demo/data.ts",
+    "web/demo/serve.ts",
+    "mods/tasks/bin/shepherdr_task/assistant_wait.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "test/test_shepherdr_task.py"
+  ],
+  "tests": [
+    "web/plugins/chat/assistant-waits.test.ts",
+    "web/plugins/chat/news.test.ts",
+    "web/plugins/chat/landing-answer.test.tsx",
+    "test/test_shepherdr_task.py::AssistantWaitWords"
+  ]
+}

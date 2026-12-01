@@ -46,6 +46,7 @@ import { useFileDrag } from './attach.tsx'
 import { holdSuggestion } from './edit-keeps.tsx'
 import './phone-bar.css'
 import './rhythm.css'
+import './assistant-waits.css'
 import { landLaunchShare, putAway, useLanded, watchLastChat } from './share.ts'
 import { openSendTo } from './sendto.tsx'
 import { ReplyPress, repliesHidden, suggestionOf, suggestionsOn } from './suggest.ts'
@@ -61,7 +62,7 @@ import { enterHint, sendsNow } from '@client/enter.ts'
 import { folderRows } from './folder-row.tsx'
 import { Jobs } from './jobs.tsx'
 import { newsRow, type NewsRow } from './news.ts'
-import { waitsOnPerson } from '@shared/needs-you.ts'
+import { rowTheirs } from './wait-owner.ts'
 import { cardsAfter, cardsNow, stillLoading, TRIES, wantsEarlier } from './hold.ts'
 import { onPageReturn } from '@client/viewport.ts'
 import { keepAtEnd, movedUp, rowEdges } from './stick.ts'
@@ -119,7 +120,7 @@ function Did({ a }: { a: TurnActivity }) {
 /** one quiet row, as a turn's "Ran 4 commands", never a bubble: an icon, its words, then muted ones (its time, a
  *  state); with a body, a tap opens it under the row (a long one scrolls in place) and a tap again folds it. Task news
  *  (SHEP-365) and messages between agents (SHEP-368) are drawn with it, one style for both. */
-function QuietRow({ icon, label, meta = [], body, startOpen = false, kind }: { icon: IconName; label: string; meta?: { word: string; tone?: 'red' | 'amber' }[]; body?: ReactNode; startOpen?: boolean; kind: string }) {
+function QuietRow({ icon, label, meta = [], body, startOpen = false, kind }: { icon: IconName; label: ReactNode; meta?: { word: string; tone?: 'red' | 'amber' }[]; body?: ReactNode; startOpen?: boolean; kind: string }) {
   const [open, setOpen] = useState(startOpen)
   const words = (
     <>
@@ -160,7 +161,7 @@ function RecapNote({ text, at, place }: { text: string; at?: number; place: stri
 
 /** a task's news as one quiet row (news.ts newsRow); longer words wait behind its fold */
 function NewsLine({ row, at }: { row: NewsRow; at?: number }) {
-  return <QuietRow kind="news" icon="note" label={row.label} meta={at ? [{ word: clock(at) }] : []} body={row.body ? <div className="qt">{row.body}</div> : undefined} />
+  return <QuietRow kind={row.one ? 'newsone' : 'news'} icon="note" label={row.one ? <span className="qg">{row.label}</span> : row.label} meta={at ? [{ word: clock(at) }] : []} body={row.body ? <div className="qt">{row.body}</div> : undefined} />
 }
 
 /** a message between agents (SHEP-368), in the sender's chat and the receiver's: whom it went to or who sent it, when,
@@ -944,7 +945,7 @@ function Messages({ thread }: { thread: Thread }) {
       // Herdr's news of a task, never a message (SHEP-365): one quiet row under the task's line, or nothing for what
       // the app shows by itself from the task's status (its review card, its Done line)
       const t = taskOf(snap, m.news.task)
-      const row = newsRow(m.news, t ? `the ${taskKind(t).toLowerCase()} ${t.name}` : '', !!t && !!m.news.live && waitsOnPerson(snap, t.id))
+      const row = newsRow(m.news, t ? `the ${taskKind(t).toLowerCase()} ${t.name}` : '', !!t && !!m.news.live && rowTheirs(snap, t.id, m.news.needs))   // dmalis/shepherdr#799: by its own wait
       if (!row) continue
       if (t && !thread.task && t.id !== lastRef) out.push(<TaskRef key={`r:${k}`} id={t.id} title={t.name} t={t} />)
       if (t) lastRef = t.id

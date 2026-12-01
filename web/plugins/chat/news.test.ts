@@ -35,14 +35,15 @@ const kind = (event: string, text: string, needs?: string, live?: boolean) => ({
 
 test("a wait Shepherdr handles reads as its quiet tier, never Needs you", () => {
   expect(newsRow(kind('waiting', '"Research" is waiting: Checks after the rebase are failing', 'attention'), 'Research'))
-    .toEqual({ label: `${S} · Checks after the rebase are failing`, body: '' })
+    .toEqual({ label: `${S} · Checks after the rebase are failing`, body: 'Checks after the rebase are failing', one: true })
   expect(newsRow(kind('waiting', '"Research" is waiting: Done? Shall I open the pull request?', 'reply'), 'Research')?.label)
     .toBe(`${S} · Done? Shall I open the pull request?`)
   // a stop on an error: its error text
   expect(newsRow(kind('failed', '"Research" failed: Agent stopped', 'stopped'), 'Research')?.label).toBe(`${S} · Agent stopped`)
-  // longer words wait behind the fold, the label still the tier's
-  expect(newsRow(kind('waiting', `"Research" is waiting: ${LONG}`, 'reply'), 'Research')).toEqual({ label: S, body: LONG.trim() })
-  expect(newsRow(kind('waiting', '"Research" is waiting', 'reply'), 'Research')).toEqual({ label: S, body: '' })
+  // its words always wait behind the fold, the label the tier's and their gist (dmalis/shepherdr#799)
+  expect(newsRow(kind('waiting', `"Research" is waiting: ${LONG}`, 'reply'), 'Research'))
+    .toEqual({ label: `${S} · The proof was listed under the scratchpad folder, so ready said there was no…`, body: LONG.trim(), one: true })
+  expect(newsRow(kind('waiting', '"Research" is waiting', 'reply'), 'Research')).toEqual({ label: S, body: '', one: true })
 })
 
 test("only the person's wait says Needs you: a prompt on its agent's own screen", () => {
