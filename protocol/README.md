@@ -24,22 +24,43 @@ The schemas are JSON Schema draft-07, the version AsyncAPI 3.1 must support.
 ## How to read it
 
 Start with one fixture, `fixtures/question.json`. Each step is one message and what must happen: `accepted`,
-`duplicate`, `invalid`, or `{"refused": "<reason>"}`, then the conversations' states after it, and how the message
-`reaches` each recipient (`wake`, `next-turn`, `screen`, or `held`). Then read the kinds that fixture uses in
+`duplicate`, `invalid`, or `{"refused": "<reason>"}`, then the states after it of the ids the step names (a
+conversation, or a fact another one superseded; ids it doesn't name aren't checked), and how the message `reaches` each
+recipient (`wake`, `next-turn`, `screen`, or `held`). A step may also name its `caller`, the caller check's answer
+(#750), which replaces the message's `from` whatever it says; and an `invalid` step over a length limit names it in
+`limit`: the field, its limit and the length it got. A body is never limited: it is taken whole. Then read the kinds that fixture uses in
 `kinds.json`, and their payloads in `schemas/acts/`.
 
 A message is checked in this order, and the first failure is the answer:
 
 1. `v` is this protocol's version or older, else `unsupported-version`.
 2. `kind` is in `kinds.json`, else `unknown-kind`.
-3. The envelope matches its schema and its kind belongs to its act, else `invalid`.
+3. The envelope matches its schema and its kind belongs to its act, else `invalid` (naming any field over its
+   limit).
 4. A known `id`: the same contents is `duplicate` (the first answer again); other contents is `same-id-other-print`.
 5. The sender's position is in the kind's `from`, and its profile `sends` it, else `wrong-sender`.
 6. Each recipient's position is in the kind's `to` and its profile `receives` it; staff never writes to the
    developer, and to other staff only in its own task. Else `wrong-recipient`.
 7. `re` names a known conversation (on an inform: a known message, nothing more), else `unknown-conversation`; the act or kind can act on it and the outcome is
    one its kind allows, else `wrong-target`; it is still open, else `closed`; the sender may make this move, else
-   `not-allowed`; a landing answer names its exact head and base, else `stale`.
+   `not-allowed`; a landing answer names its exact head and base, and an amend the next revision (the brief is 1,
+   each amend one more), else `stale`; a `done` result has no open request or hand-in under it (a review round, a
+   candidate), else `open-under`.
+
+Which states each act moves a conversation from and to is one table, the `moves` of each act in `kinds.json`
+(accept moves only `open` to `accepted`, so a second commitment is `closed`), and an opener's `supersedes` says
+which states a newer opener may replace (only `open`: committed work can't be replaced); both readers take it from
+there.
+The sender is always the caller check's answer: the contract has no way to take a message without one, and a
+message's own `from` is replaced by it. Numbers have one domain, the double JavaScript holds: every number becomes the
+nearest double before any check (`2^53 + 1` is `2^53`), and one no double holds (`1e400`) is `invalid`. A message's
+print is canonical JSON with each number as JavaScript writes it (`3800.0` is `3800`, `10^21` is `1e+21`), so a retry
+has one print in both languages. G7's stall limits are `kinds.json`'s
+`stall_limits`: every agent state, mark and held cause, in minutes or an explicit `null`.
+
+On an inform, `re` names any known message (a reply to a chat, a fact about a task), never a conversation it
+moves; `supersedes` names an earlier fact of the same kind, sender and `coalesce` keys, which becomes `superseded`.
+On an opener, `supersedes` names a live opener of the same kind and sender, which becomes `superseded`.
 
 ## How a message is typed into an agent
 
@@ -66,8 +87,9 @@ A role is one file in `roles/` (or, for a plug-in, its own folder of profiles). 
 1. Pick its position: `staff` for every role but the built-in Assistant. Its scope: `task` (one or more per task,
    like a reviewer) or `project` (one per project, like an advisor).
 2. Set `writes`: `none` unless it is the task's one writer. A task has one writer, the worker.
-3. List the kinds it `sends` and `receives`, from `kinds.json`. A staff role can't send a kind only the Assistant or
-   Shepherdr sends; `role.schema.json` refuses it.
+3. List the kinds it `sends` and `receives`, from `kinds.json`. Each kind's `from` and `to` say which positions
+   may: a staff role listing a kind only the Assistant or Shepherdr sends is refused by the contract, from
+   `kinds.json` alone (`role.schema.json` checks only the profile's shape).
 4. Add `subscribes` only for what it must see without being addressed, within its scope.
 5. Add a fixture that plays it: what it may do, and what it is refused. `fixtures/researcher.json` and
    `fixtures/advisor.json` are the pattern: both added with no other change, and both refused the developer's yes.
@@ -92,14 +114,19 @@ move it to `retired`, saying where its traffic went.
 Every set of values code matches is an enum here, never a free string: acts, kinds, a card's actions, verdicts,
 outcomes, recipient marks, agent states, conversation states, hold causes, delivery classes (most in
 `schemas/common.schema.json`). A card's option carries an `action` from that enum beside its `label`; the label is
-only what is shown, and code matches the action. A new value goes into the schema first; task A generates the
-TypeScript (`as const` unions) and Python (`Enum`) types from these files, and a repo rule refuses the same value as
-a raw string anywhere else.
+only what is shown, and code matches the action. A new value goes into the schema first, then `bin/protocol-gen`
+writes the Python `Enum`s (`mods/tasks/bin/shepherdr_task/protocol_gen.py`) and the TypeScript `as const` unions
+(`web/shared/protocol-gen.ts`), with this folder's data inside so an installed copy needs no `protocol/`. Both are
+checked in; CI fails when they differ from a fresh generation (`bin/protocol-gen --check`). A repo rule
+(`test/test_repo.py`, ClosedSets) refuses the same value compared as a raw string in code that uses the contract.
 
 ## Checking it
 
 Every fixture must validate against `schemas/fixture.schema.json`, every message in it against
 `schemas/envelope.schema.json`, every profile against `schemas/role.schema.json`, and `kinds.json` against
-`schemas/kinds.schema.json`; then each step must give its named answer. The communication core's task A builds that
-check in Python and TypeScript, both reading these files, and runs it in the repo's tests. Until then the files are
-the reference and the spec's build order is the plan.
+`schemas/kinds.schema.json`; then each step must give its named answer. The contract does it in both languages,
+`mods/tasks/bin/shepherdr_task/protocol.py` and `service/protocol/contract.ts`, each with the same small checker for
+the subset of JSON Schema these files use (a keyword outside it is refused, not skipped). `test/test_protocol.py`
+plays every fixture in both and compares every step's answer; it also runs the contract's lint, which keeps the set
+small: every act has a kind, every kind a reader, every opener a closer that can carry its outcomes, no staff-only
+kind goes to the developer, and `limits` agree with the schemas.

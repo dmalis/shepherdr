@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "role.schema.json",
   "title": "A role profile",
-  "description": "What one role sends, receives and subscribes to, as data. A new role (a researcher, a planner, a tester) is one such file: no core change. A profile grants no authority: it can't name the developer or Shepherdr, only the built-in assistant holds the assistant position, and every other role is staff, which reports to its project's Assistant and can never write to the developer.",
+  "description": "What one role sends, receives and subscribes to, as data. A new role (a researcher, a planner, a tester) is one such file: no core change. A profile grants no authority: it can't name the developer or Shepherdr, only the built-in assistant holds the assistant position, and every other role is staff, which reports to its project's Assistant and can never write to the developer. Which kinds a position may send or receive is kinds.json's alone: the contract checks each listed kind against its from and to, so this schema holds no list of kinds.",
   "type": "object",
   "required": ["role", "position", "scope", "writes", "sends", "receives", "about"],
   "additionalProperties": false,
@@ -40,10 +40,6 @@
       "if": {"properties": {"role": {"const": "assistant"}}},
       "then": {"properties": {"position": {"const": "assistant"}, "scope": {"const": "project"}}},
       "else": {"properties": {"position": {"const": "staff"}}}
-    },
-    {
-      "if": {"properties": {"position": {"const": "staff"}}},
-      "then": {"properties": {"sends": {"not": {"contains": {"enum": ["hand-up", "proposal", "landing", "prompt", "setting", "hold", "resume", "amend"]}}}}}
     }
   ]
 }

@@ -10,13 +10,13 @@
   },
   "acts": {
     "inform": {"opens": false, "on": [], "moves": null, "earns": "Carries a fact or words with no obligation. Never asks for a reply turn."},
-    "ask": {"opens": true, "on": [], "moves": "none -> open", "earns": "Opens an obligation to answer (information or a decision). The one way to need someone's answer."},
-    "request": {"opens": true, "on": [], "moves": "none -> open", "earns": "Opens an obligation to do work, apart from answering, so 'agreed' and 'done' are two facts."},
-    "accept": {"opens": false, "on": ["request"], "moves": "open -> accepted", "earns": "The recipient committed to the work (a task was made for it). Only where the kind allows it."},
-    "submit": {"opens": true, "on": [], "moves": "none -> open", "earns": "Hands over a candidate for evaluation (a hand-in). A newer candidate supersedes the older."},
-    "resolve": {"opens": false, "on": ["ask", "request", "submit"], "moves": "open|accepted -> closed", "earns": "Closes an obligation exactly once, with an outcome from the opener's kind."},
-    "direct": {"opens": false, "on": ["request"], "moves": "applies a revision to open|accepted work", "earns": "Changes running work: hold, resume, amend. Enforced by Shepherdr where it can be, typed to the agent where only it can follow."},
-    "withdraw": {"opens": false, "on": ["ask", "request", "submit"], "moves": "open|accepted -> withdrawn", "earns": "The opener takes its own obligation back, with why and what already happened."}
+    "ask": {"opens": true, "on": [], "moves": {"from": [], "to": "open", "supersedes": {"from": ["open"], "to": "superseded"}}, "earns": "Opens an obligation to answer (information or a decision). The one way to need someone's answer."},
+    "request": {"opens": true, "on": [], "moves": {"from": [], "to": "open", "supersedes": {"from": ["open"], "to": "superseded"}}, "earns": "Opens an obligation to do work, apart from answering, so 'agreed' and 'done' are two facts."},
+    "accept": {"opens": false, "on": ["request"], "moves": {"from": ["open"], "to": "accepted"}, "earns": "The recipient committed to the work (a task was made for it). Only where the kind allows it."},
+    "submit": {"opens": true, "on": [], "moves": {"from": [], "to": "open", "supersedes": {"from": ["open"], "to": "superseded"}}, "earns": "Hands over a candidate for evaluation (a hand-in). A newer candidate supersedes the older."},
+    "resolve": {"opens": false, "on": ["ask", "request", "submit"], "moves": {"from": ["open", "accepted"], "to": "closed"}, "earns": "Closes an obligation exactly once, with an outcome from the opener's kind."},
+    "direct": {"opens": false, "on": ["request"], "moves": {"from": ["open", "accepted"], "to": null}, "earns": "Changes running work: hold, resume, amend. Enforced by Shepherdr where it can be, typed to the agent where only it can follow."},
+    "withdraw": {"opens": false, "on": ["ask", "request", "submit"], "moves": {"from": ["open", "accepted"], "to": "withdrawn"}, "earns": "The opener takes its own obligation back, with why and what already happened."}
   },
   "rules": {
     "from-is-the-caller": "Delivery sets from from the caller check (#750). A from the caller wrote is never trusted, and no field can claim another party's words.",
@@ -36,7 +36,7 @@
     "screen": "Never enters an agent's context. The developer's screen and messagesOf only."
   },
   "refusals": {
-    "invalid": "The envelope does not match its schema.",
+    "invalid": "The envelope does not match its schema. A field over its length limit is named, with the limit and the length it got (G8); a body is never limited: over the inline limit it travels as a reference.",
     "unsupported-version": "The envelope's version is newer than this machine's protocol.",
     "unknown-kind": "The kind is not in this registry.",
     "wrong-sender": "The sender's position may not send this kind, or its role profile does not list it.",
@@ -46,7 +46,8 @@
     "not-allowed": "The sender may not close, accept, withdraw or direct this conversation (the kind's rule, or may_settle now).",
     "closed": "The conversation is already closed, withdrawn or superseded; the result names what closed it.",
     "same-id-other-print": "A message with this id and different contents exists.",
-    "stale": "The act names an older revision or head and base than the conversation's current one."
+    "stale": "The act names an older revision or head and base than the conversation's current one, or an amend skips a revision.",
+    "open-under": "A done result for work that still has an open request or hand-in under it (a review round, a candidate): those close first, so done always has its landing."
   },
   "kinds": {
     "chat": {
@@ -119,7 +120,7 @@
     "task": {
       "act": "request", "from": ["assistant"], "to": ["staff"], "delivery": "wake",
       "resolved_with": ["result"], "outcomes": ["done", "declined", "failed"],
-      "resolve_by": ["shepherdr", "assistant"], "withdraw_by": ["sender"], "accept": false, "directable": true,
+      "resolve_by": ["shepherdr", "assistant"], "withdraw_by": ["sender"], "accept": false,
       "wakes": {"party": "sender", "on": ["failed"]},
       "earns": "The work itself, with its brief by reference: every other conversation of a task hangs under it.",
       "today": "the brief (first message)"
@@ -232,5 +233,14 @@
     "option_label_chars": 80,
     "summary_chars": 300,
     "review_packet_inline_chars": 4000
+  },
+  "stall_limits": {
+    "about": "G7: how long each state, mark and held cause may last before it shows as stalled, in minutes from its own since when; null is an explicit none. A limit only shows: it never sends, drops or stops anything.",
+    "agent_state": {"starting": 3, "working": 20, "asking": null, "resting": null, "gone": null},
+    "agent_state_notes": {"working": "From the last sign of progress. While the agent runs a command of its own, that command's own limit applies instead (running_cmd.py's CMD_MAX_MS), never this one.", "asking": "Already a need from its first second (the prompt card, or G9's need).", "resting": "A resting agent with an open conversation it must act on is a stall from a fact, at once, not from a limit.", "gone": "Already shown as gone; its open work is a need."},
+    "mark": {"pending": null, "held": null, "typed": 2, "unknown": 2, "taken": null, "failed": null, "withdrawn": null},
+    "mark_notes": {"pending": "Tried at once; a row that stays pending is a held or unknown one by the next event.", "held": "By its cause: held_cause."},
+    "held_cause": {"working": 30, "prompt-open": null, "developer-typing": 10, "starting": 10, "unreachable": 10, "not-fetched": 10, "no-agent": 10, "not-safe": null, "too-old": 10},
+    "held_cause_notes": {"prompt-open": "Already a need from its first second: the prompt card.", "not-safe": "Already a need from its first second: G9's need to the Assistant.", "starting": "Also follows the starting limit."}
   }
 }

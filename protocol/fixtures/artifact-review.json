@@ -35,7 +35,7 @@
     {
       "note": "The verdict is for that version: a newer version of the artifact needs its own round.",
       "message": {"v": 1, "id": "review-result:SHOP-12:1:1:1", "act": "resolve", "kind": "review-result", "from": "reviewer:SHOP-12#1", "to": ["worker:SHOP-12", "assistant:shop"], "re": "review:SHOP-12:1:1", "made": "2026-12-01T15:02:00Z",
-        "payload": {"outcome": "pass", "round": 1, "slot": 1, "attempt": 1, "findings": [],
+        "payload": {"outcome": "pass", "round": 1, "rounds_max": 1, "final": true, "slot": 1, "attempt": 1, "findings": [],
           "artifact": {"id": "artifact:SHOP-12-compare", "rev": "a1a1a1a1", "title": "Payment providers compared"}}},
       "expect": "accepted", "state": {"review:SHOP-12:1:1": "closed", "hand-in:SHOP-12:a1a1a1a1": "open"},
       "reaches": {"worker:SHOP-12": "next-turn", "assistant:shop": "next-turn"}

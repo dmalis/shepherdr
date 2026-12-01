@@ -39,6 +39,7 @@
       "type": "string",
       "enum": ["approve", "deny", "dont-ask-again", "merge", "fix", "follow-up", "hold", "close", "send-again", "undo"]
     },
+    "held_cause": {"description": "Why a message is held for one recipient (a held mark's cause, Delivery's closed list): working, its own prompt is open, the developer is typing there, starting, its machine is unreachable, its machine hasn't fetched it, no agent in that role, not safe to type there, that machine's Shepherdr is too old.", "type": "string", "enum": ["working", "prompt-open", "developer-typing", "starting", "unreachable", "not-fetched", "no-agent", "not-safe", "too-old"]},
     "hold_cause": {"description": "Why work is held, as code matches it; the reason is its words.", "type": "string", "enum": ["waits-on-task", "waits-on-answer", "developer-asked", "base-moving", "other"]},
     "option": {
       "description": "One choice of a question, hand-up, landing or proposal: a stable id, its words, what it changes (#571), and, on a card the code acts on, its action. A question's own choice ids are the asker's data: code never branches on them, only on an action.",
