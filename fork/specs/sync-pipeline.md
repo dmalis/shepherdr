@@ -10,13 +10,14 @@ own merges ([Installing our own merges](#installing-our-own-merges)) and the ste
 install, health, rollback, finish, holds). A new upstream release is read and filed as issues of ours instead
 (upstream-releases skill, `fork/bin/release-check`). Where this spec says a release is taken, read it as history.
 
-The schedules, applied by this space's Assistant after the change merges (they change the live schedules):
+The schedules, applied by this space's Assistant from the space's folder after the change merges (they change the
+live schedules; with no `--space`, the new one's runs start in the Assistant's own space):
 
 ```
-shepherdr-task auto add "Read upstream releases" --when "every 4 hours" --space <the space> --here --fold \
+shepherdr-task auto add "Read upstream releases" --when "every 4 hours" --here --fold \
   --check "fork/bin/release-check" \
   --prompt "Follow the upstream-releases skill. The schedule's check lists the releases to read."
-shepherdr-task auto rm <"Upstream sync">
+shepherdr-task auto rm "Upstream sync"
 ```
 
 The new one runs in the space's folder, like "Watch upstream issues": its check reads `.private/` there, and its run

@@ -45,8 +45,11 @@ class ReleaseCheck(unittest.TestCase):
             git(self.upstream, "tag", "-a", name, "-m", name)
 
     def record(self, read):
+        self.record_raw(json.dumps({"read": read}))
+
+    def record_raw(self, text):
         with open(os.path.join(self.private, "upstream-releases.json"), "w") as f:
-            f.write(read if isinstance(read, str) and not read.startswith("v") else json.dumps({"read": read}))
+            f.write(text)
 
     def run_check(self):
         r = subprocess.run([sys.executable, CHECK, "--dir", self.private, "--repo", self.space],
@@ -69,12 +72,22 @@ class ReleaseCheck(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("no release recorded as read yet", out)
 
-    def test_a_record_that_names_no_release_is_a_failed_check(self):
+    def test_a_record_that_cant_be_read_is_a_failed_check(self):
         self.tag("v3.2.31")
-        self.record("{not json")
-        code, out, err = self.run_check()
-        self.assertEqual((code, out), (255, ""))
-        self.assertIn("upstream-releases.json can't be read", err)
+        for text in ("{not json", "[]"):
+            self.record_raw(text)
+            code, out, err = self.run_check()
+            self.assertEqual((code, out), (255, ""), text)
+            self.assertIn("upstream-releases.json can't be read", err)
+
+    def test_a_record_that_names_no_release_is_a_failed_check_never_nothing_to_do(self):
+        """A failed check (255) is said by the scheduler; 1 would skip every new release silently."""
+        self.tag("v3.2.32")
+        for read in (32, None, "3.2.31", "latest"):
+            self.record(read)
+            code, out, err = self.run_check()
+            self.assertEqual((code, out), (255, ""), read)
+            self.assertIn("names no release", err)
 
     def test_an_upstream_remote_that_isnt_upstream_is_a_failed_check(self):
         self.tag("v3.2.32")

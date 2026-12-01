@@ -38,7 +38,7 @@ def last_read(path):
         return None
     except (ValueError, AttributeError):
         raise Failed(f"{RECORD} can't be read")
-    if version_of(read) is None:
+    if not isinstance(read, str) or version_of(read) is None:
         raise Failed(f"{RECORD} names no release (vX.Y.Z)")
     return read
 

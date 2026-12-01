@@ -30,10 +30,21 @@ For each release, its notes (`gh release view <tag> -R eliasstravik/shepherdr --
 3. **Features and changes** that fit VISION.md and the person's open issues.
 
 An item is **worth taking** when our Shepherdr has the same problem, or the feature serves VISION.md, and we don't
-already do it. Before filing, check our own record: `git log origin/main --oneline -i --grep <word>`, and
-`shepherdr-task triage gate --folder <this space> --title "<line>" --details "<what upstream changed>"` (read only).
-Anything but "new" files nothing: a task already on it gets the news (`shepherdr-task reply`), an open issue gets the
-upstream release as a comment. Everything else is **left**: note it for the report, in a few words with why.
+already do it. Everything else is **left**: note it for the report, in a few words with why.
+
+Before filing one, check our own record: `git log origin/main --oneline -i --grep <word>`, then
+`shepherdr-task triage gate --folder <this space> --json --title "<line>" --details "<what upstream changed>"` (read
+only). Every item ends **settled**, by its `go`:
+- `post` (its words start "New"): file it (step 3).
+- `attach`: a task is on it: give it the news (`shepherdr-task reply`).
+- `comment`: an open issue has it: comment the upstream release and commit on it.
+- `held`: it may be fixed already (the commit or issue it names): read that. Fixed: left, with that name. Not
+  fixed: file it, naming the one you read.
+- `maybe`: read the candidates it names. One is the same: comment there. None is: file it.
+- The gate fails ("GitHub couldn't be read"): the item stays **open**. Try once more; still failing, stop the run
+  here (step 4).
+
+A release is **read** only when every one of its items is settled.
 
 ## 3. File what is worth taking
 
@@ -53,10 +64,12 @@ once").
 
 ## 4. Record and report
 
-1. After every release was read and its issues filed, write the newest release read to
-   `.private/upstream-releases.json`, `{"read": "vX.Y.Z"}`. A run that stopped part way writes the last release it
-   finished, so the next run starts after it.
+1. Write the newest release that is **read** (step 2), oldest first with no gap, to
+   `.private/upstream-releases.json`, `{"read": "vX.Y.Z"}`. A release with an item still open, or a `gh issue create`
+   that failed, is not read: the record stays before it, so the next run reads it again, and the report says which
+   item stopped it and why.
 2. End the run with `shepherdr-task ready <this run's key> --folder <this space>` and one of:
    - `--nothing`: no new release, or nothing in it worth taking and nothing left to tell.
    - `--told "<words>"`: for the person, who doesn't code: each release read, the issues filed by what they are with
-     their link after ("Codex 0.9's new sign-in screen (#850)"), and in one line what was left and why.
+     their link after ("Codex 0.9's new sign-in screen (#850)"), in one line what was left and why, and what stopped
+     the run, when a release stays unread.
