@@ -30,9 +30,9 @@ gets the same, in two phases:
 
 ### Stable stays where it is
 
-- **Stable takes no merge.** "Install each merge" and "Upstream sync" install only into Insiders from now on. Both
-  lose Stable's permission to update Shepherdr (`may_update` off), so Stable's old code never adds its updater to a
-  run's brief; their Insiders installs go by Insiders' own permission (below).
+- **Stable takes no merge.** "Install each merge" (the one schedule that installs since upstream's releases stopped
+  coming in, #849) installs only into Insiders from now on. It loses Stable's permission to update Shepherdr (`may_update` off), so Stable's old code never adds its updater to a
+  run's brief; its Insiders installs go by Insiders' own permission (below).
 - **Stable moves up only at the rebuild's checkpoint** (fork/specs/rebuild.md, Part 5), by phase 2's promote. The one
   exception is a fix the developer asks for: the fix alone, cherry-picked onto Stable's own install tag (never a
   `main` tag that carries rebuild layers), announced, and installed with today's install step at night, when no Stable
@@ -177,8 +177,7 @@ places themselves stay in `layout.py`.
   exists it is run as the candidate's own executable (`python3 <candidate>/bin/shepherdr insiders allow …`), which
   makes the root and its marker; Stable's installed CLI never sees it. It allows nothing
   on Stable. A "Run now" of an allowed schedule is how the first install starts while the schedules are otherwise off.
-- **The runs are Stable's, the code is the commit's.** "Install each merge" (and "Upstream sync"'s install part) still
-  run as schedules in this repo's project on Stable: Stable's old code only runs the schedule. Every step that
+- **The runs are Stable's, the code is the commit's.** "Install each merge" still runs as a schedule in this repo's project on Stable: Stable's old code only runs the schedule. Every step that
   installs comes from the commit being installed: the upstream-sync skill and `fork/` scripts at `main`, and that
   commit's own runner, `python3 <candidate>/mods/tasks/bin/shepherdr-task update-shepherdr <run> --channel insiders
   --source <candidate>` (`self_update.py`).
@@ -221,16 +220,16 @@ places themselves stay in `layout.py`.
 ### The switch-over
 
 The pull request carries these as exact commands:
-1. Before this change merges, "Install each merge" and "Upstream sync" are turned off and lose Stable's permission to
-   update Shepherdr (`may_update` off), and the Assistant waits until no run of theirs is in flight. Stable stays on
+1. Before this change merges, "Install each merge" is turned off and loses Stable's permission to update Shepherdr
+   (`may_update` off), and the Assistant waits until no run of it is in flight. Stable stays on
    its install tag.
 2. This change merges. The notes test project's Stable space has no unfinished task, and its Stable schedules are
    off.
-3. The person allows both schedules for Insiders (`shepherdr insiders allow`, a person-only prompt). No sign-in is
+3. The person allows "Install each merge" for Insiders (`shepherdr insiders allow`, a person-only prompt). No sign-in is
    asked.
 4. The first Insiders install: a "Run now" of "Install each merge", the runner at `main`'s tip; health passes.
 5. Setup marks the notes test project for Insiders.
-6. Both schedules are turned on again, now installing only Insiders.
+6. "Install each merge" is turned on again, now installing only Insiders.
 7. The proof below passes on the real pair of installs.
 
 ### Proof
