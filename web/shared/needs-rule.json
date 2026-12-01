@@ -1,0 +1,26 @@
+{
+  "about": "The Needs rule's table (fork/specs/deep-modules.md, 'The rule: settings to owner and level'). web/shared/needs.ts reads it; shepherdr_task/needs.py reads the same file in Needs step 3, so the two never drift. Rows are tried in order; the first that matches decides.",
+  "sources": ["prompt", "hands", "ask", "wait", "hand-up", "review", "hold", "override", "alert", "triage", "schedule", "machine", "chat", "message", "stall"],
+  "holds": ["vision", "ask-first", "ban-risk", "proof", "merge-accept", "on-hold", "review-refused", "review-skipped", "review-without", "review-not-green", "base-moved", "main-red", "launch"],
+  "rows": {
+    "1": {
+      "words": "One of the person's four, straight to Needs you: an agent's own trust, permission or sign-in prompt; a merge held for the person's own Accept; a settings change only they may make; a step for their hands",
+      "sources": ["prompt", "chat", "override", "hands"],
+      "holds": ["vision", "ask-first", "merge-accept", "proof", "on-hold", "review-refused", "review-skipped", "review-without"]
+    },
+    "2": {
+      "words": "The Assistant handed it up and hasn't taken it back, its Ask me after deadline passed on a record of an action, no Assistant runs in its space, or a task waits and no source says whose it is",
+      "up": ["asked", "deadline", "no-shepherdr", "unclaimed"]
+    },
+    "3": {
+      "words": "A decision the repo's settings don't let the Assistant settle (Who decides is you). A guidance ask is not a decision"
+    },
+    "4": {
+      "words": "Anything else: quiet, the Assistant's"
+    }
+  },
+  "switches": {
+    "ban-risk": { "setting": "tasks.ban_risk", "ask": 1, "decides": 4, "off": null },
+    "review-not-green": { "setting": "tasks.review_not_green", "ask": 1, "decides": 3, "merge": null }
+  }
+}

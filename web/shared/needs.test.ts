@@ -1,0 +1,200 @@
+// Needs, step 1 (web/shared/needs.ts, needs-compare.ts): the rule, the record read from today's state, and the
+// comparison with today's counts. Each expected value is written here from the spec's table and the person's words,
+// never read back from the code under test.
+import { describe, expect, test } from 'bun:test'
+import RULE from './needs-rule.json'
+import { HOLDS, SOURCES, needsOf, needsYou, rule, tasksNeedingYou, type Hold, type RuleFacts, type Source } from './needs.ts'
+import { FIXES, compareWithToday } from './needs-compare.ts'
+import { plainAskOf } from './plain-ask.ts'
+import { needsCount } from './view.ts'
+import { snapshot as demoDay } from '../demo/data.ts'
+import type { Need, Place, Snapshot, Task, WaitRecord } from './types.ts'
+
+const T0 = 1_000_000_000
+const NOW = T0 + 60_000
+const ASSISTANT = 'shop/assistant'
+const place = (o: Record<string, unknown> = {}) => ({ id: 'shop', name: 'shop', chat: ASSISTANT, machine: 'mac', shepherdr: 'running', ...o }) as unknown as Place
+const task = (id: string, o: Partial<Task> = {}) => ({ id, name: id, place: 'shop', status: 'work', at: T0, ...o }) as Task
+const snapOf = (o: Partial<Snapshot> & { places?: unknown[] } = {}) =>
+  ({ host: 'mac', machines: [{ machine: 'mac', name: 'mac', here: true, status: 'on' }], places: [place()], tasks: [], needs: [], ...o }) as unknown as Snapshot
+/** an inferred wait the space's Assistant handles first, as the service makes it (service/compat.ts) */
+const inferred = (t: string): Need => ({ id: 'attention', chat: `${t}/worker`, place: 'shop', task: t, at: T0, assistantFirst: true })
+const wait = (id: string, o: Partial<WaitRecord> = {}) => ({ id, gen: 1, first: T0, deadline: T0 + 3_600_000, ...o }) as WaitRecord
+const levels = (s: Snapshot) => needsOf(s, {}, NOW).map((n) => [n.id, n.source, n.level, n.owner])
+
+describe('the rule: one table, settings to owner and level', () => {
+  const cases: [string, RuleFacts, 1 | 2 | 3 | 4 | null][] = [
+    // row 1, the person's four: their own prompt, a merge held for their Accept, a setting only they may make, their hands
+    ["an agent's own trust, permission or sign-in prompt", { source: 'prompt' }, 1],
+    ["the Assistant's own terminal at a prompt", { source: 'chat' }, 1],
+    ['a step for their hands', { source: 'hands' }, 1],
+    ['a settings change only they may approve', { source: 'override' }, 1],
+    ...(['vision', 'ask-first', 'merge-accept', 'proof', 'on-hold', 'review-refused', 'review-skipped', 'review-without'] as Hold[])
+      .map((hold): [string, RuleFacts, 1] => [`a ${hold} hold`, { source: 'hold', hold }, 1]),
+    // row 2: handed up, Ask me after passed, no Assistant, or nobody says whose
+    ['a wait the Assistant handles', { source: 'wait' }, 4],
+    ['a wait the Assistant handed up', { source: 'hand-up', up: 'asked' }, 2],
+    ['a wait past its Ask me after', { source: 'wait', up: 'deadline' }, 2],
+    ['a wait with no Assistant running', { source: 'wait', up: 'no-shepherdr' }, 2],
+    ['a wait no source says whose', { source: 'wait', up: 'unclaimed' }, 2],
+    ["the Assistant's own question card", { source: 'ask', up: 'asked' }, 2],
+    // row 3: a decision the settings leave to the person; a guidance ask is not one
+    ['a decision under Who decides = you', { source: 'triage', decision: true, decides: 'you' }, 3],
+    ['a decision under Who decides = Assistant', { source: 'triage', decision: true, decides: 'assistant' }, 4],
+    ['a guidance ask under Who decides = you', { source: 'wait', decision: false, decides: 'you' }, 4],
+    // quiet holds never reach the person by themselves
+    ['a red main', { source: 'hold', hold: 'main-red' }, 4],
+    ['a moved base', { source: 'hold', hold: 'base-moved' }, 4],
+    ['the launch gate', { source: 'hold', hold: 'launch' }, 4],
+    ['a red main past its Ask me after', { source: 'hold', hold: 'main-red', up: 'deadline' }, 2],
+    ['a held reviewer while its task works', { source: 'review' }, 4],
+    // Ban risk follows its switch
+    ['ban risk at Ask me', { source: 'hold', hold: 'ban-risk', banRisk: 'ask' }, 1],
+    ['ban risk with the switch never saved', { source: 'hold', hold: 'ban-risk' }, 1],
+    ['ban risk at My Assistant decides', { source: 'hold', hold: 'ban-risk', banRisk: 'decides' }, 4],
+    ['ban risk the Assistant handed up', { source: 'hold', hold: 'ban-risk', banRisk: 'decides', up: 'asked' }, 2],
+    ['ban risk Off', { source: 'hold', hold: 'ban-risk', banRisk: 'off' }, null],
+    // When review isn't fully green follows its switch; the three other review holds follow none
+    ['review not green at Ask me', { source: 'hold', hold: 'review-not-green', reviewNotGreen: 'ask' }, 1],
+    ['review not green, Decides, Who decides = you', { source: 'hold', hold: 'review-not-green', reviewNotGreen: 'decides', decides: 'you' }, 3],
+    ['review not green, Decides, Who decides = Assistant', { source: 'hold', hold: 'review-not-green', reviewNotGreen: 'decides', decides: 'assistant' }, 4],
+    ['review not green at Merge anyway', { source: 'hold', hold: 'review-not-green', reviewNotGreen: 'merge' }, null],
+    ['a refused reviewer at Merge anyway', { source: 'hold', hold: 'review-refused', reviewNotGreen: 'merge' }, 1],
+    ['a skipped reviewer at Merge anyway', { source: 'hold', hold: 'review-skipped', reviewNotGreen: 'merge' }, 1],
+    ['a hand-in without review at Merge anyway', { source: 'hold', hold: 'review-without', reviewNotGreen: 'merge' }, 1],
+  ]
+  for (const [what, facts, row] of cases)
+    test(`${what}: ${row === null ? 'no need' : `row ${row}`}`, () => {
+      const r = rule(facts)
+      if (row === null) return expect(r).toBeNull()
+      expect(r).toEqual({ row, level: row === 4 ? 1 : 2, owner: row === 4 ? 'assistant' : 'person' })
+    })
+
+  test("row 1 is the person's four and nothing else: every other source and hold, alone, is quiet", () => {
+    const four = new Set<string>(['prompt', 'chat', 'hands', 'override'])
+    const theirs = new Set<string>(['vision', 'ask-first', 'merge-accept', 'proof', 'on-hold', 'review-refused', 'review-skipped', 'review-without'])
+    for (const source of SOURCES.filter((s) => s !== 'hold' && !four.has(s))) expect(rule({ source })!.level).toBe(1)
+    for (const hold of HOLDS.filter((h) => !theirs.has(h) && h !== 'ban-risk' && h !== 'review-not-green')) expect(rule({ source: 'hold', hold })!.level).toBe(1)
+  })
+
+  test('the table file and the closed lists name the same sources and holds, so a new one fails here', () => {
+    expect(RULE.sources).toEqual([...SOURCES])
+    expect(RULE.holds).toEqual([...HOLDS])
+    for (const s of RULE.rows['1'].sources) expect(SOURCES).toContain(s as Source)
+    for (const h of RULE.rows['1'].holds) expect(HOLDS).toContain(h as Hold)
+  })
+})
+
+describe("needsOf: today's state, one record each", () => {
+  test('a prompt, a Ready task and a settings request are the person\'s; a quiet wait is the Assistant\'s', () => {
+    const s = snapOf({
+      tasks: [task('A', { status: 'need' }), task('B', { status: 'ready', needsAt: T0 + 1 }), task('C', { status: 'need', settings: { overrideAsks: [{ id: 'r1', field: 'review', value: 'on', by: 'worker', at: T0 + 2 }] } as Task['settings'] })],
+      needs: [{ id: 'q1', chat: 'A/worker', place: 'shop', task: 'A', at: T0, question: { id: 'q1', title: 'Which DB?', kind: 'Question', to: 'A/worker', choices: [] } } as unknown as Need, inferred('C')],
+    })
+    expect(levels(s)).toEqual([
+      ['need:A/worker:q1', 'prompt', 2, 'person'],
+      ['wait:C:1000000000', 'wait', 1, 'assistant'],
+      ['review:B:1000000001', 'hold', 2, 'person'],
+      ['override:C:r1', 'override', 2, 'person'],
+    ])
+    expect(needsOf(s, {}, NOW).find((n) => n.task === 'B')!.hold).toBe('merge-accept')
+  })
+
+  test('On hold and a vision hold keep their own reasons', () => {
+    const s = snapOf({ tasks: [task('A', { settings: { onHold: 'Held for your Accept', onHoldAt: T0 } as Task['settings'] }), task('B', { status: 'ready', needsAt: T0, visionHeld: { head: 'h', base: 'b' } })] })
+    expect(needsOf(s, {}, NOW).map((n) => [n.task, n.hold, n.level])).toEqual([['A', 'on-hold', 2], ['B', 'vision', 2]])
+  })
+
+  test("today's wait cases hold: a statement never escalates, a taken-back hand-up is quiet, a landing record is quiet a moment", () => {
+    const past = T0 + 3_600_001
+    const one = (t: Task, now = NOW) => needsOf(snapOf({ tasks: [t], needs: [inferred(t.id)] }), {}, now)[0]!
+    expect(one(task('A', { status: 'need', wait: wait('w', { statement: true }) }), past).level).toBe(1)
+    expect(one(task('A', { status: 'need', wait: wait('w') }), past)).toMatchObject({ level: 2, up: 'deadline' })
+    expect(one(task('A', { status: 'need', wait: wait('w', { up: { at: T0, what: 'Which DB?', lead: 'w', settled: T0 + 5 } }) })).level).toBe(1)
+    expect(one(task('A', { status: 'need', wait: wait('w', { up: { at: T0, what: 'Which DB?', lead: 'w' } }) }))).toMatchObject({ source: 'hand-up', level: 2, up: 'asked' })
+    expect(one(task('A', { status: 'need', waitPending: NOW - 1000 })).level).toBe(1)
+    // with no Assistant running in its space, the same wait is the person's at once
+    const none = snapOf({ places: [place({ shepherdr: 'stopped' })], tasks: [task('A', { status: 'need', wait: wait('w') })], needs: [inferred('A')] })
+    expect(needsOf(none, {}, NOW)[0]).toMatchObject({ level: 2, up: 'no-shepherdr' })
+  })
+
+  test('the sources that go around today\'s rule are quiet needs of their task: a red main, a held reviewer', () => {
+    const s = snapOf({ tasks: [task('A', { status: 'ready', accepting: true, baseWait: { line: 'main is red', base: 'main', state: 'red', since: T0 } }), task('B', { reviewerHeld: [{ who: 'codex', why: 'Waits on its trust screen' }] })] })
+    expect(needsOf(s, {}, NOW).map((n) => [n.task, n.source, n.hold ?? null, n.level, n.why])).toEqual([
+      ['A', 'hold', 'main-red', 1, 'main is red'],
+      ['B', 'review', null, 1, 'Waits on its trust screen'],
+    ])
+    expect(needsYou(s, {}, NOW)).toEqual([])
+    expect(compareWithToday(s, {}, NOW).differences).toEqual([])
+  })
+
+  test('a task and a space scope read only their own', () => {
+    const s = snapOf({ places: [place(), place({ id: 'docs', chat: 'docs/assistant' })], tasks: [task('A', { status: 'ready' }), task('B', { status: 'ready', place: 'docs' })] })
+    expect(needsOf(s, { place: 'docs' }, NOW).map((n) => n.task)).toEqual(['B'])
+    expect(needsOf(s, { task: 'A' }, NOW).map((n) => n.task)).toEqual(['A'])
+  })
+})
+
+describe('the two bugs the developer hit on 2026-12-01', () => {
+  // the Assistant's real closing words: they ask nothing
+  const words = 'Next is the protocol: how messages travel, when something goes up to you, how you see it was received.'
+  const idle = (o: Partial<Snapshot> = {}) => snapOf({ places: [place({ asks: plainAskOf({ who: 'agent', text: words }, 7) })], last: { [ASSISTANT]: 7 }, ...o })
+
+  test("an Assistant's ordinary words raise no need and no red dot (Feedback d712b176f6)", () => {
+    const s = idle()
+    // today: its words read as an ask, a red dot
+    expect(needsCount(s, 'shop')).toBe(1)
+    // Needs: nothing
+    expect(needsOf(s, {}, NOW)).toEqual([])
+    expect(compareWithToday(s, {}, NOW).differences).toEqual([{ kind: 'count', key: 'chat:shop', today: 1, needs: 0, fix: 'words-raise-nothing' }])
+  })
+
+  test("the same snapshot with the Assistant's question card gives exactly one need of the person's, source ask", () => {
+    const s = idle({ personAsks: [{ id: 'q1', q: 'Merge the zoom patch now?', place: 'shop', at: T0 }] })
+    expect(needsYou(s, {}, NOW).map((n) => [n.id, n.source, n.level, n.owner])).toEqual([['ask:q1', 'ask', 2, 'person']])
+    expect(compareWithToday(s, {}, NOW).differences).toEqual([])
+  })
+
+  test('a task a need of yours holds is under Needs you, even while a quiet wait leads it (Feedback 9376c683d3)', () => {
+    const asked = { overrideAsks: [{ id: 'r1', field: 'review_rounds', value: 4, by: 'Assistant', at: T0 + 5 }] } as Task['settings']
+    const s = snapOf({ tasks: [task('A', { status: 'need', settings: asked })], needs: [inferred('A')] })
+    // today: its quiet wait leads its row, so the task sits under Working, not Needs you
+    const c = compareWithToday(s, {}, NOW)
+    expect(c.today.tasks).toEqual([])
+    // Needs: its settings request is the person's, and holds the task
+    expect(needsYou(s, { task: 'A' }, NOW).map((n) => [n.id, n.source])).toEqual([['override:A:r1', 'override']])
+    expect([...tasksNeedingYou(s, {}, NOW)]).toEqual(['A'])
+    expect(c.differences).toEqual([{ kind: 'task', key: 'A', today: 0, needs: 1, fix: 'task-row-follows-its-need' }])
+    // the red count is the same either way: one
+    expect([c.today.count, c.needs.count]).toEqual([1, 1])
+  })
+
+  test('the same holds for a task the person paused with a request still open', () => {
+    const asked = { overrideAsks: [{ id: 'r1', field: 'merge', value: 'auto', by: 'Assistant', at: T0 }] } as Task['settings']
+    const s = snapOf({ tasks: [task('A', { status: 'need', stopped: { by: 'you' } as Task['stopped'], settings: asked })] })
+    expect(compareWithToday(s, {}, NOW).differences).toEqual([{ kind: 'task', key: 'A', today: 0, needs: 1, fix: 'task-row-follows-its-need' }])
+  })
+})
+
+test('one hand-up over two tasks is one need, counted once (deep-modules.md decision 9)', () => {
+  const up = { at: T0, what: 'Which database for both?', lead: 'w1' }
+  const s = snapOf({ tasks: [task('A', { status: 'need', wait: wait('w1', { up }) }), task('B', { status: 'need', wait: wait('w2', { up }) })], needs: [inferred('A'), inferred('B')] })
+  expect(needsYou(s, {}, NOW).map((n) => [n.id, n.tasks])).toEqual([['wait:w1', ['A', 'B']]])
+  const c = compareWithToday(s, {}, NOW)
+  expect([c.today.count, c.needs.count]).toEqual([2, 1])
+  expect(c.differences).toEqual([{ kind: 'count', key: 'wait:w1', today: 2, needs: 1, fix: 'one-cause-counts-once' }])
+})
+
+describe("the demo's days: Needs' counts differ from today's only by named fixes", () => {
+  const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'landing'] as const
+  for (const mode of MODES)
+    test(mode, () => {
+      const s = demoDay(mode)
+      const now = Date.now()
+      for (const p of [undefined, ...s.places.map((x) => x.id)]) {
+        const c = compareWithToday(s, { place: p }, now)
+        expect(c.differences.filter((d) => d.fix === null)).toEqual([])
+        for (const d of c.differences) expect(Object.keys(FIXES)).toContain(d.fix!)
+      }
+    })
+})
