@@ -36,7 +36,7 @@ def last_read(path):
             read = json.load(f).get("read")
     except FileNotFoundError:
         return None
-    except (ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError):    # unreadable, a folder, not JSON, not an object
         raise Failed(f"{RECORD} can't be read")
     if not isinstance(read, str) or version_of(read) is None:
         raise Failed(f"{RECORD} names no release (vX.Y.Z)")

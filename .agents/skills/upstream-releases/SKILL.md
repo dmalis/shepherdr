@@ -36,11 +36,14 @@ Before filing one, check our own record: `git log origin/main --oneline -i --gre
 `shepherdr-task triage gate --folder <this space> --json --title "<line>" --details "<what upstream changed>"` (read
 only). Every item ends **settled**, by its `go`:
 - `post` (its words start "New"): file it (step 3).
-- `attach`: a task is on it: give it the news (`shepherdr-task reply`).
-- `comment`: an open issue has it: comment the upstream release and commit on it.
-- `held`: it may be fixed already (the commit or issue it names): read that. Fixed: left, with that name. Not
-  fixed: file it, naming the one you read.
-- `maybe`: read the candidates it names. One is the same: comment there. None is: file it.
+- `attach`: a task not done is on it. With an open issue the task lists, comment the upstream release and commit
+  there; else tell this space's Assistant (`shepherdr-task tell-assistant <this space> "<the task's title>: upstream
+  release vX.Y.Z fixed the same in <commit>"`), never the task's own chat. Settled once the comment or message went.
+- `comment`: an open issue has it: comment the upstream release and commit on it. Settled once the comment went.
+- `held`: it may be fixed already (the commit, task or issue it names): read that against our main. Fixed there:
+  left, with that name. Not fixed: file it, naming the one you read.
+- `maybe`: read the candidates it names. An open one is the same: comment there. Only a closed one, or none, is
+  the same: file it, naming the closed one.
 - The gate fails ("GitHub couldn't be read"): the item stays **open**. Try once more; still failing, stop the run
   here (step 4).
 
@@ -59,8 +62,9 @@ One issue per item, on dmalis/shepherdr, written to a file in your scratch folde
 - **Milestone** (FORK.md: "Work moves by milestone"): a fix for a new Claude Code or Codex version that breaks our
   agents stops work, so it joins the open milestone with the lowest number; the rest join the last open milestone.
 
-Then `fork/bin/found`: it hands each new issue to this space's Assistant once (FORK.md: "Every post becomes work here,
-once").
+Then hand each filed issue to this space's Assistant once, in one message: `shepherdr-task tell-assistant <this
+space> "Filed from upstream release vX.Y.Z: <title> (<link>), ..."`. The Assistant shapes it into work like any other
+ask (shaping-a-request skill). An item is settled once its issue is filed and that message went.
 
 ## 4. Record and report
 

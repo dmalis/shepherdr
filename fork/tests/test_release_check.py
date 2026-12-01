@@ -80,6 +80,18 @@ class ReleaseCheck(unittest.TestCase):
             self.assertEqual((code, out), (255, ""), text)
             self.assertIn("upstream-releases.json can't be read", err)
 
+    def test_a_record_that_cant_be_opened_is_a_failed_check_the_scheduler_says(self):
+        """Through the scheduler's own check (schedule_gate.run_check): a failed check is said, never "nothing"."""
+        sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+        import shepherdr_task.schedule_gate as gate
+        self.tag("v3.2.32")
+        os.makedirs(os.path.join(self.private, "upstream-releases.json"))     # a folder where the record should be
+        job = {"id": 1, "why": ["every 4 hours"], "folder": self.space,
+               "command": f"{sys.executable} {CHECK} --dir {self.private} --repo {self.space}"}
+        kind, why = gate.run_check(job)
+        self.assertEqual(kind, "failed")
+        self.assertIn("upstream-releases.json can't be read", why)
+
     def test_a_record_that_names_no_release_is_a_failed_check_never_nothing_to_do(self):
         """A failed check (255) is said by the scheduler; 1 would skip every new release silently."""
         self.tag("v3.2.32")
