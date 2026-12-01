@@ -115,15 +115,36 @@ def push_filters(text):
         if inline.startswith("{"):
             return None
         return {} if unquote(inline) == "push" else False
-    push = None
+    # the triggers, each at the block's own indent: a map (`push:`, `"push":`) or a list (`- push`); a line of any
+    # other shape there, or a mix of the two, is unsure (never "no push")
+    push, child, items, keys = None, None, [], 0
     for i in range(on + 1, len(lines)):
         ln = lines[i]
-        if ln and not ln[0].isspace() and not ln.lstrip().startswith("#"):
+        if not ln.strip() or ln.lstrip().startswith("#"):
+            continue
+        ind = len(ln) - len(ln.lstrip())
+        if ind == 0:
             break
-        m = re.match(r"^(\s+)push:\s*(.*)$", ln)
-        if m:
-            push = (i, len(m.group(1)), re.sub(r"\s*#.*$", "", m.group(2)).strip())
-            break
+        child = ind if child is None else child
+        if ind > child:
+            continue   # a trigger's own settings
+        if ind < child:
+            return None
+        body = re.sub(r"\s+#.*$", "", ln.strip())
+        m = re.match(r"^-\s+(.+)$", body)
+        if m and re.match(r"""^["']?[\w-]+["']?$""", m.group(1)):
+            items.append(unquote(m.group(1)))
+            continue
+        m = re.match(r"""^(["']?)([\w-]+)\1\s*:(?:\s+(.*))?$""", body)
+        if not m:
+            return None
+        keys += 1
+        if m.group(2) == "push" and push is None:
+            push = (i, ind, (m.group(3) or "").strip())
+    if child is None or (items and keys):
+        return None
+    if items:
+        return {} if "push" in items else False
     if push is None:
         return False
     i, indent, rest = push

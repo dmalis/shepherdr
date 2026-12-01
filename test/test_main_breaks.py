@@ -271,6 +271,19 @@ class TheHold(Base):
         self.main_commit("broken again", mine, theirs)
         self.assertTrue(self.merge()[2])
 
+    def test_a_cancelled_check_holds_as_red_named_so(self):
+        """GitHub blocks a merge on a cancelled required check too: it holds as red, says it was cancelled and links
+        it, never "no checks yet"; a re-run that passes lets it through"""
+        self.main_commit("cancelled", run("check", "CANCELLED", 7))
+        ok, err, held = self.merge()
+        self.assertEqual((ok, held), (False, True), err)
+        self.assertRegex(err, r"^Waits: main is red since \d\d:\d\d \(check cancelled\)$")
+        self.assertEqual((self.task["base_wait"]["state"], self.task["base_wait"]["url"]), ("red", RUN.format(7)))
+        self.next_pass()
+        self.main_commit("re-run", run("check", "CANCELLED", 7, at="2026-12-01T10:00:00Z"),
+                         run("check", "SUCCESS", 8, at="2026-12-01T10:10:00Z"))
+        self.assertTrue(self.merge()[0])
+
     def test_two_workflows_jobs_of_the_same_name_are_each_their_own(self):
         """Two GitHub Actions workflows, each with a job named check: a newer green one never hides the other's failure;
         only a re-run of the same workflow's job replaces it"""
@@ -436,6 +449,37 @@ class DocsOnlyMerges(Base):
                            ("on: {push: {}}\n", None), ("on:\n  push:\n    branches: ['!x']\n", None), ("name: x\n", None)):
             self.assertEqual(push_runs(text, "main"), want, text)
 
+    def test_every_way_to_write_the_triggers_is_read_or_unsure(self):
+        """A list of triggers and quoted keys are read; a trigger's own settings are never a trigger; any other shape
+        is unsure (CI), never "no push" """
+        from shepherdr_task.skipped_push import push_runs
+        for text, want in (("on:\n  - push\n  - pull_request\n", True), ("on:\n  - 'push'  # main\n", True),
+                           ("on:\n  - pull_request\n", False), ("on:\n  'push':\n", True), ('on:\n  "push": null\n', True),
+                           ('on:\n  "pull_request":\n', False),
+                           ("on:\n  workflow_dispatch:\n    inputs:\n      push:\n        type: string\n", False),
+                           ("on:\n  push\n", None), ("on:\n  - push\n  pull_request:\n", None),
+                           ("on:\n  - push: {}\n", None), ("on:\n    pull_request:\n  push:\n", None), ("on:\n", None),
+                           ("on: # the triggers\n  - push\n", True)):
+            self.assertEqual(push_runs(text, "main"), want, text)
+
+    def test_a_skipped_commit_s_own_green_clears_an_older_red_of_that_check(self):
+        """fork-check failed on the code commit and passed on the docs commit after it: the docs commit's own answer
+        decides fork-check; check.yml's check, skipped there, is still the code commit's (red stays red)"""
+        self.gh.required = ["check", "fork-check"]
+        self.code("fork rules broken", run("check", "SUCCESS", 5), run("fork-check", "FAILURE", 6, wf="fork-check.yml"))
+        docs = self.docs()
+        self.assertTrue(self.merge()[2], "nothing on the docs commit yet")
+        self.next_pass()
+        self.gh.checks[docs] = [run("fork-check", "SUCCESS", 8, wf="fork-check.yml")]
+        self.assertTrue(self.merge()[0], "fork-check passed on the docs commit")
+        self.next_pass()
+        self.code("check broken", run("check", "FAILURE", 9), run("fork-check", "SUCCESS", 10, wf="fork-check.yml"))
+        docs = self.docs()
+        self.gh.checks[docs] = [run("fork-check", "SUCCESS", 11, wf="fork-check.yml")]
+        ok, err, held = self.merge()
+        self.assertEqual((ok, held), (False, True), err)
+        self.assertEqual(self.task["base_wait"]["url"], RUN.format(9))
+
     def test_a_change_outside_paths_ignore_decides_itself(self):
         self.code("green", run("check", "SUCCESS", 5))
         self.commit_file("docs/guide.md", "words")
@@ -463,13 +507,17 @@ class DocsOnlyMerges(Base):
         self.docs("one more")
         self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
 
-    def test_left_out_a_push_of_code_then_docs_holds_until_the_next_push(self):
-        """GitHub checks only a push's newest commit: a docs-only one on top of code in the same push has the Check, its
-        code commit none. Its green never decides, so it holds (the safe side) until the next push is checked."""
+    def test_a_push_of_code_then_docs_is_decided_by_the_docs_commit_s_own_check(self):
+        """GitHub checks only a push's newest commit: a docs-only one on top of code in the same push has the Check (run
+        on its tree, the code included), its code commit none. That answer decides: red holds, green merges."""
         self.code("green", run("check", "SUCCESS", 5))
         self.code("code, pushed with the docs")
-        self.docs("docs", run("check", "SUCCESS", 6))
-        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+        self.docs("docs", run("check", "FAILURE", 6))
+        self.assertTrue(self.merge()[2])
+        self.next_pass()
+        self.code("fixed, pushed with the docs")
+        self.docs("docs", run("check", "SUCCESS", 7))
+        self.assertTrue(self.merge()[0])
 
     def test_a_commit_not_here_even_after_a_fetch_is_never_passed_over(self):
         from shepherdr_task import skipped_push

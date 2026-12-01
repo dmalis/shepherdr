@@ -12,8 +12,9 @@
   checks it skipped: [skip ci] or the like in its message (GitHub's own rule: GitHub Actions' runs), or a workflow
   whose push paths-ignore covers every file it changes, read from that workflow at that commit (skipped_push.py: a
   docs-only merge). Every other check the commit before has (another workflow, an outside CI) must report on the
-  skipped commit too, else it holds. That walk goes at most WALK commits back, and what a skipped commit did report
-  red or running counts. A check GitHub ran and marked skipped or neutral passes. Checks are told apart by kind, app,
+  skipped commit too, else it holds. That walk goes at most WALK commits back. What a skipped commit did report
+  itself decides that check (its red or running holds, its green clears an older red of the same check). A check
+  GitHub ran and marked skipped or neutral passes; one it cancelled holds as red ("check cancelled"). Checks are told apart by kind, app,
   workflow and name: one is green only when every one of that name is (a check run and a commit status, two apps, two
   workflows' jobs alike), and only a re-run of the same one replaces it.
 - **Fresh reads.** Each merge decision reads the base on GitHub then: one GraphQL read of its newest commits and their
@@ -48,7 +49,8 @@ SEEN = 50   # the newest commits asked only whether they have any check: a CI ba
 # GitHub's own ways to skip a push's checks ("Skipping workflow runs"): the only proof a commit has none on purpose
 SKIP_CI = re.compile(r"\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|^skip-checks: ?true\s*$", re.I | re.M)
 GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
-RED = {"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE", "ERROR"}
+# CANCELLED: GitHub blocks a merge on a cancelled required check too; it holds as red, named so, until it runs again
+RED = {"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE", "ERROR", "CANCELLED"}
 # every reason this hold gives starts so (waits()): "Waits: main is red since …", "Waits: main's newest commit …"
 WAIT = re.compile(r"^Waits: \S+(?: is red since |'s (?:newest commit |checks couldn't))")
 
@@ -126,6 +128,8 @@ def rows_of(commit):
             app, wf = (((n.get("checkSuite") or {}).get("app") or {}).get("slug")), wf_of(n)
             key = ("run", app, wf, name)
             row = {"name": name, "state": state, "url": link_of(n), "at": ms_of(n.get("completedAt")), "from": ms_of(n.get("startedAt"))}
+            if state == "red" and said == "CANCELLED":
+                row["cancelled"] = True
         row.update(key=key, app=app, wf=wf)
         if name and (key not in out or (row["from"] or 0) >= (out[key]["from"] or 0)):
             out[key] = row
@@ -138,7 +142,7 @@ def verdict(rows, sha, missing=False):
     out = {"ci": True, "sha": sha}
     failed = [r for r in rows if r["state"] == "red"]
     if failed:
-        return {**out, "state": "red", "failed": [{k: r[k] for k in ("name", "url", "at")} for r in failed]}
+        return {**out, "state": "red", "failed": [{k: r[k] for k in ("name", "url", "at", "cancelled") if k in r} for r in failed]}
     if any(r["state"] == "running" for r in rows):
         return {**out, "state": "running"}
     if missing or any(r["state"] != "green" for r in rows):
@@ -157,7 +161,8 @@ def judge(commits, required, ci_before=False, seen_ci=False, skipped=None, push_
       Actions workflow) or by a workflow's push paths-ignore (skipped(oid): those workflow files, skipped_push.skips).
       A newer skipped one still holds with what it did report red or running, and must report every check the
       deciding one has that its skip doesn't cover (another workflow, an outside CI), else it holds: a skip stands in
-      only for the checks it stopped.
+      only for the checks it stopped. Each check is decided by the newest commit that reported it, so a skipped
+      commit's own green clears the older red of that same check.
     - On a CI base its required checks must all be reported and green (with none required: every check it has, and
       at least one).
     - No CI (nothing required, no check on any of its last SEEN commits, none seen here before) is none, nothing
@@ -189,14 +194,21 @@ def judge(commits, required, ci_before=False, seen_ci=False, skipped=None, push_
         passed.append((c, actions, files))
     if not head:
         return {"state": "missing", "ci": True, "sha": newest}
-    rows = mine(head)
+    # each check, by its newest answer: the newest commit that reported it decides it (a skipped commit's own green
+    # clears the older red of a check it ran), and a newer commit that neither reported it nor skipped it holds
+    chain = passed + [(head, False, set())]
+    said = [{r["key"]: r for r in mine(c)} for c, _, _ in chain]
+    keys = list(dict.fromkeys(k for d in said for k in d))
+    rows = []
+    for key in keys:
+        for (c, actions, files), there in zip(chain, said):
+            if key in there:
+                rows.append(there[key])
+                break
+            _, app, wf, _ = key
+            if not ((actions and app == ACTIONS) or (wf and wf in files)):
+                return {"state": "missing", "ci": True, "sha": newest}   # a check the skip didn't stop, not reported yet
     missing = bool(required - {r["name"] for r in rows}) if required else not rows
-    for c, actions, files in passed:
-        there = {r["key"] for r in rows_of(c)}
-        for r in rows:
-            if r["key"] in there or (actions and r["app"] == ACTIONS) or (r["wf"] and r["wf"] in files):
-                continue
-            return {"state": "missing", "ci": True, "sha": newest}   # a check the skip didn't stop, not reported yet
     return verdict(rows, head.get("oid"), missing)
 
 
@@ -282,7 +294,7 @@ def when(ms):
 def words(base, lk):
     st = (lk or {}).get("state")
     if st == "red":
-        names = sorted({f["name"] for f in lk.get("failed") or []})
+        names = sorted({f"{f['name']} cancelled" if f.get("cancelled") else f["name"] for f in lk.get("failed") or []})
         shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
         return f"Waits: {base} is red since {when(lk.get('since') or now())} ({shown or 'a check'})"
     if st == "running":
