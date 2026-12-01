@@ -66,8 +66,12 @@ clones. Shepherdr and this runner never trust a folder for anyone.
   trust_level = "trusted"
   ```
   Codex keys a git repository on its root, so a clone it can't find a trusted ancestor for stops on its trust screen
-  and the run stops, naming it. Add the same two lines for `notes-app` and `notes-api`, and for a run's clones use
-  `--trust-codex` (Settings › Agents › Trust task folders, the developer's own switch, above).
+  and the run stops, naming it: then add the same two lines for that clone's own path. The runner trusts nothing for
+  Codex or Claude Code. (`--trust-codex` is the developer's own Shepherdr switch, Settings › Agents › Trust task
+  folders, mirrored for a diagnostic run; it is not this step.)
+
+A run's task worktrees sit under the same folder (`e2e/e2e-clones-*/worktrees`: the throwaway's `tasks.worktree_root`),
+so agents in them start under the trusted folder and the step above covers them.
 
 ## What it needs
 

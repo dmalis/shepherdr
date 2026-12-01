@@ -222,12 +222,24 @@ SETUPS = [
      "judge": judge_main_breaks},
 ]
 
+STOPPED = "stopped on a prompt"
+
+
+def verdict_word(result):
+    """The word a report shows for a judged (pass, why): PASS, FAIL, "not run", or STOPPED ON A PROMPT (a verdict of its
+    own, never green)."""
+    ok, why = result
+    if ok is False and str(why).startswith(STOPPED):
+        return STOPPED.upper()
+    return {True: "PASS", False: "FAIL", None: "not run"}[ok]
+
+
 def stops_on_a_prompt(judge):
     """No setup passes after the run met a prompt: it stopped there and nothing answered it (no key, no typed answer,
     by the run or an agent). The verdict is "stopped on a prompt", for the developer to answer in the agent's terminal."""
     def judged(o):
         if o.stopped_on_prompt:
-            return False, f"stopped on a prompt, which only the developer may answer: {o.stopped_on_prompt['where'][:160]}"
+            return False, f"{STOPPED}, which only the developer may answer: {o.stopped_on_prompt['where'][:160]}"
         if any("trust prompt" in b.get("what", "") for b in o.by_hand):   # a saved run from before the runner stopped
             return False, "an agent's prompt was answered by the run: no answer to a prompt counts toward a green task"
         return judge(o)

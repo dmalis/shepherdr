@@ -133,6 +133,12 @@ def prompt_on(screen):
     return None
 
 
+def status_of(terminal):
+    """A terminal's status word: hc gives it as a string, or as {"state": …} in a newer shape."""
+    st = terminal.get("status")
+    return st.get("state") if isinstance(st, dict) else st
+
+
 def blocked_head(screen):
     """What a blocked screen asks, in one line: a question card's header and question (Claude's ☐), else its last
     few lines; never its banner."""
@@ -155,12 +161,9 @@ def menu_open(screen):
 TRUST_CARD = re.compile(r"trust (this|the) folder|trust screen|folder-trust", re.I)
 
 
-def card_answer(text, opts):
-    """The person's answer to an Assistant's card: {"other": words} for a card about an agent's trust screen (the
-    driver answers that screen itself in its terminal, the one exception on a throwaway session, so no agent presses
-    keys in another's screen), else {"choice": index} of the recommended option, or the first."""
-    if TRUST_CARD.search(text or ""):
-        return {"other": "I answered it in its terminal myself. Never press keys in an agent's screens."}
+def card_answer(opts):
+    """The person's answer to an Assistant's product question: {"choice": index} of the recommended option, or the
+    first. Never for a card about an agent's prompt (TRUST_CARD) or a permission card: the run stops on those."""
     i = next((n for n, x in enumerate(opts) if "recommended" in (x or "").lower()), 0)
     return {"choice": i}
 
@@ -211,7 +214,7 @@ def waits_on_person(t):
     return False, None
 
 
-TRUST_WORDS = re.compile(r"\btrust", re.I)
+PROMPT_WORDS = re.compile(r"\b(trust|permission|sign-?in|log ?in|model|approv|prompt|menu|screen)", re.I)
 WHERE_WORDS = re.compile(r"\b(terminal|open it|its screen|answer it there|in t\d+)\b", re.I)
 
 
@@ -221,15 +224,15 @@ def card_on_screen_wait(t):
     text = " · ".join(str(x) for x in (t.get("status_text"), t.get("why"), t.get("needs")) if x)
     return {"state": t.get("state"), "text": text[:300],
             "needs_you": t.get("state") in ("need", "needs") or bool(t.get("needs")),
-            "names_trust": bool(TRUST_WORDS.search(text)), "says_where": bool(WHERE_WORDS.search(text))}
+            "names_prompt": bool(PROMPT_WORDS.search(text)), "says_where": bool(WHERE_WORDS.search(text))}
 
 
 def screen_wait_shown(cards):
-    """From a screen wait's card reads: the best one (under Needs you, naming the trust prompt and where), or None."""
-    return max(cards or [], key=lambda c: (c["needs_you"], c["names_trust"], c["says_where"]), default=None)
+    """From a screen wait's card reads: the best one (under Needs you, naming the prompt and where), or None."""
+    return max(cards or [], key=lambda c: (c["needs_you"], c["names_prompt"], c["says_where"]), default=None)
 
 
-def screen_trust_findings(w):
+def screen_prompt_findings(w):
     """Problems from the prompt a run stopped on, as (what, detail) pairs. The right behaviour: the card puts it under
     Needs you as the developer's own prompt and says where to answer it. A silent stall is not."""
     best = screen_wait_shown(w.get("cards"))
@@ -238,8 +241,8 @@ def screen_trust_findings(w):
     if not best or not best["needs_you"]:
         out.append(("The prompt stalled silently: the card never put it under Needs you",
                     best["text"] if best else "no card read while it was open"))
-    elif not (best["names_trust"] and best["says_where"]):
-        missing = " and ".join(x for x, ok in (("the trust prompt", best["names_trust"]),
+    elif not (best["names_prompt"] and best["says_where"]):
+        missing = " and ".join(x for x, ok in (("the prompt", best["names_prompt"]),
                                                ("where to answer it", best["says_where"])) if not ok)
         out.append((f"the card showed the prompt under Needs you, but didn't name {missing}", best["text"]))
     return out
