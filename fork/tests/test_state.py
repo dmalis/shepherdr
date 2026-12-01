@@ -264,8 +264,8 @@ class Lease(unittest.TestCase):
                 self.assertEqual(st["lease"]["run"], "RUN-A")
                 self.assertEqual(calls, ["RUN-A"])
 
-    def test_only_a_done_missing_or_gone_owner_is_taken_over(self):
-        for answer in ("done", "missing", "gone"):
+    def test_only_a_done_or_missing_owner_is_taken_over(self):
+        for answer in ("done", "missing"):
             for phase in (None, "healthy", "tried", "installing", "rolling-back"):
                 with self.subTest(answer=answer, phase=phase):
                     st = self.leased(phase)
@@ -324,50 +324,6 @@ class OwnerFromHerdrTask(unittest.TestCase):
                 ('echo "{}"', "unknown")):
             with self.subTest(want=want), self.fake(script):
                 self.assertEqual(state.task_state("RUN-A", "/space"), want)
-
-    def test_an_open_run_whose_worker_is_gone(self):
-        """#739: Working, no agent of its own running and Needs you, stopped: gone. The person's Stop, its plan's
-        limit, an agent still running or one still starting stay open."""
-        dead = {"id": 3, "state": "running", "alive": False, "status": "needs", "needs": "stopped",
-                "stopped_by": "error", "stopped_why": "Its agent is no longer running.", "automation_ref": "SD-A2"}
-        for change, want in (
-                ({}, "gone"),
-                ({"alive": None}, "gone"),                               # never seen up by the tick: still none runs
-                ({"alive": True}, "open"),                               # the tick saw its agent running
-                ({"status": "working", "needs": None}, "open"),          # starting, or its agent at work
-                ({"needs": "reply"}, "open"),                            # alive, quiet: the person's reply
-                ({"stopped_by": "you"}, "open"),
-                ({"stopped_by": "limit"}, "open"),
-                ({"automation_ref": None}, "open"),                      # no schedule: nothing records its provider
-                ({"state": "ready"}, "open"),
-                ({"state": "done"}, "done")):
-            t = {k: v for k, v in dict(dead, **change).items() if v is not None}
-            with self.subTest(change=change), self.fake(self.answers(t, {"paused": False, "last_error": None})):
-                self.assertEqual(state.task_state("RUN-A", "/space"), want)
-
-    def test_a_gone_run_whose_schedule_a_provider_paused_stays_open(self):
-        """#739 review: a run its plan's limit stopped reads `stopped_by: error` once its terminal goes too; the
-        provider pause on its schedule still holds it (no other run carries on after a quota refusal), until the
-        person resumes the schedule. Final check: any pause holds, since the tick leaves the provider's mark off a
-        schedule the person had paused already. A schedule that can't be read is no guess (unsure)."""
-        dead = {"state": "running", "alive": False, "status": "needs", "needs": "stopped", "stopped_by": "error",
-                "stopped_why": "Its agent is no longer running.", "automation_ref": "SD-A2"}
-        provider = {"paused": True, "last_error": {"kind": "provider", "message": "Paused after the provider stopped "
-                                                                                  "a run. Out of allowance"}}
-        for auto, want in ((provider, "open"),
-                           ({"paused": True, "last_error": None}, "open"),     # paused already: the tick marks nothing
-                           ({"paused": False, "last_error": provider["last_error"]}, "gone"),   # resumed by them
-                           ({"paused": False, "last_error": None}, "gone"),
-                           (None, "unsure")):
-            with self.subTest(auto=auto), self.fake(self.answers(dead, auto)):
-                self.assertEqual(state.task_state("RUN-A", "/space"), want)
-
-    def answers(self, task, auto):
-        """A fake's script: the task for `show`, the schedule for `auto show SD-A2` (None: it fails)."""
-        return ('case "$1 $2 $3" in\n'
-                f"  'auto show SD-A2') {('echo ' + repr(json.dumps(auto))) if auto is not None else 'exit 1'};;\n"
-                f"  show*) echo {repr(json.dumps(task))};;\n"
-                "  *) exit 1;;\nesac")
 
     def test_asks_by_key_and_folder(self):
         log = os.path.join(self.bin, "log")

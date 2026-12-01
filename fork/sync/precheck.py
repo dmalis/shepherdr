@@ -5,12 +5,9 @@ on an error (shepherdr-task's schedule gate says a failed check once and starts 
 It decides what `settle` would, read only, from the same state and the same rules (fork/sync/merged.py):
 - **nothing:** main's tip is installed (an ancestor of the baseline), quarantined, or already held on a gate; or every
   path changed since the baseline installs nothing (the skip list).
-- **pending:** another run holds the install's lease and is still open, its worker not gone (state.gone): this merge
-  is recorded for it, as `preflight --pending` records it, and the lease's owner installs it (its `finish` says
-  `again`). Nothing to do here. An owner whose worker is gone but whose schedule can't be read (state.UNSURE) is
-  recorded the same way, and is work: a run starts that reads it again, so one failed read never drops the merge.
-  The pipeline `broken` records it the same way: nothing installs until the person
-  clears it.
+- **pending:** another run holds the install's lease and is still open: this merge is recorded for it, as
+  `preflight --pending` records it, and the lease's owner installs it (its `finish` says `again`). Nothing to do here.
+  The pipeline `broken` records it the same way: nothing installs until the person clears it.
 - **work:** anything else. No baseline yet, an unfinished phase whose run is gone (the next run resumes it), main's
   tip not installed, a red or missing CI verdict nobody was told of yet (one shared read of main's runs, as every
   later run's `settle` does: its words go in that run's `--told`), a Feedback post waiting for its handoff
@@ -64,17 +61,7 @@ def check(p, repo, owner=state.task_state, glance=merged.ci_glance, due=found_du
         return pending(p, repo, "the last rollback failed (phase broken): only the person clears it", lease, phase)
     if lease.get("run"):
         seen = owner(lease.get("run"), lease.get("folder"))
-        # a gone owner (#739: open, its worker dead) is over: its pending merges stay recorded, and this run takes
-        # the lease over and installs them; left to it, they waited for a run that never comes back
-        if seen == state.UNSURE:
-            # its worker is gone but its schedule couldn't be read (final check): never "nothing", which drops the
-            # trigger for good under --fold; the merge is recorded, and a run starts that reads it again (preflight)
-            code, said = pending(p, repo, "", lease, phase)
-            if code == WORK:
-                return code, said
-            return WORK, [f"Run {lease.get('run')} holds the install's lease and its agent is gone, but whether its "
-                          "schedule is paused can't be read just now: this run reads it again (the merge is recorded)."]
-        if seen not in state.OVER:
+        if seen not in ("done", "missing"):
             return pending(p, repo, f"run {lease.get('run')} holds the install's lease: it installs this merge",
                            lease, phase)
         if resume:

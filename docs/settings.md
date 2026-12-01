@@ -200,10 +200,7 @@ Every run of a schedule starts an agent. Three options on `shepherdr-task auto a
   agent's own state, usage, sign-in or settings. Run now skips it.
 - **`--fold`** (`--no-fold` takes it away): one run at a time, as GitHub Actions' `concurrency:`. The first event
   starts a run at once; what sets the schedule off while that run is open (queued or working, waiting on you too) is
-  kept, and one run starts when it ends, naming every reason. A run whose agent stopped and never came back (no agent
-  of its own running for 30 minutes, not stopped by you or its plan's limit, its schedule not paused) no longer holds
-  them: the next run starts, its brief saying it takes over from that run, whose task stays as
-  it was, shown stalled.
+  kept, and one run starts when it ends, naming every reason.
 - **`--gap <minutes>`** (`--gap 0` takes it away): at most one run in that many minutes, as a throttle does. The
   first event after a quiet spell starts a run at once; what sets the schedule off sooner after a run started waits,
   and one run starts when the gap has passed, naming every reason. A check that found nothing started no run, so it

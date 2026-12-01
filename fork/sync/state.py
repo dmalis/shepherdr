@@ -262,17 +262,8 @@ def resume_point(st):
 
 # --- the lease ---
 
-def gone(t):
-    """#739: an open run whose worker is gone: Working, no agent of its own running (`alive`, kept by the scheduler's
-    tick) and Needs you, stopped (read live from its terminals). Never one the person stopped (theirs to restart)
-    or one its plan's limit stopped (no other run carries on after a quota refusal), nor one still starting."""
-    return (t.get("state") == "running" and t.get("alive") is not True and t.get("status") == "needs"
-            and t.get("needs") == "stopped" and t.get("stopped_by") not in ("you", "limit"))
-
-
 def task_state(run, folder):
-    """'open', 'gone' (open, its worker gone: gone(), its schedule not paused: provider_held()), UNSURE (gone, its
-    schedule unreadable), 'done', 'missing' or 'unknown', from `shepherdr-task show <run> --folder <folder> --json`."""
+    """'open', 'done', 'missing' or 'unknown', from `shepherdr-task show <run> --folder <folder> --json`."""
     try:
         r = subprocess.run([names.task(), "show", run, "--folder", folder, "--json"],
                            capture_output=True, text=True, timeout=60)
@@ -286,42 +277,13 @@ def task_state(run, folder):
         return "unknown"
     if not isinstance(t, dict) or not t.get("state"):
         return "unknown"
-    if t["state"] == "done":
-        return "done"
-    return provider_held(t, folder) if gone(t) else "open"
-
-
-def provider_held(t, folder):
-    """A gone run (gone()) as a lease owner: 'gone', or 'open' while its schedule is paused, or UNSURE when its
-    schedule can't be read. #739 review: a run its plan's limit stopped reads `stopped_by: error` once its terminal
-    goes too (the tick keeps one reason), so the stop is read from what outlasts it: the pause on its schedule (the
-    tick's pause_restricted_schedule; the person's resume lifts it). Any pause holds, not only one marked as the
-    provider's: the tick leaves the mark off a schedule that was paused already (final check). Never one without a
-    schedule: nothing records its provider stops, so it stays the person's."""
-    ref = t.get("automation_ref") or t.get("automation")
-    if not ref:
-        return "open"
-    try:
-        r = subprocess.run([names.task(), "auto", "show", str(ref), "--folder", folder, "--json"],
-                           capture_output=True, text=True, timeout=60)
-        a = json.loads(r.stdout) if r.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        return UNSURE
-    if not isinstance(a, dict) or "paused" not in a:
-        return UNSURE
-    return "open" if a.get("paused") else "gone"
-
-
-OVER = ("done", "missing", "gone")      # a lease owner a run takes over from: nothing of it runs any more
-# gone, its schedule unreadable: never taken over (take_lease refuses it), but the install check starts a run that
-# reads it again, so a merge folded behind it never waits on one failed read (final check)
-UNSURE = "unsure"
+    return "done" if t["state"] == "done" else "open"
 
 
 def take_lease(st, run, folder, owner=task_state, now=None):
     """The run takes the lease. Another run's holds while that task is open (or can't be read: never a guess);
-    a done, missing or gone owner (OVER) is taken over, and the caller resumes its unfinished phase. Returns who was
-    taken over from, or None."""
+    a done or missing owner is taken over, and the caller resumes its unfinished phase. Returns who was taken over
+    from, or None."""
     if not run or not folder:
         raise Refused("a run is named by its task key and space folder", outcome="stop")
     cur = st.get("lease")
@@ -330,7 +292,7 @@ def take_lease(st, run, folder, owner=task_state, now=None):
         seen = owner(cur.get("run"), cur.get("folder"))
         if seen == "open":
             raise Refused(f"run {cur.get('run')} owns the lease and is still open", outcome="nothing")
-        if seen not in OVER:
+        if seen not in ("done", "missing"):
             raise Refused(f"run {cur.get('run')} owns the lease and whether it is done can't be read", outcome="nothing")
         took = {"run": cur.get("run"), "was": seen}
     if not cur or took:

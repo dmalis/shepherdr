@@ -376,7 +376,7 @@ def watchdog(p, repo, live=True, now=time.time, sleep=time.sleep, owner=state.ta
         if age is None or age < STALL_S:
             return {"acted": False, "phase": phase, "why": "the run may still be finishing it"}
         run, folder = lease.get("run"), lease.get("folder")
-        if not run or not folder or owner(run, folder) not in ("open", "gone"):     # gone: open, its worker dead
+        if not run or not folder or owner(run, folder) != "open":
             # its run is over: the schedule's next run takes the lease and resumes it
             return {"acted": False, "phase": phase, "why": "the run that owns the install isn't open"}
         saved = os.environ.get("SHEPHERDR_BROWSER_TASK")

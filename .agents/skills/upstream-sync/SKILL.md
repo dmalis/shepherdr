@@ -321,8 +321,7 @@ is no hold: tell the person with `shepherdr-task alert "<what, a few words>" --b
 - "Upstream sync" runs at 06:00 and 18:00. A sync of an upstream release merges into `main` once its checks pass.
 - "Install each merge" runs each time a task in this space is merged: our own merges merge right away, without
   waiting for CI, and install right away; CI on main reports after, and no run waits for it (CI after the install).
-  Merges that land during an install fold into one run after it, not one each (the schedule's `--fold`); a run whose
-  agent has been gone 30 minutes no longer holds them, and the next run's brief names it (#739). Its health
+  Merges that land during an install fold into one run after it, not one each (the schedule's `--fold`). Its health
   check also reads the web app and shepherdr-task. Its `--check fork/bin/install-check` ends a merge with nothing to
   install before an agent starts (main installed, only files that install nothing, a tip quarantined or held, a run
   holding the lease, which gets the merge in `pending`); a red CI result nobody was told of still starts a run. A
