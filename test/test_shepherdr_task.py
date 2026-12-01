@@ -14019,7 +14019,7 @@ class HeldForTheTrueReason(unittest.TestCase):
         sent = []
         self.k["status"]["state"] = "blocked"
         self.screen = self.QUESTION
-        with self.mock.patch.object(self.news, "news_send", lambda to, text, check=True, unheld=(): sent.append((to, text)) or True):
+        with self.mock.patch.object(self.news, "news_send", lambda to, text, check=True: sent.append((to, text)) or True):
             self.assertEqual(self.news.send_or_hold("t3", "from another Assistant", "news"), "held")
             self.news.held_pass({})
             self.assertEqual(sent, [], "never typed into its question")
