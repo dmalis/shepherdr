@@ -234,22 +234,18 @@ wait. `who_decides.py` stays: it says who gets a question, landing.py says what 
 
 Each landing decision is asked once (`landing.py`, section "asked once").
 
-- **An answer binds to what it answered.** A merge, follow-up or hold answer carries to a later commit whose product
-  code is the very same (`landing.same_product`: every file that differs between the two commits is tests or docs,
-  `side_file`: test folders and names, docs folders, root documents and specs documents), so a tests-only or
-  docs-only commit asks nothing again; an open request carries the same way. Files are compared at the two commits,
-  never diff lines, so the same edit moved elsewhere asks again, as does a newer base with product code. A carried
-  merge still waits for the new commit's checks (`view_hold`). A commit that changes product code always gets its
-  decision, and its request shows only what changed since the last one (`since_words`), never the findings already
-  answered.
-- **A commit ordered comes back once.** One targeted fix, by `--land fix` or by the Assistant's own words, is made by
-  the next commit, a test or docs too; that commit gets one request, with hold in place of a second fix.
-- **The Assistant's plain words settle its worker's own "hand in?"** (`landing.plain`, from `answer`): only on a new
-  task whose rounds are used, under `decides`, and only when the words name the outcome: "hand it in as is" (merge, or
-  a follow-up for a must-fix left, filed as its first finding) or an order to fix (the one targeted fix). Read as
-  plain text (Markdown dropped); a question settles nothing, and any order to fix wins over "as is". A blocker left is
-  never settled by "as is": ready asks for the decision with the findings shown. The worker's answer says what it was
-  taken as.
+- **Only an explicit `--land` answer decides.** A typed reply to a worker's question ("hand it in as is", "fix X,
+  then hand it in as is") is passed on as it is and authorizes nothing: ready still asks for the landing decision.
+- **An answer binds to what it answered.** A decision keeps its product files' exact blob hashes at its commit
+  (`landing.product_blobs`: one sha256 over every mode, blob and path that isn't tests or docs; `side_file`: test
+  folders and names, docs folders, root documents and specs documents). A merge, follow-up or hold answer carries to a
+  later commit only when those hashes are the same there (`same_product`), so a tests-only or docs-only commit asks
+  nothing again; an open request carries the same way. Any product blob that changed asks again: the same edit moved
+  elsewhere, or a newer base with product code. A carried merge still waits for the new commit's checks
+  (`view_hold`). A commit that changes product code always gets its decision, and its request shows only what changed
+  since the last one (`since_words`), never the findings already answered.
+- **A commit ordered comes back once.** One targeted fix, by `--land fix`, is made by the next commit, a test or docs
+  too; that commit gets one request, with hold in place of a second fix.
 - **The next step up front.** `ready` refuses an unreviewed commit before its fetch and GitHub reads (`ready_first`),
   and says a landing decision ahead before them too (the checks still come first); `status` adds a `Next:` line
   (`next_words`): a review round due, the fix asked for, a decision ahead or open.

@@ -23200,27 +23200,20 @@ class TypedAsks(unittest.TestCase):
         for w in words:
             self.assertIn(w, str(e.exception))
 
-    def test_the_assistants_words_that_name_the_landing_settle_it_with_the_answer(self):
-        """dmalis/shepherdr#730, asked once: the Assistant's own words to its worker's question go to landing.plain,
-        which keeps them as the landing decision when they name it ("hand in as is"), and its note rides along."""
-        import shepherdr_task.landing as landing
-        seen = []
-
-        def plain(s, t, a, text, by):
-            seen.append((a["id"], text, by))
-            return "(Shepherdr took this as its landing decision.)"
-        wid = self.ask("Hand in?")["wait"]
-        self.me = {"shepherdr.role": "coordinator"}
-        with self.mock.patch.object(landing, "plain", plain):
-            self.answer(wid, "Hand it in as is.")
-        self.assertEqual(seen, [(wid, "Hand it in as is.", "assistant")])
-        self.assertIn("Hand it in as is. (Shepherdr took this as its landing decision.)", self.held[-1][1])
-        self.me = {}
-        wid = self.ask("Anything else?")["wait"]
-        self.me = {"shepherdr.role": "coordinator"}
-        with self.mock.patch.object(landing, "plain", plain):
-            self.answer(wid, settled=True)
-        self.assertEqual(len(seen), 1, "--settled names nothing")
+    def test_the_assistants_typed_words_never_decide_the_landing(self):
+        """dmalis/shepherdr#730, asked once: only an explicit --land answer decides how a task lands. The Assistant's
+        typed reply to its worker's own "hand in?", "Fix X, then hand it in as is" too, is passed on as it is and keeps
+        no landing decision."""
+        for words in ("Hand it in as is.", "Fix the error page, then hand it in as is."):
+            self.me = {}
+            wid = self.ask("Hand in?")["wait"]
+            self.me = {"shepherdr.role": "coordinator"}
+            self.answer(wid, words)
+            self.assertIn(f">{words}</shepherdr-answer>", self.held[-1][1], "passed on as it is")
+            self.assertNotIn("landing decision", self.held[-1][1])
+            t = self.task(self.ref)
+            self.assertNotIn("landing_decision", t, words)
+            self.assertNotIn("landing_fixes", t, words)
 
     def test_an_ask_opens_its_typed_wait_at_once(self):
         out = self.ask(choice=["Rename", "Keep"])

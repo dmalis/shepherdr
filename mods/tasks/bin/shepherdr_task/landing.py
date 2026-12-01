@@ -32,6 +32,7 @@ Tasks started before this (no `landing_v`) finish under their old path: the risk
 and the Assistant's extra rounds, as their briefs said. Nothing here starts, reads or types into an agent: it writes the
 task list and asks GitHub what the merge path already asks (AGENTS.md "Nothing that risks a ban")."""
 
+import hashlib
 import os
 import re
 import secrets
@@ -311,7 +312,7 @@ def decision(s, t, head, carried=None):
         return d
     # dmalis/shepherdr#730, asked once: an answer binds to the findings it answered, so commits since that add or change
     # only tests or docs keep it; one that changes product code asks again. A fix asked for always gets its own decision.
-    if d.get("answer") in CARRIES and same_product(s, t, d.get("head"), head):
+    if d.get("answer") in CARRIES and same_product(s, t, d.get("head"), head, d.get("product")):
         return d
     return None
 
@@ -432,7 +433,7 @@ def request(s, t, head, state):
          + (f" Findings: {findings}" if findings else ""))
     ask = {"id": wid, "q": q, "choices": [ANSWERS[c] for c in choices], "at": now(), "by": "herdr", "landing": head,
            "landing_base": base, **({"landing_point": at} if at else {}), "landing_checks": checks_read(t, head),
-           "review": "landing"}
+           "landing_product": product_blobs(t, head), "review": "landing"}
     had = wait_record.open_ask(t)
     if had:
         had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
@@ -493,18 +494,27 @@ def side_file(path):
     return name.lower().endswith(DOC_EXT) and (not dirs or any(p in SPEC_DIRS for p in dirs))
 
 
-def same_product(s, t, a, b):
-    """Commits a and b hold the very same product code: every file that differs between them, by content or mode, is
-    tests or docs. What was decided for a is then what merges at b. Compared file by file at the two commits, never
-    by diff lines (the same edit moved to another place differs); a newer base that brings product code of its own
-    differs too, and asks again."""
+def product_blobs(t, commit):
+    """The product files' exact blob hashes at commit, as one sha256 over every (mode, blob, path) that isn't tests or
+    docs (side_file): a decision is bound to it. None when unknown."""
     wt = t.get("worktree")
-    if not (a and b and a != b and wt and os.path.isdir(wt)):
-        return False
-    ok, out, _ = git(wt, "diff", "--name-only", "--no-renames", "-z", a, b)
+    if not (commit and wt and os.path.isdir(wt)):
+        return None
+    ok, out, _ = git(wt, "ls-tree", "-r", "-z", "--full-tree", commit)
     if not ok:
+        return None
+    rows = sorted(r for r in out.split("\0") if r and "\t" in r and not side_file(r.split("\t", 1)[1]))
+    return hashlib.sha256("\0".join(rows).encode()).hexdigest()
+
+
+def same_product(s, t, a, b, a_blobs=None):
+    """Commit b's product files are, blob for blob, the ones decided for at a (a_blobs: as kept then, else read at a):
+    only tests or docs differ. Any product blob that changed asks again: the same edit moved elsewhere, or a newer base
+    that brings product code of its own."""
+    if not (a and b and a != b):
         return False
-    return all(side_file(n) for n in out.split("\0") if n)
+    want = a_blobs or product_blobs(t, a)
+    return bool(want) and want == product_blobs(t, b)
 
 
 def this_run(t):
@@ -529,7 +539,7 @@ def open_carried(s, t, head, base):
     a = wait_record.open_ask(t)
     if not a or not a.get("landing") or a["landing"] == head or a.get("landing_base", base) != base:
         return None
-    return a if same_product(s, t, a["landing"], head) else None
+    return a if same_product(s, t, a["landing"], head, a.get("landing_product")) else None
 
 
 def decided_before(t, head):
@@ -552,116 +562,6 @@ def since_words(s, t, d, head):
         if mine:
             out += "; its product files: " + ", ".join(mine[:8]) + (f" and {len(mine) - 8} more" if len(mine) > 8 else "")
     return out
-
-
-# the Assistant's own words to its worker's question, when they name how it lands
-AS_IS = re.compile(r"\b(?:hand(?:\s+it)?\s+in|say\s+ready|ready|merge(?:\s+it)?|land(?:\s+it)?|ship(?:\s+it)?)\s+as\s+"
-                   r"(?:it\s+)?is\b", re.I)
-ORDER = re.compile(r"(?:fix|commit|add|change|update|remove|rename|make|correct|amend)\b", re.I)
-LEAD = re.compile(r"^(?:(?:ok(?:ay)?|yes|sure|then|first|please|and|but|so|just)\b[\s,:]*)+", re.I)
-NEG = re.compile(r"\b(?:not|no|never|don'?t|do\s+not|without|nothing)\b|n't\b", re.I)
-SURE = re.compile(r"make\s+sure\b", re.I)   # "make sure it's in" orders nothing
-LATER = re.compile(r"\bfollow[\s-]?up\b|\blater\b|\bseparate\b|\banother task\b|\bnew task\b", re.I)
-MARKS = re.compile(r"[*_`~]+")                           # Markdown emphasis and code: "**Fix** it" orders as "Fix it" does
-BULLET = re.compile(r"^(?:[-+•>#]+|\d+[.)])\s*")          # a list item's or quote's or heading's mark
-
-
-def outcome(text):
-    """"fix" (the words order a commit), "as_is" (hand it in as it is), or None. Read as plain text (Markdown marks
-    dropped); a question settles nothing ("Can we hand it in as is?"), and any clause that orders a change wins over
-    "as is" ("Fix X first, then hand it in as is")."""
-    found = None
-    for part in re.findall(r"[^.;!?\n]+[.;!?]*", MARKS.sub("", str(text or ""))):
-        ask = part.rstrip().endswith("?")
-        for piece in re.split(r",?\s+(?:and\s+)?then\s+", part.strip().rstrip(".;!?")):
-            clause = LEAD.sub("", BULLET.sub("", piece.strip()))
-            if not clause or ask:
-                continue
-            if ORDER.match(clause) and not (LATER.search(clause) or NEG.search(clause) or SURE.match(clause)):
-                return "fix"
-            m = AS_IS.search(clause)
-            if m and not NEG.search(clause[:m.start()]):
-                found = "as_is"
-    return found
-
-
-HEADING = re.compile(r"^[A-Za-z][\w\s/-]{0,30}:$")   # "Must fix:", "Follow-up:": a section, not a finding
-
-
-def must_items(t):
-    """The must-fix findings of the last round, as plain lines: the items under its "Must fix" heading (or, with no
-    headings, every finding line), without list marks, Markdown, headings or its Ask me first and Verdict lines."""
-    from .review_records import records
-    recs = records(t)
-    items, section = [], None
-    for ln in str((recs[-1] if recs else {}).get("text") or "").splitlines():
-        x = BULLET.sub("", " ".join(MARKS.sub("", ln).split())).strip()
-        if not x or x.lower().startswith(("verdict", PROMPT_LINE.lower(), "nothing at or above")):
-            continue
-        if HEADING.match(x):
-            section = x[:-1].strip().lower()
-            continue
-        if section is None or re.match(r"must[\s-]*fix", section):
-            items.append(x[:300])
-    return items
-
-
-def blocker_left(s, t):
-    """A must-fix left that is a blocker: one named so, or every must-fix where Must fix is blocker only. Only a
-    targeted fix or a hold settles it, never "as is" (dmalis/shepherdr#730)."""
-    from .review_records import must_words
-    return must_words(s, t) == "blocker" or any(re.match(r"blocker\b", x, re.I) for x in must_items(t))
-
-
-def finding_line(t, head):
-    """The must-fix to file when "as is" leaves one: the first must-fix finding of the last round, else a plain
-    line."""
-    items = must_items(t)
-    return items[0] if items else f"the must-fix its last review round left on {head[:7]}"
-
-
-def plain(s, t, a, text, by):
-    """asks.cmd_answer: the Assistant's (or the person's) own answer to its worker's own question settles the landing
-    when it names the outcome, so ready opens no second wait for it: "hand in as is" is merge (or merge and file the
-    must-fix left as a follow-up), and words that order a commit are its one targeted fix (its decision comes back
-    once, on that commit). Only where Shepherdr decides, once the rounds are used and review isn't fully green, bound
-    to the commit and base as --land is. -> the note for its worker, or None (the words go as they are)."""
-    if by not in ("assistant", "person") or not new(t) or not isinstance(a, dict):
-        return None
-    if a.get("landing") or a.get("review") or a.get("by") == "herdr" or not_green(s, t)[0] != "decides":
-        return None
-    wt = t.get("worktree")
-    if not (wt and os.path.isdir(wt)):
-        return None
-    from . import commands as c
-    on, rounds = c.review_limits(s, t)
-    if not on or c.rounds_used(t) < rounds:
-        return None   # rounds left: ready's own review check is what comes next
-    how = outcome(text)
-    if not how:
-        return None
-    ok, out, _ = git(wt, "rev-parse", "HEAD")
-    head = out.strip() if ok else ""
-    if not head or result(s, t, head) in ("off", "passed"):
-        return None
-    if how == "fix":
-        if fixes(t):
-            return None   # its one fix was had: the next request offers hold
-        words = " ".join(text.split())[:500]
-    else:
-        how = "follow_up" if result(s, t, head) == "must_fix" else "merge"
-        if how == "follow_up" and blocker_left(s, t):
-            return (f"(Not taken as its landing decision: a blocker is left on {head[:7]}, and only one targeted fix or a "
-                    "hold settles a blocker. Say ready: your Assistant decides it with the findings in front of it.)")
-        words = finding_line(t, head) if how == "follow_up" else ""
-    at_point = point(s, t, head)
-    keep_decision(s, t, head, base_of(t), at_point, how, words, by, a.get("id"), checks_read(t, head), plain=True)
-    return {"merge": f"(Shepherdr took this as its landing decision for {head[:7]}: it merges as it is, its last fix not "
-                     "reviewed again. Say ready: nothing more is asked.)",
-            "follow_up": f"(Shepherdr took this as its landing decision for {head[:7]}: it merges as it is, and the "
-                         f"must-fix left is filed as a follow-up: {words.rstrip('.')}. Say ready; don't file it yourself.)",
-            "fix": f"(Shepherdr took this as the one targeted fix on {head[:7]}: commit it, run your checks, then say "
-                   "ready: its landing is decided once more, on that commit, with only what it changed.)"}[how]
 
 
 MODE_LEFT = {"decides": "if it isn't fully green then, its landing is yours to decide at ready",
@@ -795,12 +695,14 @@ def answer_refused(s, t, a, args, other):
     return None
 
 
-def keep_decision(s, t, head, base, at_point, how, words, by, wid, checks_seen, plain=False):
-    """The decision kept on the task, bound to its commit, base and the point it parts from (answer(), plain())."""
+def keep_decision(s, t, head, base, at_point, how, words, by, wid, checks_seen):
+    """The decision kept on the task (answer(): only an explicit --land), bound to its commit, base, the point it parts
+    from and its product files' exact blob hashes (product_blobs)."""
     at = now()
+    blobs = product_blobs(t, head)
     t["landing_decision"] = {"head": head, "base": base, "answer": how, "words": words, "by": by, "at": at,
                              "wait": wid, **({"point": at_point} if at_point else {}),
-                             "checks_seen": bool(checks_seen), **({"plain": True} if plain else {})}
+                             **({"product": blobs} if blobs else {}), "checks_seen": bool(checks_seen)}
     if how == "fix":
         t.setdefault("landing_fixes", []).append({"head": head, "at": at, "words": words})
     if how == "follow_up":

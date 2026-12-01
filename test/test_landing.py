@@ -734,8 +734,8 @@ class FinalCheckTwo(Base):
 
 class AskedOnce(Base):
     """dmalis/shepherdr#730, asked once (fork/specs/last-mile.md "Asked once"): a landing answer binds to the findings it
-    answered, an ordered commit gets its decision once, the Assistant's own words settle a worker's "hand in?", and
-    the next step and the review left are said up front."""
+    answered (its product files' exact blob hashes), an ordered commit gets its decision once, only an explicit --land
+    answer decides, and the next step and the review left are said up front."""
     must_fix_used = ShepherdrDecides.must_fix_used
 
     def side(self, path, words):
@@ -800,8 +800,43 @@ class AskedOnce(Base):
         self.assertEqual(perm_lines(a), perm_lines(self.head()),
                          "the very case: the same lines added and taken away, in another place")
         self.assertFalse(landing.same_product(self.store, self.task, a, self.head()))
+        self.assertEqual(self.task["landing_decision"]["product"], landing.product_blobs(self.task, a))
+        self.assertNotEqual(self.task["landing_decision"]["product"], landing.product_blobs(self.task, self.head()),
+                            "perm.py's blob changed")
         self.assertIn("so Shepherdr decides", self.ready(), "product code changed: asked again")
         self.assertIsNotNone(landing.current(self.store, self.task, self.head()), "and the merge guard waits")
+
+    def test_a_decision_about_commit_a_never_authorizes_commit_b(self):
+        a = self.must_fix_used()
+        self.decide("merge")
+        self.assertIsNotNone(landing.decision(self.store, self.task, a))
+        b = self.commit("another product change")
+        self.assertIsNone(landing.decision(self.store, self.task, b), "a merge said for a is not one for b")
+        self.assertIsNotNone(landing.current(self.store, self.task, b), "the merge guard waits for b's own")
+        self.assertIn("so Shepherdr decides", self.ready())
+        self.assertEqual(self.task["ask"]["landing"], b)
+
+    def test_a_decision_is_bound_to_the_blob_hashes_kept_with_it(self):
+        a = self.must_fix_used()
+        self.decide("merge")
+        self.assertEqual(self.task["landing_decision"]["product"], landing.product_blobs(self.task, a))
+        self.task["landing_decision"]["product"] = "0" * 64   # kept for other product files than a's
+        self.task["ask"]["outcome"] = {"how": "answered", "at": 1}   # as answer closes it
+        b = self.side("test/test_login.py", "a test")
+        self.assertIsNone(landing.decision(self.store, self.task, b), "the kept hashes bind it, not a re-read of a")
+        self.assertIn("so Shepherdr decides", self.ready())
+        self.assertEqual(self.task["ask"]["landing"], b)
+
+    def test_a_typed_reply_never_authorizes_a_merge(self):
+        # the Assistant's order: only an explicit --land answer authorizes a merge, never a typed reply
+        a = self.round(MUST)
+        for words in ("Hand it in as is.", "Fix X, then hand it in as is."):
+            ask = self.worker_asks()
+            ask["outcome"] = {"how": "answered", "at": 1, "text": words}
+            self.assertNotIn("landing_decision", self.task)
+            self.assertIsNone(landing.decision(self.store, self.task, a))
+        self.assertIn("so Shepherdr decides", self.ready(), "ready still asks for the landing decision")
+        self.assertEqual(self.task["ask"]["landing"], a)
 
     def test_a_specs_document_is_docs_and_keeps_the_answer(self):
         # review: fork/specs/last-mile.md alone reopened the decision
@@ -858,90 +893,6 @@ class AskedOnce(Base):
         self.assertEqual(self.task["ask"]["landing"], c)
         self.assertIsNone(landing.pending_fix(self.store, self.task, c), "no fix still owed")
         self.assertIn("your Assistant's landing decision (wait", landing.next_words(self.store, self.task))
-
-    def test_the_assistants_words_that_order_a_commit_are_the_one_fix(self):
-        self.must_fix_used()
-        self.task["ask"]["outcome"] = {"how": "replaced"}
-        a = self.worker_asks("The login fix: hand in or fix the error page too?")
-        note = landing.plain(self.store, self.task, a, "Fix the error page copy, then hand in as is.", "assistant")
-        self.assertIn("the one targeted fix", note)
-        self.assertIn("asked for one targeted fix", self.ready())
-        self.commit("the error page copy")
-        self.assertIn("so Shepherdr decides", self.ready(), "the ordered commit gets its decision once")
-        self.assertEqual(self.task["ask"]["choices"][-1], "Put it on hold", "never a second fix")
-
-    # 3: the Assistant's plain answer to its worker's own question
-    def test_hand_in_as_is_settles_the_workers_own_question(self):
-        self.round(MUST)
-        b = self.commit("the last fix")
-        a = self.worker_asks()
-        self.assertIsNone(landing.plain(self.store, self.task, a, "Hand it in as is.", "agent"), "never an agent's words")
-        self.assertIsNone(landing.plain(self.store, self.task, a, "Don't hand it in as is.", "assistant"))
-        self.assertIsNone(landing.plain(self.store, self.task, a, "Sounds good.", "assistant"))
-        note = landing.plain(self.store, self.task, a, "Yes: hand it in as is.", "assistant")
-        self.assertIn("merges as it is", note)
-        self.assertEqual(self.task["landing_decision"]["head"], b)
-        self.assertIsNone(self.ready(), "no second wait for the same decision")
-        self.assertNotEqual(self.task["ask"].get("landing"), b)
-
-    def test_as_is_with_a_must_fix_left_files_it_as_a_follow_up(self):
-        a = self.round(MUST)
-        note = landing.plain(self.store, self.task, self.worker_asks(), "Ready as is", "assistant")
-        self.assertIn("filed as a follow-up: major: the login still says broken.", note)
-        self.assertEqual(self.task["landing_decision"]["answer"], "follow_up")
-        self.assertEqual(self.task["follow_ups"][0]["head"], a)
-        self.assertIsNone(self.ready())
-
-    def test_as_is_files_the_finding_not_its_heading(self):
-        # review: the reviewer template's "Must fix:" heading was filed as the follow-up
-        self.round("**Must fix:**\n\n- **Major:** the login copy is wrong.\n\n**Follow-up:**\n\n- a nit\n"
-                   "Ask me first: none\nVerdict: must fix")
-        note = landing.plain(self.store, self.task, self.worker_asks(), "Hand it in as is.", "assistant")
-        self.assertIn("filed as a follow-up: Major: the login copy is wrong.", note)
-        self.assertEqual(self.task["follow_ups"][0]["finding"], "Major: the login copy is wrong.")
-
-    def test_as_is_never_settles_a_blocker(self):
-        # review: a blocker under "Must fix:" merged as a follow-up
-        self.round("**Must fix:**\n\n- Blocker: retry deletes unsaved work\n\nAsk me first: none\nVerdict: must fix")
-        note = landing.plain(self.store, self.task, self.worker_asks(), "Hand it in as is.", "assistant")
-        self.assertIn("Not taken as its landing decision: a blocker is left", note)
-        self.assertNotIn("landing_decision", self.task)
-        self.assertNotIn("follow_ups", self.task)
-        self.assertIn("so Shepherdr decides", self.ready(), "the blocker goes to the Assistant's decision, findings shown")
-        self.assertIn("retry deletes unsaved work", self.task["ask"]["q"])
-
-    def test_a_bold_fix_order_or_a_question_is_never_as_is(self):
-        # review: "**Fix** the data loss first, then hand it in as is." merged, and so did "Can we hand it in as is?"
-        self.round(MUST)
-        note = landing.plain(self.store, self.task, self.worker_asks(),
-                             "**Fix** the data loss first, then hand it in as is.", "assistant")
-        self.assertIn("the one targeted fix", note)
-        self.assertEqual(self.task["landing_decision"]["answer"], "fix")
-        self.assertIn("asked for one targeted fix", self.ready())
-        self.task.pop("landing_decision")
-        self.task.pop("landing_fixes")
-        self.assertIsNone(landing.plain(self.store, self.task, self.worker_asks(), "Can we hand it in as is?", "assistant"))
-        self.assertNotIn("landing_decision", self.task)
-
-    def test_which_words_name_the_outcome(self):
-        for text, want in [("Hand it in as is.", "as_is"), ("OK, ready as is", "as_is"), ("Merge it as it is", "as_is"),
-                           ("Fix the copy, then hand in as is.", "fix"), ("Yes. Add a test for the error page.", "fix"),
-                           ("Don't hand it in as is", None), ("Make sure the docs say it, then hand in as is", "as_is"),
-                           ("Change nothing; hand in as is.", "as_is"), ("File a follow-up for the copy later", None),
-                           ("Fix the copy in a follow-up and hand in as is", "as_is"), ("Looks fine to me", None),
-                           ("**Fix** the data loss first, then hand it in as is.", "fix"),
-                           ("Can we hand it in as is?", None), ("- **Hand it in** as is", "as_is"),
-                           ("1. `fix` the copy\n2. then ready as is", "fix"), ("Should I fix the copy?", None)]:
-            self.assertEqual(landing.outcome(text), want, text)
-
-    def test_plain_words_decide_nothing_while_rounds_are_left_or_shepherdr_doesnt_decide(self):
-        self.rounds = 2
-        self.round(MUST)
-        self.assertIsNone(landing.plain(self.store, self.task, self.worker_asks(), "Hand in as is", "assistant"))
-        self.rounds = 1
-        self.use("ask")
-        self.assertIsNone(landing.plain(self.store, self.task, self.worker_asks(), "Hand in as is", "assistant"))
-        self.assertNotIn("landing_decision", self.task)
 
     # 4: the next step up front
     def test_the_next_step_is_said_before_readys_checks(self):
