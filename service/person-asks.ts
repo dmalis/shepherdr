@@ -84,6 +84,7 @@ const ANSWER_MAX = 2000;
 /** the plugin switch (Settings › Plugins, `person-asks`), set by main.ts: off, no card shows and none takes an answer */
 export const answering = { on: (): boolean => true };
 export const OFF = "Question cards are switched off in Settings › Plugins: nothing was sent.";
+export const NO_REV = "That card may have changed since you saw it: reload the page, read it again, then answer.";
 
 /** the card's answer (service/actions.ts "person-ask"): a choice or its own words, sent by shepherdr-task ask-answer
  *  where the ask's list lives, never from an agent's terminal. A Ready task's Accept is never here: it stays on the
@@ -96,10 +97,10 @@ export async function answerAsk(b: any, run: Run): Promise<{ ok: true } | { ok: 
   const text = typeof b.text === "string" ? b.text.trim() : "";
   if (!text) return { ok: false, error: "Nothing to send." };
   if (text.length > ANSWER_MAX) return { ok: false, error: `That's too long for an answer: keep it under ${ANSWER_MAX} characters.` };
-  // bound to the card as it showed by its revision; the words go as one --text= option, so words that start with -
-  // are never a flag
-  const rev = typeof b.rev === "number" && Number.isSafeInteger(b.rev) && b.rev > 0 ? ["--rev", String(b.rev)] : [];
-  const r = await run(["ask-answer", w.ask, ...rev, `--text=${text}`], w.folder, w.machine);
+  // bound to the card as it showed by its revision, which every card sends (one without it, from a page older than
+  // the card, is refused); the words go as one --text= option, so words that start with - are never a flag
+  if (!(typeof b.rev === "number" && Number.isSafeInteger(b.rev) && b.rev > 0)) return { ok: false, error: NO_REV };
+  const r = await run(["ask-answer", w.ask, "--rev", String(b.rev), `--text=${text}`], w.folder, w.machine);
   let out: any = null;
   try { out = JSON.parse(r.stdout.trim().split("\n").pop() || ""); } catch {}
   if (r.code !== 0 || out?.error) return { ok: false, error: String(out?.error || r.stderr.trim().split("\n").pop() || "It wasn't sent.") };

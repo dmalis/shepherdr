@@ -1072,6 +1072,8 @@ def held_pass(report, only=None):
         rehome(held, tasks)  # dmalis/shepherdr#580: what waits on a wait goes to the task's worker now
         from .ask_closed import drop_told
         drop_told(held)  # dmalis/shepherdr#646: a closed question's line its Assistant took already, never twice
+        from .held_marks import drop_sent
+        drop_sent(held)  # dmalis/shepherdr#756: one sent before the held list's save failed, never sent twice
         for addr, items in list(held.items()):
             if only is not None and addr not in only:
                 continue

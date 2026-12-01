@@ -8,6 +8,7 @@
     "mods/tasks/bin/shepherdr_task/commands.py",
     "mods/tasks/bin/shepherdr_task/link.py",
     "mods/tasks/bin/shepherdr_task/news.py",
+    "mods/tasks/bin/shepherdr_task/held_marks.py",
     "service/person-asks.ts",
     "service/actions.ts",
     "service/main.ts",

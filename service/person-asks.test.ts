@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { attend } from "./attention.ts";
 import { alertsOf } from "./push.ts";
 import { glanceOf } from "./glance.ts";
-import { answerAsk, answering, askWhere, asksCarried, OFF, personAsksOf, readAsks } from "./person-asks.ts";
+import { answerAsk, answering, askWhere, asksCarried, NO_REV, OFF, personAsksOf, readAsks } from "./person-asks.ts";
 import { PLUGINS } from "./next.ts";
 import { attentionOf } from "../web/shared/attention.ts";
 import { waiting } from "../web/shared/alerts.ts";
@@ -133,15 +133,15 @@ test("the answer goes back by shepherdr-task ask-answer, where the ask's list li
   readAsks([listOf([ask()]), listOf([ask({ id: "far", space: "p:shop" })], { machine: "vm", folder: "/w/far" })]);
   const calls: any[] = [];
   const ok = async (args: string[], folder: string, machine: string | null) => { calls.push([args, folder, machine]); return { code: 0, stdout: '{"ask":"a1b2c3","answered":true}\n', stderr: "" }; };
-  expect(await answerAsk({ ask: "a1b2c3", text: " Ship today " }, ok)).toEqual({ ok: true });
-  expect(await answerAsk({ ask: "vm:far", text: "Wait" }, ok)).toEqual({ ok: true });
-  expect(calls).toEqual([[["ask-answer", "a1b2c3", "--text=Ship today"], "/w/shop", null], [["ask-answer", "far", "--text=Wait"], "/w/far", "vm"]]);
+  expect(await answerAsk({ ask: "a1b2c3", text: " Ship today ", rev: NOW }, ok)).toEqual({ ok: true });
+  expect(await answerAsk({ ask: "vm:far", text: "Wait", rev: NOW }, ok)).toEqual({ ok: true });
+  expect(calls).toEqual([[["ask-answer", "a1b2c3", "--rev", String(NOW), "--text=Ship today"], "/w/shop", null], [["ask-answer", "far", "--rev", String(NOW), "--text=Wait"], "/w/far", "vm"]]);
   // refused: a closed one, no words, too many words, and shepherdr-task's own no
   expect(await answerAsk({ ask: "nope", text: "x" }, ok)).toEqual({ ok: false, error: "That question isn't open any more." });
   expect(await answerAsk({ ask: "a1b2c3", text: "  " }, ok)).toMatchObject({ ok: false, error: "Nothing to send." });
   expect((await answerAsk({ ask: "a1b2c3", text: "x".repeat(2001) }, ok) as any).ok).toBe(false);
   const no = async () => ({ code: 1, stdout: '{"error":"That card changed since you saw it."}\n', stderr: "" });
-  expect(await answerAsk({ ask: "a1b2c3", text: "Yes" }, no)).toEqual({ ok: false, error: "That card changed since you saw it." });
+  expect(await answerAsk({ ask: "a1b2c3", text: "Yes", rev: NOW }, no)).toEqual({ ok: false, error: "That card changed since you saw it." });
   // an Accept is never sent from a card: it stays on the task's own card
   expect(await answerAsk({ ask: "a1b2c3", accept: true }, ok)).toEqual({ ok: false, error: "Nothing to send." });
   expect(calls.length).toBe(2);
@@ -150,18 +150,18 @@ test("the answer goes back by shepherdr-task ask-answer, where the ask's list li
 
 test("the answer is bound to the card as it showed, and words stay words", async () => {
   // review of #756: its revision goes with it; the words go as one --text= option, so a reply "--accept" is never a
-  // flag. Shepherdr's hold on #756: an Accept, a task or a vision pair sent with it is never passed on
+  // flag. Shepherdr's hold on #756: an Accept, a task or a vision pair sent with it is never passed on, and its review:
+  // an answer without a revision is refused, never sent unbound
   readAsks([listOf([ask()]), listOf([ask({ id: "far", space: "p:shop" })], { machine: "vm", folder: "/w/far" })]);
   const calls: string[][] = [];
   const ok = async (args: string[]) => { calls.push(args); return { code: 0, stdout: "{}\n", stderr: "" }; };
   const head = "a".repeat(40), base = "b".repeat(40);
   await answerAsk({ ask: "a1b2c3", text: "--accept", rev: NOW - 20 * min }, ok);
   await answerAsk({ ask: "vm:far", text: "Yes", accept: true, rev: NOW, task: "vm:SD-1", head, base }, ok);
-  await answerAsk({ ask: "a1b2c3", text: "No", rev: "1; rm" }, ok);
+  for (const rev of ["1; rm", undefined, 0, -5, 1.5]) expect(await answerAsk({ ask: "a1b2c3", text: "No", rev }, ok)).toEqual({ ok: false, error: NO_REV });
   expect(calls).toEqual([
     ["ask-answer", "a1b2c3", "--rev", String(NOW - 20 * min), "--text=--accept"],
     ["ask-answer", "far", "--rev", String(NOW), "--text=Yes"],
-    ["ask-answer", "a1b2c3", "--text=No"],
   ]);
 });
 

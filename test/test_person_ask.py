@@ -540,6 +540,38 @@ class AHeldSendIsNoDelivery(unittest.TestCase):
         self.assertEqual(self.marks.state(["person-ask:a1b2c3:1:0"]), {"person-ask:a1b2c3:1:0": "sent"})
         self.assertNotIn("t5", self.held())
 
+    def test_sent_then_the_held_lists_save_fails_it_is_never_sent_again(self):
+        # review of the hold on #756: the send went and its mark was recorded, then the held list's save failed, so the
+        # line was still there on the next pass. It goes from the list, never sent twice; an unmarked line stays
+        line = '<shepherdr-news event="answer" ask="a1b2c3">The person answered your question “Ship?”: Yes</shepherdr-news>'
+        self.news.hold("t5", line, how="news", mark="person-ask:a1b2c3:1:0")
+        self.news.hold("t6", "other news", how="news")
+        sent = []
+
+        def news_send(address, text, check=True, unheld=()):
+            sent.append((address, text))
+            return True
+        real = self.news.held_messages
+
+        def save_fails():
+            import contextlib
+
+            @contextlib.contextmanager
+            def cm():
+                with real() as held:
+                    yield held
+                    raise OSError("disk full")
+            return cm()
+        with mock.patch.object(self.news, "news_send", news_send):
+            with mock.patch.object(self.news, "held_messages", save_fails), self.assertRaises(OSError):
+                self.news.held_pass({}, only={"t5"})
+            self.assertEqual([x["mark"] for x in self.held()["t5"]], ["person-ask:a1b2c3:1:0"], "its save failed")
+            self.news.held_pass({})
+            self.news.held_pass({})
+        self.assertEqual(sent, [("t5", line), ("t6", "other news")])
+        self.assertEqual(self.marks.state(["person-ask:a1b2c3:1:0"]), {"person-ask:a1b2c3:1:0": "sent"})
+        self.assertEqual(self.held(), {})
+
 
 if __name__ == "__main__":
     unittest.main()
