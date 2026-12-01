@@ -80,10 +80,10 @@ class Fixtures(unittest.TestCase):
 
     def test_fixtures_and_their_messages_have_their_shape(self):
         for name, fx in fixtures().items():
-            self.assertEqual(self.c.schemas.errors("fixture.schema.json", fx), [], name)
+            self.assertEqual(protocol.schema_errors(DATA["schemas"], "fixture.schema.json", fx), [], name)
             for i, step in enumerate(fx["steps"]):
                 if step["expect"] != "invalid" and step["message"].get("v") == 1 and step["message"].get("kind") in self.c.kinds:
-                    self.assertEqual(self.c.schemas.errors("envelope.schema.json", step["message"]), [], f"{name} {i + 1}")
+                    self.assertEqual(protocol.schema_errors(DATA["schemas"], "envelope.schema.json", step["message"]), [], f"{name} {i + 1}")
                 if isinstance(step["expect"], dict):
                     self.assertIn(step["expect"]["refused"], self.c.registry["refusals"], f"{name} {i + 1}")
 
@@ -93,7 +93,7 @@ class Registry(unittest.TestCase):
         self.c = protocol.Contract.load()
 
     def test_the_registry_and_profiles_have_their_shape(self):
-        self.assertEqual(self.c.schemas.errors("kinds.schema.json", self.c.registry), [])
+        self.assertEqual(protocol.schema_errors(DATA["schemas"], "kinds.schema.json", self.c.registry), [])
         for role in self.c.builtin.values():
             self.assertEqual(self.c.role_problems(role), [], role["role"])
 
@@ -181,6 +181,14 @@ class AsyncApi(unittest.TestCase):
 
 
 class Schemas(unittest.TestCase):
+    def test_the_checker_is_behind_one_function_per_runtime(self):
+        """The library research may replace the checker: only schema_errors (Python) and schemaErrors (TypeScript)
+        build one, so a swap changes one function in each."""
+        out = subprocess.run(["git", "grep", "-n", "-E", r"\bSchemas\(", "--", "mods", "service", "web", "core", "bin",
+                              ":!*.test.ts"], cwd=ROOT, capture_output=True, text=True).stdout.splitlines()
+        where = sorted(line.split(":")[0] for line in out if "class Schemas" not in line)
+        self.assertEqual(where, ["mods/tasks/bin/shepherdr_task/protocol.py", "service/protocol/schema.ts"])
+
     """The schemas use a declared subset of JSON Schema; anything else is refused, not skipped."""
 
     def test_a_keyword_outside_the_subset_is_refused(self):

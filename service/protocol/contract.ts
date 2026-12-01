@@ -19,7 +19,7 @@ import {
   RoleScope, WakeParty, Writes,
 } from "../../web/shared/protocol-gen.ts";
 import type { AgentState, HeldCause, Mark, ProtocolData } from "../../web/shared/protocol-gen.ts";
-import { allFinite, canonical, Schemas, typeOf } from "./schema.ts";
+import { allFinite, canonical, follow, schemaErrors, typeOf, type Obj } from "./schema.ts";
 
 // The registry and messages are JSON the schemas have already checked: read them as plain records.
 // deno-lint-ignore no-explicit-any
@@ -77,7 +77,10 @@ const refused = (reason: string) => new Answer({ refused: reason });
 
 export class Contract {
   registry: Rec;
-  schemas: Schemas;
+  /** Checked only through schemaErrors. */
+  schemas: ProtocolData["schemas"];
+  /** Every schema by its $id, read as data. */
+  schemaDocs = new Map<string, Obj>();
   kinds: Record<string, Rec>;
   acts: Record<string, Rec>;
   builtin: Record<string, Rec> = {};
@@ -86,7 +89,8 @@ export class Contract {
 
   constructor(data: ProtocolData) {
     this.registry = data.kinds as Rec;
-    this.schemas = new Schemas(data.schemas);
+    this.schemas = data.schemas;
+    for (const s of Object.values(data.schemas)) this.schemaDocs.set((s as Obj).$id as string, s as Obj);
     this.kinds = this.registry.kinds;
     this.acts = this.registry.acts;
     for (const p of Object.values(data.roles) as Rec[]) this.builtin[p.role] = p;
@@ -103,7 +107,7 @@ export class Contract {
   }
 
   roleProblems(profile: Rec, others: Record<string, Rec> = this.builtin): string[] {
-    const errs = this.schemas.errors("role.schema.json", profile);
+    const errs = schemaErrors(this.schemas, "role.schema.json", profile);
     if (errs.length) return errs.map(([p, k]) => `schema: ${p || "(profile)"} ${k}`);
     const out: string[] = [];
     if (profile.role in others && others[profile.role] !== profile) out.push(`the role ${profile.role} exists already`);
@@ -132,7 +136,7 @@ export class Contract {
     for (const name of Object.keys(this.acts)) {
       const mine = Object.keys(this.kinds).filter((k) => this.kinds[k].act === name).sort(byCode);
       if (!mine.length) out.push(`act ${name} has no kind`);
-      const listed = [...(this.schemas.byId.get(`acts/${name}.schema.json`) as Rec).properties.kind.enum].sort(byCode);
+      const listed = [...(this.schemaDocs.get(`acts/${name}.schema.json`) as Rec).properties.kind.enum].sort(byCode);
       if (canonical(listed) !== canonical(mine)) {
         out.push(`act ${name}: its schema lists ${JSON.stringify(listed)}, kinds.json ${JSON.stringify(mine)}`);
       }
@@ -190,7 +194,7 @@ export class Contract {
       if (bad) out.push(`act ${name}: opens and its moves disagree`);
     }
     const limits = this.registry.limits;
-    const common = (this.schemas.byId.get("common.schema.json") as Rec).definitions;
+    const common = (this.schemaDocs.get("common.schema.json") as Rec).definitions;
     for (const [key, got] of [["title_chars", common.ref.properties.title.maxLength],
       ["option_label_chars", common.option.properties.label.maxLength],
       ["summary_chars", common.ref.properties.summary.maxLength]] as [string, number][]) {
@@ -200,8 +204,8 @@ export class Contract {
   }
 
   private outcomesOf(resolveKind: string): string[] {
-    let node = (this.schemas.byId.get("acts/resolve.schema.json") as Rec).definitions[resolveKind].properties.outcome;
-    if ("$ref" in node) node = this.schemas.resolve("acts/resolve.schema.json", node.$ref)[1];
+    let node = (this.schemaDocs.get("acts/resolve.schema.json") as Rec).definitions[resolveKind].properties.outcome;
+    if ("$ref" in node) node = follow(this.schemaDocs, "acts/resolve.schema.json", node.$ref)[1];
     return node.enum;
   }
 
@@ -286,7 +290,7 @@ export class Conversations {
     if (typeOf(v) === "number" && Number.isInteger(v) && v > c.registry.version) return refused(Refusal.UNSUPPORTED_VERSION);
     const kind = m.kind;
     if (typeof kind === "string" && !(kind in c.kinds) && KIND.test(kind)) return refused(Refusal.UNKNOWN_KIND);
-    const errs = c.schemas.errors("envelope.schema.json", m);
+    const errs = schemaErrors(c.schemas, "envelope.schema.json", m);
     if (errs.length || c.kinds[kind].act !== m.act) {
       const seen = new Map<string, Limit>();
       for (const [p, k, lim, got] of errs) {

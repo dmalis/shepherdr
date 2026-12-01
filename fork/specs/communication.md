@@ -501,7 +501,9 @@ writes the file again in the same pull request. Turned down: a count per file an
 pay for a new one.
 A strict repo-wide rule was turned down for now: it would first need that code rewritten. Turned down: a JSON Schema library. shepherdr-task must
 stay a stdlib-only zipapp, so Python needs its own checker anyway; the same small checker in both languages, for the
-declared subset the schemas use, gives one behaviour where ajv on one side would give two.
+declared subset the schemas use, gives one behaviour where ajv on one side would give two. The checker sits behind one
+function per runtime (`schema_errors`, `schemaErrors`; the rest reads the schemas as data), since the library research
+the developer asked for may replace it.
 
 ### Today's kinds, mapped to acts
 

@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Contract } from "./contract.ts";
 import { DATA, type AgentState, type HeldCause, type Mark } from "../../web/shared/protocol-gen.ts";
-import { Schemas } from "./schema.ts";
+import { schemaErrors, Schemas } from "./schema.ts";
 import { play } from "./play.ts";
 
 const DIR = join(import.meta.dir, "..", "..", "protocol", "fixtures");
@@ -66,7 +66,6 @@ test("every state, mark and held cause has G7's stall limit", () => {
 
 test("AsyncAPI: every fixture envelope matches exactly one act's message", async () => {
   const doc = Bun.YAML.parse(await Bun.file(join(import.meta.dir, "..", "..", "protocol", "asyncapi.yaml")).text()) as Record<string, any>;
-  const schemas = new Schemas(DATA.schemas);
   const named = (ref: string) => doc.components.messages[ref.split("/").pop()!];
   for (const channel of ["door", "inbox"]) {
     // each message is named by its channel key and its own name; the expected act comes from those, not the payload
@@ -81,12 +80,12 @@ test("AsyncAPI: every fixture envelope matches exactly one act's message", async
       // the document's $refs are relative to protocol/; the checker knows the schemas by their own ids
       return JSON.parse(JSON.stringify(s).replaceAll("./schemas/", ""));
     });
-    const check = new Schemas({ ...DATA.schemas, ...Object.fromEntries(payloads.map((s, i) => [`p${i}`, { $id: `p${i}.json`, ...s }])) });
+    const all = { ...DATA.schemas, ...Object.fromEntries(payloads.map((s, i) => [`p${i}`, { $id: `p${i}.json`, ...s }])) };
     let seen = 0;
     for (const f of readdirSync(DIR).filter((f) => f.endsWith(".json"))) {
       for (const step of JSON.parse(readFileSync(join(DIR, f), "utf8")).steps) {
-        if (!schemas.valid("envelope.schema.json", step.message)) continue;
-        const matches = acts.filter((_, i) => check.valid(`p${i}.json`, step.message));
+        if (schemaErrors(DATA.schemas, "envelope.schema.json", step.message).length) continue;
+        const matches = acts.filter((_, i) => !schemaErrors(all, `p${i}.json`, step.message).length);
         expect([f, step.message.id, matches]).toEqual([f, step.message.id, [step.message.act]]);
         seen++;
       }

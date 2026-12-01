@@ -126,19 +126,31 @@ def _path(path):
     return out
 
 
+def schema_errors(schemas, schema_id, value):
+    """The one call into the schema checker: [(path, keyword, limit, got)], [] when value is valid. schemas is
+    protocol_gen.DATA["schemas"]. Everything else reads the schemas as data (follow), so a library can replace the
+    checker here alone (the library research may; TypeScript's twin is schema.ts's schemaErrors)."""
+    return Schemas(schemas).errors(schema_id, value)
+
+
+def follow(docs, base, ref):
+    """A $ref read as data: (the schema id it lands in, the node). docs is every schema by its $id."""
+    file, _, frag = ref.partition("#")
+    sid = posixpath.normpath(posixpath.join(posixpath.dirname(base), file)) if file else base
+    node = docs[sid]
+    for part in [p for p in frag.split("/") if p]:
+        node = node[part]
+    return sid, node
+
+
 class Schemas:
-    """Every schema by its $id, and one call: errors(schema_id, value) -> [(path, keyword, limit, got)]."""
+    """The checker behind schema_errors: every schema by its $id, errors(schema_id, value) and valid()."""
 
     def __init__(self, schemas):
         self.by_id = {s["$id"]: s for s in schemas.values()}
 
     def _resolve(self, base, ref):
-        file, _, frag = ref.partition("#")
-        sid = posixpath.normpath(posixpath.join(posixpath.dirname(base), file)) if file else base
-        node = self.by_id[sid]
-        for part in [p for p in frag.split("/") if p]:
-            node = node[part]
-        return sid, node
+        return follow(self.by_id, base, ref)
 
     def errors(self, schema_id, value):
         out = []
@@ -316,7 +328,8 @@ def _refused(reason):
 class Contract:
     def __init__(self, data):
         self.registry = data["kinds"]
-        self.schemas = Schemas(data["schemas"])
+        self.schemas = data["schemas"]  # checked only through schema_errors
+        self.schema_docs = {s["$id"]: s for s in self.schemas.values()}  # read as data
         self.kinds = self.registry["kinds"]
         self.acts = self.registry["acts"]
         self.builtin = {p["role"]: p for p in data["roles"].values()}
@@ -330,7 +343,7 @@ class Contract:
     # -- roles --
     def role_problems(self, profile, others=None):
         """[] when the registry takes this profile beside the others (the built-ins by default)."""
-        errs = self.schemas.errors("role.schema.json", profile)
+        errs = schema_errors(self.schemas, "role.schema.json", profile)
         if errs:
             return [f"schema: {p or '(profile)'} {k}" for p, k, _, _ in errs]
         out = []
@@ -367,7 +380,7 @@ class Contract:
             mine = sorted(k for k, d in self.kinds.items() if d["act"] == name)
             if not mine:
                 out.append(f"act {name} has no kind")
-            listed = sorted(self.schemas.by_id[f"acts/{name}.schema.json"]["properties"]["kind"]["enum"])
+            listed = sorted(self.schema_docs[f"acts/{name}.schema.json"]["properties"]["kind"]["enum"])
             if listed != mine:
                 out.append(f"act {name}: its schema lists {listed}, kinds.json {mine}")
         receivers = {k for p in self.builtin.values() for k in p["receives"]}
@@ -414,7 +427,7 @@ class Contract:
             if bad:
                 out.append(f"act {name}: opens and its moves disagree")
         limits = self.registry["limits"]
-        common = self.schemas.by_id["common.schema.json"]["definitions"]
+        common = self.schema_docs["common.schema.json"]["definitions"]
         for key, got in (("title_chars", common["ref"]["properties"]["title"]["maxLength"]),
                          ("option_label_chars", common["option"]["properties"]["label"]["maxLength"]),
                          ("summary_chars", common["ref"]["properties"]["summary"]["maxLength"])):
@@ -428,9 +441,9 @@ class Contract:
         return self.registry["stall_limits"][table][sets[table](value).value]  # a value outside the set: ValueError
 
     def _outcomes_of(self, resolve_kind):
-        node = self.schemas.by_id["acts/resolve.schema.json"]["definitions"][resolve_kind]["properties"]["outcome"]
+        node = self.schema_docs["acts/resolve.schema.json"]["definitions"][resolve_kind]["properties"]["outcome"]
         if "$ref" in node:
-            _, node = self.schemas._resolve("acts/resolve.schema.json", node["$ref"])
+            _, node = follow(self.schema_docs, "acts/resolve.schema.json", node["$ref"])
         return node["enum"]
 
     def conversations(self, roles=(), may_settle=None):
@@ -512,7 +525,7 @@ class Conversations:
         kind = m.get("kind")
         if isinstance(kind, str) and kind not in c.kinds and _KIND.match(kind):
             return _refused(Refusal.UNKNOWN_KIND)
-        errs = c.schemas.errors("envelope.schema.json", m)
+        errs = schema_errors(c.schemas, "envelope.schema.json", m)
         if errs or c.kinds[kind]["act"] != m["act"]:
             limits = sorted({(p, lim, got) for p, k, lim, got in errs if k == "maxLength"})
             limit = [{"field": p, "limit": lim, "got": got} for p, lim, got in limits]

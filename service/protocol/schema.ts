@@ -86,6 +86,25 @@ function normalize(p: string): string {
 }
 
 /** Every schema by its $id, and one call: errors(schemaId, value). */
+/** The one call into the schema checker: [] when value is valid. schemas is protocol-gen.ts's DATA.schemas. Everything
+ * else reads the schemas as data (follow), so a library can replace the checker here alone (the library research may;
+ * Python's twin is protocol.py's schema_errors). */
+export function schemaErrors(schemas: { [file: string]: Json }, schemaId: string, value: unknown): SchemaError[] {
+  return new Schemas(schemas).errors(schemaId, value);
+}
+
+/** A $ref read as data: [the schema id it lands in, the node]. docs is every schema by its $id. */
+export function follow(docs: Map<string, Obj>, base: string, ref: string): [string, Json] {
+  const hash = ref.indexOf("#");
+  const file = hash < 0 ? ref : ref.slice(0, hash);
+  const frag = hash < 0 ? "" : ref.slice(hash + 1);
+  const sid = file ? normalize((dirname(base) ? dirname(base) + "/" : "") + file) : base;
+  let node: Json = docs.get(sid)!;
+  for (const part of frag.split("/").filter(Boolean)) node = (node as Obj)[part];
+  return [sid, node];
+}
+
+/** The checker behind schemaErrors. */
 export class Schemas {
   byId = new Map<string, Obj>();
 
@@ -94,13 +113,7 @@ export class Schemas {
   }
 
   resolve(base: string, ref: string): [string, Json] {
-    const hash = ref.indexOf("#");
-    const file = hash < 0 ? ref : ref.slice(0, hash);
-    const frag = hash < 0 ? "" : ref.slice(hash + 1);
-    const sid = file ? normalize((dirname(base) ? dirname(base) + "/" : "") + file) : base;
-    let node: Json = this.byId.get(sid)!;
-    for (const part of frag.split("/").filter(Boolean)) node = (node as Obj)[part];
-    return [sid, node];
+    return follow(this.byId, base, ref);
   }
 
   errors(schemaId: string, value: unknown): SchemaError[] {
