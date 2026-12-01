@@ -1278,6 +1278,10 @@ if something like this happens. And of course I need a way to undo this."
   patches.
 - **Dependencies:** GitHub is a true external (a mock adapter). herdr-core is local and substitutable: a throwaway
   core is the real thing.
+- **A must-keep from before the rebuild** (dmalis/shepherdr#820): herdr-core cuts an exec's output at 8 MiB and
+  says `truncated`, at once; the in-memory adapter does the same. A busy repo's task list over that size still shows
+  every task, a list that can't be read whole is named on the warnings line with why, and reading it ties up no
+  exec slots: `service/list-reads.test.ts` (core/tasklists.js `readTaskLists`) keeps passing.
 - **Strength:** Worth exploring.
 - **Order:** not a task of its own. The first engine slice defines the two port files, in the "split first" step,
   so no later task has to change them at the same time as another.

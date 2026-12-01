@@ -541,7 +541,7 @@ export function plansOf(snap: Snapshot): Config["plans"] {
 }
 
 /** A plan past 75%, a machine running low (disk or memory over 90%) or out of reach. */
-export function warningsOf(snap: Snapshot, plans: Config["plans"]): NonNullable<Snapshot["warnings"]> {
+export function warningsOf(snap: Snapshot, plans: Config["plans"], lists: NonNullable<Snapshot["warnings"]> = []): NonNullable<Snapshot["warnings"]> {
   const out: NonNullable<Snapshot["warnings"]> = [];
   for (const p of plans) {
     const w = [...p.windows].sort((a, b) => b.used - a.used)[0];
@@ -557,6 +557,7 @@ export function warningsOf(snap: Snapshot, plans: Config["plans"]): NonNullable<
   out.push(...moreWarnings(snap.machines)); // dmalis/shepherdr#107: a restart waiting, an older version
   out.push(...settingsWarnings()); // dmalis/shepherdr#539: a machine too old to keep settings in step with
   out.push(...saveWarnings()); // dmalis/shepherdr#599: a record not saved or not confirmed on disk
+  out.push(...lists); // dmalis/shepherdr#820: a task list that couldn't be read whole, by its name and why
   return out;
 }
 
@@ -583,6 +584,8 @@ export interface Facts {
   waiting?: string[];
   /** every schedule as shepherdr-task keeps it (its list's folder and machine with it) */
   schedules?: any[];
+  /** dmalis/shepherdr#820: the task lists that couldn't be read whole (Model's listWarnings), for the warnings line */
+  listWarnings?: NonNullable<Snapshot["warnings"]>;
 }
 
 function taskPick(task: any, defaults: AgentPick): AgentPick {
@@ -717,7 +720,7 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
   const plans = f.config.plans;
   // a machine is named by its own name, this one too (never "This computer": the app is opened from other devices)
   const machines = snap.machines.map((m) => (m.here && (m.name === "This computer" || !m.name) ? { ...m, name: f.hostName || m.machine } : m));
-  return { ...snap, machines, places, tasks, needs, automations, ...(f.screens && Object.keys(f.screens).length ? { screens: f.screens } : {}), ...(everything ? { everything } : {}), config: f.config, warnings: warningsOf(snap, plans), off: offPlugins() };
+  return { ...snap, machines, places, tasks, needs, automations, ...(f.screens && Object.keys(f.screens).length ? { screens: f.screens } : {}), ...(everything ? { everything } : {}), config: f.config, warnings: warningsOf(snap, plans, f.listWarnings), off: offPlugins() };
 }
 
 /* ---------- schedules ---------- */
