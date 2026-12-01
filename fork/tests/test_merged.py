@@ -794,6 +794,46 @@ class WebWaits(unittest.TestCase):
         self.assertLess(self.t, 33)
         self.assertEqual(install.step_words("web", why), "web")
 
+    def test_timed_out_requests_stop_at_the_deadline(self):
+        """The reported run's TimeoutError, each request taking its whole timeout: the line asks again, cuts the
+        last request to the time left, and fails at 30 s, never past it."""
+        d = self.serve()
+        asked = []
+
+        def hangs(req, timeout):
+            asked.append(timeout)
+            self.t += timeout
+            raise TimeoutError("timed out")
+        with mock.patch("urllib.request.urlopen", hangs):
+            why = self.web(d)
+        self.assertGreater(len(asked), 2)
+        self.assertLessEqual(self.t, 30.1)
+        self.assertGreaterEqual(self.t, 30)
+        self.assertLess(asked[-1], 5)
+        self.assertRegex(why, r"^the service didn't come up in 30 s \(\d+ tries; last: port \d+: TimeoutError\)$")
+
+    def test_a_late_answer_within_the_wait_passes(self):
+        """Timed out for the first two asks (5 s each), then served: passes inside the wait."""
+        d = self.serve()
+        real, n = __import__("urllib.request").request.urlopen, []
+
+        def slow_start(req, timeout):
+            n.append(1)
+            if len(n) <= 2:
+                self.t += timeout
+                raise TimeoutError("timed out")
+            return real(req, timeout=timeout)
+        with mock.patch("urllib.request.urlopen", slow_start):
+            self.assertIsNone(self.web(d))
+        self.assertLess(self.t, 30)
+
+    def test_a_missing_token_fails_at_once(self):
+        """The service writes its token before service.json: service.json there, no token, is wrong, not starting."""
+        d = self.serve()
+        os.remove(os.path.join(d, "token"))
+        self.assertEqual(self.web(d), "the service's port or token can't be read")
+        self.assertEqual(self.t, 0)
+
     def test_another_app_on_the_port_fails_at_once(self):
         why = self.web(self.serve(sid="other"))
         self.assertIn("another app answers on port", why)

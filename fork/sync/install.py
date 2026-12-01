@@ -709,32 +709,32 @@ NO_BUILD = "FORK_REHEARSE_NO_BUILD"                # the rehearsal installed wit
 def web_served(s, timeout=5, sleep=time.sleep):
     """The installed web app: its built page is in Shepherdr's folder and (live) the running service serves it, not
     its "isn't built" page. The service is asked on 127.0.0.1 with its own token, as the CLI asks it. The update has
-    just restarted it, so one that isn't up yet (NotUp) is asked again until health_wait_s() runs out; a wrong
-    answer fails at once. None, or why not."""
+    just restarted it, so one that isn't up yet (NotUp) is asked again until health_wait_s() runs out, each request
+    cut to the time left; a wrong answer fails at once. None, or why not."""
     if s.live or os.environ.get(NO_BUILD) != "1":
         if not os.path.isfile(os.path.join(s.share, WEB_INDEX)):
             return "the built web app isn't installed (web/dist/index.html)"
     if not s.live:
         return None
-    last = []
+    last, wait, start = [], health_wait_s(), clock()
 
     def settled():
-        last.append(service_page(s, timeout))
+        last.append(service_page(s, timeout, deadline=start + wait))
         return not isinstance(last[-1], NotUp)
-    wait = health_wait_s()
     if until(settled, wait, sleep):
         return last[-1]
-    return f"the service didn't come up in {wait:g} s ({len(last)} tries; last: {last[-1]})"
+    return f"the service didn't come up in {clock() - start:.0f} s ({len(last)} tries; last: {last[-1]})"
 
 
 class NotUp(str):
     """service_page's why when the service isn't up yet (still restarting): the web line asks again."""
 
 
-def service_page(s, timeout=5):
-    """The running service serves the built page at / (live only). None, or why not: a NotUp while it isn't up yet
-    (no service.json, which it removes when it stops and writes once it serves; a connection refused, reset or timed
-    out), a plain why for a wrong answer."""
+def service_page(s, timeout=5, deadline=None):
+    """The running service serves the built page at / (live only), each request given at most `timeout` seconds and
+    none past `deadline` (on install's clock). None, or why not: a NotUp while it isn't up yet (no service.json,
+    which it removes when it stops and writes once it serves; a connection refused, reset or timed out), a plain why
+    for a wrong answer."""
     v = probe(s, "service", s.home, "live")
     if not v or not v.get("dir"):
         return "the installed shepherdr-task can't say where the service's files are"
@@ -745,7 +745,9 @@ def service_page(s, timeout=5):
         with open(os.path.join(v["dir"], "token"), encoding="utf-8") as f:
             token = f.read().strip()
     except FileNotFoundError as e:
-        return NotUp(f"no {os.path.basename(e.filename or 'service.json')} yet")
+        if os.path.basename(e.filename or "") == "service.json":
+            return NotUp("no service.json yet")
+        return "the service's port or token can't be read"
     except (OSError, ValueError, KeyError, TypeError):
         return "the service's port or token can't be read"
     import socket
@@ -755,7 +757,8 @@ def service_page(s, timeout=5):
 
     def get(path):
         req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers=auth)
-        with urllib.request.urlopen(req, timeout=timeout) as res:
+        left = timeout if deadline is None else min(timeout, max(0.1, deadline - clock()))
+        with urllib.request.urlopen(req, timeout=left) as res:
             return res.status, res.read(200_000)
     try:
         _, body = get("/api/health")

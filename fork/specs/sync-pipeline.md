@@ -798,8 +798,9 @@ sync's state that is `settled`, installs nothing.
   it: its health says the id in its `service.json`, and `/` (asked on 127.0.0.1 with the service's own token, as the
   CLI asks) is the built page, not its "isn't built" page. The update has just restarted the service, so one that
   isn't up yet (no `service.json`, a connection refused, reset or timed out) is asked again until the health wait
-  (`FORK_SYNC_HEALTH_WAIT_S`, 30 s) runs out, and then fails with how long it waited and its last error; a wrong
-  answer (another app on the port, the "isn't built" page) fails at once.
+  (`FORK_SYNC_HEALTH_WAIT_S`, 30 s) runs out, each request cut to the time left, and then fails with how long it
+  waited and its last error; a wrong answer (another app on the port, the "isn't built" page, `service.json` there
+  but no token) fails at once.
 - **tasks**: the installed shepherdr-task answers `shepherdr-task list --json` in a scratch store and folder of its own. It
   never touches the person's task lists or hc.
 
