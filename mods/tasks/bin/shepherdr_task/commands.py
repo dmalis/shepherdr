@@ -971,7 +971,7 @@ def cmd_ready(args):
         if last:
             also = ", summary and details" if not (said or details) else "" if said else " and summary"
             reused = f"{s.name(t)}: reused the vision answers{also} of its last hand-in; give --vision to change them."
-        refused =unmoved or collides or holds or unlinked or vision.ready_refusal(
+        refused = unmoved or collides or holds or unlinked or vision.ready_refusal(
             s, t, getattr(args, "vision", None), own_path(), shlex.quote(s.loc["folder"])) or (
             review_records.refusal(s, t, wt, review_refusal, carried_over) if review_records.on(t) else review_refusal(s, t, wt))
         # dmalis/shepherdr#388: its worktree gone with work of its own: kept as it is, as when refused (below: merged
