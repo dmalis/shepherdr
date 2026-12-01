@@ -58,6 +58,13 @@ test rules, or the rules for agents' own logins and settings. Its two exceptions
 - **Only the install step installs.** Never run `shepherdr update` or `shepherdr install`, never change the install
   folder, never stop or restart the live Shepherdr, herdr-core or their agents. Every check runs on throwaway
   sessions and scratch roots (AGENTS.md: Tests).
+- **One module per shared concern.** Needs you, messages between agents, the Assistant and the person, settings,
+  landing, review rounds and starts each have one module with one interface (fork/specs/deep-modules.md names them
+  and the order they are built in). A feature uses that module and never builds a second path to the same thing: no
+  second writer of its record, no second rule for the same decision, no reader that works the answer out again from
+  raw state. When the module can't carry a new need, the change goes into the module, in the same pull request.
+  Where a module isn't built yet, a change in its area moves toward it and adds no new copy. Each built module has
+  a guard test in `test/test_repo.py` that fails on a bypass, as the one merge guard's does (#411).
 - **Name issues and pull requests by what they are** in anything the person reads: a short title, its link or
   number after: "the install step's terminal check (#25)". GitHub's own text keeps its numbers (`Part of #n`, issues
   linking each other); upstream issues are plain text (upstream-issue skill).

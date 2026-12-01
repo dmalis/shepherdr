@@ -40,7 +40,9 @@ so the cost of a patch is how often a release breaks it. Build for that.
 
 ## 2. Spec, for anything bigger than a small fix
 
-1. Write `fork/specs/<name>.md`: behaviour, acceptance criteria, edge and failure cases, and where the code goes.
+1. Write `fork/specs/<name>.md`: behaviour, acceptance criteria, edge and failure cases, and where the code goes:
+   the module that owns it, its interface in words, what moves behind it and what gets deleted, and the tests at
+   that interface.
 2. It is a task of its own, reviewed like code. The reviewer checks it against the issue and against upstream's
    Rules (docs/develop.md).
 3. The building tasks are added `--after` it, each small enough to review in one sitting. A brief that touches UI

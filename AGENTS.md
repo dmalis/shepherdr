@@ -25,6 +25,25 @@ it, and say so in your summary.
 - Use herdr-core for terminals, sessions, starts, keys and screens; don't build a second way.
 - A change that touches any of this updates the dated table in [docs/agents-and-terms.md](docs/agents-and-terms.md).
 
+## Built to last
+
+A task is done when the next change in its area is no harder than this one was, not only when it works.
+
+- Before you write, find the code that already owns the concern and change it there. Say in your pull request which
+  module that is and what its interface is now. FORK.md: "One module per shared concern".
+- One word per thing. People's words are in templates/assistant.md ("The person's words") and docs/develop.md's
+  Rules, the destination's in VISION.md's Words. Code, tests and specs use the same word as the screen where they
+  can. A new thing gets its word in the spec before any code, and the pull request names it.
+- Tests go through a module's interface and say what a person or a caller gets. The expected value never comes
+  from the code under test. A test that breaks when the inside is rewritten and the behaviour is the same is in the
+  wrong place.
+- A lesson becomes a check. When a review, the person or a bug shows the same kind of mistake twice, add a rule to
+  `test/test_repo.py` or a type that makes it impossible. Add a line to this file only when no check can hold it.
+- A choice that is hard to undo and would surprise the next agent gets two lines where that agent will read them,
+  the area's spec in `fork/specs/` or a comment at the code: what was chosen, what was turned down, and why.
+- What you saw that should change but is outside your task goes on your hand-in as a follow-up, named by file. It
+  never rides along in this change.
+
 ## Tests
 
 - Never stop, restart, update or reconfigure the live herdr-core or Shepherdr on this machine (no `hc server
