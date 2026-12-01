@@ -22,47 +22,29 @@ function, not only the line. `T/` is `mods/tasks/bin/shepherdr_task/`.
 - [typed-asks.md](typed-asks.md): a worker's question to its Assistant is a command with an id, never prose.
 - VISION.md: "Projects work together", "Switches", "Settings are king", and promises 2, 4, 5 and 8.
 
-## The person's decision: the guard
+## The rule: an agent proposes, the person applies
 
-**Which changes may an agent make by talking, and which need you?** Every change is listed and can be turned back
-either way. This only decides what has to happen before a change applies. Today an agent can change almost no
-setting, and a task's Review, Review rounds, Merge, Who decides and When review isn't fully green change only by your
-own tap or shell (#617).
+The person's rule for this plan, given through their Assistant:
 
-1. **Recommended: three tiers, and stricter is easier than looser.**
-   - **The agent on its own:** what only moves or names things, and never changes how work is checked. A task's title,
-     start time, space and order; pausing or resuming a schedule; a space's name, order, section, pin and icon.
-   - **Your own words in chat:** every other Shepherdr setting and action, among them agents and models, notes, base
-     branch, plugins, alerts, Triage's level, Ask me after, Working together, schedule edits, new and archived
-     spaces. A guarded switch made stricter is here too: more review rounds, Merge "When I mark it as done", Who
-     decides "Me", a phrase added to Ask me first for.
-   - **Only your own tap:** a guarded switch made looser (Review off, fewer rounds, a Merge that waits less, Who
-     decides "Shepherdr", "Merge anyway", vision changes "Like any other change", a phrase taken off Ask me first
-     for); an agent's Permissions and extra flags; anything Shepherdr's guard already refuses an agent (install,
-     update, secrets, where the app is served from).
-2. **Your word for every change (Codex's view):** an agent may read and propose anything, and changes nothing on its
-   own, not even a title. Every change, an undo too, applies on your own command in chat or your yes to its exact
-   proposal on a card. Looser and stricter are the same.
-3. **Keep today's line:** today's guarded keys need your tap, and everything else needs your words. No
-   stricter-or-looser split, so turning Review on also takes a tap.
-4. **A tap for every setting:** an agent may only move and name things on its own, and every setting change becomes
-   a card for your tap. The safest, and the most taps.
-5. **No guard but the record:** an agent changes anything on its own, and every change is listed and can be turned
-   back. The fastest, but it ends promise 8 for an agent's own work, so it is not recommended.
+> Any agent may read any setting and propose any change. Every change, an undo too, applies only on the person's own
+> command in chat, or their tap on the exact proposal.
 
-**Why the first:** it keeps promise 8 where it matters, the switches that check an agent's own work, and it stops
-asking you to tap for what you just said in your own words. Stricter-is-easier is the rule banks and GitHub use: adding
-a required review needs less than removing one. Option 2 is close behind: it is simpler to explain, and costs a yes
-for every rename.
+No change applies on an agent's word alone. Stricter and looser are the same, and there are no tiers.
 
-**Whichever you pick:**
-
-- **"Your words" means words bound to one exact change.** The Assistant turns them into one proposal (the setting,
-  where, the new value, and the version it read), shows it, and it applies once. Words that don't name a setting and
-  value plainly become a card instead.
-- **The tap is not yet proof of you** (#274): an agent holding the service token can post the same action. Until
-  #274's passkey lands, both "your words" and "your tap" stop mistakes, not a determined agent, and the spec says so
-  where it uses them.
+- **A proposal is one exact change.** It names the operation (set, undo or an action), the scope (Everywhere, a
+  machine, a repo, a space or a task), the value, and the settings file's revision the agent read. The person's command
+  or tap applies that proposal and nothing else, once. If the file has moved since, the proposal is stale, and the
+  agent makes a new one.
+- **The person's command in chat** applies a proposal only when it names that setting and that value plainly.
+  Anything less plain becomes a card with the exact proposal, through Needs, for the person's tap.
+- **#617's path stays** for a task's guarded switches (Review, Review rounds, Merge, Who decides, When review isn't
+  fully green) until its replacement is shown to keep the same promise (Part 2, "What moves behind it").
+- **What isn't a setting stays as it is.** An agent's own work on tasks and schedules through `shepherdr-task` (add a
+  task, edit its brief, start it, pause a schedule) is not a Shepherdr setting, and this plan doesn't change it. A
+  task's guarded switches set through `--set` are #617's.
+- **The tap is not yet proof of the person** (#274): an agent holding the service token can post the same action.
+  Until #274's passkey lands, the command and the tap stop mistakes, not a determined agent. The spec says so wherever
+  it relies on them.
 
 **Contents**
 
@@ -86,8 +68,8 @@ Two words of its own:
 - **Project ask** (in the code, an **ask**; to the person, a **request from another project**): one project's
   Assistant asking another project's Assistant for work its project needs. It is never a worker's typed ask
   (`shepherdr-task ask`), which stays within one project.
-- **Tier:** what must happen before an agent's settings change applies: nothing, the person's own words, or their own
-  tap.
+- **Proposal:** one exact settings change, or action, that an agent asks for: the operation, the scope, the value and
+  the revision it read. It applies once, on the person's command in chat or their tap.
 
 ## Part 1: Asks between projects
 
@@ -154,8 +136,8 @@ messages and Needs carries its waits and its one question. It never types, never
 - **`ask(to, need, for_task=None, id=None) -> record`.** The asker's Assistant asks project `to` for `need`.
   - `to` is a project, not a terminal: a space on a machine (`vm-b:shop`), found through `directory()`.
   - The id is minted and written to the asker's record, as `asked` with delivery `pending`, before the first send.
-    The command prints it first. A retry names it (`asks send --id <id>`, or `asks resend <id>`), and a retry with the
-    same id never makes a second ask or a second task, on either side.
+    The command prints it first. A retry names it (`asks send --id <id>`), and a retry with the same id never makes a
+    second ask or a second task, on either side.
   - Asked again with the same project, need and task while the first is still open, it returns the open ask instead of
     a new one.
   - `for_task`: the asker's own task that needs it, if any.
@@ -284,7 +266,10 @@ Each side shows only what it can know. A side with no record yet shows nothing, 
 **The commands** (the Assistant's only way in, all in `shepherdr-task`):
 
 - `asks` lists both sides. `--json` for agents, with `--from-me` and `--to-me`.
-- `asks send <project> "<need>" [--for <task>]` raises an ask.
+- `asks send <project> "<need>" [--for <task>] [--id <id>]` raises an ask. It writes the record and prints its id
+  before it sends, so a send that dies or times out still leaves the id. Run again with `--id <id>`, it retries that
+  ask: the same record, never a second one. Its exit and its `--json` say whether the send went, was held, or is
+  unknown.
 - `asks take <id> [--task <ref>]`, `asks propose <id> "<other way>"`, `asks decline <id> "<why>"` and
   `asks done <id> "<result>"` are the receiver's moves.
 - `asks agree <id>` and `asks withdraw <id>` are the asker's moves.
@@ -446,33 +431,37 @@ in front of it. Three pieces, each one file in each language, both reading one s
 **1. The schema: `lib/settings-schema.json`** (fork-only, read by Python and TypeScript):
 
 - One row per setting: key, scopes (Everywhere, machine, repo, space, task), type and allowed values, aliases, the
-  default, the words the app shows, and the **tier of each direction** (stricter and looser, for the guarded ones).
-- One row per action, from the buttons table above: the command that does it, its tier, and how it is undone, if at
-  all. An action is recorded like a change but has **no undo**: the record says what would compensate for it (a
-  revert commit, a restore), and that is a new action with its own tier.
+  default, the words the app shows, and `proposable`: false for what Shepherdr's guard already refuses an agent
+  (install, update, secrets, where the app is served from), which an agent can't even propose.
+- One row per action, from the buttons table above: the command that does it, and how it is undone, if at all. An
+  action is recorded like a change but has **no undo**: the record says what would compensate for it (a revert commit,
+  a restore), and that is a new proposal of its own.
 - The app's Settings rows render from it, so a row with no schema entry, or a schema entry that nothing acts on, fails
   a test (feedback 30f8cda57e).
 
 **2. The module: `effective`** (`T/effective.py`, and its twin `service/effective.ts`):
 
 - `effective(subject, key) -> (value, scope, source, kept_from)`, as candidate 7 says.
-- `change(subject, key, value, by, how, words=None, rev=None) -> change | request`. It is **the only writer of the
+- `change(subject, key, value, by, how, command=None, rev=None) -> change | proposal`. It is **the only writer of the
   settings file**, through `settings_safe` in each language. `rev` is the revision the caller read: if the file moved
   since, the change is refused, never applied on top.
   - `subject`: Everywhere, a machine, a repo, a space or a task.
   - `by`: the person, an Assistant (`assistant:<space>`) or an agent (`agent:<task>`), from `kind(labels)`, never from
     an argument.
-  - `how`: `app` (a tap), `shell` (the person's own terminal), `words` (an Assistant citing the person's message) or
-    `self` (an agent on its own).
-  - It looks up the tier for that key, value and direction. If `by` and `how` meet it, it writes. Otherwise it keeps a
-    **request** for the person's tap, the same shape as a task's `override_asks` (#617), now for any subject.
+  - `how`: `app` (the person's tap), `shell` (the person's own terminal), `command` (an agent citing the person's
+    message that names this change) or `propose` (an agent alone).
+  - **The one rule:** it writes when `by` is the person, or when `how` is a command bound to this exact change and not
+    used before. Otherwise it keeps a **proposal** for the person's tap, the same shape as a task's `override_asks`
+    (#617), now for any subject.
+- `apply(proposal_id, by, how) -> change` applies a kept proposal on the person's tap, once, and only at the revision
+  it names.
 - `changes(subject=None, key=None) -> [change]` and `undo(change_id, by, how) -> change` read and turn back the record.
 
 **3. The record: `settings-changes.jsonl`**, beside the settings file, one line per change:
 
 ```json
 {"id": "<16 hex>", "rev": 41, "at": 1796116076000, "subject": "repo:vm-b:/srv/shop", "key": "tasks.merge",
- "had": true, "old": "accept", "new": "checks", "by": "assistant:shop", "how": "words",
+ "had": true, "old": "accept", "new": "checks", "by": "assistant:shop", "how": "command",
  "words": "let shop merge on its own once checks pass", "message": "<the person's message id>", "undo_of": null}
 ```
 
@@ -495,7 +484,7 @@ on its own. So:
   changed it after, and when, and never undoes their change.
 - **`had` says whether the key was set in that scope.** An undo of a change that had none removes the key again, so
   the setting goes back to inheriting, never to a copied value.
-- An undo is a change too, with its own tier: undoing a loosening is a tightening.
+- An undo is a change too: an agent proposes it, and it applies only on the person's command or tap, like any other.
 - Actions have no undo (the buttons table above).
 
 The record is kept 90 days or 2000 lines, whichever is more. Those numbers are a choice made for the developer, listed
@@ -504,38 +493,35 @@ under "Decided without you".
 **The command: `shepherdr-task setting`**, the agents' one way in. It replaces `config`, which stays as an alias:
 
 - `setting get <key> [--for <repo|space|task|machine>] [--json]` prints the value, where it comes from (scope and
-  source), what it would be without that source, the allowed values and its tier.
+  source), what it would be without that source, and the allowed values.
 - `setting list [--for …] [--changed]` prints every setting that applies there, as What applies here shows it.
-- `setting set <key> <value> --for … [--words-from <message id>]` changes a setting. It prints "Changed", or "Asked
-  you: <card>", or the refusal with its reason.
-- `setting history [--for …] [--key …]` lists the changes: who, how, the person's words, and when.
-- `setting undo <change id>` turns one change back.
-- `setting do <action> <subject>` runs an action from the buttons table, through the same tiers and the same record.
-  It has no undo.
+- `setting set <key> <value> --for … --rev <n> [--command <message id>]` proposes a change. It prints "Changed"
+  (only with the person's command for it), "Proposed: <card>", or the refusal with its reason.
+- `setting history [--for …] [--key …]` lists the changes and the open proposals: who, how, the person's words, and
+  when.
+- `setting undo <change id>` proposes turning one change back.
+- `setting do <action> <subject>` proposes an action from the buttons table, through the same rule and the same
+  record. It has no undo.
 
-**The three tiers, where they are enforced.** The tiers' content is the person's decision (top of this spec). Their
-mechanism is the same whichever option is chosen:
+**How a proposal applies.** Two ways, both the person's own, and both bound to one exact change:
 
-- **The agent on its own** (`how: self`): `change` writes and records. The Assistant says it in its next reply, and
-  it is listed on the Start card or the hand-in when it is a task's (promise 4).
-- **The person's own words** (`how: words`): the words are bound to **one exact change**, never to the person in
-  general.
+- **The person's command in chat** (`how: command`):
   - **What is new:** the service keeps the person's own sent messages, by the page's `cid`, for 24 hours
     (`service/send-once.ts:35-52` keeps the id, not the text).
-  - The Assistant cites that message with `--words-from <id>`. `change` checks that it is the person's, sent in that
+  - The Assistant cites that message with `--command <id>`. `change` checks that it is the person's, sent in that
     space's chat, recent, and **not used before**: one message applies one change, once.
-  - **The words must name it.** The Assistant writes the proposal it read them as: the setting, where, the new value,
-    and the `rev` it read. `change` applies it only if the message names that setting and that value plainly (the
-    schema's words and aliases for both). Anything less plain, a message that asks for several changes, or a `rev`
-    that moved, becomes a card with that exact proposal for the person's yes.
+  - **The command must name it.** The Assistant writes the proposal it read it as: the operation, the setting, where,
+    the new value, and the `rev` it read. `change` applies it only if the message names that setting and that value
+    plainly (the schema's words and aliases for both). Anything less plain, a message that asks for several changes,
+    or a `rev` that moved, becomes a card with that exact proposal for the person's tap.
   - A message the person typed straight into the Assistant's terminal has no such record, so the change becomes a
     card too. This is never refused silently: the Assistant is told why.
   - **Who is asking crosses machines.** `by` comes from `kind(labels)` on the machine the agent runs on. A `setting`
-    run through `--on` or as a detached job (`--detach`) carries no proof of who started it, so the receiving side
-    treats it as an agent's (`how: self`), and anything above tier 1 becomes a card.
-- **Only the person's own tap** (`how: app` or `shell`): an agent's `set` becomes a request card, shown in Needs you
-  as a Level 2 need with source `override` (deep-modules.md, Needs' rule). The card has Apply and Don't apply, and
-  says who asked, in their words, and what it changes.
+    run through `--on` or as a detached job (`--detach`) carries no proof of who started it or which message it
+    cites, so the receiving side treats it as a bare proposal, and it becomes a card.
+- **The person's tap on the exact proposal** (`how: app` or `shell`): every other proposal is a card, shown in Needs
+  you as a Level 2 need with source `override` (deep-modules.md, Needs' rule). The card has Apply and Don't apply, and
+  says who asked, in their words, and exactly what it changes.
   - The person's tap through the app, their own shell, or the Assistant's question card when the person chose Apply
     there, all count as their tap. That ends feedback feecd36181's two taps.
   - **#274 still holds:** until a passkey proves the tap, a determined agent with the service token could post it.
@@ -544,7 +530,7 @@ mechanism is the same whichever option is chosen:
 **What moves behind it, and what is deleted:**
 
 - `triage.write_key` (`T/triage.py:140`) and `analytics on|off`'s write (`T/analytics.py:473-480`) become `change`
-  calls. Their own person-only checks become schema tiers, and `analytics off` gets one.
+  calls. Their own person-only checks become the one rule in `change`, and `analytics off` gets it too.
 - `overrides.request` and `confirm` (`T/overrides.py:245`, `:273`) become `change`'s request for the subject "task",
   **only once the new card has been shown to keep #617's promise:** the same refusals from an agent's terminal, and the
   same card button (`service/actions.ts:1007-1016`). Until then #617's path stays as it is, and `change` calls it for
@@ -561,15 +547,16 @@ mechanism is the same whichever option is chosen:
   them, and `change` writes only the settings file.
 - A device's own preferences (above): they are the device's, not the file's.
 - Secrets: `shepherdr-secret` keeps its own vault and rules.
-- Install, update and serve-from: `guard.py` keeps refusing them to agents, and they are tier 3 in the schema in case
-  a later command offers them.
+- Install, update and serve-from: `guard.py` keeps refusing them to agents, and they are `proposable: false` in the
+  schema in case a later command offers them.
 
 **Tests at the interface:**
 
 - Every key in the file has a schema row, and every row has a reader.
 - `effective()` gives the same answer in Python and TypeScript for a table of cases, run in both test suites.
-- `change` writes only what its tier allows, for each `by` and `how`. A looser value from an agent is always a
-  request.
+- `change` writes only for the person's tap or shell, or a command bound to that exact change. An agent's call alone
+  is always a proposal, for every key, stricter or looser, and for undo.
+- A proposal applies once, and never after the revision it names has moved.
 - `undo` refuses after any later change to that key, even one back to the same value. Undoing a change that set a
   key where none was set removes it again.
 - A request is applied only by the person's tap. One message's words apply one change, once, and only one they name.
@@ -592,7 +579,7 @@ mechanism is the same whichever option is chosen:
 
 - **Leverage:** the Assistant can do anything the Settings window does, by talking, for every key the schema has. A
   new setting is one schema row, and it is settable by talking the day it lands.
-- **Locality:** who may change what lives in one table. Who changed what lives in one record.
+- **Locality:** the one rule lives in one function. Who changed what lives in one record.
 - **Promise 4 has its tool:** every change, by anyone, is listed with its words and can be turned back on its own.
 - **Promise 8 gets one enforcement point:** the guarded switches are guarded in `change`, not in each command.
 - **The deletion test:** delete `effective` and the layer merge, the per-key validation, the person-only checks and
@@ -623,9 +610,9 @@ fork-only and answer real failures (58ae1efa8c, feecd36181, promise 4's missing 
    there).
 2. The revision, the lock and the record, written by today's writers through one shared function, and
    `setting get|list|history`, read-only: no behaviour changes.
-3. `change` and the tiers, after the person's answer above, for the fork-only keys and Triage. The request card
-   rides on Needs' `override` source (Needs steps 4 and 5).
-4. `setting set|undo|do` for agents, with the person's words record.
+3. `change`, `apply` and the one rule, for the fork-only keys and Triage. The proposal card rides on Needs'
+   `override` source (Needs steps 4 and 5).
+4. `setting set|undo|do` for agents, with the person's command record.
 5. Upstream's sections one at a time: Tasks, then Agents, Machines, Plugins and Spaces. Each slice measures its own
    upstream cost, and stops if a section costs more than its failures.
 
@@ -637,8 +624,8 @@ fork-only and answer real failures (58ae1efa8c, feecd36181, promise 4's missing 
   agent is restarted with documented flags, as today. Nothing is typed into a running agent's interface, and no slash
   command is sent.
 - **No plan usage, limits or credits** are read or set. Usage stays the app's links to `/usage` and `/status`.
-- **The "words" tier reads the service's own record of what the person sent in its app,** never an agent's
-  transcript or screen.
+- **A command in chat is read from the service's own record of what the person sent in its app,** never from an
+  agent's transcript or screen.
 - **Restart and update actions** run through the commands that exist (`hc` and `shepherdr-task`). `guard.py`'s refusals
   stand.
 
@@ -655,9 +642,9 @@ adds its slices at the step each needs.
 | 4 | Review ledger | Unchanged |
 | 5 | Delivery, alert label first | Part 1 needs its id and send gate |
 | 6 | **Part 1 step 1: the Working together switch, checked on the receiving side** | #593's first slice: the switch exists before any ask can start work. Its row comes from the schema (order 3) |
-| 7 | Needs steps 4 and 5. **Part 2 step 3: `change` and the tiers, the request card on Needs' `override` source** | Needs' Level 2 must exist for the tap tier's card. Needs the person's answer to the guard question |
+| 7 | Needs steps 4 and 5. **Part 2 step 3: `change`, `apply` and the one rule, the proposal card on Needs' `override` source** | Needs' Level 2 must exist for the proposal card |
 | 8 | **Part 1 steps 2 to 4: the ask's record, its needs, another machine** | After the switch, Delivery and Needs' levels. The vision's first line |
-| 9 | **Part 2 step 4: `setting set|undo|do` for agents, the words bound to one change** | After the tiers exist |
+| 9 | **Part 2 step 4: `setting set|undo|do` for agents, the person's command bound to one change** | After `change` and the card exist |
 | 10 | **Part 1 step 5: pushback and the one question** | The question needs Needs' Level 2 |
 | 11 | Merge gate, Start gate | The first plan's order 7 |
 | 12 | Effective settings beyond the fork-only keys, **with Part 2 step 5**; the two Speculative ones | The first plan's order 8. Part 2 step 5 is the same work |
@@ -669,23 +656,17 @@ code and the issues it named. What held up is folded in above, and what was reje
 
 | Codex's challenge | Checked against | What changed |
 |---|---|---|
-| The words tier binds to the sender, not the change: any recent message could be cited for a change never asked for. `--on` and `--detach` lose who is asking | `service/send-once.ts` (ids only), `T/overrides.py:81-125`, `service/auth.ts` (#274) | **Held.** One message applies one change, once, only a change it names plainly, at the `rev` read. Anything else is a card. A call from another machine or a detached job counts as an agent's. #617's path stays until its replacement is shown to keep the same promise |
-| An ask can lose its result, or make work twice on a retry. Delivery's `state(id)` only knows transport, and the outbox drops answers after 12 or 24 hours | `T/machines.py:1554-1600` (`AWAIT_MS`, `OUTBOX_KEEP_MS`), the planned `asks send` | **Held.** The id is written and printed before the send, and a retry names it. The two records settle against each other by `gen`, and nothing is dropped until the other side has heard it. Each side's failures show only what it can know |
+| The person's words bind to the sender, not the change: any recent message could be cited for a change never asked for. `--on` and `--detach` lose who is asking | `service/send-once.ts` (ids only), `T/overrides.py:81-125`, `service/auth.ts` (#274) | **Held.** One message applies one change, once, only a change it names plainly (operation, scope, value), at the `rev` read. Anything else is a card. A call from another machine or a detached job is a bare proposal. #617's path stays until its replacement is shown to keep the same promise |
+| An ask can lose its result, or make work twice on a retry: `asks send` has no caller id. Delivery's `state(id)` only knows transport, and the outbox drops answers after 12 or 24 hours | `T/machines.py:1554-1600` (`AWAIT_MS`, `OUTBOX_KEEP_MS`), the planned `asks send` | **Held.** `asks send` writes the record and prints the id before it sends, and `--id` retries that same ask. The two records settle against each other by `gen`, and nothing is dropped until the other side has heard it. Each side's failures show only what it can know |
 | The switch comes after the feature it governs, and a receiver too old to check it gets a plain send | #593's comment ("First slice: the 'Working together' switch"), `T/held_there.py:53-59` | **Held.** The switch is Part 1's first slice. An ask never falls back to a plain send. "None" also refuses plain messages from other projects |
 | The settings file and its record can disagree: two writers, a sync that writes on its own, and undo that compares values | `service/sync.ts:122-158`, `service/settings-safe.ts`, `T/settings_safe.py` | **Held.** One revision number, one lock and one order of writing, in both languages. Reconciling on read. A sync is recorded per key. Undo refuses after any later change, and restores "not set" when nothing was set |
 | The inventory leaves out the device's own controls and the cards' buttons, and some actions can't be undone | `web/src/appearance.tsx:85-113`, `service/actions.ts:656-730`, `:1007-1016` | **Held.** The buttons table and the device's own list are added. Actions are recorded with no undo, only a named compensation |
-| The guard reopens a settled decision: agents should only propose, and every change, an undo too, needs the owner's command or yes | #773's and #593's comments, VISION.md "Settings are king" | **Partly held.** Its rule is now option 2 in the guard question, described in its own terms. The claim that it was settled is rejected (below) |
+| The guard reopens a settled decision: agents should only propose, and every change, an undo too, needs the owner's command or yes | The person's Assistant, which confirmed the decision for this plan | **Held.** The first draft's question and its tiers are gone. The rule at the top is the person's: an agent proposes, and every change applies only on their command in chat or their tap on the exact proposal |
 
 **Rejected, and why:**
 
-- **"The person already decided that agents only propose."** No such decision is recorded: #773's comments hold only
-  the order of work, #593's only the switch's first slice, and the brief for this plan asks the person to decide the
-  guard. So it stays the person's question, with Codex's rule as a full option beside the recommendation.
-- **Dropping the "on its own" tier for every setting.** The recommendation keeps it, for moves and names only:
-  nothing in it changes how work is checked, and everything in it is listed and can be turned back. Option 2 is there
-  for a person who wants none.
-- **Publishing the spec itself as the proof.** The proof page shows the guard question, what changed and excerpts of
-  the spec, each captioned. The spec is linked from it, and the pull request carries it whole.
+- **Publishing the spec itself as the proof.** The proof page shows the rule, what changed and excerpts of the spec,
+  each captioned. The pull request carries the spec whole.
 
 ## Nothing that risks a ban
 
