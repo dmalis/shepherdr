@@ -129,7 +129,7 @@ const CLOSES: Record<Source, string> = {
 
 /** what ends each hold that has its own fact, else CLOSES.hold */
 const HOLD_CLOSES: Partial<Record<Hold, string>> = {
-  'queue-unsure': 'someone confirms the earlier entry was checked on GitHub (shepherdr-task queue-checked), or it leaves the queue',
+  'queue-unsure': 'someone confirms the earlier entry was checked on GitHub (shepherdr-task queue-checked)',
 }
 
 /** the holds a Ready task (or one On hold) waits on the person's Accept for, each its own need, in its card's order.
@@ -142,16 +142,23 @@ function holdsOf(t: Task | undefined): Hold[] {
   return out.length ? out : ['merge-accept']
 }
 
-/** the facts today's action gives the rule, or null when it is no need (a chat's ask read off its words) */
-/** one hold's own words, as the task's row says them (web/shared/applies.ts mergeHold, the one owner of those words);
+/** one hold's own words, as the task's row says them (web/shared/applies.ts mergeHold, the one owner of those words).
+ *  A vision hold known only from visionHeld keeps the task's saved reason (waitsWhy) when it is the only hold;
  *  merge-accept and on-hold keep today's line */
-function holdWhy(hold: Hold, t: Task | undefined, today: string): string {
-  const h = t?.settings?.holds
-  const one = hold === 'proof' ? { proof: true } : hold === 'ban-risk' ? { risk: true } : hold === 'vision' ? { vision: h?.vision ?? 'A change to the vision file waits for your Accept' } : null
+function holdWhy(hold: Hold, t: Task | undefined, today: string, alone: boolean): string {
+  if (hold === 'vision' && !t?.settings?.holds?.vision) return alone ? t?.waitsWhy || today : 'Waits for your Accept: it changes the vision file'
+  const one = hold === 'proof' ? { proof: true } : hold === 'ban-risk' ? { risk: true } : hold === 'vision' ? { vision: t!.settings!.holds!.vision } : null
   return (one && t && mergeHold({ holds: one } as Parameters<typeof mergeHold>[0], t)) || today
 }
 
-function factsOf(a: Action, t: Task | undefined): RuleFacts | null {
+/** a hold's id: a vision hold is the head it holds (a new head on the same hand-in is a new need the person hasn't
+ *  seen, deep-modules.md "The record"); every other Accept hold is its hand-in. Either way it stays when a sibling
+ *  hold on the same head clears */
+const holdId = (hold: Hold, a: Action, t: Task | undefined) => `hold:${hold}:${a.task}:${hold === 'vision' && t?.visionHeld?.head ? t.visionHeld.head : a.since}`
+
+/** the facts today's action gives the rule, or null when it is no need (a chat's ask read off its words). A review
+ *  action is read in needsOf, one record per hold */
+function factsOf(a: Action & { kind: Exclude<Action['kind'], 'review'> }, t: Task | undefined): RuleFacts | null {
   switch (a.kind) {
     case 'prompt':
       // a space's Assistant stopped or blocked with no card (service/compat.ts makes it an 'attention' need of its
@@ -161,9 +168,6 @@ function factsOf(a: Action, t: Task | undefined): RuleFacts | null {
     case 'question':
       // a settings request only the person may confirm, else a question card asked while its chat carries on
       return { source: a.id.startsWith('override:') ? 'override' : 'prompt' }
-    case 'review':
-      // On hold for their Accept, its first hold (the rest are records of their own, below), else Ready waiting
-      return { source: 'hold', hold: holdsOf(t)[0]! }
     case 'alert':
       // an agent's own alert about a task reaches the person at once (shepherdr-task alert): a hand-up, kept from today
       return { source: 'alert', up: 'asked' }
@@ -221,15 +225,16 @@ export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): N
     if (a.kind === 'review') {
       // each hold its Accept waits on is a need of its own (deep-modules.md, "The record", id), with its own words and
       // an id that stays when another hold on the same head clears
-      for (const hold of holdsOf(t)) {
+      const all = holdsOf(t)
+      for (const hold of all) {
         const facts: RuleFacts = { source: 'hold', hold, ...(hold === 'ban-risk' ? { up: 'asked' as const } : {}) }
         const r = rule(facts)
-        if (r) out.push({ id: `hold:${hold}:${a.task}:${a.since}`, source: 'hold', hold, ...(facts.up ? { up: facts.up } : {}), ...(a.task ? { task: a.task } : {}),
-          place: a.place, ...(a.chat ? { chat: a.chat } : {}), ...r, why: holdWhy(hold, t, a.what), since: a.since, closes: CLOSES.hold, card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) })
+        if (r) out.push({ id: holdId(hold, a, t), source: 'hold', hold, ...(facts.up ? { up: facts.up } : {}), ...(a.task ? { task: a.task } : {}),
+          place: a.place, ...(a.chat ? { chat: a.chat } : {}), ...r, why: holdWhy(hold, t, a.what, all.length === 1), since: a.since, closes: CLOSES.hold, card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) })
       }
       continue
     }
-    const facts = factsOf(a, t)
+    const facts = factsOf({ ...a, kind: a.kind }, t)
     const r = facts && rule(facts)
     if (!facts || !r) continue
     out.push({ id: a.id, source: facts.source, ...(facts.hold ? { hold: facts.hold } : {}), ...(facts.up ? { up: facts.up } : {}),

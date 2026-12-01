@@ -202,7 +202,8 @@ describe("the demo's days: Needs' counts differ from today's only by named fixes
         expect(c.differences.filter((d) => d.fix === null)).toEqual([])
         for (const d of c.differences) expect(Object.keys(FIXES)).toContain(d.fix!)
       }
-      // every need of the person's has a row to open, read off the day itself: each task it holds is a row the Tasks
+      // what this proves: each need's target exists on that day, read off the day itself, not off Needs (that a tap
+      // opens it, and under Needs you, is the readers' cutover in step 2): each task it holds is a row the Tasks
       // panel draws today (nowGroups over the day's tasks), else its chat is a space's or a task's chat on that day
       const drawn = new Set(nowGroups(withActions(s, attentionOf(s, now)).tasks, taskAlerts(s, now)).flatMap((g) => g.tasks.map((t) => t.id)))
       const chats = new Set([...s.places.map((p) => p.chat), ...s.tasks.flatMap((t) => (t.agent?.chat ? [t.agent.chat] : []))])
@@ -240,6 +241,18 @@ describe("round 1's findings, as cases", () => {
     expect(compareWithToday(proof, {}, NOW).differences).toEqual([])
   })
 
+  test('a vision hold names the head it holds: a new head is a new need, a sibling clearing keeps it, its saved reason stays', () => {
+    const why = 'Waits for your Accept: it changes the project’s vision file.'
+    const held = (head: string, holds: object) => snapOf({ tasks: [task('A', { status: 'ready', needsAt: T0, waitsWhy: why, visionHeld: { head, base: 'b' }, settings: { holds } as Task['settings'] })] })
+    // as the demo's SHOP-12: only visionHeld and the saved reason
+    expect(needsYou(held('h1', {}), {}, NOW).map((n) => [n.id, n.hold, n.why])).toEqual([['hold:vision:A:h1', 'vision', why]])
+    expect(compareWithToday(held('h1', {}), {}, NOW).differences).toEqual([])
+    // the merge guard parks a new head on the same hand-in: a new need
+    expect(needsYou(held('h2', {}), {}, NOW).map((n) => n.id)).toEqual(['hold:vision:A:h2'])
+    // a proof hold beside it on h1, then cleared: the vision hold's id stays
+    expect(needsYou(held('h1', { proof: true }), {}, NOW).map((n) => n.id)).toEqual(['hold:proof:A:1000000000', 'hold:vision:A:h1'])
+  })
+
   test("a task on another machine (its id carries the machine's name) pairs its holds by its own id", () => {
     const s = snapOf({ tasks: [task('vm:SHOP-1', { status: 'ready', needsAt: T0, settings: { holds: { vision: 'VISION.md changed', proof: true } } as Task['settings'] })] })
     expect(needsYou(s, {}, NOW).map((n) => [n.id, n.task])).toEqual([['hold:proof:vm:SHOP-1:1000000000', 'vm:SHOP-1'], ['hold:vision:vm:SHOP-1:1000000000', 'vm:SHOP-1']])
@@ -250,7 +263,7 @@ describe("round 1's findings, as cases", () => {
     const s = snapOf({ tasks: [task('A', { queueUnsure: true })],
       automations: { shop: [{ name: 'Nightly', place: 'shop', stop: { at: T0, limit: true, why: 'Out of allowance' } }] } as unknown as Snapshot['automations'] })
     expect(needsOf(s, {}, NOW).map((n) => [n.id, n.source, n.hold ?? null, n.level, n.closes])).toEqual([
-      ['hold:queue-unsure:A', 'hold', 'queue-unsure', 1, 'someone confirms the earlier entry was checked on GitHub (shepherdr-task queue-checked), or it leaves the queue'],
+      ['hold:queue-unsure:A', 'hold', 'queue-unsure', 1, 'someone confirms the earlier entry was checked on GitHub (shepherdr-task queue-checked)'],
       ['schedule:shop|Nightly:1000000000', 'schedule', null, 1, "the person's Resume clears its provider stop (a Run now starts one run and leaves the stop)"],
     ])
     expect(compareWithToday(s, {}, NOW).differences).toEqual([])
