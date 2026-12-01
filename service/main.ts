@@ -38,7 +38,8 @@ import type { Snapshot } from "../web/shared/types.ts";
 import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats, withForeground } from "./chats.ts";
-import { act, findMachines, hc as hcRun } from "./actions.ts";
+import { act, findMachines, hc as hcRun, sendState } from "./actions.ts";
+import * as handUpAnswer from "./hand-up-answer.ts";
 import { feedback } from "./feedback.ts";
 import { answerBatch, answerCard, followLevel, TriageView, triageRun, triageWhy } from "./triage.ts";
 import { Stalls } from "./stalls.ts";
@@ -223,7 +224,7 @@ const ledger = new AlertLedger();
 const chatOfAddress = (a: string) => { for (const [k, v] of ((compat as any).chats ?? new Map()) as Map<string, string>) if (v === a) return k; return null; };
 // fork Needs you 5/6: every open action, worked out once (service/attention.ts), with the alerts it reads: what the pages,
 // the badge, the glance feed and push all count
-const alertNewAnd = (snap: any) => { try { snap.alerts = agentAlerts(hub.terminals.values(), snap, chatOfAddress, HOME); try { plainAsks.stamp(snap); attend(snap); keepTyped(snap); wakeForTyped(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); wakeForHandUp(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); } catch (err) { console.error(`attention: ${(err as Error).message}`); } alertNew(snap); snap.inbox = inbox.list(); } catch {} return snap; };
+const alertNewAnd = (snap: any) => { try { snap.alerts = agentAlerts(hub.terminals.values(), snap, chatOfAddress, HOME); try { plainAsks.stamp(snap); attend(snap); keepTyped(snap); wakeForTyped(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); wakeForHandUp(snap, () => model.rebuild(), Date.now(), (ms) => Promise.all(ms.map((m) => model.reread(m)))); handUpAnswer.stamp(snap, sendState); } catch (err) { console.error(`attention: ${(err as Error).message}`); } alertNew(snap); snap.inbox = inbox.list(); } catch {} return snap; };
 // what waits on you now, as the last alerts said it: the app icon's count and the tags of the alerts that may stay (the
 // service worker asks after a notification's button did something: GET /api/waiting)
 let waitingNow = { count: 0, tags: [] as string[] };
@@ -850,6 +851,8 @@ const voiceIO: VoiceIO = {
 /** The person's calls on a task that change its state (its list says so): read again once done (model.reread). */
 /** fork Needs you 4/6: the actions that answer what a chat or task waits on */
 const ANSWERS = new Set(["answer", "send", "accept", "close", "task-resume", "keys", "held-now", "restart"]);
+// a hand-up's answer that changed (on its way, in, failed): the pages see it now
+handUpAnswer.onChange(() => model.rebuild());
 const TASK_ACTS = new Set(["accept", "close", "delete", "archive", "reopen", "task-resume", "task-start", "task-move", "task-rename", "task-urgent", "task-handup-settled", "task-queue-checked", "schedule"]);
 
 /** One of the web app's actions (an Action, POST /api/action), as the page sends it: a voice call's acts go here too. */
@@ -1113,6 +1116,23 @@ async function doAction(body: any): Promise<Response> {
     // permission modes, and the person's pinned and recent models
     try { if (!settings.choices) await readDefaults(); return json({ ok: true, menus: settings.choices?.menus ?? {}, permDefault: settings.choices?.permDefault ?? {}, picks: (compat.agents as any).picks(), clis: await compat.agents!.choices(null) }); }
     catch (err) { return json({ ok: false, error: (err as Error).message }); }
+  }
+  // dmalis/shepherdr#731: a hand-up's pick, claimed once for every task it holds (service/hand-up-answer.ts), or its
+  // unconfirmed answer dropped
+  if (body?.type === "handup-answer" || body?.type === "handup-drop") {
+    try {
+      if (body.type === "handup-drop") return json(handUpAnswer.drop(body));
+      const r = await handUpAnswer.pick(body, (b) => act(hub, b, compat));
+      if (r.ok) {
+        ledger.touch(r.tasks.flatMap((id) => [id, `${id}/worker`]));
+        note("question.answered", { chat: `${r.tasks[0] ?? ""}/worker`, how: "pick" });
+        // its tasks on other machines: read now, so their cards change with this answer (bounded: a slow link still answers)
+        const there = [...new Set(r.tasks.map((id) => compat.taskOf(id)?.machine).filter((m): m is string => !!m))];
+        if (there.length) await Promise.race([Promise.all(there.map((m) => model.reread(m))), Bun.sleep(4000)]);
+      }
+      model.rebuild();
+      return json(r);
+    } catch (err) { return json({ ok: false, error: (err as Error).message }); }
   }
   try {
     // a task acted on: where its list is, to read it again once it is done (below)

@@ -6,6 +6,9 @@
 // `?case=gate` shows the filing gate's verdicts on Feedback rows (#235): being fixed, already open, fixed before, maybe.
 // `?case=post` gives the Feedback page a draft (File it…) and each step of a post after the yes (#94, slice 4).
 // `?case=handup` has Shepherdr's hand-up (with choices, one question over two tasks) and a wait past Ask me after (6b).
+// `?case=handupsent` (dmalis/shepherdr#731): the same, with a hand-up's answer that didn't go (its Retry) and one whose
+// hand-up was taken back before it was confirmed. DEMO_HANDUP_RACE=1: another device picks Hide them a moment before
+// any pick of the page, so the page's other pick says it lost and what won.
 // `?case=triage` switches Triage on for shop: its schedule, Settings › Triage and two yes cards in #shop's chat (fork #235).
 // `?case=drafts` holds 150 drafts for you in #shop: one card says how many and opens their list, 85 in one batch Yes (fork #235).
 // `?case=cards` adds 4 more tasks waiting for a review and 4 stopped agents in #shop: each kind one card past 3 (fork #279).
@@ -41,6 +44,7 @@ import { loopbackLink, notRunning } from '../../service/local-pages.ts'
 import { VIEW_ID } from './data.ts'
 // fork Needs you 5/6: what needs the person, worked out as the service does (service/attention.ts)
 import { withAttention } from '../shared/attention.ts'
+import { lostWords } from '../shared/hand-up-answer.ts'
 import { keepTyped } from '../../service/typed-kept.ts'
 /** a snapshot as the service sends it: Needs you, then the typed asks that were the person's at the last read (#592) */
 const served = (s: Snapshot) => { const out = withAttention(s); keepTyped(out); return out }
@@ -53,7 +57,7 @@ let CASE = caseCookie(port), BUILD = `demo-build-${port}`
 const cookieOf = (req: Request, name: string) => new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(req.headers.get('cookie') ?? '')?.[1]
 /** the days a page can be opened on (?case=…, each its own snapshot in data.ts); any other case (fail, nopics,
  *  slowfiles) shows the normal day and changes only how the demo answers */
-const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask'] as const
+const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent'] as const
 type Mode = (typeof MODES)[number]
 const modeOf = (c: string | undefined): Mode => ((MODES as readonly string[]).includes(c ?? '') ? (c as Mode) : 'normal')
 type Sock = { send(s: string): void; data: { mode: Mode; watch: string[]; app?: string; build?: string } }
@@ -73,6 +77,8 @@ const removedDevices = new Set<string>()
 // the answer and then goes, as the service does. DEMO_BEFORE=1 refuses it instead, as before that fix; DEMO_RACE=1 holds
 // GARDEN-4's permission card back until a message is sent there, as when the card and a send cross.
 const BEFORE = process.env.DEMO_BEFORE === '1', RACE = 'vm:GARDEN-4/worker'
+/** dmalis/shepherdr#731: another device picks a hand-up's Hide them a moment before the page's pick */
+const HANDUP_RACE = process.env.DEMO_HANDUP_RACE === '1'
 const raced = new Map<string, Message>()
 /** ?case=pins: #shop's Shepherdr's own question, as it stands (answered: sent) */
 let pinOwn: Message = structuredClone(PIN_OWN_MSG)
@@ -429,6 +435,25 @@ function action(a: Record<string, any>): unknown {
     each((snap) => { snap.tasks = snap.tasks.map((x) => (x.id === t.id && x.wait?.up?.lead === a.wait ? { ...x, wait: { ...x.wait, up: { ...x.wait.up, settled: true } } } : x)) })
     return { ok: true }
   }
+  // dmalis/shepherdr#731: a hand-up's pick, claimed once for every task it holds, as the service does
+  // (service/hand-up-answer.ts): the first pick wins, a different one says it lost; it goes at once here, and the
+  // hand-up is taken back on each task. Don't send drops one that didn't go
+  if (a.type === 'handup-answer' && typeof a.lead === 'string' && typeof a.choice === 'string') {
+    let won: string | null = null
+    each((snap) => {
+      const tasks = snap.tasks.filter((x) => x.wait?.up?.lead === a.lead && !x.wait.up.settled)
+      let got = snap.handUpAnswers?.find((x) => x.lead === a.lead)
+      if (!got && tasks.length && HANDUP_RACE && a.choice !== 'Hide them')
+        snap.handUpAnswers = [...(snap.handUpAnswers ?? []), (got = { lead: a.lead, what: tasks[0]!.wait!.up!.what, choice: 'Hide them', tasks: tasks.map((x) => x.id), state: 'waiting', at: Date.now() })]
+      if (got && got.choice !== a.choice) return void (won ??= got.choice)
+      if (!got && !tasks.length) return
+      snap.handUpAnswers = [...(snap.handUpAnswers ?? []).filter((x) => x.lead !== a.lead),
+        { lead: a.lead, what: got?.what ?? tasks[0]!.wait!.up!.what, choice: a.choice, tasks: got?.tasks ?? tasks.map((x) => x.id), state: 'went', at: got?.at ?? Date.now() }]
+      snap.tasks = snap.tasks.map((x) => (x.wait?.up?.lead === a.lead ? { ...x, wait: { ...x.wait, up: { ...x.wait.up, settled: true } } } : x))
+    })
+    return won ? { ok: false, error: lostWords(a.choice, won), won } : { ok: true }
+  }
+  if (a.type === 'handup-drop' && typeof a.lead === 'string') return each((snap) => { snap.handUpAnswers = snap.handUpAnswers?.filter((x) => x.lead !== a.lead) }), { ok: true }
   // dmalis/shepherdr#48: a merged task's commits after its merge, carried by a new Working task
   if (a.type === 'follow-up' && t?.afterMerge && !t.afterMerge.onMain && !t.afterMerge.followUp) {
     const id = t.id.replace(/\d+$/, (d) => String(Number(d) + 100))
