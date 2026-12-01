@@ -514,7 +514,7 @@ def still_running_words(s, t):
             # one across the restart, never started again without the person (docs/agents-and-terms.md)
             row["state"], row["why"], row["refused"] = "failed", "an error", True
             s.dirty = True
-            choices = (f"Once they say to try again, run {cmd[:-1]} --go-ahead \"<their own words>\"`; else build without "
+            choices = (f"Once they say to try again, they run {cmd[:-1]} --go-ahead \"<their own words>\"`{THEMSELVES}; else build without "
                        "the design round, and say so in your summary." if design else REFUSED_CHOICES.format(again=cmd[:-1]))
             said.append(f"Your reviewer {name} on {which} (commit {row['sha'][:7]}) ended in an error before its findings, "
                         "which can be its provider refusing it: no round used, and Herdr doesn't start it again on its own. "
@@ -679,7 +679,32 @@ def unconfirmed(s, t, launch, sha, round_no, final, go_ahead=None):
     s.dirty = True
 
 
-REFUSED_CHOICES = ("Offer them two choices. Try again: once they say so, run {again} --go-ahead \"<their own words>\"`. Hand it "
+# SD-576 (dmalis/shepherdr#750): a refused reviewer starts again only on the person's own command, run by them: words
+# an agent passes on from its terminal are never their go-ahead (AGENTS.md "Nothing that risks a ban")
+THEMSELVES = (" themselves, in their own terminal (Herdr takes a go-ahead only from the person's own command, never from "
+              "an agent's terminal; it starts that reviewer once), then you run reviewed to wait for it")
+AGENT_GO = ("--go-ahead is the person's own: only their own command starts a reviewer that ended in an error (maybe its "
+            "provider refusing it) again, never words passed on from an agent's terminal. Nothing was started. Ask the person "
+            "to run, in their own terminal: {cmd} --go-ahead \"<their own words>\"; then run reviewed to wait for it.")
+
+
+def go_ahead_by_agent(args):
+    """`reviewed --go-ahead` from anyone but the person (an agent's terminal, the Assistant's): the words to refuse it
+    with, else None. The person's go-ahead is their own action (vision_hold.by_person), never words relayed for them."""
+    if getattr(args, "go_ahead", None) is None:
+        return None
+    from .vision_hold import by_person
+    if by_person(args):
+        return None
+    cmd = f"shepherdr-task reviewed {getattr(args, 'id', '<task>')}"
+    if getattr(args, "design", None) is not None:
+        cmd += " --design <the design file>"
+    return AGENT_GO.format(cmd=cmd + "".join(f" --reviewer {r}" for r in getattr(args, "reviewer", None) or []))
+
+
+# dmalis/shepherdr#548: the person's two answers to a refused reviewer, each one command ({again}: reviewed, unclosed)
+REFUSED_CHOICES = ("Offer them two choices. Try again: once they say so, they run {again} --go-ahead \"<their own words>\"`"
+                   + THEMSELVES + ". Hand it "
                    "in without review: once they say so, run {again} --without \"<their own words>\"`, then say ready (its "
                    "card and pull request say no review ran and why, and the person merges it).")
 
@@ -689,6 +714,9 @@ REFUSED_CHOICES = ("Offer them two choices. Try again: once they say so, run {ag
 def cmd_reviewed(args):
     """`reviewed` for a task this covers: starts its reviewer, says it is still at work, or records its answer. Returns
     False (nothing done) for any other task, which then records as before."""
+    agent = go_ahead_by_agent(args)
+    if agent:
+        raise Fail(agent)   # SD-576: before anything is read or started, a code round's, a design round's or a slot's
     if getattr(args, "proof", None):
         return False   # dmalis/shepherdr#423: an artifact's round keeps its own path
     if getattr(args, "design", None) is not None:
@@ -874,8 +902,8 @@ def cmd_reviewed(args):
                 # its last start ended in an error, maybe its provider's refusal: started again only on the person's word
                 if holds(t):
                     raise Fail(f"{s.name(t)}: the person said to hand it in without review after your reviewer was refused "
-                               "(recorded): say ready. To have it reviewed after all, only on their word, run "
-                               f"{again[:-1]} --go-ahead \"<their own words>\"`.")
+                               "(recorded): say ready. To have it reviewed after all, only on their word, they run "
+                               f"{again[:-1]} --go-ahead \"<their own words>\"`{THEMSELVES}.")
                 raise Fail(f"{s.name(t)}: your reviewer's last start "
                            + (f"{UNCONFIRMED_WORDS}," if refused(t).get("why") == "unconfirmed" else
                               "ended in an error, which can be its provider refusing it (a limit, a sign-in or a content "
@@ -904,8 +932,8 @@ def cmd_reviewed(args):
                         f"ready. A must-fix finding you judge wrong: {wrong}.")
                 if go_ahead and done.get("verdict") == "must_fix" and not (fc and used >= rounds):
                     # #578: a retry the person allowed after a dispute whose start kept no words (a launch from before)
-                    text += (f" Nothing was started. If the refused start was for a dispute, run {again[:-1]} --go-ahead "
-                             "\"<their own words>\" --report \"<why, as you said it then>\"`.")
+                    text += (f" Nothing was started. If the refused start was for a dispute, the person runs {again[:-1]} "
+                             "--go-ahead \"<their own words>\" --report \"<why, as you said it then>\"`" + THEMSELVES + ".")
                 out.update(already=head)
             elif not done and passed_for(s, t, wt, head):
                 # #1178, #388: a clean merge of the base or Herdr's own restack of a reviewed commit: its review holds

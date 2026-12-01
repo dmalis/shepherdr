@@ -293,6 +293,7 @@ class Identity(unittest.TestCase):
         calls = []
         with mock.patch("shepherdr_task.triage_fix.queue_hold", lambda *x: None), \
                 mock.patch("shepherdr_task.review_risk.merge_hold", lambda *x: None), \
+                mock.patch("shepherdr_task.landing.proof_missing", lambda *x: None), \
                 mock.patch.object(merge_guard, "hold", lambda *x: None), \
                 mock.patch("shepherdr_task.issue_link.merge_hold", lambda *x: None), \
                 mock.patch("shepherdr_task.issue_link.required", lambda *x: False), \

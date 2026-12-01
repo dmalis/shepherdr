@@ -1918,10 +1918,14 @@ def finalize(s, t):
                             f"{t.get('base') or 'main'}; failing checks: find out why), commit, then run ready again.")
                 return msg + (f" Merging it waits: {err}" if err else " Merged; done.")
             return msg + " It merges by itself once its checks pass."
-        held = merge_guard.local(t)  # dmalis/shepherdr#411: the one guard for a merge here (a Triage fix: #235)
+        # dmalis/shepherdr#411: the one guard for a merge here (a Triage fix: #235; SD-576: the person's holds, read now)
+        held = merge_guard.local(t, s)
         if held:
             t.pop("auto_merge", None)
-            t["attention"], t["attention_at"] = held, now()
+            if triage_fix.linked(t):
+                t["attention"], t["attention_at"] = held, now()
+            else:
+                t["waits_why"] = held   # the person's to merge from its card: a wait, never a problem
             return msg + " " + held
         landing.local_record(s, t)  # dmalis/shepherdr#730: its landing record, before the merge here
         landing.rebasing(s, t)
@@ -2011,7 +2015,10 @@ def cmd_state(args, state):
             for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_by", "landing_accepted", "landing_local", "merge_queued", "closed_unmerged", "kept_why",
                       "quiet", "told", "told_sent", "waits_why", "closed_alone", "left_files"):
                 t.pop(k, None)
-        if state == "done" and (t.get("was_merged") or (t.get("worktree") and (merged_here(s, t) or landed(s, t)))):
+        from . import landing
+        if state == "done" and (t.get("was_merged") or (t.get("worktree") and (merged_here(s, t) or landed(s, t)
+                                                                                or landing.agent_merged(s, t)))):
+            # SD-576: agent_merged, its agent's own merge here after resolving a conflict on its rebase
             # SHEP-423: reopened after it merged (to tag a release, say), then done again: still merged. Squash-merged on
             # GitHub, merged_here can't tell, and it was filed "Done · not merged": a schedule listening for "merged" missed it.
             t["merged"] = True
@@ -2672,7 +2679,8 @@ def local_merge_msg(s, t):
     return (f"Merge task {s.name(t)} now:\n"
             f"1. In {wt}: commit any remaining work, then rebase {br} onto {base} (git rebase {base}) and resolve conflicts.\n"
             f"2. Run the project's checks (tests, build, lint) and fix what fails.\n"
-            f"3. Merge into {base}: git -C {q(main)} merge --ff-only {br} when {main} has {base} checked out, else git -C {q(main)} fetch . {br}:{base}. If {main} has uncommitted changes in the way, or another worktree has {base} checked out, stop and tell the person; don't stash or reset their work.\n"
+            # SD-576: never git by hand: the command reads the caller and the holds again, at the moment it lands
+            f"3. Merge into {base}: shepherdr-task merge {s.ref(t)} --folder {q(main)} --rebased (it checks the person's switches and holds again, then fast-forwards {base} to {br}). If it refuses, stop and tell the person what it said; never merge it by hand, and don't stash or reset their work.\n"
             f"4. Clean up: git -C {q(main)} worktree remove {q(wt)} && git -C {q(main)} branch -d {br}\n"
             f"5. Run: shepherdr-task done {s.ref(t)} --folder {q(main)}")
 
@@ -2872,7 +2880,42 @@ def own_open_pr(s, t):
     return t["pr"]
 
 
+def merge_rebased(args):
+    """SD-576 (dmalis/shepherdr#750): local_merge_msg's step 3, the fast-forward its agent was asked for, after its
+    rebase: only a merge here that was asked (Accept or Merge), only from the person or the task's own agent in its own
+    terminal, and only while the holds read now allow it (the person's own ask passes the holds that are theirs, an
+    agent's meets them all). Fast-forwards its base to the branch, else says why and changes nothing."""
+    from .launch import caller_labels
+    from .vision_hold import by_person
+    with open_store(args) as s:
+        t = s.find(args.id)
+        if t.get("mode") != "worktree" or not t.get("worktree") or t.get("pr"):
+            raise Fail(f"{s.name(t)} has no merge here to finish.")
+        if not t.get("merge_requested") or t["state"] == "done":
+            raise Fail(f"{s.name(t)} isn't merged: no merge here was asked for it (Accept or Merge). Stop and tell the "
+                       "person; never merge it by hand.")
+        if not by_person(args) and (getattr(args, "by_agent", False) or caller_labels().get("shepherdr.task") != s.key(t)):
+            raise Fail(f"{s.name(t)} isn't merged: only its own agent, in its own terminal, finishes the merge it was "
+                       "asked for, or the person.")
+        held = merge_guard.local(t, s, accept=t.get("merge_by") == "person")
+        if held:
+            raise Fail(f"{held} Stop and tell the person; never merge it by hand.")
+        main, br, base = s.loc["folder"], t["branch"], t.get("base") or "main"
+        if not git(main, "merge-base", "--is-ancestor", base, br)[0]:
+            raise Fail(f"{s.name(t)} isn't merged: {br} doesn't hold {base} yet. Rebase it onto {base} first (step 1).")
+        ok, cur, _ = git(main, "symbolic-ref", "--short", "HEAD")
+        done, _, err = git(main, "merge", "--ff-only", br) if ok and cur == base else git(main, "fetch", ".", f"{br}:{base}")
+        if not done:
+            raise Fail(f"{s.name(t)} isn't merged: git refused to fast-forward {base} ({' '.join(err.split())[:300]}). "
+                       "Stop and tell the person; don't stash or reset their work.")
+        s.dirty = True
+        v = view(s, t)
+    say(args, {**v, "fast_forwarded": base}, f"{s.name(t)}: {base} fast-forwarded to {br}. Next: clean up (step 4), then done.")
+
+
 def cmd_merge(args):
+    if getattr(args, "rebased", False):
+        return merge_rebased(args)
     error = None
     with open_store(args) as s:
         t = s.find(args.id)
@@ -2911,8 +2954,9 @@ def cmd_merge(args):
                 sent = merge_failed(s, t, error, args)
                 error += f" Its agent ({sent}) was asked to fix it and hand it in again." if sent else ""
         else:
-            if merge_guard.local(t):
-                raise Fail(merge_guard.local(t))  # dmalis/shepherdr#411: the one guard for a merge here (#235)
+            held = merge_guard.local(t, s, accept=by_person(args))
+            if held:
+                raise Fail(held)  # dmalis/shepherdr#411: the one guard for a merge here (#235; SD-576: the person's holds)
             from .landing import local_record
             local_record(s, t, accept=by_person(args))  # dmalis/shepherdr#730: its landing record, first
             landing.rebasing(s, t)
@@ -3020,7 +3064,8 @@ def cmd_accept(args):
             how = "github"
             t["merge_asked"] = now()  # SHEP-320: as cmd_merge
             vision_hold.offer(t, getattr(args, "head", None), getattr(args, "base", None))
-            error = merge_now(s, t, accept=True)
+            # SD-576: the person's Accept passes their own holds; an agent's meets them all, read now at the merge
+            error = merge_now(s, t, accept=t["merge_by"] == "person")
             if error == IN_QUEUE:
                 how, error = "queue", None
             elif error in (CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP):
@@ -3048,8 +3093,9 @@ def cmd_accept(args):
                 t.pop("accepted_at", None)
                 sent = merge_failed(s, t, error, args)
                 error += f" Its agent ({sent}) was asked to fix it and hand it in again." if sent else ""
-        elif merge_guard.local(t):
-            raise Fail(merge_guard.local(t))  # dmalis/shepherdr#411: the one guard for a merge here (#235: never a Triage fix)
+        elif merge_guard.local(t, s, accept=t["merge_by"] == "person"):
+            # dmalis/shepherdr#411: the one guard for a merge here (#235: never a Triage fix; SD-576: the person's holds)
+            raise Fail(merge_guard.local(t, s, accept=t["merge_by"] == "person"))
         elif merged_here(s, t) or in_base(s, t):
             # Its own work already in the base branch, or none of its own: nothing to merge.
             t["merged"] = merged_here(s, t)

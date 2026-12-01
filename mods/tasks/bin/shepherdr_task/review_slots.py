@@ -40,6 +40,11 @@ import secrets
 from .base import Fail, now
 
 
+def _themselves():
+    from .review_records import THEMSELVES   # SD-576: the person's go-ahead is their own command, never relayed
+    return THEMSELVES
+
+
 def rr_line_asked(t):
     from .review_records import line_asked   # #266 / dmalis/shepherdr#730: the line its prompt asks for
     return line_asked(t)
@@ -335,8 +340,8 @@ def begin(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
             x["state"] = "waiting"
     if all(x.get("state") == "waived" for x in rnd["slots"]):
         raise Fail(f"{s.name(t)}: the person said to go on without every one of its reviewers, so Herdr starts none: say "
-                   "ready. To have it reviewed after all, only on their word, run reviewed with --go-ahead \"<their own "
-                   "words>\" --reviewer <cli>.")
+                   "ready. To have it reviewed after all, only on their word, they run reviewed with --go-ahead \"<their "
+                   "own words>\" --reviewer <cli>" + _themselves() + ".")
     t["review_round"] = rnd
     _save(s)   # every slot waiting, on disk before any reviewer starts: a crash mid-start loses none (start_waiting)
     go = [x for x in rnd["slots"] if x.get("state") == "waiting"]
@@ -706,8 +711,8 @@ def status_words(s, t, rnd, again, ht, lead=None):
                      + (f"; it keeps {' and '.join(cli(x.get('agent')) + chr(39) + 's' for x in kept)} result" if kept else "")
                      + ". No round is used. " + ("" if running else
                      "Ask the person with your question tool, saying what failed, and offer two choices"
-                     + ("" if one else ", for each reviewer") + ". Try again: once they say so, run "
-                     f"{again[:-1]} --go-ahead \"<their own words>\" {which}` (only the reviewer you name starts again, "
+                     + ("" if one else ", for each reviewer") + ". Try again: once they say so, they run "
+                     f"{again[:-1]} --go-ahead \"<their own words>\" {which}`{_themselves()} (only the reviewer named starts again, "
                      "once Settings finds it can run" + ("" if one else "; one reviewer a command, their words for it")
                      + "). Go on without it: once they say so, run "
                      f"{again[:-1]} --without \"<their own words>\" {which}`"

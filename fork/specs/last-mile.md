@@ -153,7 +153,8 @@ reviewer takes exactly the path it took before (its own tests unchanged).
   reviewer). A slot that stopped before its findings, gave no Verdict line, ended in an error, didn't confirm its
   start or whose CLI is missing is ended if at rest and is the person's at once, for the rest of the task's run
   (`review_held`); the others' results are kept. Only a slot with no start at all gets its first start.
-  No other agent stands in. `reviewed --go-ahead "<their words>" --reviewer <cli>` starts only the reviewer named
+  No other agent stands in. `reviewed --go-ahead "<their words>" --reviewer <cli>`, run by the person in their own
+  terminal (from an agent's terminal it is refused and starts nothing, #750), starts only the reviewer named
   with `--reviewer`: one reviewer a command, required with several, refused when it isn't waiting for the person or
   when their words name another reviewer at all. It starts after Settings' live check says its CLI can run here now,
   and the slot records that line's model. `reviewed --without "<their words>" --reviewer <cli>` skips that one, in
@@ -210,9 +211,18 @@ wait. `who_decides.py` stays: it says who gets a question, landing.py says what 
   verdict (`landing.prompt_words`, `parse`). A match from any reviewer (a union), a verdict with no such line, or no
   verdict for the commit at all waits for the person's Accept. The line replaces the risk line for new tasks.
 - **The person's, whatever the switches** (`landing.person_hold`): ban risk and Ask me first; a reviewer refused by
-  its provider (`review_slots.held`; never retried); the vision file (`vision_hold`, its own seam, unchanged); missing
-  proof (`proof_hold`); Merge = When I mark it as done. An agent's Accept is refused on each of them
-  (`landing.refused`, before any merge path); the person's own Accept merges.
+  its provider (`review_slots.held`; never retried on its own, only on the person's own `--go-ahead` command, once);
+  the vision file (`vision_hold`, its own seam, unchanged); missing proof (`proof_hold`); Merge = When I mark it as
+  done. An agent's Accept is refused on each of them (`landing.refused`, before any merge path); the person's own
+  Accept merges.
+- **At every merge point** (#750). Each merge path reads the holds as they are now, never a saved flag: GitHub's
+  merge call (`landing.merge_hold`, which now also holds required proof that is missing, before ready too), the
+  folder merge (`merge_guard.local` asks `landing.persons`, not only Triage) and the queue check
+  (`landing.queued_out`, for a running task too). A decision also binds to the base commit it was taken on
+  (`base_at`): when the base moved in files the change touches, or was rewritten, it no longer speaks for what lands
+  and is asked again; a move elsewhere keeps it. The queue's `queue_refused` marker is the commit and its reason, so a
+  newer failing check on the same commit still takes it out. A folder merge after a rebase records the rebased commit
+  that landed (`landing.rebased`), or none when it can't be matched, never the old one.
 - **On hold** (`t["on_hold"]`: why, commit, next step): it leaves Ready and Needs you, its row says "On hold: <why>"
   (`core/tasks.js` `onHoldLine`, the same words as `landing.on_hold_line`), and it keeps its branch and pull request.
   The person's Accept still merges it, or they close it. A queue entry put in from outside comes out again with the

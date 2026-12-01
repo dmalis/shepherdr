@@ -231,7 +231,8 @@ class OpenPullRequest(unittest.TestCase):
         """Round 5 and the final check: the merge gate itself reads tasks.issue_required at every merge (Accept, `shepherdr-task
         merge` adopting a pull request, the tick and its queue retry: each passes the store), never a flag a ready set,
         and waits while GitHub's description names no issue."""
-        t = {"prompt": "Fix it.", "pr": {"number": 7, "repo": REPO}}
+        t = {"prompt": "Fix it.", "pr": {"number": 7, "repo": REPO},
+             "set": {"proof": "off"}}  # SD-576: not about Proof (on, none yet: it holds every merge on its own)
         held = issue_link.merge_hold(t, FakeGh("No link."), True)
         self.assertEqual(held, "Pull request #7 names no issue on GitHub (Settings: tasks.issue_required): it merges once "
                                "its description has a Part of #n line.")
