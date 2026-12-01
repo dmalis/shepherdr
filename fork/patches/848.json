@@ -9,6 +9,7 @@
     "mods/tasks/bin/shepherdr_task/channel_core.py",
     "mods/tasks/bin/shepherdr_task/channel_install.py",
     "mods/tasks/bin/shepherdr_task/channel_run.py",
+    "mods/tasks/bin/shepherdr_task/machines.py",
     "core/paths.js",
     "service/paths.ts",
     "service/channel.ts",
@@ -26,6 +27,7 @@
     "test/test_channel_install.py",
     "test/test_layout.py",
     "test/test_repo.py",
+    "test/test_reach.py",
     "service/channel-app.test.ts",
     "web/plugins/channel/channel.test.tsx",
     "fork/tests/test_install.py"
