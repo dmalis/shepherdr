@@ -5,13 +5,14 @@ scheduler in this space's folder before the schedule's agent starts (`shepherdr-
 This fork no longer takes upstream's releases; an agent reads each new one and files what is worth taking here as an
 issue of ours. The check says whether there is a release to read, from one git read (`git ls-remote` on the
 `upstream` remote, no GitHub API call), and leaves judging it to the agent:
-- the record of the last release read, `.private/upstream-releases.json` ({"read": "vX.Y.Z"}), written by the agent
-  only after a run that worked;
+- the record of the last release read, `.private/upstream-releases.json` ({"read": "vX.Y.Z", "unsent": [links]}),
+  written by the agent; `unsent` lists issues it filed whose handoff to the Assistant failed;
 - upstream's stable release tags (`vX.Y.Z`), newest by version (fork/sync/release.py's `releases`).
 
-Exit 0 with one line per release newer than the record, oldest first (the agent starts on them), or one line when
-nothing is recorded yet (the first run records where it starts); 1 when none is newer; 255 when a read failed (a
-failed check: the scheduler says it). Read-only; the record is git-ignored and never committed."""
+Exit 0 with one line per unsent issue and one per release newer than the record, oldest first (the agent starts on
+them), or one line when nothing is recorded yet (the first run records where it starts); 1 when there is neither;
+255 when a read failed (a failed check: the scheduler says it). Read-only; the record is git-ignored and never
+committed."""
 import argparse
 import json
 import os
@@ -30,17 +31,20 @@ class Failed(Exception):
 
 
 def last_read(path):
-    """The tag the record names, or None when there is no record yet."""
+    """(the tag the record names, its unsent issue links), or (None, []) when there is no record yet."""
     try:
         with open(path) as f:
-            read = json.load(f).get("read")
+            rec = json.load(f)
+        read, unsent = rec.get("read"), rec.get("unsent", [])
     except FileNotFoundError:
-        return None
+        return None, []
     except (OSError, ValueError, AttributeError):    # unreadable, a folder, not JSON, not an object
         raise Failed(f"{RECORD} can't be read")
     if not isinstance(read, str) or version_of(read) is None:
         raise Failed(f"{RECORD} names no release (vX.Y.Z)")
-    return read
+    if not isinstance(unsent, list) or not all(isinstance(x, str) and x for x in unsent):
+        raise Failed(f"{RECORD}'s unsent isn't a list of issue links")
+    return read, unsent
 
 
 def main(argv=None):
@@ -49,7 +53,7 @@ def main(argv=None):
     p.add_argument("--repo", default=".", help="the git checkout with the upstream remote")
     a = p.parse_args(argv)
     try:
-        read = last_read(os.path.join(a.dir, RECORD))
+        read, unsent = last_read(os.path.join(a.dir, RECORD))
         if read is None:
             print("no release recorded as read yet: the first run records where it starts")
             return 0
@@ -57,8 +61,10 @@ def main(argv=None):
     except (Failed, Refused) as e:
         print(f"the check couldn't read: {e}", file=sys.stderr)
         return 255
-    if newer:
-        print("\n".join(f"new upstream release {t}" for t in reversed(newer)))
+    lines = [f"filed issue not handed to the Assistant yet: {x}" for x in unsent]
+    lines += [f"new upstream release {t}" for t in reversed(newer)]
+    if lines:
+        print("\n".join(lines))
         return 0
     print(f"no upstream release after {read}")
     return 1

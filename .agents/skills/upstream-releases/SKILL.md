@@ -13,9 +13,10 @@ of ideas and fixes, read once each, and what is worth having becomes an issue of
 
 1. `fork/bin/release-check` (the schedule ran it already; its lines are in your brief). Exit 1: **nothing new**, go to
    step 4.
-2. The record of the last release read is `.private/upstream-releases.json`, `{"read": "vX.Y.Z"}`. No record yet: the
-   starting point is the newest release main holds, `git describe --tags --match 'v*' --abbrev=0 origin/main`
-   (after `git fetch -q origin`).
+2. The record of the last release read is `.private/upstream-releases.json`, `{"read": "vX.Y.Z", "unsent": [...]}`.
+   Its `unsent` issues come first: hand each to the Assistant (step 3's handoff) and take it off the list once it
+   went. No record yet: the starting point is the newest release main holds,
+   `git describe --tags --match 'v*' --abbrev=0 origin/main` (after `git fetch -q origin`).
 3. `git fetch -q upstream --tags`. The releases to read are the stable `vX.Y.Z` tags after the starting point, oldest
    first.
 
@@ -42,8 +43,8 @@ only). Every item ends **settled**, by its `go`:
 - `comment`: an open issue has it: comment the upstream release and commit on it. Settled once the comment went.
 - `held`: it may be fixed already (the commit, task or issue it names): read that against our main. Fixed there:
   left, with that name. Not fixed: file it, naming the one you read.
-- `maybe`: read the candidates it names. An open one is the same: comment there. Only a closed one, or none, is
-  the same: file it, naming the closed one.
+- `maybe`: read the candidates it names. A task not done is the same: as `attach`. An open issue is the same:
+  comment there. Only a closed one, or none, is the same: file it, naming the closed one.
 - The gate fails ("GitHub couldn't be read"): the item stays **open**. Try once more; still failing, stop the run
   here (step 4).
 
@@ -62,16 +63,21 @@ One issue per item, on dmalis/shepherdr, written to a file in your scratch folde
 - **Milestone** (FORK.md: "Work moves by milestone"): a fix for a new Claude Code or Codex version that breaks our
   agents stops work, so it joins the open milestone with the lowest number; the rest join the last open milestone.
 
-Then hand each filed issue to this space's Assistant once, in one message: `shepherdr-task tell-assistant <this
-space> "Filed from upstream release vX.Y.Z: <title> (<link>), ..."`. The Assistant shapes it into work like any other
-ask (shaping-a-request skill). An item is settled once its issue is filed and that message went.
+**The handoff.** Right after `gh issue create` succeeds, add its link to the record's `unsent` (keep `read` as it
+is), so no filed issue is lost if what follows fails. Then hand it to this space's Assistant: `shepherdr-task
+tell-assistant <this space> "Filed from upstream release vX.Y.Z: <title> (<link>)"`, and take its link off `unsent`
+once that command exits 0 ("Delivered", or "Not delivered yet" held or left: Shepherdr delivers those itself). A
+failed one stays in `unsent`: `fork/bin/release-check` starts a run for it, and step 1 sends it first. The Assistant
+shapes it into work like any other ask (shaping-a-request skill). An item is settled once its issue is filed, even
+while its handoff is still in `unsent`.
 
 ## 4. Record and report
 
 1. Write the newest release that is **read** (step 2), oldest first with no gap, to
-   `.private/upstream-releases.json`, `{"read": "vX.Y.Z"}`. A release with an item still open, or a `gh issue create`
-   that failed, is not read: the record stays before it, so the next run reads it again, and the report says which
-   item stopped it and why.
+   `.private/upstream-releases.json`'s `read`, keeping its `unsent`. A release with an item still open, or a
+   `gh issue create` that failed, is not read: `read` stays before it, so the next run reads it again, and the report
+   says which item stopped it and why. Before filing an item of a release read again, look for the issue an earlier
+   run filed for it (`gh search issues -R dmalis/shepherdr "upstream release vX.Y.Z"`).
 2. End the run with `shepherdr-task ready <this run's key> --folder <this space>` and one of:
    - `--nothing`: no new release, or nothing in it worth taking and nothing left to tell.
    - `--told "<words>"`: for the person, who doesn't code: each release read, the issues filed by what they are with

@@ -61,6 +61,20 @@ class ReleaseCheck(unittest.TestCase):
         self.record("v3.2.31")
         self.assertEqual(self.run_check(), (0, "new upstream release v3.2.32\nnew upstream release v3.10.0", ""))
 
+    def test_an_issue_whose_handoff_failed_starts_a_run_with_no_new_release(self):
+        self.tag("v3.2.31")
+        self.record_raw(json.dumps({"read": "v3.2.31", "unsent": ["https://github.com/dmalis/shepherdr/issues/9001"]}))
+        self.assertEqual(self.run_check(), (
+            0, "filed issue not handed to the Assistant yet: https://github.com/dmalis/shepherdr/issues/9001", ""))
+
+    def test_unsent_that_isnt_a_list_of_links_is_a_failed_check(self):
+        self.tag("v3.2.31")
+        for unsent in ("x", [1], [""]):
+            self.record_raw(json.dumps({"read": "v3.2.31", "unsent": unsent}))
+            code, _, err = self.run_check()
+            self.assertEqual(code, 255, unsent)
+            self.assertIn("unsent isn't a list of issue links", err)
+
     def test_nothing_newer_starts_no_run(self):
         self.tag("v3.2.30", "v3.2.31")
         self.record("v3.2.31")
