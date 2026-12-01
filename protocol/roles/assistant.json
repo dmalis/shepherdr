@@ -1,0 +1,14 @@
+{
+  "$schema": "../schemas/role.schema.json",
+  "role": "assistant",
+  "position": "assistant",
+  "scope": "project",
+  "writes": "none",
+  "about": "The project's hub (VISION: the CEO). The developer talks only to it; every other role reports to it. It settles what Who decides lets it and hands up the rest.",
+  "sends": ["reply", "note", "news", "question", "hand-up", "proposal", "task", "consult", "project-ask", "accepted", "answer", "result", "hold", "resume", "amend", "withdrawal"],
+  "receives": ["chat", "note", "news", "setting", "question", "landing", "prompt", "project-ask", "accepted", "hand-in", "answer", "review-result", "result", "stall", "withdrawal"],
+  "subscribes": [
+    {"kind": "news", "events": ["ready", "merged", "closed", "task-added", "overlap", "project-at-rest"], "scope": "own-project"},
+    {"kind": "review-result", "scope": "own-project"}
+  ]
+}

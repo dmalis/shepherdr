@@ -1,0 +1,55 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "acts/direct.schema.json",
+  "title": "direct: change running work",
+  "description": "re names the task request it changes. A hold stays until a resume or its own event; an unrelated answer never clears it. An amend makes a new brief revision and names what it invalidates.",
+  "required": ["re", "payload"],
+  "properties": {
+    "kind": {"enum": ["hold", "resume", "amend"]}
+  },
+  "allOf": [
+    {"if": {"properties": {"kind": {"const": "hold"}}}, "then": {"properties": {"payload": {"$ref": "#/definitions/hold"}}}},
+    {"if": {"properties": {"kind": {"const": "resume"}}}, "then": {"properties": {"payload": {"$ref": "#/definitions/resume"}}}},
+    {"if": {"properties": {"kind": {"const": "amend"}}}, "then": {"properties": {"payload": {"$ref": "#/definitions/amend"}}}}
+  ],
+  "definitions": {
+    "hold": {
+      "type": "object",
+      "required": ["cause", "reason"],
+      "additionalProperties": false,
+      "properties": {
+        "cause": {"$ref": "../common.schema.json#/definitions/hold_cause"},
+        "reason": {"description": "The cause in words, for the screen.", "type": "string", "minLength": 1},
+        "until": {
+          "description": "What ends it on its own: an event about a subject (a task merged, a question answered) or a time. Without it, only a resume.",
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "event": {"type": "string", "enum": ["merged", "done", "answered"]},
+            "subject": {"description": "The task or conversation the event is about.", "type": "string", "minLength": 1},
+            "time": {"$ref": "../common.schema.json#/definitions/time"}
+          },
+          "dependencies": {"event": ["subject"]}
+        }
+      }
+    },
+    "resume": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reason": {"type": "string"},
+        "hold": {"description": "The hold it ends.", "$ref": "../common.schema.json#/definitions/id"}
+      }
+    },
+    "amend": {
+      "type": "object",
+      "required": ["brief", "invalidates"],
+      "additionalProperties": false,
+      "properties": {
+        "brief": {"$ref": "../common.schema.json#/definitions/ref"},
+        "invalidates": {"description": "What of the earlier brief no longer holds. Empty means it only adds.", "type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

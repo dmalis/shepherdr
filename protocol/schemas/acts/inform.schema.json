@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "acts/inform.schema.json",
+  "title": "inform: a fact or words with no obligation",
+  "description": "Opens nothing and never asks for a reply turn. A sender that needs the recipient to act sends a request or an ask instead.",
+  "properties": {
+    "kind": {"enum": ["chat", "reply", "note", "news", "setting"]}
+  },
+  "allOf": [
+    {"if": {"properties": {"kind": {"enum": ["chat", "reply", "note"]}}}, "then": {"required": ["body"]}},
+    {"if": {"properties": {"kind": {"const": "chat"}}}, "then": {"properties": {"payload": {"$ref": "#/definitions/chat"}}}},
+    {"if": {"properties": {"kind": {"enum": ["reply", "note"]}}}, "then": {"properties": {"payload": {"type": "object", "maxProperties": 0}}}},
+    {"if": {"properties": {"kind": {"const": "news"}}}, "then": {"required": ["payload"], "properties": {"payload": {"$ref": "#/definitions/news"}}}},
+    {"if": {"properties": {"kind": {"const": "setting"}}}, "then": {"required": ["payload"], "properties": {"payload": {"$ref": "#/definitions/setting"}}}}
+  ],
+  "definitions": {
+    "chat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {"description": "Sent from this artifact's page, to the agent that made it.", "$ref": "../common.schema.json#/definitions/id"}
+      }
+    },
+    "news": {
+      "description": "A fact, with its outcome in it, so nobody re-reads the record to learn it.",
+      "type": "object",
+      "required": ["event", "subject"],
+      "additionalProperties": false,
+      "properties": {
+        "event": {"type": "string", "enum": ["ready", "merged", "closed", "task-added", "released", "overlap", "project-at-rest"]},
+        "subject": {"description": "What it is about: a task key, a release, a module.", "type": "string", "minLength": 1},
+        "summary": {"type": "string", "maxLength": 300},
+        "version": {"type": "string"}
+      }
+    },
+    "setting": {
+      "description": "One effective value that changed for this recipient. seq orders changes on the machine; the newest per key wins.",
+      "type": "object",
+      "required": ["key", "scope", "value", "seq", "changed_by"],
+      "additionalProperties": false,
+      "properties": {
+        "key": {"type": "string", "minLength": 1},
+        "scope": {"type": "string", "pattern": "^(everywhere|project:.+|task:.+)$"},
+        "value": {},
+        "was": {},
+        "seq": {"type": "integer", "minimum": 1},
+        "changed_by": {"type": "string", "enum": ["developer", "assistant-proposal", "outside-shepherdr"]}
+      }
+    }
+  }
+}

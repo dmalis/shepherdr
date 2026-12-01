@@ -1,0 +1,196 @@
+asyncapi: 3.1.0
+info:
+  title: Shepherdr messages
+  version: 1.0.0
+  description: |
+    The typed protocol every Shepherdr agent speaks, whatever its role or harness: one envelope, eight acts,
+    conversations by `re`. This file is the contract seen from Delivery, the one module that records and sends
+    every message (fork/specs/communication.md). Payloads are the JSON Schemas in `schemas/` (draft-07, which
+    AsyncAPI 3.1 must support); `kinds.json` says who may send each kind, how each conversation closes and how
+    each kind reaches an agent. A receiver refuses what doesn't match, with a reason from `kinds.json`'s refusals.
+
+    Delivery is event-driven: every record write is an event that wakes delivery, the waits and the page at once.
+    A periodic sweep only counts what an event missed; it is never how anything is noticed.
+  license:
+    name: MIT
+
+defaultContentType: application/json
+
+channels:
+  door:
+    address: machines/{machine}/messages
+    title: The machine's door
+    description: |
+      Where every message enters a machine: an agent's `shepherdr-task` command, the app, Shepherdr itself, or
+      another machine's Delivery (today's `_receive`). Recorded before anything is typed; the same id with the
+      same contents answers with the first result, with other contents it is refused.
+    parameters:
+      machine:
+        description: The machine that owns the receiving end.
+    messages:
+      inform: {$ref: '#/components/messages/inform'}
+      ask: {$ref: '#/components/messages/ask'}
+      request: {$ref: '#/components/messages/request'}
+      accept: {$ref: '#/components/messages/accept'}
+      submit: {$ref: '#/components/messages/submit'}
+      resolve: {$ref: '#/components/messages/resolve'}
+      direct: {$ref: '#/components/messages/direct'}
+      withdraw: {$ref: '#/components/messages/withdraw'}
+  inbox:
+    address: agents/{address}/inbox
+    title: An agent's inbox
+    description: |
+      What reaches one agent's context, through its harness adapter. A wake message may start a turn (held while
+      the agent works, sent on the event that ends the hold); next-turn messages ride, coalesced, on its next
+      typed message or command output; screen messages never come here.
+    parameters:
+      address:
+        description: A role address (role:project or role:task, with #slot), as common.schema.json defines it.
+    messages:
+      inform: {$ref: '#/components/messages/inform'}
+      ask: {$ref: '#/components/messages/ask'}
+      request: {$ref: '#/components/messages/request'}
+      accept: {$ref: '#/components/messages/accept'}
+      submit: {$ref: '#/components/messages/submit'}
+      resolve: {$ref: '#/components/messages/resolve'}
+      direct: {$ref: '#/components/messages/direct'}
+      withdraw: {$ref: '#/components/messages/withdraw'}
+  events:
+    address: machines/{machine}/events
+    title: Record events
+    description: |
+      One event per record write (a message recorded, a mark moved, a conversation's state changed). Delivery,
+      every wait-by-id and the page subscribe here: a wait wakes on its conversation's event, never on a timer.
+    parameters:
+      machine:
+        description: The machine whose record changed.
+    messages:
+      recordChanged: {$ref: '#/components/messages/recordChanged'}
+
+operations:
+  receive:
+    action: receive
+    channel: {$ref: '#/channels/door'}
+    title: Take a message in
+    summary: Validate, check the sender and recipients, record once, then answer.
+    description: |
+      The answer is the record's id and state, or a refusal from kinds.json (invalid, unsupported-version,
+      unknown-kind, wrong-sender, wrong-recipient, unknown-conversation, wrong-target, not-allowed, closed,
+      same-id-other-print, stale). `from` is set from the caller check, never from the payload.
+  answerAsk:
+    action: receive
+    channel: {$ref: '#/channels/door'}
+    title: An ask and its answer
+    summary: An ask opens a conversation; it closes with one resolve whose re is the ask's id.
+    messages:
+      - {$ref: '#/channels/door/messages/ask'}
+    reply:
+      channel: {$ref: '#/channels/door'}
+      messages:
+        - {$ref: '#/channels/door/messages/resolve'}
+        - {$ref: '#/channels/door/messages/withdraw'}
+  answerRequest:
+    action: receive
+    channel: {$ref: '#/channels/door'}
+    title: A request and its result
+    summary: A request opens work; it may be accepted, is directed while it runs, and closes with one resolve.
+    messages:
+      - {$ref: '#/channels/door/messages/request'}
+    reply:
+      channel: {$ref: '#/channels/door'}
+      messages:
+        - {$ref: '#/channels/door/messages/accept'}
+        - {$ref: '#/channels/door/messages/resolve'}
+        - {$ref: '#/channels/door/messages/withdraw'}
+  answerSubmit:
+    action: receive
+    channel: {$ref: '#/channels/door'}
+    title: A hand-in and its outcome
+    summary: A candidate is reviewed and landed or sent back; a newer candidate supersedes it.
+    messages:
+      - {$ref: '#/channels/door/messages/submit'}
+    reply:
+      channel: {$ref: '#/channels/door'}
+      messages:
+        - {$ref: '#/channels/door/messages/resolve'}
+        - {$ref: '#/channels/door/messages/withdraw'}
+  deliver:
+    action: send
+    channel: {$ref: '#/channels/inbox'}
+    title: Deliver to an agent
+    summary: Typed into the agent's harness by its adapter, as kinds.json's delivery class says.
+  publishEvent:
+    action: send
+    channel: {$ref: '#/channels/events'}
+    title: Announce a record change
+    summary: Every write is an event; the safety-net sweep counts each one it finds that no event announced.
+
+components:
+  messages:
+    inform:
+      name: inform
+      title: inform
+      summary: A fact or words with no obligation (chat, reply, note, news, setting).
+      payload: {$ref: '#/components/schemas/envelope'}
+    ask:
+      name: ask
+      title: ask
+      summary: Opens an obligation to answer (question, hand-up, landing, proposal, prompt).
+      correlationId: {$ref: '#/components/correlationIds/re'}
+      payload: {$ref: '#/components/schemas/envelope'}
+    request:
+      name: request
+      title: request
+      summary: Opens an obligation to do work (task, review, consult, project-ask, heads-up, stall).
+      correlationId: {$ref: '#/components/correlationIds/re'}
+      payload: {$ref: '#/components/schemas/envelope'}
+    accept:
+      name: accept
+      title: accept
+      summary: Commits to a request whose kind allows it.
+      correlationId: {$ref: '#/components/correlationIds/re'}
+      payload: {$ref: '#/components/schemas/envelope'}
+    submit:
+      name: submit
+      title: submit
+      summary: Hands over a candidate (hand-in).
+      correlationId: {$ref: '#/components/correlationIds/re'}
+      payload: {$ref: '#/components/schemas/envelope'}
+    resolve:
+      name: resolve
+      title: resolve
+      summary: Closes a conversation exactly once (answer, review-result, result).
+      correlationId: {$ref: '#/components/correlationIds/re'}
+      payload: {$ref: '#/components/schemas/envelope'}
+    direct:
+      name: direct
+      title: direct
+      summary: Changes running work (hold, resume, amend).
+      correlationId: {$ref: '#/components/correlationIds/re'}
+      payload: {$ref: '#/components/schemas/envelope'}
+    withdraw:
+      name: withdraw
+      title: withdraw
+      summary: Takes back one's own open ask, request or hand-in.
+      correlationId: {$ref: '#/components/correlationIds/re'}
+      payload: {$ref: '#/components/schemas/envelope'}
+    recordChanged:
+      name: recordChanged
+      title: A record changed
+      payload:
+        type: object
+        required: [seq, id, change]
+        properties:
+          seq: {type: integer, minimum: 1, description: The machine's event order; a subscriber resumes after the last it saw.}
+          id: {type: string, description: The message or conversation that changed.}
+          change: {type: string, enum: [recorded, marked, state]}
+          state: {type: string, enum: [open, accepted, closed, withdrawn, superseded]}
+  schemas:
+    envelope:
+      schemaFormat: application/schema+json;version=draft-07
+      schema:
+        $ref: './schemas/envelope.schema.json'
+  correlationIds:
+    re:
+      description: The conversation a message acts on, or for an opener the larger one it belongs to.
+      location: $message.payload#/re

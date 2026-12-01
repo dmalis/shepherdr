@@ -1,0 +1,11 @@
+{
+  "$schema": "../schemas/role.schema.json",
+  "role": "helper",
+  "position": "staff",
+  "scope": "task",
+  "writes": "none",
+  "about": "A read-only helper a worker or the Assistant starts for a second opinion or decision help. Answers one consult with a result.",
+  "sends": ["result", "question", "note"],
+  "receives": ["consult", "chat", "answer", "withdrawal"],
+  "subscribes": []
+}

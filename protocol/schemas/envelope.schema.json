@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "envelope.schema.json",
+  "title": "The envelope, version 1",
+  "description": "Every message in Shepherdr, between any two parties, in every harness. The act says what it does to a conversation; the kind says which variant of the act it is and picks the payload; the body is prose. Delivery's record adds what never travels (print, marks, by, closed): fork/specs/communication.md, 'The record'.",
+  "type": "object",
+  "required": ["v", "id", "act", "kind", "from", "to", "made"],
+  "additionalProperties": false,
+  "properties": {
+    "v": {"description": "The protocol's version. A receiver refuses a newer one with unsupported-version.", "const": 1},
+    "id": {"$ref": "common.schema.json#/definitions/id"},
+    "act": {"$ref": "common.schema.json#/definitions/act"},
+    "kind": {"description": "A kind from kinds.json. Its act must match.", "type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$"},
+    "from": {"description": "The sender. Delivery sets it from the caller check; a value the caller wrote is never trusted.", "$ref": "common.schema.json#/definitions/address"},
+    "to": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "common.schema.json#/definitions/address"}},
+    "re": {"description": "For an act that changes a conversation, the conversation it acts on. For an opener, the larger conversation it belongs to (a review under its hand-in, a question under its task).", "$ref": "common.schema.json#/definitions/id"},
+    "supersedes": {"description": "An earlier message of the same kind by the same sender that this one replaces. Its pending marks are withdrawn and an open conversation becomes superseded.", "$ref": "common.schema.json#/definitions/id"},
+    "made": {"$ref": "common.schema.json#/definitions/time"},
+    "body": {"description": "Prose, whole. Never cut: over the inline limit it is typed as a reference.", "type": "string"},
+    "refs": {"type": "array", "items": {"$ref": "common.schema.json#/definitions/ref"}},
+    "payload": {"description": "The kind's typed fields: schemas/acts/<act>.schema.json.", "type": "object"}
+  },
+  "allOf": [
+    {"if": {"properties": {"act": {"const": "inform"}}}, "then": {"$ref": "acts/inform.schema.json"}},
+    {"if": {"properties": {"act": {"const": "ask"}}}, "then": {"$ref": "acts/ask.schema.json"}},
+    {"if": {"properties": {"act": {"const": "request"}}}, "then": {"$ref": "acts/request.schema.json"}},
+    {"if": {"properties": {"act": {"const": "accept"}}}, "then": {"$ref": "acts/accept.schema.json"}},
+    {"if": {"properties": {"act": {"const": "submit"}}}, "then": {"$ref": "acts/submit.schema.json"}},
+    {"if": {"properties": {"act": {"const": "resolve"}}}, "then": {"$ref": "acts/resolve.schema.json"}},
+    {"if": {"properties": {"act": {"const": "direct"}}}, "then": {"$ref": "acts/direct.schema.json"}},
+    {"if": {"properties": {"act": {"const": "withdraw"}}}, "then": {"$ref": "acts/withdraw.schema.json"}}
+  ]
+}

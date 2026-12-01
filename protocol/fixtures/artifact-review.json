@@ -1,0 +1,44 @@
+{
+  "$schema": "../schemas/fixture.schema.json",
+  "title": "A research task's review, by artifact version",
+  "about": "A task with no commit of its own hands in its proof artifact. Each review round names the artifact at one version, and each verdict is for that version; a commit pair is refused on the same round.",
+  "steps": [
+    {
+      "message": {"v": 1, "id": "task:SHOP-12", "act": "request", "kind": "task", "from": "assistant:shop", "to": ["worker:SHOP-12"], "made": "2026-12-01T14:00:00Z",
+        "payload": {"title": "Compare three payment providers", "brief": {"id": "brief:SHOP-12", "rev": "12b12b12", "title": "Compare three payment providers: brief"}}},
+      "expect": "accepted", "state": {"task:SHOP-12": "open"}
+    },
+    {
+      "note": "No commit: the candidate is the artifact at one version.",
+      "message": {"v": 1, "id": "hand-in:SHOP-12:a1a1a1a1", "act": "submit", "kind": "hand-in", "from": "worker:SHOP-12", "to": ["assistant:shop"], "re": "task:SHOP-12", "made": "2026-12-01T14:50:00Z",
+        "payload": {"summary": "Three providers compared on fees, payouts and refunds", "decided": [], "unproven": ["Fees for cards outside the EU"],
+          "proof": {"id": "artifact:SHOP-12-compare", "rev": "a1a1a1a1", "title": "Payment providers compared", "size": 14200}}},
+      "expect": "accepted", "state": {"hand-in:SHOP-12:a1a1a1a1": "open"}, "reaches": {"assistant:shop": "next-turn"}
+    },
+    {
+      "note": "A round on an artifact names the artifact and its version, never a diff.",
+      "message": {"v": 1, "id": "review:SHOP-12:1:1", "act": "request", "kind": "review", "from": "shepherdr", "to": ["reviewer:SHOP-12#1"], "re": "hand-in:SHOP-12:a1a1a1a1", "made": "2026-12-01T14:51:00Z",
+        "payload": {"round": 1, "rounds_max": 1, "slot": 1, "must_fix": "blocker",
+          "brief": {"id": "brief:SHOP-12", "rev": "12b12b12", "title": "Compare three payment providers: brief"},
+          "artifact": {"id": "artifact:SHOP-12-compare", "rev": "a1a1a1a1", "title": "Payment providers compared", "size": 14200}}},
+      "expect": "accepted", "state": {"review:SHOP-12:1:1": "open"}, "reaches": {"reviewer:SHOP-12#1": "wake"}
+    },
+    {
+      "note": "Both a diff and an artifact on one round is invalid: a round reviews one thing.",
+      "message": {"v": 1, "id": "review:SHOP-12:1:2", "act": "request", "kind": "review", "from": "shepherdr", "to": ["reviewer:SHOP-12#2"], "re": "hand-in:SHOP-12:a1a1a1a1", "made": "2026-12-01T14:51:30Z",
+        "payload": {"round": 1, "rounds_max": 1, "slot": 2, "must_fix": "blocker", "head": "abcdef1", "base": "1234567",
+          "brief": {"id": "brief:SHOP-12", "rev": "12b12b12", "title": "Compare three payment providers: brief"},
+          "diff": {"id": "diff:SHOP-12", "rev": "d1ffd1ff", "title": "a diff"},
+          "artifact": {"id": "artifact:SHOP-12-compare", "rev": "a1a1a1a1", "title": "Payment providers compared"}}},
+      "expect": "invalid"
+    },
+    {
+      "note": "The verdict is for that version: a newer version of the artifact needs its own round.",
+      "message": {"v": 1, "id": "review-result:SHOP-12:1:1:1", "act": "resolve", "kind": "review-result", "from": "reviewer:SHOP-12#1", "to": ["worker:SHOP-12", "assistant:shop"], "re": "review:SHOP-12:1:1", "made": "2026-12-01T15:02:00Z",
+        "payload": {"outcome": "pass", "round": 1, "slot": 1, "attempt": 1, "findings": [],
+          "artifact": {"id": "artifact:SHOP-12-compare", "rev": "a1a1a1a1", "title": "Payment providers compared"}}},
+      "expect": "accepted", "state": {"review:SHOP-12:1:1": "closed", "hand-in:SHOP-12:a1a1a1a1": "open"},
+      "reaches": {"worker:SHOP-12": "next-turn", "assistant:shop": "next-turn"}
+    }
+  ]
+}

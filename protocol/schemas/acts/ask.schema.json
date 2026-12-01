@@ -1,0 +1,93 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "acts/ask.schema.json",
+  "title": "ask: open an obligation to answer",
+  "description": "Open until a resolve with an outcome kinds.json allows, or a withdraw by whom it allows. Nothing else closes it: not a later chat message, not time.",
+  "required": ["payload"],
+  "properties": {
+    "kind": {"enum": ["question", "hand-up", "landing", "proposal", "prompt"]}
+  },
+  "allOf": [
+    {"if": {"properties": {"kind": {"const": "question"}}}, "then": {"properties": {"payload": {"$ref": "#/definitions/question"}}}},
+    {"if": {"properties": {"kind": {"const": "hand-up"}}}, "then": {"properties": {"payload": {"$ref": "#/definitions/hand-up"}}}},
+    {"if": {"properties": {"kind": {"const": "landing"}}}, "then": {"properties": {"payload": {"$ref": "#/definitions/landing"}}}},
+    {"if": {"properties": {"kind": {"const": "proposal"}}}, "then": {"properties": {"payload": {"$ref": "#/definitions/proposal"}}}},
+    {"if": {"properties": {"kind": {"const": "prompt"}}}, "then": {"properties": {"payload": {"$ref": "#/definitions/prompt"}}}}
+  ],
+  "definitions": {
+    "recommended": {"description": "The id of the option the sender recommends.", "type": "string"},
+    "question": {
+      "description": "title is the one line a card or a quiet line shows; the whole question is the body, never cut.",
+      "type": "object",
+      "required": ["title"],
+      "additionalProperties": false,
+      "properties": {
+        "title": {"type": "string", "minLength": 1, "maxLength": 300},
+        "options": {"$ref": "../common.schema.json#/definitions/options"},
+        "recommended": {"$ref": "#/definitions/recommended"},
+        "blocking": {"description": "true: the asker can't go on without it. Shown, never a clock.", "type": "boolean"}
+      },
+      "dependencies": {"recommended": ["options"]}
+    },
+    "hand-up": {
+      "type": "object",
+      "required": ["title", "options", "recommended"],
+      "additionalProperties": false,
+      "properties": {
+        "title": {"type": "string", "minLength": 1, "maxLength": 300},
+        "covers": {"description": "The questions it carries, if any; the developer's answer closes each one still open.", "type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "../common.schema.json#/definitions/id"}},
+        "options": {"$ref": "../common.schema.json#/definitions/options"},
+        "recommended": {"$ref": "#/definitions/recommended"}
+      }
+    },
+    "landing": {
+      "type": "object",
+      "required": ["decision", "head", "base", "options"],
+      "additionalProperties": false,
+      "properties": {
+        "decision": {"description": "The Merge gate's decision id: what is decided.", "type": "string", "minLength": 1},
+        "head": {"$ref": "../common.schema.json#/definitions/commit"},
+        "base": {"$ref": "../common.schema.json#/definitions/commit"},
+        "options": {"$ref": "../common.schema.json#/definitions/action_options"},
+        "recommended": {"$ref": "#/definitions/recommended"},
+        "review": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rounds_used", "rounds_max"],
+          "properties": {
+            "rounds_used": {"type": "integer", "minimum": 0},
+            "rounds_max": {"type": "integer", "minimum": 0},
+            "last_verdict": {"$ref": "../common.schema.json#/definitions/verdict"},
+            "last_fix_reviewed": {"type": "boolean"}
+          }
+        }
+      }
+    },
+    "proposal": {
+      "type": "object",
+      "required": ["key", "scope", "to", "why", "options"],
+      "additionalProperties": false,
+      "properties": {
+        "key": {"type": "string", "minLength": 1},
+        "scope": {"type": "string", "pattern": "^(everywhere|project:.+|task:.+)$"},
+        "from": {},
+        "to": {},
+        "why": {"type": "string", "minLength": 1},
+        "options": {"$ref": "../common.schema.json#/definitions/action_options"},
+        "recommended": {"$ref": "#/definitions/recommended"}
+      }
+    },
+    "prompt": {
+      "description": "An agent's own screen. Nobody answers it by message: it closes when it leaves the screen.",
+      "type": "object",
+      "required": ["agent", "prompt", "what"],
+      "additionalProperties": false,
+      "properties": {
+        "agent": {"$ref": "../common.schema.json#/definitions/address"},
+        "prompt": {"type": "string", "enum": ["trust", "permission", "sign-in", "menu"]},
+        "what": {"type": "string", "minLength": 1},
+        "recommendation": {"description": "The Assistant's advice, shown on the card. Never typed into the agent.", "type": "string"}
+      }
+    }
+  }
+}

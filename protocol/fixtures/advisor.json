@@ -1,0 +1,53 @@
+{
+  "$schema": "../schemas/fixture.schema.json",
+  "title": "An advisor role: a second opinion as a thread",
+  "about": "A new consumer of the channel, added as data: an advisor profile that any harness or model can fill. The Assistant asks it for a second opinion in one consult thread, with the context by reference; the advisor answers with a pick and a report. It can never give the developer's yes. A full consultation design (rounds, several advisors, a judge) is its own feature for later: this proves only that the protocol is open to it.",
+  "roles": [
+    {"note": "The advisor: read-only, one per project, answers one consult with a pick and its reasons.", "expect": "valid",
+     "profile": {"role": "advisor", "position": "staff", "scope": "project", "writes": "none",
+       "about": "Gives a second opinion on one question. Any harness and model can fill it.",
+       "sends": ["result", "question", "note"], "receives": ["consult", "answer", "withdrawal"], "subscribes": []}}
+  ],
+  "steps": [
+    {
+      "note": "The question, its options, and what to read by reference: nothing long is pasted into the advisor's context.",
+      "message": {"v": 1, "id": "consult:shop:7", "act": "request", "kind": "consult", "from": "assistant:shop", "to": ["advisor:shop"], "made": "2026-12-01T17:00:00Z",
+        "refs": [{"id": "doc:outbox-design", "rev": "e0e0e0e1", "title": "The outbox design", "size": 14000, "summary": "How messages wait, are sent and confirmed."},
+                 {"id": "doc:first-opinion", "rev": "f1f1f1f1", "title": "The first researcher's answer", "size": 6100}],
+        "payload": {"title": "Wake on events, or a short polling sweep?",
+          "options": [{"id": "events", "label": "Events, a sweep as safety net", "changes": "Every wake is immediate; the sweep counts what it catches"},
+                      {"id": "poll", "label": "A 5-second sweep", "changes": "Simpler now; each wake waits up to 5 s"}]}},
+      "expect": "accepted", "state": {"consult:shop:7": "open"}, "reaches": {"advisor:shop": "wake"}
+    },
+    {
+      "message": {"v": 1, "id": "result:consult:shop:7", "act": "resolve", "kind": "result", "from": "advisor:shop", "to": ["assistant:shop"], "re": "consult:shop:7", "made": "2026-12-01T17:08:00Z",
+        "refs": [{"id": "doc:advisor-opinion", "rev": "a0a0a0a1", "title": "Second opinion: waking", "size": 5200}],
+        "payload": {"outcome": "done", "pick": "events", "summary": "A sweep hides missed events; events with a counted sweep show them."}},
+      "expect": "accepted", "state": {"consult:shop:7": "closed"}, "reaches": {"assistant:shop": "wake"}
+    },
+    {
+      "message": {"v": 1, "id": "hand-up:shop:8", "act": "ask", "kind": "hand-up", "from": "assistant:shop", "to": ["developer"], "made": "2026-12-01T17:10:00Z",
+        "body": "Both opinions are linked from the card.",
+        "payload": {"title": "Make delivery event-driven?", "recommended": "events",
+          "options": [{"id": "events", "label": "Events, a sweep as safety net", "changes": "Delivery subscribes to events; the sweep only counts misses"}, {"id": "poll", "label": "A 5-second sweep", "changes": "Each wake waits up to 5 s"}]}},
+      "expect": "accepted", "reaches": {"developer": "screen"}
+    },
+    {
+      "note": "The advisor is staff: it can't answer the developer's card, whatever its model.",
+      "message": {"v": 1, "id": "answer:hand-up:shop:8:adv", "act": "resolve", "kind": "answer", "from": "advisor:shop", "to": ["assistant:shop"], "re": "hand-up:shop:8", "made": "2026-12-01T17:11:00Z",
+        "payload": {"outcome": "answered", "pick": "events"}},
+      "expect": {"refused": "wrong-sender"}
+    },
+    {
+      "note": "Nor write to the developer at all.",
+      "message": {"v": 1, "id": "note:advisor:1", "act": "inform", "kind": "note", "from": "advisor:shop", "to": ["developer"], "made": "2026-12-01T17:11:30Z",
+        "body": "I recommend events."},
+      "expect": {"refused": "wrong-recipient"}
+    },
+    {
+      "message": {"v": 1, "id": "answer:hand-up:shop:8", "act": "resolve", "kind": "answer", "from": "developer", "to": ["assistant:shop"], "re": "hand-up:shop:8", "made": "2026-12-01T17:20:00Z",
+        "payload": {"outcome": "answered", "pick": "events"}},
+      "expect": "accepted", "state": {"hand-up:shop:8": "closed"}, "reaches": {"assistant:shop": "wake"}
+    }
+  ]
+}

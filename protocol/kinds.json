@@ -1,0 +1,236 @@
+{
+  "$schema": "schemas/kinds.schema.json",
+  "version": 1,
+  "about": "The protocol's closed registry: the eight acts, the kinds each act carries, who may send and receive each kind, how each conversation moves and closes, and how each kind reaches an agent's context. Data, not code: a new kind is a row here plus its payload in schemas/acts/<act>.schema.json. fork/specs/communication.md, 'The protocol', says why each row exists.",
+  "positions": {
+    "developer": "The owner, as the caller check proves it (the app, the developer's own session). No role profile can be this position.",
+    "shepherdr": "The tool itself: the scheduler, the service, the Merge gate, the Needs rule. Sender only.",
+    "assistant": "One per project: the hub every other agent reports to. Only the built-in assistant profile holds it.",
+    "staff": "Every other role, by its profile: worker, reviewer, and any role added later (a researcher, a planner, a tester)."
+  },
+  "acts": {
+    "inform": {"opens": false, "on": [], "moves": null, "earns": "Carries a fact or words with no obligation. Never asks for a reply turn."},
+    "ask": {"opens": true, "on": [], "moves": "none -> open", "earns": "Opens an obligation to answer (information or a decision). The one way to need someone's answer."},
+    "request": {"opens": true, "on": [], "moves": "none -> open", "earns": "Opens an obligation to do work, apart from answering, so 'agreed' and 'done' are two facts."},
+    "accept": {"opens": false, "on": ["request"], "moves": "open -> accepted", "earns": "The recipient committed to the work (a task was made for it). Only where the kind allows it."},
+    "submit": {"opens": true, "on": [], "moves": "none -> open", "earns": "Hands over a candidate for evaluation (a hand-in). A newer candidate supersedes the older."},
+    "resolve": {"opens": false, "on": ["ask", "request", "submit"], "moves": "open|accepted -> closed", "earns": "Closes an obligation exactly once, with an outcome from the opener's kind."},
+    "direct": {"opens": false, "on": ["request"], "moves": "applies a revision to open|accepted work", "earns": "Changes running work: hold, resume, amend. Enforced by Shepherdr where it can be, typed to the agent where only it can follow."},
+    "withdraw": {"opens": false, "on": ["ask", "request", "submit"], "moves": "open|accepted -> withdrawn", "earns": "The opener takes its own obligation back, with why and what already happened."}
+  },
+  "rules": {
+    "from-is-the-caller": "Delivery sets from from the caller check (#750). A from the caller wrote is never trusted, and no field can claim another party's words.",
+    "staff-never-to-developer": "No message from a staff sender has the developer among its recipients, whatever the kind. What reaches the developer from a task is its Assistant's hand-up, or the Needs rule's.",
+    "staff-to-staff-in-its-task": "Staff writes to staff only within its own task (a reviewer's result to its worker). Across tasks it goes through the Assistant.",
+    "only-the-developer-says-yes": "A conversation whose resolve_by is the developer alone, or one Who decides reserves for them now (may_settle), closes only on the developer's own resolve. No profile, kind or relayed words can stand in for it.",
+    "one-writer": "In one task at most one role with writes: code, the worker. Every other role on it is read-only.",
+    "developer-direct-to-staff": "The one path from the developer to staff that skips the Assistant, kept from today: a chat typed in a task's own chat or on an artifact's page reaches the agent it names, and the Assistant gets a next-turn copy. Staff answers it through its Assistant, never to the developer.",
+    "covers-close-together": "A hand-up's answer closes it and every question in its covers still open, in one write, with that answer. Delivery adds each covered question's sender as a recipient, woken as that question's wakes say, so a worker gets the developer's answer even when its Assistant is down.",
+    "re-on-inform": "On an inform, re names the message it answers or follows (a reply to a chat), not a conversation: it is checked to exist and nothing else. Its supersedes replaces an earlier fact of the same kind, sender and coalesce keys; that fact's state becomes superseded, which is a message's state, not a conversation's.",
+    "print-is-the-whole-envelope": "A message's print is its whole envelope as sent, canonical JSON: act, kind, from, to, re, supersedes, made, body, refs and payload. A retry is the same bytes; any other field changed under the same id is same-id-other-print."
+  },
+  "states": ["open", "accepted", "closed", "withdrawn", "superseded"],
+  "delivery": {
+    "wake": "May start a turn: typed when the agent rests, held while it works, sent on the event that ends the hold.",
+    "next-turn": "Never starts a turn. Rides, coalesced, on the next message typed to the agent or the next command it runs.",
+    "screen": "Never enters an agent's context. The developer's screen and messagesOf only."
+  },
+  "refusals": {
+    "invalid": "The envelope does not match its schema.",
+    "unsupported-version": "The envelope's version is newer than this machine's protocol.",
+    "unknown-kind": "The kind is not in this registry.",
+    "wrong-sender": "The sender's position may not send this kind, or its role profile does not list it.",
+    "wrong-recipient": "A recipient's position may not receive this kind, or staff wrote to staff outside its own task.",
+    "unknown-conversation": "re names no conversation this machine knows.",
+    "wrong-target": "re names a conversation this act or kind cannot act on, or the outcome is not one its kind allows, or the pick is not one of its options.",
+    "not-allowed": "The sender may not close, accept, withdraw or direct this conversation (the kind's rule, or may_settle now).",
+    "closed": "The conversation is already closed, withdrawn or superseded; the result names what closed it.",
+    "same-id-other-print": "A message with this id and different contents exists.",
+    "stale": "The act names an older revision or head and base than the conversation's current one."
+  },
+  "kinds": {
+    "chat": {
+      "act": "inform", "from": ["developer"], "to": ["assistant", "staff"], "delivery": "wake",
+      "earns": "The developer's own words, to their Assistant or, from an artifact's page, to the agent that made it. Typed bare.",
+      "today": "chat, artifact-answer"
+    },
+    "reply": {
+      "act": "inform", "from": ["assistant"], "to": ["developer"], "delivery": "screen",
+      "earns": "The Assistant's words to the developer, read from its log. Never an ask, whatever its words.",
+      "today": "reply"
+    },
+    "note": {
+      "act": "inform", "from": ["assistant", "staff"], "to": ["assistant", "staff", "topic"], "delivery": "next-turn",
+      "earns": "A fact one agent gives another that asks nothing. A sender that needs action sends a request.",
+      "today": "Assistant-to-Assistant prose, tell-assistant facts"
+    },
+    "news": {
+      "act": "inform", "from": ["shepherdr", "assistant"], "to": ["assistant", "staff", "topic"], "delivery": "next-turn",
+      "coalesce": ["event", "subject"],
+      "earns": "A fact Shepherdr saw (merged, ready, a task added) or an Assistant announces to a topic (a release is live), carrying its outcome so nobody re-reads.",
+      "today": "news, notice"
+    },
+    "setting": {
+      "act": "inform", "from": ["shepherdr"], "to": ["assistant", "staff"], "delivery": "next-turn",
+      "coalesce": ["key"],
+      "earns": "A changed effective value, to each running agent whose value changed. The newest per key wins.",
+      "today": "setting"
+    },
+    "question": {
+      "act": "ask", "from": ["staff", "assistant"], "to": ["assistant"], "delivery": "wake",
+      "resolved_with": ["answer"], "outcomes": ["answered", "no-answer-needed"],
+      "resolve_by": ["assistant", "developer"], "withdraw_by": ["sender"], "settle_rule": "may_settle",
+      "wakes": {"party": "sender", "on": ["answered", "no-answer-needed"]},
+      "earns": "Staff asks its Assistant, or one Assistant another. Moves up to a hand-up only by the Needs rule.",
+      "today": "question"
+    },
+    "hand-up": {
+      "act": "ask", "from": ["assistant", "shepherdr"], "to": ["developer"], "delivery": "screen",
+      "resolved_with": ["answer"], "outcomes": ["answered"],
+      "resolve_by": ["developer"], "withdraw_by": ["sender", "assistant"], "settle_rule": "may_settle",
+      "wakes": {"party": "sender", "on": ["answered"]},
+      "earns": "The one way to put a decision to the developer: a card and the red dot. Covers one or more questions.",
+      "today": "hand-up"
+    },
+    "landing": {
+      "act": "ask", "from": ["shepherdr"], "to": ["assistant", "developer"], "delivery": "wake",
+      "resolved_with": ["answer"], "outcomes": ["answered"],
+      "resolve_by": ["assistant", "developer"], "withdraw_by": ["sender"], "settle_rule": "may_settle",
+      "wakes": {"party": "parent-sender", "on": []},
+      "earns": "The Merge gate asks what happens to one exact head and base. Its answer continues the hand-in; nobody says ready again.",
+      "today": "landing"
+    },
+    "proposal": {
+      "act": "ask", "from": ["assistant"], "to": ["developer"], "delivery": "screen",
+      "resolved_with": ["answer"], "outcomes": ["answered"],
+      "resolve_by": ["developer"], "withdraw_by": ["sender"],
+      "wakes": {"party": "sender", "on": ["answered"]},
+      "earns": "A setting change the Assistant proposes: Approve, Deny, Don't ask again.",
+      "today": "proposal"
+    },
+    "prompt": {
+      "act": "ask", "from": ["shepherdr"], "to": ["developer", "assistant"], "delivery": "next-turn",
+      "resolved_with": ["result"], "outcomes": ["no-longer-holds"],
+      "resolve_by": ["shepherdr"], "withdraw_by": [],
+      "wakes": {"party": "sender", "on": []},
+      "earns": "An agent's own trust, permission or sign-in screen. Answered only in that terminal; closes when it leaves the screen.",
+      "today": "prompt"
+    },
+    "task": {
+      "act": "request", "from": ["assistant"], "to": ["staff"], "delivery": "wake",
+      "resolved_with": ["result"], "outcomes": ["done", "declined", "failed"],
+      "resolve_by": ["shepherdr", "assistant"], "withdraw_by": ["sender"], "accept": false, "directable": true,
+      "wakes": {"party": "sender", "on": ["failed"]},
+      "earns": "The work itself, with its brief by reference: every other conversation of a task hangs under it.",
+      "today": "the brief (first message)"
+    },
+    "review": {
+      "act": "request", "from": ["shepherdr"], "to": ["staff"], "delivery": "wake",
+      "resolved_with": ["review-result"], "outcomes": ["pass", "must-fix", "no-result"],
+      "resolve_by": ["recipient", "shepherdr"], "withdraw_by": ["sender"], "accept": false,
+      "wakes": {"party": "parent-sender", "on": ["must-fix"]},
+      "earns": "One review round, as a packet by reference: round 2 on is a delta.",
+      "today": "the reviewer's 15k-character prompt"
+    },
+    "consult": {
+      "act": "request", "from": ["assistant", "staff"], "to": ["staff"], "delivery": "wake",
+      "resolved_with": ["result"], "outcomes": ["done", "declined", "failed"],
+      "resolve_by": ["recipient", "shepherdr"], "withdraw_by": ["sender"], "accept": false,
+      "wakes": {"party": "sender", "on": ["done", "declined", "failed"]},
+      "earns": "Read-only help from a staff role (a helper, an advisor, a researcher): a second opinion, decision help, research. Writes no code.",
+      "today": "second opinions, decision help, rechecks"
+    },
+    "project-ask": {
+      "act": "request", "from": ["assistant"], "to": ["assistant"], "delivery": "wake",
+      "resolved_with": ["result"], "outcomes": ["done", "declined", "failed"],
+      "resolve_by": ["recipient"], "withdraw_by": ["sender"], "accept": true,
+      "wakes": {"party": "sender", "on": ["done", "declined", "failed"]},
+      "earns": "One project's Assistant asks another for work (agentic.md). Accepted when it becomes a task there.",
+      "today": "project-ask"
+    },
+    "heads-up": {
+      "act": "request", "from": ["shepherdr"], "to": ["staff"], "delivery": "wake",
+      "coalesce": ["fact"],
+      "resolved_with": ["result"], "outcomes": ["done", "no-longer-holds"],
+      "resolve_by": ["shepherdr"], "withdraw_by": ["sender"], "accept": false,
+      "wakes": {"party": "sender", "on": []},
+      "earns": "A fact the worker must act on (main moved and conflicts). Held for a held task; the newest per fact wins.",
+      "today": "heads-up"
+    },
+    "stall": {
+      "act": "request", "from": ["shepherdr"], "to": ["assistant"], "delivery": "wake",
+      "coalesce": ["subject", "cause"],
+      "resolved_with": ["result"], "outcomes": ["done", "no-longer-holds"],
+      "resolve_by": ["shepherdr", "assistant"], "withdraw_by": [], "accept": false,
+      "wakes": {"party": "sender", "on": []},
+      "earns": "Something past its limit, for the Assistant to look at. One per cause; closes when the fact ends.",
+      "today": "stalled news, nudge"
+    },
+    "accepted": {
+      "act": "accept", "from": ["assistant", "staff"], "to": ["assistant", "staff"], "delivery": "next-turn",
+      "earns": "The commitment to a request that allows it, with the task made for it.",
+      "today": "'got it, started'"
+    },
+    "hand-in": {
+      "act": "submit", "from": ["staff"], "to": ["assistant"], "delivery": "next-turn",
+      "resolved_with": ["result"], "outcomes": ["merged", "sent-back"],
+      "resolve_by": ["shepherdr"], "withdraw_by": ["sender"],
+      "wakes": {"party": "sender", "on": ["sent-back"]},
+      "earns": "The worker's candidate: head, summary, choices made, proof, answers to each finding, checks it ran. The gate takes it from there.",
+      "today": "hand-in (ready)"
+    },
+    "answer": {
+      "act": "resolve", "from": ["assistant", "developer"], "to": ["assistant", "staff", "developer"], "delivery": "wake",
+      "earns": "Closes a question, hand-up, landing or proposal with a pick or words. Who answered is its sender, from the caller check.",
+      "today": "answer"
+    },
+    "review-result": {
+      "act": "resolve", "from": ["staff", "shepherdr"], "to": ["staff", "assistant"], "delivery": "wake",
+      "earns": "Closes a review round: verdict, findings with ids, checks not run, items to escalate. 'no-result' is Shepherdr's, never a pass.",
+      "today": "review-result"
+    },
+    "result": {
+      "act": "resolve", "from": ["assistant", "staff", "shepherdr"], "to": ["assistant", "staff", "developer"], "delivery": "wake",
+      "earns": "Closes work or a candidate: done, declined, failed, merged, sent back (with the failed check inline), or no longer holds.",
+      "today": "done, declined, merged news, GitHub failure news"
+    },
+    "hold": {
+      "act": "direct", "from": ["assistant", "developer"], "to": ["staff"], "delivery": "wake",
+      "direct_on": ["task"],
+      "earns": "Stops work until a resume or a named event. Shepherdr's gates read it; requests to a held task wait.",
+      "today": "'stay paused' in prose"
+    },
+    "resume": {
+      "act": "direct", "from": ["assistant", "developer", "shepherdr"], "to": ["staff"], "delivery": "wake",
+      "direct_on": ["task"],
+      "earns": "Ends a hold, by its sender or the hold's own event (by Shepherdr).",
+      "today": "'continue where you left off'"
+    },
+    "amend": {
+      "act": "direct", "from": ["assistant", "developer"], "to": ["staff"], "delivery": "wake",
+      "direct_on": ["task"],
+      "earns": "A new brief revision, naming what it invalidates. A hand-in on an older revision cannot land.",
+      "today": "'the revised brief replaces the first one'"
+    },
+    "withdrawal": {
+      "act": "withdraw", "from": ["developer", "assistant", "staff", "shepherdr"], "to": ["developer", "assistant", "staff"], "delivery": "next-turn",
+      "earns": "Takes back an open ask, request or hand-in, with why and what already happened.",
+      "today": "'superseded, don't merge it' in prose"
+    }
+  },
+  "retired": {
+    "nudge": "A stall request to the Assistant, or nothing: an owed step is shown, never typed as a generic poke.",
+    "notice": "news, or nothing: an 'ask closed' notice has no cause once only a declared act closes a conversation.",
+    "artifact-answer": "chat, with payload.artifact.",
+    "working-again news": "Agent state, on screen only.",
+    "acknowledgements": "Marks: a receipt is never a message and never a turn.",
+    "status line": "Agent state's own words (eta, blocked on), written by the status command, read by the screen only."
+  },
+  "limits": {
+    "inline_chars": 2000,
+    "title_chars": 300,
+    "option_label_chars": 80,
+    "summary_chars": 300,
+    "review_packet_inline_chars": 4000
+  }
+}

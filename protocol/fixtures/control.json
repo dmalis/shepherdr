@@ -1,0 +1,60 @@
+{
+  "$schema": "../schemas/fixture.schema.json",
+  "title": "Hold, a superseded heads-up, amend and resume",
+  "about": "A held task's wake messages wait for the hold's own event, and only the newest heads-up per fact is still open when it ends. Staff can't hold anyone.",
+  "steps": [
+    {
+      "message": {"v": 1, "id": "task:SHOP-11", "act": "request", "kind": "task", "from": "assistant:shop", "to": ["worker:SHOP-11"], "made": "2026-12-01T15:00:00Z",
+        "payload": {"title": "Move the cart to the new prices table", "brief": {"id": "brief:SHOP-11", "rev": "11aa11aa", "title": "Move the cart to the new prices table: brief"}}},
+      "expect": "accepted", "reaches": {"worker:SHOP-11": "wake"}
+    },
+    {
+      "note": "Held until another task merges: Shepherdr ends it on that event, nobody remembers to.",
+      "message": {"v": 1, "id": "hold:SHOP-11:1", "act": "direct", "kind": "hold", "from": "assistant:shop", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T15:10:00Z",
+        "payload": {"cause": "waits-on-task", "reason": "Wait for the prices table to land", "until": {"event": "merged", "subject": "SHOP-10"}}},
+      "expect": "accepted", "state": {"task:SHOP-11": "open"}, "reaches": {"worker:SHOP-11": "wake"}
+    },
+    {
+      "note": "Main moved: the heads-up waits for the hold to end.",
+      "message": {"v": 1, "id": "heads-up:SHOP-11:base-moved:aaa1111", "act": "request", "kind": "heads-up", "from": "shepherdr", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T15:20:00Z",
+        "payload": {"fact": "base-moved", "base": "aaa1111", "files": ["web/cart/prices.ts"]}},
+      "expect": "accepted", "state": {"heads-up:SHOP-11:base-moved:aaa1111": "open"}, "reaches": {"worker:SHOP-11": "held"}
+    },
+    {
+      "note": "Main moved again. The newer heads-up supersedes the older: the worker will get one, not nine.",
+      "message": {"v": 1, "id": "heads-up:SHOP-11:base-moved:bbb2222", "act": "request", "kind": "heads-up", "from": "shepherdr", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "supersedes": "heads-up:SHOP-11:base-moved:aaa1111", "made": "2026-12-01T15:40:00Z",
+        "payload": {"fact": "base-moved", "base": "bbb2222", "files": ["web/cart/prices.ts"]}},
+      "expect": "accepted", "state": {"heads-up:SHOP-11:base-moved:aaa1111": "superseded", "heads-up:SHOP-11:base-moved:bbb2222": "open"}, "reaches": {"worker:SHOP-11": "held"}
+    },
+    {
+      "note": "Staff can't hold anyone.",
+      "message": {"v": 1, "id": "hold:SHOP-11:worker", "act": "direct", "kind": "hold", "from": "worker:SHOP-11", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T15:41:00Z",
+        "payload": {"cause": "other", "reason": "I'd rather wait"}},
+      "expect": {"refused": "wrong-sender"}
+    },
+    {
+      "note": "A new brief revision, naming what no longer holds. It waits with the rest.",
+      "message": {"v": 1, "id": "amend:SHOP-11:2", "act": "direct", "kind": "amend", "from": "assistant:shop", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T15:45:00Z",
+        "payload": {"brief": {"id": "brief:SHOP-11", "rev": "22bb22bb", "title": "Move the cart to the new prices table: brief, revision 2"}, "invalidates": ["Keep the old prices as a fallback"]}},
+      "expect": "accepted", "reaches": {"worker:SHOP-11": "held"}
+    },
+    {
+      "note": "Only the resume can end the hold, and only its sender, the developer or Shepherdr on its event may send it.",
+      "message": {"v": 1, "id": "resume:SHOP-11:other", "act": "direct", "kind": "resume", "from": "assistant:data", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T15:50:00Z",
+        "payload": {"hold": "hold:SHOP-11:1"}},
+      "expect": {"refused": "not-allowed"}
+    },
+    {
+      "note": "The other task merged: Shepherdr resumes it on that event. The held amend and the newest heads-up ride with it.",
+      "message": {"v": 1, "id": "resume:SHOP-11:1", "act": "direct", "kind": "resume", "from": "shepherdr", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:05:00Z",
+        "payload": {"reason": "SHOP-10 merged", "hold": "hold:SHOP-11:1"}},
+      "expect": "accepted", "reaches": {"worker:SHOP-11": "wake"}
+    },
+    {
+      "note": "No hold is left to end.",
+      "message": {"v": 1, "id": "resume:SHOP-11:2", "act": "direct", "kind": "resume", "from": "assistant:shop", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:06:00Z",
+        "payload": {"hold": "hold:SHOP-11:1"}},
+      "expect": {"refused": "closed"}
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "role.schema.json",
+  "title": "A role profile",
+  "description": "What one role sends, receives and subscribes to, as data. A new role (a researcher, a planner, a tester) is one such file: no core change. A profile grants no authority: it can't name the developer or Shepherdr, only the built-in assistant holds the assistant position, and every other role is staff, which reports to its project's Assistant and can never write to the developer.",
+  "type": "object",
+  "required": ["role", "position", "scope", "writes", "sends", "receives", "about"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"type": "string"},
+    "role": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{1,30}$",
+      "not": {"enum": ["developer", "shepherdr", "topic"]}
+    },
+    "position": {"type": "string", "enum": ["assistant", "staff"]},
+    "scope": {"description": "Where one agent of this role lives: one per project, or one or more per task (slots).", "type": "string", "enum": ["project", "task"]},
+    "writes": {"description": "code: the one writer of its task's work (VISION: never a second writer). none: read-only, whatever its harness allows.", "type": "string", "enum": ["code", "none"]},
+    "about": {"type": "string", "minLength": 1},
+    "sends": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$"}},
+    "receives": {"type": "array", "uniqueItems": true, "items": {"type": "string", "pattern": "^[a-z][a-z0-9-]{0,39}$"}},
+    "subscribes": {
+      "description": "Messages not addressed to it that still enter its context, each within its scope. Everything else stays on screen.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "scope"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"type": "string"},
+          "events": {"type": "array", "items": {"type": "string"}},
+          "topic": {"type": "string", "pattern": "^topic:[a-z0-9.-]+$"},
+          "scope": {"type": "string", "enum": ["own-task", "own-project", "machine"]}
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"role": {"const": "assistant"}}},
+      "then": {"properties": {"position": {"const": "assistant"}, "scope": {"const": "project"}}},
+      "else": {"properties": {"position": {"const": "staff"}}}
+    },
+    {
+      "if": {"properties": {"position": {"const": "staff"}}},
+      "then": {"properties": {"sends": {"not": {"contains": {"enum": ["hand-up", "proposal", "landing", "prompt", "setting", "hold", "resume", "amend"]}}}}}
+    }
+  ]
+}
