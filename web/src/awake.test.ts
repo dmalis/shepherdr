@@ -130,7 +130,7 @@ test('a refusal shows on the switch in one plain line, and the line goes when it
   answer = 'AbortError'
   setAwake(true)
   await tick()
-  expect(awakeNote()).toBe('This device refused it; a battery saver can do that')
+  expect(awakeNote()).toBe('This device refused it (a battery saver can): tap anywhere to try again')
   setAwake(false)
   expect(awakeNote()).toBeNull()
   await fresh()
@@ -143,7 +143,7 @@ test('refused even inside a tap: the device said no, and the switch says that, n
   events.get('pointerup')?.()
   await tick()
   expect(held()).toBe(0)
-  expect(awakeNote()).toBe('This device refused it; a battery saver can do that')
+  expect(awakeNote()).toBe('This device refused it (a battery saver can): tap anywhere to try again')
   await fresh()
 })
 

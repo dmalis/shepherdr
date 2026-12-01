@@ -24,7 +24,7 @@ export const canKeepAwake = () => !!wakeLock() && typeof isSecureContext !== 'un
 /** the switch's line when nothing holds the screen: refused until a tap, or refused outright */
 export const NOTE = {
   tap: 'Not on yet: this browser needs a tap first, anywhere in the app',
-  refused: 'This device refused it; a battery saver can do that',
+  refused: 'This device refused it (a battery saver can): tap anywhere to try again',
 }
 
 /** LOOP: a browser that lets go again and again, each within this long of holding it, is asked only on a tap */
