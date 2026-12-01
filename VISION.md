@@ -55,7 +55,7 @@ Each one says what happens when things go wrong, not only when they go right.
 9. **Shepherdr always improves from what it finds.** Each friction, miss or finding becomes a fix in the tool, a
    switch or a check, recorded where everyone sees it. A standing yes or rule the developer gives becomes a switch,
    or an issue with its fix, never only an agent's memory. The same mistake twice becomes a check that makes it
-   impossible. What is found and not yet fixed stays listed as open, never only remembered.
+   impossible. What is found stays listed until it is fixed or the developer declines it, never only remembered.
 
 ## Switches
 
