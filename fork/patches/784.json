@@ -1,0 +1,21 @@
+{
+  "issue": 784,
+  "name": "Codex trusts task folders",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/codex_trust.py",
+    "mods/tasks/bin/shepherdr_task/launch.py",
+    "mods/tasks/bin/shepherdr_task/review_records.py",
+    "service/codex-trust.ts",
+    "service/next.ts",
+    "web/shared/types.ts",
+    "web/src/codex-trust-row.tsx",
+    "web/src/settings.tsx",
+    "web/demo/data.ts",
+    "docs/settings.md",
+    "docs/agents-and-terms.md"
+  ],
+  "tests": [
+    "test/test_shepherdr_task.py::CodexTrustsTaskFolders",
+    "service/codex-trust.test.ts"
+  ]
+}

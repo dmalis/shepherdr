@@ -24,6 +24,7 @@ import { BASE_KEY, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, dailyNoteOf, isReviewers,
 import { waitOf } from "./wait-record.ts";
 import { typedAskOf } from "./typed-ask.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
+import { CODEX_TRUST_KEY, codexTrustOf, setCodexTrust } from "./codex-trust.ts";  // fork #784
 import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
 import { repoApplies, type Layers } from "../web/shared/applies.ts";
 import * as SC from "../core/settings.js";
@@ -272,6 +273,7 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     // Settings › Triage (fork #235): its keys, Everywhere's and each of this machine's repos'
     ...(off.includes("triage") ? {} : { triage: triageConfig(f, repos) }),
     codexPerm: (SC as any).codexPermOf(f),
+    codexTrust: codexTrustOf(f),  // fork #784: Settings › Agents › Trust task folders
     ...(input.addMachine ? { addMachine: input.addMachine } : {}),
     ...(input.desktops?.length ? { desktops: input.desktops } : {}),
   };
@@ -318,6 +320,8 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     else e.analytics_noted = true;
     return writeSettings(next, { allow: ["everywhere/analytics_off", "everywhere/analytics_noted"] });
   }
+  // fork #784: Settings › Agents › Trust task folders, Everywhere's or a space's (service/codex-trust.ts)
+  if (key === CODEX_TRUST_KEY) return writeSettings(next, { allow: setCodexTrust(next, place, value, scope) });
   if (key.startsWith("triage.")) {
     // Settings › Triage (fork #235): checked as shepherdr-task checks them (service/triage-keys.ts); the level's schedule
     // follows in main.ts once saved

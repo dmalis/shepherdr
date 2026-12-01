@@ -303,6 +303,7 @@ const cc = (model: string, effort: string) => ({ agent: 'claude', model, effort,
 const ccf = (model: string, effort: string) => ({ ...cc(model, effort), fast: true as const, compact: 300000 })
 export const config: Config = {
   codexPerm: 'full',
+  codexTrust: { all: false, spaces: { [P.shop]: true } }, // fork #784: shop's own, the rest follow Everything's
   all: { agents: { Chats: cc('sonnet', 'medium'), Tasks: ccf('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'done', proof: true },
   spaces: { [P.shop]: { agents: { Chats: cc('fable', 'high'), Tasks: ccf('opus', 'high'), Reviews: { agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', fast: false, perm: null } }, review: false, reviewBoth: false, merge: 'done', proof: true, own: ['agents.Chats'] },
     // fork Needs you 3/6: a space with its alerts muted (its menu says Unmute alerts)

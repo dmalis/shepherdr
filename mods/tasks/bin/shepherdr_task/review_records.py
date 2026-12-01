@@ -412,6 +412,8 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
     else:
         prompt = prompt_for(s, t, wt, sha, launch, round_no, rounds, context, note, final, issues, answer, last=last)
     argv = expand(rv["command"])
+    from . import codex_trust  # dmalis/shepherdr#784: Trust task folders, the task's own worktree only
+    argv = codex_trust.trusted(s, t, argv, wt, t.get("space"))
     keep = None
     tmp = t.get("tmp")
     if tmp and os.path.isdir(tmp):
