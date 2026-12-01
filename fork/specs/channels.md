@@ -55,7 +55,14 @@ installs a named tag. What that gave up is listed at the end.
 | Install pipeline state, watchdog | `~/.local/state/shepherdr-fork/sync/`, `fork-sync-watchdog` (as today) | `…/shepherdr-fork/sync-insiders/`, `fork-sync-watchdog-insiders` |
 | Herdr window button, agents' hooks | yes (as today) | none of its own: Stable's hooks serve both (they write to `$HERDR_APP_HOME`, the agent's own) |
 | The desktop helper (`shepherdr-desktop`) | as today | its own virtual display on Linux; off on macOS (one screen: it would take input from Stable's agents) |
-| Other machines | as today | none: Insiders runs on this machine only, and copies its commands nowhere |
+| Other machines | as today | none: Insiders runs on the Linux dev machine only, and copies its commands nowhere |
+
+**Where Insiders runs (the developer's choice):** only on the Linux dev machine. Every other machine, the Mac
+included, stays on Stable until Stable moves up, and gets the new version only then, as today's install does. The
+macOS rows above (the launchd agent, the desktop helper off on macOS) are there so the code is whole, not because
+Insiders runs on a Mac now. Cross-machine and macOS behaviour are proven on throwaway setups (two throwaway cores
+linked with `hc machine add --via`, macOS paths under bash with faked tools, AGENTS.md), and once on the real pair,
+the Linux dev machine and the Mac, right before Stable moves up ("Promote").
 
 **Stable is today's install, unchanged.** Nothing of it moves or is renamed. A machine with one install has one
 channel, Stable, and sees nothing new.
@@ -247,7 +254,11 @@ why not):
 - the tag's commit descends from Stable's installed commit;
 - Insiders installed it, its health passed, and it was Insiders' install for `channels.stable_after_hours` (48) with
   no rollback away from it;
-- the end-to-end run at its commit says `pass`.
+- the end-to-end run at its commit says `pass`;
+- for the first promote past Stable's first version, and for any tag that changes cross-machine or macOS code: the
+  real-pair check passed at that tag, once, right before the promote (`fork/bin/channels pair-check --tag <tag>`: the
+  tag installed with `--root <scratch>` on the Mac, a throwaway service there linked to one on the Linux dev machine,
+  a cross-machine send, a task on the other machine, its desktop and browser helpers; nothing live touched on either).
 
 **When:** `channels.stable_moves`:
 - **At checkpoints** (default): the Assistant promotes when a checkpoint is reached: fork/specs/rebuild.md lists each
@@ -325,6 +336,9 @@ The pull request carries these as exact commands:
 6. Each channel rolled back by tag alone; a newer layout refused; Insiders rolled back with its own shepherdr-task
    broken; Stable below its first version refused while a project runs on Insiders.
 7. A cross-channel ask sent and replied to.
+8. Cross-machine and macOS, on throwaway setups: two throwaway cores linked as two machines, a Stable task sent to the
+   other machine while Insiders runs beside it; macOS paths (launchd agent, `-lic` shell, desktop helper off) under
+   bash with faked tools. The real pair is checked once right before Stable moves up, not here.
 
 ## Choices made for the developer
 
@@ -332,7 +346,8 @@ The pull request carries these as exact commands:
 2. Insiders keeps everything under one folder with `SHEPHERDR_HOME`.
 3. Insiders' address is port 8443 on the same tailnet name.
 4. Insiders has no Herdr button and installs no hooks of its own; Stable's serve both.
-5. Insiders runs on this machine only, and its desktop helper is off on macOS.
+5. Insiders runs on the Linux dev machine only (the developer's choice); the Mac stays on Stable until Stable moves
+   up. Insiders' desktop helper is off on macOS, for when it ever runs there.
 6. A neutral chip with each channel's name when both are installed; none when one is.
 7. Cross-channel asks reuse the cross-machine receiver, to targets on this machine only.
 8. A project's channel is one line in its repo's `.git/config`, beside its id.
@@ -371,5 +386,5 @@ The pull request carries these as exact commands:
   marker.
 - `web/plugins/channel/`: the chip, the About rows, the Channel row and its button, the read-only notice.
 - `fork/sync/channels.py` (the floors, the promote rule, `update_channel`), `state.Paths(channel=…)`, the watchdog per
-  channel, `fork/bin/channels` (bootstrap, tags, rollback, promote, rehearse), `self_update.py` (`--channel insiders`), `fork/bin/install-check --channel`; the
+  channel, `fork/bin/channels` (bootstrap, tags, rollback, promote, pair-check, rehearse), `self_update.py` (`--channel insiders`), `fork/bin/install-check --channel`; the
   upstream-sync skill's install part. Tests: `fork/tests/test_channels.py`, `fork/tests/test_install.py`.
