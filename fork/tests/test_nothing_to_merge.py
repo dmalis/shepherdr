@@ -65,16 +65,27 @@ class Seams(unittest.TestCase):
         self.assertIn("merge", settings.DEFAULTS["tasks"])
         self.assertIn('f"{section}.{key}"', inspect.getsource(settings.setting_sources))
         self.assertEqual(set(waits.MERGE_NAMES), set(settings.MERGE_WORDS))
-        # the names Settings › Tasks › Merge shows
-        for name in waits.MERGE_NAMES.values():
-            self.assertIn(f"'{name}'", read("web", "src", "settings.tsx"))
+        # the names Settings › Tasks › Merge shows (dmalis/shepherdr#730 slice 4: its two choices, and the line an older
+        # Right away keeps), and the page takes them from there
+        groups = read("web", "shared", "task-groups.ts")
+        for policy in ("ask", "checks"):
+            self.assertIn(f"'{waits.MERGE_NAMES[policy]}'", groups)
+        self.assertIn(f"Your older {waits.MERGE_NAMES['auto']} is kept", groups)
+        self.assertIn("MERGE_CHOICES", read("web", "src", "settings.tsx"))
 
     def test_a_card_saved_under_the_old_name_keeps_its_rule(self):
-        # dmalis/shepherdr#730: Merge's "auto" was named Right away; a card saved then is still read as auto
-        old = {"waits_why": "Waits for you: Merge in this repo is Right away."}
+        # dmalis/shepherdr#730: a card saved under an older Merge name is still read as its rule; the new
+        # "On its own when checks pass" is never taken for the older "On its own" (auto)
         from unittest import mock
+        cards = (("Merge in this repo is Right away.", "auto"), ("Merge in this repo is On its own.", "auto"),
+                 ("Merge in this repo is When I mark it as done.", "ask"),
+                 ("Merge in this repo is When all checks pass.", "checks"),
+                 ("Merge in this repo is On its own when checks pass.", "checks"),
+                 ("Merge in this repo is Ask me.", "ask"))
         with mock.patch.object(waits, "waits_why", lambda s, t, policy, by=None: (policy, by)):
-            self.assertEqual(waits.renewed(None, old), ("auto", "repo"))
+            for card, policy in cards:
+                with self.subTest(card=card):
+                    self.assertEqual(waits.renewed(None, {"waits_why": f"Waits for you: {card}"}), (policy, "repo"))
 
     def test_it_never_closes_over_new_files_and_old_cards_say_why(self):
         from shepherdr_task import tick
