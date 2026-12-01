@@ -12,6 +12,7 @@
 // so (the "unclaimed" wait, an agent's own alert). Turned down: applying the table strictly there, which would change
 // red counts in a step that must change none but its named fixes.
 import RULE from './needs-rule.json'
+import { mergeHold } from './applies.ts'
 import { attentionOf, holds, inScope, type Action } from './attention.ts'
 import { DECIDES_DEFAULT, type Decides } from './decides.ts'
 import { BAN_DEFAULT, NOT_GREEN_DEFAULT, type BanRisk, type NotGreen } from './landing.ts'
@@ -122,12 +123,17 @@ const CLOSES: Record<Source, string> = {
   prompt: 'the prompt leaves the screen', hands: 'the step is done', ask: 'the question is answered or withdrawn',
   wait: "the wait's generation moves on", 'hand-up': 'the Assistant takes it back or it is answered', review: 'the reviewer runs again or is waived',
   hold: 'the task leaves the hold', override: 'the setting is set, or its task is done', alert: 'its alert ends',
-  triage: 'the card is answered or its text changes', schedule: 'the schedule runs again', machine: 'the machine is back',
+  triage: 'the card is answered or its text changes', schedule: "the person's Resume clears its provider stop (a Run now starts one run and leaves the stop)", machine: 'the machine is back',
   chat: 'the Assistant runs again and waits on nothing', message: 'the message is delivered', stall: 'the agent moves again',
 }
 
-/** the holds a Ready task (or one On hold) waits on the person's Accept for, each its own need, in today's order of
- *  its card: the first keeps today's action id. None named: Ready waiting for their Accept */
+/** what ends each hold that has its own fact, else CLOSES.hold */
+const HOLD_CLOSES: Partial<Record<Hold, string>> = {
+  'queue-unsure': 'someone confirms the earlier entry was checked on GitHub (shepherdr-task queue-checked), or it leaves the queue',
+}
+
+/** the holds a Ready task (or one On hold) waits on the person's Accept for, each its own need, in its card's order.
+ *  None named: Ready waiting for their Accept */
 function holdsOf(t: Task | undefined): Hold[] {
   if (!t) return ['merge-accept']
   if (t.settings?.onHold && t.status !== 'ready') return ['on-hold']
@@ -137,12 +143,20 @@ function holdsOf(t: Task | undefined): Hold[] {
 }
 
 /** the facts today's action gives the rule, or null when it is no need (a chat's ask read off its words) */
+/** one hold's own words, as the task's row says them (web/shared/applies.ts mergeHold, the one owner of those words);
+ *  merge-accept and on-hold keep today's line */
+function holdWhy(hold: Hold, t: Task | undefined, today: string): string {
+  const h = t?.settings?.holds
+  const one = hold === 'proof' ? { proof: true } : hold === 'ban-risk' ? { risk: true } : hold === 'vision' ? { vision: h?.vision ?? 'A change to the vision file waits for your Accept' } : null
+  return (one && t && mergeHold({ holds: one } as Parameters<typeof mergeHold>[0], t)) || today
+}
+
 function factsOf(a: Action, t: Task | undefined): RuleFacts | null {
   switch (a.kind) {
     case 'prompt':
       // a space's Assistant stopped or blocked with no card (service/compat.ts makes it an 'attention' need of its
-      // chat): its own terminal, not a prompt that leaves a screen
-      if (!a.task && a.need?.id === 'attention') return { source: 'chat' }
+      // chat): no Assistant runs there to settle anything, so the person's (row 2), not one of their four
+      if (!a.task && a.need?.id === 'attention') return { source: 'chat', up: 'no-shepherdr' }
       return { source: a.id.startsWith('hands:') ? 'hands' : 'prompt' }
     case 'question':
       // a settings request only the person may confirm, else a question card asked while its chat carries on
@@ -158,7 +172,8 @@ function factsOf(a: Action, t: Task | undefined): RuleFacts | null {
     case 'chat':
       // fix "words-raise-nothing" (Feedback d712b176f6): an ask read off an Assistant's plain words is no need; its
       // question card is (kind ask)
-      return a.plain ? null : { source: 'chat' }
+      // a space whose Assistant waits on its screen: as a stopped one, no Assistant runs there to settle it
+      return a.plain ? null : { source: 'chat', up: 'no-shepherdr' }
     case 'triage':
       // Triage holds a card only when its setting leaves the yes to the person
       return { source: 'triage', decision: true, decides: 'person' }
@@ -203,6 +218,17 @@ export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): N
   const out: NeedRecord[] = []
   for (const a of attentionOf(snap, now).actions) {
     const t = a.task ? tasks.get(a.task) : undefined
+    if (a.kind === 'review') {
+      // each hold its Accept waits on is a need of its own (deep-modules.md, "The record", id), with its own words and
+      // an id that stays when another hold on the same head clears
+      for (const hold of holdsOf(t)) {
+        const facts: RuleFacts = { source: 'hold', hold, ...(hold === 'ban-risk' ? { up: 'asked' as const } : {}) }
+        const r = rule(facts)
+        if (r) out.push({ id: `hold:${hold}:${a.task}:${a.since}`, source: 'hold', hold, ...(facts.up ? { up: facts.up } : {}), ...(a.task ? { task: a.task } : {}),
+          place: a.place, ...(a.chat ? { chat: a.chat } : {}), ...r, why: holdWhy(hold, t, a.what), since: a.since, closes: CLOSES.hold, card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) })
+      }
+      continue
+    }
     const facts = factsOf(a, t)
     const r = facts && rule(facts)
     if (!facts || !r) continue
@@ -214,16 +240,9 @@ export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): N
   for (const t of snap.tasks) {
     if (!open(t)) continue
     const stale = out.find((n) => n.task === t.id && n.stale)?.stale
-    const extra = bypassing(t, stale)
-    // a task waiting on the person's Accept for several holds: each after the first is a need of its own, so a
-    // vision hold and a proof hold on one head are two (fork/specs/deep-modules.md, "The record", id)
-    const lead = out.find((n) => n.task === t.id && n.source === 'hold' && n.id.startsWith('review:'))
-    if (lead)
-      for (const hold of holdsOf(t).slice(1))
-        extra.push({ facts: { source: 'hold', hold, ...(hold === 'ban-risk' ? { up: 'asked' as const } : {}) }, need: { id: `hold:${hold}:${t.id}:${lead.since}`, source: 'hold', hold, task: t.id, place: t.place, chat: lead.chat, why: lead.why, since: lead.since, card: lead.card, ...(stale ? { stale } : {}) } })
-    for (const { facts, need } of extra) {
+    for (const { facts, need } of bypassing(t, stale)) {
       const r = rule(facts)
-      if (r) out.push({ ...need, ...r, closes: need.hold ? CLOSES.hold : CLOSES[need.source], count: 1 })
+      if (r) out.push({ ...need, ...r, closes: (need.hold && HOLD_CLOSES[need.hold]) || (need.hold ? CLOSES.hold : CLOSES[need.source]), count: 1 })
     }
   }
   // a schedule its provider stopped (its plan's limit, a sign-out, a refusal; #754): it starts nothing until the
@@ -246,4 +265,3 @@ export function tasksNeedingYou(snap: NeedsSnap, scope: Scope = {}, now = Date.n
   return new Set(needsYou(snap, scope, now).flatMap((n) => n.tasks ?? (n.task ? [n.task] : []))
     .filter((id) => all || (tasks.has(id) && taskInSpace(tasks.get(id)!, scope.place!))))
 }
-

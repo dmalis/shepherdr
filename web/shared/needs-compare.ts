@@ -52,14 +52,19 @@ export function compareWithToday(snap: CompareSnap, scope: Pick<Scope, 'place'> 
   const needsTasks = [...tasksNeedingYou(snap, { place }, now)]
 
   const differences: Difference[] = []
-  const t = tally(todayUnits.map((a) => a.id)), n = tally(mine.map((x) => x.id))
+  // a task's Accept holds are one unit today (its review action) and a need each in Needs: pair them by the record's
+  // task, so the count compares unit for unit
+  const reviewOf = new Map(att.actions.filter((a) => a.kind === 'review' && a.task).map((a) => [a.task!, a.id]))
+  const ACCEPT = new Set(['vision', 'proof', 'ban-risk', 'merge-accept', 'on-hold'])
+  const unit = (x: (typeof mine)[number]) => (x.source === 'hold' && x.task && ACCEPT.has(x.hold!) && reviewOf.has(x.task) ? reviewOf.get(x.task)! : x.id)
+  const t = tally(todayUnits.map((a) => a.id)), n = tally(mine.map(unit))
   for (const key of new Set([...t.keys(), ...n.keys()])) {
     const today = t.get(key) ?? 0, needs = n.get(key) ?? 0
     if (today === needs) continue
     const a = att.actions.find((x) => x.id === key)
     const fix: Fix | null = a?.kind === 'chat' && a.plain && needs === 0 ? 'words-raise-nothing'
       : (a?.tasks?.length ?? 0) > 1 && today === a!.tasks!.filter((id) => !place || snap.tasks.some((x) => x.id === id && taskInSpace(x, place))).length && needs === 1 ? 'one-cause-counts-once'
-      : key.startsWith('hold:') && today === 0 && needs === 1 && att.actions.some((x) => x.kind === 'review' && x.task === key.split(':')[2]) ? 'each-hold-its-own-need'
+      : a?.kind === 'review' && today === 1 && needs > 1 ? 'each-hold-its-own-need'
       : null
     differences.push({ kind: 'count', key, today, needs, fix })
   }

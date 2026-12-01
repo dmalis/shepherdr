@@ -6,7 +6,8 @@ import RULE from './needs-rule.json'
 import { HOLDS, SOURCES, needsOf, needsYou, rule, tasksNeedingYou, type Hold, type RuleFacts, type Source } from './needs.ts'
 import { FIXES, compareWithToday } from './needs-compare.ts'
 import { plainAskOf } from './plain-ask.ts'
-import { needsCount } from './view.ts'
+import { attentionOf, taskAlerts, withActions } from './attention.ts'
+import { needsCount, nowGroups } from './view.ts'
 import { snapshot as demoDay } from '../demo/data.ts'
 import type { Need, Place, Snapshot, Task, WaitRecord } from './types.ts'
 
@@ -26,7 +27,7 @@ describe('the rule: one table, settings to owner and level', () => {
   const cases: [string, RuleFacts, 1 | 2 | 3 | 4 | null][] = [
     // row 1, the person's four: their own prompt, a merge held for their Accept, a setting only they may make, their hands
     ["an agent's own trust, permission or sign-in prompt", { source: 'prompt' }, 1],
-    ["the Assistant's own terminal at a prompt", { source: 'chat' }, 1],
+    ["a space's Assistant stopped or waiting on its screen: no Assistant runs there", { source: 'chat', up: 'no-shepherdr' }, 2],
     ['a step for their hands', { source: 'hands' }, 1],
     ['a settings change only they may approve', { source: 'override' }, 1],
     ...(['vision', 'ask-first', 'merge-accept', 'proof', 'on-hold', 'review-refused', 'review-skipped', 'review-without'] as Hold[])
@@ -76,7 +77,7 @@ describe('the rule: one table, settings to owner and level', () => {
     })
 
   test("row 1 is the person's four and nothing else: every other source and hold, alone, is quiet", () => {
-    const four = new Set<string>(['prompt', 'chat', 'hands', 'override'])
+    const four = new Set<string>(['prompt', 'hands', 'override'])
     const theirs = new Set<string>(['vision', 'ask-first', 'merge-accept', 'proof', 'on-hold', 'review-refused', 'review-skipped', 'review-without'])
     for (const source of SOURCES.filter((s) => s !== 'hold' && !four.has(s))) expect(rule({ source })!.level).toBe(1)
     for (const hold of HOLDS.filter((h) => !theirs.has(h) && h !== 'ban-risk' && h !== 'review-not-green')) expect(rule({ source: 'hold', hold })!.level).toBe(1)
@@ -99,7 +100,7 @@ describe("needsOf: today's state, one record each", () => {
     expect(levels(s)).toEqual([
       ['need:A/worker:q1', 'prompt', 2, 'person'],
       ['wait:C:1000000000', 'wait', 1, 'assistant'],
-      ['review:B:1000000001', 'hold', 2, 'person'],
+      ['hold:merge-accept:B:1000000001', 'hold', 2, 'person'],
       ['override:C:r1', 'override', 2, 'person'],
     ])
     expect(needsOf(s, {}, NOW).find((n) => n.task === 'B')!.hold).toBe('merge-accept')
@@ -201,9 +202,15 @@ describe("the demo's days: Needs' counts differ from today's only by named fixes
         expect(c.differences.filter((d) => d.fix === null)).toEqual([])
         for (const d of c.differences) expect(Object.keys(FIXES)).toContain(d.fix!)
       }
-      // every need of the person's has a row to open: its task's (one Needs you lists), else its chat's
-      const held = tasksNeedingYou(s, {}, now)
-      for (const n of needsYou(s, {}, now)) expect(n.task ? held.has(n.task) : !!n.chat).toBe(true)
+      // every need of the person's has a row to open, read off the day itself: each task it holds is a row the Tasks
+      // panel draws today (nowGroups over the day's tasks), else its chat is a space's or a task's chat on that day
+      const drawn = new Set(nowGroups(withActions(s, attentionOf(s, now)).tasks, taskAlerts(s, now)).flatMap((g) => g.tasks.map((t) => t.id)))
+      const chats = new Set([...s.places.map((p) => p.chat), ...s.tasks.flatMap((t) => (t.agent?.chat ? [t.agent.chat] : []))])
+      for (const n of needsYou(s, {}, now)) {
+        const rows = n.tasks ?? (n.task ? [n.task] : [])
+        if (rows.length) for (const id of rows) expect([n.id, drawn.has(id)]).toEqual([n.id, true])
+        else expect([n.id, chats.has(n.chat!)]).toEqual([n.id, true])
+      }
     })
 })
 
@@ -219,29 +226,40 @@ describe("round 1's findings, as cases", () => {
     expect(compareWithToday(s, { place: 'shop' }, NOW).differences).toEqual([])
   })
 
-  test('a vision hold and a proof hold on one Ready head are two needs of the person\'s', () => {
-    const t = task('A', { status: 'ready', needsAt: T0, visionHeld: { head: 'h', base: 'b' }, settings: { holds: { vision: 'VISION.md changed', proof: true } } as Task['settings'] })
-    const s = snapOf({ tasks: [t] })
-    expect(needsYou(s, {}, NOW).map((n) => [n.id, n.hold])).toEqual([['hold:proof:A:1000000000', 'proof'], ['review:A:1000000000', 'vision']])
-    expect(compareWithToday(s, {}, NOW).differences).toEqual([{ kind: 'count', key: 'hold:proof:A:1000000000', today: 0, needs: 1, fix: 'each-hold-its-own-need' }])
-    // a proof hold alone keeps today's id, under its own reason
-    const proof = snapOf({ tasks: [task('A', { status: 'ready', needsAt: T0, settings: { holds: { proof: true } } as Task['settings'] })] })
-    expect(needsYou(proof, {}, NOW).map((n) => [n.id, n.hold])).toEqual([['review:A:1000000000', 'proof']])
+  test('a vision hold and a proof hold on one Ready head are two needs of the person\'s, each with its own words', () => {
+    const ready = (id: string, holds: object) => task(id, { status: 'ready', needsAt: T0, waitsWhy: 'Ready for review', settings: { holds } as Task['settings'] })
+    const both = snapOf({ tasks: [ready('A', { vision: 'VISION.md changed: Who it is for', proof: true })] })
+    expect(needsYou(both, {}, NOW).map((n) => [n.id, n.hold, n.why])).toEqual([
+      ['hold:proof:A:1000000000', 'proof', 'Waiting for proof'],
+      ['hold:vision:A:1000000000', 'vision', 'VISION.md changed: Who it is for'],
+    ])
+    expect(compareWithToday(both, {}, NOW).differences).toEqual([{ kind: 'count', key: 'review:A:1000000000', today: 1, needs: 2, fix: 'each-hold-its-own-need' }])
+    // the vision hold clears on the same head: the proof hold keeps its id and its words, and today and Needs agree
+    const proof = snapOf({ tasks: [ready('A', { proof: true })] })
+    expect(needsYou(proof, {}, NOW).map((n) => [n.id, n.why])).toEqual([['hold:proof:A:1000000000', 'Waiting for proof']])
+    expect(compareWithToday(proof, {}, NOW).differences).toEqual([])
+  })
+
+  test("a task on another machine (its id carries the machine's name) pairs its holds by its own id", () => {
+    const s = snapOf({ tasks: [task('vm:SHOP-1', { status: 'ready', needsAt: T0, settings: { holds: { vision: 'VISION.md changed', proof: true } } as Task['settings'] })] })
+    expect(needsYou(s, {}, NOW).map((n) => [n.id, n.task])).toEqual([['hold:proof:vm:SHOP-1:1000000000', 'vm:SHOP-1'], ['hold:vision:vm:SHOP-1:1000000000', 'vm:SHOP-1']])
+    expect(compareWithToday(s, {}, NOW).differences).toEqual([{ kind: 'count', key: 'review:vm:SHOP-1:1000000000', today: 1, needs: 2, fix: 'each-hold-its-own-need' }])
   })
 
   test('an earlier merge-queue entry and a stopped schedule are quiet needs', () => {
     const s = snapOf({ tasks: [task('A', { queueUnsure: true })],
       automations: { shop: [{ name: 'Nightly', place: 'shop', stop: { at: T0, limit: true, why: 'Out of allowance' } }] } as unknown as Snapshot['automations'] })
-    expect(needsOf(s, {}, NOW).map((n) => [n.id, n.source, n.hold ?? null, n.level])).toEqual([
-      ['hold:queue-unsure:A', 'hold', 'queue-unsure', 1],
-      ['schedule:shop|Nightly:1000000000', 'schedule', null, 1],
+    expect(needsOf(s, {}, NOW).map((n) => [n.id, n.source, n.hold ?? null, n.level, n.closes])).toEqual([
+      ['hold:queue-unsure:A', 'hold', 'queue-unsure', 1, 'someone confirms the earlier entry was checked on GitHub (shepherdr-task queue-checked), or it leaves the queue'],
+      ['schedule:shop|Nightly:1000000000', 'schedule', null, 1, "the person's Resume clears its provider stop (a Run now starts one run and leaves the stop)"],
     ])
     expect(compareWithToday(s, {}, NOW).differences).toEqual([])
   })
 
-  test("a space's stopped Assistant is its chat's need, not a prompt", () => {
+  test("a space's stopped Assistant is its chat's need through row 2 (no Assistant runs there), not one of the person's four", () => {
     const s = snapOf({ needs: [{ id: 'attention', chat: ASSISTANT, place: 'shop', at: T0, text: 'Stopped' }] })
-    expect(needsYou(s, {}, NOW).map((n) => [n.source, n.why, n.closes])).toEqual([['chat', 'Stopped', 'the Assistant runs again and waits on nothing']])
+    expect(needsYou(s, {}, NOW).map((n) => [n.source, n.up, n.row, n.why, n.closes])).toEqual([['chat', 'no-shepherdr', 2, 'Stopped', 'the Assistant runs again and waits on nothing']])
+    expect(compareWithToday(s, {}, NOW).differences).toEqual([])
   })
 })
 

@@ -5,7 +5,7 @@
   "rows": {
     "1": {
       "words": "One of the person's four, straight to Needs you: an agent's own trust, permission or sign-in prompt; a merge held for the person's own Accept; a settings change only they may make; a step for their hands",
-      "sources": ["prompt", "chat", "override", "hands"],
+      "sources": ["prompt", "override", "hands"],
       "holds": ["vision", "ask-first", "merge-accept", "proof", "on-hold", "review-refused", "review-skipped", "review-without"]
     },
     "2": {
