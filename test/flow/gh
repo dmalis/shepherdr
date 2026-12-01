@@ -91,8 +91,7 @@ def head_sha(branch):
 
 
 def main(a):
-    with open(CALLS, "a") as f:
-        f.write(json.dumps(a) + "\n")
+    whole.append(CALLS, a)  # one line in one write: a reader never parses half of it
     lock = open(STATE + ".lock", "a")
     fcntl.flock(lock, fcntl.LOCK_EX)
     d = load()

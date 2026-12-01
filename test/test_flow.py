@@ -667,8 +667,7 @@ class Flow(harness.Throwaway):
                             terminal=self.worker())
             elif step == "look-task":
                 # A4: what the last tick did: the task's merge fields, and which merge calls GitHub got so far
-                with open(os.path.join(self.hcdir, "gh-calls.jsonl")) as f:
-                    calls = [json.loads(line) for line in f if line.strip()]
+                calls = whole.rows(os.path.join(self.hcdir, "gh-calls.jsonl"))
                 t = self.task()
                 r = {"code": 0, "err": "", "out": json.dumps({
                     "auto_merge": t.get("auto_merge"), "merge_queued": bool(t.get("merge_queued")), "attention": t.get("attention"),
@@ -1079,9 +1078,8 @@ class Flow(harness.Throwaway):
     def touched(self):
         """Every call that named the reviewer other than a look (get, read, wait, ls; the link's own terminal.get and
         .list): a key, a send, an interrupt or a kill would show, from shepherdr-task's CLI or the service's link."""
-        with open(os.path.join(self.hcdir, "calls.jsonl")) as f:
-            calls = [json.loads(x) for x in f if x.strip()]
-        looks = ("get", "read", "wait", "ls", "connect", "connect-done", "terminal.get", "terminal.list", "terminal.read", "events.subscribe", "hello",
+        calls = whole.rows(os.path.join(self.hcdir, "calls.jsonl"))
+        looks =("get", "read", "wait", "ls", "connect", "connect-done", "terminal.get", "terminal.list", "terminal.read", "events.subscribe", "hello",
                  "rpc.discover", "machine.list", "machine.exec", "server.status", "doc.get", "doc.set")
         names = lambda c: any(x in ("r1", REVIEWER) for x in re.findall(r'[\w.-]+', json.dumps(c[1:])))  # noqa: E731
         return [c for c in calls if isinstance(c, list) and c and (c[1] if c[0] == "connect" and len(c) > 1 else c[0]) not in looks and names(c)]
@@ -1102,8 +1100,7 @@ class Flow(harness.Throwaway):
         if REAL_CORE:
             return self.real_sends()
         try:
-            with open(os.path.join(self.hcdir, "sends.jsonl")) as f:
-                lines = [json.loads(x) for x in f if x.strip()]
+            lines = whole.rows(os.path.join(self.hcdir, "sends.jsonl"))
         except OSError:
             lines = []
         new, self.sent = lines[self.sent:], len(lines)
@@ -1149,8 +1146,7 @@ class Flow(harness.Throwaway):
     def queue_state(self):
         """#576: the task's queue fields as its list keeps them, the pull requests in the fake GitHub's merge queue, and
         GitHub's calls that change a queue or a description, in order (merge, dequeue, no-auto, body)."""
-        with open(os.path.join(self.hcdir, "gh-calls.jsonl")) as f:
-            calls = [json.loads(line) for line in f if line.strip()]
+        calls = whole.rows(os.path.join(self.hcdir, "gh-calls.jsonl"))
         with open(os.path.join(self.hcdir, "gh.json")) as f:
             prs = json.load(f)["prs"]
         what = lambda c: ("merge" if c[:2] == ["pr", "merge"] else "body" if c[:2] == ["pr", "edit"] and "--body" in c  # noqa: E731
@@ -1180,21 +1176,22 @@ class Flow(harness.Throwaway):
     def reads(self):
         """The service's reads through the fake core: how many began, how many came back, how many reads of the task lists
         began, and how each that came back ended, in order (the core answers one at a time: the n-th that began is the
-        n-th that ended, and it runs a read as it logs its start: one that began after a step read what the step wrote)."""
+        n-th that ended, and it runs a read as it logs its start: one that began after a step read what the step wrote).
+        A last line still being written isn't counted until it is whole (the next pass)."""
         begun, done, lists_begun, lists = 0, 0, 0, []
         try:
-            with open(os.path.join(self.hcdir, "calls.jsonl")) as f:
-                for line in f:
-                    if line.startswith('["connect", "machine.exec"'):
-                        begun += 1
-                        lists_begun += bool(json.loads(line)[2].get("lists"))
-                    elif line.startswith('["connect-done", "machine.exec"'):
-                        done += 1
-                        end = json.loads(line)[2]
-                        if end.get("lists"):
-                            lists.append(end)
+            got = whole.lines(os.path.join(self.hcdir, "calls.jsonl"))
         except OSError:
-            pass
+            got = []
+        for line in got:
+            if line.startswith('["connect", "machine.exec"'):
+                begun += 1
+                lists_begun += bool(json.loads(line)[2].get("lists"))
+            elif line.startswith('["connect-done", "machine.exec"'):
+                done += 1
+                end = json.loads(line)[2]
+                if end.get("lists"):
+                    lists.append(end)
         return begun, done, lists_begun, lists
 
     @staticmethod
@@ -2956,6 +2953,41 @@ class TheReads(unittest.TestCase):
         self.assertEqual(Flow.read_failed(lists[1]), "no such machine")
         self.assertEqual(Flow.read_failed({"code": 2, "s": 0.1, "limit": 65}), "it exited 2")
         self.assertIn("past the service's 65 s", Flow.read_failed({"code": 0, "s": 70.0, "limit": 65}))
+
+    def test_a_half_written_line_waits_for_the_next_pass(self):
+        # #747: reads() parsed a line the fake core was still writing (JSONDecodeError: Unterminated string) and failed
+        # a pull request's check: a line without its newline isn't whole yet, and is counted once it is
+        calls = os.path.join(self.dir, "calls.jsonl")
+        began = json.dumps(["connect", "machine.exec", {"argv": ["sh", "-c"], "lists": True}]) + "\n"
+        ended = json.dumps(["connect-done", "machine.exec", {"code": 0, "lists": True, "s": 0.1, "limit": 65}]) + "\n"
+        half = len(ended) // 2
+        with open(calls, "w") as out:
+            out.write(began + ended[:half])
+        f = Flow.__new__(Flow)
+        f.hcdir = self.dir
+        self.assertEqual(f.reads(), (1, 0, 1, []), "only the whole line")
+        with open(calls, "a") as out:
+            out.write(ended[half:])
+        self.assertEqual(f.reads(), (1, 1, 1, [{"code": 0, "lists": True, "s": 0.1, "limit": 65}]), "both, once it is whole")
+        # the other logs' readers skip it the same way, and a whole line that is broken still fails
+        with open(calls, "a") as out:
+            out.write(began[:half])
+        self.assertEqual(len(whole.rows(calls)), 2)
+        with open(calls, "a") as out:
+            out.write("not json\n")
+        with self.assertRaises(ValueError):
+            whole.rows(calls)
+
+    def test_the_fakes_write_each_line_in_one_call(self):
+        # a line bigger than any buffer (a long brief sent to an agent) still goes out in one write, under the log's lock
+        log = os.path.join(self.dir, "sends.jsonl")
+        entry = {"to": "w1", "text": "x" * 200_000}
+        real = os.write
+        with unittest.mock.patch("os.write", side_effect=real) as writes:
+            whole.append(log, entry, sort_keys=True)
+            whole.append(log, entry, sort_keys=True)
+        self.assertEqual(writes.call_count, 2, "one write per line")
+        self.assertEqual(whole.rows(log), [entry, entry])
 
     def step(self, ended, out_before=False, again=False, slow_baseline=False):
         """fresh() on a stand-in page (its first snapshot, "probed" to each probe, then the one it takes) while the

@@ -268,9 +268,11 @@ class Throwaway:
         return subprocess.run(["hc", *args], env=self.env(), capture_output=True, text=True, timeout=timeout)
 
     def _jsonl(self, name):
+        """The fake core's log, its whole lines parsed: a last line without its newline is still being written, left
+        for the next read (test/flow/whole.py's lines())."""
         try:
             with open(os.path.join(self.hcdir, name)) as f:
-                return [json.loads(line) for line in f if line.strip()]
+                return [json.loads(line) for line in f if line.endswith("\n") and line.strip()]
         except OSError:
             return []
 
