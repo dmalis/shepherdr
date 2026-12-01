@@ -214,9 +214,10 @@ def unquote(s):
 
 
 def glob_rx(pat):
-    """GitHub's filter glob as a regex: `**` crosses folders, `*` and `?` don't. None for what isn't read here (a `!`
-    negation, a character class, braces)."""
-    if pat.startswith("!") or "[" in pat or "{" in pat:
+    """GitHub's filter glob as a regex: `**` crosses folders, `*` doesn't. None for what isn't read here (a `!`
+    negation, a character class, braces, and `?` or `+`: GitHub's make the character before them optional or
+    repeated, unlike a shell's)."""
+    if pat.startswith("!") or any(ch in pat for ch in "[{?+"):
         return None
     out, i = "", 0
     while i < len(pat):
@@ -226,8 +227,6 @@ def glob_rx(pat):
             out, i = out + ".*", i + 2
         elif pat[i] == "*":
             out, i = out + "[^/]*", i + 1
-        elif pat[i] == "?":
-            out, i = out + "[^/]", i + 1
         else:
             out, i = out + re.escape(pat[i]), i + 1
     return re.compile("^" + out + "$")

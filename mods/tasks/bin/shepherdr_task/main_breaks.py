@@ -14,9 +14,10 @@
   docs-only merge). Every other check the commit before has (another workflow, an outside CI) must report on the
   skipped commit too, else it holds. That walk goes at most WALK commits back. What a skipped commit did report
   itself decides that check (its red or running holds, its green clears an older red of the same check). A check
-  GitHub ran and marked skipped or neutral passes; one it cancelled holds as red ("check cancelled"). Checks are told apart by kind, app,
-  workflow and name: one is green only when every one of that name is (a check run and a commit status, two apps, two
-  workflows' jobs alike), and only a re-run of the same one replaces it.
+  GitHub ran and marked skipped or neutral passes; one it cancelled holds as red ("check cancelled"). Checks are told
+  apart by kind, app, workflow and name: one is green only when every one of that name is (a check run and a commit
+  status, two apps, two workflows' jobs alike), and only a re-run of the same one replaces it. A required check a
+  rule takes from one GitHub App is met only by that app's run (required_checks, met()).
 - **Fresh reads.** Each merge decision reads the base on GitHub then: one GraphQL read of its newest commits and their
   checks, plus its rules. Only an answer that holds is shared, within one pass of the scheduler (_main_breaks_seen on
   the Store object, never saved): a green one is read again at the next decision, so a red change between two
@@ -58,7 +59,7 @@ QUERY = """query($owner: String!, $name: String!, $ref: String!, $n: Int!) { rep
   ref(qualifiedName: $ref) { target { ... on Commit { history(first: $n) { nodes { oid message
     statusCheckRollup { contexts(first: 100) { nodes { __typename
       ... on CheckRun { name status conclusion detailsUrl url startedAt completedAt
-        checkSuite { app { slug } workflowRun { workflow { resourcePath } } } }
+        checkSuite { app { slug databaseId } workflowRun { workflow { resourcePath } } } }
       ... on StatusContext { context state targetUrl createdAt } } } } } }
     seen: history(first: %d) { nodes { statusCheckRollup { state } } } } } } } }""" % SEEN
 
@@ -125,11 +126,14 @@ def rows_of(commit):
         else:
             name, status, said = n.get("name"), (n.get("status") or "").upper(), (n.get("conclusion") or "").upper()
             state = ("running" if status != "COMPLETED" else "green" if said in GREEN else "red" if said in RED else "other")
-            app, wf = (((n.get("checkSuite") or {}).get("app") or {}).get("slug")), wf_of(n)
+            got = (n.get("checkSuite") or {}).get("app") or {}
+            app, wf = got.get("slug"), wf_of(n)
             key = ("run", app, wf, name)
             row = {"name": name, "state": state, "url": link_of(n), "at": ms_of(n.get("completedAt")), "from": ms_of(n.get("startedAt"))}
             if state == "red" and said == "CANCELLED":
                 row["cancelled"] = True
+            if got.get("databaseId"):
+                row["app_id"] = got["databaseId"]
         row.update(key=key, app=app, wf=wf)
         if name and (key not in out or (row["from"] or 0) >= (out[key]["from"] or 0)):
             out[key] = row
@@ -175,9 +179,12 @@ def judge(commits, required, ci_before=False, seen_ci=False, skipped=None, push_
     if not ci:
         return {"state": "none", "ci": False, "sha": newest}
 
+    need = {(r, None) if isinstance(r, str) else tuple(r) for r in required or ()}
+    names = {n for n, _ in need}
+
     def mine(c):
         rows = rows_of(c)
-        return [r for r in rows if r["name"] in required] if required else rows
+        return [r for r in rows if r["name"] in names] if need else rows
 
     head, passed = None, []
     for c in commits:
@@ -186,20 +193,16 @@ def judge(commits, required, ci_before=False, seen_ci=False, skipped=None, push_
         if not actions and not files:
             head = c
             break
-        # GitHub skipped (some of) this commit's checks on purpose: what it reported anyway (a run started by hand,
-        # another workflow) still counts red or running
-        said = verdict(mine(c), c.get("oid"))
-        if said["state"] in ("red", "running"):
-            return said
         passed.append((c, actions, files))
     if not head:
         return {"state": "missing", "ci": True, "sha": newest}
-    # each check, by its newest answer: the newest commit that reported it decides it (a skipped commit's own green
-    # clears the older red of a check it ran), and a newer commit that neither reported it nor skipped it holds
+    # each check, by its newest answer: the newest commit that reported it decides it (what a skipped commit reported
+    # anyway counts: its red or running holds, its green clears an older red of that check), and a newer commit that
+    # neither reported it nor skipped it holds, a known red still shown first
     chain = passed + [(head, False, set())]
     said = [{r["key"]: r for r in mine(c)} for c, _, _ in chain]
     keys = list(dict.fromkeys(k for d in said for k in d))
-    rows = []
+    rows, missing = [], False
     for key in keys:
         for (c, actions, files), there in zip(chain, said):
             if key in there:
@@ -207,9 +210,54 @@ def judge(commits, required, ci_before=False, seen_ci=False, skipped=None, push_
                 break
             _, app, wf, _ = key
             if not ((actions and app == ACTIONS) or (wf and wf in files)):
-                return {"state": "missing", "ci": True, "sha": newest}   # a check the skip didn't stop, not reported yet
-    missing = bool(required - {r["name"] for r in rows}) if required else not rows
+                missing = True   # a check the skip didn't stop, not reported yet
+                break
+    missing = missing or (any(not met(n, a, rows) for n, a in need) if need else not rows)
     return verdict(rows, head.get("oid"), missing)
+
+
+def met(name, app, rows):
+    """Whether a required check (name, from GitHub App id app, None: any source) is reported in rows: a check run of
+    another app never stands in for it; a commit status, whose source GitHub's read doesn't say, does."""
+    return any(r["name"] == name and (app is None or r["key"][0] == "status" or r.get("app_id") == app) for r in rows)
+
+
+def required_checks(repo, base):
+    """The checks the base branch requires, as (name, app id or None for any source) pairs (its rulesets'
+    integration_id, its branch protection's app_id), named even before GitHub lists them on a commit; None when GitHub
+    couldn't say. merge_wait.required_names reads the same two answers, by name only."""
+    import json
+    from urllib.parse import quote
+    from .github import gh
+
+    def load(path):
+        ok, out, _ = gh("api", path)
+        try:
+            return json.loads(out) if ok else None
+        except ValueError:
+            return None
+
+    def app_of(v):
+        return v if isinstance(v, int) and v > 0 else None   # none, or -1: any source
+
+    got, read, b = set(), False, quote(base, safe="")
+    rules = load(f"repos/{repo}/rules/branches/{b}")
+    if isinstance(rules, list):
+        read = True
+        for r in rules:
+            if isinstance(r, dict) and r.get("type") == "required_status_checks":
+                got |= {(c.get("context"), app_of(c.get("integration_id")))
+                        for c in (r.get("parameters") or {}).get("required_status_checks") or [] if isinstance(c, dict)}
+    found = load(f"repos/{repo}/branches/{b}")
+    if isinstance(found, dict):
+        read = True
+        rsc = (found.get("protection") or {}).get("required_status_checks") or {}
+        if rsc.get("enforcement_level") != "off":
+            checks = [c for c in rsc.get("checks") or [] if isinstance(c, dict)]
+            got |= {(c.get("context"), app_of(c.get("app_id"))) for c in checks}
+            got |= {(n, None) for n in rsc.get("contexts") or [] if n not in {c.get("context") for c in checks}}
+    got = {(n, a) for n, a in got if n}
+    return got if read else None
 
 
 def read(repo, base):
@@ -217,7 +265,6 @@ def read(repo, base):
     whether any of the base's last SEEN commits has a check."""
     import json
     from .github import gh
-    from .merge_wait import required_names
     owner, _, name = (repo or "").partition("/")
     if not owner or not name:
         return None
@@ -230,7 +277,7 @@ def read(repo, base):
         return None
     if not isinstance(commits, list) or not commits:
         return None
-    required = required_names(repo, base)
+    required = required_checks(repo, base)
     if required is None:
         return None
     seen = ((target or {}).get("seen") or {}).get("nodes") or []

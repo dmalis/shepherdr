@@ -24,7 +24,7 @@ export function mainBreaksOf(v: unknown): MainBreaks | null {
 export const mainBreaksAbout = (v: MainBreaks) =>
   v === 'off'
     ? 'Tasks merge whatever state their base branch is in on GitHub.'
-    : 'While a task’s base branch has a failed check, or none yet, on its newest commit, nothing merges into it without your own Accept. Waiting tasks merge by themselves once it’s green.'
+    : 'While a task’s base branch has a failed check, or none yet, on its newest commit, Shepherdr merges nothing into it without your own Accept and takes its tasks out of GitHub’s merge queue, where one can still land first. Waiting tasks merge by themselves once it’s green.'
 
 /** what shepherdr-task keeps on a task while its merge waits for its base (main_breaks.hold: base_wait) */
 export type BaseWait = { line: string; base: string; state: 'red' | 'running' | 'missing' | 'unknown'; check?: string; url?: string; since?: number }

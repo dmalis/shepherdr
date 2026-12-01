@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
@@ -23,12 +24,12 @@ MIN = 60_000
 RUN = "https://github.com/o/r/actions/runs/{}/job/1"
 
 
-def run(name, conclusion, n=7, status="COMPLETED", at="2026-12-01T10:00:00Z", wf="check.yml", app="github-actions"):
+def run(name, conclusion, n=7, status="COMPLETED", at="2026-12-01T10:00:00Z", wf="check.yml", app="github-actions", app_id=None):
     """One check run as GitHub's GraphQL gives it on a commit: a GitHub Actions job of workflow file wf by default
     (wf None: an outside CI's, app its app)."""
     return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion if status == "COMPLETED" else None,
             "detailsUrl": RUN.format(n), "url": RUN.format(n), "startedAt": at, "completedAt": at if status == "COMPLETED" else None,
-            "checkSuite": {"app": {"slug": app}, "workflowRun": {"workflow": {"resourcePath": f"/o/r/actions/workflows/{wf}"}}
+            "checkSuite": {"app": {"slug": app, **({"databaseId": app_id} if app_id else {})}, "workflowRun": {"workflow": {"resourcePath": f"/o/r/actions/workflows/{wf}"}}
                            if wf else None}}
 
 
@@ -48,7 +49,8 @@ class FakeGH:
             return True, "", ""
         if a[0] == "api" and a[1] == "repos/o/r/rules/branches/main":
             return True, json.dumps([{"type": "required_status_checks", "parameters": {"required_status_checks": [
-                {"context": n} for n in self.required]}}]), ""
+                {"context": n} if isinstance(n, str) else {"context": n[0], "integration_id": n[1]}
+                for n in self.required]}}]), ""
         if a[0] == "api" and a[1] == "repos/o/r/branches/main":
             return True, json.dumps({"name": "main", "protected": False}), ""
         query = next((x for x in a if x.startswith("query=")), "")
@@ -284,6 +286,31 @@ class TheHold(Base):
                          run("check", "SUCCESS", 8, at="2026-12-01T10:10:00Z"))
         self.assertTrue(self.merge()[0])
 
+    def test_a_check_required_from_one_app_is_met_only_by_that_app(self):
+        """A rule that takes check only from one GitHub App (its integration_id): another app's green check of that
+        name never stands in for it; that app's own does. A commit status still counts (GitHub's read doesn't say its
+        source)."""
+        self.gh.required = [("check", 15368)]
+        self.main_commit("theirs", run("check", "SUCCESS", 7, app="other-ci", app_id=999, wf=None))
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+        self.next_pass()
+        self.main_commit("ours", run("check", "SUCCESS", 8, app_id=15368))
+        self.assertTrue(self.merge()[0])
+        from shepherdr_task import main_breaks as mb
+        rows = mb.rows_of({"statusCheckRollup": {"contexts": {"nodes": [
+            {"__typename": "StatusContext", "context": "check", "state": "SUCCESS", "createdAt": "2026-12-01T10:00:00Z"}]}}})
+        self.assertTrue(mb.met("check", 15368, rows))
+        self.assertFalse(mb.met("check", 15368, mb.rows_of({"statusCheckRollup": {"contexts": {"nodes": [
+            run("check", "SUCCESS", app_id=999)]}}})))
+        # branch protection says it as checks[].app_id (-1 or none: any source) and contexts
+        answers = {"repos/o/r/rules/branches/main": [],
+                   "repos/o/r/branches/main": {"protection": {"required_status_checks": {
+                       "contexts": ["check", "lint", "ext"],
+                       "checks": [{"context": "check", "app_id": 15368}, {"context": "lint", "app_id": -1},
+                                  {"context": "ext", "app_id": None}]}}}}
+        with mock.patch("shepherdr_task.github.gh", lambda *a, **k: (True, json.dumps(answers[a[1]]), "")):
+            self.assertEqual(mb.required_checks("o/r", "main"), {("check", 15368), ("lint", None), ("ext", None)})
+
     def test_two_workflows_jobs_of_the_same_name_are_each_their_own(self):
         """Two GitHub Actions workflows, each with a job named check: a newer green one never hides the other's failure;
         only a re-run of the same workflow's job replaces it"""
@@ -421,6 +448,33 @@ class DocsOnlyMerges(Base):
                 self.gh.checks[docs] = [run("fork-check", "SUCCESS", 8, wf="fork-check.yml")]
                 self.assertTrue(self.merge()[0], "reported green there: check is the code commit's")
 
+    def test_left_out_only_required_checks_gate_when_the_rules_name_some(self):
+        """As on GitHub's own merge button: with check required, fork-check (another workflow) failing, or not reported
+        yet on a docs commit, doesn't hold"""
+        self.gh.required = ["check"]
+        self.code("fork rules broken", run("check", "SUCCESS", 5), run("fork-check", "FAILURE", 6, wf="fork-check.yml"))
+        self.assertTrue(self.merge()[0])
+        self.next_pass()
+        self.docs()
+        self.assertTrue(self.merge()[0])
+
+    def test_a_known_red_stays_shown_while_another_check_waits(self):
+        """check failed on the code commit, the docs commit after it skipped check.yml: while fork-check hasn't reported
+        there yet, or still runs, the card keeps naming the failed check and linking its run"""
+        for required in (["check", "fork-check"], []):
+            with self.subTest(required=required):
+                self.next_pass()
+                self.gh.required = required
+                self.code("broken", run("check", "FAILURE", 5), run("fork-check", "SUCCESS", 6, wf="fork-check.yml"))
+                docs = self.docs()
+                ok, err, held = self.merge()
+                self.assertTrue(held)
+                self.assertRegex(err, r"^Waits: main is red since \d\d:\d\d \(check\)$")
+                self.assertEqual(self.task["base_wait"]["url"], RUN.format(5))
+                self.next_pass()
+                self.gh.checks[docs] = [run("fork-check", None, 8, wf="fork-check.yml", status="IN_PROGRESS")]
+                self.assertRegex(self.merge()[1], r"^Waits: main is red since \d\d:\d\d \(check\)$")
+
     def test_an_empty_history_holds_while_a_workflow_runs_on_pushes_to_main(self):
         """No check on the last SEEN commits, nothing required, never seen here: a base without CI only when no
         workflow at its newest commit runs on pushes to it (the first push that adds one, before its first run)"""
@@ -446,7 +500,8 @@ class DocsOnlyMerges(Base):
                            ("on:\n  push:\n    tags: ['v*']\n", False),
                            ("on:\n  push:\n    branches: ['rel/**', main]\n", True),
                            ("on:\n  schedule:\n    - cron: '0 0 * * *'\n", False),
-                           ("on: {push: {}}\n", None), ("on:\n  push:\n    branches: ['!x']\n", None), ("name: x\n", None)):
+                           ("on: {push: {}}\n", None), ("on:\n  push:\n    branches: ['main?']\n", None),
+                           ("on:\n  push:\n    branches: [ma+in]\n", None), ("on:\n  push:\n    branches: ['!x']\n", None), ("name: x\n", None)):
             self.assertEqual(push_runs(text, "main"), want, text)
 
     def test_every_way_to_write_the_triggers_is_read_or_unsure(self):
@@ -541,6 +596,8 @@ class DocsOnlyMerges(Base):
         self.assertIsNone(p(CHECK_YML.replace("paths-ignore", "paths"), "main"))
         self.assertIsNone(skipped_push.ignored("docs/a.md", p(CHECK_YML.replace("'docs/**'", "'!docs/keep.md'"), "main")),
                           "a negation is not read: never passed over")
+        for pat in ("docs/a?.md", "docs/a+.md"):
+            self.assertIsNone(skipped_push.ignored("docs/a.md", [pat]), "GitHub's ? and + aren't a shell's: not read")
         self.assertIsNone(p("on: [push]\n", "main"))
         self.assertIsNone(p("on:\n  pull_request:\n", "main"))
 

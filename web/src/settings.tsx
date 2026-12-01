@@ -167,7 +167,7 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
       <SRow label={<>Merge<Own place={place} own={own('merge')} k="merge" /><small>{nothingWords(lv.merge)} {QUEUE_OUT_WORDS}</small></>} wrap>
         <Seg label="Merge" values={MERGE.map((m) => m[1])} value={MERGE.find((m) => m[0] === lv.merge)?.[1] ?? MERGE[0]![1]} onChange={(v) => void set(place, 'merge', MERGE.find((m) => m[1] === v)![0])} />
       </SRow>
-      {/* fork #730: while a task's base branch is red on GitHub, nothing merges into it without the person's own Accept */}
+      {/* fork #730: while a task's base branch is red on GitHub, Shepherdr merges nothing into it without the person's own Accept (GitHub's merge queue can land one first) */}
       <MainBreaksRow place={place} lv={lv} own={own} />
       <SRow label={<>Proof<Own place={place} own={own('proof')} k="proof" /></>}><Tgl label="Proof" on={lv.proof} onChange={(v) => void set(place, 'proof', v)} /></SRow>
       {/* fork #551: who answers a task's questions, you or Shepherdr */}
