@@ -26821,3 +26821,91 @@ class MachineAlert(unittest.TestCase):
             with self.assertRaises(Fail) as e:
                 machine_alert.own_user()
         self.assertIn("belongs to another user", str(e.exception))
+
+
+class AssistantWaitWords(unittest.TestCase):
+    """dmalis/shepherdr#799: a wait that is its Assistant's (not handed up, before its deadline, its Assistant running)
+    reads as the Assistant's in show and list, never "Needs you" or "needs the person"; a handed-up one, one past its
+    deadline, or one with no Assistant running reads as the person's, as before. TypedAsks' real task list on disk; hc
+    and the space's Assistant are faked."""
+    run_cmd, add, task = Scheduled.run_cmd, Scheduled.add, Scheduled.task
+    edit, caller_now, ask, store_key = TypedAsks.edit, TypedAsks.caller_now, TypedAsks.ask, TypedAsks.store_key
+
+    def setUp(self):
+        TypedAsks.setUp(self)
+        import shepherdr_task.home as home
+        self.running = True
+        # its worker idle at its typed ask, as view reads it from hc (output.view's typed-ask override)
+        c, real = self.commands, self.commands.view
+
+        def view(s, t, live=None, helpers=()):
+            v = real(s, t, [], ())
+            for k in ("stopped_by", "stopped_why", "stopped_at", "stopped_turns"):
+                v.pop(k, None)
+            return {**v, "status": "needs", "needs": "reply", "why": t["ask"]["q"], "status_text": "Needs you"}
+        for p in (self.mock.patch.object(home, "assistant_in", lambda space: "t-assistant" if self.running and space else None),
+                  self.mock.patch.object(c, "view", view)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.edit(space="sp1")  # started in its space, as every running task is
+        self.ask("Merge it, or one targeted fix?", choice=["Merge", "One targeted fix"])
+
+    def shown(self):
+        out = self.io.StringIO()
+        with self.redirect(out):
+            self.commands.cmd_show(self.argparse.Namespace(folder=self.folder, json=False, id=self.ref, evidence=False))
+        return out.getvalue()
+
+    def listed(self):
+        out = self.io.StringIO()
+        with self.redirect(out):
+            self.commands.cmd_list(self.argparse.Namespace(folder=self.folder, json=False, all=False, archived=False))
+        return out.getvalue()
+
+    def test_the_assistants_wait_reads_as_the_assistants(self):
+        show, lst = self.shown(), self.listed()
+        for text in (show, lst):
+            self.assertNotIn("Needs you", text)
+            self.assertNotIn("needs the person", text)
+            self.assertIn("With Shepherdr", text)
+        self.assertIn("the Assistant is on it: Merge it, or one targeted fix?", show)
+        got = self.run_cmd(self.commands.cmd_show, id=self.ref, evidence=False)
+        self.assertEqual((got["status"], got["status_text"], got["owner"]), ("needs", "With Shepherdr", "assistant"))
+
+    def test_a_handed_up_wait_is_the_persons(self):
+        t = self.task(self.ref)
+        self.edit(wait={**t["wait"], "up": {"at": 1, "what": "Merge it?", "lead": t["wait"]["id"]}})
+        self.assertIn("needs the person: Merge it, or one targeted fix?", self.shown())
+        self.assertIn("Needs you", self.listed())
+
+    def test_past_its_deadline_or_with_no_assistant_it_is_the_persons(self):
+        t = self.task(self.ref)
+        self.edit(wait={**t["wait"], "deadline": 1})
+        self.assertIn("needs the person", self.shown())
+        self.edit(wait=t["wait"])
+        self.running = False
+        self.assertIn("needs the person", self.shown())
+        self.assertIn("Needs you", self.listed())
+
+    def test_a_settled_hand_up_is_back_with_the_assistant(self):
+        # the Assistant answered: its record keeps the hand-up settled, the wait not the person's
+        t = self.task(self.ref)
+        self.edit(wait={**t["wait"], "up": {"at": 1, "what": "x", "lead": t["wait"]["id"], "settled": 2, "by": "answer"}})
+        self.assertIn("the Assistant is on it", self.shown())
+
+    def test_the_seams_it_relies_on(self):
+        """dmalis/shepherdr#799's seams in upstream's code: show and list word each view through it, show's why line is
+        its, and the wait helpers and the Assistant lookup it reads keep their names and arguments."""
+        import inspect
+        import shepherdr_task.home as home
+        import shepherdr_task.output as output
+        import shepherdr_task.wait_record as wr
+        src = inspect.getsource(self.commands)
+        self.assertIn("v = assistant_wait.word(t, view(s, t, mine, helpers), on)", src)
+        self.assertIn("v = assistant_wait.word(t, view(s, t, live), assistant_wait.assistants())", src)
+        self.assertIn("text.append(assistant_wait.why_line(v))", src)
+        self.assertNotIn('f"needs the person: {v[\'why\']}"', src)
+        self.assertEqual(list(inspect.signature(home.assistant_in).parameters), ["space"])
+        self.assertEqual(list(inspect.signature(wr.inferred).parameters), ["v"])
+        self.assertEqual(list(inspect.signature(wr.open_wait).parameters), ["t"])
+        self.assertIn('word = v.get("status_text") or v["state"]', inspect.getsource(output.line))

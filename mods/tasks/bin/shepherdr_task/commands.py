@@ -65,6 +65,8 @@ def cmd_list(args):
     else:
         folders = [locate(args.folder)["folder"]]
     groups = []
+    from . import assistant_wait  # dmalis/shepherdr#799: a wait that is its Assistant's, worded so
+    on = assistant_wait.assistants()
     for folder in folders:
         if not os.path.isdir(folder):
             continue
@@ -85,7 +87,7 @@ def cmd_list(args):
                 mine, helpers = task_agents(s.key(t)) if t["state"] in ("running", "ready") else ([], [])
                 if mine:
                     refresh_sessions(s, t, mine)
-                v = view(s, t, mine, helpers)
+                v = assistant_wait.word(t, view(s, t, mine, helpers), on)
                 if t["state"] == "queued":
                     v["reason"] = queue_reason(s, t)
                 out.append(v)
@@ -477,7 +479,8 @@ def cmd_show(args):
         if busy_again(t, live):
             # #1489: its agent's own turn, as tick's back_pass() says it: Ready again once that turn changes nothing
             back_to_work(s, t, "its agent is at work again", auto=True)
-        v = view(s, t, live)
+        from . import assistant_wait  # dmalis/shepherdr#799: a wait that is its Assistant's, worded so
+        v = assistant_wait.word(t, view(s, t, live), assistant_wait.assistants())
         if t["state"] == "queued":
             v["reason"] = queue_reason(s, t)
         from .queue_stall import root_of, stuck  # dmalis/shepherdr#706: what can't start, for a task elsewhere after it
@@ -527,7 +530,7 @@ def cmd_show(args):
     if v.get("pr"):
         text.append(f"pull request: #{v['pr']['number']} {v['pr']['url']}")
     if v.get("why") and v["status"] == "needs":
-        text.append(f"needs the person: {v['why']}")
+        text.append(assistant_wait.why_line(v))
     if v.get("proof"):
         text.append(f"proof: {v['proof']['title']} ({v['proof']['id']})")
     if v.get("after_accept"):

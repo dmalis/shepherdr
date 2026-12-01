@@ -805,6 +805,8 @@ export const chats: Record<string, Chat> = Object.fromEntries(
       relay('to', 'Assistant on studio', 'Is the site build green again?', today(9, 23), { how: 'assistant', state: 'failed', why: "studio can't be reached" }),
       // dmalis/shepherdr#114: a wait the Assistant handles is the quiet grey tier; only a question card or a permission says Needs you
       { id: `m${++n}`, who: 'agent', news: { task: 'EV-13', ref: 'EV-13', event: 'waiting', needs: 'reply', mark: 'needs', what: 'waiting', text: 'Should locked levels show?' } },
+      // dmalis/shepherdr#799: a long ask the Assistant settles is one line with its gist; its words and choices open under it
+      { id: `m${++n}`, who: 'agent', news: { task: 'SHOP-25', ref: 'SHOP-25', event: 'waiting', needs: 'reply', mark: 'needs', what: 'waiting', text: '"Search suggestions as you type": review isn\'t fully green on 4c1d2e8 (2 findings left: a test name, a stale comment). Decide its landing: merge, merge and file a follow-up, or one targeted fix. · Choices: Merge / Merge and file a follow-up / One targeted fix' } },
       { id: `m${++n}`, who: 'agent', news: { task: 'SHOP-14', ref: 'SHOP-14', event: 'needs-you', needs: 'asks', mark: 'needs', what: 'needs the person', text: "Which provider should I switch to, Stripe or Adyen? I'd go with Stripe." } },
       ask('q-pay', '', byPay, ['Stripe', 'Adyen'], { other: true }),
       { id: `m${++n}`, who: 'agent', news: { task: 'vm:GARDEN-4', ref: 'GARDEN-4', event: 'needs-you', needs: 'asks', mark: 'needs', what: 'needs the person', text: 'I need an image library to resize the photos.' } },

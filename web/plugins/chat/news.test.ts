@@ -40,8 +40,9 @@ test("a wait Shepherdr handles reads as its quiet tier, never Needs you", () => 
     .toBe(`${S} · Done? Shall I open the pull request?`)
   // a stop on an error: its error text
   expect(newsRow(kind('failed', '"Research" failed: Agent stopped', 'stopped'), 'Research')?.label).toBe(`${S} · Agent stopped`)
-  // longer words wait behind the fold, the label still the tier's
-  expect(newsRow(kind('waiting', `"Research" is waiting: ${LONG}`, 'reply'), 'Research')).toEqual({ label: S, body: LONG.trim() })
+  // longer words wait behind the fold, the label the tier's and their gist (dmalis/shepherdr#799)
+  expect(newsRow(kind('waiting', `"Research" is waiting: ${LONG}`, 'reply'), 'Research'))
+    .toEqual({ label: `${S} · The proof was listed under the scratchpad folder, so ready said there was no…`, body: LONG.trim() })
   expect(newsRow(kind('waiting', '"Research" is waiting', 'reply'), 'Research')).toEqual({ label: S, body: '' })
 })
 

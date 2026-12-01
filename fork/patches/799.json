@@ -1,0 +1,18 @@
+{
+  "issue": 799,
+  "name": "Assistant's waits stay quiet",
+  "files": [
+    "web/plugins/chat/news.ts",
+    "web/plugins/chat/assistant-waits.test.ts",
+    "web/plugins/chat/news.test.ts",
+    "web/demo/data.ts",
+    "mods/tasks/bin/shepherdr_task/assistant_wait.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "test/test_shepherdr_task.py"
+  ],
+  "tests": [
+    "web/plugins/chat/assistant-waits.test.ts",
+    "web/plugins/chat/news.test.ts",
+    "test/test_shepherdr_task.py::AssistantWaitWords"
+  ]
+}

@@ -26,6 +26,28 @@ function tierOf(n: News, theirs: boolean): Tier {
   return forAssistant(n.needs) ? 'shepherdr' : 'person'
 }
 
+/** a gist's most characters on the row */
+const GIST = 80
+
+/** dmalis/shepherdr#799: a wait Shepherdr handles is one collapsed line, as Slack's and GitHub's timeline events are: its
+ *  tier and the gist of its words, never its choices laid out (they are the Assistant's to pick). Its words open under
+ *  the fold. The gist: the task's title said again dropped, the words before " · " (Choices, review left), cut at
+ *  their first clause when still long, else on a word with "…". */
+function quiet(text: string, title: string): NewsRow {
+  // the title as the chat names it ("the task Doc links"), quoted again at the start: '"Doc links": review ...'
+  const q = /^"([^"]+)":? /.exec(text)
+  const words = (q && title && (title === q[1] || title.endsWith(` ${q[1]}`)) ? text.slice(q[0].length) : text).trim()
+  let gist = words.split(' · ')[0]!.trim()
+  if (gist.length > GIST) {
+    const clause = gist.search(/[.?!] | \(|: |; /)
+    // a question keeps its mark; a stop, colon or semicolon goes
+    if (clause > 0 && clause < GIST) gist = gist.slice(0, '?!'.includes(gist[clause]!) ? clause + 1 : clause)
+  }
+  if (gist.length > GIST) gist = `${gist.slice(0, GIST).replace(/\s+\S*$/, '').replace(/[\s,;:.]+$/, '')}…`
+  gist = cap(gist)
+  return { label: tierLabel('shepherdr', gist || undefined), body: gist === words ? '' : cap(words) }
+}
+
 /** null: nothing to draw (the app shows started, ready and done by itself, from the task's status). theirs: its task
  *  waits on the person now (needs-you.ts waitsOnPerson) */
 export function newsRow(n: News, title: string, theirs = false): NewsRow | null {
@@ -38,6 +60,7 @@ export function newsRow(n: News, title: string, theirs = false): NewsRow | null 
     // the "you" in news is the Assistant: a wait reads by whose it is, never "Needs you" unless it is the person's
     const text = OLD_STOCK[said] ?? said
     const tier = tierOf(n, theirs)
+    if (tier === 'shepherdr') return quiet(text, title)
     return text.length <= SHORT ? { label: tierLabel(tier, text), body: '' } : { label: tierLabel(tier), body: text }
   }
   const head = cap(what)
