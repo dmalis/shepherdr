@@ -79,7 +79,10 @@ def cmd_list(args):
                 print(e, file=sys.stderr)
                 continue
             out = []
-            archived = sum(1 for t in s.data["tasks"] if t.get("archived"))
+            # dmalis/shepherdr#821: archived Done tasks that left the list are read only when listed, else counted
+            if args.archived:
+                s.archived_tasks()
+            archived = sum(1 for t in s.data["tasks"] if t.get("archived")) + s.archived_left()
             for t in s.data["tasks"]:
                 if bool(t.get("archived")) != args.archived:
                     continue

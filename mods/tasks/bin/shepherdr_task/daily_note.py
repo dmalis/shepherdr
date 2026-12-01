@@ -193,7 +193,7 @@ def daily_pass(report, folder=None, at=None):
         return
     st = read_state()
     for p in store_files(folder):
-        d = read_list(p)
+        d = read_list(p, archived=True)   # dmalis/shepherdr#821: a task archived since landing still says it landed
         where = (d or {}).get("folder")
         if not d or not where or not os.path.isdir(where):
             continue

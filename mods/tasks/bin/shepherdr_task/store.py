@@ -157,6 +157,96 @@ def move_artifacts(old_folder, old_slug, loc):
         os.unlink(source)
 
 
+# ---- the archive (dmalis/shepherdr#821) -------------------------------------------------------------------------------
+# A busy repo's list grew past 8 MiB in days: every done task kept its whole record (brief, reviews, pull request text)
+# in the live list. Now the list keeps a light row for a done task, and its long texts (KEPT_APART) live in the archive,
+# a folder beside the list (.archive/<slug>/<id>.json, one file a task); a Done task that is archived leaves the list
+# whole, into its file there. The Store puts each task back together when it opens a list, and read_list() when it
+# reads one, so every reader gets a task whole as before; the Store alone writes the archive (save()), the archive
+# first and the list after, so a crash between the two loses nothing (the list wins over a file the list still has).
+# Turned down: one archive file a list (every open would read every task ever archived), and lazy loading (hundreds
+# of readers use a done task's fields; each would have to ask for it). The service reads the same files
+# (core/tasklists.js, READ_CHANGES).
+KEPT_APART = ("prompt", "reviews", "review_launches", "pr_body", "details", "shepherdr_update", "review_reviewer",
+              "vision_note", "brief_review", "agents_md", "pr_note")
+IN_ARCHIVE = "in_archive"   # a light row's mark: its long texts are in its archive file
+
+
+def archive_dir(path):
+    """The archive beside the list at path: one file a task."""
+    return os.path.join(os.path.dirname(path), ".archive", os.path.basename(path)[:-5])
+
+
+def archive_file(path, task_id):
+    return os.path.join(archive_dir(path), f"{task_id}.json")
+
+
+def archived_ids(path):
+    """The ids that have a file in the list's archive."""
+    try:
+        names = os.listdir(archive_dir(path))
+    except OSError:
+        return []
+    return [int(n[:-5]) for n in names if n.endswith(".json") and n[:-5].isdigit()]
+
+
+def _read_record(path, task_id):
+    """(the record in its archive file, its text) or (None, None)."""
+    try:
+        with open(archive_file(path, task_id)) as f:
+            text = f.read()
+        rec = json.loads(text)
+    except (OSError, ValueError):
+        return None, None
+    return (rec, text) if isinstance(rec, dict) and rec.get("id") == task_id else (None, None)
+
+
+def put_together(path, d):
+    """The light rows of list d (read from path) made whole from the archive, in place. -> {id: file text} read."""
+    kept = {}
+    for t in d.get("tasks") or []:
+        if not (isinstance(t, dict) and t.pop(IN_ARCHIVE, None)):
+            continue
+        rec, text = _read_record(path, t.get("id"))
+        if rec is not None:
+            kept[t["id"]] = text
+            t.update({k: rec[k] for k in KEPT_APART if k in rec and k not in t})
+    return kept
+
+
+def archived_records(path, live_ids, skip=()):
+    """The archived tasks that left the list at path, whole: {id: (record, file text)}, those the list doesn't hold
+    itself (the list wins) and not in skip."""
+    out = {}
+    for i in sorted(set(archived_ids(path)) - set(live_ids) - set(skip)):
+        rec, text = _read_record(path, i)
+        if rec is not None and rec.get("archived") and isinstance(rec.get("title"), str):
+            out[i] = (rec, text)
+    return out
+
+
+def split(tasks):
+    """A list's tasks as saved: (the list's rows, {id: archive record})."""
+    rows, files = [], {}
+    for t in tasks:
+        if not isinstance(t, dict) or t.get("state") != "done" or type(t.get("id")) is not int:
+            rows.append(t)
+        elif t.get("archived"):
+            files[t["id"]] = t
+        else:
+            apart = {k: t[k] for k in KEPT_APART if k in t}
+            if apart:
+                files[t["id"]] = {"id": t["id"], **apart}
+                rows.append({**{k: v for k, v in t.items() if k not in KEPT_APART}, IN_ARCHIVE: True})
+            else:
+                rows.append(t)
+    return rows, files
+
+
+def record_text(rec):
+    return json.dumps(rec, separators=(",", ":"))
+
+
 def remote_repo(folder):
     """GitHub's owner/name from the git remote, with no network or credentials."""
     ok, out, _ = git(folder, "remote", "-v")
@@ -359,6 +449,7 @@ class Store:
         self.slug, self.path, self.moved = resolve_store(loc["folder"])
         self.dirty = self.read_only = False
         self.read_as = None   # the list as read or saved last (save() writes when it differs)
+        self.kept = {}   # dmalis/shepherdr#821: {task id: its archive file's text, as read or written last}
         self.wait = wait  # seconds a change waits for the lock before it gives up (None: as long as it takes)
         self.taken = []  # kept status lines claimed (take_progress()), removed once a save has applied them
         # dmalis/shepherdr#599: the last confirmed save's (revision, operation_id); the save failure that ended this
@@ -395,6 +486,8 @@ class Store:
             try:
                 with open(source) as f:
                     self.data = json.load(f)
+                if is_task_list(self.data):
+                    self.kept = put_together(source, self.data)
                 if source != self.path:
                     self.slug, self.path = os.path.basename(source)[:-5], source
             except FileNotFoundError:
@@ -521,6 +614,10 @@ class Store:
         if old_folder != folder and any(t.get("worktree") for t in d["tasks"]):
             git(folder, "worktree", "repair")
         if source != self.path:
+            # dmalis/shepherdr#821: its archive first, so the list never names files that aren't beside it
+            if os.path.isdir(archive_dir(source)) and not os.path.exists(archive_dir(self.path)):
+                os.makedirs(os.path.dirname(archive_dir(self.path)), exist_ok=True)
+                os.replace(archive_dir(source), archive_dir(self.path))
             os.replace(source, self.path)
         repo = remote_repo(folder)
         d.update(folder=folder, name=self.loc["name"], slug=self.slug,
@@ -537,7 +634,63 @@ class Store:
     def text(self):
         # compact (#1175: the panels read every list through one capped exec; indented, a busy list was
         # a third spaces); ASCII-escaped still, since readers open it in the locale's encoding
-        return json.dumps(self.data, separators=(",", ":"))
+        return self.as_saved()[0]
+
+    def as_saved(self):
+        """dmalis/shepherdr#821: (the list's text as saved, {id: archive file text} for each file that differs from what
+        is on disk, [ids whose file goes]: tasks back in the list whole, or removed)."""
+        rows, files = split(self.data.get("tasks") or [])
+        text = json.dumps({**self.data, "tasks": rows}, separators=(",", ":"))
+        files = {i: record_text(rec) for i, rec in files.items()}
+        return text, {i: x for i, x in files.items() if self.kept.get(i) != x}, [i for i in self.kept if i not in files]
+
+    def archived_tasks(self):
+        """dmalis/shepherdr#821: every archived task that left the list, whole, now among this open's tasks (a change to
+        one is saved as any other)."""
+        ids = [t.get("id") for t in self.data.get("tasks") or [] if isinstance(t, dict)]
+        got = archived_records(self.path, ids)
+        for i, (rec, text) in got.items():
+            self.pull(rec, text)
+        return [t for t in self.data["tasks"] if isinstance(t, dict) and t.get("archived")]
+
+    def pull(self, rec, text):
+        """An archived task read from the archive, among this open's tasks: as if it had been read with the list (not
+        new to analytics)."""
+        self.data["tasks"].append(rec)
+        self.kept[rec["id"]] = text
+        if self.before is not None:
+            self.before.update(analytics.snapshot([rec]))
+
+    def archived_left(self):
+        """How many archived tasks have left the list and aren't among this open's tasks (read without opening them)."""
+        ids = {t.get("id") for t in self.data.get("tasks") or [] if isinstance(t, dict)}
+        return sum(1 for i in archived_ids(self.path) if i not in ids)
+
+    def file_away(self, files):
+        """The archive's changed files written, each confirmed on disk, before the list (dmalis/shepherdr#821)."""
+        if files:
+            os.makedirs(archive_dir(self.path), exist_ok=True)
+        for i, text in files.items():
+            try:
+                durable.replace(archive_file(self.path, i), text + "\n", self.top())
+            except durable.Failed as e:
+                self.failed = durable.NotSaved(
+                    f"Not saved: the task list for {self.loc['name']} couldn't be saved: its archive "
+                    f"({archive_dir(self.path)}) couldn't be written ({e.err.strerror or e.err}). The list on disk is as "
+                    f"it was. {OUTSIDE}")
+                raise self.failed
+            self.kept[i] = text
+
+    def let_go_of(self, ids):
+        """Archive files no longer needed, once the list that holds their tasks whole (or without them) is saved."""
+        for i in ids:
+            try:
+                os.remove(archive_file(self.path, i))
+            except FileNotFoundError:
+                pass
+            except OSError:
+                continue   # still there: the list wins over it, and a later save tries again
+            self.kept.pop(i, None)
 
     def take_lock(self):
         try:
@@ -624,8 +777,8 @@ class Store:
             return None
         if self.lock and self.take_progress():
             self.dirty = True
-        text = self.text()
-        wrote = self.dirty or text != self.read_as
+        text, files, gone = self.as_saved()
+        wrote = self.dirty or text != self.read_as or bool(files) or bool(gone)
         receipt = None
         if wrote:
             receipt = self.commit()
@@ -658,7 +811,14 @@ class Store:
         rev = (rev if type(rev) is int and rev > 0 else 0) + 1
         op = uuid.uuid4().hex
         d["revision"], d["operation_id"] = rev, op
-        text = self.text()
+        text, files, gone = self.as_saved()
+        try:
+            self.file_away(files)
+        except durable.SaveError:
+            d.pop("revision", None)
+            d.pop("operation_id", None)
+            d.update(before)
+            raise
         try:
             durable.replace(self.path, text + "\n", self.top())
         except durable.Failed as e:
@@ -684,6 +844,7 @@ class Store:
             raise self.failed
         self.dirty, self.read_as = False, text
         self.receipt = durable.receipts[self.path] = (rev, op)
+        self.let_go_of(gone)
         return self.receipt
 
     def confirm(self):
@@ -755,15 +916,24 @@ class Store:
                     f"for slow work, so nothing it did after that was saved (what it saved before is kept). {OUTSIDE}")
                 raise self.failed
             if fresh is not None:
+                kept = put_together(self.path, fresh)
                 mine = {t.get("id"): t for t in self.data.get("tasks") or []}
                 tasks = []
                 for t in fresh["tasks"]:
-                    old = mine.get(t.get("id")) if isinstance(t, dict) else None
+                    old = mine.pop(t.get("id"), None) if isinstance(t, dict) else None
                     if old is not None:
                         old.clear()
                         old.update(t)
                         t = old
                     tasks.append(t)
+                # dmalis/shepherdr#821: an archived task that left the list, read whole before, stays the same object
+                ids = {t.get("id") for t in tasks if isinstance(t, dict)}
+                for i, (rec, text) in archived_records(self.path, ids, skip=set(archived_ids(self.path)) - set(mine)).items():
+                    mine[i].clear()
+                    mine[i].update(rec)
+                    tasks.append(mine[i])
+                    kept[i] = text
+                self.kept = kept
                 fresh["tasks"] = tasks
                 self.data.clear()
                 self.data.update(fresh)
@@ -820,6 +990,13 @@ class Store:
             for t in self.data["tasks"]:
                 if t["id"] == n:
                     return t
+            # dmalis/shepherdr#821: an archived task that left the list, read from the archive
+            rec, text = _read_record(self.path, n)
+            if rec is not None and rec.get("archived") and isinstance(rec.get("title"), str):
+                self.pull(rec, text)
+                return rec
+        if self.archived_left():
+            self.archived_tasks()   # a title names any task, archived ones too, as before they left the list
         hits = by_title(self.data["tasks"], ref)
         if len(hits) == 1:
             return hits[0]
@@ -930,9 +1107,17 @@ def other_repo_words(path, d, pid):
             "move its list out of the way. Then try again.")
 
 
-def read_list(p):
+def read_list(p, archived=False):
+    """The file at p, read (None: not there or not JSON). A task list comes whole: its done tasks' long texts put back
+    from the archive (dmalis/shepherdr#821); archived: with its archived tasks that left the list too."""
     try:
         with open(p) as f:
-            return json.load(f)
+            d = json.load(f)
     except (OSError, ValueError):
         return None
+    if is_task_list(d):
+        put_together(p, d)
+        if archived:
+            ids = [t.get("id") for t in d["tasks"] if isinstance(t, dict)]
+            d["tasks"] += [rec for rec, _ in archived_records(p, ids).values()]
+    return d

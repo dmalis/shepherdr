@@ -48,7 +48,7 @@ def tasks_here():
     except OSError:
         return out
     for path in paths:
-        d = store.read_list(path)
+        d = store.read_list(path, archived=True)   # dmalis/shepherdr#821: archived ones that left the list too
         if not store.is_task_list(d):
             continue
         pre = (d.get("prefix") or store.auto_prefix(os.path.basename(d["folder"]))).upper()

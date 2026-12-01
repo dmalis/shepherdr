@@ -6,15 +6,17 @@ import re
 from .base import hc_json, now
 from .settings import settings_for
 from .agents import status_word
-from .store import locate, read_list, Store, store_files
+from .store import archived_ids, locate, read_list, Store, store_files
 
 
 # ---- archive --------------------------------------------------------------------------------
 # Done tasks archive themselves after a while (Shepherdr settings > Tasks > Archive Done after:
-# tasks.archive_after, in days; 0 or "off": never). Metadata only: an archived task keeps its
-# record, chat and summary, and leaves every list and count (the Tasks panel's Archived row shows
-# it, `list --archived` lists it). Its agent at work again (someone wrote to it), or a command that
-# puts the task back to work, brings it back; its week then starts again.
+# tasks.archive_after, in days; 0 or "off": never). An archived task keeps its record, chat and
+# summary, and leaves every list and count (the Tasks panel's Archived row shows it, `list --archived`
+# lists it). dmalis/shepherdr#821: an archived Done task's record leaves the list file too, into the
+# archive beside it (store.py, "the archive"); the Store reads it back for whoever asks. Its agent at
+# work again (someone wrote to it), or a command that puts the task back to work, brings it back; its
+# week then starts again.
 
 def archive_after_ms(value):
     """Archive Done after as ms; None when off (0, "off", or not a number of days)."""
@@ -54,7 +56,9 @@ def archive_pass(report, folder=None):
     for p in store_files(folder):
         d = read_list(p)
         tasks = (d or {}).get("tasks") or []
-        if not d or not os.path.isdir(d.get("folder") or "") or not any(t.get("state") == "done" or t.get("archived") for t in tasks):
+        # archived Done tasks that left the list (only their ids: one whose agent works again is read whole below)
+        out = sorted(set(archived_ids(p)) - {t.get("id") for t in tasks})
+        if not d or not os.path.isdir(d.get("folder") or "") or not (out or any(t.get("state") == "done" or t.get("archived") for t in tasks)):
             continue
         ms = archive_after_ms(settings_for(_Folder(d["folder"]))["tasks"].get("archive_after"))
         slug = os.path.basename(p)[:-5]
@@ -71,9 +75,12 @@ def archive_pass(report, folder=None):
 
         if busy is None:
             busy = busy_task_keys()
-        if not any(due(t) or back(t) for t in tasks):
+        woke = [i for i in out if f"{slug}#{i}" in busy]
+        if not woke and not any(due(t) or back(t) for t in tasks):
             continue
         with Store(locate(d["folder"])) as s:
+            for i in woke:
+                s.find(i)   # among the open's tasks, so back() sees it
             for t in s.data["tasks"]:
                 if back(t):
                     unarchive(s, t)
