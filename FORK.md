@@ -83,14 +83,16 @@ test rules. Its two exceptions to AGENTS.md:
 
 ## Work moves by milestone
 
-Work goes in order, so the core settles before more is built on it (#810 may make this a product feature later).
-- **Every issue belongs to one milestone** on dmalis/shepherdr (`gh issue edit <n> -R dmalis/shepherdr --milestone
-  "<title>"`). Titles are numbered ("2 · Prove it"), and each description says when it is done.
-- **Tasks start only from the open milestone with the lowest number.** It is done when all its issues have landed;
-  then the next starts on its own, without waiting for the person. One that is a talk with them (a walkthrough)
-  waits for them by nature.
+Work goes in order, so the core settles before more is built on it (the product version may come later:
+[#810](https://github.com/dmalis/shepherdr/issues/810)).
+- **Every issue the Assistant files or works on belongs to one milestone** on dmalis/shepherdr (`gh issue edit <n> -R
+  dmalis/shepherdr --milestone "<title>"`). Titles are numbered ("2 · Prove it"); each description says when it is done.
+- **Tasks start only from the open milestone with the lowest number,** save the two exceptions below. It is done when
+  all its issues have landed: the Assistant closes it, and the next starts on its own, without waiting for the person.
+  One that is a talk with them (a walkthrough) waits for them by nature.
 - **A new ask joins a milestone,** and the Assistant names which in one line: the current one if it belongs there, a
-  later one otherwise. It starts at once only if it stops all work, or the person says it's for now.
+  later one otherwise. It starts at once, keeping its milestone, only if it stops all work or the person says it's
+  for now.
 - **A module being rebuilt** (fork/specs/deep-modules.md) is changed only by its rebuild task: an ask in its area joins
   that task. A fix made before its rebuild starts carries a test of what the person sees, added to the rebuild's spec
   as a must-keep, so the rebuild can't lose it.
