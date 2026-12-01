@@ -564,7 +564,9 @@ def main():
     c.add_argument("--left", help="your best guess of how long is left: 5m, 90s, 1h30m; on every status, the first too (a rough guess beats none)")
     c = cmd("alert", cmd_alert, "tell the person something that can't wait: a toast and a sound. A task's agent's, or one "
             "--task names (a hand-up: that task's wait is the person's now), reaches them; any other stays in the bell: "
-            "alert \"Deploy is down\" --body \"why\"", id=False)
+            "alert \"Deploy is down\" --body \"why\". From no agent's terminal (a systemd or cron timer), it is this "
+            "machine's own alert, in the bell only: the same title again updates it, --settled with its title clears it. "
+            "It runs as the machine's user: a root timer calls it via runuser -u <user> -- ~<user>/.local/bin/shepherdr-task alert … (its full path: a timer's PATH is short)", id=False)
     c.add_argument("title", nargs="?", default="", help="what can't wait, a few words (for a hand-up: the one-line ask)")
     c.add_argument("--body", help="why, a line or two")
     c.add_argument("--task", action="append", help="the task it's about: hands its wait up to the person (repeat it for one "
@@ -575,7 +577,8 @@ def main():
     c.add_argument("--choice", action="append", help="with --task or --ask: an answer its card offers as a button (up to 4, 40 "
                                                      "characters each; with --ask, your recommendation first)")
     c.add_argument("--settled", action="store_true", help="with --task: take the hand-up back (you have the answer); with "
-                                                          "--ask <id>: withdraw that question")
+                                                          "--ask <id>: withdraw that question; from no agent's terminal, "
+                                                          "with a title: clear this machine's alert of that title")
     # dmalis/shepherdr#756 (shepherdr_task/person_ask.py): the Assistant's own question, a card that never holds its turn
     c.add_argument("--ask", nargs="?", const="", metavar="ID",
                    help="Assistant: ask the person your own question as a card under Needs you; returns at once, their answer "

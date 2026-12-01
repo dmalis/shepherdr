@@ -1195,6 +1195,11 @@ def cmd_scheduler(args):
         say(args, {"running": True}, "Another scheduler is running.")
         return
     started = script_hash()
+    try:
+        from .machine_alert import restore   # dmalis/shepherdr#783: this machine's own alerts, on its new terminal
+        restore()
+    except Exception:  # never stops the scheduler
+        pass
     on_layout = WHERE.migrated
     test = bool(os.environ.get("SHEPHERDR_TASK_STORE"))
     with open(os.path.join(STORE, ".scheduler.json"), "w") as f:

@@ -1,0 +1,18 @@
+{
+  "issue": 783,
+  "name": "Machine alerts from timers",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/machine_alert.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
+    "mods/tasks/bin/shepherdr_task/scheduler.py",
+    "mods/tasks/bin/shepherdr_task/automations.py",
+    "service/push.ts",
+    "service/inbox.ts",
+    "docs/install.md"
+  ],
+  "tests": [
+    "test/test_shepherdr_task.py::MachineAlert",
+    "service/machine-alert.test.ts"
+  ]
+}
