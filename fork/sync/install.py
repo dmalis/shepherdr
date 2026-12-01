@@ -40,6 +40,8 @@ HOLD_LINE = "held by the fork's sync until its health check passes: run shepherd
 HOLD_VAR = "SHEPHERDR_KEEP_SYNC_HOLD"            # on the update only: the hold patch keeps the installer off the hold
 PIPELINE_CODE = ("fork/bin", "fork/sync")        # what a rehearsal covers
 UNKNOWN_AFTER_S = 40 * 60                         # an update still running this long after it began: unknown
+LATE = (f"it may not have been asked for, and its state can't be read {UNKNOWN_AFTER_S // 60} minutes after "
+        "it was recorded; nothing was asked again")     # an unmarked ask past its time (never_sent, #739 review)
 # The rehearsal's test flag (fork/bin/rehearse, its forced failure): health on a candidate fails before its doctor, so
 # the rollback runs. Only on a scratch root: the real home never reads it.
 FORCE_HEALTH_FAIL = "FORK_SYNC_FORCE_HEALTH_FAIL"
@@ -868,16 +870,21 @@ def ask_once(p, s, key, run_key, folder):
     return ask
 
 
-def never_sent(s, ask, step):
+def never_sent(s, ask, step, now=time.time):
     """dmalis/shepherdr#738: an ask whose call died between its record and the call. True when it was never marked
     sent (an older record has no `sent`: taken as made) and no update has begun since it; one that has is this one.
     An unmarked ask whose update's state can't be read is refused with `wait`, the phase as it was: read as
-    sent, an older update would be taken for its failure; read as unsent, it could be asked twice.
-    -> (unsent, the state it read: read_outcome's first look, never read twice (#739); None when it read none)."""
+    sent, an older update would be taken for its failure; read as unsent, it could be asked twice. Only until
+    UNKNOWN_AFTER_S after the ask, as read_outcome's unread state (#739 review): then it is "late", and the caller
+    breaks, saying why, with nothing asked again.
+    -> (unsent | "late", the state it read: read_outcome's first look, never read twice (#739); None when it read
+    none)."""
     if not ask or ask.get("sent") is not False:
         return False, None
     u = update_status(s, ask["task"], ask["folder"])
     if u is None:
+        if now() * 1000 - ask["asked"] >= UNKNOWN_AFTER_S * 1000:
+            return "late", None
         raise Refused(f"the {step}'s update may not have been asked for, and its state can't be read: call {step} "
                       "again", outcome="wait", gate="resume")
     at = u.get("at")
@@ -1543,7 +1550,11 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
     if phase not in ("installing", "installed", "rolling-back") or not ins.get("sha") or ins.get("sha") != cand:
         raise Refused(f"nothing to roll back (phase {phase or 'none'})", outcome="stop")
     base_sha = ins.get("baseline") or base.get("sha")
-    unsent, read = never_sent(s, rb.get("ask"), "rollback") if phase == "rolling-back" else (False, None)
+    unsent, read = never_sent(s, rb.get("ask"), "rollback", now) if phase == "rolling-back" else (False, None)
+    if unsent == "late":
+        why = f"the rollback's update has no outcome: {LATE}"
+        broken(p, cand, base_sha, "the rollback's update", why=why)
+        raise Refused(why, outcome="broken")
     if unattended and (not rb.get("ask") or unsent):
         try:
             changed = hooks_would_change(s, s.folder, base_sha)
@@ -1602,8 +1613,9 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
     with state.locked(p) as st:
         st["rollback"] = dict(st.get("rollback") or {}, update=seen)
     if got != "ok":
-        broken(p, cand, base_sha, "the rollback's update")
-        raise Refused(f"the rollback's update {no_outcome(got, seen)}", outcome="broken", update=seen)
+        why = f"the rollback's update {no_outcome(got, seen)}"
+        broken(p, cand, base_sha, "the rollback's update", why=why)
+        raise Refused(why, outcome="broken", update=seen)
     crossed = s.live and crossed_rename(s.folder, base_sha, cand)
     # back before upstream's rename: the running terminals' task labels as the baseline reads them, before its health
     labels = restore_labels(s) if crossed else None
@@ -1704,14 +1716,16 @@ def rollback_checks(s, run_key, folder, cand, base_sha, env=None):
     return None
 
 
-def broken(p, cand, base_sha, step, health=None):
-    """Unknown: rollback failed. Both SHAs quarantined; the lease stays; only the person clears the phase."""
+def broken(p, cand, base_sha, step, health=None, why=None):
+    """Unknown: rollback failed. Both SHAs quarantined; the lease stays; only the person clears the phase. `why`: the
+    update's own words, in fixed words, for finish's alert (#739 review)."""
     with state.locked(p) as st:
         if cand:
             state.quarantine(st, cand, (st.get("install") or {}).get("failed") or step)
         if base_sha:
             state.quarantine(st, base_sha, step)
-        st["rollback"] = dict(st.get("rollback") or {}, failed=step, **({"health": health} if health else {}))
+        st["rollback"] = dict(st.get("rollback") or {}, failed=step, **({"health": health} if health else {}),
+                              **({"why": why} if why else {}))
         state.set_phase(st, "broken")
 
 
@@ -1774,7 +1788,11 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
                                    "update": None, "took_lease": run_key if took else None}
         arm_watchdog(p, os.getcwd(), s.live)
     target, left = rb["sha"], rb.get("from")
-    unsent, read = never_sent(s, rb.get("ask"), "recover") if resumed else (False, None)
+    unsent, read = never_sent(s, rb.get("ask"), "recover", now) if resumed else (False, None)
+    if unsent == "late":
+        why = f"the recover's update has no outcome: {LATE}"
+        recover_broken(p, left, target, "the recover's update", why=why)
+        raise Refused(why, outcome="broken")
     if not rb.get("ask"):
         if not folder_at(s, left, target):
             recover_broken(p, left, target, "the install folder changed during the recover")
@@ -1816,8 +1834,9 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
     with state.locked(p) as st:
         st["rollback"] = dict(st.get("rollback") or {}, update=seen)
     if got != "ok":
-        recover_broken(p, left, target, "the recover's update")
-        raise Refused(f"the recover's update {no_outcome(got, seen)}", outcome="broken", update=seen)
+        why = f"the recover's update {no_outcome(got, seen)}"
+        recover_broken(p, left, target, "the recover's update", why=why)
+        raise Refused(why, outcome="broken", update=seen)
     was = (rb.get("before") or {}).get("hooks") or {}
     now_h = hook_shas(s)
     changed = [f for f in HOOK_FILES if now_h.get(f) != was.get(f)]
@@ -1912,14 +1931,15 @@ def recover_resume_checks(s, run_key, folder, rb, env=None):
     return None
 
 
-def recover_broken(p, left, target, step, health=None):
+def recover_broken(p, left, target, step, health=None, why=None):
     """The recover failed: as rollback's broken, both SHAs quarantined (the install it left and the recovery point),
     the lease kept, and only the person clears the phase."""
     with state.locked(p) as st:
         if left:
             state.quarantine(st, left, RECOVER_STEP)
         state.quarantine(st, target, step)
-        st["rollback"] = dict(st.get("rollback") or {}, failed=step, **({"health": health} if health else {}))
+        st["rollback"] = dict(st.get("rollback") or {}, failed=step, **({"health": health} if health else {}),
+                              **({"why": why} if why else {}))
         state.set_phase(st, "broken")
 
 

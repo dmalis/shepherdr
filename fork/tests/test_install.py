@@ -14,6 +14,7 @@ import contextlib  # noqa: E402
 import io  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
+import shlex  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
@@ -1171,6 +1172,21 @@ class Recover(World):
         self.assertEqual(self.rollback()["outcome"], "rolled-back")
         self.assertEqual(len(self.asks()), 2, "asked once")
 
+    def test_an_unsent_recover_ask_unread_past_its_time_limit_is_broken(self):
+        """#739 review: as a rollback's, a recover's unmarked ask unread 40 minutes on is broken, never asked again."""
+        self.set(plan=["ok"])
+        with mock.patch.object(install, "ask_update", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.recover()
+        asked = self.st()["rollback"]["ask"]["asked"] / 1000
+        with Resume.unread_at(self, 1, always=True), self.assertRaises(Refused) as e:
+            self.recover(now=lambda: asked + 39 * 60)
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"]), ("wait", "rolling-back"))
+        with Resume.unread_at(self, 1, always=True), self.assertRaises(Refused) as e:
+            self.recover(now=lambda: asked + 41 * 60)
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"], len(self.asks())), ("broken", "broken", 1))
+        self.assertIn("the recover's update has no outcome", self.st()["rollback"]["why"])
+
     def test_a_recover_found_ok_then_one_failed_read_is_not_broken(self):
         """#739: the recover died after its ask; the next call's never_sent finds the update ok, and a read right after
         it fails: that read is never made, the ok is the outcome."""
@@ -1538,6 +1554,25 @@ class Resume(World):
                          ("wait", "rolling-back", 1))
         out = self.rollback()
         self.assertEqual((out["outcome"], self.st()["phase"], len(self.asks())), ("rolled-back", "rolled-back", 2))
+
+    def test_an_unsent_rollback_ask_unread_past_its_time_limit_is_broken_saying_why(self):
+        """#739 review: an unmarked ask whose state can't be read waits only until 40 minutes after it was recorded,
+        as a sent one's; then broken, saying why, nothing asked again, and the run's finish alerts with the reason."""
+        self.died_between_its_record_and_its_ask()
+        asked = self.st()["rollback"]["ask"]["asked"] / 1000
+        with self.unread_at(1, always=True), self.assertRaises(Refused) as e:
+            self.rollback(now=lambda: asked + 39 * 60)
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"]), ("wait", "rolling-back"))
+        with self.unread_at(1, always=True), self.assertRaises(Refused) as e:
+            self.rollback(now=lambda: asked + 41 * 60)
+        self.assertEqual((e.exception.fields["outcome"], self.st()["phase"], len(self.asks())), ("broken", "broken", 1))
+        self.assertIn("can't be read 40 minutes after it was recorded; nothing was asked again", e.exception.why)
+        self.assertIn(e.exception.why, self.st()["rollback"]["why"])
+        with mock.patch.object(gate, "fetch_for_finish"), mock.patch.object(gate, "branch_problem"):  # no worktree here
+            out = gate.finish(self.p, self.RUN, self.space, self.space)
+        self.assertEqual(out["outcome"], "unknown")
+        self.assertIn("; the rollback's update has no outcome: it may not have been asked for", out["told"])
+        self.assertEqual(shlex.split(out["before"][0])[-2:], ["--body", out["told"]], "the alert's body says why")
 
     def test_a_rollback_that_died_between_its_record_and_its_ask_checks_again(self):
         self.died_between_its_record_and_its_ask()

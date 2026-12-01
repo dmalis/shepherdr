@@ -113,7 +113,7 @@ Each step names its `fork/bin/sync` call. A step that fails ends the run in the 
 | **Held** | A gate, a trial or a patch stopped it; or no update permission yet | Held record ([Held runs](#held-runs-codex-point-15)); `sync-blocked` issue | Draft pushed or merge aborted, own branch reset, then `ready --told "Held: …"` |
 | **Rolled back** | Health failed; rollback verified on the baseline | Candidate quarantined; `pipeline` issue with sanitized outcomes | `ready --told "Rolled back: …"` |
 | **Unknown: update** | The update's state still can't be read, or still says running, 40 minutes after it began (one failed read is no outcome) | Phase stays `installing`; lease kept | `shepherdr-task alert`, then `ready --told "Update outcome unknown: …"`. The next run resumes. |
-| **Unknown: rollback failed** | The rollback's update failed, or health fails on the baseline too | Phase `broken`; both SHAs quarantined; lease kept | `shepherdr-task alert`, then `ready --told`. No later run installs anything until the person clears the phase. |
+| **Unknown: rollback failed** | The rollback's update failed, or health fails on the baseline too | Phase `broken`; both SHAs quarantined; lease kept | `shepherdr-task alert`, then `ready --told`; when the update itself had no outcome, both say why (#739 review). No later run installs anything until the person clears the phase. |
 
 The 24-hour question is the one outcome that waits: the run asks with its question tool and stays open
 ([Held runs](#held-runs-codex-point-15)).
@@ -145,7 +145,10 @@ calls `fire`). The serial point is ours:
   run's lease holds while `shepherdr-task show <its key> --json` says that task isn't done, unless its worker is gone
   (dmalis/shepherdr#739): Working, no agent of its own running (`alive`, which the scheduler's tick keeps) and Needs
   you, stopped. Never a run the person stopped (theirs to restart), one its plan's limit stopped (no other run carries
-  on after a quota refusal) or one still starting. A done, missing or gone owner is taken over: with an unfinished
+  on after a quota refusal) or one still starting. A limit's stop reads `stopped_by: error` once its terminal goes too,
+  so a gone run's schedule is read as well (`shepherdr-task auto show <its schedule> --json`): paused after a
+  provider stopped a run, it stays open until the person resumes the schedule; a schedule that can't be read is no
+  guess, and a run with no schedule stays the person's. A done, missing or gone owner is taken over: with an unfinished
   phase this run resumes it, and merges recorded for the owner (`pending`) stay recorded until this run's `settle`
   pins a tip that holds them. So a merge queued behind a run whose worker died is installed by the next schedule
   run, the "Install each merge" check starting one for it. The run record (its path, merge and sync branch) becomes this
@@ -429,8 +432,10 @@ before its call (`sent: false`) and marked `sent: true` after it, so a step that
 an update that failed: called again, with no update begun since the ask, it runs its checks again (and finds the
 folder at its target) and makes the ask once; a check that fails is refused, nothing asked. An unmarked ask whose
 update's state can't be read is refused with `wait`, the phase as it was: never read as made (an older update would
-be taken for its failure) nor as unmade (it could be asked twice). An ask with no `sent` (older state) is taken as
-made. A resumed install that hadn't asked yet sets the timer again before it moves anything.
+be taken for its failure) nor as unmade (it could be asked twice), until 40 minutes after the ask was recorded, as
+for a made one: then the phase is `broken`, saying why, and nothing is asked again (#739 review). An ask with no
+`sent` (older state) is taken as made. A resumed install that hadn't asked yet sets the timer again before it moves
+anything.
 
 So a stall whose run is still open is acted on at the first look 20 minutes after the phase last moved (looks are 5
 minutes apart: 20 to 25 minutes), once the look's checks pass. That is no promise of a finished install: an update
