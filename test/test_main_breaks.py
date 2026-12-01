@@ -100,6 +100,7 @@ class Base(unittest.TestCase):
         self.patch(main_breaks, "now", lambda: self.clock[0])
         self.settings({})
         self.task.update(state="ready", pr={"number": 7, "repo": "o/r", "url": "u7"}, auto_merge="checks")
+        self.task.setdefault("set", {})["proof"] = "off"  # SD-576: not about Proof (on, none yet: it holds every merge)
         self.head = self.commit(self.task["worktree"], "the task's work", "work.txt")
         self.task["head"] = self.head
 
