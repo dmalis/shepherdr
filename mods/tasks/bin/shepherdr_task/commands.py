@@ -2679,7 +2679,8 @@ def local_merge_msg(s, t):
     return (f"Merge task {s.name(t)} now:\n"
             f"1. In {wt}: commit any remaining work, then rebase {br} onto {base} (git rebase {base}) and resolve conflicts.\n"
             f"2. Run the project's checks (tests, build, lint) and fix what fails.\n"
-            f"3. Merge into {base}: git -C {q(main)} merge --ff-only {br} when {main} has {base} checked out, else git -C {q(main)} fetch . {br}:{base}. If {main} has uncommitted changes in the way, or another worktree has {base} checked out, stop and tell the person; don't stash or reset their work.\n"
+            # SD-576: never git by hand: the command reads the caller and the holds again, at the moment it lands
+            f"3. Merge into {base}: shepherdr-task merge {s.ref(t)} --folder {q(main)} --rebased (it checks the person's switches and holds again, then fast-forwards {base} to {br}). If it refuses, stop and tell the person what it said; never merge it by hand, and don't stash or reset their work.\n"
             f"4. Clean up: git -C {q(main)} worktree remove {q(wt)} && git -C {q(main)} branch -d {br}\n"
             f"5. Run: shepherdr-task done {s.ref(t)} --folder {q(main)}")
 
@@ -2879,7 +2880,42 @@ def own_open_pr(s, t):
     return t["pr"]
 
 
+def merge_rebased(args):
+    """SD-576 (dmalis/shepherdr#750): local_merge_msg's step 3, the fast-forward its agent was asked for, after its
+    rebase: only a merge here that was asked (Accept or Merge), only from the person or the task's own agent in its own
+    terminal, and only while the holds read now allow it (the person's own ask passes the holds that are theirs, an
+    agent's meets them all). Fast-forwards its base to the branch, else says why and changes nothing."""
+    from .launch import caller_labels
+    from .vision_hold import by_person
+    with open_store(args) as s:
+        t = s.find(args.id)
+        if t.get("mode") != "worktree" or not t.get("worktree") or t.get("pr"):
+            raise Fail(f"{s.name(t)} has no merge here to finish.")
+        if not t.get("merge_requested") or t["state"] == "done":
+            raise Fail(f"{s.name(t)} isn't merged: no merge here was asked for it (Accept or Merge). Stop and tell the "
+                       "person; never merge it by hand.")
+        if not by_person(args) and (getattr(args, "by_agent", False) or caller_labels().get("shepherdr.task") != s.key(t)):
+            raise Fail(f"{s.name(t)} isn't merged: only its own agent, in its own terminal, finishes the merge it was "
+                       "asked for, or the person.")
+        held = merge_guard.local(t, s, accept=t.get("merge_by") == "person")
+        if held:
+            raise Fail(f"{held} Stop and tell the person; never merge it by hand.")
+        main, br, base = s.loc["folder"], t["branch"], t.get("base") or "main"
+        if not git(main, "merge-base", "--is-ancestor", base, br)[0]:
+            raise Fail(f"{s.name(t)} isn't merged: {br} doesn't hold {base} yet. Rebase it onto {base} first (step 1).")
+        ok, cur, _ = git(main, "symbolic-ref", "--short", "HEAD")
+        done, _, err = git(main, "merge", "--ff-only", br) if ok and cur == base else git(main, "fetch", ".", f"{br}:{base}")
+        if not done:
+            raise Fail(f"{s.name(t)} isn't merged: git refused to fast-forward {base} ({' '.join(err.split())[:300]}). "
+                       "Stop and tell the person; don't stash or reset their work.")
+        s.dirty = True
+        v = view(s, t)
+    say(args, {**v, "fast_forwarded": base}, f"{s.name(t)}: {base} fast-forwarded to {br}. Next: clean up (step 4), then done.")
+
+
 def cmd_merge(args):
+    if getattr(args, "rebased", False):
+        return merge_rebased(args)
     error = None
     with open_store(args) as s:
         t = s.find(args.id)
@@ -3028,7 +3064,8 @@ def cmd_accept(args):
             how = "github"
             t["merge_asked"] = now()  # SHEP-320: as cmd_merge
             vision_hold.offer(t, getattr(args, "head", None), getattr(args, "base", None))
-            error = merge_now(s, t, accept=True)
+            # SD-576: the person's Accept passes their own holds; an agent's meets them all, read now at the merge
+            error = merge_now(s, t, accept=t["merge_by"] == "person")
             if error == IN_QUEUE:
                 how, error = "queue", None
             elif error in (CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP):

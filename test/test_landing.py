@@ -810,6 +810,40 @@ class LocalMergeIsTheCheckedTip(Base):
         self.assertTrue(commands.ff_merge(self.store, self.task))
         self.assertEqual(self.git(self.main, "rev-parse", "main"), self.a)
 
+    def test_its_agents_fast_forward_checks_the_caller_and_the_holds_again(self):
+        # SD-576, the Assistant's targeted fix: the merge message's step 3 was git by hand, which no hold could stop. It
+        # is a command now: only a merge that was asked, only from the task's own agent (or the person), and only while
+        # the holds read now allow it
+        from shepherdr_task import launch
+        msg = commands.local_merge_msg(self.store, self.task)
+        self.assertIn(f"merge {self.store.ref(self.task)} --folder", msg)
+        self.assertIn("--rebased", msg)
+        self.assertNotIn("--ff-only", msg)
+        self.assertNotIn("fetch .", msg)
+        was, tip = self.git(self.main, "rev-parse", "main"), self.a
+        self.assertNotEqual(was, tip)
+        labels = {"shepherdr.task": self.store.key(self.task)}
+        args = lambda: argparse.Namespace(id=1, by_agent=False, json=False, rebased=True)
+
+        def refused(words):
+            with self.assertRaises(Fail) as e:
+                commands.cmd_merge(args())
+            self.assertIn(words, str(e.exception))
+            self.assertEqual(self.git(self.main, "rev-parse", "main"), was, "main never moved")
+        with mock.patch.object(vision_hold, "by_person", lambda args=None: False), \
+                mock.patch.object(launch, "caller_labels", lambda: labels):
+            refused("no merge here was asked for it")
+            self.task.update(merge_requested=1, merge_by="agent")
+            labels = {"shepherdr.task": "someone-else#9"}
+            refused("only its own agent")
+            labels = {"shepherdr.task": self.store.key(self.task)}
+            self.proof = True   # proof asked for and none yet: a hold that is the person's, read now
+            refused("isn't merged here")
+            self.task["merge_by"] = "person"   # the person's own Accept asked for this merge: their holds are passed
+            commands.cmd_merge(args())
+        self.assertEqual(self.git(self.main, "rev-parse", "main"), tip)
+        self.assertEqual(landing.merged_in(self.store, self.task), tip, "the base's reflog names it, for done")
+
     def test_its_agents_merge_says_it_rebases_and_what_landed(self):
         landing.local_record(self.store, self.task)
         landing.rebasing(self.store, self.task)

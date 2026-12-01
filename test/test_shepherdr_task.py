@@ -997,6 +997,27 @@ class BackToWork(unittest.TestCase):
     def pr_task(self, **more):
         return self.ready(mode="worktree", worktree="/w", branch="b", pr={"number": 593, "repo": "o/r", "checked": 5}, **more)
 
+    def test_only_the_persons_accept_passes_their_holds_at_githubs_merge(self):
+        """SD-576, the Assistant's targeted fix: Accept merged its pull request as the person's own Accept whoever ran
+        it. An agent's Accept (here, or sent to another machine: --by-agent) now meets every hold, read at the merge."""
+        from shepherdr_task import landing, vision_hold
+        got = []
+        self.merging([], [])
+        for mod, name, value in ((self.commands, "merge_now", lambda s, t, accept=False: got.append(accept)),
+                                 (landing, "refused", lambda s, t, args: None),
+                                 (vision_hold, "refused", lambda s, t, args: None)):
+            p = self.mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        for person in (True, False):
+            self.pr_task(head="a" * 40)
+            with self.mock.patch.object(vision_hold, "by_person", lambda args=None, _p=person: _p and not args.by_agent):
+                self.commands.cmd_accept(self.args(by_agent=False))
+        self.pr_task(head="a" * 40)
+        with self.mock.patch.object(vision_hold, "by_person", lambda args=None: not args.by_agent):
+            self.commands.cmd_accept(self.args(by_agent=True))
+        self.assertEqual(got, [True, False, False], "the person's Accept; an agent's here; an agent's sent elsewhere")
+
     def test_accept_tries_a_failed_merge_again(self):
         t = self.pr_task()
         fine = {"state": "OPEN", "mergeable": "MERGEABLE", "statusCheckRollup": [], "headRefOid": "abc"}
@@ -15696,6 +15717,25 @@ class ReadyAndPrFlow(unittest.TestCase):
         self.patch(vision_hold, "by_person", lambda args=None: False)
         self.assertEqual(self.cli_run("--on", "box", "reviewed", "SHEP-1")[0], 0)
         self.assertEqual(len(sent), 1, "a plain reviewed from an agent still goes")
+
+    def test_a_shortened_go_ahead_is_refused_too(self):
+        """SD-576, the Assistant's targeted fix: argparse took "--go" or "--go-a" for --go-ahead, so an agent's
+        shortened one went to another machine or a job unchecked. It is refused there too, and no command takes a
+        shortened option any more."""
+        from shepherdr_task import cli, vision_hold
+        sent = []
+        self.patch(cli, "remote", lambda machine, argv: sent.append((machine, argv)) or 0)
+        self.patch(vision_hold, "by_person", lambda args=None: False)
+        for go in (["--go", "Try again."], ["--go-a=Try again."], ["--go-ah", "Try again."]):
+            for lead in (["--on", "box"], ["--detach"]):
+                with self.subTest(lead=lead, go=go):
+                    code, said, args = self.cli_run(*lead, "reviewed", "SHEP-1", *go)
+                    self.assertEqual((code, sent, args), (1, [], None), "an agent's go-ahead: nothing sent or run")
+                    self.assertIn("the person's own command", said)
+            with self.subTest(go=go), self.assertRaises(SystemExit):
+                self.cli_run("reviewed", "SHEP-1", *go)   # here too: never read as --go-ahead
+        self.assertEqual(self.cli_run("--on", "box", "reviewed", "SHEP-1", "--report", "r")[0], 0)
+        self.assertEqual(len(sent), 1, "a whole option still goes")
 
     def test_a_hand_in_on_another_machine_is_checked_here_and_sent_as_typed(self):
         """Review rounds 1, 2 and the final check: `--on <machine> ready` goes there as typed, where the caller's file

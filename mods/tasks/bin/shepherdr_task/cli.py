@@ -207,6 +207,15 @@ def remote(machine, argv):
 
 # ---- cli ------------------------------------------------------------------------------------
 
+class _Parser(argparse.ArgumentParser):
+    """SD-576: no shortened options, in every command (add_subparsers makes its parsers of this class): a guarded
+    option is checked by its whole name (--go-ahead, --by-agent), so a shortened one ("--go") never gets past it."""
+
+    def __init__(self, *a, **k):
+        k.setdefault("allow_abbrev", False)
+        super().__init__(*a, **k)
+
+
 def main():
     argv = sys.argv[1:]
     # dmalis/shepherdr#119: only the person marks a task urgent; a task's own agent is refused before anything goes
@@ -242,7 +251,9 @@ def main():
         # it goes to another machine or runs as a job, where the terminal that asked can't be read any more
         from .person_ask import AGENT_REFUSED
         return _refused(argparse.Namespace(json="--json" in argv), AGENT_REFUSED)
-    if verb == "reviewed" and lead and any(a == "--go-ahead" or a.startswith("--go-ahead=") for a in rest):
+    # SD-576: in any spelling: argparse took a shortened one ("--go", "--go-a") for it before _Parser turned that off
+    if verb == "reviewed" and lead and any(len(a.split("=")[0]) > 2 and "--go-ahead".startswith(a.split("=")[0])
+                                           for a in rest):
         # dmalis/shepherdr#750: there no caller's terminal can be read, so it would count as the person's: only the
         # person's own go-ahead goes, from their own shell; an agent's is refused here, before anything is sent
         from .vision_hold import by_person
@@ -333,8 +344,8 @@ def main():
         print(VERSION)
         return 0
 
-    p = argparse.ArgumentParser(prog="shepherdr-task", description="Shepherdr's tasks: add, start and finish work for a folder.",
-                                epilog="Run on another machine's folder: shepherdr-task --on <machine> <command> ...")
+    p = _Parser(prog="shepherdr-task", description="Shepherdr's tasks: add, start and finish work for a folder.",
+                epilog="Run on another machine's folder: shepherdr-task --on <machine> <command> ...")
     sub = p.add_subparsers(dest="cmd")
 
     def cmd(name, fn, help, id=True):
@@ -860,6 +871,9 @@ def main():
                    "down, or it was fixed elsewhere): the task goes back to Ready and that problem isn't raised again at the same commit")
     c = cmd("merge", cmd_merge, "ask the task's agent to merge it (the Merge button)")
     c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)  # from an agent's terminal (main)
+    # SD-576: the fast-forward its agent was asked for, after its rebase: the caller and the holds checked again
+    c.add_argument("--rebased", action="store_true", help="its agent, after the rebase its merge message asked for: "
+                                                          "fast-forward the base to its branch, if the holds still allow it")
     agent_opts(c)
     c.add_argument("--space")
     c = cmd("resume", cmd_resume, "continue a stopped task")
