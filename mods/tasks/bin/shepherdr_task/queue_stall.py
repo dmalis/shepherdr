@@ -43,16 +43,41 @@ def unlanded(p):
     landing: closed unmerged (Mark as done on its unmerged branch or pull request, or Accept of a pull request closed on
     GitHub) when it had work: a pull request, or commits of its own (github.own_work keeps "own"; Mark as done reads it
     first, in merged_here). One that merged, or ended with nothing to land (nothing to merge, a ready with no commits,
-    a worktree with no commits of its own), frees as ever."""
-    if p.get("state") != "done" or p.get("merged") or p.get("nothing_to_merge"):
+    a worktree with no commits of its own), frees as ever. Commits of its own outweigh an earlier nothing to merge (a
+    no-commit ready, then taken back to work and committed)."""
+    if p.get("state") != "done" or p.get("merged"):
         return False
-    return bool(p.get("unlanded") or (p.get("closed_unmerged") and (p.get("pr") or p.get("own"))))
+    if p.get("unlanded"):
+        return True
+    return bool(p.get("closed_unmerged") and (p.get("own") or (p.get("pr") and not p.get("nothing_to_merge"))))
 
 
 def held_by(t, p, key):
     """Whether p, which t comes after (key: its id here, or its after_ext ref), ended without landing and still holds t:
     a start on t (go_past) lets it go."""
     return unlanded(p) and key not in (t.get("after_anyway") or [])
+
+
+def unchecked(t, x):
+    """An after_ext entry read done before #745 kept whether it landed (queues._unlanded): it waits to be read again,
+    never freeing t on that old read."""
+    return x.get("state") == "done" and "unlanded" not in x and x.get("ref") not in (t.get("after_anyway") or [])
+
+
+def ext_holds(t, x):
+    """A done after_ext entry that still holds t: it ended without merging, or it wasn't read since #745."""
+    return held_by(t, x, x.get("ref")) or unchecked(t, x)
+
+
+def untold_settle(t):
+    """dmalis/shepherdr#745: the settle line (held_up's) of a task flagged for it, not told to its Assistant yet: its
+    words, marked told (news.py says it once, even on a list's first look or after an earlier cause's wait was told)."""
+    st = t.get("start_stall") or {}
+    text = st.get("settle")
+    if t.get("state") != "queued" or not text or t.get("attention") != text or st.get("told") == text:
+        return None
+    st["told"] = text
+    return text
 
 
 def go_past(s, t):
@@ -241,7 +266,7 @@ def prefetch_ext(s, budget=None):
         if t.get("state") != "queued" or t.get("archived"):
             continue
         for x in t.get("after_ext") or []:
-            open_ = x.get("state") != "done" or held_by(t, x, x.get("ref"))  # #745: done without merging, asked again
+            open_ = x.get("state") != "done" or ext_holds(t, x)  # #745: done without merging, or unread since, asked again
             if x.get("machine") and open_ and queues.now() - (x.get("checked") or 0) >= queues.EXT_EVERY:
                 due.append((t["id"], x.get("ref"), x.get("machine"), dict(x)))
     due.sort(key=lambda d: d[3].get("checked") or 0)  # the longest unasked first (stable: list order among equals)
@@ -255,6 +280,7 @@ def prefetch_ext(s, budget=None):
                 st = queues.ext_state(x)
                 x.pop("error", None)
                 x["state"] = st or "gone"
+                x.setdefault("unlanded", False)  # #745: read since (queues.refresh_ext)
             except Fail as e:
                 x["error"] = str(e)
             x["checked"] = queues.now()
@@ -263,7 +289,7 @@ def prefetch_ext(s, budget=None):
         if not t or t.get("state") != "queued":
             continue
         for y in t.get("after_ext") or []:
-            if y.get("ref") == ref and y.get("machine") == machine and (y.get("state") != "done" or y.get("unlanded")):  # #745 too
+            if y.get("ref") == ref and y.get("machine") == machine and (y.get("state") != "done" or ext_holds(t, y)):  # #745 too
                 for k in ("state", "stuck", "root", "error", "checked", "unlanded"):
                     if k in x:
                         y[k] = x[k]
@@ -299,7 +325,7 @@ def note(s, t, cause):
     if cause.get("settle") or now() - st["since"] >= STALL_MS:
         text = cause.get("settle") or f"Can't start: {why}"
         if t.get("attention") != text:
-            t["attention"], t["attention_at"] = text, st["since"]
+            t["attention"], t["attention_at"] = text, now() if cause.get("settle") else st["since"]  # #745: a new wait
             s.dirty = True
         st.update(flagged=True, attention=text)
     if st != t.get("start_stall"):

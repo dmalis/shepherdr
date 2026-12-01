@@ -25,6 +25,7 @@ from . import urgent
 from . import wait_record
 from . import stall_history
 from . import queue_owed
+from . import queue_stall  # dmalis/shepherdr#745
 
 
 # ---- news -----------------------------------------------------------------------------------
@@ -369,6 +370,11 @@ def news_pass(report, folder=None):
                 if unnamed:
                     t[queue_owed.NOTICE]["told"] = now()
                     s.dirty = True
+                # dmalis/shepherdr#745: held after one that ended without merging: how to settle it, told once, even on
+                # a first look or when an earlier cause's wait was told (its wait record keeps that one's id)
+                settle = s.write and bool(t.get("space")) and not t.get("archived") and queue_stall.untold_settle(t)
+                if settle:
+                    s.dirty = True
                 # Stalls 2d: a typed ask is news even on a first look (its ask command opened it: never old news)
                 # (feedback 5e26511521: also one another wait hides: it is told on its own below)
                 asked = first and bool(ask)
@@ -378,13 +384,15 @@ def news_pass(report, folder=None):
                     from . import ask_closed
                     ask_closed.tell(s, t, live, outbox, state, {"key": key, "space": told_in(bare(t["space"])), "status": v["status"],
                                     "folder": os.path.basename(s.loc["folder"]), "urgent": marks[key]})
-                if (first and not failed and not told and not asked and not unnamed) or t.get("archived") or not t.get("space"):
+                if (first and not failed and not told and not asked and not unnamed and not settle) or t.get("archived") or not t.get("space"):
                     continue
                 lines = [("told", news_line(s, t, v, "told", t["told"]))] if told else []
                 if failed:
                     lines.append(("accept-failed", news_line(s, t, v, "accept-failed", accept_failure(t))))
                 if unnamed:
                     lines.append(("queue-entry", news_line(s, t, v, "queue-entry", queue_owed.news_words(s.ref(t)))))
+                if settle:
+                    lines.append(("waiting", news_line(s, t, v, "waiting")))  # its why: the settle words (note())
                 # Taken back to work after it said ready (back_to_work(), busy_again()): told as it happens.
                 # Its agent took up what needed the person (failing checks: on_it()) too.
                 wait_cleared = (prev or {}).get("status") == "needs" and (prev or {}).get("needs") in ("asks", "reply")
@@ -400,7 +408,8 @@ def news_pass(report, folder=None):
                 handed = v["status"] == "needs" and (prev or {}).get("status") == "needs" and was not in (None, event)
                 # A new question in the same status (a new wait, wait_record.py) is news again.
                 again = regen and event in ("waiting", "failed") and was == event
-                if event and ((prev or {}).get("status") != v["status"] or handed or again) and not t.get("quiet"):
+                if event and ((prev or {}).get("status") != v["status"] or handed or again) and not t.get("quiet") \
+                        and not (settle and event == "waiting"):  # #745: its settle line is that line
                     words = "its earlier question or wait has cleared" if event == "working-again" and wait_cleared else None
                     lines.append((event, news_line(s, t, v, event, words)))
                 if stall and stall[0] != (prev or {}).get("stall"):
