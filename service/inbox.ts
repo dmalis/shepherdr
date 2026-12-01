@@ -20,6 +20,18 @@ function taskOf(url: string | undefined) {
   try { return new URL(url, "http://x/").searchParams.get("task") ?? undefined; } catch { return undefined; }
 }
 
+/** dmalis/shepherdr#783: the newest row of `key` given new words: moved on top, at `at`, unread again. -> changed */
+function reworded(items: InboxItem[], key: string, a: Made, at: number) {
+  const i = items.findIndex((x) => (x.key ?? x.id) === key);
+  if (i < 0) return false;
+  const x = items[i], title = a.full?.title ?? a.title, body = a.full?.body ?? a.body;
+  if (x.title === title && x.body === body) return false;
+  items.splice(i, 1);
+  const { read: _read, ...rest } = x;
+  items.unshift({ ...rest, at, title, body });
+  return true;
+}
+
 export class Inbox {
   private items: InboxItem[] = [];
   /** told when the list changed (the snapshot is built again) */
@@ -54,7 +66,12 @@ export class Inbox {
     const at = this.clock();
     if (before) for (const [id, a] of now) {
       // fork Needs you 4/6: the same key about another action (a new round) is new
-      if (before.has(id) && (!a.action || !before.get(id)!.action || before.get(id)!.action === a.action)) continue;
+      if (before.has(id) && (!a.action || !before.get(id)!.action || before.get(id)!.action === a.action)) {
+        // dmalis/shepherdr#783: a machine's warning said again in new words (shepherdr-task alert, the same title) is
+        // that row, updated: on top again and unread, as GitHub's notifications do with a thread that moved on
+        if (a.topic === "ops" && reworded(this.items, id, a, at)) changed = true;
+        continue;
+      }
       // still open from before (its machine was away a moment): the same alert, not a new one. fork Needs you 4/6: one
       // about another action under the same key (a task Ready again) closes the old row, and is a new one
       const open = this.items.find((x) => (x.key ?? x.id) === id && x.waits && !x.closed);

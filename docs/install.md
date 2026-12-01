@@ -86,6 +86,13 @@ half-done copy never reaches every machine.
 `shepherdr web install-on <machine>` installs the whole of Shepherdr on a linked machine, for serving the app from
 there ([The app](web.md)).
 
+## Alerts from the machine's own timers
+
+A systemd or cron timer (a disk watch, an update check) tells the person with `shepherdr-task alert "Disk almost full"
+--body "91% used on /"`: with no agent's terminal, it is this machine's own alert, in the bell only, never a sound. The
+same title again updates it, and `shepherdr-task alert "Disk almost full" --settled` clears it. It runs as the user
+Shepherdr runs as, never root: a root timer calls it via `runuser -u <user> -- shepherdr-task alert …`.
+
 ## agent-browser
 
 Screens use [agent-browser](https://github.com/vercel-labs/agent-browser). Shepherdr pins 0.41.1 and works with any

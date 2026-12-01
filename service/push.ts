@@ -246,7 +246,9 @@ export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (addres
     // SHEP-322: a task's agent by its task's title, never its key
     // #1545: the Assistants a restart of a machine left stopped (shepherdr-task revive.py cut_alert_pass), from that machine
     const restart = Array.isArray(a.restart) && a.restart.length > 0;
-    const who = (of ? taskWho(snap, of.id) : "") || (restart ? String(a.task || "This computer") : k.labels?.["shepherdr.role"] === "coordinator" || coord ? T.assistantWho(coord?.name) : k.program?.name ?? "Agent");
+    // dmalis/shepherdr#783: a machine's own alert (shepherdr-task alert from a timer, machine_alert.py), from that machine
+    const own = a.ops === true;
+    const who = (of ? taskWho(snap, of.id) : "") || (restart || own ? String(a.task || "This computer") : k.labels?.["shepherdr.role"] === "coordinator" || coord ? T.assistantWho(coord?.name) : k.program?.name ?? "Agent");
     const place = of?.place ?? coord?.id;
     // fork Needs you 6b: an Assistant's own alert about no task stays in the bell (only a hand-up, --task, pings for
     // it); a task's agent's, one about a task, and any other helper's (a sign-in only the person can do) still reach them
@@ -262,7 +264,7 @@ export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (addres
     out.push({ id: String(a.id), at: Number(a.at) || 0, title: T.clip(fitWho(who, String(a.title ?? ""), 60), 60), what: T.clip(String(a.title ?? ""), 120), body: T.clip(String(a.body ?? ""), 300), ...(chat ? { chat } : {}), ...(of ? { task: of.id } : {}), ...(place ? { place } : {}), notify, ...(waits.length ? { waits } : {}),
       ...(ended ? { ended: true as const } : {}), ...(machine ? { machine } : {}), ...(memory ? { memory: true as const } : {}), ...(restart ? { restart: true as const } : {}),
       // fork Needs you 3/6: a machine's warning (memory, a restart), the bell only
-      ...(memory || restart ? { ops: true as const } : {}) });
+      ...(memory || restart || own ? { ops: true as const } : {}) });
   }
   // Assistants here that their model's provider kept cutting off (shepherdr-task tick's .retries.json), once per cut, as
   // the window's (lib/inbox.js readRetries): "<who> · <why>", "Write to it to carry on, or restart it."

@@ -1627,6 +1627,10 @@ def cmd_alert(args):
         return cmd_ask_person(args)
     refs = [str(r).strip() for r in (args.task or []) if str(r or "").strip()]
     choices = getattr(args, "choice", None) or []
+    from . import machine_alert   # dmalis/shepherdr#783: from no agent's terminal (a timer), the machine's own alert
+    machine = machine_alert.wanted(args, refs, choices)
+    if machine and getattr(args, "settled", False) and " ".join(str(args.title or "").split()):
+        return machine_alert.settle(args, " ".join(str(args.title or "").split()))
     if (getattr(args, "wait", None) or choices or getattr(args, "settled", False)) and not refs:
         raise Fail("Name the task it's about: shepherdr-task alert \"<the ask>\" --task <task> [--choice \"<an answer>\"]")
     if getattr(args, "settled", False):
@@ -1638,6 +1642,8 @@ def cmd_alert(args):
     no = refusal(title, body, choices, refs)
     if no:
         raise Fail(no)
+    if machine:
+        return machine_alert.raise_alert(args, title, body)
     me = os.environ.get("HC_TERMINAL_ID")
     if not me:
         raise Fail("Run it from an agent's own terminal (there's no HC_TERMINAL_ID here).")
