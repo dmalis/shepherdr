@@ -311,6 +311,18 @@ async function run(cmd: string[]) {
 
 export const hc = (args: string[]) => run([process.env.SHEPHERDR_HC || "hc", ...args]);
 
+/** The person's last message to an agent, on its terminal (ms): shepherdr-task's news.SAID. */
+export const SAID = "shepherdr.said";
+/** A send from a task's own chat (its worker's), not a space's Assistant's. */
+export const toWorker = (b: any, compat: Compat) =>
+  typeof b?.chat === "string" && b.chat.endsWith("/worker") && !!compat.taskOf(b.chat.split("/")[0]);
+/** dmalis/shepherdr#741: the person wrote to that task's worker (sent, or waiting for its turn or an answer): its
+ *  terminal is labelled with when, so shepherdr-task carries on a review wake their Stop held (reviewers.said_since).
+ *  Best effort: a label that didn't take only leaves the wake held until their next message or Resume. */
+export async function saidTo(a: string) {
+  try { await hc(["label", a, `${SAID}=${Date.now()}`]); } catch {}
+}
+
 /** Settings › Machines › Find machines (#967): what it would try (go false: contacts nothing), or one run now, as
  *  shepherdr-task machines find gives it on this machine; its refusals (add-on off, ran recently) come back as error */
 export async function findMachines(go: boolean) {
@@ -773,11 +785,17 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       // dmalis/shepherdr#51: a reply (a tapped suggested reply is one) keeps its reply-to line here too
       const q = quoteOf(b, compat, a ? compat.reader?.(a) : null);
       const words = messageBody({ text, quote: q.quote, tags: q.tags, task: q.quoteTask });
-      const r = await task(["reply", t.ref, [words, ...files].join("\n\n")], t.folder, t.machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
-      if (r.code !== 0 || out?.error) throw new Error(out?.error || r.stderr.trim().split("\n").pop() || "Its agent didn't start.");
-      return { ok: true, started: true, at: Date.now() };
+      const go = async () => {
+        const r = await task(["reply", t.ref, [words, ...files].join("\n\n")], t.folder, t.machine);
+        let out: any = null;
+        try { out = JSON.parse(r.stdout); } catch {}
+        if (r.code !== 0 || out?.error) throw new Error(out?.error || r.stderr.trim().split("\n").pop() || "Its agent didn't start.");
+        return { ok: true, started: true, at: Date.now() };
+      };
+      // dmalis/shepherdr#741: the same send asked again (a reload, Retry, its worker gone since it went in) is the same
+      // one: its kept answer, never a second reply (which would start its agent again, and carry on past a newer Stop)
+      const cid = typeof b.cid === "string" && b.cid ? b.cid.slice(0, 80) : null;
+      return cid ? once(cid, go) : go();
     }
   }
   if (b?.type === "send" && typeof b.chat === "string") {
@@ -838,11 +856,14 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     case "send": {
       // one page's send asked again (its answer lost on the way, a reload, Retry): the same one, never twice
       const cid = typeof b.cid === "string" && b.cid ? b.cid.slice(0, 80) : null;
-      if (!cid) return sendNow(hub, b, compat);
+      // dmalis/shepherdr#741: the person wrote to a task's worker from its chat: carries a stopped task's review on.
+      // Labelled when it is sent, inside once(): a replay of the same send (its kept answer) never labels it again
+      const said = async <T,>(r: T) => (toWorker(b, compat) && (r as any)?.ok ? saidTo(addr(b.addr)).then(() => r) : r);
+      if (!cid) return said(await sendNow(hub, b, compat));
       // still waiting here (its first answer long gone): the same one, never a second
       const w = held.find((x) => x.cid === cid);
       if (w) return { ok: true, waiting: true, waitsFor: w.answer ? WAITS_ANSWER : "turn" };
-      return once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || sendNow(hub, b, compat, again));
+      return await once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || said(await sendNow(hub, b, compat, again)));
     }
     case "stop": {
       const r = await hc(["interrupt", addr(b.addr)]);

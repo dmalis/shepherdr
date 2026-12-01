@@ -1,0 +1,51 @@
+// dmalis/shepherdr#741: the reviewers of a task at work that wait for the person's word (refused, maybe by their
+// provider; ended without findings; never confirmed their start; can't run here). shepherdr-task keeps them (its review
+// slots, its held reviewers, the one-reviewer path's newest launch) and never starts one again on its own; the Tasks
+// plugin's card says so while the task works or waits (info only: its agent asks the person what next).
+
+/** The CLI a reviewer runs, as the person knows it (review_slots.CLI). */
+const CLI: Record<string, string> = { codex: "Codex", claude: "Claude Code" };
+/** review_slots.THEIRS */
+const THEIRS = ["refused", "missing", "failed"];
+/** review_records.WHY, the one-reviewer path's words for why it ended */
+const WHY: Record<string, string> = {
+  "an error": "it ended in an error, which can be its provider refusing it",
+  unconfirmed: "it didn't confirm its start (Herdr couldn't tell whether it began)",
+};
+
+export type HeldReviewer = { who: string; why: string };
+
+const said = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 300) : "");
+
+/** -> the reviewers that wait for the person, or null. Only for a task at work (Working, or waiting on a question). */
+export function reviewerHeld(task: any): HeldReviewer[] | null {
+  if (!task || task.state !== "running") return null;
+  const since = Number(task.started) || 0;
+  // the person already said to hand it in without review (review_without.holds)
+  if ((Number(task.review_without?.at) || 0) >= since && task.review_without) return null;
+  const out: HeldReviewer[] = [], seen = new Set<string>();
+  const add = (agent: unknown, why: unknown) => {
+    const a = typeof agent === "string" ? agent : "";
+    if (seen.has(a)) return;
+    seen.add(a);
+    out.push({ who: CLI[a] ?? (a || "Its reviewer"), why: said(why) || "it stopped before its findings" });
+  };
+  const rnd = task.review_round;
+  if (rnd && rnd.state === "open" && Array.isArray(rnd.slots)) {
+    for (const x of rnd.slots) if (x && THEIRS.includes(x.state)) add(x.agent, x.why);
+  }
+  // a later round keeps them too (review_slots.held: this run's, not skipped on the person's word)
+  for (const [a, h] of Object.entries(task.review_held ?? {}) as [string, any][]) {
+    if (h && typeof h === "object" && (Number(h.at) || 0) >= since && !h.waived && THEIRS.includes(h.state)) add(a, h.why);
+  }
+  // one reviewer (no round): its newest code-round launch, when it ended so (review_without.refused)
+  const rows = (Array.isArray(task.review_launches) ? task.review_launches : []).filter((x: any) => x && typeof x === "object" && !x.design);
+  const last = rows[rows.length - 1];
+  if (last && !last.round_id && last.state === "failed" && WHY[last.why]) add(last.agent, WHY[last.why]);
+  return out.length ? out : null;
+}
+
+/** The card's words: who waits, and why, one line each. */
+export function heldWords(h: HeldReviewer[]) {
+  return h.map((x) => `${x.who}: ${x.why.replace(/[.\s]+$/, "")}.`);
+}

@@ -528,6 +528,39 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         self.assertEqual(self.task["reviews"][-1]["verdict"], "clear")
         self.assertIn("left running", text)
 
+    def test_a_start_hc_never_confirmed_waits_for_the_person_and_never_starts_again(self):
+        """dmalis/shepherdr#741: one reviewer's `hc run` timed out (it may have begun, and its provider refused it). It
+        was nothing saved, so the next reviewed started a second one in silence. Now it is kept, "didn't confirm its
+        start", the person's as on the multi-reviewer path: started again only on their --go-ahead."""
+        a = self.commit("fixed")
+        real = self.hc.run
+
+        def slow(argv, **kw):
+            got = real(argv, **kw)
+            if argv[:3] == ["hc", "run", "--bg"]:
+                raise subprocess.TimeoutExpired(argv, 30)
+            return got
+        starts = lambda: len([c for c in self.hc.calls if c[:3] == ["hc", "run", "--bg"]])  # noqa: E731
+        with mock.patch.object(review_records, "run", slow):
+            v, text = self.reviewed()
+        [row] = self.task["review_launches"]
+        self.assertEqual((row["state"], row["why"], row["sha"], row["name"]), ("failed", "unconfirmed", a, "shep-1-review"))
+        self.assertIn("didn't confirm its start", text)
+        self.assertIn('--go-ahead "<their own words>"', text, "the person's two choices, as for a refused reviewer")
+        self.assertIn("question tool", text)
+        from shepherdr_task.base import Fail
+        for _ in range(2):
+            with self.assertRaises(Fail) as e:
+                self.reviewed()
+            self.assertIn("didn't confirm its start", str(e.exception))
+        self.assertEqual(starts(), 1, "never started again on its own")
+        # it had begun: the person's go-ahead once it ended starts it again
+        addr = next(x for x, k in self.hc.terms.items() if k["name"] == "shep-1-review")
+        self.hc.terms[addr]["state"] = "finished"
+        v, text = self.reviewed(go_ahead="Start it again")
+        self.assertIn("started your reviewer", text)
+        self.assertEqual(starts(), 2)
+
     def test_a_research_task_keeps_its_artifact_round(self):
         with mock.patch("shepherdr_task.research_review.round_on", lambda *a: {"no_commit": True, "artifact": {"id": "p1"}}):
             self.assertFalse(review_records.cmd_reviewed(argparse.Namespace(id="SHEP-1", json=False, folder=None,

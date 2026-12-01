@@ -213,7 +213,9 @@ export const tasks: Task[] = [
   task('vm:ROOT-3', 'Order export as CSV', P.vmRoot, 'work', { started: NOW - 25 * min, urgent: true, repo: 'branch', worktree: true, branch: 'task/order-export', base: 'main', pr: { number: 58, url: 'https://github.com/example/shop/pull/58', checks: 'failed' }, report: { msg: 'Fixing the test that failed', progress: 60, eta: 12 } }),
   task('vm:GARDEN-3', 'Watering reminders', P.garden, 'work', { started: NOW - 30 * min, repo: 'branch', worktree: true, branch: 'task/watering-reminders', base: 'main', pr: { number: 31, url: 'https://github.com/example/garden-app/pull/31', checks: 'running' }, report: { msg: 'Writing tests', progress: 25, eta: 110 } }),
   // SHEP-321: a task just started (no % yet: the turning ring) and one stopped by an error part way
-  task('SHOP-18', 'Product page copy', P.shop, 'work', { started: NOW - 2 * min, report: { msg: 'Reading the product pages' } }),
+  task('SHOP-18', 'Product page copy', P.shop, 'work', { started: NOW - 2 * min, report: { msg: 'Reading the product pages' },
+    // dmalis/shepherdr#741: a reviewer refused on its first review: its card in the task's pane, while it works
+    reviewerHeld: [{ who: 'Codex', why: 'it ended in an error, which can be its provider refusing it' }] }),
   // #1441: its agent stopped at Claude Code's folder-trust screen
   task('BLOG-12', 'Add an RSS feed', P.blog, 'need', { needsAt: NOW - 3 * min, report: { msg: 'A reviewer asks to trust this folder', paused: true } }),
   task('BLOG-11', 'Newsletter signup form', P.blog, 'need', { needsAt: NOW - 12 * min, stopped: { by: 'error', why: 'its session ended' }, report: { msg: 'Adding the form', progress: 45, paused: true } }),

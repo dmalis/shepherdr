@@ -15,6 +15,7 @@ import * as T from "../core/tasks.js";
 import { checksWait } from "../core/checks-wait.js";
 import { isUrgent } from "../web/shared/urgent.ts";
 import { taskFacts } from "./applies.ts";
+import { reviewerHeld } from "./reviewer-held.ts";
 // dmalis/shepherdr#42: checks' words without the time left (" · about 8 min", " · almost done")
 const sansLeft = (w: unknown) => (typeof w === "string" ? w.replace(/ · (about \d+ min|almost done)$/, "") : w);
 import { FIND } from "../core/chat-log.js";
@@ -454,6 +455,8 @@ export class Model {
         // what finds its artifacts (core/task-artifacts.js): its proof, its agents' terminals while they ran, their logs
         proof: task.proof?.id ?? null,
         reviewerNotice: task.brief_reviewer_fallback?.notice ?? null,
+        // dmalis/shepherdr#741: its reviewers that wait for the person while it works or waits (info: its card)
+        reviewerHeld: reviewerHeld(task),
         // its last recorded review round (shepherdr-task reviews: report and pass passed, changes asked for changes), for the
         // glance feed's Ready items (SHEP-447)
         // dmalis/shepherdr#4: a round recorded from its reviewer's own log whose verdict is must fix asked for changes;

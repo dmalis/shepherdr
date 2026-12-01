@@ -27,7 +27,8 @@ def refused(t):
     last = next((x for x in reversed(launches(t)) if not x.get("design")), None)
     if last and last.get("round_id"):
         return None   # dmalis/shepherdr#730: one of several reviewers: its round keeps it (review_slots.py)
-    return last if last and last.get("state") == "failed" and last.get("why") == "an error" else None
+    # dmalis/shepherdr#741: a start hc never confirmed may have begun and been refused: the person's too
+    return last if last and last.get("state") == "failed" and last.get("why") in ("an error", "unconfirmed") else None
 
 
 def holds(t):

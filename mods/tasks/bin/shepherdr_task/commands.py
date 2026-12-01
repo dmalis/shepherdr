@@ -2293,6 +2293,8 @@ def cmd_resume(args):
             t["state"] = "running"
         gone = [k["address"] for k in live_agents(s.key(t))]  # its agents' terminals, none running an agent
         back_to_work(s, t, "resumed")
+        from .reviewers import carried_on
+        carried_on(t)   # dmalis/shepherdr#741: their resume lifts a Stop's hold on a review wake
         from .ask_closed import marked  # dmalis/shepherdr#653: Herdr's own words, never someone writing to an open ask
         a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=marked(RESUME_NUDGE))
         # #1022: the old agent's terminal, its plain shell left (with the status it last reported when
@@ -2468,6 +2470,8 @@ def cmd_stop(args):
                 t["stopped_turns"] = {k["address"]: k["turn"] for k in map(detail, live_agents(s.key(t)))
                                       if k.get("address") and type(k.get("turn")) is int}
                 t.pop("retry", None)
+            from .reviewers import stop_hold
+            stop_hold(t)   # dmalis/shepherdr#741: Ready or Working, no reviewer's wake until they carry it on
             s.dirty = True
             s.save()  # on disk before the lock goes (Store's own save on the way out comes after it)
         v = view(s, t, [detail(k) for k in live_agents(s.key(t))])
@@ -2500,7 +2504,8 @@ def cmd_reply(args):
             t["state"], t["reopened_at"] = "running", now()
             s.dirty = True
         sent, started = tell(s, t, str(text), args, person=True)
-        if clear_stopped(t):
+        from .reviewers import carried_on
+        if clear_stopped(t) | carried_on(t):   # dmalis/shepherdr#741: their word lifts a Stop's hold on a review wake
             s.dirty = True
         v = view(s, t)
     say(args, {**v, "terminal": sent, "new_agent": started, "reopened": was == "done" and not kept},
