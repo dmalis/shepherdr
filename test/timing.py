@@ -110,13 +110,134 @@ def print_bridge(rep):
     print(f"Verdict (p95 within {BRIDGE_LIMIT_MS} ms or not): {rep['verdict']}")
 
 
+# ---- the flows ------------------------------------------------------------------------------------------------------
+
+def flows_report(names, runs=10, idle_s=60, big=True, say=print):
+    """Each flow `runs` times on one rig, then the idle count; with `big`, the big-list fixture loaded, the idle
+    count, and the task start, answer, reconnect and restart again. Every sample keeps the machine's 1-minute load
+    average as it ended ("load"): a busy machine's spread is not Shepherdr's.
+    -> {"flows": {name: {figure: summary, "samples": [...]}}, "idle": ..., "big": ..., "cores": n}."""
+    import time
+    import timing_flows as tf
+    out = {"flows": {}, "runs": runs, "cores": os.cpu_count()}
+    with tf.Rig() as rig:
+        for name in names:
+            if name in tf.NEEDS:
+                rig.settings(tf.NEEDS[name])
+                time.sleep(tf.SETTLE_S)   # the change's own news to the Assistant settles first
+            out["flows"][name] = run_flow(tf.FLOWS[name], rig, runs, 0, lambda n, got: say(f"  {name} {n}/{runs}: {got}"))
+            if name in tf.NEEDS:
+                rig.settings({})
+                time.sleep(tf.SETTLE_S)
+        say("  idle ...")
+        out["idle"] = tf.idle(rig, idle_s)
+        if big:
+            size = tf.big_list(rig)
+            say(f"  big list: {size} bytes")
+            time.sleep(tf.SETTLE_S)
+            out["big"] = {"list bytes": size, "tasks": tf.BIG_TASKS, "idle": tf.idle(rig, idle_s), "flows": {}}
+            for name in ("task start", "answer", "reconnect", "restart"):
+                out["big"]["flows"][name] = run_flow(tf.FLOWS[name], rig, runs, 100,
+                                                     lambda n, got: say(f"  big list, {name} {n}/{runs}: {got}"))
+    return out
+
+
+def run_flow(flow, rig, runs, first, said):
+    """One flow `runs` times -> its figures. A failed sample is named, not the whole run lost."""
+    samples, failed = [], []
+    for n in range(runs):
+        try:
+            got = flow(rig, first + n)
+            got["load"] = round(os.getloadavg()[0], 1)
+            samples.append(got)
+        except Exception as e:
+            got = f"failed: {str(e)[-400:]}"
+            failed.append(got)
+        said(n + 1, got)
+    return figures(samples, failed)
+
+
+def figures(samples, failed):
+    """A flow's samples summed up: p50/p95/max of each timed figure, the rest counted, the load's range."""
+    out = {"samples": samples, "failed": failed}
+    keys = [k for s in samples for k in s]
+    for k in dict.fromkeys(keys):
+        vals = [s.get(k) for s in samples]
+        if k == "turns":
+            nums = [v for v in vals if v is not None]
+            out[k] = {"total": sum(nums), "per run": round(sum(nums) / len(nums), 2) if nums else None}
+        elif k == "load":
+            out[k] = {"min": min(vals), "max": max(vals)}
+        elif all(isinstance(v, bool) for v in vals if v is not None):
+            out[k] = {"yes": sum(1 for v in vals if v), "of": len(vals)}
+        else:
+            got = [v for v in vals if isinstance(v, (int, float))]
+            out[k] = {**summary(got), "never": sum(1 for v in vals if v is None)}
+    return out
+
+
+def per_hour(idle):
+    """An idle count per hour: programs started (in all, and the five most), page bytes, agent turns."""
+    k = 3600 / idle["seconds"]
+    progs = sorted(idle["programs"].items(), key=lambda x: -x[1])
+    started_by = lambda p: max((idle.get("from") or {}).get(p, {"?": 0}).items(), key=lambda x: x[1])[0]  # noqa: E731
+    out = {"programs": round(sum(idle["programs"].values()) * k), "bytes": round(idle["bytes"] * k),
+           "turns": round(idle["turns"] * k), "most": [(p, round(c * k), f"mostly from {started_by(p)}") for p, c in progs[:5]]}
+    if idle.get("messages"):   # the page's: {type: [messages, bytes]} per hour
+        out["messages"] = {t: [round(n * k), round(b * k)] for t, (n, b) in idle["messages"].items()}
+    return out
+
+
+def print_flows(rep):
+    print(f"The flows, ms from the change (p50 / p95 / max; never: didn't come within the limit), {rep['runs']} runs each; "
+          f"load: the 1-minute load average as each sample ended, on {rep.get('cores')} cores")
+    for name, f in rep["flows"].items():
+        print(f"  {name}:" + (f"   {len(f['failed'])} failed: {f['failed'][0]}" if f["failed"] else ""))
+        for k, v in f.items():
+            if k in ("samples", "failed"):
+                continue
+            if "p50" in v:
+                print(f"    {k:18} {v['p50']!s:>9} {v['p95']!s:>9} {v['max']!s:>9}   n={v['n']}" + (f" never={v['never']}" if v["never"] else ""))
+            else:
+                print(f"    {k:18} {v}")
+    for label, idle in (("idle", rep.get("idle")), ("idle, big list", (rep.get("big") or {}).get("idle"))):
+        if idle:
+            for case, c in idle.items():
+                print(f"  {label}, {case}: per hour {per_hour(c)}")
+    if rep.get("big"):
+        print(f"  big list ({rep['big']['tasks']} tasks, {rep['big']['list bytes']} bytes):")
+        for name, f in rep["big"]["flows"].items():
+            for k, v in f.items():
+                if isinstance(v, dict) and "p50" in v:
+                    print(f"    {name}, {k:14} {v['p50']!s:>9} {v['p95']!s:>9} {v['max']!s:>9}   n={v['n']}")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="timing.py", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("bridge", help="the bridge measurement")
     b.add_argument("--runs", type=int, default=40)
     b.add_argument("--json")
+    f = sub.add_parser("flows", help="the flows on a throwaway service (with your real HOME, as test/throwaway.py)")
+    f.add_argument("names", nargs="*", help="which flows (all by default)")
+    f.add_argument("--runs", type=int, default=10)
+    f.add_argument("--idle", type=int, default=60, help="seconds of each idle count")
+    f.add_argument("--no-big", action="store_true", help="without the big-list fixture's runs")
+    f.add_argument("--json")
     a = p.parse_args(argv)
+    if a.cmd == "flows":
+        import timing_flows
+        names = [n.replace("-", " ") for n in a.names] or list(timing_flows.FLOWS)
+        unknown = [n for n in names if n not in timing_flows.FLOWS]
+        if unknown:
+            print(f"No flow {unknown}: {list(timing_flows.FLOWS)}", file=sys.stderr)
+            return 1
+        rep = flows_report(names, a.runs, a.idle, not a.no_big, say=lambda s: print(s, flush=True))
+        print_flows(rep)
+        if a.json:
+            with open(a.json, "w") as out:
+                json.dump(rep, out, indent=1)
+        return 0
     if a.cmd == "bridge":
         if not chrome():
             print("No headless Chrome: set SHEPHERDR_TEST_CHROME", file=sys.stderr)
