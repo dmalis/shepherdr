@@ -142,8 +142,13 @@ calls `fire`). The serial point is ours:
 
 - Every `fork/bin/sync` call holds the `flock` while it reads and writes state.
 - The state's `lease` names the run's task key and when it took it. A run takes the lease in `preflight`. Another
-  run's lease holds while `shepherdr-task show <its key> --json` says that task isn't done. A done or missing owner with an
-  unfinished phase: this run takes over and resumes. The run record (its path, merge and sync branch) becomes this
+  run's lease holds while `shepherdr-task show <its key> --json` says that task isn't done, unless its worker is gone
+  (dmalis/shepherdr#739): Working, no agent of its own running (`alive`, which the scheduler's tick keeps) and Needs
+  you, stopped. Never a run the person stopped (theirs to restart), one its plan's limit stopped (no other run carries
+  on after a quota refusal) or one still starting. A done, missing or gone owner is taken over: with an unfinished
+  phase this run resumes it, and merges recorded for the owner (`pending`) stay recorded until this run's `settle`
+  pins a tip that holds them. So a merge queued behind a run whose worker died is installed by the next schedule
+  run, the "Install each merge" check starting one for it. The run record (its path, merge and sync branch) becomes this
   run's, and the merge's review gate reads the rounds of the run that recorded the sync branch's head.
 - The lease is let go at the end of a run whose phase is final (`healthy`, `rolled-back`, `held`), never on
   `installing`, `rolling-back` or `broken`.
@@ -377,7 +382,9 @@ Each look (`fork/sync/watchdog.py`):
 1. The steps' `flock`, never waited for: a run's step or a second look under way, it stops at once.
 2. No install open (any other phase): it removes the timer and does nothing else.
 3. The phase stood less than 20 minutes: the run may still be finishing it. Nothing.
-4. The lease's run isn't open (`shepherdr-task show`): the schedule's next run takes the lease and resumes. Nothing.
+4. The lease's run is done or missing (`shepherdr-task show`): the schedule's next run takes the lease and resumes.
+   Nothing. A run whose worker is gone ([Serialised runs](#serialised-runs)) is the stall it is for: it acts, as for
+   one still open.
 5. Live, it acts as that run: the run's store key as the terminal key `update-shepherdr` compares, and the run's
    own `may_ask` (open, its schedule may update Shepherdr). Refused: nothing.
 6. It reads the run's commits from the run's worktree while that is there with the install's commit, else from the
@@ -400,7 +407,8 @@ Each look (`fork/sync/watchdog.py`):
    install (`watchdog_acting`: run, folder, the install's commit and start) before it acts, so a look cut short
    before it let go is finished by the next look; a look that left the phase open drops it, so a run that comes back
    and finishes the install lets go itself. Merges recorded while the run held the lease (`pending`) keep it, as
-   `finish` keeps it: the run settles and installs them when it comes back, or the next run once it is done.
+   `finish` keeps it: the run settles and installs them when it comes back, or the next run once it is done or its
+   worker is gone ([Serialised runs](#serialised-runs)).
 9. When it acted, it tells the person: an alert from a terminal of its own (`hc run --bg --no-parent`, so it stays in
    the bell, never speaking as the run's agent) and the record in the state (`watchdog`; a step that was refused is
    said as tried). The alert is a label on that terminal, so the terminal is kept after its command ends: with the
@@ -744,8 +752,9 @@ our merges' own install policy:
 
 1. `preflight --pending "<the merged task's title>"`: the same lease. A run that finds the lease taken (or the
    pipeline `broken`) records the merge in `pending` (its time and title), in the same lock, and ends `--nothing`. The
-   lease's owner installs it (step 6). A run that takes the lease over records its merge too, since it first resumes
-   the old owner's candidate. A title that fails the public check is kept as "a merged task".
+   lease's owner installs it (step 6), or the next run once its worker is gone ([Serialised runs](#serialised-runs)).
+   A run that takes the lease over records its merge too, since it first resumes the old owner's candidate. A title
+   that fails the public check is kept as "a merged task".
 2. `baseline`, as in [One run](#one-run).
 3. `settle`: origin/main's tip, fetched now and pinned by SHA. No waiting: each install takes whatever main holds when
    it starts, so merges that land during an install go in together with the next one, which starts right after it.

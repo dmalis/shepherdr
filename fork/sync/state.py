@@ -262,8 +262,17 @@ def resume_point(st):
 
 # --- the lease ---
 
+def gone(t):
+    """#739: an open run whose worker is gone: Working, no agent of its own running (`alive`, kept by the scheduler's
+    tick) and Needs you, stopped (read live from its terminals). Never one the person stopped (theirs to restart)
+    or one its plan's limit stopped (no other run carries on after a quota refusal), nor one still starting."""
+    return (t.get("state") == "running" and t.get("alive") is not True and t.get("status") == "needs"
+            and t.get("needs") == "stopped" and t.get("stopped_by") not in ("you", "limit"))
+
+
 def task_state(run, folder):
-    """'open', 'done', 'missing' or 'unknown', from `shepherdr-task show <run> --folder <folder> --json`."""
+    """'open', 'gone' (open, its worker gone: gone()), 'done', 'missing' or 'unknown', from `shepherdr-task show
+    <run> --folder <folder> --json`."""
     try:
         r = subprocess.run([names.task(), "show", run, "--folder", folder, "--json"],
                            capture_output=True, text=True, timeout=60)
@@ -277,13 +286,16 @@ def task_state(run, folder):
         return "unknown"
     if not isinstance(t, dict) or not t.get("state"):
         return "unknown"
-    return "done" if t["state"] == "done" else "open"
+    return "done" if t["state"] == "done" else "gone" if gone(t) else "open"
+
+
+OVER = ("done", "missing", "gone")      # a lease owner a run takes over from: nothing of it runs any more
 
 
 def take_lease(st, run, folder, owner=task_state, now=None):
     """The run takes the lease. Another run's holds while that task is open (or can't be read: never a guess);
-    a done or missing owner is taken over, and the caller resumes its unfinished phase. Returns who was taken over
-    from, or None."""
+    a done, missing or gone owner (OVER) is taken over, and the caller resumes its unfinished phase. Returns who was
+    taken over from, or None."""
     if not run or not folder:
         raise Refused("a run is named by its task key and space folder", outcome="stop")
     cur = st.get("lease")
@@ -292,7 +304,7 @@ def take_lease(st, run, folder, owner=task_state, now=None):
         seen = owner(cur.get("run"), cur.get("folder"))
         if seen == "open":
             raise Refused(f"run {cur.get('run')} owns the lease and is still open", outcome="nothing")
-        if seen not in ("done", "missing"):
+        if seen not in OVER:
             raise Refused(f"run {cur.get('run')} owns the lease and whether it is done can't be read", outcome="nothing")
         took = {"run": cur.get("run"), "was": seen}
     if not cur or took:

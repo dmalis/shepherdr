@@ -264,8 +264,8 @@ class Lease(unittest.TestCase):
                 self.assertEqual(st["lease"]["run"], "RUN-A")
                 self.assertEqual(calls, ["RUN-A"])
 
-    def test_only_a_done_or_missing_owner_is_taken_over(self):
-        for answer in ("done", "missing"):
+    def test_only_a_done_missing_or_gone_owner_is_taken_over(self):
+        for answer in ("done", "missing", "gone"):
             for phase in (None, "healthy", "tried", "installing", "rolling-back"):
                 with self.subTest(answer=answer, phase=phase):
                     st = self.leased(phase)
@@ -323,6 +323,25 @@ class OwnerFromHerdrTask(unittest.TestCase):
                 ('echo "not json"', "unknown"),
                 ('echo "{}"', "unknown")):
             with self.subTest(want=want), self.fake(script):
+                self.assertEqual(state.task_state("RUN-A", "/space"), want)
+
+    def test_an_open_run_whose_worker_is_gone(self):
+        """#739: Working, no agent of its own running and Needs you, stopped: gone. The person's Stop, its plan's
+        limit, an agent still running or one still starting stay open."""
+        dead = {"id": 3, "state": "running", "alive": False, "status": "needs", "needs": "stopped",
+                "stopped_by": "error", "stopped_why": "Its agent is no longer running."}
+        for change, want in (
+                ({}, "gone"),
+                ({"alive": None}, "gone"),                               # never seen up by the tick: still none runs
+                ({"alive": True}, "open"),                               # the tick saw its agent running
+                ({"status": "working", "needs": None}, "open"),          # starting, or its agent at work
+                ({"needs": "reply"}, "open"),                            # alive, quiet: the person's reply
+                ({"stopped_by": "you"}, "open"),
+                ({"stopped_by": "limit"}, "open"),
+                ({"state": "ready"}, "open"),
+                ({"state": "done"}, "done")):
+            t = {k: v for k, v in dict(dead, **change).items() if v is not None}
+            with self.subTest(change=change), self.fake(f"echo '{json.dumps(t)}'"):
                 self.assertEqual(state.task_state("RUN-A", "/space"), want)
 
     def test_asks_by_key_and_folder(self):

@@ -9,6 +9,7 @@ import home_guard  # noqa: E402,F401  (first: a throwaway HOME, the agent's own 
 
 import subprocess  # noqa: E402
 import unittest  # noqa: E402
+from unittest import mock  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import syncworld  # noqa: E402
@@ -106,6 +107,33 @@ class InstallCheck(syncworld.World):
         self.assertIn("run SYNC-7 holds the install's lease", lines[0])
         self.assertEqual(self.st()["pending"]["titles"], ["another patch"], "its finish says again and installs it")
         self.assertEqual(self.st()["lease"]["run"], "SYNC-7", "never taken")
+
+    def test_a_queued_merge_survives_a_dead_worker(self):
+        """#739's major: the install's run got a second merge (pending) and its worker died; the watchdog made the
+        install healthy and kept the lease for that merge. The next check reads the run gone (`shepherdr-task
+        show`, a fake here): work, the merge still recorded; the next run takes the lease over and settle installs
+        main's tip, clearing it."""
+        fakes = mock.patch.dict(os.environ, self.env())        # the fake shepherdr-task first on PATH, in-process
+        fakes.start()
+        self.addCleanup(fakes.stop)
+        self.edit(lease={"run": "SYNC-7", "folder": self.space, "at": state.stamp()}, phase="healthy",
+                  baseline={"sha": self.main0})
+        self.our_merge("web/src/app.tsx", "app\n")
+        self.set_ht({"SYNC-7": {"state": "running", "alive": True, "status": "working"}})
+        self.assertEqual(self.check(owner=state.task_state)[0], 1, "its run still at work installs it")
+        self.assertEqual(self.st()["pending"]["titles"], ["another patch"])
+        self.set_ht({"SYNC-7": {"state": "running", "alive": False, "status": "needs", "needs": "stopped",
+                                "stopped_by": "error", "stopped_why": "Its agent is no longer running."}})
+        code, lines = self.check(owner=state.task_state)
+        self.assertEqual(code, 0, lines)
+        self.assertIn("isn't installed yet", lines[0])
+        self.assertEqual(self.st()["pending"]["titles"], ["another patch"], "kept for the run that takes it")
+        with state.locked(self.p) as st:
+            took = state.take_lease(st, self.RUN, self.space)
+        self.assertEqual(took, {"run": "SYNC-7", "was": "gone"})
+        out = merged.settle(self.p, self.RUN, self.space, self.wt)
+        self.assertEqual(out["path"], "install-merged")
+        self.assertFalse(self.st().get("pending"), "main held it when settle pinned the tip")
 
     def test_an_unreadable_owner_counts_as_open(self):
         self.edit(lease={"run": "SYNC-7", "folder": self.space, "at": state.stamp()})

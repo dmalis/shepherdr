@@ -5,9 +5,10 @@ on an error (shepherdr-task's schedule gate says a failed check once and starts 
 It decides what `settle` would, read only, from the same state and the same rules (fork/sync/merged.py):
 - **nothing:** main's tip is installed (an ancestor of the baseline), quarantined, or already held on a gate; or every
   path changed since the baseline installs nothing (the skip list).
-- **pending:** another run holds the install's lease and is still open: this merge is recorded for it, as
-  `preflight --pending` records it, and the lease's owner installs it (its `finish` says `again`). Nothing to do here.
-  The pipeline `broken` records it the same way: nothing installs until the person clears it.
+- **pending:** another run holds the install's lease and is still open, its worker not gone (state.gone): this merge
+  is recorded for it, as `preflight --pending` records it, and the lease's owner installs it (its `finish` says
+  `again`). Nothing to do here. The pipeline `broken` records it the same way: nothing installs until the person
+  clears it.
 - **work:** anything else. No baseline yet, an unfinished phase whose run is gone (the next run resumes it), main's
   tip not installed, a red or missing CI verdict nobody was told of yet (one shared read of main's runs, as every
   later run's `settle` does: its words go in that run's `--told`), a Feedback post waiting for its handoff
@@ -61,7 +62,9 @@ def check(p, repo, owner=state.task_state, glance=merged.ci_glance, due=found_du
         return pending(p, repo, "the last rollback failed (phase broken): only the person clears it", lease, phase)
     if lease.get("run"):
         seen = owner(lease.get("run"), lease.get("folder"))
-        if seen not in ("done", "missing"):
+        # a gone owner (#739: open, its worker dead) is over: its pending merges stay recorded, and this run takes
+        # the lease over and installs them; left to it, they waited for a run that never comes back
+        if seen not in state.OVER:
             return pending(p, repo, f"run {lease.get('run')} holds the install's lease: it installs this merge",
                            lease, phase)
         if resume:

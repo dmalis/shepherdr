@@ -150,6 +150,13 @@ class Watchdog(World):
         self.assertEqual((out["acted"], self.st()["phase"]), (False, "installing"))
         self.assertIn("isn't open", out["why"])
 
+    def test_a_run_whose_worker_is_gone_is_still_finished(self):
+        """#739: gone (open, its worker dead) is the stalled run the watchdog is for: it finishes the install as
+        that run, as for one still open."""
+        self.died_after_its_ask()
+        out = self.look(owner=lambda run, folder: "gone")
+        self.assertEqual((out["acted"], out["phase"]), (True, "healthy"))
+
     def test_a_schedule_that_may_no_longer_update_is_left_alone(self):
         self.died_after_its_ask()
         self.set(autos={"7": {"may_update": False}})
