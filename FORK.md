@@ -1,25 +1,24 @@
 # This repo is a fork
 
-dmalis/shepherdr is a public fork of eliasstravik/shepherdr ("upstream"). Upstream's releases come first; our patches
-sit on top of each release, adapted to it. This file adds the fork's rules and never loosens AGENTS.md's safety and
+dmalis/shepherdr began as a public fork of eliasstravik/shepherdr ("upstream") and is now its own product. Its last
+sync took upstream's v3.2.31; since 2026-12-01 nothing of upstream's merges in, and its releases are read for ideas
+and fixes (upstream-releases skill). This file adds the repo's own rules and never loosens AGENTS.md's safety and
 test rules. Its two exceptions to AGENTS.md:
 - **Upstream issues:** the only thing posted upstream is the person's own reply, in their words, when the author asks
   something on one of their open upstream issues (upstream-issue skill).
-- **The install step:** the "Upstream sync" schedule's run may install, once #2 has proven it, and may push `ours-*`
-  tags. Install tags are not releases; AGENTS.md's release rules still hold.
+- **The install step:** the "Install each merge" schedule's run installs our merged main and may push `ours-*` tags.
+  Install tags are not releases; AGENTS.md's release rules still hold.
 
 ## The aim
 
-- **Our own Shepherdr:** faster than upstream and shaped for the person, on top of every upstream release.
+- **Our own Shepherdr:** faster than upstream and shaped for the person.
 - **A closed loop:** every problem and request is found here, filed here, fixed here and installed here. Upstream
   hears nothing from us ("Upstream issues").
-- **Every upstream release comes in.** When it ships what we carry, we take theirs by default: carrying less is
-  cheaper. Ours stays only where it is clearly better for the person, as a small addition on top of theirs.
-- **Cheap to carry:** a patch is small, lives in its own files where it can, is built the way upstream builds things
-  and has a test for every upstream behaviour it relies on, so each sync stays cheap. It is built for every Shepherdr
-  user where that costs nothing extra; what suits only the person is a setting.
-- **The person doesn't code.** Agents design, build, review, sync and install. Ask the person only for product
-  decisions and the yeses named here.
+- **Upstream is a source, not a base.** Each new upstream release is read once, and what is worth having here,
+  fixes for new Claude Code or Codex versions first, becomes an issue of ours, built like any other change.
+- **Built for every Shepherdr user** where that costs nothing extra; what suits only the person is a setting.
+- **The person doesn't code.** Agents design, build, review and install. Ask the person only for product decisions
+  and the yeses named here.
 - **Think for the person:** shape every request with the shaping-a-request skill before building (the need behind
   the ask, upstream and industry practice, push back, recommend the best way, which may be upstream's).
 
@@ -28,9 +27,9 @@ test rules. Its two exceptions to AGENTS.md:
 | What | Where |
 |---|---|
 | Our repo (public) | github.com/dmalis/shepherdr: remote `origin`, and `gh repo set-default` |
-| Upstream | github.com/eliasstravik/shepherdr: remote `upstream`. Releases are tags `vX.Y.Z` |
-| `main` | The newest upstream release we took, plus our patches. Changed only by pull request. A sync of an upstream release merges once its checks pass; our own merges in this space merge right away, and CI reports after (upstream-sync skill, "Schedules") |
-| Install tags | `ours-<upstream version>-<n>`, e.g. `ours-3.2.21-1`: a commit that was tried and installed |
+| Upstream | github.com/eliasstravik/shepherdr: remote `upstream`, read only. Releases are tags `vX.Y.Z`; the "Read upstream releases" schedule reads each new one (upstream-releases skill) |
+| `main` | Upstream's v3.2.31, our last sync, plus everything we built since. Changed only by pull request. Our merges in this space merge right away, and CI reports after (upstream-sync skill, "Schedules") |
+| Install tags | `ours-<version>-<n>`, e.g. `ours-3.2.31-4`: a commit that was installed. `<version>` is `bin/shepherdr`'s VERSION at that commit, 3.2.31 since the last sync. The release main holds is read from `fork/sync/last-sync.json`, never upstream's live tags |
 | This space | `~/development/projects/shepherdr-dev`. Tasks work in worktrees of it |
 | Install folder | `~/development/projects/shepherdr`: the live Shepherdr's checkout, detached at the installed tag. Only the install step moves it |
 | Record of all work | Issues and pull requests on dmalis/shepherdr |
@@ -67,8 +66,10 @@ test rules. Its two exceptions to AGENTS.md:
 - **Name issues and pull requests by what they are** in anything the person reads: a short title, its link or
   number after: "the install step's terminal check (#25)". GitHub's own text keeps its numbers (`Part of #n`, issues
   linking each other); upstream issues are plain text (upstream-issue skill).
-- **Releases come in only through the upstream-sync skill.** Never GitHub's fork sync on dmalis/shepherdr: "Update
-  branch" merges upstream's unreleased `main`, "Discard commits" throws our patches away.
+- **Nothing of upstream's merges in.** No merge of an upstream tag or branch, and never GitHub's fork sync on
+  dmalis/shepherdr ("Update branch" merges upstream's `main`, "Discard commits" throws our work away). An upstream
+  fix or feature comes in as an issue of ours and a pull request that builds it, from upstream's commit
+  (`git cherry-pick -x`) or in our shape (fork-patch skill, step 4).
 
 ## Every piece of work is recorded on GitHub
 

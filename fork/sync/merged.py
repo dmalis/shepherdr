@@ -128,8 +128,7 @@ def settle(p, run, folder, repo, now=time.time):
             raise Refused("there is no baseline yet: run baseline first", outcome="stop")
     pinned = now_ms(now())
     tip = release.fetch_main(repo)
-    rels = release.releases(repo)
-    in_main = next((x for x in rels if is_ancestor(repo, x["sha"], tip)), None)
+    in_main = release.release_in(repo, tip)     # the last sync's record at the tip: no read of upstream
     if not in_main:
         raise Refused("no upstream release is an ancestor of origin/main", outcome="held", kind="pipeline")
     start = rev(repo, "HEAD")

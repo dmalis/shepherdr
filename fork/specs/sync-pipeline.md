@@ -4,6 +4,28 @@ Part of #2. The spec for the "Upstream sync" schedule's run: take upstream's new
 it on a throwaway Shepherdr, install it, and roll back when it isn't healthy. The upstream-sync skill is the procedure
 an agent follows; this spec is what the code under `fork/` does for it, and the rules it keeps.
 
+**Retired in part (2026-12-01, #774, #841).** This fork stopped taking upstream's releases: the "Upstream sync"
+schedule is retired, and no run selects, trials or merges a release any more. What stays live is the install of our
+own merges ([Installing our own merges](#installing-our-own-merges)) and the steps it shares (preflight, baseline,
+install, health, rollback, finish, holds). A new upstream release is read and filed as issues of ours instead
+(upstream-releases skill, `fork/bin/release-check`). Where this spec says a release is taken, read it as history.
+The release main holds is now `fork/sync/last-sync.json` (v3.2.31) at the commit being installed: `settle` and the
+issue pass read it there (`release.release_in`), never upstream's live tags, so an install never needs upstream.
+
+The schedules, applied by this space's Assistant from the space's folder after the change merges (they change the
+live schedules; with no `--space`, the new one's runs start in the Assistant's own space):
+
+```
+shepherdr-task auto add "Read upstream releases" --when "every 4 hours" --here --fold \
+  --check "fork/bin/release-check" \
+  --prompt "Follow the upstream-releases skill. The schedule's check lists the releases to read."
+shepherdr-task auto rm "Upstream sync"
+```
+
+The new one runs in the space's folder, like "Watch upstream issues": its check reads `.private/` there, and its run
+changes no file in the repo. Its check costs one `git ls-remote` and no GitHub API call, so a run starts only when a
+release is new.
+
 Nothing here loosens AGENTS.md. Where the install path touches its rules, [Narrow exceptions](#narrow-exceptions) says
 exactly how far, and what stays forbidden.
 
