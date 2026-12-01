@@ -77,6 +77,25 @@ class Observed:
         return o
 
 
+# ---- whose task, whose agent ----------------------------------------------------------------------------------
+
+def task_row_id(rows, ref):
+    """The snapshot id of the task `ref` (EEHO-1), what the API's accept, evidence and close take, or None. Today's
+    rows carry the ref as `id` with no `ref` or `key`; older ones had the ref beside an id of its own."""
+    rows = rows.values() if isinstance(rows, dict) else rows or []
+    for x in rows:
+        if ref and isinstance(x, dict) and ref in (x.get("ref"), x.get("key"), x.get("id")):
+            return x.get("id")
+    return None
+
+
+def ours(terminal, folders):
+    """Whether an hc terminal works in one of this setup's folders (its clone, its tasks' worktrees folder): an earlier
+    setup's agent, still open on a screen, is never this setup's wait."""
+    cwd = (terminal or {}).get("cwd") or ""
+    return any(cwd == f or cwd.startswith(f.rstrip("/") + "/") for f in folders if f)
+
+
 # ---- trust prompts --------------------------------------------------------------------------------------------
 
 def trust_prompt(screen):

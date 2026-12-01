@@ -82,6 +82,7 @@ class Run:
         self.stamp = time.strftime("%m%d%H%M")
         self.clones = []         # the folders this run cloned: cleanup removes these and their worktrees, nothing else
         self.assistant_ids = set()   # the current Assistant's terminal (address and id): its cards are this setup's
+        self.mine = []           # the current setup's folders (its clone, its tasks' worktrees): only its agents count
         self.notes = []          # run-wide findings: {what, evidence}
         self.results = []
         self.settings = {"everywhere": {**EVERYWHERE, "reviewer": dict(self.reviewer)}, "repos": {}}
@@ -156,6 +157,8 @@ class Run:
         self.clones.append(folder)
         self.repo.clone(folder)
         o.folder = os.path.basename(folder)
+        wt = os.path.join(os.path.expanduser("~"), ".local", "share", "shepherdr", "worktrees", o.folder)
+        self.mine = sorted({folder, os.path.realpath(folder), wt, os.path.realpath(wt)})
         rv = dict(self.reviewer)
         if setup.get("reviewers"):
             rv = {"agent": "claude", "model": "haiku", "agents": list(setup["reviewers"])}
@@ -278,7 +281,7 @@ class Run:
                             w["cards"].append(c)
                 prev = t
             sig = json.dumps([t and {k: t.get(k) for k in ("state", "status_text", "needs", "why")},
-                              [(x.get("address"), x.get("status")) for x in self.terminals()],
+                              [(x.get("address"), x.get("status")) for x in self.own_terminals()],
                               len(o.questions), len(o.events)], default=str)
             if sig != last_sig:
                 last_sig, last_change = sig, now
@@ -333,8 +336,13 @@ class Run:
         o.problem("the space's Assistant didn't start within 3 minutes")
         return None
 
+    def own_terminals(self):
+        """This setup's terminals only: an earlier setup's agent left on a screen is not this setup's wait."""
+        return [x for x in self.terminals() if observe.ours(x, self.mine)]
+
     def live_agents(self):
-        return [x for x in self.terminals() if x.get("state") == "live" and x.get("agent") not in (None, "zsh", "bash", "sh")]
+        return [x for x in self.own_terminals()
+                if x.get("state") == "live" and x.get("agent") not in (None, "zsh", "bash", "sh")]
 
     def trust_prompts(self, o, seen, first_start=False):
         """Claude Code's folder-trust prompt on this throwaway session: answered yes (AGENTS.md's one exception), a
@@ -425,18 +433,13 @@ class Run:
             o.accepted = True
 
     def task_id(self, ref):
-        tasks = self.snapshot().get("tasks") or []
-        rows = tasks.values() if isinstance(tasks, dict) else tasks
-        for x in rows:
-            if isinstance(x, dict) and ref in (x.get("ref"), x.get("key")):
-                return x.get("id")
-        return None
+        return observe.task_row_id(self.snapshot().get("tasks"), ref)
 
     def blocked_screens(self, o, seen):
         """A terminal blocked on anything but a trust prompt: a wait on the person, in the timeline once, closed when
         it's no longer blocked. seen: {(address, fingerprint): its wait}."""
         blocked = set()
-        for x in self.terminals():
+        for x in self.own_terminals():
             if x.get("status") != "blocked" and not (x.get("agent") == "claude-code" and x.get("status") == "done"):
                 continue
             s = self.screen(x["address"])
@@ -553,9 +556,11 @@ class Run:
 
     def stop_task(self, o, tid):
         """A task that didn't land: its agents are ended (Close, as its row menu does) so it costs nothing more."""
-        if tid:
-            r = self.person.action({"type": "close", "chat": f"{tid}/worker"})
-            o.event(f"the run closed the task: {json.dumps(r)[:120]}", "driver")
+        if not tid:
+            o.event(f"the run couldn't close {o.task}: the snapshot names no such task", "driver")
+            return
+        r = self.person.action({"type": "close", "chat": f"{tid}/worker"})
+        o.event(f"the run closed the task: {json.dumps(r)[:120]}", "driver")
 
     # ---- the whole run --------------------------------------------------------------------------------------------
     def go(self):

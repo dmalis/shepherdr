@@ -191,6 +191,24 @@ class Reading(unittest.TestCase):
         self.assertTrue(observe.menu_open(menu))
         self.assertFalse(observe.menu_open("● Done.\n╭────╮\n│ > │\n╰────╯\n  ? for shortcuts\n"))
 
+    def test_the_snapshot_names_a_task_by_its_ref_in_id(self):
+        # today's snapshot rows carry the ref as `id` and no `ref` or `key`: the API's accept, evidence and close take it
+        rows = [{"id": "EEC-1", "state": "needs"}, {"id": "EEHO-1", "state": "needs"}]
+        self.assertEqual(observe.task_row_id(rows, "EEHO-1"), "EEHO-1")
+        self.assertEqual(observe.task_row_id([{"id": "t9", "ref": "EEHO-1"}], "EEHO-1"), "t9")
+        self.assertIsNone(observe.task_row_id(rows, "EEM-1"))
+        self.assertIsNone(observe.task_row_id({"x": rows[0]}, None))
+
+    def test_a_setup_sees_only_its_own_agents(self):
+        # an earlier setup's reviewer, still on Codex's trust screen, is not the next setup's wait
+        clone, wt = "/tmp/e2e-clones-x/e2e-1-careful", "/home/p/.local/share/shepherdr/worktrees/e2e-1-careful"
+        mine = [clone, wt]
+        self.assertTrue(observe.ours({"cwd": clone}, mine))
+        self.assertTrue(observe.ours({"cwd": wt + "/task-mul"}, mine))
+        self.assertFalse(observe.ours({"cwd": "/home/p/.local/share/shepherdr/worktrees/e2e-1-hands-off/task-sub"}, mine))
+        self.assertFalse(observe.ours({"cwd": clone + "-other"}, mine))
+        self.assertFalse(observe.ours({}, mine))
+
     def test_fingerprint_matches_the_same_question_asked_again(self):
         self.assertEqual(observe.fingerprint("Merge it on its own? (1)"), observe.fingerprint("merge it on its own?"))
         self.assertNotEqual(observe.fingerprint("Merge it?"), observe.fingerprint("Review it?"))
