@@ -884,7 +884,9 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     case "accept": {
       const { ref, folder, machine } = taskOf(b);
       // dmalis/shepherdr#616: the pair its card showed held for a vision change, merged only while GitHub shows it
-      const r = await task(["accept", ref, ...visionPairArgs(b)], folder, machine);
+      // dmalis/shepherdr#730: an On hold card's Merge anyway: only the commit it showed held, never a newer hand-in
+      const held = typeof b.onHold === "string" && /^[0-9a-f]{7,40}$/.test(b.onHold) ? ["--on-hold", b.onHold] : [];
+      const r = await task(["accept", ref, ...visionPairArgs(b), ...held], folder, machine);
       let out: any = null;
       try { out = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || out?.error) throw new Error(out?.error || r.stderr.trim() || "shepherdr-task accept failed");

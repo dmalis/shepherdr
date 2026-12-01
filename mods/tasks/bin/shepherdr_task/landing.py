@@ -739,7 +739,8 @@ def answer(s, t, wid, how, words, by):
     if base != base_of(t) or (at_point and a.get("landing") and point(s, t, head) not in (None, at_point)):
         raise Fail(f"Wait {wid} on {s.name(t)} was asked for another base than its pull request's now: its worker's "
                    "next ready asks again, with the change as it merges now. Nothing was answered.")
-    words = " ".join(str(words or "").split())[:500]
+    # a hold's why keeps its lines: its card's heading is the first, the rest under it (dmalis/shepherdr#730)
+    words = answer_words(words, how)[:500].strip()
     if how == "fix" and fixes(t):
         raise Fail(f"{s.name(t)} already had its one targeted fix: merge it, merge it with a follow-up, or put it on hold "
                    "(--land hold \"<why>\"). Nothing was answered.")
@@ -807,11 +808,11 @@ ON_HOLD_NEXT = "the person reads it and merges it from its card, or closes it"
 
 def on_hold_line(t):
     """"On hold: <why>" while the task is On hold at its commit (agents.ready_wait, core/tasks.js onHoldLine), else
-    None. Its next step is ON_HOLD_NEXT, said where it is handed in."""
+    None, on one line (its why keeps its own lines for its card). Its next step is ON_HOLD_NEXT, said where it is handed in."""
     h = t.get("on_hold")
     if not isinstance(h, dict) or (h.get("head") and t.get("head") and h["head"] != t["head"]):
         return None
-    return "On hold: " + (h.get("why") or UNDECIDED)
+    return "On hold: " + (" ".join(str(h.get("why") or "").split()) or UNDECIDED)
 
 
 def merge_hold(s, t, head, accept=False):
@@ -953,10 +954,51 @@ def refused(s, t, args):
     """commands.cmd_accept, before anything is accepted: an agent's Accept of a task that waits for the person (any of
     the holds above, On hold, Merge = Ask me first) is refused. -> the words, or None."""
     from .vision_hold import by_person
+    stale = held_moved(t, getattr(args, "on_hold", None))
+    if stale:
+        return stale
     if by_person(args):
         return None
     why = persons(s, t)
     return f"{why.rstrip('.')}. {AGENT}" if why else None
+
+
+def kept_lines(words):
+    """Words with their own line breaks kept (blank lines and runs of spaces dropped): a hold's why, whose first line
+    is its card's heading (dmalis/shepherdr#730)."""
+    return "\n".join(" ".join(line.split()) for line in str(words or "").splitlines() if line.strip())
+
+
+def answer_words(words, how):
+    """An answer's words as kept: a hold's why with its lines (kept_lines), any other answer on one line. One place for
+    shepherdr-task answer and landing.answer, so neither flattens a hold's lines again (dmalis/shepherdr#730)."""
+    return kept_lines(words) if str(how or "").strip().lower() == "hold" else " ".join(str(words or "").split())
+
+
+def held_moved(t, shown):
+    """dmalis/shepherdr#730: an On hold card's Merge anyway (accept --on-hold <commit>) accepts only the commit its card
+    showed held: a newer hand-in, or a hold taken off since, is a new decision. -> the words, or None."""
+    if not shown:
+        return None
+    h = t.get("on_hold") if isinstance(t.get("on_hold"), dict) else {}
+    at = str(h.get("head") or "")
+    if on_hold_line(t) and at and (at.startswith(shown) or shown.startswith(at)) and len(shown) >= 7:
+        return None
+    return (f"Its card showed it On hold at commit {shown[:7]}, and that has changed since"
+            + (f" (it is at {str(t.get('head'))[:7]} now)" if t.get("head") and not str(t["head"]).startswith(shown) else "")
+            + ": nothing accepted. Look at its card again and decide there.")
+
+
+CLOSE_AGENT = "Only the person closes a task that is On hold, from its card: nothing closed from an agent's terminal."
+
+
+def close_refused(t, args):
+    """commands.cmd_state's done, before anything is closed: an On hold task is the person's to close (its card's Close
+    it), never an agent's. -> the words, or None."""
+    from .vision_hold import by_person
+    if not on_hold_line(t) or t.get("state") != "ready" or by_person(args):
+        return None
+    return f"{on_hold_line(t)}. {CLOSE_AGENT}"
 
 
 def queued_out(s, t, v=None):

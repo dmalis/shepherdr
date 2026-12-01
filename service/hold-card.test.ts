@@ -62,6 +62,34 @@ test("its refusal is said on the card", async () => {
   } finally { spy.mockRestore(); }
 });
 
+test("review blocker 4: its facts name the commit it went On hold at, and only a commit", () => {
+  const head = "e4e59f4a1b2c3d4e5f60718293a4b5c6d7e8f901";
+  expect(taskFacts(held({ head, on_hold: { why: WHY, head, at: 1000 } })).onHoldHead).toBe(head);
+  expect(taskFacts(held())).not.toHaveProperty("onHoldHead");   // "abc": too short to name one
+  expect(taskFacts(held({ head: "def" }))).not.toHaveProperty("onHoldHead");
+});
+
+test("review blocker 4: Merge anyway accepts only the commit its card showed (accept --on-hold)", async () => {
+  const head = "e4e59f4a1b2c3d4e5f60718293a4b5c6d7e8f901";
+  for (const [onHold, want] of [[head, ["--on-hold", head]], [undefined, []], ["; rm -rf /", []], ["abc", []]] as const) {
+    const { ran, spy } = spawned("{}");
+    try {
+      await act({ terminals: new Map() } as any, { type: "accept", task: "SHOP-26", ...(onHold ? { onHold } : {}) }, compat());
+    } finally { spy.mockRestore(); }
+    const r = ran.find((a) => a[0] === "shepherdr-task")!;
+    const at = r.indexOf("accept");
+    expect(r[at + 1]).toBe("SHOP-26");
+    const i = r.indexOf("--on-hold");
+    expect(i < 0 ? [] : r.slice(i, i + 2)).toEqual([...want]);
+  }
+});
+
+test("review blocker 3: a hold's lines reach its facts whole; its row's line is one line", () => {
+  const f = taskFacts(held());
+  expect(f.onHoldWhy!.split("\n")).toHaveLength(2);
+  expect(f.onHold).not.toContain("\n");
+});
+
 test("the card's choices go only through the service's own actions, never a terminal's keys", () => {
   const card = readFileSync(join(import.meta.dir, "../web/plugins/tasks/client.tsx"), "utf8");
   const choices = card.slice(card.indexOf("export function HoldChoices"), card.indexOf("export function StoppedCard"));

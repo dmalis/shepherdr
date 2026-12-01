@@ -236,9 +236,10 @@ def main():
         print(f"shepherdr-task: {verb} runs on the machine that has the task, from its own agent's terminal: nothing sent.",
               file=sys.stderr)
         return 1
-    if verb in ("accept", "merge") and lead and in_agent_terminal() and "--by-agent" not in rest:
+    if verb in ("accept", "merge", "done") and lead and in_agent_terminal() and "--by-agent" not in rest:
         # dmalis/shepherdr#616 (#730: its Merge too): an agent's accept sent to another machine or run as a job says so
-        # there, where its terminal can't be read: a vision hold is the person's own Accept (vision_hold.refused)
+        # there, where its terminal can't be read: a vision hold is the person's own Accept (vision_hold.refused), and an
+        # On hold task's close theirs too (landing.close_refused)
         argv.insert(argv.index(verb) + 1, "--by-agent")
     if argv[:1] == ["--detach"]:
         # #1211: the window's way to run an action that may outlast its 30 s (an Accept waiting on GitHub's merge)
@@ -609,8 +610,9 @@ def main():
     h.add_argument("--new", action="store_true", help="--file: file it even though duplicates are open")
     h.add_argument("--comment", metavar="N", help="--file: a comment on issue N (or owner/name#N) in the feedback repo instead of a new issue")
     c.add_argument("--dry-run", action="store_true", help="--file: show the redacted draft and duplicates, keep and file nothing")
-    cmd("done", lambda a: cmd_state(a, "done"), "mark done without merging (the person's call: only when they ask; agents finish "
-                                                "with ready): a task on its own branch is closed unmerged, its branch and pull request left as they are")
+    c = cmd("done", lambda a: cmd_state(a, "done"), "mark done without merging (the person's call: only when they ask; agents finish "
+                                                    "with ready): a task on its own branch is closed unmerged, its branch and pull request left as they are")
+    c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)  # from an agent's terminal (main): an On hold task's close is the person's
     c = cmd("stop", cmd_stop, "the person's Stop: pause its agent like pressing Esc (it drops what it was doing and waits); the next "
                               "message to it carries on")
     c.add_argument("--untrusted", action="store_true", help="the person said No to its CLI's folder-trust screen (its agent "
@@ -625,6 +627,8 @@ def main():
     # dmalis/shepherdr#616: the pair (head and base commit) its card showed held for a vision change: merged only at it
     c.add_argument("--head", help="the head commit its card showed held (with --base): merged only while GitHub shows that pair")
     c.add_argument("--base", help="the base commit its card showed held (with --head)")
+    # dmalis/shepherdr#730: an On hold card's Merge anyway: accepted only while it is On hold at the commit the card showed
+    c.add_argument("--on-hold", metavar="COMMIT", help="the commit its On hold card showed: accepted only while it is On hold at that commit")
     c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)  # from an agent's terminal (main)
     agent_opts(c)
     c.add_argument("--space")

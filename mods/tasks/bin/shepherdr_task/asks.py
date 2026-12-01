@@ -173,7 +173,9 @@ def cmd_ask(args):
 def cmd_answer(args):
     """The Assistant answers a task's reply wait by its id: the words go to its worker as typed news, or --settled
     says nothing more is needed. Either way the wait is settled, quiet, and never handed up after."""
-    text = " ".join(str(args.text or "").split()) if args.text else ""
+    # dmalis/shepherdr#730: a hold's why keeps its lines (its card's heading is the first); other words are one line
+    from .landing import answer_words
+    text = answer_words(args.text, getattr(args, "land", None)) if args.text else ""
     settled = bool(getattr(args, "settled", False))
     follow = getattr(args, "follow_up", None)   # dmalis/shepherdr#558: a must-fix moved to a follow-up issue
     # dmalis/shepherdr#580: the decision and its answer in one command, the answer first

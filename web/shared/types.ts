@@ -2177,6 +2177,8 @@ export interface TaskSettingFacts {
   onHoldWhy?: string
   /** dmalis/shepherdr#730: the person added a review round since it went On hold (its card's One more review round) */
   onHoldRound?: boolean
+  /** dmalis/shepherdr#730: the commit it went On hold at: Merge anyway on its card accepts only that one */
+  onHoldHead?: string
   /** its project's rows where its own space's older settings differ from the folder's first (settings.py repo_own) */
   applies?: AppliesRow[]
   /** its checkout when added; its base, set for it or its project's then */

@@ -1931,6 +1931,12 @@ def cmd_review(args):
 def cmd_state(args, state):
     with open_store(args) as s:
         t = s.find(args.id)
+        if state == "done":
+            # dmalis/shepherdr#730: an On hold task's close is the person's own (its card's Close it)
+            from .landing import close_refused
+            no = close_refused(t, args)
+            if no:
+                raise Fail(f"{s.name(t)} isn't closed. {no}")
         if state == "reopen":
             state = "running" if t.get("started") and t["state"] not in ("queued", "scheduled") else "todo"
             # #844: reopened after its pull request merged: it stays open (the tick would find that

@@ -490,12 +490,13 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
  *  beside it (under it in a narrow card). Every one is the person's own tap through the service, which runs
  *  shepherdr-task as the person: from an agent's terminal review-more, accept and done are refused (overrides.kind). */
 export function HoldChoices({ t, hw, acts, merging, past }: { t: Task; hw: HoldWords; acts: CardActs; merging: boolean; past: boolean }) {
-  const run: Record<HoldChoice, () => Promise<string | null>> = {
+  const run: Record<Exclude<HoldChoice, 'close'>, () => Promise<string | null>> = {
     review: () => attempt({ type: 'task-review-more', chat: taskChat(t) }),
-    merge: () => attempt({ type: 'accept', task: t.id, ...acceptPair(t) }),
-    close: () => attempt({ type: 'close', chat: taskChat(t) }),
+    // only the commit this card showed held: a newer hand-in, or the hold taken off since, is refused (a new decision)
+    merge: () => attempt({ type: 'accept', task: t.id, ...acceptPair(t), ...(t.settings?.onHoldHead ? { onHold: t.settings.onHoldHead } : {}) }),
   }
   const added = !!t.settings?.onHoldRound
+  const closeLine = hw.choices.find((c) => c.id === 'close')!.line
   return (
     <>
       <ul className="holdch" aria-label="What to do with it">
@@ -506,8 +507,15 @@ export function HoldChoices({ t, hw, acts, merging, past }: { t: Task; hw: HoldW
               {c.id === 'merge' && merging ? (
                 past ? <Btn aria-disabled data-past="" aria-describedby={line}>{LAST_KNOWN} · Merging</Btn>
                   : <Btn className="busy" aria-disabled aria-busy aria-describedby={line}><I n="working" c="s16" />Merging…</Btn>
+              ) : c.id === 'close' ? (
+                // closing without merging asks first, as its menu's Mark as done does: a slip has no one-tap undo
+                <Btn kind={c.primary ? 'pri' : undefined} disabled={merging} aria-describedby={line}
+                  onClick={() => confirm({ title: `Close “${t.name}” without merging?`, body: closeLine, ok: 'Close it',
+                    run: () => tryAct({ type: 'close', chat: taskChat(t) }, undefined, c.busy) })}>
+                  {c.label}
+                </Btn>
               ) : (
-                <ActBtn acts={acts} id={c.id === 'merge' ? 'accept' : c.id} kind={c.primary ? 'pri' : undefined} busy={c.busy} disabled={merging || (c.id === 'review' && added)} run={run[c.id]} aria-describedby={line}>
+                <ActBtn acts={acts} id={c.id === 'merge' ? 'accept' : c.id} kind={c.primary ? 'pri' : undefined} busy={c.busy} disabled={merging || (c.id === 'review' && added)} run={run[c.id as Exclude<HoldChoice, 'close'>]} aria-describedby={line}>
                   {c.label}
                 </ActBtn>
               )}

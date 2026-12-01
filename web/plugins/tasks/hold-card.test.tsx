@@ -12,7 +12,18 @@ import { mockModule } from '@client/mock-module.ts'
 
 await mockModule(import.meta, '@plugins/chat/markdown.tsx', () => ({ Markdown: ({ text }: { text: string }) => <div className="md">{text}</div>, toHtml: (t: string) => t, linked: (t: string) => t, withLinks: (t: string) => [t] }))
 const snap: Snapshot = snapshot('more')
-await mockModule(import.meta, '@client/kernel.ts', () => ({ useSnap: () => snap }))
+// what the card's buttons were given, and what pressing them sends: its Close it asks first (overlay's confirm)
+const given: { kind: 'btn' | 'act'; props: any }[] = []
+const sent: { how: string; a: any }[] = []
+const asked: any[] = []
+await mockModule(import.meta, '@client/kernel.ts', () => ({ useSnap: () => snap,
+  attempt: async (a: any) => { sent.push({ how: 'attempt', a }); return null },
+  tryAct: async (a: any) => { sent.push({ how: 'tryAct', a }); return true } }))
+await mockModule(import.meta, '@client/overlay.tsx', () => ({ confirm: (o: any) => { asked.push(o) } }))
+await mockModule<typeof import('@client/ui.tsx')>(import.meta, '@client/ui.tsx', (real) => ({
+  Btn: (p: any) => { given.push({ kind: 'btn', props: p }); return <real.Btn {...p} /> },
+  ActBtn: (p: any) => { given.push({ kind: 'act', props: p }); return <real.ActBtn {...p} /> },
+}))
 const { ReviewCard } = await import('./client.tsx')
 
 const WHY = 'Its last fix changes the refund rules, and the review didn’t check it.\nThe fix rounds a partial refund down to the cent. I recommend one more review round.'
@@ -43,7 +54,8 @@ test('the on-hold card leads with the hold and offers the three choices, the rec
     expect(buttons(h).find((x) => x.label === 'One more review round')!.pri).toBe(true)
     expect(s).toContain('Recommended.')
     // each says what it changes: Merge anyway with the hold's risk, Close it keeps the branch and pull request
-    expect(s).toContain('Merges it into main as it is: what holds it stays unsettled.')
+    expect(s).toContain('Merges it into main as it is, though its last fix changes the refund rules, and the review didn’t check it.')
+    expect(s).not.toContain('what holds it stays unsettled')
     expect(s).toContain('Done, not merged: its branch and pull request stay as they are.')
     // and the person's own words to Shepherdr
     expect(s).toContain('Or tell Shepherdr what to do, in your own words')
@@ -118,4 +130,65 @@ test('the demo’s ?case=more has two hold cards that recommend different things
   const ts = snap.tasks.filter((t) => t.settings?.onHold)
   expect(ts.map((t) => t.id).sort()).toEqual(['SHOP-26', 'SHOP-27'])
   expect(ts.map((t) => holdWords(t)!.choices[0]!.id).sort()).toEqual(['close', 'review'])
+})
+
+test('review blocker 2: only its own recommendation counts, never a word it mentions or a recommendation it denies', () => {
+  // a review recommended, though the words mention a duplicate
+  expect(holdRecommends('I recommend one more review round to check the duplicate refund')).toBe('review')
+  expect(holdWords(held('Refunds may run twice.\nI recommend one more review round to check the duplicate refund.'))!.choices[0]!.id).toBe('review')
+  // denied: no recommendation, so the safe action leads, untagged
+  for (const why of ['I do not recommend closing it', 'I don’t recommend closing it yet', 'I wouldn’t recommend a review round',
+    'Never recommend closing a task with a fix in it', 'I recommend against closing it', 'I recommend not closing it'])
+    expect([why, holdRecommends(why)]).toEqual([why, null])
+  const w = holdWords(held('The fix touches refunds.\nI do not recommend closing it.'))!
+  expect(w.choices[0]!.id).toBe('review')
+  expect(w.choices.some((c) => c.recommended)).toBe(false)
+  // a word in the why, not in a recommendation, decides nothing
+  expect(holdRecommends('It closes a duplicate refund the review didn’t check')).toBe(null)
+  expect(holdRecommends('The review missed the rounding')).toBe(null)
+  // what it names first, when it names both
+  expect(holdRecommends('I recommend closing it rather than another review round')).toBe('close')
+  expect(holdRecommends('I suggest one more review round before closing anything')).toBe('review')
+  expect(holdRecommends('I recommend closing it as a duplicate of SHOP-12')).toBe('close')
+})
+
+test('review blocker 2: Close it asks first, as its menu’s Mark as done does, and closes only on the yes', () => {
+  given.length = sent.length = asked.length = 0
+  renderToStaticMarkup(<ReviewCard t={held(WHY)} ctx="thread" />)
+  const close = given.find((g) => g.kind === 'btn' && g.props.children === 'Close it')
+  expect(close).toBeDefined()
+  close!.props.onClick()
+  expect(sent).toEqual([])   // nothing closed yet: it asks
+  expect(asked).toHaveLength(1)
+  expect(asked[0].title).toBe('Close “Partial refunds” without merging?')
+  expect(asked[0].body).toBe('Done, not merged: its branch and pull request stay as they are.')
+  expect(asked[0].ok).toBe('Close it')
+  asked[0].run()
+  expect(sent).toEqual([{ how: 'tryAct', a: { type: 'close', chat: expect.stringContaining('SHOP-26') } }])
+  expect(sent[0]!.a).not.toHaveProperty('force')
+})
+
+test('review blocker 4: Merge anyway sends the commit its card showed held, so a newer hand-in is refused', async () => {
+  const head = 'e4e59f4a1b2c3d4e5f60718293a4b5c6d7e8f901'
+  given.length = sent.length = 0
+  renderToStaticMarkup(<ReviewCard t={held(WHY, { onHoldHead: head })} ctx="thread" />)
+  const merge = given.find((g) => g.kind === 'act' && g.props.id === 'accept')
+  expect(merge).toBeDefined()
+  await merge!.props.run()
+  expect(sent).toHaveLength(1)
+  expect(sent[0]!.a).toMatchObject({ type: 'accept', task: 'SHOP-26', onHold: head })
+})
+
+test('review blocker 5: Merge anyway names the hold’s own risk: its sentence about merging, else what holds it', () => {
+  const line = (why: string) => holdWords(held(why))!.choices.find((c) => c.id === 'merge')!.line
+  expect(line('The checkout rework already shows gift cards, so this one isn’t needed.\nMerging both would add a second gift card field to checkout. I recommend closing it.'))
+    .toBe('Merges it into main as it is: merging both would add a second gift card field to checkout.')
+  expect(line(WHY)).toBe('Merges it into main as it is, though its last fix changes the refund rules, and the review didn’t check it.')
+  expect(line('CI is flaky on this branch')).toBe('Merges it into main as it is, though CI is flaky on this branch.')
+  for (const why of [WHY, 'CI is flaky on this branch']) expect(line(why)).not.toContain('stays unsettled')
+})
+
+test('review blocker 3: a why’s own lines reach the card whole: the first its heading, each other on its own line', () => {
+  const h = html(held('Its fix is unreviewed.\nIt rounds refunds down.\nI recommend one more review round.'))
+  expect(h).toMatch(/class="s holdr"[^>]*>It rounds refunds down\.\nI recommend one more review round\.</)
 })
