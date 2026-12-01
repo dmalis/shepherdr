@@ -210,8 +210,8 @@ places themselves stay in `layout.py`.
 ### The app says which one you're in
 
 - **Insiders** shows "Insiders" as a neutral chip (it names the install, it isn't a state: no status colour), at the
-  top of whatever is on screen: the list's top row, and the chat's or task's header when the list is hidden (the
-  phone, a collapsed sidebar). Its tab and installed app are named "Shepherdr Insiders". Settings › About says
+  top of whatever is on screen: the chat's or task's header, on a phone too. Not the list's top row: at the list's
+  narrowest its name, bell and Search leave no room for it without cutting the name. Its tab and installed app are named "Shepherdr Insiders". Settings › About says
   "Channel: Insiders".
 - **Stable** shows nothing new until it moves up at the checkpoint; from then on, with Insiders installed, its
   chip says "Stable".

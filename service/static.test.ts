@@ -161,7 +161,8 @@ describe("the service", () => {
     // a sync that drops the hookup (or the header) fails here, not only on a phone
     const main = readFileSync(join(import.meta.dir, "main.ts"), "utf8");
     expect(main).toContain('import { webFile } from "./static.ts";');
-    expect(main).toContain('webFile(WEB, path, req.headers.get("accept-encoding"))');
+    // and the app's name for a channel (dmalis/shepherdr#848)
+    expect(main).toContain('webFile(WEB, path, req.headers.get("accept-encoding"), CHANNEL.root ? `Shepherdr ${CHANNEL.label}` : "Shepherdr")');
     expect(main).toContain("return file(path, req);");
   });
 });

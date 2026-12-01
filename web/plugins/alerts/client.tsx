@@ -4,17 +4,17 @@
 import { useEffect, useState } from 'react'
 import { definePlugin, getState, openLink, setPushEndpoint, useSnap, useStore, visibleChats } from '@client/kernel.ts'
 import { keptTags } from '@shared/alerts.ts'
+import { appName } from '@shared/channel.ts'
 import { isEverything, needsCount, spaceLabel } from '@shared/view.ts'
 import { registerWorker } from './worker.ts'
 import { spaceAlertsRow } from './space.tsx'
 // fork Needs you 4/6: a tap's exact card (or what came of it), and the alerts said on screen (links.tsx)
 import { LinkResolver, listenAlerts } from './links.tsx'
 
-const TITLE = 'Shepherdr'
-
-/** the app icon's count, and where there is no icon to mark (Linux) the window's title: "(3) Shepherdr" */
-export function showCount(n: number) {
-  document.title = n > 0 ? `(${n}) ${TITLE}` : TITLE
+/** the app icon's count, and where there is no icon to mark (Linux) the window's title: "(3) Shepherdr", a channel's
+ *  name in it ("Shepherdr Insiders", dmalis/shepherdr#848) */
+export function showCount(n: number, title = 'Shepherdr') {
+  document.title = n > 0 ? `(${n}) ${title}` : title
   const nav = navigator as Navigator & { setAppBadge?: (n: number) => Promise<void>; clearAppBadge?: () => Promise<void> }
   ;(n > 0 ? nav.setAppBadge?.(n) : nav.clearAppBadge?.())?.catch(() => undefined)
 }
@@ -39,8 +39,8 @@ function Keeper() {
   const count = !visible && told !== null ? told : snap ? needsCount(snap) : 0
   const keep = snap && visible ? keptTags(snap, visibleChats(ui, snap)).join('\n') : null
   useEffect(() => {
-    if (snap) showCount(count)
-  }, [count, !!snap, visible])
+    if (snap) showCount(count, appName(snap))
+  }, [count, !!snap, visible, snap?.channel?.label])
   useEffect(() => {
     if (keep !== null) tidy(keep ? keep.split('\n') : []).catch(() => undefined)
   }, [keep])

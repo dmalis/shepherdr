@@ -22,6 +22,7 @@ from shepherdr_task import channel_install, layout  # noqa: E402
 
 IROOT = ".local/share/shepherdr-insiders"
 TPL = ".config/herdr-core/templates"
+OLD = "herdr" + "-task"   # an old name of shepherdr-task's, which Stable's rename pass rewrites (test_rename.py's kind)
 UNIT = ".config/systemd/user/shepherdr-insiders.service"
 # Shared with Stable: never written by Insiders' install or uninstall
 SHARED = {".claude/settings.json": '{"hooks": {"Stop": [{"command": "stable-hook"}]}}\n',
@@ -30,7 +31,7 @@ SHARED = {".claude/settings.json": '{"hooks": {"Stop": [{"command": "stable-hook
           ".local/share/shepherdr/installed.json": '{"version": "3.2.31"}\n',
           ".config/herdr-app/keys.json": "{}\n",
           ".config/systemd/user/shepherdr.service": "[Service]\nExecStart=stable\n",
-          f"{TPL}/worker.md": "---\nname: worker\n---\nStable's worker, old name: herdr-task.\n"}
+          f"{TPL}/worker.md": f"---\nname: worker\n---\nStable's worker, old name: {OLD}.\n"}
 
 
 def env_for(home, **more):
@@ -321,7 +322,7 @@ class TemplatesSafeFromStablesRename(Home):
         self.install()
         first = self.current()
         with open(self.p(TPL, "insiders-reviewer.md"), "a") as f:
-            f.write("\nRun herdr-task status first.\n")
+            f.write(f"\nRun {OLD} status first.\n")
         src = tempfile.mkdtemp(prefix="shep-src-")
         self.addCleanup(shutil.rmtree, src, True)
         tree = os.path.join(src, "s")

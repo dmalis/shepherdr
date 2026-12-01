@@ -55,6 +55,7 @@ export function About() {
           {newer && (served?.version && served.version === OWN_VERSION ? ' · newer build' : ' · newer')}
         </span>
       </SRow>
+      {registry.aboutRows.map((R, i) => <R key={i} />)}
       {newer && (
         <div className="acts" style={{ justifyContent: 'flex-start', marginTop: 12 }}>
           <Btn small onClick={updateNow}>Update this device</Btn>
