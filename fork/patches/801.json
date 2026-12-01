@@ -1,0 +1,24 @@
+{
+  "issue": 801,
+  "name": "Ban risk: Off: no reviewer is asked about ban risk and nothing waits for it",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/landing.py",
+    "mods/tasks/bin/shepherdr_task/review_records.py",
+    "mods/tasks/bin/shepherdr_task/review_slots.py",
+    "mods/tasks/bin/shepherdr_task/templates.py",
+    "mods/tasks/bin/shepherdr_task/assistant_settings.py",
+    "mods/tasks/bin/shepherdr_task/switch_offer.py",
+    "web/shared/landing.ts",
+    "web/shared/applies.ts",
+    "web/shared/types.ts",
+    "web/src/ban-risk-row.tsx",
+    "web/demo/data.ts",
+    "docs/settings.md",
+    "docs/agents-and-terms.md"
+  ],
+  "tests": [
+    "test/test_landing.py",
+    "service/review-rows.test.ts",
+    "web/shared/applies.test.ts"
+  ]
+}

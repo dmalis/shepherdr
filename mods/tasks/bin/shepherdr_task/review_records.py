@@ -161,10 +161,11 @@ def brief_words(s, t, ht, folder):
             f"your brief asks for one): write the design in a file and run `{cmd} --design <the file>`; Herdr starts your "
             f"reviewer on it the same way, as a design round that uses none of your review rounds; wait for it, then run "
             f"the same command again to record its verdict."
-            # #266: the risk line its reviewer ends with; dmalis/shepherdr#730: the person's Ask me first list instead
-            + (" Your reviewer also says which items of the person's Ask me first list your change touches (its Ask me "
-               "first line): one named, or no line, keeps it from merging on its own, and the person merges it from its "
-               "card." if landing.covers(t) else
+            # #266: the risk line its reviewer ends with; dmalis/shepherdr#730: the person's Ask me first list instead;
+            # #801: nothing on it (Ban risk off, no items of the person's), no line is asked for (line_asked): no words
+            + ((" Your reviewer also says which items of the person's Ask me first list your change touches (its Ask me "
+                "first line): one named, or no line, keeps it from merging on its own, and the person merges it from its "
+                "card." if landing.items_all(s, t) else "") if landing.covers(t) else
                " Your reviewer also says whether your change is risky to merge unseen (its Risky change line): a yes, or "
                "none, keeps it from merging on its own, and the person merges it from its card.")
             # #5: one more round of the last fix, which replaces "say ready without another round" above
@@ -1363,8 +1364,8 @@ def risk_words(rec, s=None, t=None):
                     "asked to see first: an automatic merge waits for the person.")
         if a and t is not None:
             from . import landing
-            if landing.ban_risk(s, t)[0] == "off" and any(landing.is_ban(s, t, x) for x in a):
-                rest = [x for x in a if not landing.is_ban(s, t, x)]
+            rest = landing.holding(s, t, a)
+            if len(rest) < len(a):
                 return (" Ask me first: " + "; ".join(a) + ": Ban risk is off, so " +
                         (f"only {'; '.join(rest)} waits for the person." if rest else "it holds nothing."))
         return (" Ask me first: " + "; ".join(a) + ": an automatic merge waits for the person.") if a else \

@@ -144,7 +144,7 @@ def ban_of(v, loose=False):
 
 
 def ban_risk(s, t=None, space=None):
-    """(value, by): who decides a ban-risk flag: "ask" (the person, the default) or "decides" (the task's Assistant).
+    """(value, by): a ban-risk flag's: "ask" (the person, default), "decides" (the Assistant), "off" (nobody, #801).
     Its brief's, else the repo's, else Everywhere's: the person's own Settings only, never a task's --set, so no agent
     can loosen it for itself. A brief kept before this switch existed (no ban_risk in it) keeps Ask me, its value then."""
     kept = (t or {}).get("brief_landing")
@@ -155,7 +155,7 @@ def ban_risk(s, t=None, space=None):
 
 def ask_first(s, t=None, space=None):
     """(items, by): the person's own Ask me first items for this task (its brief's, else its settings'), [] by default.
-    The built-in item (BUILT_IN) isn't one of them: every reviewer is asked about it whatever they say."""
+    The built-in item (BUILT_IN) isn't one of them: every reviewer is asked about it unless Ban risk is off (items_all)."""
     kept = (t or {}).get("brief_landing") or {}
     if isinstance(kept.get("ask_first"), list):
         return items_of(kept["ask_first"]), kept.get("ask_first_by")
@@ -312,14 +312,19 @@ def person_hold(s, t, head, carried=None):
     if review_on(s, t):
         if rec and "ask_first" in rec and rec["ask_first"] is None:
             return NO_LINE + "."
-        named = named_this_run(t)   # an item named on an earlier commit holds until the person's Accept
-        if ban_risk(s, t)[0] == "off":   # dmalis/shepherdr#801: a ban-risk item a reviewer names anyway holds nothing
-            named = [x for x in named if not is_ban(s, t, x)]
+        named = holding(s, t, named_this_run(t))   # an item named on an earlier commit holds until the person's Accept
         if named and not ban_flags(s, t):   # Ban risk: My Assistant decides takes a flag that is ban risk alone
             return f"{ASKED}: {'; '.join(named)}."
     if ask_first(s, t)[0] and not (rec and rec.get("verdict") in ("clear", "minor", "must_fix") and "ask_first" in rec):
         return NO_VERDICT + "."
     return None
+
+
+def holding(s, t, named):
+    """Of the Ask me first items a reviewer named, those that hold for the person: all of them, except that with Ban
+    risk off (dmalis/shepherdr#801) a ban-risk item named anyway holds nothing. person_hold and reviewed's words
+    (review_records.risk_words) both read it."""
+    return [x for x in named if not is_ban(s, t, x)] if ban_risk(s, t)[0] == "off" else list(named)
 
 
 # ---- Ban risk: My Assistant decides (dmalis/shepherdr#730) ------------------------------------------------------
@@ -337,7 +342,8 @@ def is_ban(s, t, item):
     x = plain(item)
     if not x:
         return False
-    if any(re.search(r"\b" + re.escape(plain(i)) + r"\b", x) for i in ask_first(s, t)[0] if plain(i)):
+    # (?<!\w)…(?!\w), not \b: a phrase that starts or ends in punctuation ("ban risk (provider accounts)") still matches
+    if any(re.search(r"(?<!\w)" + re.escape(plain(i)) + r"(?!\w)", x) for i in ask_first(s, t)[0] if plain(i)):
         return False
     return x == plain(BUILT_IN) or bool(BAN_RE.search(x))
 

@@ -316,11 +316,12 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   }
   // fork #730: the person's Ask me first items, as its brief kept them, else the project's (a task started before them
   // has none of its own)
-  // Ban risk: as its brief kept it; a brief from before the switch, or none yet: the project's (landing.ban_risk)
-  const ban: BanRisk = lk?.banRisk ?? BAN.find(([, w]) => w === at('ban_risk')?.value)?.[0] ?? 'ask'
+  // Ban risk: as its brief kept it; a brief from before the switch keeps Ask me, its value then, as landing.ban_risk
+  // does (#801: never the project's Off for a task that still waits); none yet: the project's
+  const ban: BanRisk = lk ? lk.banRisk ?? BAN_DEFAULT : BAN.find(([, w]) => w === at('ban_risk')?.value)?.[0] ?? BAN_DEFAULT
   if (lk || !(brief || f.finalKept)) {
     push('ask_first', lk ? { label: ASK_FIRST_LABEL, when: 'brief', value: askFirstWords(lk.askFirst, ban), from: lk.askFirst.length ? fromBy(lk.askFirstBy) : 'default', kept: true } : null)
-    push('ban_risk', lk?.banRisk ? { label: BAN_LABEL, when: 'brief', value: banWords(lk.banRisk), from: fromBy(lk.banRiskBy ?? null), kept: true } : null)
+    push('ban_risk', lk ? { label: BAN_LABEL, when: 'brief', value: banWords(ban), from: lk.banRisk ? fromBy(lk.banRiskBy ?? null) : 'default', kept: true } : null)
   }
   // Merge: set when it said ready (or was accepted) and kept since; before that its own, else the project's. What holds
   // it now beside it.

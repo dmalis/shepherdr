@@ -626,6 +626,26 @@ class BanRiskOff(Base):
         self.assertIn("billing", self.task["landing_held"]["why"])
         self.assertNotIn(BAN_ITEM, self.task["landing_held"]["why"])
 
+    def test_the_workers_brief_promises_no_line_when_none_is_asked(self):
+        """the worker's brief says a missing Ask me first line holds only while its reviewer is asked for one"""
+        said = "keeps it from merging on its own"
+        with mock.patch.object(review_records, "setting_on", lambda s, t: True):
+            self.off()
+            self.assertNotIn(said, review_records.brief_words(self.store, self.task, "ht", "/f"))
+            self.off(["billing"])
+            self.assertIn(said, review_records.brief_words(self.store, self.task, "ht", "/f"))
+            self.use("decides")
+            self.assertIn(said, review_records.brief_words(self.store, self.task, "ht", "/f"), "Ask me: as before")
+
+    def test_the_persons_own_phrase_that_says_ban_risk_still_holds(self):
+        """a phrase of the person's that names ban risk and ends in punctuation is theirs, not the built-in item"""
+        own = "ban risk (provider accounts)"
+        self.off([own])
+        self.round("Nothing at or above major.\nAsk me first: " + own + "\nVerdict: nothing to fix")
+        self.assertIsNone(self.ready())
+        self.assertEqual(self.policy("auto"), "ask")
+        self.assertIn(own, self.task["landing_held"]["why"])
+
     def test_the_brief_says_ban_risk_off_and_asks_no_check(self):
         from shepherdr_task import assistant_settings
         self.off()
