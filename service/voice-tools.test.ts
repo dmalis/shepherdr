@@ -213,16 +213,16 @@ test("look settings (snapshot.config), secrets (names only), artifacts", async (
   expect(st).toMatch(/^Settings, for every space:/);
   expect(st).toContain("Agents › Chats run on claude, opus, high");
   expect(st).toContain("Agents › Reviews run on codex, gpt");
-  expect(st).toContain("Tasks › Review by a second agent: off");
-  expect(st).toContain("Tasks › Merge: When I mark it as done");
+  expect(st).toContain("Tasks › Reviewers: Off");
+  expect(st).toContain("Tasks › Merge: Ask me");
   expect(st).toContain("Tasks › Proof: on");
   expect(st).not.toContain("Instructions");  // gone (SHEP-319): AGENTS.md / CLAUDE.md instruct agents
   expect(st).toContain("Plugins: Tasks always on, Screens on, Voice on, Schedules off");
   expect(st).toContain("Usage: Claude Max: Weekly 81% used, resets Friday");
   const own = await look({ what: "settings", id: "here", query: "review" });
   expect(own).toContain("#shop's settings");
-  expect(own).toContain("Review by a second agent: on (its own)");
-  expect(await look({ what: "settings", id: "shop", query: "merge" })).toContain("Merge: When I mark it as done (as everywhere)");
+  expect(own).toContain("Reviewers: One (its own)");
+  expect(await look({ what: "settings", id: "shop", query: "merge" })).toContain("Merge: Ask me (as everywhere)");
   const sec = await look({ what: "secrets" });
   expect(sec).toContain("ELEVENLABS_API_KEY, every space");
   expect(sec).toContain("GH_TOKEN, only #shop");
@@ -391,18 +391,20 @@ test("act answer: a question's choice, a command allowed once or declined, as th
 test("act setting: Merge, Review, Proof and the plugins, through the settings window's own action", async () => {
   const x = io();
   const set = async (p: any) => { const r = await voiceTool("act", { action: "setting", confirmed: false, ...p }, web, x); return [r.result, x.calls.pop() ?? null]; };
-  expect(await set({ key: "merge", value: "when checks pass" })).toEqual(['Merge is "When all checks pass" for every space.', { type: "config", place: "all", key: "merge", value: "checks" }]);
-  expect((await set({ key: "merge", value: "right away", id: "shop" }))[1]).toEqual({ type: "config", place: "sp1", key: "merge", value: "now" });
+  expect(await set({ key: "merge", value: "when checks pass" })).toEqual(['Merge is "On its own when checks pass" for every space.', { type: "config", place: "all", key: "merge", value: "checks" }]);
+  expect((await set({ key: "merge", value: "right away", id: "shop" }))[1]).toEqual({ type: "config", place: "sp1", key: "merge", value: "checks" });
   expect((await set({ key: "merge", value: "reset", id: "shop" }))[1]).toEqual({ type: "config", place: "sp1", key: "merge", value: null });
-  expect((await set({ key: "merge", value: "maybe" }))[0]).toBe("Merge can be: When I mark it as done, When all checks pass, On its own.");
-  expect((await set({ key: "review", value: "on" }))[1]).toEqual({ type: "config", place: "all", key: "review", value: true });
+  expect((await set({ key: "merge", value: "maybe" }))[0]).toBe("Merge can be: On its own when checks pass, Ask me.");
+  expect((await set({ key: "review", value: "on" }))[1]).toEqual({ type: "config", place: "all", key: "reviewers", value: "one" });
+  expect(await set({ key: "reviewers", value: "two side by side" })).toEqual(['Reviewers is "Two side by side" for every space.', { type: "config", place: "all", key: "reviewers", value: "two" }]);
+  expect((await set({ key: "reviewers", value: "off", id: "shop" }))[1]).toEqual({ type: "config", place: "sp1", key: "reviewers", value: "off" });
   expect((await set({ key: "proof", value: "off", id: "here" }))[1]).toEqual({ type: "config", place: "sp1", key: "proof", value: false });
   expect(await set({ key: "Schedules", value: "on" })).toEqual(["Schedules is on.", { type: "config", place: "all", key: "plugin.schedules", value: true }]);
   expect((await set({ key: "Tasks", value: "off" }))[0]).toBe("Tasks is always on.");
   // switching Voice off ends this way of talking: asked first
   expect((await set({ key: "voice", value: "off" }))[0]).toContain('Ask the person: "Switch Voice off?');
   expect((await set({ key: "voice", value: "off", confirmed: true }))[1]).toEqual({ type: "config", place: "all", key: "plugin.voice", value: false });
-  expect((await set({ key: "theme", value: "dark" }))[0]).toContain("By voice I can set Merge, Review by a second agent, Proof and the plugins (Screens, Voice, Schedules)");
+  expect((await set({ key: "theme", value: "dark" }))[0]).toContain("By voice I can set Merge, Reviewers, Proof and the plugins (Screens, Voice, Schedules)");
 });
 
 test("an agent's Screen: take over, hand back and skip go through the app's screen action", async () => {

@@ -423,7 +423,7 @@ class Seam(unittest.TestCase):
         with open(os.path.join(ROOT, "web", "src", "settings.tsx")) as f:
             src = f.read()
         self.assertIn("export const QUEUE_OUT_WORDS = \"If a failed hand-in couldn't take its pull request out of GitHub's merge queue", src)
-        self.assertIn("<small>{nothingWords(lv.merge)} {QUEUE_OUT_WORDS}</small>", src)
+        self.assertIn(" {nothingWords(lv.merge)} {QUEUE_OUT_WORDS}</small>", src)   # after Merge's own hint (#730)
 
 
 import test_shepherdr_task as H  # noqa: E402  (the home Assistant's overview fixture)

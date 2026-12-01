@@ -4,7 +4,7 @@
 // fork #730 (slice 2 of The last mile): two plain rows replace Final check and Shepherdr may add: When review isn't
 // fully green (what lands once the rounds are used), and Ask me first for (the person's own phrases; a change a
 // reviewer says touches one waits for them). Words and parsing: web/shared/landing.ts; shepherdr-task does the work
-// (mods/tasks/bin/shepherdr_task/landing.py). Grouping these rows is slice 4's.
+// (mods/tasks/bin/shepherdr_task/landing.py). Slice 4 groups them: these under Review, Ask me first for under Landing.
 //
 // Patterns followed: a segmented choice with what it does under the label (iOS Settings, GitHub's merge-method
 // settings); a text field saved on Enter or blur with its error under it (VS Code's and Linear's settings fields, as
@@ -24,9 +24,9 @@ const must = MUST_FIX as [NonNullable<LevelConfig['mustFix']>, string][]
 const set = (place: string, key: string, value: unknown) => tryAct({ type: 'config', place, key, value })
 
 /** the rows, at `place` ('all' or 'repo:<key>'). Rounds share the switch's key, so both say "Set here" together, and
- *  either Reset puts both back. While review is off only Ask me first shows: with no reviewer to say, a list waits. */
+ *  either Reset puts both back. While review is off none shows (slice 4: Ask me first for is Landing’s, AskFirstRow). */
 export function ReviewRows({ place, lv, own }: { place: string; lv: LevelConfig; own: (k: string) => boolean }) {
-  if (!lv.review) return <AskFirstRow place={place} lv={lv} own={own} />
+  if (!lv.review) return null
   const n = lv.rounds || 1
   // a count the file holds that the row doesn't offer (shepherdr-task takes up to 10) still shows as it is
   const words = rounds.some(([x]) => x === n) ? rounds : [...rounds, [n, `${n} rounds`] as [number, string]]
@@ -45,14 +45,13 @@ export function ReviewRows({ place, lv, own }: { place: string; lv: LevelConfig;
         <Seg label="When review isn’t fully green" values={NOT_GREEN.map((w) => w[1])} value={ng[1]}
           onChange={(v) => void set(place, NOT_GREEN_KEY, NOT_GREEN.find((w) => w[1] === v)![0])} />
       </SRow>
-      <AskFirstRow place={place} lv={lv} own={own} />
     </>
   )
 }
 
 /** Ask me first for: the phrases, comma-separated in one field; saved on Enter or blur when changed, Esc puts the
  *  saved ones back. Emptying it on a repo saves "none here" over Everything's; Reset goes back to Everything's. */
-function AskFirstRow({ place, lv, own }: { place: string; lv: LevelConfig; own: (k: string) => boolean }) {
+export function AskFirstRow({ place, lv, own }: { place: string; lv: LevelConfig; own: (k: string) => boolean }) {
   const saved = itemsWords(lv.askFirstFor ?? [])
   const [v, setV] = useState(saved)
   const [err, setErr] = useState<string | null>(null)

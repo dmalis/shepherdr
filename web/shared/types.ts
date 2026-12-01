@@ -2139,6 +2139,16 @@ export interface LevelConfig {
   mainBreaks?: 'hold' | 'off'
   /** fork #730: set by hand at this level, its default value too */
   mainBreaksSet?: boolean
+  /** fork #730 slice 4, Starting: the command run in each new worktree first (tasks.setup), what a task's agent does
+   *  first and last (tasks.start_notes, finish_notes), its own worktree in a git repo (tasks.worktrees) and, a repo's
+   *  only, the branch new tasks branch from (tasks.base; empty: the folder's) */
+  setup?: string
+  startNotes?: string
+  finishNotes?: string
+  worktrees?: boolean
+  base?: string
+  /** fork #730 slice 4, Telling you: Daily note (tasks.daily_note), on unless set off */
+  dailyNote?: boolean
 }
 
 /** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own
@@ -2147,10 +2157,10 @@ export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legac
 /** when a value reaches a task: when added (its checkout, its base), from its brief, at each review round, when it
  *  says ready, from its brief and again at ready, when a wait opens, at its agent's next start, when it was queued
  *  (its agent's start command), when its worktree is made (a base no one set: the folder's branch then) */
-export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'moved' | 'unrecorded' | 'merge'
+export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'moved' | 'unrecorded' | 'merge' | 'daily'
 /** one row of What applies here */
 export interface AppliesRow {
-  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'not_green' | 'ask_first' | 'reviewer' | 'merge' | 'main_breaks' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base'
+  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'not_green' | 'ask_first' | 'reviewer' | 'merge' | 'main_breaks' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base' | 'daily_note'
   label: string
   value: string
   from: AppliesFrom

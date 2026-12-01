@@ -1419,6 +1419,7 @@ def watch_main(s, task, sha=None):
     merged.append({"ref": s.ref(task), "title": task["title"], "pr": task["pr"]["number"], "at": now(), **({"sha": sha} if sha else {})})
     w["merged"] = merged[-30:]
     task.pop("base_wait", None)
+    task.pop("base_wait_from", None)   # dmalis/shepherdr#730 slice 4: merged; its landing record has kept how long it waited
     task.pop("unqueue_failed", None)
     from .main_breaks import forget
     forget(s, base)   # dmalis/shepherdr#730: a new newest commit there: the next merge decision reads it again

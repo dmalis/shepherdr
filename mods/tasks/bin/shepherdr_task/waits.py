@@ -1,8 +1,8 @@
 """Why a Ready task waits for the person, and when a task with nothing to merge needs no one at all.
 
 A task whose branch has no commits beyond its base (a check that found its bug already fixed, research, an artifact
-only) follows the Merge setting like any other: with On its own or When all checks pass it is done at ready, no card,
-and its Assistant hears what it found (news.py's "done" line). With When I mark it as done it waits for the person,
+only) follows the Merge setting like any other: with On its own when checks pass (or an older Right away) it is done at
+ready, no card, and its Assistant hears what it found (news.py's "done" line). With Ask me it waits for the person,
 and its card says so. A task that worked in the folder itself always waits: its changes aren't apart from the
 person's. Every Ready task that waits keeps one line, waits_why, that its card shows: what made it wait, and where that
 setting comes from (shepherdr-task show's sources)."""
@@ -10,10 +10,12 @@ setting comes from (shepherdr-task show's sources)."""
 from .base import git
 from .settings import setting_sources
 
-# The Merge setting's names as Settings › Tasks › Merge shows them (web/src/settings.tsx).
-MERGE_NAMES = {"ask": "When I mark it as done", "checks": "When all checks pass", "auto": "On its own"}
-# dmalis/shepherdr#730: "auto" was named Right away before; a card saved then still names it so
-OLD_NAMES = {"auto": "Right away"}
+# The Merge setting's names as Settings › Tasks › Merge shows them (web/shared/task-groups.ts, MERGE_CHOICES; "auto" is
+# no longer offered, and its row says the older Right away is kept: MERGE_OLD_NOW).
+MERGE_NAMES = {"ask": "Ask me", "checks": "On its own when checks pass", "auto": "Right away"}
+# Names a card saved before may still say (renewed() reads them after MERGE_NAMES, so "On its own when checks pass" is
+# never taken for the older "On its own"): before dmalis/shepherdr#730 slice 4, and before slice 2 for "auto".
+OLD_NAMES = (("ask", "When I mark it as done"), ("checks", "When all checks pass"), ("auto", "On its own"))
 # Where a Merge value comes from (settings.setting_sources, or "task" for its own --set), as the card says it.
 MERGE_FROM = {"task": "This task's Merge (set by its Assistant)", "repo": "Merge in this repo", "space": "Merge in this space",
               "machine": "Merge on this machine", "Everywhere": "Merge Everywhere", "default": "Merge"}
@@ -82,7 +84,7 @@ def renewed(s, t):
     if not old.startswith(OLD):
         return None
     by = next((k for k, v in MERGE_FROM.items() if old.startswith(f"{OLD}{v} is ")), None)
-    policy = next((k for k, v in [*MERGE_NAMES.items(), *OLD_NAMES.items()] if f" is {v}" in old), None)
+    policy = next((k for k, v in [*MERGE_NAMES.items(), *OLD_NAMES] if f" is {v}" in old), None)
     if policy is None:
         from .settings import merge_policy
         policy = merge_policy(s, t)

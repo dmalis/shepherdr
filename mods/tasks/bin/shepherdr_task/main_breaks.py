@@ -367,9 +367,20 @@ def bypass(t, head):
 
 
 def _drop(s, t, *keys):
+    if "base_wait" in keys:
+        end_wait(s, t)
     for k in keys:
         if t.pop(k, None) is not None:
             s.dirty = True
+
+
+def end_wait(s, t):
+    """dmalis/shepherdr#730 slice 4: t's merge no longer waits for its red base: how long it waited goes into
+    `red_wait_ms` (landing.end_wait), for its landing record and the daily note."""
+    from .landing import WAIT_FROM, end_wait as add
+    if add(t, "main_breaks") or WAIT_FROM in t:
+        t.pop(WAIT_FROM, None)
+        s.dirty = True
 
 
 def hold(s, t, base=None, head=None):
@@ -399,6 +410,9 @@ def hold(s, t, base=None, head=None):
         _drop(s, t, "base_wait")
         return None
     _drop(s, t, "red_merge")
+    from .landing import WAIT_FROM
+    if not isinstance(t.get(WAIT_FROM), (int, float)):
+        t[WAIT_FROM], s.dirty = now(), True   # its wait begins (slice 4: how long it waited, end_wait)
     if t.get("base_wait") != kept:
         t["base_wait"], s.dirty = kept, True
     return why

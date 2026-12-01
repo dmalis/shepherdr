@@ -13,6 +13,7 @@ import { ASK_FIRST_KEY, itemsOf, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, no
 import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
 import { VISION_DEFAULT, VISION_KEY, VISION_PLUGIN, visionIsOff, visionPathProblem } from './vision.ts'
 import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, MAIN_BREAKS_LABEL, mainBreaksOf } from './main-breaks.ts'
+import { DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, dailyNoteOf, REVIEWERS_LABEL, reviewersOf, reviewersWords } from './task-groups.ts'
 
 /** a settings file's three layers for one repo, least specific first: Everywhere's, this machine's older one (set
  *  before machine scope went, SHEP-335: shepherdr-task still reads it), the repo's own (its "repos" entry, else the space
@@ -27,6 +28,7 @@ export const WHEN_WORDS: Record<AppliesWhen, string> = {
   'brief-ready': 'From its brief, and again when it says ready', wait: 'When a wait opens', launch: 'At its agent’s next start',
   queued: 'When it is queued', worktree: 'When its worktree is made', moved: 'When it is moved onto another base', unrecorded: 'When it was set isn’t recorded',
   merge: 'At each merge',
+  daily: 'Each morning, for the day before',
 }
 /** the task page's words for a value its brief, its adding, its launch, its wait or its ready kept */
 export const KEPT_WORDS: Partial<Record<AppliesWhen, string>> = {
@@ -119,7 +121,9 @@ function mixedNote(fields: Record<string, AppliesFrom>, from: AppliesFrom): stri
 }
 const pickNote = (p: ReturnType<typeof pickOf>) => (p.command ? 'From an older setting’s start command' : mixedNote(p.fields, p.from))
 
-export const MERGE_WORDS: Record<string, string> = { ask: 'When I mark it as done', checks: 'When all checks pass', auto: 'On its own' }
+/** fork #730 slice 4: Merge's two choices' words (task-groups.ts MERGE_CHOICES); an older Right away ("auto") shows as On
+ *  its own, as it still works */
+export const MERGE_WORDS: Record<string, string> = { ask: 'Ask me', checks: 'On its own when checks pass', auto: 'On its own when checks pass' }
 const MUST: Record<string, string> = { blocker: 'Blockers', major: 'Major and up', minor: 'Everything' }
 const onOff = (v: boolean) => (v ? 'On' : 'Off')
 const rounds = (n: number) => `${n} ${n === 1 ? 'round' : 'rounds'}`
@@ -147,7 +151,14 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   const row = (r: AppliesRow) => out.push(r)
   const rr = valueOf(l, 'tasks', 'review_rounds')
   const n = Number(rr.v) || 0
-  row({ id: 'review', label: 'Review by a second agent', value: onOff(n > 0), from: rr.from, when: 'brief' })
+  // fork #730 slice 4: Reviewers, One, Two side by side or Off (tasks.review_rounds and reviewer.agents)
+  const ra = valueOf(l, 'reviewer', 'agents')
+  const two = Array.isArray(ra.v) && ['claude', 'codex'].every((a) => (ra.v as unknown[]).includes(a))
+  // Off is review_rounds' own; One or Two is both keys': the more specific layer of the two says where it comes from
+  // (a repo's own `agents: []` under Everywhere's two is One from the repo)
+  const at = (f: AppliesFrom) => { const i = ORDER.findIndex(([, x]) => x === f); return i < 0 ? ORDER.length : i }
+  const rvFrom = n > 0 && at(ra.from) < at(rr.from) ? ra.from : rr.from
+  row({ id: 'review', label: REVIEWERS_LABEL, value: reviewersWords(reviewersOf({ review: n > 0, reviewBoth: two })), from: rvFrom, when: 'brief' })
   row({ id: 'rounds', label: 'Review rounds', value: n > 0 ? rounds(n) : `${rounds(ROUNDS_DEFAULT)} when a task turns review on`, from: n > 0 ? rr.from : 'default', when: 'brief' })
   const mf = valueOf(l, 'tasks', 'must_fix')
   row({ id: 'must_fix', label: 'Must fix', value: MUST[String(mf.v)] ?? MUST.major!, from: MUST[String(mf.v)] ? mf.from : 'default', when: 'round' })
@@ -189,6 +200,10 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
     ...(visionOff ? { note: 'Project vision is off here, so nothing is held' } : {}) })
   const aa = valueOf(l, 'tasks', 'ask_after')
   row({ id: 'ask_after', label: 'Ask me after', value: askAfterWords(has(aa.v) ? askAfterOf(aa.v) : ASK_AFTER_DEFAULT), from: aa.from, when: 'wait' })
+  // fork #730 slice 4: the repo's Daily note (daily_note.py), read each morning
+  const dn = valueOf(l, 'tasks', DAILY_NOTE_KEY)
+  const dnv = dailyNoteOf(dn.v)
+  row({ id: 'daily_note', label: DAILY_NOTE_LABEL, value: onOff(dnv ?? DAILY_NOTE_DEFAULT), from: dnv === null ? 'default' : dn.from, when: 'daily' })
   const w = pickOf(l, 'worker')
   // with no CLI set and no start command, Claude Code (settings.py worker_pick)
   row({ id: 'agent', label: 'Task agent', value: pickWords(w.from === 'default' ? { agent: 'claude' } : w.pick) || 'Claude Code', from: w.from, when: 'launch',
@@ -237,9 +252,12 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   }
   // Review: its own --set, else its brief's, else the project's (not started yet)
   const ownReview = set.review !== undefined ? set.review === 'on' : set.review_rounds !== undefined ? set.review_rounds > 0 : undefined
-  const reviewOn = ownReview ?? (brief ? brief.on : at('review')?.value === 'On')
-  push('review', ownReview !== undefined ? { value: onOff(ownReview), from: 'task' }
-    : brief ? { value: onOff(brief.on), from: fromBy(brief.by), kept: true } : null)
+  const projOn = at('review')?.value
+  const reviewOn = ownReview ?? (brief ? brief.on : !!projOn && projOn !== 'Off')
+  // on: as many reviewers as its project's (a project that has none: one)
+  const revWords = (on: boolean) => (!on ? 'Off' : projOn && projOn !== 'Off' && projOn !== 'On' ? projOn : reviewersWords('one'))
+  push('review', ownReview !== undefined ? { value: revWords(ownReview), from: 'task' }
+    : brief ? { value: revWords(brief.on), from: fromBy(brief.by), kept: true } : null)
   if (reviewOn) {
     const added = f.roundsAdded ?? 0
     const plus = addedWords(added, f.roundGrants)   // dmalis/shepherdr#617: who added each
@@ -301,13 +319,13 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     const from: AppliesFrom = set.merge === f.autoMerge ? 'task' : 'unknown'
     push('merge', { value: MERGE_WORDS[f.autoMerge]!, from, kept: true, ...today(MERGE_WORDS[f.autoMerge]!, from), ...(hold ? { hold } : {}) })
   } else if (f.handedIn) {
-    // ready and the person's: its saved line says it was When I mark it as done and where that came from (waits.py
+    // ready and the person's: its saved line says it was Ask me and where that came from (waits.py
     // waits_why, MERGE_WHERE), else a hold or nothing to merge made it so and what it was set to then isn't kept
     const ww = t.waitsWhy ?? ''
     const ask = /only when you say so/.test(ww)
     const from = ask ? mergeWhere(ww) : 'unknown'
     push('merge', ask ? { value: MERGE_WORDS.ask!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.ask!, from), ...(hold ? { hold } : {}) }
-      : f.holds?.proof ? { value: 'On its own', from, kept: true, when: 'ready', note: 'On its own or when all checks pass; which one isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) }
+      : f.holds?.proof ? { value: MERGE_WORDS.checks, from, kept: true, when: 'ready', ...today('', from), ...(hold ? { hold } : {}) }
         : { value: 'Waits for you', from, kept: true, when: 'ready', note: 'What it was set to when it said ready isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) })
   }
   else push('merge', { ...(set.merge ? { value: MERGE_WORDS[set.merge] ?? set.merge, from: 'task' as const } : {}), ...(hold ? { hold } : {}) })

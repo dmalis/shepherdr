@@ -9,6 +9,7 @@
 .win .pg>.ptl{margin:2px 0 16px;font-size:20px;line-height:28px;font-weight:600}
 .win .pg h3{display:flex;align-items:center;gap:8px;margin:28px 0 8px;font-size:var(--ui);line-height:var(--uil);font-weight:600}
 .win .pg>h3:first-of-type{margin-top:4px}.win .pg>.ptl+h3{margin-top:0}
+.win .pg>.fld+h3{margin-top:20px}   /* fork #730 slice 4: a group heading under the Applies to picker keeps its room */
 /* "This device": a section kept on this device only */
 .win .pg .dtag{padding:0 6px;border-radius:6px;background:var(--control);color:var(--muted);font-size:12px;line-height:18px;font-weight:500;white-space:nowrap}
 /* a page's opening words, and the words between groups */
@@ -41,6 +42,9 @@
 .win .pg .srow>.n+.val:last-child{max-width:60%}
 /* a menu button never takes more than half the row: a long value ends in an ellipsis, its menu has it whole */
 .win .pg .srow>.chv{flex:0 1 auto;max-width:50%}.win .pg .chv>.v{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* a phone-wide row (fork #730 slice 4): a long choice ("On its own when checks pass") wraps onto a second line in
+   its menu button instead of being cut, so the whole value stays readable */
+@container (max-width:420px){.win .pg .srow>.chv{max-width:45%;height:auto;min-height:var(--btns);white-space:normal;text-align:right}.win .pg .chv>.v{overflow:visible}}
 /* a row narrower than a phone's (a small phone at a big zoom): a menu button takes the row it is on, and Zoom's
    − and + come in closer */
 @container (max-width:260px){.win .pg .srow>.chv{max-width:100%;height:auto;min-height:var(--btns);white-space:normal;text-align:right}.win .pg .chv>.v{overflow:visible}.win .pg .zooms .ib{width:28px}.win .pg .zoomc{gap:0}}

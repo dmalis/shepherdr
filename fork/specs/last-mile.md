@@ -106,7 +106,7 @@ by an agent).
    "risky" hold removed. Absorbs #274's receipt and caller guard, #617, the rest of #673.
 3. **When main breaks:** first the red-base hold at the final merge and the recovery exemption; then confirm,
    attribute, revert-or-fix, Reverted and redo (`merge_guard.py`, `triage_fix.py`, `ghnews.py`, `github.py`).
-4. **Settings and the note:** the switches above grouped (Starting, Working, Review, Landing, Telling you), their
+4. **Built (below, "Slice 4 as built").** **Settings and the note:** the switches above grouped (Starting, Working, Review, Landing, Telling you), their
    sources shown, old keys mapped, the daily note. Docs (settings.md, worker, reviewer and assistant templates) say
    only what the code does.
 5. **The vision:** a pull request updating VISION.md's Review and Merge switches, for the developer's Accept.
@@ -253,3 +253,48 @@ Each landing decision is asked once (`landing.py`, section "asked once").
   happens after the last round.
 
 Not built here: main-red work (slice 3) and the settings regrouping (slice 4).
+
+
+## Slice 4 as built
+
+Settings › Tasks, for Everything and on a repo's page, is one list in five titled groups (`web/shared/task-groups.ts`
+names them and their rows; `web/src/settings.tsx` TaskRows, `web/src/start-rows.tsx`). Every row keeps its source tag
+(Everywhere, the repo, or a task's own: `Own`).
+
+- **Starting:** Task agent (model, effort), Worktrees, Base branch (a repo's page only, while worktrees are on; a name
+  git doesn't have there is refused), Before the agent starts, When a task starts and When it finishes, Project vision.
+  The text rows save on blur or Enter (a note on Cmd/Ctrl+Enter), Esc puts the saved text back, emptied falls back to
+  the level above. Understand first isn't built (left out on the Assistant's answer).
+- **Working:** Who decides, Proof.
+- **Review:** Reviewers (One · Two side by side · Off). It writes the keys it always did: `tasks.review_rounds` (0 for
+  Off) and `reviewer.agents` (two different agents for Two); no new key. Then the reviewer agent, Review rounds, Must
+  fix and When review isn't fully green, shown while review is on.
+- **Landing:** Merge (On its own when checks pass · Ask me), then When main breaks. Merge writes `tasks.merge` `checks` and `ask`, as before. An
+  older `auto` (Right away) is never rewritten: it still merges as it did, and the row shows On its own with one line
+  saying so. Voice's "right away" now sets `checks`. Then Ask me first for, with a plain example, and Changes to the
+  vision file, with When main breaks (slice 3a, #760) under Merge.
+- **Telling you:** Daily note (`tasks.daily_note`, on by default: the one new key), and on a repo's page Ask me after.
+- **Gone as switches:** Final check, Rounds the Assistant may add, Merge's Right away. A task started before slice 2
+  keeps its own Final check row in What applies here (slice 2).
+- **The daily note** (`shepherdr_task/daily_note.py`, from the scheduler's tick). The first pass after 08:00 local
+  sends the day before's note once per repo with the switch on: one `<shepherdr-news event="daily-note">` to the
+  Assistant of the space on that repo, which passes it on. It is built only from the tasks' landing records
+  (`landings`: what merged, the review state, who merged, what was deferred with its follow-up's issue) and holds
+  (`on_hold`, set that day). A merge's red-main wait (`red_wait_ms` on its landing record: systemic's hold and When
+  main breaks', a stretch counted once) has its line; a revert (`reverted`) has one, but nothing writes it yet. Nothing to tap. A day with nothing to say sends
+  nothing. `<store>/.daily-note.json` keeps the last day sent per repo. It is written before the send and put back
+  when the send fails, so a restart never sends twice. An Assistant that isn't live gets the note at a later pass;
+  only the newest finished day is ever sent.
+- **The switch offer** (`shepherdr_task/switch_offer.py`, from the tick). Once per repo it goes to each live Assistant
+  whose space sits on a git repo, after that Assistant's first turn: after this update, and when a new repo is first
+  set up. It is one `<shepherdr-news event="switch-offer">` with the repo's switches by group. The Assistant shows
+  them on one question card (Confirm, Change in Settings › Tasks, Decline) and never changes a switch itself; its
+  settings note says so too (`assistant_settings.OFFER_ROW`). `<store>/.switch-offer.json` keeps each repo offered.
+- **The Assistant's settings note** adds When review isn't fully green, Ask me first for, Changes to the vision file,
+  Daily note and the offer rule (`assistant_settings.landing_rows`). `templates/assistant.md` says what to do with
+  the two notices.
+- **The migration.** No key is renamed or rewritten, and upstream's settings files load as before. Old keys
+  (`tasks.final_check`, `tasks.assistant_rounds`, `tasks.merge` `auto`) are still read where slice 2 reads them. At
+  its first start the service copies the settings file once, as it was, to `settings.json.before-grouping`
+  (`service/settings-before.ts`). The Herdr window keeps upstream's words, and offers Right away only while it is the
+  value.

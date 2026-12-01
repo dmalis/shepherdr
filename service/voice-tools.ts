@@ -13,6 +13,7 @@ import { AGENT_USAGE, notRead } from "../core/agent-usage.js";
 import { withAttention, yours } from "../web/shared/attention.ts";
 import { artifactsIn, everything, isEverything, isTilde, listOf, machineLabel, machineWarn, needsCount, nowGroups, onBranch, scheduleLine, schedulesOf, spaceLabel, spacesOf, etaOf, leftWords, statusWord, taskInSpace, taskLine, taskWhen, tstate, unreachable, whereWords } from "../web/shared/view.ts";
 import { acceptPair } from "../web/shared/vision-changes.ts";
+import { MERGE_CHOICES, REVIEWERS, REVIEWERS_KEY, reviewersOf, reviewersWords, type Reviewers } from "../web/shared/task-groups.ts";
 import { slottedSpaces } from "../web/shared/group-slots.ts";
 import { SOURCES, scrub, render, at, search, segments, type SourceArgs } from "./voice-data.ts";
 import { lookPage, type PageRead } from "./voice-page.ts";
@@ -542,7 +543,9 @@ function lookSchedules(snap: Snapshot, where: Where, id: unknown) {
   return done(rows.length ? list(rows, 12, "schedules") : `No schedules${all ? "" : ` in ${label(snap, p!.id)}`}.`);
 }
 
-const MERGE_WORDS: Record<string, string> = { done: "When I mark it as done", checks: "When all checks pass", now: "On its own" };
+// dmalis/shepherdr#730 slice 4: Settings › Tasks' words; an older "now" (Right away) reads as On its own, as the page shows it
+const MERGE_WORDS: Record<string, string> = { done: "Ask me", checks: "On its own when checks pass", now: "On its own when checks pass" };
+const MERGE_SAID = MERGE_CHOICES.map(([, w]) => w);
 const pickSaid = (p: AgentPick | undefined) => (p ? [p.agent, p.model, p.effort, p.fast === "ultrafast" ? "ultrafast" : p.fast ? "fast" : ""].filter(Boolean).join(", ") : "its own default");
 const onOff = (v: unknown) => (v ? "on" : "off");
 
@@ -558,8 +561,7 @@ function lookSettings(snap: Snapshot, where: Where, id: unknown, query: string) 
   const mark = (k: string) => (space ? (own?.own.includes(k) ? " (its own)" : " (as everywhere)") : "");
   let rows = [
     ...(["Chats", "Tasks", "Reviews"] as const).map((r) => `Agents › ${r} run on ${pickSaid(lv.agents?.[r])}${mark(`agents.${r}`)}`),
-    `Tasks › Review by a second agent: ${onOff(lv.review)}${mark("review")}`,
-    `Tasks › Review by both Claude Code and Codex: ${onOff(lv.reviewBoth)}${mark("reviewBoth")}`,
+    `Tasks › Reviewers: ${reviewersWords(reviewersOf(lv))}${mark("review")}`,
     `Tasks › Merge: ${MERGE_WORDS[lv.merge] ?? lv.merge}${mark("merge")}`,
     `Tasks › Proof: ${onOff(lv.proof)}${mark("proof")}`,
     ...(space ? [] : [
@@ -974,13 +976,20 @@ async function act(snap: Snapshot, where: Where, io: VoiceIO, p: any, id: string
     const toggle = () => (YES.test(v) || v === "enable" || v === "enabled" ? true : NO.test(v) || v === "disable" || v === "disabled" ? false : null);
     const plugin = c.plugins.find((x) => norm(x.name) === k || norm(x.id) === k || k === `plugin${norm(x.id)}` || k === `${norm(x.name)}plugin`);
     if (/^merge/.test(k) || k === "whentomerge") {
-      const m = reset ? null : /check/.test(v) ? "checks" : /now|rightaway|atonce|immediately|auto|onitsown|itsown/.test(v) ? "now" : /done|mark|ask|review|manual/.test(v) ? "done" : undefined;
-      if (m === undefined) return fail(`Merge can be: ${Object.values(MERGE_WORDS).join(", ")}.`);
+      // #730 slice 4: two choices; the old Right away's words pick On its own
+      const m = reset ? null : /check|now|rightaway|atonce|immediately|auto|onitsown|itsown/.test(v) ? "checks" : /done|mark|ask|review|manual/.test(v) ? "done" : undefined;
+      if (m === undefined) return fail(`Merge can be: ${MERGE_SAID.join(", ")}.`);
       body = { type: "config", place, key: "merge", value: m }; did = `Merge is ${m ? `"${MERGE_WORDS[m]}"` : "as everywhere"} ${forTasks}.`;
-    } else if (/^(review|proof)/.test(k) || /secondagent/.test(k)) {
-      const which = /^proof/.test(k) ? "proof" : "review", on = reset ? null : toggle();
-      if (on === null && !reset) return fail(`${which === "proof" ? "Proof" : "Review by a second agent"} is on or off: which?`);
-      body = { type: "config", place, key: which, value: on }; did = `${which === "proof" ? "Proof" : "Review by a second agent"} is ${on === null ? "as everywhere" : onOff(on)} ${forTasks}.`;
+    } else if (/^proof/.test(k)) {
+      const on = reset ? null : toggle();
+      if (on === null && !reset) return fail("Proof is on or off: which?");
+      body = { type: "config", place, key: "proof", value: on }; did = `Proof is ${on === null ? "as everywhere" : onOff(on)} ${forTasks}.`;
+    } else if (/^review/.test(k) || /secondagent/.test(k)) {
+      // #730 slice 4: Reviewers, One, Two side by side or Off (on: One)
+      const on = toggle();
+      const r: Reviewers | null | undefined = reset ? null : /two|both|side/.test(v) ? "two" : /one|single/.test(v) || on === true ? "one" : on === false ? "off" : undefined;
+      if (r === undefined) return fail(`Reviewers can be: ${REVIEWERS.map(([, w]) => w).join(", ")}.`);
+      body = { type: "config", place, key: REVIEWERS_KEY, value: r }; did = `Reviewers is ${r ? `"${reviewersWords(r)}"` : "as everywhere"} ${forTasks}.`;
     } else if (plugin) {
       if (plugin.always) return fail(`${plugin.name} is always on.`);
       const on = toggle();
@@ -988,7 +997,7 @@ async function act(snap: Snapshot, where: Where, io: VoiceIO, p: any, id: string
       // switching Voice off takes this call's button away: asked first
       if (plugin.id === "voice" && !on) { asks = true; ask = "Switch Voice off? Its button goes, and so does this way of talking to me."; }
       body = { type: "config", place: "all", key: `plugin.${plugin.id}`, value: on }; did = `${plugin.name} is ${onOff(on)}.`;
-    } else return fail(`By voice I can set Merge, Review by a second agent, Proof and the plugins (${c.plugins.filter((x) => !x.always).map((x) => x.name).join(", ")}). For the rest, open Settings and use screen, or ask in Everything.`);
+    } else return fail(`By voice I can set Merge, Reviewers, Proof and the plugins (${c.plugins.filter((x) => !x.always).map((x) => x.name).join(", ")}). For the rest, open Settings and use screen, or ask in Everything.`);
   } else if (action === "pin_artifact" || action === "unpin_artifact" || action === "delete_artifact") {
     const a = findArtifact(snap, id, where);
     if (!a) return fail(`I can't find an artifact like "${cut(id, 60)}".`);

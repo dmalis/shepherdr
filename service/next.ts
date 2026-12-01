@@ -20,6 +20,7 @@ import { VISION_DEFAULT, visionPathProblem } from "../web/shared/vision.ts";
 import { ASK_FIRST_KEY, ITEMS_MAX, itemsOf, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf } from "../web/shared/landing.ts";  // fork #730
 import { VISION_CHANGES, VISION_CHANGES_DEFAULT, visionChangesOf, visionPairOf } from "../web/shared/vision-changes.ts";
 import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, baseWaitOf, mainBreaksOf, redMergeOf } from "../web/shared/main-breaks.ts";
+import { BASE_KEY, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, dailyNoteOf, isReviewers, REVIEWERS_KEY, START_TEXTS, TEXT_MAX, WORKTREES_KEY } from "../web/shared/task-groups.ts";  // fork #730 slice 4
 import { waitOf } from "./wait-record.ts";
 import { typedAskOf } from "./typed-ask.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
@@ -145,6 +146,14 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
   // several reviewers (reviewer.agents, a list of CLIs: shepherdr-task's settings.reviewer_picks); [] is "one", set here
   const several = Array.isArray(layer?.reviewer?.agents) ? layer.reviewer.agents : null;
   if (several) own.push("reviewBoth");
+  // fork #730 slice 4: Starting's rows and the Daily note
+  const text = (k: string) => (typeof t[k] === "string" ? t[k] : null);
+  for (const k of [...START_TEXTS, BASE_KEY]) if (text(k) !== null && text(k)!.trim()) own.push(k);
+  const worktrees = typeof t.worktrees === "boolean" ? t.worktrees : null;
+  if (worktrees !== null) own.push(WORKTREES_KEY);
+  const dailyNote = dailyNoteOf(t[DAILY_NOTE_KEY]);
+  if (dailyNote !== null) own.push(DAILY_NOTE_KEY);
+  const textOf = (k: string, was?: string) => (text(k)?.trim() ? text(k)! : was ?? "");
   return {
     own,
     lv: {
@@ -167,6 +176,12 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
       mainBreaks: mainBreaks ?? base.mainBreaks ?? MAIN_BREAKS_DEFAULT,
       ...(mainBreaks ? { mainBreaksSet: true } : {}),
       reviewBoth: several ? BOTH.every((a) => several.includes(a)) : base.reviewBoth,
+      setup: textOf("setup", base.setup),
+      startNotes: textOf("start_notes", base.startNotes),
+      finishNotes: textOf("finish_notes", base.finishNotes),
+      worktrees: worktrees ?? base.worktrees ?? true,
+      base: textOf(BASE_KEY, base.base).trim(),
+      dailyNote: dailyNote ?? base.dailyNote ?? DAILY_NOTE_DEFAULT,
     },
   };
 }
@@ -314,7 +329,8 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   }
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
-  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "reviewBoth", "merge", "proof", "review_rounds", "must_fix", "ask_after", "vision", "vision_changes", "decides", NOT_GREEN_KEY, ASK_FIRST_KEY, MAIN_BREAKS_KEY].includes(key);
+  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "reviewBoth", "merge", "proof", "review_rounds", "must_fix", "ask_after", "vision", "vision_changes", "decides", NOT_GREEN_KEY, ASK_FIRST_KEY,
+    REVIEWERS_KEY, ...START_TEXTS, BASE_KEY, WORKTREES_KEY, DAILY_NOTE_KEY, MAIN_BREAKS_KEY].includes(key);
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");
@@ -360,6 +376,35 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     const rv = { ...(layer.reviewer ?? {}) };
     if (value === null) delete rv.agents; else rv.agents = value ? [...BOTH] : [];
     if (Object.keys(rv).length) layer.reviewer = rv; else delete layer.reviewer;
+  } else if (key === REVIEWERS_KEY) {
+    // fork #730 slice 4, Reviewers: One, Two side by side or Off, in the two keys Review and Review by both always wrote
+    // (tasks.review_rounds, reviewer.agents); null: both back to the level above. Off keeps the reviewers' list.
+    if (value !== null && !isReviewers(value)) throw new Error("Not one of its choices.");
+    const rv = { ...(layer.reviewer ?? {}) };
+    if (value === null) { task("review_rounds", null); delete rv.agents; }
+    else {
+      const was = Number(layer.tasks?.review_rounds ?? next.everywhere?.tasks?.review_rounds) || 0;
+      task("review_rounds", value === "off" ? 0 : Math.max(1, was));
+      // one on Everything is its default (no list); one on a repo says so over Everything's two
+      if (value === "two") rv.agents = [...BOTH];
+      else if (value === "one") { if (all) delete rv.agents; else rv.agents = []; }
+    }
+    if (Object.keys(rv).length) layer.reviewer = rv; else delete layer.reviewer;
+  } else if ((START_TEXTS as readonly string[]).includes(key)) {
+    // fork #730 slice 4, Starting: as the window's boxes keep them (service/settings.ts NOTES); empty: the level above's
+    if (value !== null && typeof value !== "string") throw new Error("Not a text.");
+    const v = typeof value === "string" && value.trim() ? value.slice(0, TEXT_MAX) : null;
+    task(key, v);
+  } else if (key === BASE_KEY) {
+    // a repo's own: new tasks branch from it (checked there first: main.ts); empty: the folder's branch
+    if (all) throw new Error("A base branch is set per repo.");
+    if (value !== null && typeof value !== "string") throw new Error("Not a branch.");
+    const v = typeof value === "string" ? value.trim() : "";
+    if (v && !(SC as any).branchShape(v)) throw new Error((SC as any).BASE.missing(v));
+    task(BASE_KEY, v || null);
+  } else if (key === WORKTREES_KEY || key === DAILY_NOTE_KEY) {
+    if (value !== null && typeof value !== "boolean") throw new Error("Not one of its choices.");
+    task(key, value);
   } else if (key === "review") {
     // on: a second agent reviews (the rounds set before, else one); off: none
     const was = Number(layer.tasks?.review_rounds ?? next.everywhere?.tasks?.review_rounds) || 0;
@@ -429,7 +474,9 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   // the one place this change is in (settings-safe.ts wiped): that entry may go with its last row, nothing else
   const entry = all ? `everywhere/${m ? ROLE[m[1] as keyof typeof ROLE] : key === "alerts" ? "alerts" : "tasks"}`
     : repo ? `repos/${repo}` : `spaces/${place}`;
-  writeSettings(next, { allow: [entry, ...(repo && from ? [`spaces/${from}`] : [])] });
+  // Reviewers writes Everything's reviewer list beside its rounds
+  const also = all && key === REVIEWERS_KEY ? ["everywhere/reviewer"] : [];
+  writeSettings(next, { allow: [entry, ...also, ...(repo && from ? [`spaces/${from}`] : [])] });
 }
 
 /* ---------- the picker's lists ---------- */

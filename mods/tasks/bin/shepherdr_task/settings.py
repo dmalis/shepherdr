@@ -39,7 +39,8 @@ DEFAULTS = {"tasks": {"merge": "ask", "review_rounds": 0, "must_fix": "major", "
                       "vision_changes": "accept",  # dmalis/shepherdr#616: a change to it waits for Accept (vision_hold.py)
                       # dmalis/shepherdr#730: what lands when review isn't fully green, and what the person sees first
                       "review_not_green": "decides", "ask_first_for": [],  # (landing.py)
-                      "main_breaks": "hold"},  # dmalis/shepherdr#730: merges wait while main is red (main_breaks.py)
+                      "main_breaks": "hold",  # dmalis/shepherdr#730: merges wait while main is red (main_breaks.py)
+                      "daily_note": True},  # dmalis/shepherdr#730: one note a day of what landed (daily_note.py)
             "automations": {"enabled": True}, "worker": {}, "reviewer": {}, "coordinator": {},
             "agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr"}}
 LEVELS = ["blocker", "major", "minor"]
@@ -518,9 +519,9 @@ SET_BY = {"task": "set by the assistant for this task", "repo": "this repo's set
 # Where a value comes from, in one word (shepherdr-task show and config, SHEP-335): by -> word; None is Herdr's default.
 FROM_WORDS = {"task": "task", "repo": "repo", "folder": "repo", "space": "space", "machine": "machine", "all": "Everywhere",
               None: "default"}
-MERGE_WORDS = {"ask": "ask the person first: they mark it as done on its card, which merges it",
-               "checks": "after checks: once you say ready, Shepherdr merges it when all its checks pass",
-               "auto": "on its own: once you say ready, Shepherdr merges it, waiting only on checks its base branch requires"}
+MERGE_WORDS = {"ask": "ask the person first: they Accept it on its card, which merges it",
+               "checks": "on its own when checks pass: once you say ready, Shepherdr merges it when all its checks pass",
+               "auto": "right away (an older setting, kept): once you say ready, Shepherdr merges it, waiting only on checks its base branch requires"}
 MUST_WORDS = {"blocker": "blocker", "major": "major and up (blocker, major)", "minor": "everything (blocker, major, minor)"}
 # --set's keys (Shepherdr's spellings too) and the task fields they set.
 SET_KEYS = {"review": "review", "brief.review": "review", "merge": "merge", "brief.merge": "merge",
@@ -555,8 +556,8 @@ PROOF_WORDS = {"on": "show verifiable proof in one artifact: it opens with a sho
                      "what is not proven, what you decided on your own), then each proof with a one-line caption, real and "
                      "from this work now, plus a \"Not proven\" list; then say ready with --proof <its id>",
                "off": "not needed for this task: no proof artifact; say in your summary how you checked it"}
-MERGE_VALUES = {"ask": "ask", "ask me first": "ask", "ask first": "ask", "ask the person first": "ask", "wait": "ask",
-                "checks": "checks", "after checks": "checks", "after github checks": "checks", "after checks pass": "checks", "after all checks": "checks", "after all checks pass": "checks", "right away": "auto",
+MERGE_VALUES = {"ask": "ask", "ask me": "ask", "ask me first": "ask", "ask first": "ask", "ask the person first": "ask", "wait": "ask",
+                "checks": "checks", "after checks": "checks", "after github checks": "checks", "after checks pass": "checks", "after all checks": "checks", "after all checks pass": "checks", "when checks pass": "checks", "on its own when checks pass": "checks", "right away": "auto",
                 "auto": "auto", "on its own": "auto", "merge it": "auto", "at once": "auto"}
 MUST_VALUES = {"blocker": "blocker", "blockers": "blocker", "critical": "blocker", "major": "major",
                "minor": "minor", "trivial": "minor", "everything": "minor"}

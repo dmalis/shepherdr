@@ -37,7 +37,7 @@ test("#730: Shepherdr may add is retired: its key is no longer set here, and a t
 });
 
 test("#640: the editor and What applies here resolve a repo through the same layers, the older machine one too", () => {
-  const MERGE: Record<string, string> = { done: "When I mark it as done", checks: "When all checks pass", now: "On its own" };
+  const MERGE: Record<string, string> = { done: "Ask me", checks: "On its own when checks pass", now: "On its own when checks pass" };
   const same = () => {
     const r = config().repos![0]!;
     expect(MERGE[r.merge]).toBe(byId(r.applies!).merge.value);
@@ -91,7 +91,7 @@ test("#640: a repo that inherits Project vision Off from the older machine layer
   const row = readFileSync(join(import.meta.dir, "../web/src/vision-row.tsx"), "utf8");
   expect(row).toContain("value: !on ? false : own(VISION_KEY) && !repo.older?.includes(VISION_KEY) ? null : path");
   const own = readFileSync(join(import.meta.dir, "../web/src/settings-rows.tsx"), "utf8");
-  expect(own).toContain("?.older?.includes(k === 'review_rounds' ? 'review' : k)");
+  expect(own).toContain("?.older?.includes(k === 'review_rounds' || k === 'reviewers' ? 'review' : k)");
   expect(own).toContain("'From this machine’s older setting'");
 });
 

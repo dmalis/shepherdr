@@ -8207,7 +8207,7 @@ class AssistantSettings(unittest.TestCase):
         # nothing differs from Herdr's default: no line says who set it
         self.assertNotIn("; set for", note)
         self.assertNotIn("; your setting", note)
-        self.assertEqual(len(note.split("\n")), 21)  # head, 17 lines (Who decides: dmalis/shepherdr#551, Rounds the Assistant may add: #617, Suggested replies, Urgent tasks: dmalis/shepherdr#119, Asking the person, Answering a task's wait, Repo settings), briefs that work as written (dmalis/shepherdr#442), how to use a project vision (dmalis/shepherdr#581), the Reactions guide
+        self.assertEqual(len(note.split("\n")), 25)  # head, 21 lines (When review isn't fully green, Ask me first for, Daily note, Repo switches: #730 slice 4, Who decides: dmalis/shepherdr#551, Rounds the Assistant may add: #617, Suggested replies, Urgent tasks: dmalis/shepherdr#119, Asking the person, Answering a task's wait, Repo settings), briefs that work as written (dmalis/shepherdr#442), how to use a project vision (dmalis/shepherdr#581), the Reactions guide
         self.assertIn("- Repo settings: none (every repo has the task lines above)", note)
         self.assertIn("the task lines below are Everywhere's", note)
         from shepherdr_task.reply_note import SETTINGS_ON  # dmalis/shepherdr#499: the brief's line, one rule
@@ -8249,7 +8249,7 @@ class AssistantSettings(unittest.TestCase):
         note = self.aset.session_note("t5")
         self.assertIn(f"the task lines below are {shop}'s", note)
         self.assertEqual(self.line(note, "Review"), "- Review: on, at most 2 rounds, must fix major and up (blocker, major), reviewer claude, model opus; this repo's setting")
-        self.assertEqual(self.line(note, "Merge"), "- Merge: after checks (Shepherdr merges a ready task once all its checks pass); your setting everywhere")
+        self.assertEqual(self.line(note, "Merge"), "- Merge: on its own when checks pass (Shepherdr merges a ready task once all its checks pass); your setting everywhere")
         self.assertEqual(self.line(note, "Proof"), "- Proof: on")
         self.assertEqual(self.line(note, "Task agent"), "- Task agent: codex, model gpt-5, effort high; this repo's setting")
         self.assertIn("- Base branch: dev ", note)
@@ -8264,20 +8264,20 @@ class AssistantSettings(unittest.TestCase):
         labels = self.terminals["t5"]["labels"]
         self.assertEqual(labels["shepherdr.reactions"], "off")
         self.assertEqual(sorted(self.aset.parse(labels["shepherdr.settings"])),
-                         sorted(["review", "merge", "decides", "extra_rounds", "proof", "agent", "base", "worktrees", "notes", "setup", "reactions", "suggestions", "feedback", "urgent", "asking", "answers", "repos"]))
+                         sorted(["review", "merge", "decides", "extra_rounds", "proof", "agent", "base", "worktrees", "notes", "setup", "reactions", "suggestions", "feedback", "urgent", "asking", "answers", "repos", "not_green", "ask_first", "daily_note", "switch_offer"]))
         # a space on / (root), its file not moved yet: its task values are the / folder's, not the shop repo's
         self.assistant("t6", "sp2")
         other = self.aset.session_note("t6")
-        self.assertIn("- Merge: on its own (Shepherdr merges a ready task at once, waiting only on checks its base branch requires); this repo's setting", other)
+        self.assertIn("- Merge: right away, an older setting kept (Shepherdr merges a ready task at once, waiting only on checks its base branch requires); this repo's setting", other)
         self.assertIn("the task lines below are /'s", other)
         self.assertIn(f"- Repo settings: {shop}: ", other)
         # moved (repos), root sits on no repo of its own: Everywhere's task lines, and the repos listed with theirs
         self.write({"everywhere": {"tasks": {"merge": "checks"}}, "repos": {shop: {"tasks": {"merge": "auto"}}},
                     "spaces": {"sp2": {"folder": "/"}}})
         other = self.aset.session_note("t6")
-        self.assertIn("- Merge: after checks (Shepherdr merges a ready task once all its checks pass); your setting everywhere", other)
+        self.assertIn("- Merge: on its own when checks pass (Shepherdr merges a ready task once all its checks pass); your setting everywhere", other)
         self.assertIn("the task lines below are Everywhere's", other)
-        self.assertIn(f"- Repo settings: {shop}: Merge on its own\n", other)
+        self.assertIn(f"- Repo settings: {shop}: Merge right away, an older setting kept\n", other)
         self.assertIn("- Reactions: on", other)
         self.assertIn("👀", other)
 
@@ -18881,13 +18881,13 @@ class RepoSettings(unittest.TestCase):
         self.assertEqual(conf["from"]["tasks.merge"], "repo")
         self.assertIn('tasks.merge: "auto" (repo)', run("config", "--folder", repo))
         added = run("add", "Try it", "--folder", repo, "--space", "sproot")
-        self.assertIn("Its settings: Merge on its own (this repo's setting).", added)
+        self.assertIn("Its settings: Merge right away (an older setting, kept) (this repo's setting).", added)
         # show asks hc (refused on a test's HOME): its lines are settings_block(sources=True), its JSON task_settings
         lists = [f for f in os.listdir(os.path.join(tmp, "store")) if f.endswith(".json") and not f.startswith(".")]
         with open(os.path.join(tmp, "store", lists[0])) as f:
             t = json.load(f)["tasks"][0]
         store = types.SimpleNamespace(loc={"folder": repo, "kind": "repo"})
-        self.assertIn("- Merge: on its own: once you say ready, Shepherdr merges it, waiting only on checks its base branch requires (this repo's setting)",
+        self.assertIn("- Merge: right away (an older setting, kept): once you say ready, Shepherdr merges it, waiting only on checks its base branch requires (this repo's setting)",
                       self.settings.settings_block(store, t, argv=["claude"], sources=True))
         rows = {x["label"]: x for x in self.settings.task_settings(store, t, argv=["claude"])}
         self.assertEqual((rows["Merge"]["from"], rows["Review"]["from"]), ("repo", "default"))

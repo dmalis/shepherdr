@@ -1074,6 +1074,39 @@ def text(rec):
     return "\n".join([REC_START, *lines, REC_END])
 
 
+WAIT_FROM = "base_wait_from"   # when When main breaks' hold on this task began (main_breaks.hold), ms
+
+
+def _ms(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def holds_on(t):
+    """When each hold on task t's red base that is on now began (ms): systemic's (`base_hold`) and When main breaks'
+    (`base_wait_from`)."""
+    hold = t.get("base_hold") if isinstance(t.get("base_hold"), dict) else {}
+    return {k: v for k, v in (("systemic", _ms(hold.get("since"))), ("main_breaks", _ms(t.get(WAIT_FROM)))) if v is not None}
+
+
+def red_wait(t):
+    """How long (ms) task t has waited on its red base branch: its ended holds (`red_wait_ms`) plus the time since the
+    earliest hold on now. The two holds can overlap: a stretch counts once."""
+    on = holds_on(t).values()
+    return int((_ms(t.get("red_wait_ms")) or 0) + (max(0, now() - min(on)) if on else 0))
+
+
+def end_wait(t, which):
+    """Hold `which` ("systemic" or "main_breaks") on task t's red base ends: what of it no other hold still on covers
+    is added to `red_wait_ms` (the landing record and the daily note say how long it waited). True when it added."""
+    since = holds_on(t).get(which)
+    if since is None:
+        return False
+    other = [v for k, v in holds_on(t).items() if k != which]
+    upto = min([now(), *other])   # an older hold still on counts all of it; a newer one counts from when it began
+    t["red_wait_ms"] = int((_ms(t.get("red_wait_ms")) or 0) + max(0, upto - since))
+    return True
+
+
 def merged_by(t, accept=False):
     """Who merges: "person" (their own Accept or Merge, as commands.cmd_accept/cmd_merge told the caller apart:
     merge_by), "agent" (an agent's Merge or Accept where nothing was the person's), else "shepherdr" (on its own)."""
@@ -1091,6 +1124,9 @@ def record(s, t, head, accept=False):
     by = merged_by(t, accept)
     rec = {"head": head, "base": base_of(t), "review": review_kind(s, t, head, by == "person"), "deferred": deferred(t),
            "by": by, "at": now()}
+    wait = red_wait(t)
+    if wait >= 60000:
+        rec["red_wait_ms"] = wait   # dmalis/shepherdr#730 slice 4: the daily note says how long it waited on a red main
     t["landings"] = [r for r in t.get("landings") or [] if isinstance(r, dict) and r.get("head") != head] + [rec]
     s.dirty = True
     return rec
