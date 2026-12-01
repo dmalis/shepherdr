@@ -49,8 +49,8 @@ the variable set, every place Shepherdr writes is under that root:
 
 | Place | Stable (no root: today's, unchanged) | Under a root |
 |---|---|---|
-| install folder (the code, hooks, web app) | `~/.local/share/shepherdr` | `<root>/install` |
-| commands (`shepherdr`, `shepherdr-task`, the helpers) | links in `~/.local/bin` | `<root>/bin` |
+| install folder (the code, hooks, web app) | `~/.local/share/shepherdr` | `<root>/current`, a link to `<root>/releases/<commit>` |
+| commands (`shepherdr`, `shepherdr-task`, the helpers) | links in `~/.local/bin` | `<root>/bin`, links into `<root>/current` |
 | config, data (task store, artifacts, secrets, worktrees), state (service, browsers), cache | `~/.config/shepherdr` and the rest, `SHEPHERDR_HOME` and `XDG_*` honoured as today | `<root>/config`, `<root>/data`, `<root>/state`, `<root>/cache`, as `SHEPHERDR_HOME=<root>` puts them today |
 | Herdr app home (questions, attachments) | `~/.config/herdr-app` (`HERDR_APP_HOME` honoured) | `<root>/herdr-app` |
 | herdr-core templates Shepherdr writes (herdr-core reads one folder per account, so this one stays shared) | `~/.config/herdr-core/templates`: `worker.md`, `shepherdr-<role>-<id>.md` | the same folder, every name prefixed: `insiders-worker.md`, `insiders-<role>-<id>.md` |
@@ -61,16 +61,22 @@ the variable set, every place Shepherdr writes is under that root:
 
 A new variable, not `SHEPHERDR_HOME`: a person who set `SHEPHERDR_HOME` today keeps their install folder where it is.
 
-**An installed command is bound to its root:** code run from an install folder takes its root from that folder's
-marker (`<root>/install/channel.json` names the channel and its root), never from the environment; a
-`SHEPHERDR_ROOT` that disagrees with the marker, or a marker missing under a root, is refused before any path is
-resolved. So `<root>/bin/shepherdr uninstall` from a plain shell acts on Insiders, and Stable's commands never act
-on a root. The variable alone counts only for a checkout or a test.
+**The root is chosen first:** `shepherdr` and `shepherdr-task` pick their root as the first thing their entry point
+does, before any startup code (layout or rename maintenance, a store open) runs. Code run from
+`<root>/releases/<commit>` takes the root it sits in, checked against `<root>/channel.json`; a checkout given
+`--channel insiders` takes Insiders' fixed root, checked the same way. Never the environment: a `SHEPHERDR_ROOT` that
+disagrees, or a missing marker, is refused before anything runs. So `<root>/bin/shepherdr uninstall` from a plain
+shell acts on Insiders, the candidate's runner never runs Stable's maintenance, and Stable's commands never act on a
+root. The variable alone counts only for a checkout or a test without `--channel`.
 
 **A root has no old data:** under a root, every legacy import, move and heal returns at its entry before it touches
 anything: `layout.migrate`, `heal` and `heal_back`, `rename.migrate`, `Store.migrate()` (the old task list in a
 repo's `.git`), and the scheduler's maintenance round. A `test/test_repo.py` rule fails on a legacy entry without the
 `layout.is_root()` check.
+
+**Insiders' templates are safe from Stable's rename pass:** Stable's old code rewrites old command names (such as
+`herdr-task`) in every template in herdr-core's shared folder. No template Insiders writes contains a name that pass
+rewrites; a test runs every Insiders template through the rename pass's own rewrite and expects it unchanged.
 
 **The same root everywhere:** `layout.py` already writes its paths into the shell (`layout.SH`) and into the one-file
 helpers (`layout.PY`, `bin/sync-shared`), and `core/paths.js` reads them for the service and the web build. Each gets
@@ -130,7 +136,10 @@ Under a root the service never shares itself on the tailnet: its sharing loop (`
 that the call reaches `shepherdr-insiders`' core: herdr-core's shared `config.toml` pins no top-level `socket` (that
 would send every session to one core: refused, nothing changed), no inherited `HC_SOCKET`, `HC_CORE_ID`,
 `HC_TERMINAL_ID` or `HC_TERMINAL_SOCKET` crosses (dropped by `layout.channel_env()`), and the core answers with the
-id in `~/.local/state/herdr-core/shepherdr-insiders/core.json`. The runtime guard (`base.home_problem()`) then takes
+id Insiders recorded. **First boot:** when Insiders has no recorded id, its own command
+(`<root>/bin/shepherdr insiders core-start`) starts the core after the socket and variable checks, from a clean
+environment (only `HOME`, `USER`, `PATH`, `LANG` and `HC_SESSION=shepherdr-insiders`), then records the id from that
+session's `core.json`; every later call checks it. The runtime guard (`base.home_problem()`) then takes
 the app home `layout.py` resolves for the channel as its own, not as a foreign one.
 
 **Not on the tailnet in phase 1:** Stable's old service takes the first `/shepherdr` share it finds on any HTTPS port
@@ -161,7 +170,9 @@ places themselves stay in `layout.py`.
 ### How Insiders installs every merge
 
 - **Insiders' own permission:** the person allows a schedule to install Insiders with a person-only command
-  (`shepherdr insiders allow "<schedule>"`, refused in an agent's terminal), kept in Insiders' root. It allows nothing
+  (`shepherdr insiders allow "<schedule>"`, refused in an agent's terminal), kept in Insiders' root. Before Insiders
+  exists it is run as the candidate's own executable (`python3 <candidate>/bin/shepherdr insiders allow …`), which
+  makes the root and its marker; Stable's installed CLI never sees it. It allows nothing
   on Stable. A "Run now" of an allowed schedule is how the first install starts while the schedules are otherwise off.
 - **The runs are Stable's, the code is the commit's.** "Install each merge" (and "Upstream sync"'s install part) still
   run as schedules in this repo's project on Stable: Stable's old code only runs the schedule. Every step that
@@ -178,15 +189,16 @@ places themselves stay in `layout.py`.
   never the Stable install folder's checkout), its install record, sync hold, health probes, the install's outcome,
   and its installed, quarantined and healthy commits (`state.Paths(channel="insiders")`, `Site` from the root). An
   empty record is the first install: no baseline to compare or roll back to. Stable's state stays as it is.
-- **Staged, then switched live:** the installer builds the whole new install beside the live one
-  (`<root>/install.new`), then swaps it in by renames, the old one kept as `<root>/install.prev`, each step written to
-  an activation journal under the root first. A run that finds the journal (after a crash or a reboot) finishes the
-  swap or undoes it before anything else; a first install that never went live is discarded and the same pin tried
-  again. The commands, hooks and unit name only `<root>/install`, so they always point at a whole install.
+- **Releases and a `current` link,** as Capistrano and most deploy tools do: the installer writes the whole new
+  install into `<root>/releases/<commit>` and marks it complete, then makes `current` point at it in one step (a new
+  link at a temporary name, renamed over `current`). `current` always names a whole release: there is no moment
+  without one. A release never marked complete (a crash, a reboot) is removed by the next run; until a first release
+  is complete, Insiders has no `current` and nothing of it runs. The commands and the unit name only `<root>/current`.
+  The last three releases are kept.
 - **Health:** Insiders' service on 127.0.0.1:7789 says it is Insiders (its marker) and names its core's session, and
   `shepherdr doctor` passes for the root. Each healthy commit gets an install tag as today, among which phase 2's
   promote chooses Stable's.
-- **Rollback, Insiders alone:** a failed health rolls Insiders back to its last healthy commit, never below its first
+- **Rollback, Insiders alone:** a failed health points `current` back at its last healthy release, never below its first
   install (older commits have no `--channel`) and never across a layout its data has moved past (read from the
   commit before anything moves; Insiders is then fixed by the next merge). Stable is never touched.
 - **The first install** is a step of the switch-over, the same runner with `main`'s tip.
@@ -229,11 +241,13 @@ throwaway sessions, free ports), then the switch-over's step 7:
 4. A merge reaches only Insiders, through the runner from an allowed run; Stable's install tag, checkout, files and
    store are byte for byte unchanged (the run's rows only read); a run without Insiders' permission is refused; a
    schedule run's brief on Stable's old code carries no updater line.
-5. An install killed at each step of the activation journal, the first one included, is finished or undone by the
-   next run, and Insiders is never left on a part-written install.
+5. An install killed at every point, the first one included, leaves `current` on a whole release or absent (first
+   install), and the next run removes the incomplete release.
 6. `<root>/bin/shepherdr uninstall` from a plain shell removes Insiders only; a `SHEPHERDR_ROOT` that disagrees with
-   the marker is refused; a `config.toml` that pins a socket stops Insiders before any core call; the scheduler starts
-   on Insiders' app home; Stable's old installer and template cleanup leave `insiders-*` templates alone, and a fresh
+   the marker is refused; the candidate's runner, started from a Stable terminal, runs no layout or rename
+   maintenance and leaves Stable's folders byte for byte as they were; the first boot starts Insiders' core and later
+   calls check its id; a `config.toml` that pins a socket stops Insiders before any core call; the scheduler starts
+   on Insiders' app home; Stable's old installer, template cleanup and rename pass leave `insiders-*` templates as they were, and a fresh
    Insiders Assistant starts through the real core from its `insiders-` template.
 7. Under a root, no legacy import or heal runs: an old task list in the notes repo's `.git` is left as it is; Insiders'
    temp sweep never touches `/var/tmp/shepherdr`; a `tasks.worktree_root` outside the root is refused.
@@ -256,7 +270,8 @@ throwaway sessions, free ports), then the switch-over's step 7:
   scheduler's maintenance) and the third `test/test_repo.py` rule.
 - `mods/tasks/bin/shepherdr_task/channel.py` and `test/test_channel.py`; `runs_here` at its callers; branch names
   against existing refs; `machines.py` and the service's takeover; `guard.py`'s sessions.
-- `bin/shepherdr`: `install --channel insiders` (staged, the activation journal), the root from the marker,
+- `bin/shepherdr`: `install --channel insiders` (releases and `current`), `insiders core-start`, the root first in
+  both entry points,
   `is_root()` on every shared step, its unit, doctor, `insiders allow`. `service/main.ts`: no sharing under a root.
   `base.py`: the core check and the channel's app home. Tests: `test/test_install.py`, `test/test_base.py`.
 - `self_update.py` (`--channel insiders`, run from the candidate, read-only store rows), `state.Paths(channel=…)` and
@@ -298,6 +313,8 @@ From the brief and the earlier designs, left for phase 2 or dropped:
   arrive when Stable moves up at the checkpoint (a cherry-picked fix doesn't bring them); until then the switch-over and AGENTS.md hold them.
 - **Isolation:** no second OS user, no bubblewrap view, no container; the two installs are kept apart only by their
   paths, which the `test/test_repo.py` rules hold.
+- **Worktrees outside the root:** a new Insiders worktree is always under its root, but a task that adopts or reuses
+  a checkout made elsewhere isn't checked yet (a follow-up).
 - **Not quite one root:** herdr-core reads templates from one folder per account, so Insiders' templates sit there
   beside Stable's, kept apart by their `insiders-` names.
 - **Insiders can't try a change to the hook lines or the shared agent config:** those are Stable's.
