@@ -2,7 +2,7 @@
 
 dmalis/shepherdr is a public fork of eliasstravik/shepherdr ("upstream"). Upstream's releases come first; our patches
 sit on top of each release, adapted to it. This file adds the fork's rules and never loosens AGENTS.md's safety and
-test rules, or the rules for agents' own logins and settings. Its two exceptions to AGENTS.md:
+test rules. Its two exceptions to AGENTS.md:
 - **Upstream issues:** the only thing posted upstream is the person's own reply, in their words, when the author asks
   something on one of their open upstream issues (upstream-issue skill).
 - **The install step:** the "Upstream sync" schedule's run may install, once #2 has proven it, and may push `ours-*`
@@ -39,7 +39,6 @@ test rules, or the rules for agents' own logins and settings. Its two exceptions
 
 ## Rules
 
-- **Nothing that risks a ban:** every task checks it before ready (AGENTS.md: "Nothing that risks a ban").
 - **VISION.md changes only on the person's yes.** The setting Changes to the vision file (Settings › Tasks,
   `tasks.vision_changes`) enforces it, kept at Wait for my Accept in this repo: a pull request that changes VISION.md
   never merges on its own, whatever Merge says, and waits for the person's Accept. An agent proposes the edit in a
