@@ -1,7 +1,7 @@
 // The web app's own files, sent compressed when the browser takes it (fork patch #148). The build writes a brotli
 // and a gzip copy beside each hashed file in assets/ (web/compress.ts); this picks one by the request's
 // Accept-Encoding. The page itself (index.html) is always sent as it is, so a stale copy of it is never served.
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
 
 export type Coding = "br" | "gzip";
@@ -32,7 +32,9 @@ const isFile = (p: string) => { try { return statSync(p).isFile(); } catch { ret
 // a file of the built app at root (web/dist) for a request's path: a hashed file is kept for a year, the page is
 // checked on each load. A path that isn't a file gets the page (the app routes in the page), except under assets/:
 // a hashed file that isn't there (a page from an older build) answers 404, never the page marked immutable.
-export function webFile(root: string, path: string, accept: string | null): Response {
+// app: the app's name, when it isn't "Shepherdr" (a channel's, dmalis/shepherdr#848: "Shepherdr Insiders"), in the
+// page's title and home-screen title and in each manifest's names; one build serves every channel.
+export function webFile(root: string, path: string, accept: string | null, app = "Shepherdr"): Response {
   const rel = normalize(path).replace(/^(\.\.[/\\])+/, "").replace(/^\/+/, "");
   const immutable = rel.startsWith("assets/");
   const base = {
@@ -50,7 +52,20 @@ export function webFile(root: string, path: string, accept: string | null): Resp
   // the type is the file's own, not its compressed copy's, and is set here so a HEAD answer carries it too
   const headers: Record<string, string> = { ...base, "cache-control": immutable ? "public, max-age=31536000, immutable" : "no-cache", "content-type": Bun.file(p).type };
   // the best coding the browser takes that the build wrote a copy in (a file too small to gain has none)
+  if (app !== "Shepherdr" && (p.endsWith("/index.html") || p.endsWith(".webmanifest"))) return named(p, app, headers);
   const coding = immutable ? codings(accept).find((c) => isFile(p + EXT[c])) : undefined;
   if (coding) headers["content-encoding"] = coding;
   return new Response(Bun.file(coding ? p + EXT[coding] : p), { headers });
+}
+
+/** the page or a manifest with the app's name in it: the page's title and home-screen title, a manifest's names */
+function named(p: string, app: string, headers: Record<string, string>): Response {
+  const text = readFileSync(p, "utf8");
+  if (p.endsWith(".webmanifest")) {
+    const m = JSON.parse(text);
+    return new Response(JSON.stringify({ ...m, name: app, short_name: app }, null, 2), { headers });
+  }
+  const page = text.replace("<title>Shepherdr</title>", `<title>${app}</title>`)
+    .replace('name="apple-mobile-web-app-title" content="Shepherdr"', `name="apple-mobile-web-app-title" content="${app}"`);
+  return new Response(page, { headers });
 }

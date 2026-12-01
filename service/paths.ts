@@ -67,6 +67,30 @@ export const OTHER_SOCKS = otherSocks(DATA);
 export const TOKEN = join(DATA, "token");         // local callers (the Herdr window, the CLI) show this
 export const LOG = join(DATA, "service.log");
 export const PORT = Number(process.env.SHEPHERDR_PORT || 7788);
+
+// dmalis/shepherdr#848 (fork/specs/channels.md): a channel's own install under its root (SHEPHERDR_ROOT, from its unit;
+// the root's channel.json names it). Its commands are <root>/bin's, its role templates carry its prefix in herdr-core's
+// one folder, it shares nothing on the tailnet and links no other machine in phase 1. No root: Stable, today's places.
+const LABELS: Record<string, string> = { stable: "Stable", insiders: "Insiders" };
+const PREFIXES: Record<string, string> = { insiders: "insiders-" };
+function readChannel(env: Record<string, string | undefined> = process.env) {
+  const root = env.SHEPHERDR_ROOT?.startsWith("/") ? env.SHEPHERDR_ROOT.replace(/\/+$/, "") || "/" : null;
+  if (!root) return { name: "stable", label: "Stable", root: null as string | null, prefix: "" };
+  let name = "";
+  try { name = String(JSON.parse(readFileSync(join(root, "channel.json"), "utf8"))?.channel ?? ""); } catch {}
+  if (!PREFIXES[name]) throw new Error(`${root} has no channel.json: not a Shepherdr channel's root`);
+  return { name, label: LABELS[name] ?? name, root, prefix: PREFIXES[name] };
+}
+export const CHANNEL = readChannel();
+export { readChannel };
+/** A Shepherdr command by its installed path: a channel's own (<root>/bin/<name>) under its root, else the first of
+ *  Stable's places that exists, else its bare name (the PATH's). */
+export function command(name: string, stable: string[] = [join(HOME, ".local", "bin", name)]): string {
+  if (CHANNEL.root) return join(CHANNEL.root, "bin", name);
+  return stable.find(existsSync) ?? name;
+}
+/** A role template's name in herdr-core's one folder for this channel ("assistant", Insiders' "insiders-assistant"). */
+export const templateName = (role: string) => CHANNEL.prefix + role;
 export const MOUNT = "/shepherdr";                // tailscale serve --set-path; never funnel
 /** The script that restarts an agent on another command or session, shipped beside the service (run by agents.ts,
  *  watch.ts). */

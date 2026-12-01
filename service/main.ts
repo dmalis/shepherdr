@@ -8,7 +8,7 @@
 //                                  so there is no other switch for it
 // Serve from (service/host.ts): one machine serves the web app and holds the shared data; on the others the service
 // reads and writes it there, keeps their settings in step (service/sync.ts) and doesn't share /shepherdr.
-import { useSession } from "./session.ts";
+import { useSession, SESSION } from "./session.ts";
 import { spawn } from "./spawn.ts";
 import { busyCloses, closeDone, openClose, scheduleOp, scheduleTool } from "./schedule-tool.ts";
 useSession();
@@ -16,7 +16,8 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, rmSync, w
 import { join } from "node:path";
 import { hostname } from "node:os";
 import { randomBytes } from "node:crypto";
-import { DATA, SOCK, OTHER_SOCKS, TOKEN, PORT, HOME, ensureData, settingsFile, where } from "./paths.ts";
+import { DATA, SOCK, OTHER_SOCKS, TOKEN, PORT, HOME, ensureData, settingsFile, where, CHANNEL, command } from "./paths.ts";
+import { elsewhereNow } from "./channel.ts";
 import { holdLock } from "./lock.ts";
 import { gate, localCaller, type Gate } from "./auth.ts";
 import { refusedWhy, trustedPeer } from "./peer.ts";
@@ -347,7 +348,7 @@ async function moveSecrets(machine: string | null) {
   const target = machine ?? home.me?.name ?? "here";
   secretsMoving = { to: target, at: Date.now() };
   model.rebuild();
-  const cli = [join(HOME, ".local", "bin", "shepherdr"), join(ROOT, "bin", "shepherdr")].find(existsSync) ?? "shepherdr";
+  const cli = command("shepherdr", [join(HOME, ".local", "bin", "shepherdr"), join(ROOT, "bin", "shepherdr")]);
   try {
     const p = spawn([cli, "secrets", "move-to", machine ?? "here", "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
     const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
@@ -529,7 +530,10 @@ const withNext = (snap: Snapshot, b: Parameters<NonNullable<typeof model.onBuild
     return { state: st?.state, kind: st?.kind ?? k.report?.kind };
   };
   const bar = model.value("spaces-chat") as any;
-  return (shown = enrich(snap, { spaces: b.spaces.map((s: any) => watch.notes.has(s.assistant) ? { ...s, assistantStatus: "stopped" } : s), rows: b.rows, archived: Array.isArray(bar?.archived) ? bar.archived : [], asked, reportOf, config, screens: pluginOn("screens") ? screens.screensOf() : {}, waiting: pluginOn("screens") ? screens.waiting() : [], hostName: hostname().split(".")[0], schedules: pluginOn("schedules") ? b.automations : [], listWarnings: b.listWarnings }));
+  return (shown = enrich(snap, { spaces: b.spaces.map((s: any) => watch.notes.has(s.assistant) ? { ...s, assistantStatus: "stopped" } : s), rows: b.rows, archived: Array.isArray(bar?.archived) ? bar.archived : [], asked, reportOf, config, screens: pluginOn("screens") ? screens.screensOf() : {}, waiting: pluginOn("screens") ? screens.waiting() : [], hostName: hostname().split(".")[0], schedules: pluginOn("schedules") ? b.automations : [], listWarnings: b.listWarnings,
+    // dmalis/shepherdr#848: this channel, and each of this computer's spaces whose project runs on another
+    elsewhere: (p) => (p.folder && p.machine === snap.host ? elsewhereNow(CHANNEL.name, p.folder, HOME, () => model.rebuild()) : undefined),
+    ...(CHANNEL.root ? { channel: { name: CHANNEL.name, label: CHANNEL.label } } : {}) }));
 };
 // fork #219: and its Compact at (New space's picker); a size that isn't one is refused
 const pickFrom = (v: any) => {
@@ -642,8 +646,9 @@ model.start();
 
 /** where files from a page's message box are kept */
 const ATTACH = join(process.env.HERDR_APP_HOME || join(HOME, ".config", "herdr-app"), "data", "chat-attach");
-/** shared on the tailnet, unless SHEPHERDR_WEB=off (a test, a throwaway service) */
-const webOn = () => process.env.SHEPHERDR_WEB !== "off";
+/** shared on the tailnet, unless SHEPHERDR_WEB=off (a test, a throwaway service) or under a channel's root (#848: in
+ *  phase 1 it is on 127.0.0.1 only, as Stable's older service takes any /shepherdr share for its own) */
+const webOn = () => process.env.SHEPHERDR_WEB !== "off" && !CHANNEL.root;
 
 // Tailscale can come up after the service: look again now and then, and keep /shepherdr shared. What the CLI
 // (shepherdr web status, doctor) reads goes into ~/.local/state/shepherdr/service/web.json (the link, its QR code).
@@ -651,6 +656,15 @@ let wasOn: boolean | null = null;
 // Serve from: a move this service started (shepherdr web serve-from), until it ends; what went wrong, for a while
 let moving: { to: string; at: number; error?: string } | null = null;
 async function tailnet() {
+  if (CHANNEL.root) {
+    // #848: a channel's service never touches the tailnet's shares (not even to unshare: that /shepherdr is Stable's)
+    const why = `Shepherdr ${CHANNEL.label} runs on this computer only in this phase (127.0.0.1:${PORT}).`;
+    writeFileSync(join(DATA, "web.json"), JSON.stringify({ on: false, link: null, qr: null, why, share_error: null, channel: CHANNEL.name, at: Date.now() }) + "\n");
+    const was = JSON.stringify(webNow);
+    webNow = { on: false, link: null, why, qr: null, serve: serveNow() };
+    if (JSON.stringify(webNow) !== was) model.rebuild();
+    return;
+  }
   me = await whoami();
   g.owner = me?.login ?? null;
   g.dns = me?.dns ?? null;
@@ -695,11 +709,12 @@ function serveNow() {
 
 /** Moves the web app to a machine (null: this one): the installer does it (bin/shepherdr web serve-from). */
 async function serveFrom(machine: string | null) {
+  if (CHANNEL.root) throw new Error(`Shepherdr ${CHANNEL.label} runs on this computer only: Serve from is Stable's.`);
   if (moving && !moving.error) throw new Error(`Already moving it to ${moving.to}.`);
   const target = machine ?? host.me?.name ?? "here";
   moving = { to: target, at: Date.now() };
   void tailnet();
-  const cli = [join(HOME, ".local", "bin", "shepherdr"), join(ROOT, "bin", "shepherdr")].find(existsSync) ?? "shepherdr";
+  const cli = command("shepherdr", [join(HOME, ".local", "bin", "shepherdr"), join(ROOT, "bin", "shepherdr")]);
   try {
     const p = spawn([cli, "web", "serve-from", machine ?? "here", "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
     const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
@@ -722,7 +737,7 @@ setInterval(tailnet, 60_000);
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 
 // the web app's files, compressed when the browser takes it (fork patch #148, service/static.ts)
-const file = (path: string, req: Request): Response => webFile(WEB, path, req.headers.get("accept-encoding"));
+const file = (path: string, req: Request): Response => webFile(WEB, path, req.headers.get("accept-encoding"), CHANNEL.root ? `Shepherdr ${CHANNEL.label}` : "Shepherdr");
 
 // what a voice call reads of a chat
 function chatView(addr: string): ChatView {
@@ -1187,6 +1202,8 @@ const server = Bun.serve<{ who: string }>({
     const url = new URL(req.url);
     const path = url.pathname.startsWith("/shepherdr/") ? url.pathname.slice(10) : url.pathname;
     // the CLI asks this (bin/shepherdr): jobs says this service runs the background work
+    // #848: which Shepherdr answers here (the install's health and the app's chip): its channel and its core's session
+    if (path === "/api/channel") return json({ channel: CHANNEL.name, label: CHANNEL.label, session: SESSION, port: PORT });
     if (path === "/api/health") return json({ ok: true, app: "shepherdr", ...(localCaller(req, PORT) ? { id: SERVICE_ID, calls: callsOn() } : {}), version: VERSION, core: hub.up, jobs: jobs.on && hub.up, serving: host.serving(), host: host.hubName() ?? null, reachable: host.reachable(),
       // the other machines this service ticks (Serve from: the host the ones with no service of their own)
       ticks: jobs.on ? host.tickOn() : [] });

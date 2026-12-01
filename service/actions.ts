@@ -3,7 +3,7 @@
 // Anything else is refused. Inputs are checked here; commands run with argument lists, never a shell line.
 import type { Hub } from "./hub.ts";
 import { join } from "node:path";
-import { DATA, HOME, appHome, writable } from "./paths.ts";
+import { DATA, HOME, appHome, writable, CHANNEL } from "./paths.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { save } from "./saves.ts";
 import { homedir } from "node:os";
@@ -674,6 +674,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     return { hosts: MA.parseConfig(text), added: await addedMachines() };
   }
   if (b?.type === "machine-add" && typeof b.target === "string") {
+    // #848: a channel's root links no other machine in phase 1
+    if (CHANNEL.root) return { error: `Shepherdr ${CHANNEL.label} works on this computer only: no other machines.` };
     // another machine by ssh (hc machine add); an added Mac gets its Full Disk Access note
     const target = b.target.trim();
     if (!target || target.startsWith("-") || /\s/.test(target) || target.length > 200) return { error: MA.WORDS.failed };

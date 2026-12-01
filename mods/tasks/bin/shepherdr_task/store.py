@@ -844,6 +844,9 @@ class Store:
     # The Tasks panel's old lists: <repo>/.git/shepherdr-tasks.json, and data/tasks/<slug>.json in the
     # app's home for folders outside git. Read once, then set aside as *.migrated.
     def migrate(self):
+        from .layout import is_root
+        if is_root():   # a channel's root has no old data: the old list in a repo's .git stays as it is (#848)
+            return
         old = []
         if self.loc["common"]:
             old.append(os.path.join(self.loc["common"], "shepherdr-tasks.json"))

@@ -76,7 +76,8 @@ refuse() {
 }
 
 protected() {
-  case "$1" in "$own"|shepherdr|default) return 0 ;; esac
+  # dmalis/shepherdr#848: Insiders' session is live too, whichever channel's agent asks
+  case "$1" in "$own"|shepherdr|default|shepherdr-insiders) return 0 ;; esac
   return 1
 }
 
@@ -286,7 +287,7 @@ pid_check() {
     case "${c##*/}" in herdr-core|hc) refuse "\`kill $a\` would end the live herdr-core (process $p)" ;; esac
     # the live service is the install's own (bin/shepherdr's unit runs <home>/.local/share/shepherdr/service/main.ts);
     # a throwaway one runs from a checkout
-    case "$l" in *"shepherdr-task scheduler"*|*/.local/share/shepherdr/service/main.ts*) refuse "\`kill $a\` would end Shepherdr's own service (process $p)" ;; esac
+    case "$l" in *"shepherdr-task scheduler"*|*/.local/share/shepherdr/service/main.ts*|*/.local/share/shepherdr-insiders/*service/main.ts*) refuse "\`kill $a\` would end Shepherdr's own service (process $p)" ;; esac
   done
   return 0
 }

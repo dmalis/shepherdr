@@ -310,11 +310,12 @@ BACK_READ = ("Before anything else, read them again in full from {path} (everyth
 def instructions_file():
     """The Assistant's instructions as a new one starts from them: the assistant template here (the older
     coordinator one before the rename)."""
+    from .settings import template_name
     for name in ("assistant", "coordinator"):
-        p = os.path.join(TEMPLATES, f"{name}.md")
+        p = os.path.join(TEMPLATES, template_name(name) + ".md")
         if os.path.isfile(p):
             return p
-    return os.path.join(TEMPLATES, "assistant.md")
+    return os.path.join(TEMPLATES, template_name("assistant") + ".md")
 
 
 def back_words(source):

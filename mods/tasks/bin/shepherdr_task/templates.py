@@ -4,7 +4,7 @@ import os
 import re
 
 from .reply_note import WHEN
-from .settings import OLD_INSTRUCTIONS, TEMPLATES
+from .settings import OLD_INSTRUCTIONS, TEMPLATES, template_name
 from .wait_words import worker_rule  # #584: the one wait, in the same words everywhere
 
 
@@ -429,7 +429,7 @@ def instructions(role):
     `hc templates` lists and the settings window opens for the person to edit), without the
     frontmatter. A missing one is made from the person's old ~/.herdr/instructions file, else the
     defaults; an unedited earlier worker default gets today's."""
-    path = os.path.join(TEMPLATES, f"{role}.md")
+    path = os.path.join(TEMPLATES, template_name(role) + ".md")
     head = TEMPLATE_HEADS[role]
     try:
         with open(path) as f:
@@ -440,7 +440,7 @@ def instructions(role):
         try:
             with open(os.path.join(OLD_INSTRUCTIONS, f"{role}.md")) as f:
                 body = f.read()
-        except OSError:
+        except (OSError, TypeError):   # TypeError: a channel's root, which has no old instructions
             body = None
         text = None
     if body is None or (role == "worker" and body.strip() in [x.strip() for x in OLD_WORKERS]) \
@@ -467,7 +467,7 @@ def instructions(role):
     if text is None or new.strip() != text.strip():
         try:
             os.makedirs(TEMPLATES, exist_ok=True)
-            tmp = os.path.join(TEMPLATES, f".{role}.md.tmp")
+            tmp = os.path.join(TEMPLATES, f".{template_name(role)}.md.tmp")
             with open(tmp, "w") as f:
                 f.write(new)
             os.replace(tmp, path)

@@ -121,6 +121,10 @@ def cmd_add(args):
             prompt = f.read()
     at = scheduled_at(args)  # refused before anything is added
     with open_store(args) as s:
+        from .channel import runs_here  # dmalis/shepherdr#848: a project runs on one channel only
+        no = runs_here(s.loc["folder"])
+        if no:
+            raise Fail(no)
         repo = s.loc["kind"] == "repo"
         wrong = None if repo else bare_by_mistake(s.loc["folder"])
         if wrong:
@@ -665,6 +669,10 @@ def other_worktree(s, folder):
 
 def cmd_start(args):
     with open_store(args) as s:
+        from .channel import runs_here  # dmalis/shepherdr#848: a project runs on one channel only
+        no = runs_here(s.loc["folder"])
+        if no:
+            raise Fail(no)
         t = s.find(args.id)
         live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)] or [a for a in [just_started(t)] if a]
         if live:

@@ -76,6 +76,9 @@ export interface Place {
   emoji?: string
   /** Shepherdr 3: the space is a git worktree of another (Remove worktree) */
   worktree?: boolean
+  /** dmalis/shepherdr#848: its project runs on another channel, by that channel's label ("Stable"): the notice
+   *  "This project runs on Stable" takes its message box's place (web/plugins/channel) */
+  elsewhere?: string
   /** its name, Slack-channel style ("my-project"), unique on its machine: the slug its links and commands use */
   name: string
   /** the machine it is on (its key: herdr's label for it) */
@@ -1668,6 +1671,8 @@ export interface Snapshot {
   off?: string[]
   /** a source like demo marks its data as fictional */
   demo?: boolean
+  /** dmalis/shepherdr#848: the channel this Shepherdr is, when it isn't Stable ("Insiders"): its chip and About row */
+  channel?: { name: string; label: string }
   /** where the human's name in chat lines comes from */
   user: string
   /** when each chat (by its key) last had something new from its agent or Shepherdr (ms): it shows bold until read */

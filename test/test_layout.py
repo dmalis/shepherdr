@@ -912,7 +912,30 @@ class ChooseRoot(unittest.TestCase):
             L.choose_root(["--channel", "insiders"], {}, home=self.home)
         self.assertEqual(L.choose_root(["--channel", "insiders"], {}, home=self.home, allow_missing=True), self.ins)
 
+    def test_entering_a_root_takes_its_session_and_app_home(self):
+        here = self.release(self.ins)
+        env = {"HC_SESSION": "shepherdr", "HERDR_APP_HOME": os.path.join(self.home, ".config", "herdr-app")}
+        self.assertEqual(L.enter([], here, env, home=self.home), self.ins)
+        self.assertEqual(env["SHEPHERDR_SESSION"], "shepherdr-insiders")
+        self.assertEqual(env["HERDR_APP_HOME"], os.path.join(self.ins, "herdr-app"))
+        # a test's throwaway session and app home are kept
+        env = {"SHEPHERDR_SESSION": "throwaway-1", "HERDR_APP_HOME": "/tmp/x/app"}
+        L.enter([], here, env, home=self.home)
+        self.assertEqual((env["SHEPHERDR_SESSION"], env["HERDR_APP_HOME"]), ("throwaway-1", "/tmp/x/app"))
+
+    def test_a_root_never_runs_in_stables_session(self):
+        here = self.release(self.ins)
+        for live in ("shepherdr", "default"):
+            with self.assertRaises(L.RootRefused):
+                L.enter([], here, {"SHEPHERDR_SESSION": live}, home=self.home)
+
+    def test_the_first_install_enters_before_its_marker(self):
+        env = {}
+        self.assertEqual(L.enter(["install", "--channel", "insiders"], None, env, home=self.home, allow_missing=True), self.ins)
+        self.assertEqual(env["SHEPHERDR_SESSION"], "shepherdr-insiders")
+
     def test_stable_is_untouched(self):
+        self.assertIsNone(L.enter(["install"], ROOT + "/bin/shepherdr", {}, home=self.home))
         env = {}
         self.assertIsNone(L.choose_root(["install"], env, here=ROOT + "/bin/shepherdr", home=self.home))
         self.assertNotIn("SHEPHERDR_ROOT", env)

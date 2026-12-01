@@ -1,0 +1,250 @@
+"""A channel's own permission and runner (dmalis/shepherdr#848, fork/specs/channels.md "How Insiders installs every
+merge").
+
+- **The permission:** `shepherdr insiders allow "<schedule>" [--folder <project>]`, person-only (refused in any
+  agent's terminal), kept in the channel's root (`<root>/config/install-allow.json`). Run before Insiders exists as the
+  candidate's own executable, it makes the root and its marker. It allows nothing on Stable.
+- **The runner:** `python3 <candidate>/mods/tasks/bin/shepherdr-task update-shepherdr <run> --channel insiders
+  --source <candidate>`. The run and its schedule are read straight from Stable's store file, opened read-only (Stable
+  runs the schedules; its old code never sees this). The run must be a run of an allowed schedule, still open, and the
+  caller its own terminal. Then a child in its own process session, the guard off its PATH and only the channel's
+  session in its environment, stops the channel's service and scheduler, runs the candidate's
+  `bin/shepherdr install --channel <name> --source <candidate>`, and starts both again, also when the install failed
+  halfway. Its outcome is kept in the root (`<root>/state/install-outcome.json`, the log beside it).
+
+Like Stable's runner (self_update.py) this guards against mistakes, not against an agent set on getting round it.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+
+from . import layout
+from .base import Fail
+
+ALLOW = "install-allow.json"
+OUTCOME = "install-outcome.json"
+TIMEOUT_S = 30 * 60
+TAIL_CHARS = 1200
+FINISHED = ("done",)   # a task's finished state in Stable's list
+SCHEDULER = "shepherdr-automations"   # scheduler.SCHEDULER, named here so this module imports no hc-calling code
+
+
+def allow_path(root):
+    return os.path.join(root, "config", ALLOW)
+
+
+def outcome_path(root):
+    return os.path.join(root, "state", OUTCOME)
+
+
+def agents_terminal(env=None):
+    """In any agent's terminal (a task's or an Assistant's: Shepherdr's guard is set there)."""
+    env = os.environ if env is None else env
+    return bool(env.get("SHEPHERDR_GUARD_SESSION") or env.get("SHEPHERDR_GUARD_LIVE"))
+
+
+def _json(p):
+    try:
+        with open(p) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _write(p, data):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + f".tmp-{os.getpid()}"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, p)
+
+
+# ---- Stable's store, read only -------------------------------------------------------------------
+
+def stable_list(folder, home=None, env=None):
+    """(the project's main folder, Stable's task list for it, its key prefix slug), opened read-only: Stable's places as
+    its own code finds them (no SHEPHERDR_ROOT), never through its commands, which may save."""
+    from .store import folder_store_path, locate, project_id, read_list
+    env = dict(os.environ if env is None else env)
+    env.pop(layout.ROOT_VAR, None)
+    tasks = os.environ.get("SHEPHERDR_CHANNEL_STABLE_STORE") or layout.Where(home=home, env=env).path("tasks")
+    loc = locate(folder)
+    pid = project_id(loc["folder"]) if loc["kind"] == "repo" else None
+    slug, p = folder_store_path(loc["folder"], tasks, pid)
+    data = read_list(p)
+    if not isinstance(data, dict) or data.get("folder") != loc["folder"]:
+        raise Fail(f"Shepherdr Stable has no task list for {loc['folder']}: the schedule runs there, on Stable.")
+    return loc["folder"], data, slug
+
+
+def schedule_in(data, name):
+    """The schedule called name (its id or its title) in a task list, or None."""
+    for a in data.get("automations") or []:
+        if name in (a.get("id"), a.get("title"), str(a.get("id"))):
+            return a
+    return None
+
+
+# ---- the permission ------------------------------------------------------------------------------
+
+def allow(name, schedule, folder, env=None, home=None):
+    """`shepherdr insiders allow "<schedule>"`: lets that schedule of the project at folder install the channel. Makes
+    the root and its marker when they're missing. -> words to say."""
+    if agents_terminal(env):
+        raise Fail("Only the person can let a schedule install Shepherdr Insiders: run this from your own terminal, "
+                   "not an agent's.")
+    root = layout.channel_root(name, home)
+    main, data, _slug = stable_list(folder, home=home, env=env)
+    a = schedule_in(data, schedule)
+    if not a:
+        raise Fail(f"No schedule called {schedule!r} in {main}'s list on Shepherdr Stable.")
+    if not layout.marker(root):
+        layout.write_marker(root, name)
+    p = allow_path(root)
+    cur = _json(p) or {}
+    rows = [r for r in cur.get("schedules") or [] if not (r.get("folder") == main and r.get("schedule") == a["id"])]
+    rows.append({"folder": main, "schedule": a["id"], "title": a.get("title") or "", "at": int(time.time())})
+    _write(p, {"schedules": rows})
+    return f"Shepherdr {name.capitalize()} may now be installed by {a.get('title') or a['id']!r} in {main}."
+
+
+def allowed(root, main, schedule_id):
+    return any(r.get("folder") == main and r.get("schedule") == schedule_id
+               for r in (_json(allow_path(root)) or {}).get("schedules") or [])
+
+
+# ---- the runner ----------------------------------------------------------------------------------
+
+def check_run(root, ref, folder, env=None, home=None):
+    """The run's checks (see the module's words) -> (the run's key, its schedule's id). Raises Fail with the words."""
+    from .store import parse_ref
+    env = os.environ if env is None else env
+    main, data, slug = stable_list(folder, home=home, env=env)
+    try:
+        _pre, n = parse_ref(ref)
+    except Fail:
+        n = None
+    t = next((x for x in data.get("tasks") or [] if x.get("id") == n), None)
+    if not t:
+        raise Fail(f"No task {ref} in {main}'s list on Shepherdr Stable.")
+    a = schedule_in(data, t.get("automation")) if t.get("automation") else None
+    if not a or not allowed(root, main, a["id"]):
+        raise Fail("Refused: only a run of a schedule the person let install Shepherdr Insiders can ask for it "
+                   "(`shepherdr insiders allow \"<schedule>\"`, from the person's own terminal).")
+    key = f"{slug}#{t['id']}"
+    if env.get("SHEPHERDR_BROWSER_TASK") != key:
+        raise Fail(f"Refused: only the run's own terminal can ask for its install.")
+    if t.get("state") in FINISHED:
+        raise Fail("That run is done: the schedule's next run asks for it.")
+    return key, a["id"]
+
+
+def child_env(root, env=None):
+    """The child's environment: the caller's, without the guard (self_update.clean_env) and without the caller's
+    herdr-core variables, with the channel's own session and root."""
+    from .self_update import clean_env
+    e = clean_env(dict(os.environ if env is None else env))
+    e = {k: v for k, v in e.items() if not k.startswith("SHEPHERDR_BROWSER_")}
+    put, drop = layout.channel_env({**e, layout.ROOT_VAR: root, "SHEPHERDR_SESSION": layout.CHANNELS[layout.marker(root)]["session"]})
+    for k in drop:
+        e.pop(k, None)
+    e.update(put)
+    e["PATH"] = ":".join([os.path.join(root, "bin"), e.get("PATH") or "/usr/bin:/bin"])
+    e["SHEPHERDR_HANDED_OVER"] = "1"   # the candidate's installer runs it: no hand-over to another copy
+    return e
+
+
+def cmd_update(args):
+    """`update-shepherdr <run> --channel <name> --source <candidate>`: the checks, then the child; waits for it."""
+    from .output import say
+    root = layout.root()
+    if not root or not layout.marker(root):
+        raise Fail("--channel names no channel's root here.")
+    src = os.path.realpath(args.source or "")
+    if not os.path.isfile(os.path.join(src, "bin", "shepherdr")):
+        raise Fail(f"--source {args.source} isn't a Shepherdr checkout.")
+    if args.status:
+        u = _json(outcome_path(root)) or {}
+        say(args, u, f"Shepherdr {layout.marker(root).capitalize()} install: {u.get('state') or 'none yet'}")
+        return 0
+    key, schedule = check_run(root, args.id, args.folder or os.getcwd())
+    _write(outcome_path(root), {"state": "running", "at": int(time.time()), "run": key, "schedule": schedule, "source": src})
+    argv = [sys.executable, os.path.join(src, "mods", "tasks", "bin", "shepherdr-task"), "_channel-install",
+            "--channel", layout.marker(root), "--source", src, "--run", key]
+    p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         env=child_env(root), start_new_session=True, close_fds=True)
+    try:
+        p.wait(timeout=TIMEOUT_S + 60)
+    except subprocess.TimeoutExpired:
+        pass
+    u = _json(outcome_path(root)) or {}
+    say(args, u, f"Shepherdr {layout.marker(root).capitalize()} install: {u.get('state')}"
+                 + (f"\n{u['tail']}" if u.get("tail") and u.get("state") != "ok" else ""))
+    return {"ok": 0, "running": 75}.get(u.get("state"), 1)
+
+
+def stop_both(root):
+    """The channel's service and scheduler stopped while the files change (run in the channel's session)."""
+    ch = layout.CHANNELS[layout.marker(root)]
+    subprocess.run(["systemctl", "--user", "stop", ch["unit"]], capture_output=True)
+    subprocess.run(["hc", "kill", SCHEDULER], capture_output=True, env=dict(os.environ, HC_SESSION=ch["session"]))
+
+
+def start_both(root):
+    """Both started again: the service (whose jobs keep the scheduler going) and the scheduler now."""
+    ch = layout.CHANNELS[layout.marker(root)]
+    subprocess.run(["systemctl", "--user", "start", ch["unit"]], capture_output=True)
+    cli = os.path.join(root, "bin", "shepherdr-task")
+    if os.path.exists(cli):
+        subprocess.run([cli, "scheduler", "--ensure", "--json"], capture_output=True)
+
+
+def install(root, src, log):
+    """(exit code or None on a timeout, the end of its output): the candidate's own installer, its output to log."""
+    argv = [sys.executable, os.path.join(src, "bin", "shepherdr"), "install", "--channel", layout.marker(root), "--source", src]
+    with open(log, "wb") as out:
+        out.write(f"$ {' '.join(argv)}\n".encode())
+        out.flush()
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+        try:
+            code = p.wait(timeout=TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            code = None
+    try:
+        with open(log, "rb") as f:
+            f.seek(max(0, os.path.getsize(log) - 4 * TAIL_CHARS))
+            text = f.read().decode(errors="replace")
+    except OSError:
+        text = ""
+    lines = [x.rstrip() for x in text.splitlines() if x.strip() and not x.startswith("$ ")]
+    return code, "\n".join(lines)[-TAIL_CHARS:]
+
+
+def cmd_child(args):
+    """`_channel-install`: stop both, install, start both (always), and keep the outcome."""
+    root = layout.root()
+    u = _json(outcome_path(root)) or {}
+    if u.get("state") != "running" or u.get("run") != args.run:
+        return 0
+    log = os.path.join(root, "state", "installs", f"{time.strftime('%Y%m%d-%H%M%S')}.log")
+    os.makedirs(os.path.dirname(log), exist_ok=True)
+    code, tail = None, ""
+    try:
+        stop_both(root)
+        code, tail = install(root, os.path.realpath(args.source), log)
+    finally:
+        start_both(root)
+        u.update(state="ok" if code == 0 else "failed", done_at=int(time.time()), code=code, log=log, tail=tail)
+        try:
+            u["release"] = os.path.basename(os.readlink(os.path.join(root, "current")))
+        except OSError:
+            pass
+        _write(outcome_path(root), u)
+    return 0

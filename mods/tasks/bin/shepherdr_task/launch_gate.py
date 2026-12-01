@@ -204,6 +204,12 @@ def start(argv, refusal=None, run_with=None, **kw):
     Raises Refused, and nothing starts."""
     if argv[:1] != ["run"]:
         raise ValueError("launch_gate.start runs hc run only")
+    if "--cwd" in argv:
+        # dmalis/shepherdr#848: a project runs on one channel only, whichever path started its agent
+        from .channel import runs_here
+        no = runs_here(argv[argv.index("--cwd") + 1])
+        if no:
+            raise Refused(no)
     why = refusal() if callable(refusal) else refusal
     if why:
         raise Refused(why)

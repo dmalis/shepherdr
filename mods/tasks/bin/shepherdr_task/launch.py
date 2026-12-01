@@ -21,7 +21,7 @@ from .agents import detail, EXITED_MARK, LINE_MAX, live_agents, ROW_MAX, SUMMARY
 from .github import finish, remote_of
 from .guard import guard_argv
 from .browsers import browser_env, browser_line, browser_path, desktop_path
-from . import issue_link, task_tmp
+from . import issue_link, layout, task_tmp
 from . import github_ssh
 from . import review_sandbox
 
@@ -144,6 +144,8 @@ def _allowing(cur, rules):
 # dmalis/shepherdr#670: an Assistant's question hook with its day, in its own --settings: the same words as
 # core/ask-wait.js ASK_WAIT_COMMAND (test_herdr_task pins them), which an install's own copy steps aside for
 ASK_WAIT_COMMAND = 'SHEPHERDR_ASK_CHAINED=1 sh "$HOME/.local/share/shepherdr/hooks/ask-hook.sh"'
+if layout.is_root():   # dmalis/shepherdr#848: a channel's own install's hook
+    ASK_WAIT_COMMAND = f'SHEPHERDR_ASK_CHAINED=1 sh {shlex.quote(os.path.join(layout.places()["install"], "hooks", "ask-hook.sh"))}'
 
 
 def _allow_hook(h):
@@ -599,7 +601,7 @@ def mcp_wrap(argv, folder):
     own .mcp.json or .codex/config.toml ones too, through the agent's documented launch flags (--mcp-config, -c), by
     `shepherdr-mcp --wrap --json` run in its folder on this machine (service/mcp/wrap.ts; it decides whether MCP Apps is on
     here, and takes out an earlier start's wrap). No shepherdr-mcp, or anything failing: argv as it was."""
-    exe = os.environ.get("SHEPHERDR_MCP") or os.path.expanduser("~/.local/bin/shepherdr-mcp")
+    exe = os.environ.get("SHEPHERDR_MCP") or os.path.join(layout.places()["commands"], "shepherdr-mcp")
     if not argv or not os.access(exe, os.X_OK):
         return argv
     try:
@@ -629,10 +631,18 @@ def in_shell(argv):
     sh = os.environ.get("SHELL") or "/bin/sh"
     name = os.path.basename(sh)
     flag = "-lic" if sys.platform == "darwin" else "-ic"
+    # dmalis/shepherdr#848: under a channel's root, its variables and its commands first on PATH, set after the
+    # person's profile ran (a profile may put ~/.local/bin, Stable's, first again)
+    put, _drop = layout.channel_env()
+    cmds = layout.places()["commands"] if put else None
     if name in ("bash", "zsh", "sh", "ksh", "dash"):
-        return [sh, flag, f'"$@"; printf "\\n%s\\n" "{EXITED_MARK}"; exec "$0" -i', sh] + argv
+        own = "".join(f"export {k}={shlex.quote(v)}; " for k, v in put.items())
+        own += f'PATH={shlex.quote(cmds)}:"$PATH"; export PATH; ' if cmds else ""
+        return [sh, flag, f'{own}"$@"; printf "\\n%s\\n" "{EXITED_MARK}"; exec "$0" -i', sh] + argv
     if name == "fish":
-        return [sh, flag, " ".join(shlex.quote(a) for a in argv) + f"; printf '\\n%s\\n' '{EXITED_MARK}'; exec fish -i"]
+        own = "".join(f"set -gx {k} {shlex.quote(v)}; " for k, v in put.items())
+        own += f"set -gx PATH {shlex.quote(cmds)} $PATH; " if cmds else ""
+        return [sh, flag, own + " ".join(shlex.quote(a) for a in argv) + f"; printf '\\n%s\\n' '{EXITED_MARK}'; exec fish -i"]
     return argv
 
 
@@ -1098,7 +1108,9 @@ def branch_for(s, task):
     if branch_problem(s.loc["folder"], name):
         pattern = BRANCH_PATTERN
         name = BRANCH_PATTERN.replace("{slug}", words)
-    if "{n}" in pattern or "{key}" in pattern:
+    # dmalis/shepherdr#848: a channel's tasks number from 1 in their own store, so under a root a numbered name ({n},
+    # {key}) is checked against the repo's refs too: an Insiders task never takes a branch Stable's tasks have
+    if ("{n}" in pattern or "{key}" in pattern) and not layout.is_root():
         return name
     base, n = name, 1
     taken = names_taken(s, task, base)
@@ -1121,6 +1133,9 @@ def folder_for(s, task):
     # New worktrees under Shepherdr's data (Settings > Tasks > Worktree folder: another root, a bigger disk);
     # a task that has one keeps it wherever it is (git keeps its absolute path).
     root = os.path.expanduser(str(settings_for(s, task.get("space"))["tasks"].get("worktree_root") or "").strip()) or WORKTREES
+    no = layout.worktree_root_problem(root)   # dmalis/shepherdr#848: a channel's worktrees stay under its root
+    if no:
+        raise Fail(no[:1].upper() + no[1:] + ".")
     path = os.path.join(root, os.path.basename(main), re.sub(r"[^A-Za-z0-9._-]+", "-", branch).strip("-"))
     # #1108: branches such as feature/a and feature-a make the same folder name: one another task has is never taken
     # over (#1023's reuse is for this task's own), this one gets its own beside it.

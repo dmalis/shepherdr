@@ -93,6 +93,7 @@ CHANNELS = {
 STABLE = {"session": "shepherdr", "port": 7788, "unit": "shepherdr.service", "templates": "", "tmp": "/var/tmp/shepherdr"}
 # herdr-core's variables that name a terminal, a socket or a core of the caller's: never carried into a channel's own
 # processes (channel_env), so nothing started for Insiders can reach Stable's core by them.
+STABLE_SESSIONS = ("shepherdr", "default")   # Stable's live herdr-core sessions: never a channel's
 CALLER_VARS = ("HC_SOCKET", "HC_CORE_ID", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET")
 
 
@@ -193,6 +194,31 @@ def choose_root(argv, env=None, here=None, home=None, allow_missing=False):
     return r
 
 
+def enter(argv, here, env=None, home=None, allow_missing=False):
+    """An entry point's first step (shepherdr, shepherdr-task): the root chosen (choose_root), then, under a root, the
+    channel's own session and app home as defaults. A session that names Stable's live one is refused: nothing run
+    under a root may reach Stable's core. Returns the root, or None (Stable: nothing changed)."""
+    env = os.environ if env is None else env
+    r = choose_root(argv, env, here=here, home=home, allow_missing=allow_missing)
+    if not r:
+        return None
+    name = marker(r)
+    if not name:   # the first install, which writes the marker: the channel it was given
+        name = next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--channel"), None) or \
+            next(a.split("=", 1)[1] for a in argv if a.startswith("--channel="))
+    c = CHANNELS[name]
+    session = env.get("SHEPHERDR_SESSION") or c["session"]
+    if session in (STABLE["session"], "default"):
+        raise RootRefused(f"SHEPHERDR_SESSION is {session}, Stable's live session: a channel's root runs in its own "
+                          f"({c['session']})")
+    env["SHEPHERDR_SESSION"] = session
+    stable_app = os.path.join(home or os.path.expanduser("~"), ".config", "herdr-app")
+    app = _abs(env.get("HERDR_APP_HOME"))
+    if not app or os.path.realpath(app) == os.path.realpath(stable_app):
+        env["HERDR_APP_HOME"] = os.path.join(r, "herdr-app")
+    return r
+
+
 def places(home=None, env=None):
     """Where this channel's install, commands, app home, templates and task temp folders are. With no root, today's
     places exactly (HERDR_APP_HOME and XDG_CONFIG_HOME honoured as today)."""
@@ -220,7 +246,8 @@ def channel_env(env=None, home=None):
     if not is_root(env):
         return {}, ()
     p = places(home, env)
-    return ({ROOT_VAR: p["root"], "SHEPHERDR_SESSION": p["session"], "HC_SESSION": p["session"],
+    session = env.get("SHEPHERDR_SESSION") or p["session"]   # a test's throwaway session, else the channel's
+    return ({ROOT_VAR: p["root"], "SHEPHERDR_SESSION": session, "HC_SESSION": session,
              "HERDR_APP_HOME": p["app_home"]}, CALLER_VARS)
 
 

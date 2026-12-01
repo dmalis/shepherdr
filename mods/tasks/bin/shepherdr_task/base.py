@@ -23,7 +23,7 @@ HOME = os.path.expanduser("~")
 # at the end: the person's own order still wins.
 if not __import__("shutil").which("hc"):
     os.environ["PATH"] = os.pathsep.join([p for p in os.environ.get("PATH", "").split(os.pathsep) if p] + [
-        d for d in (os.path.join(HOME, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin")
+        d for d in (layout.places()["commands"], "/opt/homebrew/bin", "/usr/local/bin")
         if d not in os.environ.get("PATH", "").split(os.pathsep)])
 # Shepherdr's own folders (layout.py): ~/.local/share/shepherdr/tasks once this machine's data moved
 # there, else the old ~/.herdr/tasks (the entry moves it first, so a run sees one or the other).
@@ -58,7 +58,7 @@ class Fail(Exception):
 # shepherdr-secret's install --on), so a half-done or wrong copy never reaches every machine.
 # It is in Shepherdr's state folder; an older installer's is at ~/.herdr/sync-hold: either holds.
 SYNC_HOLD = os.path.join(WHERE.roots["state"], "sync-hold")
-SYNC_HOLDS = (SYNC_HOLD, os.path.join(HOME, ".herdr", "sync-hold"))
+SYNC_HOLDS = (SYNC_HOLD,) if layout.is_root() else (SYNC_HOLD, os.path.join(HOME, ".herdr", "sync-hold"))
 
 
 def sync_held():
@@ -283,7 +283,8 @@ def core_problem():
 # unset or a folder inside that runtime folder (own_app_home); SHEPHERDR_SESSION is a throwaway name. herdr-app stays
 # refused (guard).
 THROWAWAY = "SHEPHERDR_TASK_THROWAWAY"
-LIVE_SESSIONS = ("shepherdr", "default")
+# dmalis/shepherdr#848: Insiders' session is live too, for both channels' guards
+LIVE_SESSIONS = layout.STABLE_SESSIONS + tuple(c["session"] for c in layout.CHANNELS.values())
 
 
 def _inside(path, folder):
@@ -337,7 +338,9 @@ def home_problem():
     if env.get("HOME") and not _same(env["HOME"], home):
         return f"HOME is {env['HOME']}, not {home}"
     app = env.get("HERDR_APP_HOME")
-    if app and not _same(app, os.path.join(home, ".config", "herdr-app")):
+    # the app home layout.py resolves for this channel is its own (dmalis/shepherdr#848: Insiders' is under its root)
+    own = layout.places(home)["app_home"] if layout.is_root() else os.path.join(home, ".config", "herdr-app")
+    if app and not _same(app, own):
         return f"HERDR_APP_HOME is {app}"
     return None
 
@@ -347,8 +350,16 @@ def not_real():
     (THROWAWAY; for hc and herdr-core only: guard keeps refusing herdr-app)."""
     if os.environ.get(THROWAWAY) == "1":
         why = throwaway_problem()
-        return f"{THROWAWAY}=1, but {why}" if why else core_problem()
-    return home_problem() or core_problem()
+        return f"{THROWAWAY}=1, but {why}" if why else core_problem() or channel_core_problem()
+    return home_problem() or core_problem() or channel_core_problem()
+
+
+def channel_core_problem():
+    """Under a channel's root: why its herdr-core calls could reach another core than its own (channel_core.problem)."""
+    if not layout.is_root():
+        return None
+    from . import channel_core
+    return channel_core.problem(layout.root())
 
 
 def refusal(name, why):
@@ -497,7 +508,8 @@ def hc_json(*args, hc="hc"):
     if args[:1] == ("ls",):
         return _rest_list(d)
     return d
-APP_HOME = os.path.join(HOME, ".config", "herdr-app")
+# the Herdr app home this channel's agents write their questions to (layout.py: HERDR_APP_HOME, or the channel's own)
+APP_HOME = layout.places()["app_home"]
 # Where a machine that only runs tasks keeps the chat's question-card hook (hooks/ask-hook.sh
 # and ask-end.py), synced there beside shepherdr-task (machines.manifest; launch.ask_hook runs it).
 ASK_HOME = os.path.join(".local", "share", "shepherdr-tools", "ask")
@@ -520,7 +532,7 @@ def _share():
     parts = _OUTER.split(os.sep)
     if os.path.isdir(_OUTER) and parts[-3:] == ["mods", "tasks", "bin"]:
         return os.sep.join(parts[:-3]) or os.sep
-    return os.path.join(HOME, ".local", "share", "shepherdr")
+    return layout.places()["install"]
 
 
 SHARE = _share()

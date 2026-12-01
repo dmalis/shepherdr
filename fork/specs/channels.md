@@ -74,8 +74,8 @@ anything: `layout.migrate`, `heal` and `heal_back`, `rename.migrate`, `Store.mig
 repo's `.git`), and the scheduler's maintenance round. A `test/test_repo.py` rule fails on a legacy entry without the
 `layout.is_root()` check.
 
-**Insiders' templates are safe from Stable's rename pass:** Stable's old code rewrites old command names (such as
-`herdr-task`) in every template in herdr-core's shared folder. No template Insiders writes contains a name that pass
+**Insiders' templates are safe from Stable's rename pass:** Stable's old code rewrites the old names of its commands
+in every template in herdr-core's shared folder. No template Insiders writes contains a name that pass
 rewrites: a test runs every Insiders template through the rename pass's own rewrite and expects it unchanged, and the
 install step runs the same check on every `insiders-*` file in the folder, edited ones too, before it swaps `current`.
 A rewrite would only turn an old name into its new one anyway, which is harmless.
@@ -106,7 +106,7 @@ Under `~/.local/share/shepherdr-insiders` (its root), on the Linux dev machine o
 | | Stable | Insiders |
 |---|---|---|
 | version | its install tag, frozen | every merge to `main` |
-| install folder | `~/.local/share/shepherdr` | `<root>/install` |
+| install folder | `~/.local/share/shepherdr` | `<root>/current` |
 | herdr-core session | `shepherdr` | `shepherdr-insiders` (its own core, state, machine links: herdr-core keeps each session's apart) |
 | service | `shepherdr.service`, port 7788, on the tailnet as today | `shepherdr-insiders.service`, port 7789, on 127.0.0.1 only |
 | task store, worktrees, settings, secrets, artifacts, browsers | today's | under `<root>` |

@@ -586,6 +586,10 @@ export interface Facts {
   schedules?: any[];
   /** dmalis/shepherdr#820: the task lists that couldn't be read whole (Model's listWarnings), for the warnings line */
   listWarnings?: NonNullable<Snapshot["warnings"]>;
+  /** dmalis/shepherdr#848: the other channel's label when a space's project runs there (service/channel.ts) */
+  elsewhere?: (p: Place) => string | undefined;
+  /** dmalis/shepherdr#848: this Shepherdr's channel, when it isn't Stable */
+  channel?: { name: string; label: string };
 }
 
 function taskPick(task: any, defaults: AgentPick): AgentPick {
@@ -615,7 +619,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
   const places: Place[] = snap.places.map((p) => {
     const s = spaceOf.get(p.id);
     const blocked = ["blocked", "stopped"].includes(s?.assistantStatus) || !!f.asked(p.chat);
-    return { ...p, ...(homes.has(p.id) ? { home: true, ...(p.unnamed || p.id === everything ? { name: "home" } : {}) } : {}), ...(f.archived.includes(p.id) ? { archived: true } : {}), ...(blocked ? { needs: true } : {}) };
+    const elsewhere = f.elsewhere?.(p);
+    return { ...p, ...(homes.has(p.id) ? { home: true, ...(p.unnamed || p.id === everything ? { name: "home" } : {}) } : {}), ...(f.archived.includes(p.id) ? { archived: true } : {}), ...(blocked ? { needs: true } : {}), ...(elsewhere ? { elsewhere } : {}) };
   });
   const rowOf = new Map(f.rows.map((r) => [r.machine ? `${r.machine}:${r.ref}` : r.ref, r]));
   const rowIn = (r: any, id: unknown) => f.rows.find((x) => x.folder === r.folder && (x.machine ?? null) === (r.machine ?? null) && String(x.id) === String(id));
@@ -720,7 +725,7 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
   const plans = f.config.plans;
   // a machine is named by its own name, this one too (never "This computer": the app is opened from other devices)
   const machines = snap.machines.map((m) => (m.here && (m.name === "This computer" || !m.name) ? { ...m, name: f.hostName || m.machine } : m));
-  return { ...snap, machines, places, tasks, needs, automations, ...(f.screens && Object.keys(f.screens).length ? { screens: f.screens } : {}), ...(everything ? { everything } : {}), config: f.config, warnings: warningsOf(snap, plans, f.listWarnings), off: offPlugins() };
+  return { ...snap, machines, places, tasks, needs, automations, ...(f.screens && Object.keys(f.screens).length ? { screens: f.screens } : {}), ...(everything ? { everything } : {}), config: f.config, warnings: warningsOf(snap, plans, f.listWarnings), off: offPlugins(), ...(f.channel ? { channel: f.channel } : {}) };
 }
 
 /* ---------- schedules ---------- */

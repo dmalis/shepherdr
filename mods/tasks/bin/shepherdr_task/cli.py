@@ -331,6 +331,10 @@ def main():
         sys.stderr.write(r.stderr or "")
         return r.returncode
     if argv[:1] == ["--on"] and len(argv) > 1:
+        no = __import__("shepherdr_task.machines", fromlist=["x"]).channel_refuses()
+        if no:
+            print(f"shepherdr-task: {no}", file=sys.stderr)
+            return 1
         if "feedback" in argv[2:] and person_flags(argv[2:]):
             # the person's own calls (#94) are made on that machine's Feedback page, never sent there from here
             print("shepherdr-task: The person decides feedback on that machine's own Feedback page: nothing sent.", file=sys.stderr)
@@ -944,12 +948,20 @@ def main():
     c.add_argument("id")
     c.add_argument("--folder")
     c.set_defaults(fn=lambda a: __import__("shepherdr_task.after_accept", fromlist=["cmd_after_accept"]).cmd_after_accept(a), json=False)
-    c = cmd("update-shepherdr", lambda a: __import__("shepherdr_task.self_update", fromlist=["x"]).cmd_update_shepherdr(a),
+    c = cmd("update-shepherdr", lambda a: __import__("shepherdr_task.channel_run" if a.channel else "shepherdr_task.self_update",
+                                                     fromlist=["x"]).__dict__["cmd_update" if a.channel else "cmd_update_shepherdr"](a),
             "a schedule's run updates Shepherdr on this machine, outside its terminal, if the person let that schedule; "
             "waits and says how it went (exit 0: updated, 1: failed, 75: still running)")
     c.add_argument("--status", action="store_true", help="only how its last update went")
     c.add_argument("--no-wait", action="store_true", help="start it and don't wait")
     c.add_argument("--root", help=argparse.SUPPRESS)
+    c.add_argument("--channel", help="install that channel (insiders) from --source, the candidate's own runner (#848)")
+    c.add_argument("--source", help="with --channel: the checkout to install")
+    c = sub.add_parser("_channel-install")  # a channel's install a schedule's run asked for, in its own process session (channel_run.py)
+    c.add_argument("--channel", required=True)
+    c.add_argument("--source", required=True)
+    c.add_argument("--run", required=True)
+    c.set_defaults(fn=lambda a: __import__("shepherdr_task.channel_run", fromlist=["x"]).cmd_child(a), json=False)
     c = sub.add_parser("_update-shepherdr")  # the update a schedule's run asked for, in its own process session (self_update.py)
     c.add_argument("id")
     c.add_argument("--folder")

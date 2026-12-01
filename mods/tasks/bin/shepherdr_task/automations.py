@@ -720,6 +720,10 @@ def fire(s, a, why, brief=None, args=None):
         no = fire_refusal(s, a)
         if no:
             raise Fail(no)
+    from .channel import runs_here  # dmalis/shepherdr#848: a project runs on one channel only
+    no = runs_here(s.loc["folder"])
+    if no:
+        raise Fail(no)
     provider_stop.adopt(a)  # dmalis/shepherdr#754: an older list's stop marker outlives this start's last_error
     from .tick import launch_held
     if why != "run now" and launch_held(s, a):  # dmalis/shepherdr#754: one batch's next fire after a stop too
@@ -1224,7 +1228,7 @@ def cmd_scheduler(args):
         report = {"started": [], "done": [], "attention": [], "fired": []}
         began = time.time()
         try:
-            if not test:
+            if not test and not layout.is_root():   # a channel's root has no old data (#848)
                 layout.heal_back(WHERE)       # rolled back: what was written at the new paths just after, taken back
                 for k in layout.heal(WHERE):  # an older writer's file at an old path: taken in
                     print(f"{time.strftime('%H:%M:%S')} took in {k} written at its old path", flush=True)

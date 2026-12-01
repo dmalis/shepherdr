@@ -94,6 +94,13 @@ if os.path.isfile(os.path.dirname(os.path.realpath(__file__))):
 # Shepherdr's data in its own folders: moved there once, before anything reads a path (shepherdr_task/layout.py).
 from shepherdr_task import layout  # noqa: E402
 
+# dmalis/shepherdr#848: the channel's root first, before any startup code: installed under a root, that root; a checkout
+# given --channel, that channel's; never a SHEPHERDR_ROOT that disagrees
+try:
+    layout.enter(sys.argv[1:], __file__)
+except layout.RootRefused as e:
+    sys.exit(f"shepherdr-task: {e}")
+
 if layout.ensure() == "newer":
     sys.exit("shepherdr-task: this machine's Shepherdr data is on a newer layout than this shepherdr-task knows: update Shepherdr.")
 

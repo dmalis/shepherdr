@@ -27,10 +27,11 @@ import stat
 import sys
 import time
 
+from . import layout
 from .base import hc_json, real_home, STORE, WHERE
 
 VARS = ("TMPDIR", "TMP", "TEMP")
-SCRATCH = "/var/tmp/shepherdr"
+SCRATCH = layout.places()["tmp"]   # /var/tmp/shepherdr; a channel's own beside it (#848)
 ROOT_NAME = ".shep-tmp"  # in the home, or SHEPHERDR_HOME
 SWEEP_EVERY_S, PRESSED_EVERY_S, GRACE_S = 600, 300, 3600
 NAME = re.compile(r"^[0-9a-z]{6}$")
@@ -93,8 +94,8 @@ def root():
     """Where this machine's task temp folders are made (the module's docstring)."""
     if os.environ.get("SHEPHERDR_TASK_STORE"):
         return os.path.join(STORE, ".tmp")
-    one = _own_install()
-    if one:
+    one = _own_install() or layout.root()   # a channel's root: inside it, never Stable's ~/.shep-tmp (#848)
+    if one and not (layout.is_root() and _scratch_ok()):
         return os.path.join(one, ROOT_NAME)
     return SCRATCH if _scratch_ok() else os.path.join(WHERE.home, ROOT_NAME)
 
@@ -104,7 +105,7 @@ def _roots():
     them. One no task records goes only from a folder Shepherdr names, never from an install of its own's
     <SHEPHERDR_HOME>/cache/tmp, which could be someone's ~/cache/tmp."""
     out = [(root(), NAME, True)]
-    if os.environ.get("SHEPHERDR_TASK_STORE"):
+    if os.environ.get("SHEPHERDR_TASK_STORE") or layout.is_root():   # a channel's root has no older copies (#848)
         return out
     cache = os.path.join(WHERE.roots["cache"], "tmp")
     old = [] if _own_install() else [(os.path.join(WHERE.home, ROOT_NAME), NAME, True)]

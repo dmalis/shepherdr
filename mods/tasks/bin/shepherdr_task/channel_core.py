@@ -1,0 +1,158 @@
+"""A channel's own herdr-core, and only its own (dmalis/shepherdr#848, fork/specs/channels.md "Its own core").
+
+herdr-core keeps each session apart (its socket `<XDG_RUNTIME_DIR>/herdr-core/<session>.sock`, its state
+`<XDG_STATE_HOME>/herdr-core/<session>/`), so Insiders' core is the session `shepherdr-insiders`. Before any herdr-core
+call from a channel's root, `problem()` checks that the call reaches that core:
+- herdr-core's shared config.toml pins no top-level `socket` (it would send every session to one core);
+- none of the caller's herdr-core variables cross (HC_SOCKET, HC_CORE_ID, HC_TERMINAL_ID, HC_TERMINAL_SOCKET);
+- HC_SESSION is the channel's session;
+- the session's core.json has the id the channel recorded at its first boot.
+
+**First boot:** `<root>/bin/shepherdr insiders core-start` starts the core after the socket and variable checks, from a
+clean environment (HOME, USER, PATH, LANG, HC_SESSION and the resolved XDG_RUNTIME_DIR, XDG_STATE_HOME and
+XDG_CONFIG_HOME, the same every later call uses: `xdg()`), then records the id from that session's core.json.
+"""
+
+import json
+import os
+import subprocess
+import time
+
+from . import layout
+
+RECORD = "core.json"   # <root>/state/core.json: {"id", "session", "xdg"}
+
+
+def xdg(env=None, home=None):
+    """The three XDG folders herdr-core resolves, as every call from the channel uses them: an absolute variable, else
+    the default (/run/user/<uid> for the runtime folder, else none)."""
+    env = os.environ if env is None else env
+    home = home or os.path.expanduser("~")
+    run = layout._abs(env.get("XDG_RUNTIME_DIR")) or (f"/run/user/{os.getuid()}" if os.path.isdir(f"/run/user/{os.getuid()}") else None)
+    out = {"XDG_STATE_HOME": layout._abs(env.get("XDG_STATE_HOME")) or os.path.join(home, ".local", "state"),
+           "XDG_CONFIG_HOME": layout._abs(env.get("XDG_CONFIG_HOME")) or os.path.join(home, ".config")}
+    if run:
+        out["XDG_RUNTIME_DIR"] = run
+    return out
+
+
+def session_of(root):
+    return layout.CHANNELS[layout.marker(root)]["session"]
+
+
+def record_path(root):
+    return os.path.join(root, "state", RECORD)
+
+
+def recorded(root):
+    try:
+        with open(record_path(root)) as f:
+            r = json.load(f)
+        return r if isinstance(r, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def core_id(session, env=None, home=None):
+    """The id in that session's core.json (herdr-core's state), or None."""
+    p = os.path.join(xdg(env, home)["XDG_STATE_HOME"], "herdr-core", session, "core.json")
+    try:
+        with open(p) as f:
+            return (json.load(f) or {}).get("id")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def pinned(env=None, home=None):
+    """herdr-core's config.toml's top-level `socket`, or None."""
+    cfg = os.path.join(xdg(env, home)["XDG_CONFIG_HOME"], "herdr-core", "config.toml")
+    try:
+        with open(cfg, errors="replace") as f:
+            for ln in f:
+                ln = ln.strip()
+                if ln.startswith("["):
+                    break
+                if "=" in ln and ln.split("=", 1)[0].strip() == "socket":
+                    return ln.split("=", 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+
+def env_problem(root, env=None, home=None):
+    """Why a herdr-core call from here could reach another core than the channel's, before its id is looked at."""
+    env = os.environ if env is None else env
+    pin = pinned(env, home)
+    if pin:
+        return f"herdr-core's config.toml pins every session's socket to {pin}: the channel's core would be Stable's"
+    for k in layout.CALLER_VARS:
+        if env.get(k):
+            return f"{k} is set (the caller's herdr-core): it would reach that core, not the channel's own"
+    want = env.get("SHEPHERDR_SESSION") or session_of(root)
+    if env.get("HC_SESSION") != want:
+        return f"HC_SESSION is {env.get('HC_SESSION') or 'not set'}, not the channel's own ({want})"
+    return None
+
+
+def problem(root, env=None, home=None):
+    """Why herdr-core calls from the channel's root can't go ahead, or None: env_problem, then the recorded id."""
+    why = env_problem(root, env, home)
+    if why:
+        return why
+    rec = recorded(root)
+    if not rec or not rec.get("id"):
+        return f"the channel's core was never started: run `{os.path.join(root, 'bin', 'shepherdr')} insiders core-start`"
+    session = (env if env is not None else os.environ).get("SHEPHERDR_SESSION") or session_of(root)
+    have = core_id(session, env, home)
+    if have != rec["id"]:
+        return (f"the core of session {session} isn't the one the channel recorded ({have or 'none there'}): "
+                "a different core answers there")
+    return None
+
+
+def clean_env(root, env=None, home=None):
+    """The core's start environment: only HOME, USER, PATH, LANG, HC_SESSION and the resolved XDG folders."""
+    env = os.environ if env is None else env
+    home = home or os.path.expanduser("~")
+    out = {"HOME": home, "USER": env.get("USER") or os.path.basename(home), "PATH": env.get("PATH") or "/usr/bin:/bin",
+           "LANG": env.get("LANG") or "C.UTF-8", "HC_SESSION": env.get("SHEPHERDR_SESSION") or session_of(root)}
+    out.update(xdg(env, home))
+    return out
+
+
+def start(root, env=None, home=None, wait=20):
+    """`insiders core-start`: the checks, the core started from a clean environment, its id recorded. -> words.
+    A core already recorded and answering is left as it is."""
+    env = dict(os.environ if env is None else env)
+    session = env.get("SHEPHERDR_SESSION") or session_of(root)
+    if session in layout.STABLE_SESSIONS:
+        raise layout.RootRefused(f"{session} is Stable's live session: the channel's core is its own")
+    env["HC_SESSION"] = session
+    for k in layout.CALLER_VARS:
+        env.pop(k, None)
+    why = env_problem(root, env, home)
+    if why:
+        raise layout.RootRefused(why + ": nothing was started")
+    rec = recorded(root)
+    if rec and rec.get("id") and core_id(session, env, home) == rec["id"]:
+        return f"The core of {session} is already the channel's ({rec['id']})."
+    ce = clean_env(root, env, home)
+    r = subprocess.run(["hc", "server", "start"], env=ce, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise layout.RootRefused(f"hc server start failed: {(r.stderr or r.stdout).strip()[:300]}")
+    cid = None
+    for _ in range(int(wait * 4)):
+        cid = core_id(session, ce, home)
+        if cid:
+            break
+        time.sleep(0.25)
+    if not cid:
+        raise layout.RootRefused(f"the core of {session} started but wrote no core.json in {ce['XDG_STATE_HOME']}")
+    os.makedirs(os.path.dirname(record_path(root)), exist_ok=True)
+    tmp = record_path(root) + f".tmp-{os.getpid()}"
+    with open(tmp, "w") as f:
+        json.dump({"id": cid, "session": session, "xdg": {k: v for k, v in ce.items() if k.startswith("XDG_")},
+                   "at": int(time.time())}, f, indent=1)
+        f.write("\n")
+    os.replace(tmp, record_path(root))
+    return f"Started the core of {session} ({cid}) and recorded it."
