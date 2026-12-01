@@ -189,6 +189,32 @@ settled here.
 - **"Upstream cost" no longer ranks anything.** It stays in each candidate as history, with what changes once it is
   gone.
 
+### Open, from the last review
+
+Codex reviewed this plan once and found six must-fix points. Each has an answer written into the plan, and none of
+those answers was reviewed again. So none is settled here. Each is a required test of the build slice named, in
+milestone "4 · Core rebuild", and that slice's own review is where the answer is checked.
+
+1. **Adding a task was a permission to start it.** Slice: [6. Start gate](#6-start-gate), the start intent.
+   Required test: a plain `add` starts nothing and records no intent; `add --start` records one, and a To do row
+   says "Not started" and who added it. Whether a plain `add` should start is decision 7.
+2. **A reviewer its provider refused could land under Merge anyway.** Slices: [3. Review ledger](#3-review-ledger)
+   and [5. Merge gate](#5-merge-gate). Required test: a round that was refused, skipped or never run holds for the
+   person whatever "When review isn't fully green" says; only a round that ran and wasn't green follows the switch.
+3. **The landing record came after the merge.** Slice: [5. Merge gate](#5-merge-gate), `land`. Required test: the
+   record is written and the task list saved before the merge, so a stop between the two leaves a record and no
+   merge that nothing recorded.
+4. **A saved setting could miss the agents running on it.** Slice: [7. Effective settings](#7-effective-settings),
+   the write side ([agentic.md](agentic.md)). Required tests: a stop after the save and before the send is handed
+   over again on the next read, once, under the same id; and every key says whether a running task keeps its
+   brief's value or follows the live one.
+5. **The Settings and Delivery slices waited on each other.** Slice: the same write side and its card. Required
+   test: `change`, `answer` and the card pass on Needs alone, with none of lane C built; communication.md's slice
+   13 comes after and changes only how they travel.
+6. **The plan dropped the audit's exception for a lost message.** Slice: [4. Delivery](#4-delivery), or the narrow
+   fix before it if decision 6 says so. Required test: a message isn't shown as went while a dialog of the agent's
+   own is open; it is held, shown as waiting with why, and typed when the dialog closes.
+
 ## The words
 
 This plan uses the codebase-design vocabulary:
