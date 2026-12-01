@@ -12,7 +12,8 @@ every path either one writes comes from one product root (its `dataFolderName`),
 gets the same, in two phases:
 - **Phase 1, built now:** one root for everything Shepherdr writes, named by one variable and resolved only by
   `layout.py`. Insiders is a second install under its own root, on the Linux dev machine, running only the notes test
-  project. Same `HOME`, same sign-ins, no isolation layer.
+  project, and it takes every merge. **Stable is frozen at its install tag** and keeps running its old code: Insiders
+  needs nothing from Stable's side. Same `HOME`, same sign-ins, no isolation layer.
 - **Phase 2, later** (one paragraph at the end): projects moving between channels, promote and rollback across them.
 
 ## Words
@@ -22,8 +23,23 @@ gets the same, in two phases:
 - **Root:** the one folder a channel's places all come from. Stable has none and keeps today's places.
 - **Notes test project:** the throwaway project Shepherdr's own end-to-end work runs in. In phase 1 it is the only
   project Insiders runs.
+- **Stable's old code:** whatever install tag Stable is on, from before this change until the Assistant installs a
+  newer one. Nothing in phase 1 relies on it knowing about channels.
 
 ## Phase 1
+
+### Stable stays where it is
+
+- **Stable takes no merge.** "Install each merge" and "Upstream sync" install only into Insiders from now on; neither
+  installs into Stable (the switch-over turns them off, waits for no run in flight, and turns them on again with
+  Insiders as their target).
+- **Stable moves only by an explicit install of a chosen tag:** the Assistant picks a tag Insiders ran healthily,
+  announces it, and runs today's install step for that tag at night, when no Stable task is working. Phase 2 makes this
+  a promote.
+- **Insiders needs no change on Stable's side.** Its installer, runner, pipeline steps and checks all come from the
+  commit being installed (below), and every check of a project's channel, the guard's sessions and the tailnet share
+  by port reach Stable only when Stable is installed at a tag that has them. Until then each phase 1 rule says what
+  holds on Stable's side without it.
 
 ### One root for everything Shepherdr writes
 
@@ -59,7 +75,8 @@ keep their shell lines, named in the rule's allowlist.
 starts through the person's shell (`launch.in_shell`, `$SHELL -ic`), whose profile may put `~/.local/bin` first again,
 so `in_shell` puts the channel's commands folder first after the profile has run. Shepherdr's own commands are run by
 their path in the channel's commands folder, never looked up on `PATH` (the scheduler, the service's helpers); a
-`test/test_repo.py` rule holds that too. Stable's processes get nothing new: no root, today's names.
+`test/test_repo.py` rule holds that too. With no root, nothing changes: Stable's own processes, on any code, get
+today's names.
 
 ### Insiders
 
@@ -67,10 +84,10 @@ Under `~/.local/share/shepherdr-insiders` (its root), on the Linux dev machine o
 
 | | Stable | Insiders |
 |---|---|---|
+| version | its install tag, frozen | every merge to `main` |
 | install folder | `~/.local/share/shepherdr` | `<root>/install` |
 | herdr-core session | `shepherdr` | `shepherdr-insiders` (its own core, state, machine links: herdr-core keeps each session's apart) |
-| service | `shepherdr.service`, port 7788 | `shepherdr-insiders.service`, port 7789 |
-| tailnet address | `https://<machine>/shepherdr` (443) | `https://<machine>:8443/shepherdr` |
+| service | `shepherdr.service`, port 7788, on the tailnet as today | `shepherdr-insiders.service`, port 7789, on 127.0.0.1 only |
 | task store, worktrees, settings, secrets, artifacts, browsers | today's | under `<root>` |
 | scheduler | Stable's `shepherdr-task` | Insiders' own, from `<root>/bin`, on Insiders' store |
 | projects | everything but the notes test project | only the notes test project |
@@ -79,130 +96,157 @@ Under `~/.local/share/shepherdr-insiders` (its root), on the Linux dev machine o
 `~/.codex`, gh's config, `~/.gitconfig`, `~/.ssh` and the SSH agent), the agents' and herdr-core's programs. One sign-in
 refresh serves both. Nothing runs with a changed `HOME` (AGENTS.md's hazard).
 
-**What Insiders' install does not do** (`shepherdr install --channel insiders`, which sets the root, the session, port
-7789 and HTTPS port 8443, and writes the marker): it writes no hooks, MCP registration or other line into the shared
-agent config, runs no rename migration, makes no links in `~/.local/bin`, adds no Herdr button, copies itself to no
-machine, and moves no old data. Its uninstall removes only what is under its root and its own unit. One check,
-`layout.is_root()`, guards each of those steps, install and uninstall alike, and `test/test_install.py` runs an Insiders
-install and uninstall against a scratch home whose shared files are read-only.
+**What Insiders' install does not do** (`shepherdr install --channel insiders`, which sets the root, the session and
+port 7789, and writes the marker): it writes no hooks, MCP registration or other line into the shared agent config,
+runs no rename migration, makes no links in `~/.local/bin`, adds no Herdr button, shares nothing on the tailnet, copies
+itself to no machine, and moves no old data. Its uninstall removes only what is under its root and its own unit. One
+check, `layout.is_root()`, guards each of those steps, install and uninstall alike, and `test/test_install.py` runs an
+Insiders install and uninstall against a scratch home whose shared files are read-only.
 
 **Its agents use Stable's hooks:** the hook lines in `~/.claude/settings.json` are Stable's and run Stable's hook
-scripts. Those scripts find everything through the agent's own environment: `shepherdr-task` from `PATH` (Insiders'
-first) and `HERDR_APP_HOME` (Insiders'), so an Insiders agent's questions and notes land in Insiders.
+scripts, on Stable's old code. Those scripts already find everything through the agent's own environment:
+`shepherdr-task` from `PATH` (Insiders' first) and `HERDR_APP_HOME` (Insiders'), so an Insiders agent's questions and
+notes land in Insiders. A test pins that the hook scripts keep reading only those two.
 
 **Its service unit:** written by the installer with `SHEPHERDR_ROOT`, `SHEPHERDR_SESSION=shepherdr-insiders` and
 `SHEPHERDR_PORT=7789` (the stock unit's form, its own name). `shepherdr doctor` checks the unit of its own channel.
+
+**Not on the tailnet in phase 1:** Stable's old service takes the first `/shepherdr` share it finds on any HTTPS port
+as its own (`service/tailscale.ts`'s `served`), so an Insiders share on another port would make Stable report
+"already shared". Insiders' service listens on 127.0.0.1:7789 only; the Assistant and the proof reach it there. Its
+share comes with phase 2, once Stable runs a `tailscale.ts` that looks only at its own port.
 
 **No other machines:** Insiders' core links none. In Insiders, `shepherdr-task` and the service refuse to add a
 machine, never run `--on`, and offer no "Serve from" (the Mac takeover of the address): one check on the channel in
 `machines.py` and the service's takeover. `HOME` is the account's, but no Insiders process can reach another machine's
 spaces, which is what AGENTS.md's changed-HOME hazard is about.
 
-**Its tailnet share:** `service/tailscale.ts` looks up, shares and removes only its own HTTPS port's `/shepherdr`
-handler, so neither service touches the other's.
-
-**Its session is protected:** the guard counts `shepherdr-insiders` as a live session like `shepherdr`: no task
-terminal stops, restarts or updates it.
+**Its session is protected:** Insiders' guard counts `shepherdr-insiders` as a live session: no Insiders task
+terminal stops, restarts or updates it. Stable's old guard counts it as a throwaway, so until Stable moves to a tag
+with this change, AGENTS.md says it in words: "`shepherdr-insiders` is a live session: never stop or restart it".
 
 **Only the notes test project:** its repo holds `git config --local shepherdr.channel insiders`, set once by setup.
-Each channel takes work for a project only when that record names it (none: Stable): `channel.runs_here(folder)`,
-asked where work begins (`add`, `start`, a schedule firing, `newSpace`, `launch_gate.start()`). Refused in words: "This
-project runs on Shepherdr Insiders". Nothing changes the record in phase 1. Both channels make branches in shared
-repos, so a new task's branch name is checked against the repo's existing refs and a taken one gets the next suffix.
+Insiders takes work only for a project whose record names it: `channel.runs_here(folder)`, asked where work begins
+(`add`, `start`, a schedule firing, `newSpace`, `launch_gate.start()`), refused in words: "This project runs on
+Shepherdr Stable". Stable's old code has no such check: on Stable's side the notes test project simply has no space
+and no schedule (the switch-over makes sure), and Stable refuses it in words only once it moves to a tag with this
+change. Insiders' new task branches are checked against the repo's existing refs, so they never take a branch name
+Stable's tasks have.
 
 **`shepherdr_task/channel.py`:** the channel's name from the marker, `runs_here`, and the labels the app shows. The
 places themselves stay in `layout.py`.
 
-### How Insiders is installed
+### How Insiders installs every merge
 
-- **By the install step, from Stable's pipeline**, at the same commit as Stable: "Install each merge" installs a merge
-  into Stable as today, then into Insiders through the same authorized runner
-  (`shepherdr-task update-shepherdr <run> --channel insiders`), which runs that checkout's
-  `bin/shepherdr install --channel insiders` with Insiders' service stopped while the files change and its scheduler
-  paused (as the installer does for Stable), then starts both again.
+- **The runs are Stable's, the code is the commit's.** "Install each merge" (and "Upstream sync"'s install part) still
+  run as schedules in this repo's project on Stable: Stable's old code only runs the schedule. Every step that
+  installs comes from the commit being installed: the upstream-sync skill and `fork/` scripts at `main`, and that
+  commit's own runner, `python3 <candidate>/mods/tasks/bin/shepherdr-task update-shepherdr <run> --channel insiders
+  --source <candidate>` (`self_update.py`).
+- **The runner's checks:** the run is a permitted schedule run in its own terminal (`install.may_ask`, read from
+  Stable's store without changing it: no layout or rename migration, a test holds it); then, in its own process
+  session with the guard off its `PATH`, it stops Insiders' service and pauses its scheduler while the files change,
+  runs the candidate's `bin/shepherdr install --channel insiders --source <candidate>`, and starts both again, also
+  when the install failed halfway. It never runs `shepherdr update` and never touches Stable's install folder, checkout
+  or unit.
+- **Its state:** Insiders' installed and quarantined commits and its healthy ones are kept in the pipeline's state
+  under Insiders' name (`state.Paths(channel="insiders")`); Stable's state stays as it is.
 - **Health:** Insiders' service on 127.0.0.1:7789 says it is Insiders (its marker) and names its core's session, and
-  `shepherdr doctor` passes for the root. A failure rolls back only Insiders, with today's rollback by install tag.
-  Stable is never touched.
-- **The first install** is a step of the switch-over, run by the install step.
+  `shepherdr doctor` passes for the root. Each healthy commit gets an install tag as today, so the Assistant can
+  choose one for Stable.
+- **Rollback, Insiders alone:** a failed health rolls Insiders back to its last healthy commit, never below its first
+  install (older commits have no `--channel`) and never across a layout its data has moved past (read from the
+  commit before anything moves; Insiders is then fixed by the next merge). Stable is never touched.
+- **The first install** is a step of the switch-over, the same runner with `main`'s tip.
 
 ### The app says which one you're in
 
-- **When both are installed**, each shows its name, "Stable" or "Insiders", as a neutral chip (it names the install,
-  it isn't a state: no status colour), at the top of whatever is on screen: the list's top row, and the chat's or
-  task's header when the list is hidden (the phone, a collapsed sidebar). Insiders' tab and installed app are named
-  "Shepherdr Insiders". One install only: no chip.
-- Settings › About: "Channel: Stable" or "Insiders", and the other one's address.
-- A project that runs on the other channel shows "This project runs on Insiders" (or Stable) and a link in place of
-  its chat box.
+- **Insiders** shows "Insiders" as a neutral chip (it names the install, it isn't a state: no status colour), at the
+  top of whatever is on screen: the list's top row, and the chat's or task's header when the list is hidden (the
+  phone, a collapsed sidebar). Its tab and installed app are named "Shepherdr Insiders". Settings › About says
+  "Channel: Insiders".
+- **Stable** shows nothing new until it moves to a tag with this change; from then on, with Insiders installed, its
+  chip says "Stable".
+- A project that runs on the other channel shows "This project runs on Stable" (or Insiders) in place of its chat box.
 
 ### The switch-over
 
 The pull request carries these as exact commands:
-1. This change merges; "Install each merge" installs it into Stable as today.
-2. The install step installs Insiders for the first time; health passes. No sign-in is asked.
-3. Setup marks the notes test project for Insiders once Stable has no unfinished task in it.
-4. The proof below passes on the real install.
+1. "Install each merge" and "Upstream sync" are turned off for Stable before this change merges, and the Assistant
+   waits until no run of theirs is in flight. Stable stays on its install tag.
+2. This change merges. The notes test project's Stable space has no unfinished task, and its Stable schedules are
+   off.
+3. The first Insiders install: the runner at `main`'s tip; health passes. No sign-in is asked.
+4. Setup marks the notes test project for Insiders.
+5. "Install each merge" and "Upstream sync" are turned on again, now targeting Insiders.
+6. The proof below passes on the real pair of installs.
 
 ### Proof
 
-On a throwaway (`test/throwaway.py`-style: a scratch Stable root and a scratch Insiders root, throwaway sessions,
-free ports), then the switch-over's step 4:
-1. Both installed side by side, each service on its own port and core; listing every folder outside the two roots
-   before and after an Insiders install, update, task and uninstall shows nothing changed there, shared agent config
-   included.
+On a throwaway (`test/throwaway.py`-style: a scratch Stable on a pre-change commit and a scratch Insiders root,
+throwaway sessions, free ports), then the switch-over's step 6:
+1. Both installed side by side, Stable on old code, each service on its own port and core; listing every folder
+   outside Insiders' root before and after an Insiders install, update, task and uninstall shows nothing changed
+   there, shared agent config and Stable's install included.
 2. An Insiders agent's `shepherdr-task`, questions and notes land in Insiders, also with a shell profile that puts
-   `~/.local/bin` first; a Stable agent's land in Stable.
+   `~/.local/bin` first and with Stable's old hook scripts; a Stable agent's land in Stable.
 3. Each scheduler runs its own store's schedules only.
-4. The notes test project: Insiders takes its work, Stable refuses it in words; another project the other way round;
-   two tasks with the same title, one per channel, get different branches.
-5. In Insiders, adding a machine, `--on` and Serve from are refused, and the reach probe (test_reach's logging fakes
-   for ssh, tailscale and hc) contacts no one.
-6. Insiders updated and rolled back alone; Stable untouched; a task terminal can't stop Insiders' core.
-7. The chip: screenshots at 390px and desktop width, light and dark, with both installed and with one.
+4. A merge reaches only Insiders, through the runner from a permitted run; Stable's install tag, checkout and files are
+   unchanged; a run without permission is refused.
+5. The notes test project: Insiders takes its work; another project is refused by Insiders in words; an Insiders task
+   never gets a branch name Stable's tasks have.
+6. In Insiders, adding a machine, `--on` and Serve from are refused, and the reach probe (test_reach's logging fakes
+   for ssh, tailscale and hc) contacts no one; Stable's tailnet share is the same before and after.
+7. Insiders rolled back alone; a layout it has moved past refused before anything moved.
+8. The chip: screenshots at 390px and desktop width, light and dark.
 
 ### Where the code goes
 
 - `mods/tasks/bin/shepherdr_task/layout.py`: `SHEPHERDR_ROOT`, the new rows, `channel_env()`, `is_root()`, and the same
-  in `layout.SH`, `layout.PY`; `core/paths.js`. Tests: `test/test_layout.py` (Stable unchanged, every row under a
-  root), the two `test/test_repo.py` rules.
+  in `layout.SH`, `layout.PY`; `core/paths.js`. Tests: `test/test_layout.py` (no root: every path as today; every row
+  under a root), the two `test/test_repo.py` rules.
 - The places that build paths by hand today, moved behind `layout.py`; `launch.in_shell` (commands first);
   `service/feedback-machines.ts`.
 - `mods/tasks/bin/shepherdr_task/channel.py` and `test/test_channel.py`; `runs_here` at its callers; branch names
-  against existing refs; `machines.py` and the service's takeover; `guard.py`'s sessions; `service/tailscale.ts` by
-  port.
+  against existing refs; `machines.py` and the service's takeover; `guard.py`'s sessions.
 - `bin/shepherdr`: `install --channel insiders`, `is_root()` on every shared step, its unit, doctor. Tests:
   `test/test_install.py`.
-- `self_update.py` (`--channel insiders`), the upstream-sync skill's install part, `fork/tests/test_install.py`.
-- `web/plugins/channel/`: the chip, the About rows, the other channel's notice.
+- `self_update.py` (`--channel insiders`, run from the candidate), `state.Paths(channel=…)`, the upstream-sync skill's
+  install part, `fork/tests/test_install.py`. AGENTS.md's line on the Insiders session.
+- `web/plugins/channel/`: the chip, the About row, the other channel's notice.
 
 ## Phase 2: projects move, Stable moves up (its own design, later)
 
 After the foundation's storage layer lands (#850), a second design covers what phase 1 leaves out: moving
-shepherdr-dev and other projects between channels (drain, then switch, their history kept), Insiders taking every
-merge while Stable stays on a named tag, promoting Stable at the rebuild's checkpoints after Insiders ran the tag
-healthily and the end-to-end run passed, rollback per channel across layouts, the Mac and other machines, and asks
-between Assistants on different channels. It builds on phase 1's one root and changes none of it.
+shepherdr-dev and other projects between channels (drain, then switch, their history kept), promoting Stable at the
+rebuild's checkpoints after Insiders ran the tag healthily and the end-to-end run passed, rollback per channel across
+layouts, Insiders on the tailnet, the Mac and other machines, and asks between Assistants on different channels. It
+builds on phase 1's one root and changes none of it.
 
 ## Choices made for the developer
 
 1. One root per channel, from one variable that only `layout.py` resolves; Stable's places unchanged.
 2. A new variable (`SHEPHERDR_ROOT`), so `SHEPHERDR_HOME` keeps today's meaning.
-3. Same `HOME`, same sign-ins and agent config; no isolation layer.
-4. Insiders on the Linux dev machine only, with no machine links and no Serve from.
-5. Insiders' addresses: 127.0.0.1:7789 and the same tailnet name on 8443.
-6. Insiders writes nothing outside its root but its own unit; Stable's install owns hooks and agent config.
-7. Insiders runs only the notes test project; a project's channel is one line in its `.git/config`.
-8. Insiders installs each merge right after Stable, at the same commit, and rolls back alone.
-9. A neutral chip with each channel's name when both are installed; none when one is.
+3. Stable frozen at its tag on its old code; it moves only when the Assistant installs a chosen tag, at night,
+   announced.
+4. Insiders installs every merge with the merge's own code; nothing on Stable's side changes for it.
+5. Same `HOME`, same sign-ins and agent config; no isolation layer.
+6. Insiders on the Linux dev machine only, on 127.0.0.1:7789, with no machine links, no Serve from and no tailnet share.
+7. Insiders writes nothing outside its root but its own unit; Stable's install owns hooks and agent config.
+8. Insiders runs only the notes test project; a project's channel is one line in its `.git/config`.
+9. A neutral chip with the channel's name.
 
 ## What was given up
 
 From the brief and the earlier designs, left for phase 2 or dropped:
 - **Moving projects between channels:** no switch, drain or "Open in Insiders" button; shepherdr-dev stays on Stable.
-- **Stable on a fixed version:** both channels take each merge; Insiders is not ahead of Stable in phase 1.
-- **Promote, the checkpoint rule, the e2e gate and the 48 hours,** and rollback across channels or layouts.
+- **Promote, the checkpoint rule, the e2e gate and the 48 hours,** and rollback across channels or layouts: Stable
+  moves by hand.
 - **Asks between Assistants on different channels.**
 - **The Mac and other machines** for Insiders, and the real-pair check.
+- **Insiders on the tailnet:** it waits for Stable to run a `tailscale.ts` that looks only at its own port.
+- **Stable's own channel checks** (refusing the notes test project, the chip, protecting Insiders' session): they
+  arrive when Stable moves to a tag with this change; until then the switch-over and AGENTS.md hold them.
 - **Isolation:** no second OS user, no bubblewrap view, no container; the two installs are kept apart only by their
   paths, which the `test/test_repo.py` rules hold.
 - **Insiders can't try a change to the hook lines or the shared agent config:** those are Stable's.
