@@ -1183,9 +1183,10 @@ def held_pass(report, only=None):
                 if not batch or how == "send" and any(is_answer(x) for x in items):
                     continue
                 # task "Messages held while a dialog is open": the first batch may have opened its own dialog: one more
-                # read before the next, and the rest wait for it in their place
-                if seen.get("went") and dialog_open(screen_raw(addr), k):
-                    saw(addr, k, "dialog")
+                # read before the next (#741's screen check), and the rest wait for it in their place
+                why = seen.get("went") and typing(addr, k)
+                if why:
+                    saw(addr, k, why)
                     break
                 text = "\n\n".join(x["text"] for x in batch)
                 was = list(items)
