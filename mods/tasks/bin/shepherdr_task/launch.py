@@ -1139,7 +1139,7 @@ def folder_for(s, task):
         br = have.get("branch") or branch
         base = task.get("base") or base
         start = task.get("start") or git(main, "merge-base", base, have.get("head") or br)[1] or have.get("head")
-        task.update(worktree=path, branch=br, base=base, start=start)
+        task.update(worktree=path, branch=br, base=base, start=start, worktree_made=path)  # #784
         return path
     if not own and not task.get("base") and not (task.get("pr") or {}).get("taken") \
             and not git(main, "symbolic-ref", "--quiet", "HEAD")[0]:
@@ -1170,7 +1170,8 @@ def folder_for(s, task):
     if taken and not exists:
         # Its pull request's commits are its own work (ready, Accept): it starts where they leave its base.
         start = git(main, "merge-base", fresh_start(main, base), start)[1] or start
-    task.update(worktree=path, branch=branch, base=task.get("base") or base, start=start)
+    task.update(worktree=path, branch=branch, base=task.get("base") or base, start=start,
+                worktree_made=path)  # dmalis/shepherdr#784: made here, not adopted (codex_trust.py)
     return path
 
 

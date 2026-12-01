@@ -51,8 +51,8 @@ Claude Code's Auto, and a switch between the two CLIs carries it that way. It ne
 
 Settings › Agents › Trust task folders (`agents.codex_trust_tasks`, off by default): Codex treats a task's own folder
 as trusted, for that task's run only, so a Codex worker or reviewer doesn't stop on Codex's "Trust this folder?" screen.
-Set it for Everything, or on a space's own Agents page ("Set here", Reset follows Everything again); a repo's tasks
-follow their space.
+Set it for Everything, or on a space's own Agents page ("Set here", Reset follows Everything again). A task follows
+the space that started it: that space's own value, else Everything's, never another space's on the same folder.
 
 When it is on, every Codex Herdr starts in a task's worktree (the worker, a resume, restart or switch, and the
 reviewer, final check or design review Herdr starts) gets
@@ -61,7 +61,8 @@ reviewer, final check or design review Herdr starts) gets
 never its parent, the repo's main folder or the worktree root. An Assistant's folder and a `--here` task (working in the
 folder itself) are never trusted this way, and a Codex on Full access keeps its own trust (the task's folder and the
 repo's main folder). Nothing is written to `~/.codex`, and no screen is answered for you: with it off, the screen is
-yours, as before. Codex's own "Hooks need review" screen stays yours either way.
+yours, as before. Only a worktree Herdr made for the task is trusted: one taken over with `--branch`, or a task
+started before this switch existed, keeps the screen. Codex's own "Hooks need review" screen stays yours either way.
 
 ## Task settings follow the repo
 

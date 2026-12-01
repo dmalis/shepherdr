@@ -4,28 +4,56 @@ off by default; Everywhere's or a space's).
 
 Codex's own documented way: `-c projects={"<folder>"={trust_level="trusted"}}`, its `projects.<path>.trust_level` key
 given for this one run (learn.chatgpt.com/docs/config-file/config-reference, docs/cli/reference). Nothing is written to
-Codex's config and no key is pressed on its screens. Only the task's own worktree, by its real path: never its parent,
-the repo's main folder, the worktree root, an Assistant's folder or a --here task's folder."""
+Codex's config and no key is pressed on its screens. Only a worktree Herdr made for the task (launch.folder_for records
+it as worktree_made), by its real path: never one adopted with --branch, its parent, the repo's main folder, the
+worktree root, an Assistant's folder or a --here task's folder."""
 
-import json
 import os
 
 KEY = "codex_trust_tasks"
 
 
-def on(s, space=None):
-    """The switch for tasks started by `space` in this folder (settings_for's layers: Everywhere, then the space's)."""
-    from .settings import settings_for
-    return (settings_for(s, space).get("agents") or {}).get(KEY) is True
+def on(space=None):
+    """The switch as Settings › Agents shows it for `space`, the space that started the task: that space's own value
+    when it set one, else Everywhere's; off when neither did. No other layer: a space without its own value never
+    borrows another space's (one on the same folder), which its page would show as "Same as Everything"."""
+    from .settings import bare, read_settings
+    d = read_settings()
+    spaces = d.get("spaces") if isinstance(d.get("spaces"), dict) else {}
+    sp = spaces.get(bare(space)) if space else None
+    for layer in (sp, d.get("everywhere")):
+        agents = layer.get("agents") if isinstance(layer, dict) else None
+        if isinstance(agents, dict) and isinstance(agents.get(KEY), bool):
+            return agents[KEY]
+    return False
 
 
 def own_folder(task, folder):
-    """The task's own worktree, by its real path, when `folder` is it; else None (a --here task, or another folder)."""
-    wt = task.get("worktree") if isinstance(task, dict) and task.get("mode") == "worktree" else None
-    if not wt or not folder or not os.path.isdir(wt):
+    """The worktree Herdr made for the task, by its real path, when `folder` is it; else None (a --here task, an
+    adopted worktree, a task from before #784 that never recorded one, or another folder)."""
+    if not isinstance(task, dict) or task.get("mode") != "worktree":
+        return None
+    wt, made = task.get("worktree"), task.get("worktree_made")
+    if not wt or not made or not folder or not os.path.isdir(wt):
         return None
     real = os.path.realpath(wt)
-    return real if os.path.realpath(folder) == real else None
+    return real if os.path.realpath(made) == real and os.path.realpath(folder) == real else None
+
+
+def toml_str(text):
+    """`text` as a TOML basic string, or None when it can't be one (a lone surrogate: a name that isn't valid UTF-8)."""
+    out = []
+    for ch in text:
+        n = ord(ch)
+        if 0xD800 <= n <= 0xDFFF:
+            return None
+        if ch in '"\\':
+            out.append("\\" + ch)
+        elif n < 0x20 or n == 0x7F:
+            out.append(f"\\u{n:04X}")
+        else:
+            out.append(ch)
+    return '"' + "".join(out) + '"'
 
 
 def codex_at(argv):
@@ -42,17 +70,19 @@ def has_projects(argv):
 
 def argv_for(argv, task, folder, enabled):
     """argv with the task's own worktree trusted for this run, right after the codex word; argv as it is when the
-    switch is off, it isn't Codex, `folder` isn't the task's own worktree or a projects table is there already."""
+    switch is off, it isn't Codex, `folder` isn't a worktree Herdr made for the task or a projects table is there."""
     argv = list(argv)
     at = codex_at(argv)
     real = own_folder(task, folder) if enabled and at is not None else None
-    if not real or has_projects(argv):
+    path = toml_str(real) if real else None
+    if not path or has_projects(argv):
         return argv
-    return argv[:at + 1] + ["-c", f"projects={{{json.dumps(real)}={{trust_level=\"trusted\"}}}}"] + argv[at + 1:]
+    return argv[:at + 1] + ["-c", f'projects={{{path}={{trust_level="trusted"}}}}'] + argv[at + 1:]
 
 
 def trusted(s, task, argv, folder, space=None):
-    """argv_for with the person's switch (`space`: the space that started the task)."""
+    """argv_for with the person's switch (`space`: the space that started the task). `s` is the task list, kept for
+    the call sites' shape."""
     if codex_at(list(argv)) is None or own_folder(task, folder) is None:
         return list(argv)
-    return argv_for(argv, task, folder, on(s, space if space is not None else task.get("space")))
+    return argv_for(argv, task, folder, on(space if space is not None else task.get("space")))

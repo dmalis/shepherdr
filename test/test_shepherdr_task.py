@@ -9356,30 +9356,33 @@ class CodexTrustsTaskFolders(unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def set(self, everywhere=None, sp1=None):
+    def set(self, everywhere=None, sp1=None, sp1_folder=None):
         d = {}
         if everywhere is not None:
             d["everywhere"] = {"agents": {"codex_trust_tasks": everywhere}}
         if sp1 is not None:
-            # sp1 sits elsewhere: a space not in the file (sp2) would else take the one on the task's folder
-            d["spaces"] = {"sp1": {"folder": os.path.join(self.dir, "elsewhere"), "agents": {"codex_trust_tasks": sp1}}}
+            d["spaces"] = {"sp1": {"folder": sp1_folder or os.path.join(self.dir, "elsewhere"),
+                                   "agents": {"codex_trust_tasks": sp1}}}
         with open(self.file, "w") as f:
             json.dump(d, f)
 
-    def S(self, kind="repo"):
+    def S(self, kind="repo", tasks=()):
         class S:
             loc = {"folder": self.repo, "kind": kind}
+            data = {"tasks": list(tasks)}
             dirty = False
-            key = ref = lambda self, t: "X-1"
+            key = ref = name = lambda self, t: "X-1"
         return S()
 
     def task(self, mode="worktree"):
-        return {"id": 1, "title": "x", "mode": mode, "agents": [], **({"worktree": os.path.join(self.link, "task-a")} if mode == "worktree" else {})}
+        """a task in the worktree Herdr made for it (folder_for's worktree_made), recorded through a link"""
+        wt = os.path.join(self.link, "task-a")
+        return {"id": 1, "title": "x", "mode": mode, "agents": [], **({"worktree": wt, "worktree_made": wt} if mode == "worktree" else {})}
 
     def trusts(self, argv):
         return [argv[i + 1] for i, a in enumerate(argv) if a == "-c" and i + 1 < len(argv) and argv[i + 1].startswith("projects=")]
 
-    def worker_argv(self, task, space="sp2", argv=("codex", "-s", "workspace-write")):
+    def worker_argv(self, task, space="sp2", argv=("codex", "-s", "workspace-write"), s=None):
         """the hc run launch() makes for a worker, as it would start it"""
         seen = []
 
@@ -9391,7 +9394,7 @@ class CodexTrustsTaskFolders(unittest.TestCase):
                 m.patch.object(self.launch, "agent_name", lambda *a: "x-1"), \
                 m.patch.object(self.launch.task_tmp, "ensure", lambda *a: None), \
                 m.patch.dict(os.environ, {"SHEPHERDR_MCP": os.path.join(self.dir, "no-mcp")}):
-            self.launch.launch(self.S(), task, list(argv), space)
+            self.launch.launch(s or self.S(), task, list(argv), space)
         return seen[-1]
 
     def want(self):
@@ -9425,6 +9428,80 @@ class CodexTrustsTaskFolders(unittest.TestCase):
         self.set(everywhere=False, sp1=True)
         self.assertEqual(self.trusts(self.worker_argv(self.task(), "sp1")), [self.want()])
 
+    def test_a_space_without_its_own_value_follows_everywhere_only(self):
+        """as its Settings page shows it ("Same as Everything"): never the value of another space on the same folder"""
+        self.set(everywhere=False, sp1=True, sp1_folder=self.repo)
+        self.assertEqual(self.trusts(self.worker_argv(self.task(), "sp2")), [])
+        self.assertIs(self.trust.on("sp2"), False)
+        self.assertIs(self.trust.on("vm/sp1"), True)  # a remote space's id, as labels name it
+
+    def test_an_adopted_worktree_never_gets_it(self):
+        """--branch on a started task takes a worktree it didn't make (launch.adopt_branch): not trusted"""
+        self.set(everywhere=True)
+        t = {"id": 1, "title": "x", "mode": "here", "agents": [], "state": "working"}
+        self.launch.adopt_branch(self.S(tasks=[t]), t, "task-a")
+        self.assertEqual(os.path.realpath(t["worktree"]), self.wt)
+        self.assertNotIn("worktree_made", t)
+        self.assertEqual(self.trusts(self.worker_argv(t)), [])
+        # nor a task from before #784 that never recorded one, or one whose record names another folder
+        old = self.task()
+        old.pop("worktree_made")
+        self.assertEqual(self.trusts(self.worker_argv(old)), [])
+        other = dict(self.task(), worktree_made=self.repo)
+        self.assertEqual(self.trusts(self.worker_argv(other)), [])
+
+    def test_a_worktree_herdr_makes_gets_it(self):
+        """folder_for makes it and records it as worktree_made; the worker started there is trusted"""
+        self.set(everywhere=True)
+        root = os.path.join(self.dir, "made")
+        t = {"id": 2, "title": "y", "mode": "worktree", "agents": [], "state": "todo"}
+        with self.mock.patch.object(self.launch, "WORKTREES", root):
+            got = self.trusts(self.worker_argv(t, s=self.S(tasks=[t])))
+        self.assertTrue(os.path.realpath(t["worktree"]).startswith(os.path.realpath(root) + os.sep))
+        self.assertEqual(t["worktree_made"], t["worktree"])
+        self.assertEqual(got, ["projects={" + json.dumps(os.path.realpath(t["worktree"])) + '={trust_level="trusted"}}'])
+
+    def test_any_folder_name_is_valid_toml_for_codex(self):
+        """Codex reads -c's value as TOML: a name with an emoji, a quote or a backslash names the same folder"""
+        import tomllib
+        wt = os.path.join(self.dir, 'wt 🚀 "q" \\b', "task-b")
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-q", wt], check=True)
+        t = {"id": 3, "mode": "worktree", "worktree": wt, "worktree_made": wt}
+        got = self.trusts(self.trust.argv_for(["codex"], t, wt, True))
+        self.assertEqual(len(got), 1)
+        self.assertEqual(tomllib.loads(got[0]), {"projects": {os.path.realpath(wt): {"trust_level": "trusted"}}})
+        self.assertIsNone(self.trust.toml_str("bad \udcff name"))  # not UTF-8: no trust rather than a wrong one
+
+    def test_the_reviewer_herdr_starts_carries_it(self):
+        """review_records.start's own hc run: the Codex reviewer's argv has the trust with the switch on, none off"""
+        from shepherdr_task import review_issues
+
+        class Started(Exception):
+            pass
+
+        def started(on):
+            self.set(everywhere=on)
+            seen = []
+
+            def run(cmd, *a, **kw):
+                if cmd[0] == "hc":
+                    seen.append(cmd)
+                    raise Started()
+                return subprocess.run(cmd, *a, capture_output=True, text=True, **{k: v for k, v in kw.items() if k == "env"})
+            m, rr = self.mock, self.records
+            t = dict(self.task(), state="working", space="sp2")
+            with m.patch.object(rr, "run", run), m.patch.object(rr, "hc_json", lambda *a: None), \
+                    m.patch.object(rr, "last_round", lambda *a, **k: None), m.patch.object(rr, "fork_of", lambda *a: True), \
+                    m.patch.object(rr, "prompt_for", lambda *a, **k: "review"), \
+                    m.patch.object(review_issues, "write", lambda *a, **k: (None, None)), self.assertRaises(Started):
+                rr.start(self.S(), t, t["worktree"], "abc", 1, 1, reviewer={"agent": "codex", "command": "codex --sandbox read-only"})
+            argv = seen[0][seen[0].index("--") + 1:]
+            return argv
+
+        on = started(True)
+        self.assertEqual(on, ["codex", "-c", self.want(), "--sandbox", "read-only", "review"])
+        self.assertEqual(started(False), ["codex", "--sandbox", "read-only", "review"])
+
     def test_a_codex_reviewer_gets_it_after_its_codex_word(self):
         self.set(everywhere=True)
         rv = ["env", "PATH=/n/bin:/usr/bin", "/n/bin/codex", "--sandbox", "read-only", "-c", 'model="x"']
@@ -9454,6 +9531,10 @@ class CodexTrustsTaskFolders(unittest.TestCase):
         self.assertLess(src.index('argv = expand(rv["command"])'), src.index('codex_trust.trusted(s, t, argv, wt, t.get("space"))'))
         self.assertIn("wt", inspect.signature(self.records.start).parameters)
         self.assertEqual(list(inspect.signature(self.launch.folder_for).parameters), ["s", "task"])
+        # folder_for records each worktree it makes (both its own ones); adopt_branch, which takes one, never does
+        src = inspect.getsource(self.launch.folder_for)
+        self.assertEqual(src.count("worktree_made=path"), 2)
+        self.assertNotIn("worktree_made", inspect.getsource(self.launch.adopt_branch))
 
 
 class TaskFlow(unittest.TestCase):
