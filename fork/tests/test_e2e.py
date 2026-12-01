@@ -279,6 +279,25 @@ class Output(unittest.TestCase):
         self.assertIn("| mvp | PASS |", md)
         self.assertIn("| main-breaks | not run |", md)
 
+    def test_the_page_says_what_moved_since_the_first_run(self):
+        o = seen("hands-off", task="E-1", merged_at=60, landed_pr=GH)
+        o.result = setups.judge_hands_off(o)
+        with tempfile.TemporaryDirectory() as d:
+            report.write(d, [o], [], "x/y")
+            with open(os.path.join(d, "since.json"), "w") as f:
+                f.write('{"for_you": ["Check the <hold> line"], "setups": [{"setup": "hands-off", "before": "FAIL",'
+                        ' "before_why": "it didn\'t land", "moved": "the reviewer is read now"}]}')
+            with open(os.path.join(report.page(d), "index.html")) as f:
+                html = f.read()
+        self.assertIn("<h2>For you</h2>", html)
+        self.assertIn("Check the &lt;hold&gt; line", html)
+        self.assertIn("<h2>Since the first run</h2>", html)
+        row = html[html.index("<h2>Since the first run</h2>"):]
+        self.assertIn("class='v bad'>FAIL</span>", row)      # before
+        self.assertIn("class='v good'>PASS</span>", row)     # this run's own verdict
+        self.assertIn("the reviewer is read now", row)
+        self.assertLess(html.index("For you"), html.index("<table"))   # first on the page
+
     def test_two_runs_make_one_report_in_the_setups_order(self):
         with tempfile.TemporaryDirectory() as d:
             a, b, out = (os.path.join(d, x) for x in "abo")

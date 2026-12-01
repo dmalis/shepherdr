@@ -103,8 +103,8 @@ def _v(s):
     return {True: "PASS", False: "FAIL", None: "not run"}[r.get("pass")] if r else "not judged"
 
 
-def _list(title, items):
-    return f"<h3>{esc(title)}</h3><ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul>" if items else ""
+def _list(title, items, tag="h3"):
+    return f"<{tag}>{esc(title)}</{tag}><ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul>" if items else ""
 
 
 def _kind(w):
@@ -145,7 +145,9 @@ def _landing(s):
 
 def page(out):
     """<out>/proof/index.html from report.json, plus <out>/findings.json when it exists: [{what, ref, setups}], each
-    problem's Feedback key or issue, written by whoever filed them."""
+    problem's Feedback key or issue, written by whoever filed them; and <out>/since.json when it exists: {for_you:
+    [lines], setups: [{setup, before, before_why, moved}]}, an earlier run's verdicts beside this one's, by whoever
+    compares them."""
     with open(os.path.join(out, "report.json")) as f:
         data = json.load(f)
     findings = []
@@ -157,10 +159,27 @@ def page(out):
     setups = data.get("setups") or []
     rows = "".join(f"<tr><td>{esc(s['setup'])}</td><td class='v {_cls(_v(s))}'>{_v(s)}</td>"
                    f"<td>{esc((s.get('result') or {}).get('why'))}</td></tr>" for s in setups)
-    body = [f"<p class='muted'>Run {esc(data.get('at'))} on a throwaway service and core, against a private scratch repo. "
+    since = {}
+    try:
+        with open(os.path.join(out, "since.json")) as f:
+            since = json.load(f)
+    except (OSError, ValueError):
+        pass
+    body = [_list("For you", [esc(x) for x in since.get("for_you") or []], "h2"),
+            f"<p class='muted'>Run {esc(data.get('at'))} on a throwaway service and core, against a private scratch repo. "
             "The person was played only through the service's API.</p>",
             f"<div class='scroll'><table><thead><tr><th>Setup</th><th>Result</th><th>Why</th></tr></thead>"
             f"<tbody>{rows}</tbody></table></div>"]
+    if since.get("setups"):
+        now = {s["setup"]: _v(s) for s in setups}
+        body.append("<h2>Since the first run</h2><div class='scroll'><table><thead><tr><th>Setup</th><th>First run</th>"
+                    "<th>This run</th><th>What moved</th></tr></thead><tbody>" +
+                    "".join(f"<tr><td>{esc(x['setup'])}</td>"
+                            f"<td><span class='v {_cls(x.get('before'))}'>{esc(x.get('before'))}</span>"
+                            f"<br><span class='muted'>{esc(x.get('before_why'))}</span></td>"
+                            f"<td><span class='v {_cls(now.get(x['setup']))}'>{esc(now.get(x['setup'], 'not run'))}</span></td>"
+                            f"<td>{esc(x.get('moved'))}</td></tr>" for x in since["setups"]) +
+                    "</tbody></table></div>")
     if data.get("notes"):
         body.append(_list("Notes", [esc(n["what"]) for n in data["notes"]]))
     if findings:
