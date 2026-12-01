@@ -924,7 +924,15 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   #838's comment); 11e two tabs, a reload, a lost response, a stale cursor, a slow tab (#657); 11f patches show
   errors and never drop a section; 11g the 250 ms tests independent of file order; 11h "last confirmed save" (#599);
   11i no key presses rebuilt. Covered: 11j "Agent stopped" for a held worker (#715). #837's snooze UI (#674) moves
-  to Roadmap.
+  to Roadmap. **The message marks** (the developer, on #837), read from Delivery's marks, never worked out on the
+  page:
+  - one check when the message is saved and sent;
+  - two checks when the recipient's receipt arrives (the agent took it into its turn), and with several
+    recipients, two only once all of them have;
+  - a tap on the marks shows each recipient's own;
+  - a message that couldn't be delivered gets a mark of its own, with its cause.
+
+  Each is a test of what the page shows.
 - **Proof:** 250 ms p95 commit to render, [the bridge rule](#the-bridge-rule) applied again; phone and desktop, two tabs, a lost
   response, a stale cursor, a slow tab; decisions 1 and 2 as the developer sees them (communication.md's old row 11
   proof, in full). Demo shots at 390 px and desktop, light and dark. Numbers: reconnect, bytes per tab. Cheap
