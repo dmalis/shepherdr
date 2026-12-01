@@ -4,13 +4,15 @@
 // own dialog is open the message waits, not delivered, since when, nothing typed and no key pressed, and it goes once
 // the person closes the dialog, with the same id, once. Fake data and a fake hc, no real core.
 import { afterAll, beforeAll, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Compat } from "./compat.ts";
+import { Hub } from "./hub.ts";
 import { act, forgetHeld } from "./actions.ts";
-import { forgetAll, wentIn } from "./send-once.ts";
-import { WAITS_ANSWER } from "../core/asking.js";
+import { forgetAll, noteFailed, wentIn } from "./send-once.ts";
+import { DIALOG_FIRST, WAITS_ANSWER } from "../core/asking.js";
+import { refusal, sendBody } from "../core/send.js";
 
 setDefaultTimeout(30_000);
 const tick = () => Bun.sleep(2400);
@@ -18,13 +20,21 @@ const SPACE = { "shepherdr.role": "coordinator", "shepherdr.coordinator.space": 
 const TEACH = "● done\n\n Teach auto mode about your environment?\n\n ❯ 1. Yes\n   2. No, don't ask again\n\n Enter to confirm · Esc to cancel\n";
 const IDLE = "● done\n────\n› \n────\n";
 
-let dir = "", screen = "", prevHc: string | undefined;
+// Claude Code's box still holding a message of ours (its Enter not taken), and empty
+const BOX = "● done\n────────\n❯ ship it\n────────\n";
+const EMPTY_BOX = "● done\n────────\n❯ \n────────\n";
+
+let dir = "", screen = "", keyLog = "", prevHc: string | undefined;
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "dialog-hold-"));
   screen = join(dir, "screen");
+  keyLog = join(dir, "keys");
   const hc = join(dir, "hc");
-  // hc read prints the screen file; every other call fails loudly (nothing else may reach hc here)
-  writeFileSync(hc, `#!/bin/sh\nif [ "$1" = read ]; then cat ${JSON.stringify(screen)}; exit 0; fi\necho "hc $1: not in this test" >&2\nexit 1\n`, { mode: 0o755 });
+  // hc read prints the screen file; hc keys is logged and Claude Code takes its box in (the screen's box empties);
+  // every other call fails loudly (nothing else may reach hc here)
+  writeFileSync(hc, `#!/bin/sh\nif [ "$1" = read ]; then cat ${JSON.stringify(screen)}; exit 0; fi\n` +
+    `if [ "$1" = keys ]; then echo "$*" >> ${JSON.stringify(keyLog)}; printf '%s' ${JSON.stringify(EMPTY_BOX)} > ${JSON.stringify(screen)}; exit 0; fi\n` +
+    `echo "hc $1: not in this test" >&2\nexit 1\n`, { mode: 0o755 });
   prevHc = process.env.SHEPHERDR_HC;
   process.env.SHEPHERDR_HC = hc;
 });
@@ -34,9 +44,9 @@ afterAll(() => {
 });
 beforeEach(() => { forgetAll(); forgetHeld(true); });
 
-function world() {
+function world(agent = "codex") {
   const sent: string[] = [], keys: string[] = [];
-  const t: any = { address: "t1", state: "live", argv: ["codex"], foreground: { name: "codex" }, status: { state: "idle" }, labels: { ...SPACE } };
+  const t: any = { address: "t1", state: "live", argv: [agent], foreground: { name: agent }, status: { state: "idle" }, labels: { ...SPACE, "shepherdr.agent": agent } };
   const hub: any = {
     terminals: new Map<string, any>([["t1", t]]),
     on: () => () => {},
@@ -87,4 +97,45 @@ test("no dialog on its screen: it goes at once, as before", async () => {
   expect(r.ok).toBe(true);
   expect(r.waiting).toBeUndefined();
   expect(w.sent).toEqual(["hello"]);
+});
+
+// Review round 1: a Retry (its last try stayed in Claude Code's box) that meets its dialog is held; once the dialog
+// closes it gets only its Enter (core/send.js sendTyped again), never its words pasted a second time.
+test("a Retry held on its dialog: once the dialog closes, only its Enter, never typed twice", async () => {
+  rmSync(keyLog, { force: true });
+  writeFileSync(screen, TEACH);
+  const w = world("claude");
+  // its first try stayed in the box: the same id sent again is its Retry
+  noteFailed("t1", "dlg-3", "It stayed in the agent's message box.", true);
+  const r: any = await act(w.hub, { type: "send", chat: "p:sp1", text: "ship it", cid: "dlg-3" }, w.compat);
+  expect(r).toMatchObject({ ok: true, waiting: true });
+  expect(r.dialogSince).toBeGreaterThan(0);
+  // the person closed the dialog; the first try's words are still in the box
+  writeFileSync(screen, BOX);
+  await tick();
+  await tick();
+  expect(w.sent).toEqual([]);
+  expect(existsSync(keyLog) ? readFileSync(keyLog, "utf8").trim().split("\n") : []).toEqual(["keys t1 enter"]);
+  expect(wentIn("dlg-3")).not.toBeNull();
+});
+
+// Review round 1: every send leaves through Hub.send (a recap, a reaction, a secret's line, a notice), and its last
+// read before terminal.send refuses on the agent's own dialog too, not only on Codex's rate-limit menu.
+test("Hub.send's last read: its own dialog open, nothing typed, refused as its dialog; a plain screen goes", async () => {
+  const T = { address: "t7", state: "live", agent: "claude", labels: {}, status: { state: "idle", app: "claude" }, foreground: { name: "claude", argv: ["claude"], pid: 10 } };
+  const on = (text: string) => {
+    const hub = new Hub("hc"), calls: string[] = [];
+    (hub as any).client = { call: async (m: string) => { calls.push(m); return m === "terminal.get" ? T : m === "terminal.read" ? { text } : { started: true }; } };
+    hub.terminals.set("t7", T as any);
+    return { hub, calls };
+  };
+  const shut = on(TEACH);
+  expect(refusal(await shut.hub.send("t7", "recap please"))).toEqual({ kind: "blocked", message: DIALOG_FIRST });
+  expect(shut.calls).not.toContain("terminal.send");
+  // what core/send.js makes of that refusal: held on its dialog, as when it read the dialog itself
+  const io = { hc: (a: string[]) => a[0] === "send" ? shut.hub.send(a[1], a[2]) : Promise.resolve({ code: 1, stdout: "", stderr: "" }), sleep: async () => {}, status: () => "idle" };
+  expect(await sendBody(io, "t7", "codex", "recap please")).toMatchObject({ asking: true, dialog: true });
+  const open = on(EMPTY_BOX);
+  expect((await open.hub.send("t7", "recap please")).code).toBe(0);
+  expect(open.calls).toContain("terminal.send");
 });

@@ -288,6 +288,8 @@ export function sendBody(io, addr, kind, body, again = false) {
     let r = await sendTyped(io, addr, kind, body, SETTLE, again);
     // asking: the service holds it until the question is answered, then sends it (dmalis/shepherdr#59)
     if (r.code !== 0 && r.dialog) return r;
+    // the service's last read before terminal.send saw its own dialog (service/hub.ts Hub.send): the same hold
+    if (r.code !== 0 && refusal(r).kind === "blocked" && refusal(r).message === DIALOG_FIRST) return ON_DIALOG;
     if (r.code !== 0 && (r.asking || refusal(r).kind === "blocked")) return { code: 1, stdout: "", stderr: askingWords(!!io.card?.()), asking: true };
     if (r.code === 0) noteLately(addr, body);
     return r;

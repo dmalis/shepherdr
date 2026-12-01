@@ -117,7 +117,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // another that waits so goes after it, never before
   // dialog: its screen showed a dialog of its own right before it was typed (core/send.js sendTyped): not delivered, since then
   const afterAnswer = (dialog?: number) => {
-    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), answer: true, text, files: sent, at: Date.now(), ...(heldAtStart(hub, compat, a) || held.some((h) => h.addr === a && h.atStart) ? { atStart: true } : {}), ...(dialog ? { dialog } : {}) });
+    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), answer: true, text, files: sent, at: Date.now(), ...(heldAtStart(hub, compat, a) || held.some((h) => h.addr === a && h.atStart) ? { atStart: true } : {}), ...(dialog ? { dialog } : {}), ...(again ? { again: true } : {}) });
     saveHeld();
     drain();
     return { ok: true, waiting: true, waitsFor: WAITS_ANSWER, ...(dialog ? { dialogSince: dialog } : {}) };
@@ -157,7 +157,7 @@ const said = (v: string) => v.replace(/\s+/g, " ").trim();
 // asks: its agent asks something now (dmalis/shepherdr#59): none goes then, Send now or not, as it would be typed into
 // its question. answer: one sent while it asked: it waits only while that is so, then goes at once (a working agent
 // takes it mid-turn, as any message; an answer that ended its turn gets it as the next message)
-type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean; dialog?: number };
+type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean; dialog?: number; again?: boolean };
 const held: Held[] = [];
 /** agents whose question went at the last look: what waited for its answer may go now (dmalis/shepherdr#59) */
 const cleared = new Set<string>();
@@ -168,7 +168,7 @@ const cleared = new Set<string>();
 const HELD_FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "held.json");
 const KEEP_HELD = 24 * 60 * 60_000;
 function saveHeld() {
-  const list = held.filter((h) => h.answer && h.cid).map(({ addr, kind, body, cid, text, files, at, atStart, dialog }) => ({ addr, kind, body, cid, text, files, at, ...(atStart ? { atStart } : {}), ...(dialog ? { dialog } : {}) }));
+  const list = held.filter((h) => h.answer && h.cid).map(({ addr, kind, body, cid, text, files, at, atStart, dialog, again }) => ({ addr, kind, body, cid, text, files, at, ...(atStart ? { atStart } : {}), ...(dialog ? { dialog } : {}), ...(again ? { again } : {}) }));
   save("held", "Held messages", HELD_FILE(), JSON.stringify(list), 0o600); // dmalis/shepherdr#599
 }
 let restored = false;
@@ -239,7 +239,7 @@ function drain() {
         if (m.cid) onItsWay.add(m.cid);
         const at = Date.now();
         const r: any = alive
-          ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: m.asks }, m.addr, m.kind, m.body).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); })
+          ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: m.asks }, m.addr, m.kind, m.body, !!m.again).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); })
           : { code: 1, stderr: "That agent isn't running." };
         // (what follows is noted before anything else runs: back in the held line, failed, or went in)
         if (m.cid) onItsWay.delete(m.cid);

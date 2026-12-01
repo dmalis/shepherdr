@@ -488,6 +488,11 @@ def news_pass(report, folder=None):
     # (a typed ask's line keeps while its ask is open: holds() drops it once it is over, feedback 5e26511521)
     from . import ask_closed  # dmalis/shepherdr#639: a closed question's line waits for its Assistant
     outbox[:] = [x for x in outbox if holds(x) and (ask_of(x) or ask_closed.kept(x, now(), NEWS_KEEP_MS))]
+    try:
+        from .ask_wait import confirm
+        confirm(now())  # a typed ask an Assistant was started again with: delivered once it took it up
+    except Exception:  # never stops the news
+        pass
     for space in dict.fromkeys(x["space"] for x in outbox):
         batch = [x for x in outbox if x["space"] == space and x["key"] not in unknown
                  and not (ask_of(x) and x["key"] not in current)]  # (an ask's line: only once a pass read its task)
@@ -518,7 +523,7 @@ def news_pass(report, folder=None):
             urgent.told(to, lead)
             ask_closed.sent(state, batch, got, now())  # dmalis/shepherdr#639: its notices leave their tasks next pass
             from .ask_wait import told as ask_told
-            ask_told(state, batch, got, now())  # a typed ask's line delivered: wait-for <its id> says so
+            ask_told(batch, got, now())  # a typed ask's line typed in: wait-for <its id> says delivered
             # held: what was held leaves the outbox; a closed question's line stays there, its one way to its Assistant
             batch = [x for x in batch if not (got == "held" and x in keep)]
             outbox[:] = [x for x in outbox if x not in batch]
@@ -834,6 +839,11 @@ def _asks(raw, k, footer=False):
     from .agents import startup_reason
     text = screen_text(raw)
     lines = [re.sub(r"[│┃]", " ", x).rstrip() for x in text.split("\n") if x.strip()][-20:]
+    if footer:
+        # its input line is out (an idle Claude Code's "❯ ", Codex's "›"): only what is under it can be a dialog, never
+        # words above it ("choose Yes, I trust this folder" in its last answer)
+        inp = [i for i, x in enumerate(lines) if PROMPT_LINE.search(x)]
+        lines = lines[inp[-1] + 1:] if inp else lines
     if not lines:
         return False
     cli = ((k or {}).get("labels") or {}).get("shepherdr.agent") or "claude"
@@ -1172,9 +1182,15 @@ def held_pass(report, only=None):
                 batch = first(batch)
                 if not batch or how == "send" and any(is_answer(x) for x in items):
                     continue
+                # task "Messages held while a dialog is open": the first batch may have opened its own dialog: one more
+                # read before the next, and the rest wait for it in their place
+                if seen.get("went") and dialog_open(screen_raw(addr), k):
+                    saw(addr, k, "dialog")
+                    break
                 text = "\n\n".join(x["text"] for x in batch)
                 was = list(items)
                 ok = news_send(addr, text, check=False) if how == "news" else plain_send(addr, text)
+                seen["went"] = True
                 if ok in ("held", "kept"):
                     # dmalis/shepherdr#741: its agent exited between two reads: nothing went. They stay as they were, with
                     # their marks, kept for its task's next agent (not_typed's one copy of them all comes off)
@@ -1188,6 +1204,8 @@ def held_pass(report, only=None):
                 if ok:
                     from .held_marks import delivered
                     delivered(batch)
+                    from .ask_wait import ids_in, note
+                    note(ids_in(text), now())  # a typed ask's line held, typed in now: wait-for says delivered
                     items[:] = [x for x in items if x not in batch]
                     report.setdefault("held", []).append({"to": addr, "messages": len(batch)})
             if not items:
@@ -1199,6 +1217,9 @@ def held_pass(report, only=None):
         if new:
             from .held_marks import delivered
             delivered(items)
+            from .ask_wait import ids_in, note
+            # its first message: a typed ask in it is delivered once the new Assistant took it up (ask_wait.confirm)
+            note(ids_in("\n\n".join(x["text"] for x in items)), now(), to=new)
             with held_messages() as held:
                 left =[x for x in held.get(k["address"], []) if x not in items]
                 if left:

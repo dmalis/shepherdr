@@ -6,6 +6,7 @@
     "core/screens.js",
     "core/send.js",
     "service/actions.ts",
+    "service/hub.ts",
     "web/src/send.ts",
     "web/src/outbox.ts",
     "web/plugins/chat/asking-box.tsx",

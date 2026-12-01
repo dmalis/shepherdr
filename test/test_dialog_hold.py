@@ -43,15 +43,20 @@ class SendsWaitOnItsOwnDialog(unittest.TestCase):
                   "labels": {"shepherdr.role": "coordinator", "shepherdr.agent": "claude", "shepherdr.coordinator.space": "shop"}}
         self.screen, self.sent, self.keys = TEACH, [], []
 
+        self.after_send = None
+
         def run(argv, **kw):
             if argv[:2] == ["hc", "send"]:
                 self.sent.append(argv[3])
+                if self.after_send:
+                    self.screen = self.after_send
             elif argv[:2] == ["hc", "keys"]:
                 self.keys.append(argv)
             return types.SimpleNamespace(returncode=0, stdout="{}", stderr="")
         overdue._saw.clear()
         for obj, name, value in ((news, "screen_raw", lambda address, there=None: self.screen),
                                  (news, "HELD", os.path.join(self.tmp, "held.json")),
+                                 (news, "NEWS", os.path.join(self.tmp, "news.json")),
                                  (news, "hc_json", lambda *a: self.k), (machines, "hc_json", lambda *a: self.k),
                                  (news, "run", run), (news, "guard", lambda *a: None),
                                  (news, "subprocess", types.SimpleNamespace(run=lambda argv, **kw: run(argv), PIPE=None)),
@@ -97,6 +102,45 @@ class SendsWaitOnItsOwnDialog(unittest.TestCase):
         self.assertEqual(machines._held_why("t3"), machines.HELD_WHY["dialog"])
         self.assertIn("only the person may answer", machines.HELD_WHY["dialog"])
 
+    def test_words_about_a_dialog_above_its_input_line_are_no_dialog(self):
+        # review round 1: its last answer quotes a trust screen; its own input line is out under it, so nothing waits
+        self.screen = ("● It asked: Do you trust the files in this folder?\n  ❯ 1. Yes, I trust this folder\n"
+                       "    2. No, exit\n  Enter to confirm · Esc to cancel\n\n" + IDLE)
+        self.assertFalse(news.dialog_open(self.screen, self.k))
+        self.assertIsNone(news.typing("t3", self.k))
+        self.assertTrue(news.news_send("t3", "news line"))
+
+    def test_a_dialog_the_first_batch_opened_holds_the_next(self):
+        # review round 1: the held news went, and its dialog opened right after; the held message waits in its place
+        news.hold("t3", "held news", how="news")
+        news.hold("t3", "a task's note")
+        self.close_it()
+        self.after_send = TEACH
+        news.held_pass({})
+        self.assertEqual(self.sent, ["held news"])
+        with open(news.HELD) as f:
+            self.assertEqual([x["text"] for x in json.load(f)["t3"]], ["a task's note"])
+        self.after_send = None
+        self.close_it()
+        news.held_pass({})
+        news.held_pass({})
+        self.assertEqual(self.sent, ["held news", "a task's note"])
+        self.assertEqual(self.keys, [])
+
+    def test_a_typed_ask_held_on_its_dialog_is_delivered_when_the_held_pass_types_it(self):
+        # review round 1: an ask's line the held queue typed in counts as delivered, under its id
+        line = (f'<shepherdr-news task="shop#7" event="waiting" needs="reply" wait="{ASK}" ask="typed">'
+                'Rename the flag or keep it?</shepherdr-news>')
+        news.hold("t3", line, how="news")
+        news.held_pass({})
+        self.assertEqual(self.sent, [])
+        self.assertIsNone(ask_wait.told_at(ASK))
+        self.close_it()
+        with mock.patch.object(news, "now", lambda: 7000):
+            news.held_pass({})
+        self.assertEqual(self.sent, [line])
+        self.assertEqual(ask_wait.told_at(ASK), 7000)
+
     def held_then_once(self, words):
         with open(news.HELD) as f:
             at = json.load(f)["t3"][0]["at"]
@@ -141,12 +185,27 @@ class AnAskFromQueuedToAnswered(unittest.TestCase):
         with open(self.news_file, "w") as f:
             json.dump(state, f)
 
-    def deliver(self, got):
-        with open(self.news_file) as f:
-            state = json.load(f)
-        line = {"text": f'<shepherdr-wait id="{ASK}">Rename the flag or keep it?</shepherdr-wait>', "ask": ASK, "wait": ASK}
-        ask_wait.told(state, [line, {"text": "other news"}], got, 5000)
-        self.save_news(state)
+    def deliver(self, got, at=5000):
+        line = {"text": f'<shepherdr-wait id="{ASK}">Rename the flag or keep it?</shepherdr-wait>', "ask": ASK, "wait": ASK,
+                "space": "shop"}
+        ask_wait.told([line, {"text": "other news"}], got, at)
+
+    def test_an_assistant_started_again_with_it_is_delivered_once_it_takes_it_up(self):
+        # review round 1: its Assistant had exited and was started again with the ask as its first message; at its
+        # start screen (a trust prompt, nothing read yet) the ask is still queued, and delivered once it works on it
+        self.deliver("restarted")
+        self.assertEqual(ask_wait.look(ASK)["state"], "queued")
+        k = {"state": "live", "turn": 0, "status": {"state": "idle"}}
+        ask_wait.confirm(6000, get=lambda a: k, coordinator=lambda space: "t9" if space == "shop" else None)
+        self.assertEqual(ask_wait.look(ASK)["state"], "queued")
+        k["status"]["state"] = "working"
+        ask_wait.confirm(6500, get=lambda a: k, coordinator=lambda space: "t9" if space == "shop" else None)
+        self.assertEqual((ask_wait.look(ASK)["state"], ask_wait.told_at(ASK)), ("delivered", 6500))
+
+    def test_held_or_refused_is_not_delivered(self):
+        self.deliver("held")
+        self.deliver(False)
+        self.assertEqual(ask_wait.look(ASK)["state"], "queued")
 
     def test_queued_while_its_assistant_cant_take_it_then_delivered_by_the_same_id(self):
         self.assertEqual(ask_wait.look(ASK)["state"], "queued")
