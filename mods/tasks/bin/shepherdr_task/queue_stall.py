@@ -33,6 +33,43 @@ def _title(t):
     return f'"{t.get("title") or ""}"'
 
 
+# dmalis/shepherdr#745: a task it comes after that ended without landing its work holds it, as a CI job whose `needs:`
+# didn't succeed never runs (GitHub Actions): it waits, says why, and its Assistant settles it at once (note()).
+UNLANDED = "ended without merging"
+
+
+def unlanded(p):
+    """Whether p (a task here, or an after_ext entry: queues.ext_state keeps `unlanded`) is done without its work
+    landing: closed unmerged (Mark as done on its unmerged branch or pull request, or Accept of a pull request closed on
+    GitHub) when it had work: a pull request, or commits of its own (github.own_work keeps "own"; Mark as done reads it
+    first, in merged_here). One that merged, or ended with nothing to land (nothing to merge, a ready with no commits,
+    a worktree with no commits of its own), frees as ever."""
+    if p.get("state") != "done" or p.get("merged") or p.get("nothing_to_merge"):
+        return False
+    return bool(p.get("unlanded") or (p.get("closed_unmerged") and (p.get("pr") or p.get("own"))))
+
+
+def held_by(t, p, key):
+    """Whether p, which t comes after (key: its id here, or its after_ext ref), ended without landing and still holds t:
+    a start on t (go_past) lets it go."""
+    return unlanded(p) and key not in (t.get("after_anyway") or [])
+
+
+def go_past(s, t):
+    """A start on t (shepherdr-task start, the person's or its Assistant's): what it comes after that ended without
+    landing holds it no longer. Kept on t (after_anyway); their names, for the start's reply."""
+    from .queues import refresh_ext
+    refresh_ext(s, t)
+    by = {x.get("id"): x for x in s.data["tasks"] if isinstance(x, dict)}
+    held = [(i, by[i]) for i in t.get("after") or [] if i in by and held_by(t, by[i], i)]
+    held += [(x.get("ref"), x) for x in t.get("after_ext") or [] if held_by(t, x, x.get("ref"))]
+    if held:
+        t["after_anyway"] = [*(t.get("after_anyway") or []), *(k for k, _ in held)]
+        note(s, t, None)  # settled: its Needs you goes (the tick flags it again if something else holds it for good)
+        s.dirty = True
+    return [_named(p) for _, p in held]
+
+
 def own(t):
     """What about task t itself keeps it from starting, as said after its title ("is archived"), or None."""
     if t.get("archived") and t.get("state") in NOT_STARTED:
@@ -55,7 +92,12 @@ def blocked(tasks, t, by=None, memo=None, seen=()):
     found = None
     for i in t.get("after") or []:
         p = by.get(i)
-        if not p or p.get("state") == "done" or i in seen:
+        if not p or i in seen:
+            continue
+        if p.get("state") == "done":
+            if held_by(t, p, i):  # dmalis/shepherdr#745
+                found = (p, p, UNLANDED)
+                break
             continue
         what = own(p)
         if what:
@@ -72,6 +114,9 @@ def blocked(tasks, t, by=None, memo=None, seen=()):
             break
     if not found:
         for x in t.get("after_ext") or []:
+            if held_by(t, x, x.get("ref")):  # dmalis/shepherdr#745
+                found = (x, x, UNLANDED)
+                break
             if x.get("state") in ("done", "gone"):
                 continue
             if x.get("error"):
@@ -91,6 +136,8 @@ def _named(x):
 def words(found):
     """blocked()'s answer in plain words: 'after "A2", which can't start: "A1" is archived'."""
     direct, root, what = found
+    if direct is root and what == UNLANDED:
+        return f"Waits: {_named(root)} {UNLANDED}"  # dmalis/shepherdr#745
     if direct is root:
         return f"after {_named(root)}, which {what}" + (" and won't start until it's back" if what == "is archived" else "")
     return f"after {_named(direct)}, which can't start: {_named(root)} {what}"
@@ -168,7 +215,13 @@ def held_up(s, t, held=None):
         # about it; an older machine says only words: what about it is all of them, nothing cut
         r = found[1].get("root") or {"who": found[1].get("title") or found[1].get("ref") or "",
                                      "what": found[2] if found[1].get("stuck") else _short(found[2])}
-        return {"why": words(found), "who": r.get("who") or "", "what": r.get("what") or ""}
+        out = {"why": words(found), "who": r.get("who") or "", "what": r.get("what") or ""}
+        if found[0] is found[1] and found[2] == UNLANDED:
+            # dmalis/shepherdr#745: nothing frees it by itself: its Assistant hears at once how to settle it (note())
+            ref = s.ref(t)
+            out["settle"] = (f"{_named(found[1])} {UNLANDED}, so it waits. Start it anyway (shepherdr-task start {ref}), point "
+                             f"it at another task (shepherdr-task edit {ref} --after <task>) or close it (shepherdr-task done {ref}).")
+        return out
     return {"why": f"its machine is too busy ({held})"} if held else None
 
 
@@ -188,7 +241,8 @@ def prefetch_ext(s, budget=None):
         if t.get("state") != "queued" or t.get("archived"):
             continue
         for x in t.get("after_ext") or []:
-            if x.get("machine") and x.get("state") != "done" and queues.now() - (x.get("checked") or 0) >= queues.EXT_EVERY:
+            open_ = x.get("state") != "done" or held_by(t, x, x.get("ref"))  # #745: done without merging, asked again
+            if x.get("machine") and open_ and queues.now() - (x.get("checked") or 0) >= queues.EXT_EVERY:
                 due.append((t["id"], x.get("ref"), x.get("machine"), dict(x)))
     due.sort(key=lambda d: d[3].get("checked") or 0)  # the longest unasked first (stable: list order among equals)
     due = due[:max(budget[0], 0)]
@@ -209,8 +263,8 @@ def prefetch_ext(s, budget=None):
         if not t or t.get("state") != "queued":
             continue
         for y in t.get("after_ext") or []:
-            if y.get("ref") == ref and y.get("machine") == machine and y.get("state") != "done":
-                for k in ("state", "stuck", "root", "error", "checked"):
+            if y.get("ref") == ref and y.get("machine") == machine and (y.get("state") != "done" or y.get("unlanded")):  # #745 too
+                for k in ("state", "stuck", "root", "error", "checked", "unlanded"):
                     if k in x:
                         y[k] = x[k]
                     else:
@@ -223,7 +277,8 @@ def prefetch_ext(s, budget=None):
 def note(s, t, cause):
     """The tick's look at a queued task that didn't start this pass: the cause (held_up(); None: nothing holds it up
     for good, it only waits for what it comes after) kept since when; past STALL_MS, Needs you with its words, its age
-    from that since. Cleared when the cause goes."""
+    from that since. Cleared when the cause goes. A cause that says how to settle it (held_up's `settle`: after a task that
+    ended without merging) needs nobody to wait: Needs you at once, its Assistant told in those words."""
     st = t.get("start_stall") or {}
     why = (cause or {}).get("why")
     if not why:
@@ -236,9 +291,13 @@ def note(s, t, cause):
         return
     if st.get("why") != why:
         # another cause: held up since the first one all the same; its words, and Needs you's, are the new one's
+        if st.get("flagged") and t.get("attention") == st.get("attention"):
+            t.pop("attention", None)  # the old cause's Needs you goes with it (flagged again below once due)
+            t.pop("attention_at", None)
+            s.dirty = True
         st = {**{k: v for k, v in cause.items() if v}, "since": st.get("since") or now()}
-    if now() - st["since"] >= STALL_MS:
-        text = f"Can't start: {why}"
+    if cause.get("settle") or now() - st["since"] >= STALL_MS:
+        text = cause.get("settle") or f"Can't start: {why}"
         if t.get("attention") != text:
             t["attention"], t["attention_at"] = text, st["since"]
             s.dirty = True

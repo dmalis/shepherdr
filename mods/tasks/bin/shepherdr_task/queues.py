@@ -85,6 +85,7 @@ def ext_state(x):
             x["title"] = t["title"]  # SHEP-322: what a reason says instead of its key
         what = t and queue_stall.stuck(d.get("tasks") or [], t)
         _stuck(x, what, what and queue_stall.root_of(d.get("tasks") or [], t))
+        _unlanded(x, t)
         return t.get("state") if t else None
     args = [sys.executable, ENTRY, "--on", x["machine"], "show", ref, "--json"]
     guard(["hc"])
@@ -100,12 +101,21 @@ def ext_state(x):
         if d.get("title"):
             x["title"] = d["title"]
         _stuck(x, queue_stall.stuck_view(d), d.get("stuck_root"))
+        _unlanded(x, d)  # its `show --json` is its record (output.view)
         return d["state"]
     err = (d or {}).get("error") if isinstance(d, dict) else None
     if err and ("No task" in err or "isn't a task" in err):
         return None
     last = ((r.stderr or "").strip().splitlines() or [f"Couldn't ask {x['machine']}."])[-1]
     raise Fail(err or re.sub(r"^[\w.]*Fail: ", "", last))
+
+
+def _unlanded(x, t):
+    """dmalis/shepherdr#745: that task ended without merging (queue_stall.unlanded): kept with its state."""
+    if t and queue_stall.unlanded(t):
+        x["unlanded"] = True
+    else:
+        x.pop("unlanded", None)
 
 
 def _stuck(x, what, root=None):
@@ -127,7 +137,8 @@ def refresh_ext(s, task, force=False, budget=None, machines=True):
     machines=False: another folder's only, a read of its list (dmalis/shepherdr#706: never a call that waits under
     the lock while what it comes after here still holds it)."""
     for x in task.get("after_ext") or []:
-        if x.get("state") == "done" or (x.get("machine") and not machines):
+        # dmalis/shepherdr#745: one done without merging is asked again (reopened and merged since, it frees)
+        if (x.get("state") == "done" and not queue_stall.held_by(task, x, x.get("ref"))) or (x.get("machine") and not machines):
             continue
         if x.get("machine") and not force:
             if now() - (x.get("checked") or 0) < EXT_EVERY or (budget is not None and budget[0] <= 0):
@@ -146,7 +157,8 @@ def refresh_ext(s, task, force=False, budget=None, machines=True):
 
 def waiting_ext(task):
     """The other tasks it waits for that aren't done (a removed one holds nothing up), as refs."""
-    return [x["ref"] for x in task.get("after_ext") or [] if x.get("state") not in ("done", "gone")]
+    return [x["ref"] for x in task.get("after_ext") or [] if x.get("state") not in ("done", "gone")
+            or queue_stall.held_by(task, x, x["ref"])]  # dmalis/shepherdr#745
 
 
 def after_refs(s, task):
@@ -199,7 +211,9 @@ def set_after(s, task, ids, ext=()):
 def waiting_for(s, task):
     """The tasks it comes after that aren't done yet (removed ones don't hold it up)."""
     known = {t["id"]: t for t in s.data["tasks"]}
-    return [i for i in task.get("after") or [] if i in known and known[i]["state"] != "done"]
+    # dmalis/shepherdr#745: a done one that ended without merging still holds it, until a start on it goes past
+    return [i for i in task.get("after") or [] if i in known and (known[i]["state"] != "done"
+                                                                   or queue_stall.held_by(task, known[i], i))]
 
 
 def queue_reason(s, task, hold=True):

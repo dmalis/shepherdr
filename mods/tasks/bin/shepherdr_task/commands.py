@@ -33,6 +33,7 @@ from .launch import (
 )
 from .store import bare_by_mistake, Busy, is_task_list, locate, open_store, OtherRepo, queue_progress, quoted, read_list, Store, store_files
 from .queues import after_refs, after_texts, parse_after, queue_reason, set_after
+from .queue_stall import go_past  # dmalis/shepherdr#745
 from .start_after import first_start, follow_move, moved_to, queue_at_add, show_moved, wake
 from .archive import unarchive
 from .output import line, minutes, say, view
@@ -664,6 +665,8 @@ def cmd_start(args):
         at = scheduled_at(args)
         if not at and t["state"] == "scheduled" and not args.now:
             at = t.get("scheduled_for")
+        # dmalis/shepherdr#745: a task it comes after that ended without merging held it: a start goes past that one
+        anyway = [] if at or args.now else go_past(s, t)
         if at:
             # start --at / --in: it starts by itself then, as this start would now.
             schedule(s, t, at, plan)
@@ -690,11 +693,13 @@ def cmd_start(args):
     if reason == "scheduled":
         say(args, v, f"{s.name(t)} is scheduled: {v['why']}. It starts by itself then.")
         return
+    past = f" It no longer waits for {', '.join(anyway)}, which ended without merging." if anyway else ""
     if reason:
-        say(args, {**v, "queued": True, "reason": reason}, f"{s.name(t)} is queued ({reason}). It starts by itself when it can.")
+        say(args, {**v, "queued": True, "reason": reason, **({"anyway": anyway} if anyway else {})},
+            f"{s.name(t)} is queued ({reason}). It starts by itself when it can.{past}")
         return
-    out = {**v, "terminal": a["address"], "space": space, "parent": a.get("parent")}
-    text = f"{s.name(t)} started: {a['address']} in {folder_desc(t, s)}"
+    out = {**v, "terminal": a["address"], "space": space, "parent": a.get("parent"), **({"anyway": anyway} if anyway else {})}
+    text = f"{s.name(t)} started: {a['address']} in {folder_desc(t, s)}" + (f".{past}" if past else "")
     # Codex's sandbox can't start here (SHEP-227, #998): whoever started it hears why and the fix, once per start.
     from .launch import dont_ask_default, folder_for
     if dont_ask_default(argv, folder_for(s, t)):
