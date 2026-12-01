@@ -58,8 +58,8 @@ Each one says what happens when things go wrong, not only when they go right.
 How work goes is never built in: it is a switch, global or per project, with the source of its value shown. A
 one-off word in chat ("seven review rounds for this one") overrides a switch for that task only, and shows as an
 override. Switches change by talking too: the developer asks an Assistant, or an agent proposes a change to
-Shepherdr itself. A proposed change shows for Approve, Deny or Don't ask again, and every change made is shown and
-can be undone.
+Shepherdr itself. A proposed change shows for Approve, Deny or Don't ask again. Every change made is shown, and
+each answer can be undone: a denied change can come back, and a Don't ask again can ask again.
 - **Understand first:** talk an idea through before work starts, or start at once.
 - **Review:** whether a reviewer checks each task, for how many rounds, and whether the last fix is checked too
   (Final check).
