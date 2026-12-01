@@ -266,6 +266,11 @@ A message never changes its recipient on its own. The Needs rule decides the own
 - **The Assistant asks the developer with a `hand-up`, never with its CLI's own question tool.** That tool holds the
   Assistant's turn, and every other task's question waits behind it (#756). A `hand-up` is a record; the Assistant
   goes on working.
+- **An ask to the developer is always a `hand-up` or a `prompt`, never read off an agent's words.** Today the page
+  reads the Assistant's last reply and calls it an ask when a sentence matches a word list
+  (`web/shared/plain-ask.ts`). An ordinary reply that said "when something goes up to you" became "asks you" with a
+  red dot (feedback d712b176f6). After the rebuild a `reply` wants nothing, whatever its words. An Assistant that
+  needs the developer makes a `hand-up`, and no reader works an ask out from text.
 - If the Assistant takes a hand-up back, the card goes, the red dot goes, and the line says so.
 
 ## Events: what an agent or a machine is doing
@@ -527,6 +532,12 @@ conversation closing).
 - So it can't show early (a question to the Assistant is Level 1), and can't be left behind (the answer and the
   clear are one write).
 
+**A Needs you row opens what it stands for.** A need's id is its message's id, so the row always knows its message.
+A tap opens that chat, scrolls to the asking message and highlights it for a moment. It does the same when that
+chat is already open, where today the tap does nothing (feedback fa175e12ea). The apps followed: a notification in
+Slack, GitHub or Linear opens the exact message or comment and marks it. With reduced motion the highlight shows
+without a fade.
+
 **Alerts.** One per need, when it becomes the developer's, to the devices their settings name. A message that isn't
 theirs never alerts.
 
@@ -764,6 +775,8 @@ that issue's test through the new interface.
 | A small fix after a landing decision asks for it again (b13957e95f, 9a87768324) | K: the `landing` id is what was decided |
 | A landing question past its deadline has no card with choices (1047549b13) | U |
 | A home project's question to Everything's Assistant shows as Needs you (0cae0bc0ae) | U: the owner comes from the rule alone |
+| The Assistant's ordinary reply became "asks you" with a red dot, read off its words (d712b176f6) | U: an ask to the developer is a `hand-up`, never read off words. Slice 10's test; slice 15 deletes the word list |
+| A tap on that Needs you row does nothing while its chat is open (fa175e12ea) | S: a Needs you row opens what it stands for. Slice 10's test |
 | The Assistant told a task a wrong fact about rounds or main (39014cd4bc, d7d95d86d1) | K: a message carries the facts |
 | An answer can't be recorded after the worker's turn ended (c618dd244a) | G4: `settle` needs no live recipient |
 | No way for an Assistant to propose a switch on a card (58ae1efa8c); a switch turned on with nothing saying who did it (107a5421c9) | T |
@@ -794,12 +807,12 @@ Agent state second, Delivery after. Slices 1 and 2 can run beside Needs. Each sl
 | 7 | **Conversations and `settle`.** Closing once; the need raised and cleared in the same write; several open at once; `wait-for` by id | Two different answers at once: one wins, the other is refused with what won. A crash mid-`settle`: all of it or none. A later wait doesn't hide an open question. "No answer needed" closes and clears the need |
 | 8 | **One answer to everyone.** Hand-ups over several tasks; the reviewer; the Assistant | One answer to a hand-up of three tasks: three marks, the same words. One recipient away: two Delivered, one Waiting with its cause |
 | 9 | **Held messages go on events.** The tick becomes the sweep | A message held for a working agent goes within one event of its rest, with the tick turned off in the test. A send the sweep had to start is counted |
-| 10 | **The page.** The quiet line per conversation, the marks, the tap drawn at once and rolled back when refused | Demo shots at 390 px and desktop, light and dark, by named click paths: tap, Sending, marks, fold; a refused tap rolls back; an amber line with Send again. A question to the Assistant draws no card and no red dot |
+| 10 | **The page.** The quiet line per conversation, the marks, the tap drawn at once and rolled back when refused | Demo shots at 390 px and desktop, light and dark, by named click paths: tap, Sending, marks, fold; a refused tap rolls back; an amber line with Send again. A question to the Assistant draws no card and no red dot. An Assistant's `reply` that says "up to you", with no `hand-up`, draws no Needs you row and no red dot. A tap on a Needs you row whose chat is already open scrolls to the asking message and highlights it |
 | 11 | **The service's sends move on.** The developer's chat, held and sent lines through the TypeScript twin | #657's reproductions (a reload mid-send, two tabs, a lost answer) pass through `deliver` and `state` |
 | 12 | **Other machines.** The same row pushed or pulled; a link down shown | Two throwaway cores: an answer made while the link is down arrives once when it is back; with only one direction reachable it is fetched, once |
 | 13 | **Settings travel.** `setting` to running agents with marks; `proposal` and undo. After the Settings module | A change while a task runs: its agent gets one message, and the page shows which value it runs on. Approve, Deny and Don't ask again each close the card once; undo travels as a change |
 | 14 | **Asks between projects ride on it** (agentic.md, Part 1) | agentic.md's own tests, with Delivery's marks as the ask's delivery |
-| 15 | **Delete what is left.** The five stores, the per-feature marks, the old paths | The guard test in `test/test_repo.py`: no `hc send`, `hc keys` or herdr-core status read outside the two modules |
+| 15 | **Delete what is left.** The five stores, the per-feature marks, the old paths, the word list that reads an ask off a reply | The guard test in `test/test_repo.py`: no `hc send`, `hc keys` or herdr-core status read outside the two modules, and no reader that makes a need from an agent's words |
 
 ## Where this differs from deep-modules.md
 
@@ -812,6 +825,11 @@ deep-modules.md is not changed by this task. These are the differences its next 
 - **Needs' closed list of sources gains `message`** (a message Not delivered), and a need's id is the message's id for
   the kinds that want something.
 - **The wait record of typed-asks.md becomes a view of open conversations.** Its commands stay.
+- **Needs' list of what its rebuild must fix gains two,** each with its test in slice 10:
+  - A need is raised only by `raise`, from a message that wants something. None is read off an agent's words
+    (feedback d712b176f6). The test: a `reply` that says "up to you", with no `hand-up`, gives no row from `needsOf`.
+  - A Needs you row carries its message's id, and a tap opens that message, also when its chat is already open
+    (feedback fa175e12ea). The test: the tap scrolls to the asking message and highlights it.
 
 ## Not proven here
 
