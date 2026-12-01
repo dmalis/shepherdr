@@ -30,14 +30,16 @@
     },
     "review-result": {
       "type": "object",
-      "required": ["outcome", "round", "head", "findings"],
+      "required": ["outcome", "round", "findings"],
+      "oneOf": [{"required": ["head"], "not": {"required": ["artifact"]}}, {"required": ["artifact"], "not": {"required": ["head"]}}],
       "additionalProperties": false,
       "properties": {
         "outcome": {"description": "The verdict. no-result is Shepherdr's when a reviewer ended without one, never a pass.", "$ref": "../common.schema.json#/definitions/verdict"},
         "round": {"type": "integer", "minimum": 1},
         "slot": {"type": "integer", "minimum": 1},
         "attempt": {"type": "integer", "minimum": 1},
-        "head": {"$ref": "../common.schema.json#/definitions/commit"},
+        "head": {"description": "The commit this verdict is for.", "$ref": "../common.schema.json#/definitions/commit"},
+        "artifact": {"description": "Or, for an artifact review: the artifact version this verdict is for, as the request pinned it.", "$ref": "../common.schema.json#/definitions/ref"},
         "findings": {"type": "array", "items": {"$ref": "../common.schema.json#/definitions/finding"}},
         "checked": {"description": "The prior findings this round rechecked, each still open or closed.", "type": "array", "items": {"type": "object", "required": ["finding", "closed"], "additionalProperties": false, "properties": {"finding": {"type": "string"}, "closed": {"type": "boolean"}}}},
         "not_run": {"type": "array", "items": {"$ref": "../common.schema.json#/definitions/check"}},

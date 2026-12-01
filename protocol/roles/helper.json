@@ -6,6 +6,6 @@
   "writes": "none",
   "about": "A read-only helper a worker or the Assistant starts for a second opinion or decision help. Answers one consult with a result.",
   "sends": ["result", "question", "note"],
-  "receives": ["consult", "answer", "withdrawal"],
+  "receives": ["consult", "chat", "answer", "withdrawal"],
   "subscribes": []
 }

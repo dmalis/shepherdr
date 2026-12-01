@@ -23,7 +23,11 @@
     "staff-never-to-developer": "No message from a staff sender has the developer among its recipients, whatever the kind. What reaches the developer from a task is its Assistant's hand-up, or the Needs rule's.",
     "staff-to-staff-in-its-task": "Staff writes to staff only within its own task (a reviewer's result to its worker). Across tasks it goes through the Assistant.",
     "only-the-developer-says-yes": "A conversation whose resolve_by is the developer alone, or one Who decides reserves for them now (may_settle), closes only on the developer's own resolve. No profile, kind or relayed words can stand in for it.",
-    "one-writer": "In one task at most one role with writes: code, the worker. Every other role on it is read-only."
+    "one-writer": "In one task at most one role with writes: code, the worker. Every other role on it is read-only.",
+    "developer-direct-to-staff": "The one path from the developer to staff that skips the Assistant, kept from today: a chat typed in a task's own chat or on an artifact's page reaches the agent it names, and the Assistant gets a next-turn copy. Staff answers it through its Assistant, never to the developer.",
+    "covers-close-together": "A hand-up's answer closes it and every question in its covers still open, in one write, with that answer. Delivery adds each covered question's sender as a recipient, woken as that question's wakes say, so a worker gets the developer's answer even when its Assistant is down.",
+    "re-on-inform": "On an inform, re names the message it answers or follows (a reply to a chat), not a conversation: it is checked to exist and nothing else. Its supersedes replaces an earlier fact of the same kind, sender and coalesce keys; that fact's state becomes superseded, which is a message's state, not a conversation's.",
+    "print-is-the-whole-envelope": "A message's print is its whole envelope as sent, canonical JSON: act, kind, from, to, re, supersedes, made, body, refs and payload. A retry is the same bytes; any other field changed under the same id is same-id-other-print."
   },
   "states": ["open", "accepted", "closed", "withdrawn", "superseded"],
   "delivery": {

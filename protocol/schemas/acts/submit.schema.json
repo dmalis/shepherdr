@@ -11,7 +11,9 @@
   "definitions": {
     "hand-in": {
       "type": "object",
-      "required": ["head", "base", "summary", "decided", "unproven"],
+      "required": ["summary", "decided", "unproven"],
+      "description": "A code task hands in a commit pair; a task with no commit of its own (a research task) hands in its proof artifact, pinned by version.",
+      "anyOf": [{"required": ["head", "base"]}, {"required": ["proof"], "not": {"anyOf": [{"required": ["head"]}, {"required": ["base"]}]}}],
       "additionalProperties": false,
       "properties": {
         "head": {"$ref": "../common.schema.json#/definitions/commit"},

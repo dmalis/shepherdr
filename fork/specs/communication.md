@@ -73,8 +73,10 @@ and is settled here, the protocol's shape included (the envelope, the eight acts
    - The other ways: no clock at all (an Assistant that never settles a question would hold it quietly for good,
      against promise 1), or today's several clocks (6, 12 and 24 hour limits that drop a message).
 5. **A setting changed while tasks run.**
-   - **Recommended:** it reaches every running agent it applies to at once, as one message with a mark per agent. What
-     a start fixed (which agent, model and effort) changes at that agent's next start, and the line says so.
+   - **Recommended:** it takes effect at once: Shepherdr enforces the new value from the moment it is saved. Every
+     running agent it applies to gets it as one message with a mark per agent, on that agent's next turn, coalesced
+     (decision 8). What a start fixed (which agent, model and effort) changes at that agent's next start, and the
+     line says so.
    - The other way: only tasks started later get it (today: a running task keeps its old brief).
 6. **A new word on screen: Starting.**
    - **Recommended:** an agent that has not yet taken its first message shows Starting, with since when and its
@@ -593,13 +595,40 @@ and a harness's question tool are only optional speed-ups on top.
 | **prompts** | which of its screens herdr-core reports as blocked: filled by task B on real agents | the same | not known: held until proven ([G9](#g9-the-developers-protections-hold-at-every-send)) |
 | **wait limit** | its shell tool's limit (2 minutes by default, 10 at most) | its command limit, read from its config | not known |
 
-The typed form is one header line and the body, so any model reads it the same way:
+The typed form is the same for every harness and every model: a header line, the payload's typed fields, one line
+per reference, then the body.
+
+- **`<fields>`** holds the payload exactly as its schema has it, as one line of compact JSON: option ids, the pick,
+  a head and base, a round, finding ids and levels, an artifact's version. The adapter never turns a field into
+  prose, so what the agent acts on is the value the receiver checked, and an answer names it back the same way.
+- **`<ref>`** is one line per reference: its id, pinned `rev`, size, title and summary. The agent reads it whole
+  with `shepherdr-task read <id>@<rev>`, and a ref at a rev it has read is skipped.
+- **The body** is prose for the model, never cut. Nothing the receiver must act on is only in the body.
+
+A question, a work request and a review round:
 
 ```
 <shepherdr-msg id="question:SHOP-7:1" act="ask" kind="question" from="worker:SHOP-7" re="task:SHOP-7">
-Which session library? … (options, each with what it changes; the recommended one marked)
+<fields>{"title":"Which session library?","recommended":"keep","options":[{"id":"keep","label":"Keep the current one","changes":"Two lines change"},{"id":"swap","label":"Swap it","changes":"Every login test changes"}]}</fields>
+The current one already handles refresh; swapping is only worth it for the new SSO.
+</shepherdr-msg>
+
+<shepherdr-msg id="project-ask:shop:3" act="request" kind="project-ask" from="assistant:shop">
+<fields>{"title":"Add a prices endpoint with tax","due":"before SHOP-9 lands"}</fields>
+<ref id="ask:shop:3" rev="3c3c3c3c" size="2400">Prices endpoint: what the shop needs — the fields, the cache rule, two examples</ref>
+The shop's cart needs prices with tax from the API.
+</shepherdr-msg>
+
+<shepherdr-msg id="review:SHOP-8:2:1" act="request" kind="review" from="shepherdr" re="hand-in:SHOP-8:5d6e7f8">
+<fields>{"round":2,"rounds_max":2,"slot":1,"head":"5d6e7f8","base":"9f8e7d6","since":"1a2b3c4","must_fix":"blocker","prior":[{"finding":"F1","disposition":{"finding":"F1","state":"fixed","test":"web/cart/total.test.ts"}}]}</fields>
+<ref id="diff:SHOP-8:1a2b3c4..5d6e7f8" rev="d1ff0002" size="900">1a2b3c4..5d6e7f8, 1 file — the delta since round 1</ref>
+<ref id="brief:SHOP-8" rev="b7e1c0de" size="2900">Show the order total with tax: brief — already read in round 1</ref>
+Round 2: check F1's fix and the delta only.
 </shepherdr-msg>
 ```
+
+The `<fields>` line counts toward the inline budget; a payload over the inline limit goes as a ref like any long
+text. Task E compares the typed form with today's prose on the fixtures' messages before it replaces them.
 
 **A new role speaks with no new command:** `shepherdr-task send <kind> --to <address> --re <id>` with the payload in
 a file. Today's commands (`ask`, `answer`, `ready`) become its thin wrappers, so a role added as data uses the same
@@ -648,7 +677,7 @@ One row per message, written to the outbox before the first try.
 | `kind`, `from`, `to` | From the kinds table. `to` is a list of role addresses |
 | `re` | The id of the message it answers or is about. This is what makes a conversation |
 | `body` | The whole text, and for a question its choices, each with what it changes |
-| `print` | A fingerprint of kind, recipients and body. The same id with a different print is refused |
+| `print` | A fingerprint of the whole envelope as sent, canonical JSON: act, kind, from, to, re, supersedes, made, body, refs and payload. A retry is the same bytes; the same id with any other field changed (a pick, a head) is refused, `same-id-other-print` |
 | `made`, `by` | When, and who: the developer, an agent, or the tool. `by` comes from the caller check (#750), never from a field the caller fills in |
 | `marks` | One per recipient: its state, since when, its cause, and the evidence (the terminal, the turn herdr-core returned). For a recipient on another machine also `received`: when that machine's Shepherdr wrote its own record ([Other machines](#other-machines)) |
 | `covers` | For a `hand-up`: the ids of the questions it carries |
@@ -921,8 +950,8 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
 - **One process tries a mark at a time.** A process claims the mark under the lock (`trying`, with its process id
   and start time), types, and writes the result. A claim whose process is gone is stale at once, by that fact and
   not by a timer, and its mark is `unknown`.
-- **A setting lives in another file, so its change is journaled.** The `setting` row is written first and holds the
-  new value. The settings file follows from the row, and a crash between the two is redone from the row
+- **A setting's change is recorded by Settings, never by Delivery.** Settings writes its record and the file under
+  one lock, then calls `deliver`; a crash between is redone from Settings' record, under the same id
   ([Settings](#settings-a-change-a-proposal-and-its-undo)).
 
 ### G7 Never stuck unseen
@@ -1003,7 +1032,7 @@ The send gate runs at the moment of every send, on every path, as deep-modules.m
   when they send or clear the box (#12).
 - **Every message that isn't the developer's own carries Shepherdr's mark** (#653), so no agent's line is ever read
   as "the developer wrote". One envelope does it:
-  `<shepherdr-msg id="…" kind="…" from="…" re="…" wants="…">body</shepherdr-msg>`. Today's six tags and the untagged
+  `<shepherdr-msg id="…" act="…" kind="…" from="…" re="…">`, its `<fields>`, refs and body ([the typed form](#harness-adapters)). Today's six tags and the untagged
   notices become kinds of this one (feedback 35f1316268). An Assistant's plain chat reply can then never close a
   task's question as unanswered (feedback f653d48a01).
 
@@ -1105,28 +1134,24 @@ recheck's. This part says only how a change, a proposal and an undo travel as me
   - The body holds the old value, the new value, the scope and who changed it (#774).
   - The same change is never told twice, and a round of settings lines with no real change behind it sends nothing
     (#711, #7).
-- **The row is the change's journal.** The settings file is another file, saved on its own
-  (`service/settings.ts`), so a lock can't make the two one write. The order is fixed:
-  1. The row is written, state `applying`, with the old and the new value.
-  2. The settings file is saved.
-  3. The row is marked `applied`, and its delivery starts.
-  - A crash before step 1: nothing happened. The page's tap is still Sending under its own id and makes the same
-    row.
-  - A crash after step 1 or step 2: at the next start, and at every sweep, a row still `applying` is finished from
-    what it holds, and the row is marked `applied`. A value is never saved without its message, and a message never
-    tells a value that isn't saved.
-  - **A save never goes back in `seq`.** The settings file keeps, beside each value, the `seq` of the change that
-    wrote it. Step 2, by a writer or by recovery, is one compare in the settings file's own save: the value is
-    written only if the file's `seq` for that scope and key is below the row's. Otherwise a newer change already
-    saved it, and the row is marked `applied, overtaken`: it changes no file and is typed to nobody, its marks
-    `withdrawn`, "replaced by a newer change". So writer A dying after its row, writer B saving a newer value, then
-    recovery finishing A leaves B's value in the file and in every agent.
-  - A value found in the file with no row behind it (the file edited by hand) gets its row then, with "changed
-    outside Shepherdr" as who.
-- **It goes to every running agent the change applies to,** each with its mark (decision 5): the project's Assistant,
-  and each running worker and reviewer whose effective value changed. A task's page then says which value the task
-  runs on, since when, and whether its agent has it. What Shepherdr itself enforces (review rounds, when work lands)
-  follows the live value by construction (#527); the message is for what only the agent can follow.
+- **The change's record is the Settings module's; Delivery only carries it** ([deep-modules.md, what
+  communication.md settled](deep-modules.md#what-communicationmd-settled)). One thing has one record:
+  1. Settings' `change` writes its record line and the settings file together, under the file's own lock, one
+     revision per write. That is when the change takes effect: from then on Shepherdr enforces the new value.
+  2. It then calls `deliver` with the change's own id (`setting:<scope>:<key>:<revision>`) and `seq`.
+  3. The `setting` message's row holds who was told and each mark, never the value or its history.
+  - A crash between 1 and 2: Settings' record has a change line with no `told` line. At its next read it hands
+    that change to `deliver` again, under the same id, so it is sent once (G3). Delivery keeps no journal of its own
+    and recovers nothing from its row.
+  - **A save never goes back in `seq`,** and a value found in the file with no record line (the file edited by
+    hand) gets one with "changed outside Shepherdr" as who: both are Settings' rules, at its own save.
+  - A change overtaken before it was typed is the coalescing below: its marks turn `withdrawn`, "replaced by a
+    newer change".
+- **Every running agent the change applies to gets it, on its next turn** (decisions 5 and 8): the project's
+  Assistant, and each running worker and reviewer whose effective value changed, each with its mark. It never
+  starts a turn; it is coalesced, newest per key. A task's page says which value the task runs on, since when, and
+  whether its agent has it. What Shepherdr itself enforces reads Settings' effective value, except the keys a running
+  task keeps from its brief, which Settings names (#527); the message is for what only the agent can follow.
 - **An agent never gets an older value after a newer one.** An agent follows one effective value per key, whichever
   scope it came from (a task's own value over its project's, a project's over everywhere's). So order is kept on
   that effective value, by `seq`, never by a scope's `revision`. A task's first override of a key is revision 1 of
@@ -1259,7 +1284,7 @@ Read from herdr-core 0.1.22's own help and schema (`hc --help`, each command's h
 | `project-ask` | The link between machines | `held_there`, `tell-assistant`, an outbox with 12 and 24 hour limits | agentic.md's `project_asks` on `deliver` and `_receive` |
 | `hand-in`, `review-result` | A reviewer's end as `finished` | `ready` and `reviewed`; a reviewer's words read off its screen or log | The typed commands, recorded as text first, then `deliver` |
 | `news`, `heads-up`, `nudge`, `notice` | herdr-core's own notes to a parent agent, unless `notes = false` | `.news.json` and its outbox; six tags; untagged notices | `deliver`, one envelope. herdr-core's notes stay on, as the transport's |
-| `setting` | Nothing | A note to the Assistant; a running task keeps its brief | The journaled row, then `deliver` |
+| `setting` | Nothing | A note to the Assistant; a running task keeps its brief | Settings' `change` (its record and the file), then `deliver` under the change's id |
 
 ## The six prisms
 
@@ -1484,7 +1509,7 @@ Needs first, Agent state second, Delivery after. Each task deletes the path it r
 | **L** | **Continue the hand-in:** landing answers, sent-back with the check inline, no ready again | `fixtures/review.json` end to end: one ready per candidate | H, K, the Merge gate | — |
 | **M** | **Show and send conversations** (slices 10, 11): one quiet line per conversation, its marks | Slices 10 and 11's tests | H, I | N, O |
 | **N** | **Other machines and asks between projects** (slices 12, 14) | Slices 12 and 14's tests; `fixtures/work-request.json` across two throwaway cores | E, F | M, O |
-| **O** | **Publish effective settings** (slice 13), next-turn and coalesced | Slice 13's tests; a setting change starts no turn | H, I, the Settings module | M, N |
+| **O** | **Publish Settings' committed changes** (slice 13): Settings' `change` calls `deliver` under the change's own id; Delivery holds only marks; next-turn and coalesced | Slice 13's tests; a setting change starts no turn; a stop between Settings' save and `deliver` sends the change once, from Settings' record, and Delivery's row holds no value | H, I, the Settings module | M, N |
 | **P** | **Teach and retire** (slice 15): the templates teach the acts, the old kinds and paths go | Slice 15's guard test; no template asks for a status line or a second ready | all | — |
 
 **Lanes.** A, B and C start together (and beside Needs), B after the unfork point (below). After D: E and F
@@ -1507,7 +1532,7 @@ cites this file's slices by number; each slice's task is in brackets below.
 | 10 | **The page.** (M) The quiet line per conversation, the marks, the tap drawn at once and rolled back when refused | Demo shots at 390 px and desktop, light and dark, by named click paths: tap, Sending, marks, fold; a refused tap rolls back; an amber line with Send again. A question to the Assistant draws no card and no red dot. An Assistant's `reply` that says "up to you", with no `hand-up`, draws no Needs you row and no red dot. A tap on a Needs you row whose chat is already open scrolls to the asking message and highlights it |
 | 11 | **The service's sends move on.** (M) The developer's chat, held and sent lines through the TypeScript twin | #657's reproductions (a reload mid-send, two tabs, a lost answer) pass through `deliver` and `state` |
 | 12 | **Other machines.** (N) The same row pushed or pulled through `_receive`; received and taken apart; a link down shown | Two throwaway cores: an answer made while the link is down arrives once when it is back; with only one direction reachable it is fetched, once. A row received while its agent is working shows received, not Delivered, on the sender's side. A receiver with no `_receive` gets nothing typed. With only the receiver able to reach the sender: the sender's mark goes received, then Delivered, without the sender ever calling the receiver; a report lost on the way comes with the next call, and a report heard twice changes nothing. With no other traffic: a row made while the receiver is idle with nothing open is fetched at its next sweep; the call carrying the last `taken` report fails, and the next sweep sends it again, its mark already closed on the receiver. A guard test: no send to another machine's terminal |
-| 13 | **Settings travel.** (O) `setting` to running agents with marks; the journal; `proposal` and undo. After the Settings module | A change while a task runs: its agent gets one message, and the page shows which value it runs on. Kill the process after the settings file is saved and before the row is marked applied: after a restart the value is the new one and each running agent is told once. Kill it before the file is saved: the same. Two writers on one key: A dies after its row, B saves a newer value, then recovery runs A: the file keeps B's value, A's row is `applied, overtaken`, and no agent is told A's value. Two changes of one setting while a worker is busy: when it rests it gets one message with the newest value, the older shows Withdrawn, and no older value is typed after a newer one. A project change at revision 5, then the task's own override at revision 1: the task's agent gets the override. A project change under that override sends that agent nothing; removing the override sends it the project's value. Approve, Deny and Don't ask again each close the card once; undo travels as a change |
+| 13 | **Settings travel.** (O) `setting` to running agents with marks, from Settings' committed changes; `proposal` and undo. After the Settings module | A change while a task runs: its agent gets one message, and the page shows which value it runs on. Kill the process after Settings saved the change and before `deliver`: after a restart the value is the new one and each running agent is told once, from Settings' record. Kill it before the save: nothing changed and nobody is told. Two writers on one key: the newer `seq` wins in the file (Settings' rule) and no agent is told the older value. Two changes of one setting while a worker is busy: when it rests it gets one message with the newest value, the older shows Withdrawn, and no older value is typed after a newer one. A project change at revision 5, then the task's own override at revision 1: the task's agent gets the override. A project change under that override sends that agent nothing; removing the override sends it the project's value. Approve, Deny and Don't ask again each close the card once; undo travels as a change |
 | 14 | **Asks between projects ride on it** (N) (agentic.md, Part 1) | agentic.md's own tests, with Delivery's marks as the ask's delivery. An ask to a project whose switch says None: a `declined` record on both sides and nothing typed there. An ask received while the receiving Assistant is not running: both chats show it received and not taken, with since when, and it is typed once when the Assistant is back |
 | 15 | **Delete what is left.** (P) The five stores, the per-feature marks, the old paths, the word list that reads an ask off a reply | The guard test in `test/test_repo.py`: no `hc send`, `hc keys` or herdr-core status read outside the two modules, and no reader that makes a need from an agent's words |
 

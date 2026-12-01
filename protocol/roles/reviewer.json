@@ -6,6 +6,6 @@
   "writes": "none",
   "about": "Checks a task's work with fresh eyes, one round per review request. Its result goes to its own task's worker and the Assistant.",
   "sends": ["review-result", "question", "note"],
-  "receives": ["review", "answer", "setting", "withdrawal"],
+  "receives": ["review", "chat", "answer", "setting", "withdrawal"],
   "subscribes": []
 }

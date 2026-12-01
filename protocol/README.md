@@ -37,21 +37,25 @@ A message is checked in this order, and the first failure is the answer:
 5. The sender's position is in the kind's `from`, and its profile `sends` it, else `wrong-sender`.
 6. Each recipient's position is in the kind's `to` and its profile `receives` it; staff never writes to the
    developer, and to other staff only in its own task. Else `wrong-recipient`.
-7. `re` names a known conversation, else `unknown-conversation`; the act or kind can act on it and the outcome is
+7. `re` names a known conversation (on an inform: a known message, nothing more), else `unknown-conversation`; the act or kind can act on it and the outcome is
    one its kind allows, else `wrong-target`; it is still open, else `closed`; the sender may make this move, else
    `not-allowed`; a landing answer names its exact head and base, else `stale`.
 
 ## How a message is typed into an agent
 
-One header line, then the body, whatever the harness:
+A header line, the payload's typed fields, one line per reference, then the body, whatever the harness:
 
 ```
 <shepherdr-msg id="answer:question:SHOP-7:1" act="resolve" kind="answer" from="assistant:shop" re="question:SHOP-7:1">
-Picked: keep — Keep the current one (two lines change; nothing else moves)
+<fields>{"outcome":"answered","pick":"keep"}</fields>
+Keep the current one: two lines change, nothing else moves.
 </shepherdr-msg>
 ```
 
-A reference is one line: its title, size and summary, and the command that reads it whole. Next-turn messages come
+`<fields>` is the payload exactly as its schema has it, one line of compact JSON: ids, a pick, a head and base,
+finding ids, an artifact's version. The adapter never turns a field into prose; nothing the receiver acts on is only
+in the body. A reference is one `<ref id rev size>` line with its title and summary, read whole with
+`shepherdr-task read <id>@<rev>`. The spec's "Harness adapters" shows a question, a work request and a review round. Next-turn messages come
 together, newest per key, before the next message typed to the agent or after the output of its next
 `shepherdr-task` command.
 

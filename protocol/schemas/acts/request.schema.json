@@ -30,7 +30,11 @@
     "review": {
       "description": "One round. Round 1 names the whole diff; a later round names only the diff since the head the last round read, and the last round's findings with the worker's answers. Brief and vision are the same pinned refs every round.",
       "type": "object",
-      "required": ["round", "rounds_max", "head", "base", "must_fix", "brief", "diff"],
+      "required": ["round", "rounds_max", "must_fix", "brief"],
+      "oneOf": [
+        {"description": "Code: a commit pair and its diff.", "required": ["head", "base", "diff"], "not": {"required": ["artifact"]}},
+        {"description": "A task with no commit of its own (a research task): the artifact at one version.", "required": ["artifact"], "not": {"anyOf": [{"required": ["head"]}, {"required": ["base"]}, {"required": ["diff"]}]}}
+      ],
       "additionalProperties": false,
       "properties": {
         "round": {"type": "integer", "minimum": 1},
@@ -43,6 +47,7 @@
         "brief": {"$ref": "../common.schema.json#/definitions/ref"},
         "vision": {"$ref": "../common.schema.json#/definitions/ref"},
         "diff": {"$ref": "../common.schema.json#/definitions/ref"},
+        "artifact": {"description": "What is reviewed when there is no commit: the artifact, pinned by its version as rev.", "$ref": "../common.schema.json#/definitions/ref"},
         "prior": {
           "type": "array",
           "items": {
