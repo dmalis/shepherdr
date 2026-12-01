@@ -24875,22 +24875,31 @@ class ProviderStopKept(unittest.TestCase):
             self.au.cmd_auto(self.argparse.Namespace(**{**base, **kw}))
         return out.getvalue()
 
-    def one_round(self, log_rows):
-        """One whole scheduler round (automations.one_pass): its stops and fires, the other passes left out."""
+    def write_log(self, rows):
+        log = os.path.join(self.tmp, "S1.jsonl")
+        with open(log, "w") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows))
+        return log
+
+    def one_round(self, log_rows, starting=False, by_session=False, during_feeds=None):
+        """One whole scheduler round (automations.one_pass): its stops and fires, the other passes left out. starting: its
+        run's start is in its grace; by_session: its log is found only by its agent's session (none recorded);
+        during_feeds: the log's rows once the round has read the other folders' feeds (a stop that came meanwhile)."""
         import contextlib
         import shepherdr_task.home as home
         import shepherdr_task.tick as tick
-        log = os.path.join(self.tmp, "S1.jsonl")
-        with open(log, "w") as f:
-            f.write("".join(json.dumps(r) + "\n" for r in log_rows))
+        log = self.write_log(log_rows)
+        feeds = lambda lists: (during_feeds is not None and self.write_log(during_feeds), {})[1]
         report = {"started": [], "done": [], "attention": [], "fired": []}
         m = self.mock
         patches = [m.patch.object(tick, "live_agents", lambda key: list(self.live)), m.patch.object(tick, "detail", lambda k: k),
                    m.patch.object(tick, "store_files", lambda *a: self.store_mod.store_files()),
-                   m.patch.object(tick, "agent_log", lambda t, address=None: log), m.patch.object(tick, "held_ask", lambda a: None),
-                   m.patch.object(tick, "starting", lambda t: False), m.patch.object(self.au, "STORE", self.tmp),
+                   m.patch.object(tick, "agent_log", lambda t, address=None: None if by_session else log),
+                   m.patch.object(tick, "log_by_session", lambda kind, sid: log if by_session and sid == "S1" else None, create=True),
+                   m.patch.object(tick, "held_ask", lambda a: None),
+                   m.patch.object(tick, "starting", lambda t: starting), m.patch.object(self.au, "STORE", self.tmp),
                    m.patch.object(self.au, "SEEN", os.path.join(self.tmp, "seen.json")),
-                   m.patch.object(self.au, "feeds_for", lambda lists: {}), m.patch.object(self.au, "tick_store", lambda s, r: None),
+                   m.patch.object(self.au, "feeds_for", feeds), m.patch.object(self.au, "tick_store", lambda s, r: None),
                    m.patch.object(home, "home_pass", lambda r: None)]
         patches += [m.patch.object(self.au, n, lambda *a, **k: None) for n in (
             "archive_pass", "news_pass", "end_done_pass", "memory_guard", "lost_logs_pass", "cli_check_pass", "machines_pass")]
@@ -24973,3 +24982,109 @@ class ProviderStopKept(unittest.TestCase):
         gate.settle({"folder": self.folder, "id": 1, "command": "true", "why": ["time"]}, "work", "", report)
         self.assertEqual((report["fired"], self.started), ([], []), "a check's answer started a run after its provider's stop")
         self.assertNotIn("checking", self.stored())
+
+    # ---- the review's four (round 1): each a way an automatic start still followed a stop ----
+
+    def test_run_now_keeps_an_older_lists_stop_marker(self):
+        """Upgrading: a schedule an older version paused for its provider (its `last_error` marker only). The person's Run
+        now starts its run, and the marker still holds the run that waits in the queue."""
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.schedule(next_run=self.T0)
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.round(self.T0)  # APP-1 waits in the queue
+        self.schedule(paused=True, last_error={"at": self.T0 + 1, "kind": "provider",
+                                               "message": "Paused after the provider stopped a run. Rate limited"})
+        self.clock = self.T0 + 2
+        self.assertIn("Paused after the provider stopped a run", self.said("run-now", id=a["ref"]))
+        self.assertEqual(self.started, ["APP-2"])
+        self.assertTrue(self.stored().get("provider_stop"), "Run now lost an older list's stop marker")
+        self.assertEqual(self.tick_at(self.T0 + 3), [], "the queued run started after Run now cleared the marker")
+        self.assertEqual(self.task(1)["state"], "queued")
+
+    def test_an_older_versions_stop_on_its_task_goes_on_its_paused_schedule_unless_resumed(self):
+        """Upgrading: a run an older version marked "limit" under a hand pause, with nothing on its schedule. The round's
+        scan puts the stop there (the run that waits stays queued); after the person's Resume it never comes back."""
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.schedule(next_run=self.T0)
+        self.round(self.T0)  # APP-1 runs on its time
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.round(self.T0 + 2 * self.HOUR + 1)  # APP-2 waits in the queue
+        self.auto("pause", id=a["ref"])
+        self.agent("idle")
+        self.clock = self.T0 + 3 * self.HOUR
+        self.stopped_pass(self.cut(self.LIMIT))
+        self.schedule(provider_stop=None, last_error=None)  # what an older version kept: the task's stop only
+        self.clock = self.T0 + 4 * self.HOUR
+        self.stopped_pass(self.cut(self.LIMIT))
+        self.assertEqual((self.stored().get("provider_stop") or {}).get("at"), self.T0 + 3 * self.HOUR,
+                         "a run's stop from before the upgrade never reached its schedule")
+        self.assertEqual(self.tick_at(self.T0 + 4 * self.HOUR + 1), [], "a queued run started after an older version's stop")
+        self.schedule(space=None)
+        self.auto("resume", id=a["ref"])  # the person lifts it
+        self.auto("pause", id=a["ref"])  # and pauses it by hand later on
+        self.stopped_pass(self.cut(self.LIMIT))
+        self.assertFalse(self.stored().get("provider_stop"), "a stop the person lifted came back")
+
+    def test_a_run_now_queued_before_the_stop_waits_for_resume(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1 runs
+        self.clock = self.T0 + 1
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.auto("run-now", id=a["ref"])  # APP-2, the person's, waits in the queue: no stop yet
+        self.agent("idle")
+        self.clock = self.T0 + 2
+        self.stopped_pass(self.cut(self.LIMIT))  # then APP-1 hits the plan's limit
+        self.assertEqual(self.tick_at(self.T0 + 3), [], "a Run now from before the stop started after it")
+        self.assertEqual(self.task(2)["state"], "queued")
+
+    def test_a_worker_gone_in_its_start_grace_with_a_limit_in_its_log_holds_its_schedule(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1
+        log = self.write_log([])
+        self.change(1, agents=[{"address": "t9", "agent": "claude", "argv": ["claude"], "at": self.T0, "session": "S1", "log": log}])
+        self.live[:] = []  # gone within its start's grace, its log already ending on the plan's limit
+        self.schedule(next_run=self.T0 + 1)
+        self.clock = self.T0 + 2
+        report = self.one_round(self.cut(self.LIMIT), starting=True)
+        self.assertEqual(self.task(1).get("stopped_by"), "limit")
+        self.assertEqual((report["fired"], self.started), ([], ["APP-1"]), "the next run fired during the stopped run's grace")
+
+    def test_a_worker_gone_with_its_log_found_only_by_its_session_holds_its_schedule(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1: its agent's session known, its log never recorded
+        self.live[:] = []
+        self.schedule(next_run=self.T0 + 1)
+        self.clock = self.T0 + self.HOUR
+        report = self.one_round(self.cut(self.LIMIT), by_session=True)
+        self.assertEqual(self.task(1).get("stopped_by"), "limit", "its log, found by its session, wasn't read")
+        self.assertEqual((report["fired"], self.started), ([], ["APP-1"]))
+
+    def test_a_stop_that_comes_while_the_round_reads_feeds_holds_its_fire(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1 at work, no stop yet when the round begins
+        self.agent("idle")
+        self.schedule(next_run=self.T0 + 1)
+        self.clock = self.T0 + 2
+        quiet = [{"type": "user", "message": {"role": "user", "content": "go on"}, "timestamp": "2026-11-22T10:00:00Z"},
+                 {"type": "assistant", "uuid": "u0", "timestamp": "2026-11-22T10:00:30Z", "message": {"content": [{"type": "text", "text": "On it."}]}}]
+        report = self.one_round(quiet, during_feeds=quiet + self.cut(self.LIMIT)[1:])
+        self.assertEqual((report["fired"], self.started), ([], ["APP-1"]), "a stop that came after the round's scan let a run fire")
+        self.assertEqual(self.stored()["provider_stop"]["by"], "limit")
+
+    def test_a_check_that_answers_after_its_run_hit_the_limit_starts_nothing(self):
+        """The run's limit is in its log, not yet seen by a round's scan, when the check answers."""
+        import shepherdr_task.schedule_gate as gate
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1
+        log = self.write_log(self.cut(self.LIMIT))
+        self.change(1, agents=[{"address": "t9", "agent": "claude", "argv": ["claude"], "at": self.T0, "session": "S1", "log": log}])
+        self.schedule(check="true", checking={"since": self.T0, "whys": [["time", None]]})
+        report = {"fired": []}
+        gate.settle({"folder": self.folder, "id": 1, "command": "true", "why": ["time"]}, "work", "", report)
+        self.assertEqual((report["fired"], self.started), ([], ["APP-1"]), "a check's late answer fired after its run hit the limit")
+        self.assertEqual(self.stored()["provider_stop"]["by"], "limit")

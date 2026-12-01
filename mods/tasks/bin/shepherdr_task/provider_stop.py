@@ -8,7 +8,7 @@ with no marker. So the stop is kept apart, in `provider_stop` on the schedule ({
 - **Kept whatever the pause:** written when the run stops, paused or not, and kept until the person's own Resume of
   that schedule. Nothing else clears it: not a Run now, not its space coming back, not a later error of the run.
 - **Starts nothing:** while it holds, the schedule fires nothing and a run of it that waits in the queue doesn't start
-  (one the person started with Run now does: theirs).
+  (one the person started with Run now after the stop does: theirs).
 - **Said where Resume and Run now are:** `words()` ("Stopped by Claude Code's plan limit since Tue 14:02"), in the CLI's
   answers and on the app's schedule row (auto_view's `stop`).
 
@@ -85,17 +85,35 @@ def view(a):
             "words": words(a)}
 
 
-def clear(a):
-    """The person's Resume: the stop and its marker go."""
+def adopt(a):
+    """An older list's marker alone becomes a stop of its own, before anything that rewrites `last_error` (a Run now's
+    start, its failure) can lose it."""
+    stop = of(a)
+    if stop and not isinstance(a.get("provider_stop"), dict):
+        a["provider_stop"] = stop
+
+
+def clear(a, at):
+    """The person's Resume: the stop and its marker go, and a run's stop from before `at` is theirs, lifted."""
     a.pop("provider_stop", None)
+    a["stop_lifted"] = at
     if (a.get("last_error") or {}).get("kind") == "provider":
         a.pop("last_error")
 
 
+def owed(a, t):
+    """Whether run t's provider stop, already on the task (an older version's: it kept no stop on a schedule paused by
+    hand), still belongs on schedule a: paused since, and not lifted by the person's Resume after it."""
+    return bool(a.get("paused")) and not of(a) and restricted(t.get("stopped_by"), t.get("stopped_why")) \
+        and (t.get("stopped_at") or 0) > (a.get("stop_lifted") or 0)
+
+
 def holds(s, a, t):
     """Whether queued run t of schedule a waits for the person's Resume: a provider stop holds, and the person didn't
-    start it with Run now."""
-    if not a or not of(a):
+    start it with Run now after that stop (one queued before it waits too)."""
+    stop = of(a) if a else None
+    if not stop:
         return False
-    ref = s.ref(t)
-    return not any(r.get("task") == ref and r.get("why") == "run now" for r in a.get("runs") or [])
+    ref, at = s.ref(t), stop.get("at") or 0
+    return not any(r.get("task") == ref and r.get("why") == "run now" and (r.get("at") or 0) >= at
+                   for r in a.get("runs") or [])

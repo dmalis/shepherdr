@@ -712,6 +712,7 @@ def fire(s, a, why, brief=None):
         no = fire_refusal(s, a)
         if no:
             raise Fail(no)
+    provider_stop.adopt(a)  # dmalis/shepherdr#754: an older list's stop marker outlives this start's last_error
     prompt = a.get("prompt") or ""
     if brief:
         prompt = f"{prompt.rstrip()}\n\n{brief}" if prompt.strip() else brief

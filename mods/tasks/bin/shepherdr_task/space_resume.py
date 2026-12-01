@@ -190,7 +190,7 @@ def resume(args):
         if not still:
             from . import provider_stop
             lifted = provider_stop.words(a)  # dmalis/shepherdr#754: the person's Resume lifts its provider's stop
-            provider_stop.clear(a)
+            provider_stop.clear(a, now)
             a["paused"] = False
         a["next_run"] = au.next_run(a.get("every"), now)
         s.dirty = True
