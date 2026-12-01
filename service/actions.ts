@@ -785,11 +785,17 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       // dmalis/shepherdr#51: a reply (a tapped suggested reply is one) keeps its reply-to line here too
       const q = quoteOf(b, compat, a ? compat.reader?.(a) : null);
       const words = messageBody({ text, quote: q.quote, tags: q.tags, task: q.quoteTask });
-      const r = await task(["reply", t.ref, [words, ...files].join("\n\n")], t.folder, t.machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
-      if (r.code !== 0 || out?.error) throw new Error(out?.error || r.stderr.trim().split("\n").pop() || "Its agent didn't start.");
-      return { ok: true, started: true, at: Date.now() };
+      const go = async () => {
+        const r = await task(["reply", t.ref, [words, ...files].join("\n\n")], t.folder, t.machine);
+        let out: any = null;
+        try { out = JSON.parse(r.stdout); } catch {}
+        if (r.code !== 0 || out?.error) throw new Error(out?.error || r.stderr.trim().split("\n").pop() || "Its agent didn't start.");
+        return { ok: true, started: true, at: Date.now() };
+      };
+      // dmalis/shepherdr#741: the same send asked again (a reload, Retry, its worker gone since it went in) is the same
+      // one: its kept answer, never a second reply (which would start its agent again, and carry on past a newer Stop)
+      const cid = typeof b.cid === "string" && b.cid ? b.cid.slice(0, 80) : null;
+      return cid ? once(cid, go) : go();
     }
   }
   if (b?.type === "send" && typeof b.chat === "string") {

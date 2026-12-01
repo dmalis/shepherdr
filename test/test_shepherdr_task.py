@@ -18932,6 +18932,7 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
             self.woken.append((address, text, for_task))
             return "sent"
         for target, value in (("shepherdr_task.news.send_or_hold", send_or_hold),
+                              ("shepherdr_task.news.screen_raw", lambda *a, **k: ""),   # its screen: asks nothing
                               ("shepherdr_task.review_records.answer_of",   # its own log: the answer, or none yet
                                lambda s, t, row, k: (self.answers.get(row["id"]), None, None))):
             p = mock.patch(target, value)

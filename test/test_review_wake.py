@@ -38,7 +38,7 @@ class AFinishedReviewWakesItsWorker(unittest.TestCase):
                        "foreground": {"name": "claude"},
                        "labels": {"shepherdr.role": "worker", "shepherdr.agent": "claude", "shepherdr.task": "f#1"}}
         self.hc.terms["t1"] = self.worker
-        self.sent, self.typing, self.asking = [], False, False
+        self.sent, self.typing, self.asking, self.screen = [], False, False, ""
         real = self.hc.run
 
         def run(argv, **kw):
@@ -54,6 +54,8 @@ class AFinishedReviewWakesItsWorker(unittest.TestCase):
                 # the wake goes as news (news_send: herdr-core's send, its own subprocess call, once the agent asks nothing)
                 (news, "subprocess", types.SimpleNamespace(run=lambda argv, **kw: run(argv), PIPE=None)),
                 (news, "guard", lambda *a: None), (news, "asking", lambda *a, **k: self.asking),
+                # its screen as hc attach --observe repaints it (only read)
+                (news, "screen_raw", lambda *a, **k: self.screen),
                 # the task list on disk, as the held pass reads it (asks.held_back): this harness's own, task f#1
                 (store, "store_files", lambda: ["/tasks/f.json"]), (store, "read_list", lambda p: self.store.data),
                 # tick_turn's other passes, which ask GitHub and hc of their own
@@ -341,6 +343,80 @@ class AFinishedReviewWakesItsWorker(unittest.TestCase):
         self.assertEqual((item.get("mark"), item.get("task")), (mark, "f#1"), "kept for its task's next agent")
         self.tick()
         self.assertNotIn("review_woke", self.task)
+
+    TRUST = "Do you trust the files in this folder?\r\n\r\n❯ 1. Yes, proceed\r\n  2. No, exit\r\n"
+    PERMISSION = " Bash command\r\n  rm -rf build\r\n Do you want to proceed?\r\n ❯ 1. Yes\r\n   2. No\r\n Esc to cancel\r\n"
+
+    def test_a_screen_that_asks_blocks_every_wake_whatever_its_status(self):
+        """Targeted fix 1: its status idle, but a trust screen or a permission dialog on its screen: hc send's Enter would
+        answer it. The first send waits (and is tried again), and so does a held one in the held pass."""
+        row = self.started()
+        self.answer(row, "Verdict: nothing to fix")
+        self.screen = self.TRUST
+        self.tick()
+        self.assertEqual(self.sent, [], "a trust screen: the first send waits")
+        self.assertNotIn("review_woke", self.task)
+        self.screen, self.typing = "", True
+        self.tick()   # tried again: the person writes to it now, so it is held
+        self.typing, self.screen = False, self.PERMISSION
+        mark = self.task["review_wake_held"]["mark"]
+        news.held_pass({})
+        self.assertEqual(self.sent, [], "a permission dialog: the held one waits too")
+        self.assertEqual(held_marks.state([mark]), {mark: "held"})
+        self.screen = ""
+        news.held_pass({})
+        self.assertEqual(len(self.sent), 1)
+        self.tick()
+        self.assertEqual(self.task.get("review_woke"), row["id"])
+
+    def test_a_wake_kept_when_its_worker_exited_waits_out_a_stop(self):
+        """Targeted fix 2: kept when its agent exited between two reads (not_typed), it keeps what it is about
+        (for_task) and its mark, so the person's Stop holds it too once an agent is back in that terminal."""
+        row = self.started()
+        self.answer(row, "Verdict: nothing to fix")
+        reads = {"n": 0}
+        real = self.hc.get
+
+        def get(*args):
+            k = real(*args)
+            if args[:2] == ("get", "t1"):
+                reads["n"] += 1
+                if reads["n"] >= 3:   # task_wake's, send_or_hold's, then news_send's: a shell now
+                    return dict(k, foreground={"name": "bash"})
+            return k
+        with mock.patch.object(news, "hc_json", get), mock.patch.object(reviewers, "hc_json", get):
+            self.tick()
+        with news.held_messages() as h:
+            [item] = h["t1"]
+        self.assertEqual(item.get("for_task"), "f#1")
+        self.task["state"] = "ready"
+        self.stop()
+        news.held_pass({})   # its agent is back in front there
+        self.assertEqual(self.sent, [], "stopped: the kept wake waits")
+        self.reply()
+        news.held_pass({})
+        self.assertEqual(len(self.sent), 1)
+        self.tick()
+        self.assertEqual(self.task.get("review_woke"), row["id"])
+
+    def test_a_vanished_terminal_keeps_the_wake_and_its_record(self):
+        """Targeted fix 3: its terminal gone while the wake is held: the wake stays, kept for its task's next agent, and
+        the task's record of it stays visible; never a second copy."""
+        row, mark = self.held_wake()
+        self.hc.terms.pop("t1")
+        self.worker["state"] = "exited"
+        news.held_pass({})
+        self.assertEqual(held_marks.state([mark]), {mark: "held"})
+        with news.held_messages() as h:
+            [item] = h["t1"]
+        self.assertEqual((item.get("task"), item.get("mark")), ("f#1", mark))
+        self.tick()
+        self.tick()
+        self.assertEqual(self.task.get("review_wake_held", {}).get("mark"), mark, "its record stays visible")
+        with news.held_messages() as h:
+            self.assertEqual(len(h["t1"]), 1, "never a second copy")
+        self.assertIn("is done", news.take_kept("f#1") or "")   # its next agent starts with it
+        self.assertEqual(self.sent, [])
 
     def test_an_unconfirmed_start_never_wakes_or_starts_again(self):
         """Item 1 with the tick: a start hc never confirmed is the person's: no wake for it, nothing started."""

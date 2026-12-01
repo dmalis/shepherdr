@@ -236,7 +236,9 @@ def task_wake(s, t, report, get=None, worker=None):
         wk = get("get", worker) if worker else None
     if not wk or wk.get("state") != "live" or status_word(wk) not in ("idle", "done"):
         return None   # at work (its own wait sees the end), or gone (its next agent runs reviewed): no nudge
-    from .news import hold, send_or_hold, NO_AGENT
+    from .news import hold, screen_asks, send_or_hold, NO_AGENT
+    if screen_asks(worker, wk):
+        return None   # its screen asks the person (trust, permission, a menu), whatever its status says: tried again
     names = [str(r.get("name") or r.get("address")) for r in rows] + [str(x.get("name")) for x in loose if x.get("name")]
     words, mark = done_words(names, s.ref(t)), WAKE_MARK + os.urandom(6).hex()
     # as news: only while its agent is idle and asks nothing (news_send's guards), held till then

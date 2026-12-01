@@ -569,7 +569,7 @@ def news_read(quiet):
             break
 
 
-def news_send(address, text, check=True, unheld=(), mark=None):
+def news_send(address, text, check=True, unheld=(), mark=None, for_task=None):
     """Delivers news with herdr-core's own send (paste + Enter), only while the agent is idle: never pushed into a turn
     (no key of its own, AGENTS.md "Nothing that risks a ban"). Not as a message from this terminal: no <hc from>.
     False when it can't take it now (it works, a dialog of its own is open, or the person is writing to it:
@@ -580,7 +580,7 @@ def news_send(address, text, check=True, unheld=(), mark=None):
     k = hc_json("get", address)
     f = front(k)
     if f == "shell":
-        got = not_typed(address, text, "news", k, unheld, mark=mark)
+        got = not_typed(address, text, "news", k, unheld, mark=mark, for_task=for_task)
         return "restarted" if str(got or "").startswith("restarted:") else "held" if got else False
     if f != "agent":
         return False
@@ -648,14 +648,14 @@ def person_send(address, text):
     return "sent"
 
 
-def plain_send(address, text, mark=None):
+def plain_send(address, text, mark=None, for_task=None):
     """An agent's message (hc send) to `address`, herdr-core's send alone. Never typed into a terminal whose agent isn't
     in front (SHEP-324: not_typed()): then "kept" (dmalis/shepherdr#741: held for its task's next agent, not
     delivered; truthy, as before) or "restarted:<address>" (an Assistant started with it), else False."""
     k = hc_json("get", address)
     f = front(k)
     if f == "shell":
-        return not_typed(address, text, "send", k, mark=mark) or False
+        return not_typed(address, text, "send", k, mark=mark, for_task=for_task) or False
     if f != "agent":
         return False
     from .ask_closed import sent_to
@@ -774,14 +774,37 @@ def typed_input(raw):
     return "\n".join(out).strip()
 
 
+def screen_text(raw):
+    """A repaint's (screen_raw's) visible text, one line per row."""
+    rows = screen_rows(raw)
+    if not rows:
+        return ""
+    line = lambda r: "".join(r.get(c, (" ", False))[0] for c in range(max(r) + 1)) if r else ""
+    return "\n".join(line(rows.get(i, {})).replace("\xa0", " ") for i in range(max(rows) + 1))
+
+
+def screen_asks(address, k):
+    """dmalis/shepherdr#741: its screen asks the person now, whatever its status says: a trust, sign-in or permission
+    screen, its CLI's own menu, or any numbered choice with its cursor and no input line after it. Herdr's own notice
+    (a review wake) waits while it does: hc send's Enter would answer it. Only read: nothing pressed."""
+    from .agent_menu import CURSOR_CHOICE, PROMPT_LINE, menu_of
+    from .agents import startup_reason
+    text = screen_text(screen_raw(address))
+    lines = [re.sub(r"[│┃]", " ", x).rstrip() for x in text.split("\n") if x.strip()][-20:]
+    if not lines:
+        return False
+    cli = ((k or {}).get("labels") or {}).get("shepherdr.agent") or "claude"
+    if menu_of("\n".join(lines)) or startup_reason(cli, "\n".join(lines)):
+        return True
+    cur = [i for i, x in enumerate(lines) if CURSOR_CHOICE.search(x)]
+    return bool(cur) and not any(PROMPT_LINE.search(x) for x in lines[cur[-1] + 1:])
+
+
 def on_own_menu(raw):
     """Whether this screen (screen_raw's) shows the agent's own menu open (agent_menu.py): the person's to answer."""
     from .agent_menu import menu_of
-    rows = screen_rows(raw)
-    if not rows:
-        return False
-    line = lambda r: "".join(r.get(c, (" ", False))[0] for c in range(max(r) + 1)) if r else ""
-    return bool(menu_of("\n".join(line(rows.get(i, {})).replace("\xa0", " ") for i in range(max(rows) + 1))))
+    text = screen_text(raw)
+    return bool(text) and bool(menu_of(text))
 
 
 def typing(address, k=None, there=None):
@@ -927,7 +950,7 @@ def is_assistant(k):
     return labels.get("shepherdr.role") == "coordinator" or (k or {}).get("template") in ("assistant", "coordinator")
 
 
-def not_typed(address, text, how, k, unheld=(), mark=None):
+def not_typed(address, text, how, k, unheld=(), mark=None, for_task=None):
     """A message for `address`, whose agent isn't in front (front(k) == "shell"): nothing is typed. An Assistant starts
     again on its own conversation with the message as its first (revive.restart_assistant); a task's agent's message
     is kept for the agent that restarts the task (take_kept). -> "restarted:<new address>", "kept", or None (neither:
@@ -936,7 +959,7 @@ def not_typed(address, text, how, k, unheld=(), mark=None):
     task = ((k or {}).get("labels") or {}).get("shepherdr.task")
     if task:
         if rest.strip():
-            hold(address, rest, how, task=task, **({"mark": mark} if mark else {}))
+            hold(address, rest, how, task=task, **({"mark": mark} if mark else {}), for_task=for_task)
         return "kept"
     if is_assistant(k):
         from .revive import restart_assistant
@@ -1009,8 +1032,15 @@ def send_or_hold(address, text, how="send", for_task=None, mark=None):
     if f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)) or answer_held(address):
         hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}))
         return "held"
-    got = news_send(address, text, check=False, mark=mark) if how == "news" else plain_send(address, text, mark=mark)
+    got = (news_send(address, text, check=False, mark=mark, for_task=for_task) if how == "news"
+           else plain_send(address, text, mark=mark, for_task=for_task))
     return "held" if got in ("held", "kept") else "sent" if got else None
+
+
+def wake(x):
+    """A held review wake (reviewers.WAKE_MARK, dmalis/shepherdr#741), about its task (for_task)."""
+    from .reviewers import WAKE_MARK
+    return str(x.get("mark") or "").startswith(WAKE_MARK) and bool(x.get("for_task"))
 
 
 def held_pass(report, only=None):
@@ -1035,6 +1065,11 @@ def held_pass(report, only=None):
             k = hc_json("get", addr) if items else None
             f = front(k)
             if f == "gone":
+                # dmalis/shepherdr#741: a review wake stays too, kept for its task's next agent (take_kept), so its record
+                # (the task's review_wake_held) stays visible and it is never sent a second time
+                for x in items:
+                    if not x.get("task") and wake(x):
+                        x["task"] = x["for_task"]
                 items[:] = [x for x in items if x.get("task")]
                 if not items:
                     held.pop(addr)
@@ -1063,9 +1098,13 @@ def held_pass(report, only=None):
             saw(addr, k, blocked)  # dmalis/shepherdr#597: what holds them, for the overdue list
             if blocked:
                 continue
+            seen = {}
+            # dmalis/shepherdr#741: read once, only for a review wake
+            asks_now = lambda: seen["v"] if "v" in seen else seen.setdefault("v", screen_asks(addr, k))
             for how in ("news", "send"):
                 # Stalls 2d: an answer for a task the person stopped waits until they carry it on (asks.held_back)
-                batch = [x for x in items if x.get("how", "send") == how and not held_back(x) and not waiting(x, tasks)]
+                batch = [x for x in items if x.get("how", "send") == how and not held_back(x) and not waiting(x, tasks)
+                         and not (wake(x) and asks_now())]
                 # dmalis/shepherdr#580: an answer goes first, with what waited for it after it; nothing goes before it
                 batch = first(batch)
                 if not batch or how == "send" and any(is_answer(x) for x in items):

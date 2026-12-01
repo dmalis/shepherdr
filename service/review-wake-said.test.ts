@@ -2,7 +2,7 @@
 // shepherdr-task reply) labels the worker's terminal shepherdr.said=<ms>, which carries on a review wake their Stop
 // held (reviewers.said_since). A space's Assistant gets no label; nor does a send that failed. Fake data, fake hc.
 import { afterAll, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Compat } from "./compat.ts";
@@ -65,6 +65,31 @@ test("the same send asked again (a reload, Retry) never labels it a second time"
   await act(w.hub, { type: "send", chat: "shop#2/worker", text: "carry on", cid: "said-again" }, w.compat);
   expect(w.sent.length).toBe(1);
   expect(labels().length).toBe(1);
+});
+
+test("the same send asked again after its worker exited never calls reply", async () => {
+  // a stand-in shepherdr-task first on PATH (the service gives its children process.env as it is now: spawn.ts)
+  const bin = join(dir, "bin"), log = join(dir, "task.txt");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "shepherdr-task"), `#!/bin/sh\nprintf '%s\\n' "$1" >> "${log}"\necho '{"ok":true}'\n`, { mode: 0o755 });
+  writeFileSync(log, "");
+  const pathWas = process.env.PATH;
+  process.env.PATH = `${bin}:${pathWas}`;
+  try {
+    const w = world();
+    await act(w.hub, { type: "send", chat: "shop#2/worker", text: "carry on", cid: "said-gone" }, w.compat);
+    expect(w.sent.length).toBe(1);
+    w.hub.terminals.get("t2").state = "exited";   // its worker exited: the page asks again (a reload, Retry)
+    const r: any = await act(w.hub, { type: "send", chat: "shop#2/worker", text: "carry on", cid: "said-gone" }, w.compat);
+    expect(r.ok).toBe(true);
+    expect(readFileSync(log, "utf8")).toBe("");
+    // a reply that started its agent, asked again: once
+    await act(w.hub, { type: "send", chat: "shop#2/worker", text: "go on", cid: "said-gone-2" }, w.compat);
+    await act(w.hub, { type: "send", chat: "shop#2/worker", text: "go on", cid: "said-gone-2" }, w.compat);
+    expect(readFileSync(log, "utf8").split("\n").filter((l) => l === "reply").length).toBe(1);
+  } finally {
+    process.env.PATH = pathWas;
+  }
 });
 
 test("a send without an id is labelled too", async () => {
