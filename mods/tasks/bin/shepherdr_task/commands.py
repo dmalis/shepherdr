@@ -991,6 +991,10 @@ def cmd_ready(args):
         refused = unmoved or collides or holds or unlinked or vision.ready_refusal(
             s, t, getattr(args, "vision", None), own_path(), shlex.quote(s.loc["folder"])) or (
             review_records.refusal(s, t, wt, review_refusal, carried_over) if review_records.on(t) else review_refusal(s, t, wt))
+        # dmalis/shepherdr#775: its hand-in never tells its review other than as recorded
+        from . import review_slots
+        refused = refused or (review_slots.told_wrong(t, s.name(t), [said, details]) or "").replace(
+            "Nothing was sent.", "Nothing was handed in: run ready again with its review as recorded.") or None
         # dmalis/shepherdr#388: its worktree gone with work of its own: kept as it is, as when refused (below: merged
         # already, else said that the worktree is gone), never its attention, fix asked for and progress cleared
         gone_tree = bool(wt) and not os.path.isdir(wt) and not (t.get("start") and in_base(s, t))

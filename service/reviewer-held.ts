@@ -11,6 +11,12 @@ const THEIRS = ["refused", "missing", "failed"];
 const WHY: Record<string, string> = {
   "an error": "it ended in an error, which can be its provider refusing it",
   unconfirmed: "it didn't confirm its start (Herdr couldn't tell whether it began)",
+  "cut off": "its turn was cut off",
+  "no words": "it ended with no words",
+  "not this launch": "its log is another run's",
+  "no log": "Herdr found no log of it",
+  "no answer yet": "it ended before its answer",
+  restarted: "it ended with the agent it belonged to (a restart)",
 };
 
 /** agent: its CLI's id, for the card's Try again (review-retry --reviewer); exit: how an empty end ended
@@ -42,10 +48,12 @@ export function reviewerHeld(task: any): HeldReviewer[] | null {
   for (const [a, h] of Object.entries(task.review_held ?? {}) as [string, any][]) {
     if (h && typeof h === "object" && (Number(h.at) || 0) >= since && !h.waived && THEIRS.includes(h.state)) add(a, h.why, h.exit);
   }
-  // one reviewer (no round): its newest code-round launch, when it ended so (review_without.refused)
+  // one reviewer (no round): its newest code-round launch this run, when it ended without a verdict in any way
+  // (review_records.retryable, dmalis/shepherdr#775: the same rule its Try again is taken on)
   const rows = (Array.isArray(task.review_launches) ? task.review_launches : []).filter((x: any) => x && typeof x === "object" && !x.design);
   const last = rows[rows.length - 1];
-  if (last && !last.round_id && last.state === "failed" && WHY[last.why]) add(last.agent, WHY[last.why], last.exit);
+  if (last && !last.round_id && last.state === "failed" && (Number(last.at) || 0) >= since)
+    add(last.agent ?? task.review_reviewer?.agent, WHY[last.why] ?? (said(last.why) || "it ended without a verdict"), last.exit);
   return out.length ? out : null;
 }
 

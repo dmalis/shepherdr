@@ -23,14 +23,14 @@ test("a later round's held reviewer counts; a waived or older one doesn't", () =
 });
 
 test("the one-reviewer path: its newest code launch ended in an error or never confirmed its start", () => {
-  const err = reviewerHeld(base({ review_launches: [{ agent: "codex", state: "failed", why: "an error" }] }));
+  const err = reviewerHeld(base({ review_launches: [{ agent: "codex", state: "failed", why: "an error", at: 2000 }] }));
   expect(err?.[0].who).toBe("Codex");
   expect(err?.[0].why).toContain("refusing");
-  expect(reviewerHeld(base({ review_launches: [{ agent: "codex", state: "failed", why: "unconfirmed" }] }))?.[0].why).toContain("confirm");
+  expect(reviewerHeld(base({ review_launches: [{ agent: "codex", state: "failed", why: "unconfirmed", at: 2000 }] }))?.[0].why).toContain("confirm");
   // a newer launch that ran, a design review, or a round's own launch: not held here
-  expect(reviewerHeld(base({ review_launches: [{ agent: "codex", state: "failed", why: "an error" }, { agent: "codex", state: "done" }] }))).toBeNull();
-  expect(reviewerHeld(base({ review_launches: [{ agent: "codex", state: "failed", why: "an error", design: true }] }))).toBeNull();
-  expect(reviewerHeld(base({ review_launches: [{ agent: "codex", state: "failed", why: "an error", round_id: "r1" }] }))).toBeNull();
+  expect(reviewerHeld(base({ review_launches: [{ agent: "codex", state: "failed", why: "an error", at: 2000 }, { agent: "codex", state: "done" }] }))).toBeNull();
+  expect(reviewerHeld(base({ review_launches: [{ agent: "codex", state: "failed", why: "an error", at: 2000, design: true }] }))).toBeNull();
+  expect(reviewerHeld(base({ review_launches: [{ agent: "codex", state: "failed", why: "an error", at: 2000, round_id: "r1" }] }))).toBeNull();
 });
 
 test("not at work, or the person said to go on without review: nothing held", () => {
@@ -59,6 +59,16 @@ test("an empty end says how it ended; the card's Try again names only a CLI id (
   const odd = reviewerHeld(base({ review_round: { state: "open", slots: [{ agent: "Codex; rm -rf", state: "failed" }] } }))!;
   expect(odd[0].agent).toBeUndefined();
   expect(odd[0].why).toBe("it ended without a verdict");
+});
+
+test("one reviewer that ended with no words this run waits for the person too (review_records.retryable)", () => {
+  // dmalis/shepherdr#775: the review found it got no card, so the person had no Try again for it
+  const t = base({ review_reviewer: { agent: "claude" }, review_launches: [{ agent: "claude", state: "failed", why: "no words", at: 2000 }] });
+  expect(reviewerHeld(t)).toEqual([{ who: "Claude Code", why: "it ended with no words", agent: "claude" }]);
+  expect(reviewerHeld(base({ review_launches: [{ state: "failed", why: "no log", at: 2000 }], review_reviewer: { agent: "codex" } }))?.[0])
+    .toEqual({ who: "Codex", why: "Herdr found no log of it", agent: "codex" });
+  // an earlier run's is not this run's
+  expect(reviewerHeld(base({ review_launches: [{ agent: "claude", state: "failed", why: "no words", at: 10 }] }))).toBeNull();
 });
 
 test("one agent named once", () => {

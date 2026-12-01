@@ -119,6 +119,11 @@ class PersonAsks(unittest.TestCase):
         self.refused(self.asked, "names a review that didn't pass", q="Land Sticker book?",
                      choice=["Land on Claude's review", "Hold it"])
         self.assertEqual(self.asks(), [])
+        # named by its key instead of its title: the same check (the review found the key let it through)
+        self.refused(self.asked, "it says Claude Code passed or found nothing", "Nothing was asked.",
+                     q=f"{ref}: Claude Code: passed with no findings. Land it?")
+        self.refused(self.asked, "names a review that didn't pass", q=f"Land {ref.lower()}?",
+                     choice=["Land on Claude's verdict", "Hold it"])
         self.asked("Sticker book wasn't reviewed (Claude Code ended without a verdict). Merge it unreviewed?",
                    choice=["Merge unreviewed", "Try Claude's review again"])
         self.assertEqual(len(self.asks()), 1)

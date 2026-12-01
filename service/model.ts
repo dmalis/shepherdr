@@ -476,7 +476,8 @@ export class Model {
         review: ((r) => (r?.result === "changes" || r?.verdict === "must_fix" ? "changes" : r?.waived ? null
           : task.review_round?.state === "open" && (task.review_round.at ?? 0) > (r?.at ?? 0) ? null
           : (task.review_without?.at ?? 0) > (r?.at ?? 0) ? null
-          : r?.result === "pass" || r?.result === "report" ? "passed" : null))((Array.isArray(task.reviews) ? task.reviews : []).filter((x: any) => ["report", "pass", "changes"].includes(x?.result)).pop()),
+          // dmalis/shepherdr#775: a report passed only on its recorded verdict (review_slots.reviewers, the one reader)
+          : r?.result === "pass" || (r?.result === "report" && r?.verdict === "clear") ? "passed" : null))((Array.isArray(task.reviews) ? task.reviews : []).filter((x: any) => ["report", "pass", "changes"].includes(x?.result)).pop()),
         agents: (Array.isArray(task.agents) ? task.agents : []).map((a: any) => ({ address: a.address ?? null, at: a.at ?? 0, ended: a.ended ?? null })),
         logs: (Array.isArray(task.agents) ? task.agents : []).map((a: any) => a.log).filter((x: unknown) => typeof x === "string"),
       };

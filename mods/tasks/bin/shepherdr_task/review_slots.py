@@ -316,6 +316,7 @@ def begin(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
                       **({"command": x["command"]} if x.get("command") else {"why": x.get("why")})}
                      for i, x in enumerate(r for r in t["review_reviewers"] if isinstance(r, dict))]}
     h = held(t)
+    was = {}   # dmalis/shepherdr#775: what the person's word took off hold, put back as it was if it can't start
     if go_ahead:
         # the person's --go-ahead after a round that ended with reviewers of theirs: only those they name start again
         mine = [x for x in rnd["slots"] if x.get("agent") in h]
@@ -325,7 +326,7 @@ def begin(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
             if not cmd:
                 raise Fail(f"{cli(x.get('agent'))} still can't review here: {why} Nothing was started; tell the person.")
         for x, (cmd, _, model) in zip(go, cmds):
-            h.pop(x.get("agent"), None)
+            was[x.get("agent")] = h.pop(x.get("agent"), None)
             x.update(command=cmd, model=model, go_ahead=go_ahead)   # whole (dmalis/shepherdr#598)
             x.pop("why", None)
         t["review_held"] = h
@@ -348,10 +349,18 @@ def begin(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
     _save(s)   # every slot waiting, on disk before any reviewer starts: a crash mid-start loses none (start_waiting)
     go = [x for x in rnd["slots"] if x.get("state") == "waiting"]
     first = launch(s, t, wt, rnd, rounds, go, answer=answer)
+    back = {x.get("agent"): was[x.get("agent")] for x in rnd["slots"] if was.get(x.get("agent"))
+            and x.get("state") == "failed" and not x.get("unsure")}
+    if back:
+        t["review_held"] = {**held(t), **back}   # refused stays refused, its exit kept: only a start that began replaces it
     if go and not any(x.get("state") in ("running", "starting") or x.get("unsure") for x in rnd["slots"]) and first:
         t.pop("review_round", None)   # an unconfirmed start keeps its round: it may have begun
         s.dirty = True
         raise first   # nothing started (no base here, a reviewer by that name already running): no round, as before
+    for x in rnd["slots"]:
+        if x.get("agent") in back:
+            x.update(state=back[x["agent"]].get("state"), why=back[x["agent"]].get("why"),
+                     **({"exit": back[x["agent"]]["exit"]} if back[x["agent"]].get("exit") else {}))
     hold_theirs(t, rnd)
     s.dirty = True
     return rnd
@@ -597,6 +606,7 @@ def advance(s, t, wt, rnd, args, rounds, again, ht, head, out):
             if not cmd:
                 raise Fail(f"{cli(x.get('agent'))} still can't review here: {why} Nothing was started; tell the person.")
         h = held(t)
+        before = [(x, dict(x), h.get(x.get("agent"))) for x in mine]   # dmalis/shepherdr#775: kept if it can't start
         for x, (cmd, _, model) in zip(mine, cmds):
             x.update(tries=0, command=cmd, model=model)
             for k in ("waived", "was", "why"):
@@ -604,7 +614,15 @@ def advance(s, t, wt, rnd, args, rounds, again, ht, head, out):
             h.pop(x.get("agent"), None)
         t["review_held"] = h
         first = launch(s, t, wt, rnd, rounds, mine, answer=None, go_ahead=go)
+        for x, old, hx in before:
+            if x.get("state") == "failed" and not x.get("unsure"):
+                x.clear()
+                x.update(old)   # refused stays refused, its exit kept: only a start that began replaces it
+                if hx:
+                    t["review_held"] = {**held(t), x.get("agent"): hx}
         if not any(x.get("state") == "running" for x in mine) and first:
+            s.dirty = True
+            _save(s)
             raise first
     done = step(s, t, rnd, getattr(args, "report", None))
     _save(s)   # each slot's result is kept before its reviewer is ended or started again
@@ -864,7 +882,7 @@ PASS = re.compile(r"\b(pass(ed|es)?|no (must-fix )?findings|nothing to fix|found
 # "didn't pass", "never passed", "not approved": no claim
 NEG = re.compile(r"\b(not|never|didn't|did not|doesn't|isn't|wasn't|hasn't|cannot|can't|won't|without|before)\W+(\w+\W+)?$",
                  re.I)
-REVIEW = re.compile(r"\b(review|reviews|reviewer|reviewers|reviewed)\b", re.I)
+REVIEW = re.compile(r"\b(review|reviews|reviewer|reviewers|reviewed|verdict|verdicts|findings)\b", re.I)
 LAND = re.compile(r"\b(merge|merged|merging|land|lands|landing|ship|hand it in|accept)\b", re.I)
 
 
@@ -890,7 +908,8 @@ def false_claims(t, *texts):
         return []
     out = []
     for text in texts:
-        for part in re.split(r"(?<=[.!?;:\n])\s+|\s+[—–]\s+", str(text or "")):
+        # never split at ":": "Claude Code: passed" keeps its reviewer's name
+        for part in re.split(r"(?<=[.!?;\n])\s+|\s+[—–]\s+", str(text or "")):
             if not _claims_pass(part):
                 continue
             named = [x for x in xs if _mentions(part, x["agent"])]

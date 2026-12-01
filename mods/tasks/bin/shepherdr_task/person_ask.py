@@ -24,6 +24,7 @@ Nothing here reads a screen, answers an agent's own prompt or types into an agen
 send to an Assistant that rests (AGENTS.md "Nothing that risks a ban")."""
 
 import os
+import re
 import secrets
 
 from .durable import SaveError
@@ -212,12 +213,13 @@ def cmd_ask_person(args):
     try:
         with open_store(args, wait=LOCK_WAIT) as s:
             prune(s, at)
-            # dmalis/shepherdr#775: a task this card names by its title is told as its review was recorded
+            # dmalis/shepherdr#775: a task this card names, by its title or its key, is told as its review was recorded
             from . import review_slots
             said = " ".join([q, why, *choices]).casefold()
             for t in s.data.get("tasks") or []:
                 title = words(t.get("title")).casefold()
-                if t.get("state") in ("running", "ready", "merging") and len(title) >= 4 and title in said:
+                named = (len(title) >= 4 and title in said) or re.search(rf"\b{re.escape(s.ref(t).casefold())}\b", said)
+                if t.get("state") in ("running", "ready", "merging") and named:
                     wrong = review_slots.told_wrong(t, s.name(t), [q, why], choices)
                     if wrong:
                         raise Fail(wrong.replace("Nothing was sent.", "Nothing was asked."))

@@ -224,7 +224,7 @@ export const tasks: Task[] = [
     // dmalis/shepherdr#741: a reviewer refused on its first review: its card in the task's pane, while it works
     reviewerHeld: [{ who: 'Codex', why: 'it ended in an error, which can be its provider refusing it', agent: 'codex' },
       // dmalis/shepherdr#775: an empty end says how it ended, never "no findings"; each has the person's Try again
-      { who: 'Claude Code', why: 'it ended with no words', agent: 'claude', exit: 'ran 41 s; Herdr says its terminal had ended (exit code 0); its last words: “Error: 429 rate limited”' }] }),
+      { who: 'Claude Code', why: 'it ended with no words', agent: 'claude', exit: 'ran 4 s; Herdr says its terminal had ended (exit code 0); its last words: “Claude Code / Error: 429 rate limited”' }] }),
   // #1441: its agent stopped at Claude Code's folder-trust screen
   task('BLOG-12', 'Add an RSS feed', P.blog, 'need', { needsAt: NOW - 3 * min, report: { msg: 'A reviewer asks to trust this folder', paused: true } }),
   task('BLOG-11', 'Newsletter signup form', P.blog, 'need', { needsAt: NOW - 12 * min, stopped: { by: 'error', why: 'its session ended' }, report: { msg: 'Adding the form', progress: 45, paused: true } }),

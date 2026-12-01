@@ -5,6 +5,7 @@
   "files": [
     "mods/tasks/bin/shepherdr_task/review_slots.py",
     "mods/tasks/bin/shepherdr_task/review_records.py",
+    "mods/tasks/bin/shepherdr_task/review_log.py",
     "mods/tasks/bin/shepherdr_task/asks.py",
     "mods/tasks/bin/shepherdr_task/person_ask.py",
     "mods/tasks/bin/shepherdr_task/commands.py",
@@ -12,6 +13,7 @@
     "mods/tasks/bin/shepherdr_task/cli.py",
     "service/actions.ts",
     "service/main.ts",
+    "service/model.ts",
     "service/voice-data.ts",
     "service/reviewer-held.ts",
     "web/shared/types.ts",
@@ -26,9 +28,12 @@
     "test/test_landing.py",
     "test/test_hand_up.py",
     "test/test_person_ask.py",
+    "test/test_ready_review.py",
+    "test/test_answer_first.py",
     "test/test_shepherdr_task.py",
     "service/reviewer-held.test.ts",
     "service/reviewer-retry.test.ts",
+    "service/review-slots.test.ts",
     "web/plugins/tasks/reviewer-held.test.tsx"
   ]
 }
