@@ -965,6 +965,11 @@ def cmd_ready(args):
             raise Fail(after_merge.ready_words(s, t, after))
         from . import review_records  # dmalis/shepherdr#4: its reviewer's own verdict on the final commit
         from . import vision  # dmalis/shepherdr#581: while its start's vision is used, its answers are required
+        # a ready again with no --vision (a hand-back's command as it is): the last hand-in's answers, said below
+        reused = vision.last_answers(t, getattr(args, "vision", None))
+        if reused:
+            also = ", summary and details" if not (said or details) else "" if said else " and summary"
+            reused = f"{s.name(t)}: reused the vision answers{also} of its last hand-in; give --vision to change them."
         refused = unmoved or collides or holds or unlinked or vision.ready_refusal(
             s, t, getattr(args, "vision", None), own_path(), shlex.quote(s.loc["folder"])) or (
             review_records.refusal(s, t, wt, review_refusal, carried_over) if review_records.on(t) else review_refusal(s, t, wt))
@@ -1025,6 +1030,8 @@ def cmd_ready(args):
         handed = vision.handed_in(before, t, mark=not (refused or gone_tree))
     if refused:
         raise Fail(refused)
+    if reused:
+        print(reused, file=sys.stderr, flush=True)
     saved = AfterSave(open_store(args))   # dmalis/shepherdr#370: its Feedback ties only once this hand-in is saved
     with saved as s:
         t = s.find(args.id)

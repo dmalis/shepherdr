@@ -436,6 +436,75 @@ class Ready(Base):
         self.assertNotIn("Old one.", d)
         self.assertEqual(d.count("Before ready:"), 1)
 
+    def again(self, vision=None, summary=None, details=None):
+        """Ready as a hand-back's message gives it: no --summary, --details or --vision unless named."""
+        import contextlib
+        import io
+        args = argparse.Namespace(id="SHEP-1", json=True, folder=None, summary=summary, details=details, proof=None,
+                                  pr=None, agents_md=None, nothing=False, told=None, pr_title=None, pr_body=None,
+                                  draft=False, issue=None, vision=vision)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            self.commands.cmd_ready(args)
+        return err.getvalue()
+
+    def handed_back(self):
+        """Handed back after a merge conflict or a failing check: Working again, with a fix committed."""
+        from shepherdr_task.commands import back_to_work
+        back_to_work(self.store, self.task, "its branch conflicts with main", "Fixing: a conflict")
+        self.task["state"] = "running"
+        self.commit(self.wt, "fix", "b.txt")
+
+    def test_a_ready_again_after_a_hand_back_reuses_the_last_answers_summary_and_details(self):
+        # feedback c4ed833616, 7b24601953: the hand-back's ready command, as it is, goes through on the answers given
+        self.put(self.wt, "VISION.md", TEXT)
+        self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        self.task["state"] = "running"
+        self.commit(self.wt, "work", "a.txt")
+        self.ready("Serves the calm promise.\nHides nothing.")
+        card = self.task["details"]
+        self.handed_back()
+        said = self.again()
+        self.assertEqual(self.task["vision_answers"], ["Serves the calm promise.", "Hides nothing."])
+        self.assertEqual(self.task["summary"], "Done")
+        self.assertEqual(self.task["details"], card)
+        self.assertEqual(self.task["details"].count("Before ready:"), 1)
+        self.assertEqual(said.strip(), "\"Flow\": reused the vision answers, summary and details of its last hand-in; "
+                                       "give --vision to change them.")
+
+    def test_a_first_ready_still_asks_for_the_answers_and_reuses_nothing(self):
+        self.put(self.wt, "VISION.md", TEXT)
+        self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        self.task["state"] = "running"
+        self.commit(self.wt, "work", "a.txt")
+        with self.assertRaises(Fail) as e:
+            self.again(summary="Done")
+        self.assertIn('its 2 "Before ready" questions', str(e.exception))
+        # a refused hand-in's answers are no last hand-in's: still asked for
+        with self.assertRaises(Fail):
+            self.ready("Only one.")
+        with self.assertRaises(Fail) as e:
+            self.again(summary="Done")
+        self.assertIn('its 2 "Before ready" questions', str(e.exception))
+        self.assertNotIn("vision_answers", self.task)
+
+    def test_a_new_vision_on_a_ready_again_wins_and_an_empty_one_is_refused(self):
+        self.put(self.wt, "VISION.md", TEXT)
+        self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        self.task["state"] = "running"
+        self.commit(self.wt, "work", "a.txt")
+        self.ready("Old one.\nOld two.")
+        self.handed_back()
+        with self.assertRaises(Fail) as e:
+            self.again(vision="")   # given, so never the last ones: refused as today
+        self.assertIn('its 2 "Before ready" questions', str(e.exception))
+        said = self.again(vision="New one.\nNew two.", summary="Fixed the conflict")
+        self.assertNotIn("reused", said)
+        self.assertEqual(self.task["vision_answers"], ["New one.", "New two."])
+        self.assertIn("1. New one.", self.task["details"])
+        self.assertNotIn("Old one.", self.task["details"])
+        self.assertEqual(self.task["summary"], "Fixed the conflict")
+
     def test_numbered_answers_on_one_line_are_read_as_each_question_s_answer(self):
         # dmalis/shepherdr#690: "1. … 2. …" on one line is two answers, kept and shown as a line each would be
         self.put(self.wt, "VISION.md", TEXT)

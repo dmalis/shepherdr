@@ -565,10 +565,24 @@ def seen_by_worker(t, given):
     return got
 
 
+def last_answers(t, given):
+    """A ready with no --vision after a hand-in that went through (handed back after a conflict or a failing check, its
+    hand-back's ready command as it is): that hand-in's answers, reused, or None. A first ready, or one given --vision
+    (even ""), never reuses them."""
+    v = kept(t)
+    if given is not None or not v or v.get("state") != "used" or not on():
+        return None
+    last = [str(a) for a in (t.get("vision_answers") or []) if str(a).strip()]
+    need = int(v.get("questions") or 0) or 1
+    return last if len(last) >= need else None
+
+
 def ready_refusal(s, t, given, ht, folder):
     """Why ready refuses this hand-in for its vision answers, or None. Only while the vision its start kept is used."""
     v = kept(t)
     if not v or v.get("state") != "used" or not on():
+        return None
+    if last_answers(t, given):
         return None
     answers = answers_of(given, need_of(t))
     need = int(v.get("questions") or 0) or 1
