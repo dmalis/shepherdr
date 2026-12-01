@@ -80,7 +80,9 @@ ul { padding-left: 20px; }
 .t { font-variant-numeric: tabular-nums; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 15px; }
-th, td { text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th, td { text-align: left; padding: 6px 12px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: normal; }
+th, td:first-child { white-space: nowrap; }
+.probs li { margin-bottom: 8px; }
 code { font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
 details { border-top: 1px solid var(--line); padding: 10px 0; }
 summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; gap: 8px; }
@@ -126,11 +128,10 @@ def page(out):
     if data.get("notes"):
         body.append(_list("Notes", [esc(n["what"]) for n in data["notes"]]))
     if findings:
-        body.append("<h2>Problems found</h2><div class='scroll'><table><thead><tr><th>Problem</th><th>Recorded as</th>"
-                    "<th>Seen in</th></tr></thead><tbody>" +
-                    "".join(f"<tr><td>{esc(x['what'])}</td><td><code>{esc(x['ref'])}</code></td>"
-                            f"<td>{esc(', '.join(x.get('setups') or []))}</td></tr>" for x in findings) +
-                    "</tbody></table></div>")
+        body.append("<h2>Problems found</h2><ul class='probs'>" +
+                    "".join(f"<li>{esc(x['what'])}<br><span class='muted'><b>{esc(x['ref'])}</b>"
+                            f"{' · seen in ' + esc(', '.join(x['setups'])) if x.get('setups') else ''}</span></li>"
+                            for x in findings) + "</ul>")
     body.append("<h2>Each setup</h2>")
     for s in setups:
         v = _v(s)
