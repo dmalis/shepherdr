@@ -21,7 +21,8 @@ it; when each step is built, and in which layer, is here.
 
 **Contents**
 
-- [1. The aim](#1-the-aim), then [the words](#the-words)
+- [1. The aim](#1-the-aim), then [the words](#the-words) and [the stack](#the-stack): who owns state, the web
+  app, Bun, storage
 - [2. The layers, in order](#2-the-layers-in-order): the table, why this order, where each module's steps land,
   then one section per layer
 - [3. Every open issue in "4 · Core rebuild", placed](#3-every-open-issue-placed)
@@ -41,7 +42,7 @@ They own it, the Assistant runs it like a CEO, workers build, reviewers check. I
 | **Agnostic** | Of coding agents and providers (Claude Code and Codex today; more CLIs, direct model calls, providers such as DeepSeek later), and of roles (researcher, advisor, judge later) | The contract (2) makes a role a file; harness adapters (6) make a harness one adapter; the two ports (3b) and the store's port (5) put every outside thing behind one seam. [Part 6](#6-agnostic-and-agentic-made-concrete) has the recipes |
 | **Customizable** | Switches, plugins, scripts and project files make it the developer's own | The settings declaration (3c) makes a switch one row; the gates (8, 13, 15) read every decision from switches; Settings' write side (17) |
 | **Agentic** | Settings changed by talking; an agent's proposal shown for Approve / Deny / Don't ask again; each undoable | Settings' write side and its travel (17); asks between projects (16); the typed acts every agent speaks (2, 9) |
-| **Consistent** | One typed vocabulary between all agents, one module per concern, one way to do each thing | The contract (2); one module per concern with its guard test in every layer; the old paths deleted per layer and the last ones in 18 |
+| **Consistent** | One typed vocabulary between all agents, one module per concern, one way to do each thing | The contract (2); one owner of state (5b, [The stack](#the-stack)); one module per concern with its guard test in every layer; the old paths deleted per layer and the last ones in 18 |
 
 **The method** (#850 and the developer's "how the rebuild goes", #774): the strangler fig. Today's behaviour is
 pinned by tests and measured first (layer 1). Communication comes first, then each layer on the one below. Each
@@ -74,6 +75,128 @@ interface, seam, adapter, depth). This plan adds:
   the scenarios the layer touches plus one smoke run, its token cost beside its verdict (#774, 2026-12-01). It runs
   only for a layer that changes what runs.
 - **Ratchet:** the counts of code lines and duplicated lines, per tree, that may only go down from layer 1's count.
+- **The owner:** the one long-running process on a machine that writes its state (the task store, the conversation
+  store, Needs, settings) and serves it to the CLI and the service over a local API ([The stack](#the-stack)).
+
+## The stack
+
+The developer's direction (2026-12-01): always the industry standard and mature libraries. Each choice below says
+what the industry does, what fits a tool one developer runs on a few machines, and what moving costs. The layers
+below build to it; no layer rewrites a language's code wholesale. Who owns state and Bun are decided; the library
+picks under "The web app" and "Storage", and each layer's Libraries line, are proposed until the library research
+(storage formats, the service's, the Python side's and the web app's libraries, protocol tooling) is folded in.
+
+### Where state lives, and who owns it
+
+**Today** two programs in two languages read and write the same files: the Python engine (`shepherdr_task`, about
+57,000 lines: the scheduler and every `shepherdr-task` command) and the TypeScript service (about 70,000 lines with
+the web app; `service/settings.ts`, `sync.ts`, `asks.ts`, `alert-ledger.ts` and others write state too). Each
+command starts cold and rebuilds what it needs from the files: `shepherdr-task` starts in 0.2 s and `list` takes
+0.9 s (measured 2026-12-01). The costs show in the specs: "task list busy" 94 times, writes that skip the lock
+(#734), a second settings writer, and a "TypeScript twin" of every rule the page needs (`effective`, `deliver`,
+Needs).
+
+**What the industry does:** one long-running process owns the state, and every other program is its client over a
+local API. The Docker CLI talks to `dockerd` over its REST API on a Unix socket
+([Docker architecture](https://docs.docker.com/get-started/docker-overview/#docker-architecture)); in Kubernetes
+only the API server touches etcd, and `kubectl` and every controller go through it
+([Kubernetes components](https://kubernetes.io/docs/concepts/overview/components/)); the `tailscale` CLI drives
+`tailscaled` through its LocalAPI on a socket ([Tailscale CLI](https://tailscale.com/docs/reference/tailscale-cli));
+`systemctl` asks systemd over D-Bus. Git is the known exception, files and lock files with no daemon, and it works
+because each command is short and one program in one language owns the format.
+
+**Decided: one owner, in Python.** The scheduler, already long-running on every machine that runs tasks and kept up
+by systemd or launchd, grows into **the owner**: the one process that writes the task store, the conversation store,
+Needs and settings, and serves a local API (JSON over HTTP on a Unix socket in the state folder, as Docker and
+Tailscale do; the standard library's `asyncio` server, so the zipapp stays dependency-free). The `shepherdr-task`
+CLI becomes its thin client. The service becomes the web adapter: HTTP, the WebSocket, the page's files, sign-in
+and push; it asks the owner for writes and subscribes to its change feed, and keeps only its own web state (its
+token, push subscriptions, media).
+
+- **Why Python, not TypeScript:** the decisions already live in Python (the gates, the review ledger, landing, the
+  scheduler), the specs already make Python the one writer of the conversation store and settings, and Python
+  runs on every machine with nothing to install (`install.sh` needs only `python3`). An owner in TypeScript would
+  mean porting 57,000 lines: the rewrite the developer ruled out. The web app stays TypeScript, as every browser
+  page must. One language owns state; one language draws it.
+- **What it fits:** one owner per machine, small data (hundreds of tasks), a socket only that user can open. Reads
+  come from memory, so `list` stops rebuilding from files; a thin client imports almost nothing, so a command
+  starts in well under 0.2 s (layer 1 measures both; the owner's design note sets the targets).
+- **Sandboxed agents:** Codex workers already run their `shepherdr-task` commands escalated, outside the sandbox
+  (`launch.py`, `OWN`), so they reach the socket; reviewers run none. Nothing new is loosened.
+- **When the owner is down:** the supervisor restarts it and install health (layer 4) checks it. Reads fall back to
+  the files, read-only (as reads take no lock today); a write is refused with words, never done around the owner.
+  A down owner is visible, which two writers racing never were.
+- **Cost of moving:** spread over the layers below, module by module, each behind its interface. The local API is
+  the command table layer 3b makes; each layer's module moves its writes into the owner when it is rebuilt; the
+  TypeScript twins are never built. The owner is a single point of failure, paid for with supervision and the
+  read-only fallback.
+- **Turned down:** keep both writers and harden the locks (git's model: fixes the races but keeps every rule twice,
+  in two languages); the owner in the Bun service (a rewrite of the engine); a broker or database server (more to
+  install and run than a few machines need).
+
+How it moves, step by step:
+
+| Layer | The owner gains |
+|---|---|
+| 3b | The command table the local API will serve, and the two ports (herdr-core, GitHub) it takes as arguments |
+| 3c | `effective` in Python only; the page reads it through `config --json`, never a TypeScript twin |
+| 5 | **The owner and its local API** (5b, after the store): the task store's one writer runs in it; `list`, `show` and `status` answer from memory; the CLI's task commands call it, with the read-only fallback |
+| 7 | The conversation store's one writer; the service reads through the owner's API and change feed (the bridge layer 1 measures) |
+| 9, 10 | `deliver`, `settle` and Needs' writes; the CLI's send commands call the owner |
+| 12 | The service's sends call the owner's `deliver`; the page's revisioned patches come from its change feed |
+| 17 | Settings' one writer, `setting` commands, the change record |
+| 18 | The last direct state write outside the owner goes; a guard test in `test/test_repo.py` fails on any (no service file and no CLI command writes the stores) |
+
+### The web app
+
+- **Keep React and Vite.** Both are the industry's default for a single-page app (React 19, Vite 8 here); nothing
+  is gained by moving.
+- **Headless primitives for dialogs, menus, popovers, listboxes and tooltips-free hover cards: React Aria
+  Components,** when the page layer (12) is rebuilt. Today about 15 dialogs and menus are hand-built across 16
+  files, each with its own focus, Escape and outside-click handling. A headless library gives the
+  [WAI-ARIA patterns](https://www.w3.org/WAI/ARIA/apg/patterns/), focus management, touch and screen-reader behaviour
+  with no styles of its own, so `web/src/ds.css` and docs/design.md's tokens stay. React Aria is Adobe's, with the
+  most complete accessibility and touch handling, and styles through plain CSS and data attributes
+  ([React Aria](https://react-spectrum.adobe.com/react-aria/)). Considered: Radix Primitives (the most used, but
+  its maintenance has slowed, and shadcn/ui made Base UI its default for new projects in July 2026,
+  [shadcn changelog](https://ui.shadcn.com/docs/changelog/2026-07-base-ui-default)); Base UI (the Radix and
+  Material UI authors' successor, stable since 1.0, the runner-up: lighter, but younger). Layer 12's design note
+  confirms the pick against the bundle budget in docs/design.md.
+- **shadcn/ui and Tailwind: not adopted.** shadcn copies pre-styled components into a project and styles them with
+  Tailwind classes ([shadcn/ui](https://ui.shadcn.com/docs)); Shepherdr has its own design system, tokens and
+  `test/test_design.py` counts, so adopting it would restyle every screen for no gain to the developer. Its
+  pattern (own the component code, a headless library underneath) is the one followed.
+- **Cost of moving:** per component in layer 12, each replaced through its interface with its tests; the page
+  shrinks by the hand-built focus and dismiss code.
+
+### Bun or Node for the service
+
+- **The industry's standard server runtime is Node** (its LTS lines). Bun is younger, MIT-licensed, and since
+  December 2025 owned by Anthropic, which builds Claude Code on it and keeps it open source
+  ([Bun joins Anthropic](https://bun.com/blog/bun-joins-anthropic)).
+- **Decided: keep Bun.** It runs TypeScript with no build step and brings the test runner, bundler and SQLite
+  driver the repo uses; the installer already installs it. Moving would touch about 230 Bun-specific calls in 21
+  service files (`Bun.spawn`, `Bun.serve`, `Bun.sleep`, `Bun.file`) and every `bun test` file, for no gain the
+  developer would see.
+- **Keeping the move cheap:** with one owner, the service shrinks to the web adapter, so less depends on the
+  runtime. New code uses web-standard APIs (`Request`, `Response`, `WebSocket`, `fetch`) and spawns only through
+  `service/spawn.ts`, so a move to Node, if Bun ever fails us, is one adapter and a test runner. The MCP bundle
+  already builds for Node.
+
+### Storage
+
+- **The conversation store: SQLite,** as communication.md chose, through Python's standard `sqlite3`, written only by
+  the owner. It is the industry's standard embedded database for local application state
+  ([Appropriate uses for SQLite](https://www.sqlite.org/whentouse.html)); one writer is exactly its strength. With one
+  owner the service never opens the file, so `bun:sqlite` (and Node's `node:sqlite`, still a release candidate,
+  [Node.js docs](https://nodejs.org/api/sqlite.html)) is not needed.
+- **The task store: JSON files under one writer** (layer 5), human-readable and already migrated twice. Once the
+  owner holds both stores, moving tasks into the same SQLite database is a choice for the checkpoint, made on layer
+  1's numbers, not before.
+- **Settings: a JSON file the person can read, plus the JSON Lines change record** (agentic.md): the format editors,
+  VS Code among them, use for settings, written only by the owner.
+- **Turned down:** a database server (PostgreSQL and the like: a service to install and run on every machine);
+  an ORM (a few tables; plain SQL with numbered migrations is the standard for an embedded store).
 
 ## 2. The layers, in order
 
@@ -86,7 +209,7 @@ merges. Layers 1, 2 and 3a measure, write rules in code or read only, and may me
 | 2 | The contract | #828 | Opus, 5 | — | 1, 3a, 4 |
 | 3 | Prepare the modules: 3a Needs read-only, 3b the split and the two ports, 3c Effective settings' read side, 3d the start intent | #829 | 3a Sonnet 3; 3b Sonnet 3; 3c Opus 3; 3d Sonnet 3 | 3a: —. 3b: 1's harness and ratchet. 3c, 3d: 3b | 3a with 1, 2. 3c with 3d |
 | 4 | Install health | #846 | Sonnet, 3 | #848's install step | 1, 2, 3 |
-| 5 | The task store | #844 | Opus, 3 | 3b | 6, 8 |
+| 5 | The task store, then the owner (5b) | #844 | Opus, 5 | 3b, 4 (for 5b) | 6, 8 |
 | 6 | Agent state and the harness adapters | #830 | Opus, 5 | 3b | 5, 8 |
 | 7 | Alerts, then the outbox | #831 | Opus, 5 | 2, 3a, 5 | 8 |
 | 8 | The Review ledger, then the Merge gate's foundations | #832 | Opus, 5 | 3b, 3c | 5, 6, 7 |
@@ -185,7 +308,8 @@ Each layer section below lists only what is its own. Every layer also:
 ### Layer 1: Baseline, and the ratchet (#827)
 
 - **Builds:** a throwaway timing harness for: an answer, a prompt, a task start, a review, a check, a settings
-  change, a reconnect; plus the bridge measurement (how the service reads the conversation store). And the ratchet:
+  change, a reconnect; plus the bridge measurement (how the service reads the conversation store), and a thin
+  client's start beside `shepherdr-task`'s and `list`'s today ([The stack](#where-state-lives-and-who-owns-it)). And the ratchet:
   a count of code lines and duplicated lines per tree (`mods/tasks`, `service`, `core`, `web`), checked in CI, that
   may only go down. Replaces nothing.
 - **Interface:** `test/timing.py`'s flows, each giving p50, p95, idle reads, bytes and agent turns, run on a
@@ -196,7 +320,8 @@ Each layer section below lists only what is its own. Every layer also:
   resume" flows with agent turns; a review round as a flow; a "snapshot is current" case in reconnect (#704);
   prompt size per round recorded.
 - **Proof:** before numbers for every flow; the bridge's p95 commit to render, with its verdict written down (the
-  bridge stays within 250 ms, or the service reads with `bun:sqlite`); the ratchet's first counts. No cheap
+  bridge, a call to the owner's local API, stays within 250 ms, or the owner pushes changes on its feed instead of
+  being asked; the service never opens the database); the ratchet's first counts. No cheap
   end-to-end run: nothing it adds is called.
 - **Libraries:** Python's `time.perf_counter` and `statistics.quantiles`, Bun's own timer (chosen: stdlib, the
   harness drives real child processes). hyperfine, mitata, tinybench considered: microbenchmarks, not flows. For
@@ -245,8 +370,9 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   move to the in-memory adapters.
 - **3c, Effective settings' read side:** `lib/settings-schema.json`, one row per key (values, default, words,
   scopes, who may change it, enforced or advice, its group); `effective(s, subject, key) -> (value, source,
-  kept_from)` in Python and its TypeScript twin; `config --json` and the app's rows from it (agentic.md, steps 1
-  and 2). Deletes the mirror files and each row component's own values and words.
+  kept_from)` in Python only; `config --json` and the app's rows from it, the service reading through it, never a
+  TypeScript twin (agentic.md, steps 1 and 2; [The stack](#where-state-lives-and-who-owns-it)). Deletes the mirror
+  files and each row component's own values and words.
 - **3d, the start intent:** `add --start` adds and starts in one write; a plain `add` records no intent and its row
   says "Not started" and who added it (decision 7). The Start gate's first entry.
 - **Must add (#829):** a status line is never a need, counts differ from today's only by named fixes (#715, #702);
@@ -281,10 +407,14 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
 - **Builds:** one owner of task records: one writer under the store's lock, archived tasks out of the live list,
   rename-safe keys so a renamed folder never hides tasks, a size bound. Deletes the writes that skip the lock (#734),
   the archived rows in the live file, and the direct `fcntl` and `os.replace` calls in about 19 files (one helper).
+  Then **5b, the owner** ([The stack](#where-state-lives-and-who-owns-it)): the scheduler serves the local API on a
+  Unix socket in the state folder, the store's writer runs only there, `list`, `show` and `status` answer from
+  memory, and the CLI's task commands become its clients. Deletes each command's own load of the task list.
 - **Interface:** `tasks(scope)`, `change(task_id, fn) -> task` (read, change and save under the lock, refused
   rather than lost), `archive(task_id)`, `find(id)` across live and archive. A storage port with two adapters: the
   JSON files and an in-memory one. Reads take no lock and never need the lock file to be writable (AGENTS.md's
-  read-only sandbox check).
+  read-only sandbox check). 5b's local API serves the same calls; with the owner down, reads fall back to the files
+  read-only and a write is refused with words.
 - **Must add:** #844's items; the #774 gap 1 (Feedback 631898790e, 7a7ef87883, a85f87e2ee; "task list busy" 94
   times; big lists hung status); #821 (redone narrowly: #826 was held for data-loss risks, and its review's failure
   cases become tests); #820's 8 MiB case kept; #599's leftovers that are the store's (a zero-byte copy never counts
@@ -330,8 +460,8 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   migrator and change log, the outbox and `deliver`, every message an envelope, proven by one real Delivery write
   through a reader (task D, slices 3 and 4). Deletes the `shepherdr.alert` label and its four writers.
 - **Interface:** Delivery's `deliver(id, kind, to, body, re)` and `state(id)`; Needs' `raise` and `clear` for
-  alerts. A storage port: the SQLite adapter (Python the one writer) and an in-memory one; the service reads through
-  the bridge or `bun:sqlite`, as layer 1's verdict says.
+  alerts. A storage port: the SQLite adapter, written only by the owner, and an in-memory one; the service reads
+  through the owner's API and change feed, as layer 1's verdict says.
 - **Must add (#831):** alerts from any local process, with no terminal; a held message reports delivered or failed
   to its sender; "told" written only after the commit, and a pending row never overwritten (#642, #644, #663); "no
   live Assistant reachable" a held, visible state; the alert's words in the durable row; one pending wake keeps a
@@ -444,7 +574,8 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
 ### Layer 12: The page, then the service's sends (#837)
 
 - **Builds:** quiet lines, pinned cards and marks over the WebSocket's revisioned patches and resume (task M, slice
-  10); then the service's sends move to the TypeScript twin of `deliver` and `state` (slice 11). Uses the UI skills
+  10); then the service's sends call the owner's `deliver` and `state` (slice 11; communication.md's TypeScript twin
+  is not built). Dialogs, menus and popovers move to the headless primitives [The stack](#the-web-app) picks. Uses the UI skills
   and `docs/design.md` (FORK.md, "Industry standard first"). Deletes the service's old send paths and per-feature
   marks on the page.
 - **Interface:** `subscribe(rev) -> patches | snapshot`, each patch naming its base revision; the page and the
@@ -566,7 +697,8 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
 - **Builds:** outstanding records migrated; commands, templates and fixtures taught the typed acts; each bypass
   removed in its owning module; the guards on (task P, slice 15; Needs step 5). Most old paths are gone by now, each
   in its own layer: this layer removes what crosses layers. Deletes the five stores, the word list that reads an ask
-  off a reply, the worker's status line ritual (decision 9), old command names once counted to zero.
+  off a reply, the worker's status line ritual (decision 9), old command names once counted to zero, and the last
+  state write outside the owner, with its guard test ([The stack](#where-state-lives-and-who-owns-it)).
 - **Must add (#840):** 14a guard tests for old sends, a second writer, an ask read off words (#349, #274, #595); 14b
   templates teach the typed result, a hand-in whose claims name no test fails; 14c the old command name works and is
   counted until zero; 14d the status ritual retired; 14e guards for key presses, `--add-dir` for reviewers, plan mode
@@ -802,6 +934,10 @@ Where specs or issues disagreed, the developer's decisions won. Each settled her
     (FORK.md: a module being rebuilt is changed only by its rebuild task). Their tests are must-keeps of layers 9, 8
     and 5. Whether #689 and #691 merge first or close in favour of their layer is the Assistant's call before that
     layer starts; #826 was held for data-loss risks, and layer 5 redoes it.
+11. **TypeScript twins.** communication.md and agentic.md give `effective`, `deliver` and `state` a TypeScript twin,
+    and let the service read the conversation store with `bun:sqlite`. The developer's direction for the industry
+    standard ([The stack](#where-state-lives-and-who-owns-it)) makes one owner in Python: the service asks it, and
+    no twin is built.
 
 ## Not proven here
 
