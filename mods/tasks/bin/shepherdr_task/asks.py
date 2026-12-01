@@ -263,6 +263,9 @@ def cmd_answer(args):
             if typed and not a.get("outcome"):
                 a["outcome"] = {"how": how, "at": at, "token": token}
             line = answer_line(ref, args.wait, None if settled else text) if (typed or not settled) else None
+            if line and not settled:
+                from .whole_words import keep   # dmalis/shepherdr#598: the task keeps the words its worker gets, whole
+                keep(t, "answer", text, "assistant" if me.get("shepherdr.role") == "coordinator" else "person", args.wait, at)
             to = kept = None
             if line:
                 # a crash or a usage limit: never sent to the stopped agent, kept for the one the person starts

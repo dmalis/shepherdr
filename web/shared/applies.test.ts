@@ -374,7 +374,7 @@ test('#602 seam: the facts shepherdr-task keeps and the rules it starts by, and 
   expect(read('web/src/applies-open.tsx')).toContain("later(() => import('./applies-sheet.tsx'))")
   for (const f of ['web/src/settings.tsx', 'web/plugins/tasks/client.tsx'])
     expect(read(f)).not.toMatch(/from '(\.\/|@client\/)applies-sheet\.tsx'/)
-  expect(read('service/model.ts')).toContain('settings: taskFacts(task) },')
+  expect(read('service/model.ts')).toContain('settings: taskFacts(task, refOf(list, task)) },')   // #598: its ref, for the cut marker
   // dmalis/shepherdr#640: the editor's level and the sheet's rows from the same layers
   expect(read('service/next.ts')).toContain('const l = layersFor(f, r.machine, repoOwnAt(f, r.key, r.folder, r.machine, null, REPO_SECTIONS));')
   expect(read('service/next.ts')).toContain('return { ...r, ...repoLevel(l, all), applies: repoApplies(l, { plain }) };')

@@ -4,31 +4,34 @@
 // action by the record (its id, first seen and deadline) instead of a guess from the task's status. A wait whose record
 // hasn't landed yet (the service reads live, shepherdr-task each tick) stays Shepherdr's, quiet, until it has.
 import type { HandUp, WaitRecord } from "../web/shared/types.ts";
+import { CARD_MAX, shown } from "./whole-words.ts";
 
 const KINDS = new Set(["reply", "attention", "stopped"]);
 
 /** the task's open wait record, checked: raw is the task list's `wait`, needs the kind of wait the service reads now
  *  (core/tasks.js place(): reply, attention, stopped, asks) */
-export function waitRecordOf(raw: unknown, needs: string | null | undefined): WaitRecord | undefined {
+export function waitRecordOf(raw: unknown, needs: string | null | undefined, ref?: string): WaitRecord | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const w = raw as Record<string, unknown>;
   if (w.outcome || typeof w.id !== "string" || !w.id || !KINDS.has(String(w.kind)) || w.kind !== needs) return undefined;
   const first = Number(w.first), deadline = Number(w.deadline);
   if (!Number.isFinite(first) || first <= 0 || !Number.isFinite(deadline)) return undefined;
-  const up = handUpOf(w.up);
+  const up = handUpOf(w.up, ref);
   // Stalls 4b: a reply wait whose worker's words ask nothing (shepherdr_task/wait_record.py statement())
   const statement = w.kind === "reply" && w.statement === true;
   return { id: w.id.slice(0, 64), gen: Math.max(1, Math.floor(Number(w.gen) || 1)), kind: w.kind as WaitRecord["kind"], first, deadline, ...(statement ? { statement: true as const } : {}), ...(up ? { up } : {}) };
 }
 
 /** fork "Needs you 6b": the wait's hand-up (shepherdr_task/hand_up.py), checked */
-export function handUpOf(raw: unknown): HandUp | undefined {
+export function handUpOf(raw: unknown, ref?: string): HandUp | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const u = raw as Record<string, unknown>;
-  const at = Number(u.at), what = typeof u.what === "string" ? u.what.trim().slice(0, 120) : "";
+  // dmalis/shepherdr#598: its words whole, as shepherdr-task keeps them (service/whole-words.ts)
+  const at = Number(u.at), what = typeof u.what === "string" ? shown(u.what.trim(), CARD_MAX, ref) : "";
   if (!Number.isFinite(at) || at <= 0 || !what || typeof u.lead !== "string" || !u.lead) return undefined;
-  const why = typeof u.why === "string" ? u.why.trim().slice(0, 300) : "";
-  const choices = Array.isArray(u.choices) ? [...new Set(u.choices.filter((c): c is string => typeof c === "string").map((c) => c.trim().slice(0, 40)).filter(Boolean))].slice(0, 4) : [];
+  const why = typeof u.why === "string" ? shown(u.why.trim(), CARD_MAX, ref) : "";
+  // each choice whole: a tap sends it as the answer, and shepherdr-task refuses one past its limit (hand_up.choices_of)
+  const choices = Array.isArray(u.choices) ? [...new Set(u.choices.filter((c): c is string => typeof c === "string").map((c) => c.trim()).filter(Boolean))].slice(0, 4) : [];
   const settled = Number(u.settled);
   // dmalis/shepherdr#617: which of its choices Herdr does itself on this wait (shepherdr_task/overrides.py bind_acts)
   const acts = Object.fromEntries(Object.entries(u.acts && typeof u.acts === "object" ? u.acts as Record<string, unknown> : {})
@@ -41,9 +44,9 @@ export function handUpOf(raw: unknown): HandUp | undefined {
  *  needs the kind the service reads now, waiting whether it is under Needs you. Its open record; else, from a source
  *  that keeps records, waitPending while an inferred wait's record hasn't landed (it stays quiet until it has, so it is
  *  told once, under the id that lasts); else nothing (an older shepherdr-task: the old key). */
-export function waitOf(x: { wait?: unknown; keeps_waits?: boolean }, needs: string | null | undefined, waiting: boolean): { wait?: WaitRecord; waitPending?: true } {
+export function waitOf(x: { wait?: unknown; keeps_waits?: boolean }, needs: string | null | undefined, waiting: boolean, ref?: string): { wait?: WaitRecord; waitPending?: true } {
   if (!waiting) return {};
-  const wait = waitRecordOf(x.wait, needs);
+  const wait = waitRecordOf(x.wait, needs, ref);
   if (wait) return { wait };
   return x.keeps_waits && KINDS.has(String(needs)) ? { waitPending: true } : {};
 }

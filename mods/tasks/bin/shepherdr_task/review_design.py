@@ -175,7 +175,7 @@ def cmd(args):
                 row = rr.start(s, t, wt, head, None, None, design=(copy_of(t, text_, h, args.design), text_, h, os.path.abspath(args.design)))
                 row["design_path"] = os.path.abspath(args.design)   # #544: a worker that takes over is told it
                 if go_ahead:
-                    row["go_ahead"] = go_ahead[:2000]   # the person's words it was started again on
+                    row["go_ahead"] = go_ahead   # the person's words it was started again on, whole (#598)
                 text = (f"{s.name(t)}: started your design reviewer {row['name']} on {args.design} (a design round: it "
                         f"uses none of your review rounds; not recorded yet). Wait for it with {wait_line(row['name'], ht)}, "
                         f"then run {again} again: Herdr records its own findings and verdict.")

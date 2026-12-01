@@ -601,7 +601,7 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...(x.automation ? { schedule: String(x.automation) } : {}),
       ...(t.status === "need" || t.status === "ready" || stopped ? { needsAt: x.attention_at ?? r.ready_at ?? r.started ?? undefined } : {}),
       // fork "Needs you 6a": its open inferred wait, kept where it happens (service/wait-record.ts)
-      ...waitOf(x, r.needs, t.status === "need" || !!stopped),
+      ...waitOf(x, r.needs, t.status === "need" || !!stopped, r.ref),
       // dmalis/shepherdr#592: its worker's typed ask while it waits on its answer, for the question tray
       ...((a) => (a ? { typedAsk: a } : {}))(typedAskOf(x.ask, !t.archived && (t.status === "need" || t.status === "work"))),
       ...(t.status === "done" && r.ready_at ? { needsAtWas: r.ready_at } : {}),

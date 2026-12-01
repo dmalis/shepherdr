@@ -7,6 +7,7 @@ import { ON_HOLD_NEXT, onHoldLine, readyWait } from "../core/tasks.js";
 import { overrideFacts } from "../web/shared/overrides.ts";
 import { itemsOf, notGreenOf } from "../web/shared/landing.ts";
 import { VISION_HOLD_WORDS } from "../web/shared/vision-changes.ts";
+import { CARD_MAX, shown } from "./whole-words.ts";
 
 const obj = (v: unknown): any => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
 const word = (v: unknown, n = 80) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : undefined);
@@ -87,7 +88,7 @@ const words = (cmd: unknown) => (typeof cmd === "string" ? cmd.match(/"[^"]*"|'[
 const pickOf = (a: ReturnType<typeof argvPick>) => a && { agent: a.agent, ...(a.model ? { model: a.model } : {}), ...(a.effort ? { effort: a.effort } : {}), ...(a.fast !== undefined ? { fast: a.fast } : {}) };
 
 /** What a task list's task keeps that explains its settings (its repo key is added by next.ts enrich). */
-export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {
+export function taskFacts(task: any, ref?: string): Omit<TaskSettingFacts, "repo"> {
   const t = obj(task);
   const out: Omit<TaskSettingFacts, "repo"> = {};
   const set: Record<string, unknown> = {};
@@ -161,15 +162,18 @@ export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {
   const back = t.state === "running" ? word(obj(t.back).why, 200) : undefined;
   if (back) out.backWhy = back;
   // what its merge waits on while ready, as its row says it (never Merging's live agents: none are passed)
-  const wait = t.state === "ready" && !t.merged ? word(readyWait(t, []), 200) : undefined;
+  // dmalis/shepherdr#598: an On hold line carries its Assistant's words: shortened only with the marker, never silently
+  const said = (v: unknown, n: number) => (typeof v === "string" && v.trim() ? shown(v.trim(), n, ref) : undefined);
+  const wait = t.state === "ready" && !t.merged ? said(readyWait(t, []), 200) : undefined;
   if (wait) out.mergeWait = wait;
   // dmalis/shepherdr#730: On hold, out of Ready: its card stays, for the person's Accept or close
-  const held = t.state === "ready" && !t.merged ? word(onHoldLine(t), 200) : undefined;
+  // (#598: its one-line row shortened only with the marker)
+  const held = t.state === "ready" && !t.merged ? said(onHoldLine(t), 200) : undefined;
   if (held) {
     out.onHold = held; out.onHoldNext = ON_HOLD_NEXT;
     // its card leads with the hold: its why whole, its lines kept (the heading is the first, the rest under it)
     const h = obj(t.on_hold);
-    const why = typeof h.why === "string" ? h.why.trim().slice(0, 600) : "";
+    const why = typeof h.why === "string" && h.why.trim() ? shown(h.why.trim(), CARD_MAX, ref) : "";
     if (why) out.onHoldWhy = why;
     // the commit it went On hold at: its Merge anyway accepts only that one (a newer hand-in asks again)
     if (typeof h.head === "string" && /^[0-9a-f]{7,40}$/.test(h.head)) out.onHoldHead = h.head;

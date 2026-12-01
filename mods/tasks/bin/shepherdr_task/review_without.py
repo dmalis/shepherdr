@@ -16,7 +16,6 @@ No provider contact: nothing starts, nothing is retried."""
 
 from .base import Fail, now
 
-WORDS_MAX = 500
 MARK = "No review ran"
 RISK = "Waits for you to merge it: no review ran (its reviewer was refused), so no reviewer judged its risk"
 
@@ -40,7 +39,7 @@ def holds(t):
 def hand_in(s, t, head, words, out):
     """`reviewed --without "<the person's words>"`: records it. -> the words for the worker. Fail when no reviewer was
     refused (nothing to hand in around) or no words were given."""
-    words = " ".join(str(words or "").split())[:WORDS_MAX]
+    words = " ".join(str(words or "").split())   # the person's words, kept whole (dmalis/shepherdr#598)
     if not words:
         raise Fail("--without takes the person's own words, as they said to hand it in without review "
                    "(e.g. --without \"Ready without review\").")

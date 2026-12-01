@@ -1,0 +1,36 @@
+{
+  "issue": 762,
+  "name": "Messages are never cut silently",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/alert_words.py",
+    "mods/tasks/bin/shepherdr_task/answer_first.py",
+    "mods/tasks/bin/shepherdr_task/asks.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/hand_up.py",
+    "mods/tasks/bin/shepherdr_task/landing.py",
+    "mods/tasks/bin/shepherdr_task/overrides.py",
+    "mods/tasks/bin/shepherdr_task/review_decide.py",
+    "mods/tasks/bin/shepherdr_task/review_design.py",
+    "mods/tasks/bin/shepherdr_task/review_records.py",
+    "mods/tasks/bin/shepherdr_task/review_slots.py",
+    "mods/tasks/bin/shepherdr_task/review_without.py",
+    "mods/tasks/bin/shepherdr_task/whole_words.py",
+    "service/whole-words.ts",
+    "service/push.ts",
+    "service/typed-ask.ts",
+    "service/answer-size.ts",
+    "service/wait-record.ts",
+    "service/applies.ts",
+    "service/actions.ts",
+    "service/next.ts",
+    "service/model.ts"
+  ],
+  "tests": [
+    "test/test_whole_words.py",
+    "test/test_hand_up.py",
+    "service/whole-words.test.ts",
+    "service/hand-up.test.ts",
+    "service/asks.test.ts"
+  ],
+  "umbrella": 598
+}

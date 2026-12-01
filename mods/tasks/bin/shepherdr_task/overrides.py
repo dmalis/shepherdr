@@ -29,7 +29,6 @@ FIELD_OF = {"Review": "review", "Review rounds": "review_rounds", "Final check":
             "Who decides": "decides", "When review isn't fully green": "review_not_green"}
 NAMES = {"review": "Review", "review_rounds": "Review rounds", "final_check": "Final check", "merge": "Merge",
          "decides": "Who decides", "review_not_green": "When review isn't fully green"}
-WORDS_MAX = 300
 ACTS = {"Add a review round": "review_more", "Turn Final check off for it": "final_check_off",
         "Merge anyway": "land_merge"}   # dmalis/shepherdr#730: the `ask` card's (answer --land merge)
 
@@ -246,7 +245,7 @@ def value_words(field, v):
 def request(s, t, fields, t2, labels, words=None, new=False):
     """An agent's guarded change: kept on task t as one request per field for the developer to confirm (its card),
     nothing else changed. -> Asked (saved: the requests), to raise; new: add's, which adds it without them."""
-    said = " ".join(str(words or "").split())[:WORDS_MAX]
+    said = " ".join(str(words or "").split())   # kept whole (dmalis/shepherdr#598)
     asks = [r for r in t.get("override_asks") or [] if isinstance(r, dict) and r.get("field") not in fields]
     made = []
     for f in fields:
@@ -585,7 +584,7 @@ def escalate(s, t, wid, n, recommend=None):
         why += " Its findings:" + q.split("Its findings:", 1)[1]
     what = (f"Review is used up and Shepherdr may add no more rounds ({len(assistant_grants(t))} of {n}): add one?"
             if n else "Review is used up: add a review round?")
-    handed, _ = hand_up.mark([t], secrets.token_hex(4), what[:120], why=why[:300], choices=CHOICES, wait=wid)
+    handed, _ = hand_up.mark([t], secrets.token_hex(4), what, why=why, choices=CHOICES, wait=wid)
     if not handed:
         return None
     bind_acts(t, wid)

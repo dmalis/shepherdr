@@ -739,8 +739,9 @@ def answer(s, t, wid, how, words, by):
     if base != base_of(t) or (at_point and a.get("landing") and point(s, t, head) not in (None, at_point)):
         raise Fail(f"Wait {wid} on {s.name(t)} was asked for another base than its pull request's now: its worker's "
                    "next ready asks again, with the change as it merges now. Nothing was answered.")
-    # a hold's why keeps its lines: its card's heading is the first, the rest under it (dmalis/shepherdr#730)
-    words = answer_words(words, how)[:500].strip()
+    # a hold's why keeps its lines: its card's heading is the first, the rest under it (dmalis/shepherdr#730);
+    # kept whole, as sent to its worker (dmalis/shepherdr#598)
+    words = answer_words(words, how).strip()
     if how == "fix" and fixes(t):
         raise Fail(f"{s.name(t)} already had its one targeted fix: merge it, merge it with a follow-up, or put it on hold "
                    "(--land hold \"<why>\"). Nothing was answered.")
@@ -1221,14 +1222,20 @@ def follow_ups_pass(s, t, report=None):
 def _advance(s, t, f):
     from . import feedback as fbm
     if f["state"] == "intent":
-        line = fbm.one_line(f"Follow-up from {s.name(t)}: {f.get('finding') or ''}")
+        # dmalis/shepherdr#598: the finding whole, in its details (so in the issue draft's body too); a headline
+        # longer than Feedback's line ends with the marker naming this task (its follow_ups keep it whole)
+        from .whole_words import shown
+        finding = " ".join(str(f.get("finding") or "").split())
+        line = shown(f"Follow-up from {s.name(t)}: {finding}", fbm.LINE_MAX, s.ref(t))
+        # the finding first: a draft's section past feedback.FIELD_MAX is cut there, visibly, after it
+        details = (f"{finding}\n\n(A finding its review left when {s.name(t)} merged "
+                   f"({str(f.get('head') or '')[:7]}), deferred by Shepherdr's landing decision.)")
         with fbm.problems() as ps:
             key = fbm.find(ps, line)
-            fbm.add_report(ps, key, {"at": now(), "space": t.get("space"), "line": line,
-                                     "details": f"A finding its review left when {s.name(t)} merged "
-                                                f"({str(f.get('head') or '')[:7]}), deferred by Shepherdr's landing "
-                                                "decision."},
-                           kind="miss")
+            p = fbm.add_report(ps, key, {"at": now(), "space": t.get("space"), "line": line, "details": details},
+                               kind="miss")
+            if not p.get("details"):
+                ps[key] = {**p, "details": details}
         f.update(state="found", key=key)
         f.pop("err", None)
         return True

@@ -11,6 +11,7 @@ import { alertUrl, ACCEPT, RESTART_ALL, choiceButtons, DEFAULT_TOPICS, notifies,
 import { readyWords } from "../web/shared/ready-words.ts";
 import { fitWho } from "../web/shared/kinds.ts";
 import { excerpt } from "../web/shared/excerpt.ts";
+import { shown } from "./whole-words.ts";
 import { unread } from "../web/shared/needs-you.ts";
 import { attentionOf } from "../web/shared/attention.ts";
 import { actionUrl } from "../web/shared/action-link.ts";
@@ -25,6 +26,9 @@ type Out = {
   restart?: { alert: string };
   /** fork #37: its words before the watch's cut, for the alerts list only (never sent) */
   full?: { title: string; body: string };
+  /** dmalis/shepherdr#598: the task whose card keeps all of its words (the Assistant's, handed up): a watch's cut of
+   *  them ends with the marker naming it. Used here only, never sent */
+  whole?: string;
   /** fork Needs you 3/6: from a space whose alerts are muted (its Notify Off): kept in the bell, sent to no device */
   muted?: true;
   /** fork Needs you 5/6: muted only because its machine can't be read now (never sent): once it is read again, one
@@ -62,6 +66,9 @@ export function needAlert(snap: any, n: any, whole = false): Out {
 /** fork Needs you 6b: what a handed-up wait's alert says. Shepherdr's hand-up: its one-line ask, and Reply goes to
  *  Shepherdr's chat, which asked; one question over several tasks names the first, and its body the others. A wait whose
  *  deadline passed says why it waits, as before. */
+/** dmalis/shepherdr#598: the ref `shepherdr-task show` takes for a task of the snapshot ("" when its row has none) */
+const wholeIn = (snap: any, task: string) => String(snap.tasks?.find((t: any) => t.id === task)?.ref ?? "");
+
 export function handUpWords(snap: any, a: { up?: string; task?: string; tasks?: string[]; place: string; handUp?: { what: string; why?: string } }): Partial<Out> {
   if (a.up !== "asked" || !a.handUp || !a.task) return {};
   const chat = snap.places?.find((p: any) => p.id === a.place)?.chat;
@@ -70,7 +77,7 @@ export function handUpWords(snap: any, a: { up?: string; task?: string; tasks?: 
   const others = (a.tasks ?? []).filter((id) => id !== a.task).map((id) => snap.tasks?.find((t: any) => t.id === id)?.name ?? id);
   const body = [a.handUp.what, a.handUp.why ?? "", others.length ? `Also holds ${others.join(", ")}` : ""].filter(Boolean);
   return { title: T.toastTitle(taskWho(snap, a.task), T.NEEDS_YOU), body: body.length > 1 ? body.slice(0, -1).map(end).concat(body.at(-1)!).join(" ") : body[0]!,
-    ...(chat ? { actions: [REPLY], reply: { chat } } : {}) };
+    ...(chat ? { actions: [REPLY], reply: { chat } } : {}), whole: wholeIn(snap, a.task) };
 }
 
 export function alertsOf(snap: any, said: (chat: string) => string | undefined = () => undefined): Map<string, Out> {
@@ -142,6 +149,7 @@ export function alertsOf(snap: any, said: (chat: string) => string | undefined =
   const off = new Set((snap.machines ?? []).filter((m: any) => !m.here && m.status === "off").map((m: any) => m.machine));
   const away = (a: any) => { const t = a.task ? tasks.get(a.task) : undefined; return !!t && off.has(t.on); };
   const agentAlert = (a: any) => now.set(`alert:${a.id}`, { title: a.title, body: a.body, tag: `alert:${a.id}`, topic: a.ops ? "ops" : "needs", ...(a.place ? { place: a.place, url: alertUrl({ place: a.place, task: a.task }) } : {}),
+    ...(a.task && a.waits?.length ? { whole: wholeIn(snap, a.task) } : {}),
     ...((h) => (h ? { url: actionUrl(snap, h), action: h.id } : {}))(handUps.get(a.id)),
     ...(a.restart ? { actions: [RESTART_ALL], restart: { alert: a.id } } : {}), ...(staleAlerts.has(a.id) || (a.notify && away(a)) ? held : a.notify ? {} : { muted: true as const }) });
   // fork Needs you 6b: a hand-up of waits is said once, by the waits' own action (above): its label isn't a second one
@@ -152,10 +160,13 @@ export function alertsOf(snap: any, said: (chat: string) => string | undefined =
   for (const w of machineWarnings(snap)) now.set(w.key, { title: w.title, body: w.body, tag: w.key, topic: "ops", muted: true });
   for (const s of schedulesFailed(snap)) now.set(s.key, { title: s.title, body: s.body, tag: s.key, topic: "ops", place: s.place, url: alertUrl({ place: s.place }), ...(s.muted ? { muted: true as const } : {}) });
   // short enough for a watch: its title on one line, its body in two
+  // dmalis/shepherdr#598: words the Assistant handed up say where all of them are when the watch's cut shortens them
   for (const a of now.values()) {
-    const title = watchTitle(a.title), body = excerpt(a.body, WATCH_BODY);
+    const plain = excerpt(a.body, Infinity);
+    const title = watchTitle(a.title), body = a.whole !== undefined && plain.length > WATCH_BODY ? shown(plain, WATCH_BODY, a.whole || undefined) : excerpt(a.body, WATCH_BODY);
     if (title !== a.title || body !== a.body) a.full = { title: a.title, body: a.body };
     a.title = title; a.body = body;
+    delete a.whole;
   }
   return now;
 }
