@@ -850,7 +850,7 @@ class OneLaunchGate(unittest.TestCase):
         ("mods/tasks/bin/shepherdr_task/launch.py", 1): GATED + ".task_start: every worker start by launch()",
         ("mods/tasks/bin/shepherdr_task/revive.py", 1): GATED + ".assistant_start: an Assistant's reboot, news or peer "
                                                         "restart",
-        ("mods/tasks/bin/shepherdr_task/carry_over.py", 1): GATED + ".start, after log_stop: carry-over's move to "
+        ("mods/tasks/bin/shepherdr_task/carry_over.py", 1): GATED + ".start, its log read again before each start (the retry too): carry-over's move to "
                                                             "Shepherdr's session",
         ("mods/tasks/bin/shepherdr_task/review_records.py", 2): GATED + ".task_start: the reviewer's start; the other is "
                                                                 "the command shown on its row (shown_command), never run",
@@ -860,8 +860,8 @@ class OneLaunchGate(unittest.TestCase):
         ("service/shells.ts", 1): "the person's own shell in a task's folder: no agent",
         ("service/actions.ts", 1): "the person's own message starting their space's Assistant",
         ("service/spaces.ts", 1): "the person's own New space starting its Assistant",
-        ("service/restart.sh", 3): "the person's own Restart; rename's resumed restart runs it only after "
-                                   "launch_gate.log_stop (rename.py)",
+        ("service/restart.sh", 3): "the person's own Restart; rename's resumed restart is gated in it "
+                                   "(SHEPHERDR_RESTART_GATE: shepherdr-task _log-stop right before any start)",
         ("fork/sync/watchdog.py", 1): "the install watchdog's alert: shepherdr-task alert, no agent",
         ("fork/bin/trial", 1): "a throwaway trial's stand-in reviewer (sh -c echo) in its own session: no agent",
     }
@@ -920,3 +920,19 @@ class OneLaunchGate(unittest.TestCase):
             src = fh.read()
         self.assertIn('argv[:1] != ["run"]', src)
         self.assertIn("provider_cut", src)
+
+    def test_the_starts_outside_python_read_the_stop_right_before_they_start(self):
+        """Carry-over's starts (its retry too) each carry a fresh refusal, and restart.sh's gated restart reads the stop
+        before any of its starts, which rename asks for."""
+        with open(J("mods", "tasks", "bin", "shepherdr_task", "carry_over.py"), encoding="utf-8") as fh:
+            src = fh.read()
+        starts = re.findall(r"launch_gate\.start\(([^\n]*)", src)
+        self.assertGreaterEqual(len(starts), 2)
+        self.assertTrue(all("refusal=" in s for s in starts), starts)
+        with open(J("service", "restart.sh"), encoding="utf-8") as fh:
+            sh = fh.read()
+        gate = sh.index("_log-stop")
+        first_run = min(m.start() for m in self.SHELL.finditer(sh) if not sh[:m.start()].rsplit("\n", 1)[-1].lstrip().startswith("#"))
+        self.assertLess(gate, first_run, "restart.sh's gate must come before every hc run it makes")
+        with open(J("mods", "tasks", "bin", "shepherdr_task", "rename.py"), encoding="utf-8") as fh:
+            self.assertIn('_RESTART_GATE": "1"', fh.read())

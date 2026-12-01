@@ -167,6 +167,75 @@ class NoTab(unittest.TestCase):
         self.assertEqual(r.stderr.strip(), "It didn't restart on vmb: t2 has no space, tab or chat to restart into.")
 
 
+class LaunchGate(unittest.TestCase):
+    """dmalis/shepherdr#754: a gated restart (SHEPHERDR_RESTART_GATE: rename's resumed restart, not the person's own)
+    reads its agent's provider stop again right before its start, through the real `shepherdr-task _log-stop`: one
+    there, or no way to read it, and nothing starts (fail closed), with the words why. The person's own Restart is
+    never gated."""
+    TASK = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task")
+    LIMIT = json.dumps({"type": "assistant", "isApiErrorMessage": True, "uuid": "u1", "timestamp": "2026-11-22T10:01:00Z",
+                        "error": "", "apiErrorStatus": 0,
+                        "message": {"content": [{"type": "text", "text": "You've hit your usage limit · resets 3pm"}]}}) + "\n"
+
+    def restart(self, log_text, gate=True, task=True):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(d, "bin"))
+        hc = os.path.join(d, "bin", "hc")
+        with open(hc, "w") as f:
+            f.write(LOCAL_HC)
+        os.chmod(hc, 0o755)
+        if task:
+            os.symlink(self.TASK, os.path.join(d, "bin", "shepherdr-task"))
+        log = os.path.join(d, "s1.jsonl")
+        with open(log, "w") as f:
+            f.write(log_text)
+        e = {"PATH": f"{d}/bin:/usr/bin:/bin", "HOME": d, "HERDR_APP_HOME": d, "FAKE_DIR": d, "SHEPHERDR_RESTART_RESUME": "1"}
+        if gate:
+            e.update({"SHEPHERDR_RESTART_GATE": "1", "SHEPHERDR_RESTART_GATE_KIND": "claude", "SHEPHERDR_RESTART_GATE_LOG": log})
+        r = subprocess.run(["bash", SCRIPT, "t2", json.dumps(["claude", "--resume", "s1"])], env=e, capture_output=True,
+                           text=True, timeout=60)
+        return r, os.path.exists(os.path.join(d, "run-args"))
+
+    def test_a_stop_in_its_log_starts_nothing_and_says_why(self):
+        r, ran = self.restart(self.LIMIT)
+        self.assertFalse(ran, "a gated restart started an agent its provider stopped")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("plan limit", r.stderr)
+
+    def test_no_way_to_read_the_stop_starts_nothing(self):
+        r, ran = self.restart("", task=False)
+        self.assertFalse(ran)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("could not be read", r.stderr)
+
+    def test_a_clean_log_restarts(self):
+        r, ran = self.restart("")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(ran)
+
+    def test_the_persons_own_restart_is_never_gated(self):
+        r, ran = self.restart(self.LIMIT, gate=False, task=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(ran)
+
+    def test_the_gate_goes_along_to_another_machine(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        os.makedirs(os.path.join(d, "bin"))
+        hc = os.path.join(d, "bin", "hc")
+        with open(hc, "w") as f:
+            f.write(FAKE_HC)
+        os.chmod(hc, 0o755)
+        e = {"PATH": f"{d}/bin:/usr/bin:/bin", "HOME": d, "FAKE_DIR": d, "FAKE_STATE": "connected", "SHEPHERDR_RESTART_RESUME": "1",
+             "SHEPHERDR_RESTART_GATE": "1", "SHEPHERDR_RESTART_GATE_KIND": "codex", "SHEPHERDR_RESTART_GATE_LOG": "/l/s1.jsonl"}
+        r = subprocess.run(["bash", SCRIPT, "vmb/t2", "[]"], env=e, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        args = read(os.path.join(d, "exec-args")).split("\n")
+        for v in ("SHEPHERDR_RESTART_GATE=1", "SHEPHERDR_RESTART_GATE_KIND=codex", "SHEPHERDR_RESTART_GATE_LOG=/l/s1.jsonl"):
+            self.assertIn(v, args)
+
+
 class Bash32(unittest.TestCase):
     """macOS's /bin/bash is 3.2, without bash 4's mapfile and readarray (GitHub #736): restart.sh still restarts."""
 

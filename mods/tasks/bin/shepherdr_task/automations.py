@@ -649,7 +649,7 @@ def cmd_auto(args):
                     + " only when you start them yourself."
                     if kept else "")
             elif sub == "run-now":
-                t = fire(s, a, "run now")
+                t = fire(s, a, "run now", args=args)
                 msg = f"{quoted(a['title'])} added {s.name(t)}" + (f", but: {a['last_error']['message']}" if a.get("last_error") else ".")
                 if provider_stop.of(a):  # dmalis/shepherdr#754
                     msg += f"\n{provider_stop.words(a)}: it starts nothing more on its own until you resume it."
@@ -711,7 +711,7 @@ def run_rules(s, t):
             "Settings say.")
 
 
-def fire(s, a, why, brief=None):
+def fire(s, a, why, brief=None, args=None):
     """Adds the automation's task again and starts it (or queues it, as start would). Returns the
     task. A start that fails is the automation's last error, and the task needs the person.
     brief: what set it off (event_brief), added under its prompt."""
@@ -724,6 +724,18 @@ def fire(s, a, why, brief=None):
     from .tick import launch_held
     if why != "run now" and launch_held(s, a):  # dmalis/shepherdr#754: one batch's next fire after a stop too
         return None
+    from .launch_gate import by_person
+    by = by_person("run now", args) if why == "run now" else None  # dmalis/shepherdr#754: an agent's Run now isn't theirs (--by-agent too)
+    pressed = provider_stop.acted_on(a) if by else None  # dmalis/shepherdr#754: the stop the person pressed it on, as they saw it
+    if pressed:
+        # its runs' logs read first: a line newer than that stop, or one no list noted (it can't be told apart), renews
+        # the id, so this press is refused, nothing queued, and the person looks again (fail closed; kept: save_store)
+        from .tick import stop_at_start
+        stop_at_start(s, a)
+        if provider_stop.acted_on(a) != pressed:
+            from .launch_gate import Refused
+            raise Refused(f'"{a["title"]}" was stopped again just now' f" ({provider_stop.words(a)}), so nothing was started: "
+                          "look at it again, then press Run now.")
     prompt = a.get("prompt") or ""
     if brief:
         prompt = f"{prompt.rstrip()}\n\n{brief}" if prompt.strip() else brief
@@ -744,10 +756,8 @@ def fire(s, a, why, brief=None):
     from_schedule(t, a)   # dmalis/shepherdr#617: who set its Review, Merge... for the schedule
     space = a.get("space")
     run_rec = {"at": now(), "why": why, "task": s.ref(t)}
-    from .launch_gate import by_person
-    by = by_person("run now") if why == "run now" else None  # dmalis/shepherdr#754: an agent's Run now isn't theirs
-    if by and provider_stop.acted_on(a):
-        run_rec["stop"] = provider_stop.acted_on(a)  # dmalis/shepherdr#754: the stop the person pressed it on
+    if pressed:
+        run_rec["stop"] = pressed  # dmalis/shepherdr#754: this run's launch passes that stop only
     if a.get("from") and why.split(":")[0] in EVENTS:
         run_rec["from"] = from_text(a["from"])
     try:

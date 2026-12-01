@@ -392,9 +392,16 @@ def move_one(k, dry, have, me, kids, agent_running, status_word, read_record, re
     start = ["run", "--bg", "--json", "--no-parent", "--no-notify", *(["--keep"] if keep else []), *on, *cwd, *labels]
     def there(a):
         return hc_in(SESSION, *a[1:])
-    code, out, err = launch_gate.start([*start, *name, "--", *argv], run_with=there)
-    if code != 0 and name:
-        code, out, err = launch_gate.start([*start, "--", *argv], run_with=there)   # its name taken there: without it
+    # its log read again right before each start, the retry's too: a stop logged while it was ended holds it (#754)
+    fresh = lambda: launch_gate.log_stop((rec or {}).get("kind"), (rec or {}).get("log"))
+    try:
+        code, out, err = launch_gate.start([*start, *name, "--", *argv], refusal=fresh, run_with=there)
+        if code != 0 and name:
+            code, out, err = launch_gate.start([*start, "--", *argv], refusal=fresh, run_with=there)   # its name taken there: without it
+    except launch_gate.Refused as e:
+        again = ("`shepherdr-task resume` starts it again" if lb.get("shepherdr.task") else "a message in its chat starts a new one")
+        return {**base, "state": "held", "why": f"ended in the default session, then not started in Shepherdr's: {e}; its "
+                                                f"conversation is kept, and only you start it again ({again})"}
     try:
         to = (json.loads(out) or {}).get("address") if code == 0 else None
     except ValueError:
@@ -519,6 +526,7 @@ def carry_over(dry=False, wait=WAIT_S, agents_only=False, records_only=False, li
 
 WORDS = {"moved": "moved into Shepherdr's session", "would-move": "would move into Shepherdr's session",
          "stuck": "stays in herdr-core's default session",
+         "held": "not started again: its provider stopped it (#754), and only you start it",
          "copied": "copied", "kept": "Shepherdr's session has its own already: left alone", "none": "nothing to carry",
          "waiting": "waits for a later run", "would-copy": "would be copied", "failed": "couldn't be copied",
          "added": "added", "here": "already there", "would-add": "would be added", "wrong-session": "is there, but leads to another session",

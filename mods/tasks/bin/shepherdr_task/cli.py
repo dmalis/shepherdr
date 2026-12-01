@@ -35,6 +35,10 @@ from .person_ask import cmd_ask_answer
 TITLE_HELP = (f"at most {ROW_MAX} characters, so a phone's task row shows it uncut: the thing and the change in a few plain "
               f"words, no colon-and-list, no \"and\" (\"Call button in the message box\"); details go in the prompt")
 
+# dmalis/shepherdr#616, #754: what an agent's terminal sends on as a job (--detach) or to another machine (--on), where
+# its terminal can't be read, carries --by-agent (main): never the person's Accept, Merge, close or launch
+BY_AGENT = link.ACTIONS | {"auto", "review"}
+
 
 # ---- another machine ------------------------------------------------------------------------
 
@@ -261,11 +265,12 @@ def main():
             print("shepherdr-task: a refused reviewer's go-ahead is the person's own command, in their own terminal: "
                   "nothing sent.", file=sys.stderr)
             return 1
-    if verb in ("accept", "merge", "done") and lead and in_agent_terminal() and "--by-agent" not in rest:
+    if verb in BY_AGENT and lead and in_agent_terminal() and "--by-agent" not in rest:
         # dmalis/shepherdr#616 (#730: its Merge too): an agent's accept sent to another machine or run as a job says so
         # there, where its terminal can't be read: a vision hold is the person's own Accept (vision_hold.refused), and an
-        # On hold task's close theirs too (landing.close_refused)
-        argv.insert(argv.index(verb) + 1, "--by-agent")
+        # On hold task's close theirs too (landing.close_refused). dmalis/shepherdr#754: every action too, so its start,
+        # resume, switch, reply or a schedule's Run now or Resume never passes the launch gate as the person's
+        argv.append("--by-agent")
     if argv[:1] == ["--detach"]:
         # #1211: the window's way to run an action that may outlast its 30 s (an Accept waiting on GitHub's merge)
         argv = argv[1:]
@@ -354,6 +359,8 @@ def main():
             c.add_argument("id", help="task id (4, #4 or its key)")
         c.add_argument("--folder", help="the task folder (default: here)")
         c.add_argument("--json", action="store_true")
+        # from an agent's terminal, sent on as a job or to another machine (main): never the person's (vision_hold.by_person)
+        c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)
         c.set_defaults(fn=fn)
         return c
 
@@ -664,7 +671,6 @@ def main():
     c.add_argument("--dry-run", action="store_true", help="--file: show the redacted draft and duplicates, keep and file nothing")
     c = cmd("done", lambda a: cmd_state(a, "done"), "mark done without merging (the person's call: only when they ask; agents finish "
                                                     "with ready): a task on its own branch is closed unmerged, its branch and pull request left as they are")
-    c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)  # from an agent's terminal (main): an On hold task's close is the person's
     c = cmd("stop", cmd_stop, "the person's Stop: pause its agent like pressing Esc (it drops what it was doing and waits); the next "
                               "message to it carries on")
     c.add_argument("--untrusted", action="store_true", help="the person said No to its CLI's folder-trust screen (its agent "
@@ -681,7 +687,6 @@ def main():
     c.add_argument("--base", help="the base commit its card showed held (with --head)")
     # dmalis/shepherdr#730: an On hold card's Merge anyway: accepted only while it is On hold at the commit the card showed
     c.add_argument("--on-hold", metavar="COMMIT", help="the commit its On hold card showed: accepted only while it is On hold at that commit")
-    c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)  # from an agent's terminal (main)
     agent_opts(c)
     c.add_argument("--space")
     cmd("reopen", lambda a: cmd_state(a, "reopen"), "undo done or ready; a queued or scheduled task goes back to to do")
@@ -720,6 +725,7 @@ def main():
     c.add_argument("id")
     c.add_argument("--folder")
     c.add_argument("--json", action="store_true")
+    c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)  # from an agent's terminal (main)
     c.set_defaults(fn=cmd_review)
     c.add_argument("--pass", dest="passed", action="store_true", help="nothing that must be fixed")
     c.add_argument("--changes", help="what must be fixed, for the worker")
@@ -745,6 +751,7 @@ def main():
             c.add_argument("id", help="automation id (HAT-A1, A1 or 1)")
         c.add_argument("--folder")
         c.add_argument("--json", action="store_true")
+        c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)  # from an agent's terminal (main)
         c.set_defaults(fn=cmd_auto)
         if fields:
             c.add_argument("--prompt")
@@ -878,7 +885,6 @@ def main():
     c.add_argument("--withdraw", action="store_true", help="take back a fix request that no longer applies (its agent stood "
                    "down, or it was fixed elsewhere): the task goes back to Ready and that problem isn't raised again at the same commit")
     c = cmd("merge", cmd_merge, "ask the task's agent to merge it (the Merge button)")
-    c.add_argument("--by-agent", action="store_true", help=argparse.SUPPRESS)  # from an agent's terminal (main)
     # SD-576: the fast-forward its agent was asked for, after its rebase: the caller and the holds checked again
     c.add_argument("--rebased", action="store_true", help="its agent, after the rebase its merge message asked for: "
                                                           "fast-forward the base to its branch, if the holds still allow it")
@@ -941,6 +947,16 @@ def main():
     c.set_defaults(fn=lambda a: __import__("shepherdr_task.self_update", fromlist=["x"]).cmd_run(a), json=False)
     c = sub.add_parser("_guard-dir")  # this machine's guard folder, written and printed, for an Assistant's start (guard.py GUARD_SH)
     c.set_defaults(fn=lambda a: __import__("shepherdr_task.guard", fromlist=["cmd_guard_dir"]).cmd_guard_dir(a), json=False)
+    c = sub.add_parser("_launch-check")  # the launch gate read again after a worktree's setup (launch.SETUP_SH, #754)
+    c.add_argument("id")
+    c.add_argument("--folder")
+    c.add_argument("--by", default="")
+    c.add_argument("--pressed", default="")
+    c.set_defaults(fn=lambda a: __import__("shepherdr_task.launch_gate", fromlist=["x"]).cmd_launch_check(a), json=False)
+    c = sub.add_parser("_log-stop")  # restart.sh's check right before a gated resumed start (launch_gate.cmd_log_stop, #754)
+    c.add_argument("--kind")
+    c.add_argument("--log")
+    c.set_defaults(fn=lambda a: __import__("shepherdr_task.launch_gate", fromlist=["x"]).cmd_log_stop(a), json=False)
     c = sub.add_parser("_assistant-vision")  # an Assistant's argv with its project's vision file (vision_start.ASSISTANT_SH, #620)
     c.add_argument("words", nargs=argparse.REMAINDER)
     c.set_defaults(fn=lambda a: __import__("shepherdr_task.vision_start", fromlist=["x"]).cmd_assistant_vision(a), json=False)

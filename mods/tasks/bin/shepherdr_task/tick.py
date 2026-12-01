@@ -645,6 +645,12 @@ def tick_turn(s, report):
         if stop_holds(s, schedules.get(t.get("automation")), t) or t.get("stop_hold") \
                 or t.get("archived"):  # dmalis/shepherdr#54: archived, it waits
             continue
+        if t.get("stop_source"):  # dmalis/shepherdr#754: a run of its removed schedule stopped by its provider since
+            from .launch_gate import noted, source_stop
+            why = source_stop(s, t["stop_source"])
+            if why:
+                noted(s, t, why)
+                continue
         waits = bool(waiting_for(s, t))
         # dmalis/shepherdr#706: another folder's read while one here waits too, so one there that can't start is
         # seen; another machine's is asked after the starts, the lock let go (queue_stall.prefetch_ext, tick_store)
@@ -1002,6 +1008,13 @@ def renewed_stop(s, t):
     s.dirty = True
     if not seen:
         a = next((x for x in s.data.get("automations") or [] if t.get("automation") and x.get("id") == t["automation"]), None)
+        if a and provider_stop.of(a):
+            # a line read for the first time while the stop is open: no list noted which line the stop was, so it can't
+            # be told apart from a newer one: it renews the stop's id (fail closed). A Run now or Resume pressed on the
+            # earlier id is refused and says so (fire, space_resume.resume); the person's next press is on this one
+            provider_stop.adopt(a)
+            pause_restricted_schedule(s, t, *stop)
+            return
         lifted = (a or {}).get("stop_lifted")
         seen = a and not provider_stop.of(a) and (not lifted or cut.get("at") is None or cut["at"] > lifted)
     if seen:

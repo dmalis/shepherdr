@@ -67,12 +67,40 @@ def task_stop(s, t, pressed=None):
     a = schedule_of(s, t)
     if a and launch_held(s, a, pressed if pressed is not None else provider_stop.pressed_on(s, a, t)):
         return f"{provider_stop.words(a)}: it waits for your Resume"
-    if t.get("agents"):
-        stop, _ = last_cut(s, t)   # its last worker's log ends on its provider's stop: never started again on its own
-        if stop:
-            agent = next((x.get("agent") for x in reversed(t.get("agents") or []) if x.get("agent")), None)
-            at = t.get("stopped_at") if provider_stop.restricted(t.get("stopped_by"), t.get("stopped_why")) else None
-            return f"{stop_words(*stop, agent=agent, at=at or now())}: it waits for you to start it again"
+    if t.get("stop_source"):
+        why = source_stop(s, t["stop_source"])
+        if why:
+            return why
+    return own_stop(s, t)
+
+
+def own_stop(s, t):
+    """Task t's own provider stop: its last worker's log ends on one, or its row keeps one (stopped_by, saved when it was
+    seen). The saved one holds by itself, its log gone or unreadable too, until the person's own start (fail closed)."""
+    from . import provider_stop
+    from .tick import last_cut
+    stop = last_cut(s, t)[0] if t.get("agents") else None
+    saved = (t.get("stopped_by"), t.get("stopped_why")) if provider_stop.restricted(t.get("stopped_by"), t.get("stopped_why")) else None
+    if not (stop or saved):
+        return None
+    agent = next((x.get("agent") for x in reversed(t.get("agents") or []) if x.get("agent")), None)
+    at = t.get("stopped_at") if saved else None
+    return f"{stop_words(*(stop or saved), agent=agent, at=at or now())}: it waits for you to start it again"
+
+
+def source_stop(s, ids):
+    """A removed schedule's waiting run keeps the runs of it still at work when it was removed (provider_stop.carry):
+    one of them stopped by its provider since, read now, holds it. One that can't be found any more holds it too
+    (fail closed): its stop can't be read."""
+    tasks = {u.get("id"): u for u in (getattr(s, "data", None) or {}).get("tasks") or []}
+    for sid in ids:
+        u = tasks.get(sid)
+        if u is None:
+            return "A run of its removed schedule can't be read any more, so it waits for you to start it"
+        why = own_stop(s, u)
+        if why:
+            name = s.name(u) if hasattr(s, "name") else f"“{u.get('title') or 'a run'}”"
+            return f"{why.split(': it waits')[0]} on {name}, a run of its removed schedule: it waits for you to start it"
     return None
 
 
@@ -97,22 +125,31 @@ def point_to_resume(what):
 
 
 def refuse(s, t, why):
-    """A refused start, on the task's row: why, and since when (the first refusal's time while the why stays). The
-    caller is told to point the person to the task's Resume."""
-    old = t.get("launch_refused") or {}
-    at = old.get("at") if old.get("why") == why else now()
-    t["launch_refused"] = {"why": why, "at": at}
-    t["attention"], t["attention_at"] = why[:1].upper() + why[1:] + ".", at
-    s.dirty = True
+    """A refused start, on the task's row (noted): the caller is told to point the person to the task's Resume."""
+    noted(s, t, why)
     name = s.name(t) if hasattr(s, "name") else f"“{t.get('title') or 'this task'}”"
     raise Refused(why[:1].upper() + why[1:] + ". " + point_to_resume(name))
 
 
+def noted(s, t, why):
+    """A held start, on the task's row: why, and since when (the first time while the why stays)."""
+    old = t.get("launch_refused") or {}
+    at = old.get("at") if old.get("why") == why else now()
+    if old != {"why": why, "at": at} or t.get("attention") != why[:1].upper() + why[1:] + ".":
+        t["launch_refused"] = {"why": why, "at": at}
+        t["attention"], t["attention_at"] = why[:1].upper() + why[1:] + ".", at
+        s.dirty = True
+
+
 def released(s, t, by):
     """The person's own action let this start through: kept on the task, with the stop it went past."""
-    over = task_stop(s, t) if t.get("agents") or t.get("automation") or t.get("stop_hold") else None
-    t["launch_by"] = {"by": by, "at": now(), **({"over": over} if over else {})}
+    from . import provider_stop
+    over = task_stop(s, t)
+    a = schedule_of(s, t)
+    stop = provider_stop.acted_on(a) if a else None  # the schedule's stop it went past: recheck binds to it
+    t["launch_by"] = {"by": by, "at": now(), **({"over": over} if over else {}), **({"stop": stop} if stop else {})}
     t.pop("stop_hold", None)
+    t.pop("stop_source", None)
     s.dirty = True
 
 
@@ -166,3 +203,49 @@ def assistant_start(argv, kind, log, by=None, **kw):
     """An Assistant's start on its own conversation (revive): its log's provider stop holds it unless the person
     started it."""
     return start(argv, refusal=None if by else (lambda: log_stop(kind, log)), **kw)
+
+
+def recheck(s, t, by=None, pressed=None):
+    """The gate read again after a worktree's setup, right before its agent's exec (launch.SETUP_SH: a setup can take
+    minutes after the launch's own check). Bound to that launch: the person's own start released the stop open then
+    (launch_by's `stop`), so only a stop since holds it; any other start is read as at its launch (task_stop).
+    -> words, or None."""
+    from . import provider_stop
+    from .tick import launch_held
+    if not (by and by != "run now"):
+        return task_stop(s, t, pressed)
+    if isinstance(t.get("stop_hold"), dict):
+        return task_stop(s, t)
+    a = schedule_of(s, t)
+    if a and launch_held(s, a, (t.get("launch_by") or {}).get("stop")):
+        return f"{provider_stop.words(a)}, after you started it: it waits for your Resume"
+    return None
+
+
+def cmd_launch_check(args):
+    """`shepherdr-task _launch-check <task> --folder F [--by B] [--pressed ID]`, run by launch.SETUP_SH after the setup
+    and before the agent: recheck. Held: the agent doesn't start, and the task is Stopped with why (its row, Needs
+    you) until the person starts it again; never started again on its own. Any failure here holds it too (the shell
+    starts the agent only on exit 0)."""
+    from .store import open_store
+    with open_store(args) as s:
+        t = s.find(args.id)
+        why = recheck(s, t, args.by or None, args.pressed or None)
+        if not why:
+            return 0
+        noted(s, t, why)
+        for ag in (t.get("agents") or [])[-1:]:
+            ag.setdefault("ended", now())  # its agent never started: never "already running" when started again
+        t["stopped_by"], t["stopped_at"] = "error", now()
+        t["stopped_why"] = f"Not started after its setup: {why}"
+        s.dirty = True
+        raise Refused(why[:1].upper() + why[1:] + ". Its agent was not started.")
+
+
+def cmd_log_stop(args):
+    """`shepherdr-task _log-stop --kind K --log L`: service/restart.sh's check right before a resumed start it was asked to
+    gate (SHEPHERDR_RESTART_GATE, rename's restart): the agent's log ends on its provider's stop -> refused, its words."""
+    why = log_stop(args.kind, args.log or None)
+    if why:
+        raise Refused(why[:1].upper() + why[1:] + ".")
+    return 0

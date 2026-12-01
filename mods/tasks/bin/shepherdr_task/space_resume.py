@@ -160,7 +160,14 @@ def resume(args):
         a = au.find_auto(s, args.id)
         aid, before, space, stopped = a["id"], snapshot(a), a.get("space"), bool(a.get("space_paused"))
         from . import provider_stop
-        pressed = provider_stop.acted_on(a)  # dmalis/shepherdr#754: the stop the person resumed it on
+        from .tick import stop_at_start
+        pressed = provider_stop.acted_on(a)  # dmalis/shepherdr#754: the stop the person resumed it on, as they saw it
+        stop_at_start(s, a)  # its runs' logs read first: a line no list noted renews the id (fail closed), refused below
+        if provider_stop.acted_on(a) != pressed:
+            from .launch_gate import Refused  # what it read is kept (save_store): the next Resume is on that stop
+            raise Refused(f"{_quoted(a)} was stopped again just now ({provider_stop.words(a)}), so nothing was changed: look "
+                          "at it again, then resume it.")
+        before = snapshot(a)  # as it is once read
         from .launch_gate import person, point_to_resume
         if provider_stop.of(a) and not person(args):
             raise Fail(f"{provider_stop.words(a)}: only the person's own Resume lifts a provider's stop, so nothing was "
@@ -179,13 +186,15 @@ def resume(args):
         v = _checked(s, a, bare(space), "resume", closes or {"open": 0}, stopped_at=at)
     with space_close.held(), au.open_store(args) as s:
         a = _find(s, aid)
+        from .tick import stop_at_start
+        stop_at_start(s, a)  # dmalis/shepherdr#754: read again before the stop is lifted: a line newer than the press holds
+        if provider_stop.acted_on(a) not in (None, pressed):
+            from .launch_gate import Refused  # kept (save_store), as above
+            raise Refused(f"{_quoted(a)} was stopped again while its space was checked ({provider_stop.words(a)}), so "
+                          "nothing was changed: look at it again, then resume it.")
         if snapshot(a) != before or (closes is not None and space_close.of(bare(space)) != closes):
             raise Fail(f"{_quoted(a)} changed while its space was checked (an edit, a pause, or its space archived, removed "
                        "or stopped again), so nothing was changed: look at it again, then resume it.")
-        if provider_stop.acted_on(a) not in (None, pressed):
-            # dmalis/shepherdr#754: a newer stop came while its space was checked: this Resume was pressed on another
-            raise Fail(f"{_quoted(a)} was stopped again while its space was checked ({provider_stop.words(a)}), so "
-                       "nothing was changed: look at it again, then resume it.")
         if space:
             space_check.still(v["seen"])
         now = au.now()  # the clock its next time is worked out by

@@ -1293,12 +1293,18 @@ def adopt_branch(s, t, name):
 # the task with why (Needs you); starting it again runs the setup again.
 
 SETUP_SH = (
-    'setup=$1 log=$2 ht=$3 ref=$4 folder=$5; shift 5; '
+    'setup=$1 log=$2 ht=$3 ref=$4 folder=$5 by=$6 pressed=$7; shift 7; '
     'mkdir -p "${log%/*}" 2>/dev/null; rcf="$log.rc"; rm -f "$rcf"; '
     'printf \'%s\\n%s\\n\\n\' "Before the agent starts, this space runs:" "  $setup"; '
     '{ sh -c "$setup" </dev/null; echo $? > "$rcf"; } 2>&1 | tee "$log"; '
     'rc=$(cat "$rcf" 2>/dev/null); rm -f "$rcf"; [ -n "$rc" ] || rc=1; '
-    'if [ "$rc" = 0 ]; then printf \'\\n%s\\n\\n\' "Setup done. Starting the agent."; exec "$@"; fi; '
+    # dmalis/shepherdr#754: the launch gate read again after the setup (launch_gate.recheck): held, or no way to
+    # read it, and the agent doesn't start (fail closed), the task Stopped with why
+    'if [ "$rc" = 0 ]; then '
+    'gate=$([ -x "$ht" ] && "$ht" _launch-check "$ref" --folder "$folder" --by "$by" --pressed "$pressed" 2>&1) || { '
+    '[ -n "$gate" ] || gate="The stop of its provider could not be read after the setup, so the agent was not started."; '
+    'printf \'\\n%s\\n\' "$gate"; exit 1; }; '
+    'printf \'\\n%s\\n\\n\' "Setup done. Starting the agent."; exec "$@"; fi; '
     'printf \'\\n%s\\n%s\\n\' "Setup failed (exit $rc), so the agent was not started." "Its output: $log"; '
     '"$ht" _setup-failed "$ref" --folder "$folder" --code "$rc" --log "$log" >/dev/null 2>&1; '
     'exit "$rc"')
@@ -1322,9 +1328,11 @@ def setup_for(s, task, space, had):
     return cmd
 
 
-def setup_argv(s, task, setup, cmd):
-    """cmd run after the setup command, only when it succeeds (SETUP_SH)."""
-    return ["sh", "-c", SETUP_SH, "shepherdr-setup", setup, setup_log(s, task), own_path(), s.ref(task), s.loc["folder"], *cmd]
+def setup_argv(s, task, setup, cmd, by=None, pressed=None):
+    """cmd run after the setup command, only when it succeeds and the launch gate, read again then, lets it (SETUP_SH;
+    by, pressed: this launch's, launch_gate.recheck)."""
+    return ["sh", "-c", SETUP_SH, "shepherdr-setup", setup, setup_log(s, task), own_path(), s.ref(task), s.loc["folder"],
+            by or "", pressed or "", *cmd]
 
 
 def launch(s, task, argv, space, message=None, parent=None, resume=None, role=None, setup=None, by=None, pressed=None):
@@ -1352,7 +1360,7 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     if message:
         cmd = cmd + [message]
     if setup and not role:
-        cmd = setup_argv(s, task, setup, cmd)
+        cmd = setup_argv(s, task, setup, cmd, by=by, pressed=pressed)
     labels = ["--label", f"shepherdr.task={key}", "--label", f"shepherdr.task.space={bare(space)}",
               "--label", f"shepherdr.agent={agent_key(argv)}"]
     ctab = coordinator_tab(parent)

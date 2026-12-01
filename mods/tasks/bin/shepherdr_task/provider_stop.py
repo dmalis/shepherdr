@@ -150,7 +150,15 @@ def waiting(s, a):
 
 def carry(s, a, at):
     """The schedule is removed while its provider's stop holds: each run of it that waits keeps the stop (`stop_hold`),
-    so none starts on its own; the person's own start of one lets it go (cmd_start). Returns how many."""
+    so none starts on its own; the person's own start of one lets it go (cmd_start). Returns how many.
+    With no stop yet, each run that waits keeps the runs of it still at work (`stop_source`): a stop one of them logs
+    later holds it as the schedule would have (launch_gate.source_stop)."""
+    sources = [u["id"] for u in s.data.get("tasks") or []
+               if a and u.get("automation") == a.get("id") and u.get("agents") and u.get("state") not in ("queued", "done")]
+    if sources and not of(a):
+        for t in waiting(s, a):
+            t["stop_source"] = sources
+            s.dirty = True
     runs = waiting(s, a) if of(a) else []
     for t in runs:
         t["stop_hold"] = {"words": words(a), "schedule": a.get("title"), "at": (of(a) or {}).get("at")}
