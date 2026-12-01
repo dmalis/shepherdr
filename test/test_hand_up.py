@@ -136,6 +136,23 @@ class AlertCommand(unittest.TestCase):
         self.assertEqual(up["alert"], lab["id"])
         self.assertIn("Handed up", self.said[-1][1])
 
+    def test_a_hand_up_that_tells_an_unpassed_review_as_passed_is_never_sent(self):
+        """dmalis/shepherdr#775: its reviewer ended with no words, so neither "no findings" nor a landing on its review."""
+        self.tasks["1"].update(started=1, review_reviewer={"agent": "claude"}, review_launches=[
+            {"id": "rv-1", "agent": "claude", "state": "failed", "why": "no answer", "at": 5000}])
+        with self.assertRaises(Fail) as e:
+            self.alert("Claude Code's review ended with no findings: merge it?", task=["SD-1"], wait=["w1"],
+                       choice=["Land on Claude's review", "Hold it"])
+        self.assertIn("SD-1: it says Claude Code passed or found nothing, and the choice “Land on Claude's review” "
+                      "names a review that didn't pass, but Shepherdr recorded: Claude Code ended without a verdict",
+                      str(e.exception))
+        self.assertNotIn("up", self.tasks["1"]["wait"], "nothing handed up")
+        self.assertEqual(self.labels, [])
+        # told as recorded, it goes
+        self.alert("Claude Code ended without a verdict, so it wasn't reviewed: merge it unreviewed?", task=["SD-1"],
+                   wait=["w1"], choice=["Merge unreviewed", "Hold it"])
+        self.assertIn("up", self.tasks["1"]["wait"])
+
     def test_one_question_two_tasks_one_lead(self):
         self.alert("Pick one database for both", task=["SD-1", "SD-2"], wait=["w1", "w2"])
         self.assertEqual(self.tasks["2"]["wait"]["up"]["lead"], "w1")

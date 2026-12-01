@@ -154,6 +154,13 @@ def cmd_ask(args):
             ask_from_ready(s, t)
             if t["state"] != "running":
                 raise Fail(f"{name} isn't being worked on now ({t['state']}): nothing was asked.")
+            from . import review_slots  # dmalis/shepherdr#775: a review is told to the Assistant as recorded
+            wrong = review_slots.told_wrong(t, name, [q], ask.get("choices") or [])
+            if wrong:
+                raise Fail(wrong.replace("Nothing was sent.", "Nothing was asked."))
+            told = review_slots.ask_words(t) if review_slots.REVIEW.search(q) else None
+            if told:
+                ask["q"] = f"{q} ({told})"
             had = wait_record.open_ask(t)
             if had:
                 from . import ask_closed  # dmalis/shepherdr#639: its Assistant hears the old question closed

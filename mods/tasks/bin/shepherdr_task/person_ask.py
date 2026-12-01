@@ -212,6 +212,15 @@ def cmd_ask_person(args):
     try:
         with open_store(args, wait=LOCK_WAIT) as s:
             prune(s, at)
+            # dmalis/shepherdr#775: a task this card names by its title is told as its review was recorded
+            from . import review_slots
+            said = " ".join([q, why, *choices]).casefold()
+            for t in s.data.get("tasks") or []:
+                title = words(t.get("title")).casefold()
+                if t.get("state") in ("running", "ready", "merging") and len(title) >= 4 and title in said:
+                    wrong = review_slots.told_wrong(t, s.name(t), [q, why], choices)
+                    if wrong:
+                        raise Fail(wrong.replace("Nothing was sent.", "Nothing was asked."))
             xs = asks_of(s)
             mine = [x for x in xs if isinstance(x, dict) and is_open(x) and x.get("space") == space]
             if ask_id:

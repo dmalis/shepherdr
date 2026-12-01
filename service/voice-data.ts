@@ -75,6 +75,8 @@ export const WRITES = [
   "task-override",
   // dmalis/shepherdr#730: an On hold card's One more review round
   "task-review-more",
+  // dmalis/shepherdr#775: a held reviewer's Try again
+  "task-reviewer-retry",
   // dmalis/shepherdr#756: an Assistant's own question card answered (a choice or its own words)
   "person-ask",
   // schedules: Run now, Pause, Resume, Edit

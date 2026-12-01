@@ -589,6 +589,32 @@ def end(row, k):
         return "left"
 
 
+def exit_of(row, k):
+    """dmalis/shepherdr#775: how a reviewer that gave no findings ended, as herdr-core says (only read: its record and
+    its visible screen, never typed to): {ran_s, status, tail}, each only when known."""
+    out = {}
+    at = row.get("at")
+    if isinstance(at, (int, float)) and at:
+        out["ran_s"] = max(0, int((now() - at) // 1000))
+    if isinstance(k, dict):
+        code, st = k.get("exit_code"), status_state(k)
+        out["status"] = ("its terminal was still open" + (f", {st}" if st else "") if k.get("state") == "live" else
+                         "its terminal had ended" + (f" (exit code {code})" if code is not None else "")
+                         + (f" (signal {k['signal']})" if k.get("signal") else ""))
+        if k.get("state") == "live" and row.get("address"):
+            from .reviewers import screen_text
+            try:
+                text = screen_text(row["address"]) or ""
+            except Exception:   # only a reading: never what fails the record
+                text = ""
+            lines = [" ".join(x.split()) for x in text.splitlines() if any(c.isalpha() for c in x)]
+            if lines:
+                out["tail"] = " / ".join(lines[-3:])[-200:]
+    elif row.get("address"):
+        out["status"] = "Herdr no longer had its terminal"
+    return out
+
+
 def collect(s, t, row, note=None):
     """Reads the launch's reviewer: (record, None, its hc record) once its first turn's answer is in its log, or
     (None, why, k): "waiting" while there is none yet, else why there never will be (the launch failed). Its caller
@@ -629,6 +655,7 @@ def collect(s, t, row, note=None):
             if now() - since < LOST_MS:
                 return None, "waiting", k
         row["state"], row["why"] = "failed", why
+        row["exit"] = exit_of(row, k)   # dmalis/shepherdr#775: how it ended, for its card
         s.dirty = True
         if live and (at_rest(k) or error):
             end(row, k)   # no round of its own; one at work on a turn someone typed is left alone
@@ -1004,6 +1031,77 @@ def cmd_reviewed(args):
         refresh(s, t)   # dmalis/shepherdr#730: a card's details say each reviewer's outcome now, an open round's too
     c.say(args, {**v, **out}, text)
     return True
+
+
+# dmalis/shepherdr#775: the card's Try again, the person's own action (never an agent's terminal)
+RETRY_WORDS = "Try again (the person's tap on its card)"
+RETRY_AGENT = ("Only the person retries a reviewer that waits for them, with Try again on its card or this command in "
+               "their own terminal: never from an agent's terminal. Ask them with your question tool. Nothing was started.")
+
+
+def cmd_review_retry(args):
+    """`review-retry <task> --reviewer <cli>`: the person's Try again on a reviewer that waits for them (refused,
+    ended without a verdict, couldn't run here). It is `reviewed --go-ahead` with their tap as the words, run as the
+    person, and its worker is told to wait for it and record it. Refused from any agent's terminal (overrides.kind):
+    Herdr never starts such a reviewer again on its own or on an agent's word."""
+    import contextlib
+    import io
+    from .vision_hold import by_person
+    if not by_person(args):
+        raise Fail(RETRY_AGENT)
+    from . import commands as c, review_slots
+    from .launch import own_path
+    agent = review_slots.agent_of(args.reviewer) if getattr(args, "reviewer", None) else None
+    with c.open_store(args, write=False) as s:
+        t = s.find(args.id)
+        several = review_slots.several(t)
+        ref, name = s.ref(t), s.name(t)
+    if several and not agent:
+        raise Fail(f"{name} has several reviewers: say which one to try again with --reviewer <cli>. Nothing was started.")
+    ns = argparse.Namespace(**{**vars(args), "go_ahead": RETRY_WORDS, "reviewer": [agent] if several else None,
+                               "json": True, "report": None, "context": None, "answer": None, "pr_body": None,
+                               "commit": None, "vision": None, "without": None, "proof": None, "design": None})
+    since = now()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):   # its own answer is the worker's; the person gets this command's
+        if not cmd_reviewed(ns):
+            raise Fail(f"{name}'s reviewer isn't started by Herdr, so there is nothing to try again here.")
+    with c.open_store(args, write=False) as s:
+        t = s.find(args.id)
+        names = [x.get("name") for x in launches(t) if x.get("go_ahead") == RETRY_WORDS and (x.get("at") or 0) >= since
+                 and x.get("state") == "running"]
+    if not names:
+        try:
+            said = json.loads(buf.getvalue() or "{}")
+        except ValueError:
+            said = {}
+        raise Fail(f"{name}: nothing was started"
+                   + (f" ({said['failed']})" if said.get("failed") else "") + ". Herdr doesn't try it again on its own.")
+    ht, folder = own_path(), shlex.quote(s.loc["folder"])
+    note = ("The person tapped Try again on your reviewer's card: Herdr started "
+            f"{review_slots.cli(agent) if agent else 'your reviewer'} again ({', '.join(names)}). Wait for it with "
+            + ", then ".join(wait_line(n, ht) for n in names)
+            + f", then run `{ht} reviewed {ref} --folder {folder}` to record it.")
+    with c.open_store(args) as s:
+        t = s.find(args.id)
+        t.setdefault("review_retries", []).append({"at": now(), "by": "person", "agent": agent, "started": names})
+        del t["review_retries"][:-10]
+        s.dirty = True
+        live = c.workers(s, t)
+        told = None
+        if live:
+            from .news import NO_AGENT, hold, send_or_hold
+            from . import answer_first
+            addr = live[-1]["address"]
+            behind = answer_first.hold_behind(s, t, addr, note)
+            r = "held" if behind else send_or_hold(addr, note)
+            if r == NO_AGENT:
+                hold(addr, note, "send", task=s.key(t))
+            told = addr if r else None
+        v = c.view(s, t)
+    c.say(args, {**v, "started": names, "by": "person", "told": told},
+          f"{name}: started {', '.join(names)} again on your word" + (f"; told {told}." if told else
+                                                                       "; its worker hears it when it runs."))
 
 
 # ---- ready, show, review-more -----------------------------------------------------------------------------------

@@ -1407,5 +1407,28 @@ class AtEveryMergePoint(Base):
         self.assertNotIn("landing_decision", self.task)
 
 
+class ToldAsRecorded(Base):
+    """dmalis/shepherdr#775: a decision request on a review that never gave a verdict says it wasn't reviewed, with
+    each reviewer as Shepherdr recorded it, and offers no landing on it."""
+
+    def test_a_review_with_no_verdict_is_asked_as_not_reviewed(self):
+        from shepherdr_task.base import now
+        self.round(MUST)                 # the one round, used
+        self.commit("the login says fixed")
+        # its fix's reviewer ended with no words: no verdict, no round
+        self.task["review_launches"].append({"id": "rv-0000000000ff", "agent": "codex", "state": "failed",
+                                             "why": "no answer", "at": now(),
+                                             "exit": {"ran_s": 41, "status": "its terminal had ended (exit code 0)"}})
+        self.assertTrue(review_slots.none_judged(self.task))
+        why = self.ready()
+        self.assertIn("so Shepherdr decides before ready takes it", why)
+        ask = self.task["ask"]
+        self.assertIn("no reviewer gave it a verdict, so it wasn't reviewed", ask["q"])
+        self.assertIn("Review as Shepherdr recorded it: Codex ended without a verdict (", ask["q"])
+        self.assertIn("ran 41 s; Herdr says its terminal had ended (exit code 0)", ask["q"])
+        self.assertNotRegex(ask["q"].casefold(), r"\bpassed\b|no findings")
+        self.assertEqual(review_slots.unpassed_choices(self.task, ask["choices"]), [], "no choice names a review")
+
+
 if __name__ == "__main__":
     unittest.main()

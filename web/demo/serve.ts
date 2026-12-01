@@ -470,6 +470,11 @@ function action(a: Record<string, any>): unknown {
   // dmalis/shepherdr#119: Mark as urgent / Mark as not urgent
   if (a.type === 'task-urgent' && t) return patchTask(t.id, { urgent: a.on === true ? true : undefined }), { ok: true }
   if (a.type === 'task-move' && t) return patchTask(t.id, { place: a.place }), { ok: true }
+  // dmalis/shepherdr#775: the person's Try again on a held reviewer: its row goes while it runs again
+  if (a.type === 'task-reviewer-retry' && t) {
+    const left = (t.reviewerHeld || []).filter((r) => a.reviewer && r.agent !== a.reviewer)
+    return patchTask(t.id, { reviewerHeld: left.length ? left : undefined }), { ok: true }
+  }
   if (a.type === 'agent-update') return { ok: true, words: 'Codex is now 0.172.0. 1 other chat on this machine gets it when it restarts.' }
   if (a.type === 'task-start' && t) { patchTask(t.id, { status: 'work', started: Date.now() - 15 * 60_000, report: { msg: 'Just started', progress: 50 }, agent: { chat: `${t.id}/worker`, role: 'worker', cli: 'claude', status: 'work', running: true, age: '', note: '' } }); say(`${t.id}/worker`, { text: "Started. I'll tell you when it's ready for review." }); return { ok: true } }
   if (a.type === 'stop' && t) return patchTask(t.id, { status: 'need', stopped: { by: 'you' } }), { ok: true }

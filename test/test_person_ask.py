@@ -104,6 +104,25 @@ class PersonAsks(unittest.TestCase):
         self.refused(self.asked, "which space")
         self.assertEqual(self.asks(), [])
 
+    def test_a_card_that_tells_a_tasks_review_as_passed_is_never_asked(self):
+        """dmalis/shepherdr#775: the e2e run's card said "passed it with no findings" and offered "Land on Claude's
+        review" for a task whose only reviewer ended without a verdict. A card naming that task by its title is refused;
+        told as recorded, it is asked."""
+        from shepherdr_task.base import now
+        ref = self.add("Sticker book", here=True)["ref"]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(ref).update(state="running", started=1, review_reviewer={"agent": "claude"}, review_launches=[
+                {"id": "rv-1", "agent": "claude", "state": "failed", "why": "no answer", "at": now()}])
+            s.dirty = True
+        self.refused(self.asked, "it says Claude Code passed or found nothing", "Claude Code ended without a verdict",
+                     "Nothing was asked.", q="Sticker book: Claude passed it with no findings. Land it?")
+        self.refused(self.asked, "names a review that didn't pass", q="Land Sticker book?",
+                     choice=["Land on Claude's review", "Hold it"])
+        self.assertEqual(self.asks(), [])
+        self.asked("Sticker book wasn't reviewed (Claude Code ended without a verdict). Merge it unreviewed?",
+                   choice=["Merge unreviewed", "Try Claude's review again"])
+        self.assertEqual(len(self.asks()), 1)
+
     def test_a_re_ask_keeps_one_card(self):
         first = self.asked(choice=["Yes", "No"])["ask"]
         again = self.asked("ship the dark theme  FIRST?", choice=["Yes, today", "No"])

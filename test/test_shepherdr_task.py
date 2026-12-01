@@ -24009,6 +24009,24 @@ class TypedAsks(unittest.TestCase):
         for w in words:
             self.assertIn(w, str(e.exception))
 
+    def test_an_ask_tells_its_review_as_recorded(self):
+        """dmalis/shepherdr#775: the e2e run's worker asked "ended with no findings" of a reviewer recorded as ended
+        without a verdict: refused, nothing asked. An ask about its review carries what Shepherdr recorded."""
+        from shepherdr_task.base import now
+        self.edit(review_reviewer={"agent": "claude"}, review_launches=[
+            {"id": "rv-1", "agent": "claude", "state": "failed", "why": "no answer", "at": now(),
+             "exit": {"ran_s": 41, "status": "its terminal had ended (exit code 0)"}}])
+        self.refused(self.ask, "Claude Code passed or found nothing", "Claude Code ended without a verdict",
+                     "Nothing was asked.", q="Claude Code's review ended with no findings. Hand it in?")
+        self.refused(self.ask, "names a review that didn't pass", q="Hand it in?",
+                     choice=["Land on Claude's review", "Fix more"])
+        self.assertNotIn("ask", self.task(self.ref))
+        self.ask("The review gave no verdict. Hand it in unreviewed or try again?")
+        q = self.task(self.ref)["ask"]["q"]
+        self.assertIn("(Review as Shepherdr recorded it: Claude Code ended without a verdict (", q)
+        self.assertIn("ran 41 s; Herdr says its terminal had ended (exit code 0)). No reviewer gave a verdict, so it "
+                      "wasn't reviewed.)", q)
+
     def test_the_assistants_typed_words_never_decide_the_landing(self):
         """dmalis/shepherdr#730, asked once: only an explicit --land answer decides how a task lands. The Assistant's
         typed reply to its worker's own "hand in?", "Fix X, then hand it in as is" too, is passed on as it is and keeps

@@ -4,3 +4,5 @@
 .rhcard .rhhead>.i{flex:none;width:16px;height:16px;margin-top:.15em;color:var(--amber)}
 .rhcard .rhrows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
 .rhcard .rhrows b{font-weight:600}
+/* dmalis/shepherdr#775: how an empty end ended (ran, what Herdr says, its last words), quieter on its own line */
+.rhcard .rhexit{display:block;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}

@@ -440,6 +440,7 @@ def request(s, t, head, state):
         return a
     base_now = base_at(s, t)
     from .review_records import records
+    from . import review_slots
     recs = records(t)
     last = recs[-1] if recs else {}
     prev = decided_before(t, head)
@@ -463,8 +464,11 @@ def request(s, t, head, state):
            f"a commit since its last decision ({ANSWERS.get(prev.get('answer'), prev.get('answer'))} on "
            f"{str(prev.get('head'))[:7]}) changes product code" if prev else
            'a must-fix is left after the last round' if state == 'must_fix' else
+           # dmalis/shepherdr#775: a review that never gave a verdict is no review, never a pass
+           "no reviewer gave it a verdict, so it wasn't reviewed" if review_slots.none_judged(t) else
            'its last fix after the rounds was never reviewed')
-    q = (f"{s.name(t)}: review isn't fully green on {head[:7]} ({why}). "
+    told = review_slots.ask_words(t)
+    q = (f"{s.name(t)}: review isn't fully green on {head[:7]} ({why}). " + (f"{told} " if told else "") +
          f"Decide its landing: --land merge (merges as it is), --land follow-up \"<the finding to file>\" (merges, and "
          f"the finding is filed through Feedback), " +
          ("--land fix \"<the one fix>\" (its worker fixes it; fresh checks and a new decision, no review round)" if one_fix

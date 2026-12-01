@@ -517,9 +517,14 @@ def cmd_show(args):
                     + (" (ready refused: out of rounds)" if v.get("review_out") else ""))
         last = r.get("last")
         if last and v.get("review_out"):
-            text.append(f"last round ({(last.get('head') or '')[:7] or 'no commit'}): {last.get('text') or 'no findings given'}")
+            text.append(f"last round ({(last.get('head') or '')[:7] or 'no commit'}): {last.get('text') or 'no words recorded'}")
         from .review_records import show_lines  # dmalis/shepherdr#4, #255: its reviewer's launch and own record
         text += show_lines(t)
+        from . import review_slots  # dmalis/shepherdr#775: each reviewer as recorded, the line to quote
+        told = review_slots.recorded(t)
+        if told:
+            v["review_recorded"] = told
+            text.append(f"review as recorded: {told}")
     from .overrides import show_lines as override_lines  # dmalis/shepherdr#617: who set its own settings
     text += override_lines(t)
     if v.get("agents_md"):
@@ -1722,6 +1727,10 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
             with open_store(argparse.Namespace(folder=args.folder, id=one), write=False, wait=STATUS_WAIT) as s:
                 t = s.find(one)
                 named.append(s.ref(t))
+                from . import review_slots  # dmalis/shepherdr#775: a card tells its review as recorded, or isn't sent
+                wrong = review_slots.told_wrong(t, s.ref(t), [title, body], choices)
+                if wrong:
+                    raise Fail(wrong)
                 w = hand_up.handable(t, wait)
                 if w:
                     seen.append(w)

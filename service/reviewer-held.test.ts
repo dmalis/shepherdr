@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { heldWords, reviewerHeld } from "./reviewer-held.ts";
+import { exitWords, heldWords, reviewerHeld } from "./reviewer-held.ts";
 
 const started = 1000;
 const base = (more: any = {}) => ({ state: "running", started, ...more });
@@ -12,12 +12,12 @@ test("a refused slot of the open round is held, named by its CLI", () => {
     { agent: "codex", state: "refused", why: "Its provider refused it." },
     { agent: "claude", state: "running" },
   ] } });
-  expect(reviewerHeld(t)).toEqual([{ who: "Codex", why: "Its provider refused it." }]);
+  expect(reviewerHeld(t)).toEqual([{ who: "Codex", why: "Its provider refused it.", agent: "codex" }]);
   expect(heldWords(reviewerHeld(t)!)).toEqual(["Codex: Its provider refused it."]);
 });
 
 test("a later round's held reviewer counts; a waived or older one doesn't", () => {
-  expect(reviewerHeld(base({ review_held: { claude: { state: "missing", why: "no findings", at: 2000 } } }))).toEqual([{ who: "Claude Code", why: "no findings" }]);
+  expect(reviewerHeld(base({ review_held: { claude: { state: "missing", why: "no findings", at: 2000 } } }))).toEqual([{ who: "Claude Code", why: "no findings", agent: "claude" }]);
   expect(reviewerHeld(base({ review_held: { claude: { state: "missing", at: 2000, waived: true } } }))).toBeNull();
   expect(reviewerHeld(base({ review_held: { claude: { state: "missing", at: 10 } } }))).toBeNull();
 });
@@ -39,6 +39,26 @@ test("not at work, or the person said to go on without review: nothing held", ()
   expect(reviewerHeld(base({ ...slots, review_without: { at: 2000 } }))).toBeNull();
   expect(reviewerHeld(base({ ...slots, review_without: { at: 10 } }))).not.toBeNull();
   expect(reviewerHeld(null)).toBeNull();
+});
+
+test("an empty end says how it ended; the card's Try again names only a CLI id (dmalis/shepherdr#775)", () => {
+  const t = base({ review_round: { state: "open", slots: [
+    { agent: "claude", state: "failed", why: "it ended with no words",
+      exit: { ran_s: 41, status: "its terminal had ended (exit code 0)", tail: "Error: 429  rate limited" } },
+    { agent: "codex", state: "missing", why: "Codex isn't installed here." },
+  ] } });
+  const h = reviewerHeld(t)!;
+  expect(h[0]).toEqual({ who: "Claude Code", why: "it ended with no words", agent: "claude",
+                         exit: "ran 41 s; Herdr says its terminal had ended (exit code 0); its last words: “Error: 429 rate limited”" });
+  expect(h[1]).toEqual({ who: "Codex", why: "Codex isn't installed here.", agent: "codex" });
+  expect(heldWords(h)[0]).toBe("Claude Code: it ended with no words (ran 41 s; Herdr says its terminal had ended (exit code 0); its last words: “Error: 429 rate limited”).");
+  expect(exitWords({ ran_s: 600 })).toBe("ran 10 min");
+  expect(exitWords(null)).toBe("");
+  expect(exitWords({ ran_s: "x", status: 3 })).toBe("");
+  // an agent that isn't a CLI id gets no Try again; with no why, never "no findings"
+  const odd = reviewerHeld(base({ review_round: { state: "open", slots: [{ agent: "Codex; rm -rf", state: "failed" }] } }))!;
+  expect(odd[0].agent).toBeUndefined();
+  expect(odd[0].why).toBe("it ended without a verdict");
 });
 
 test("one agent named once", () => {

@@ -13,7 +13,9 @@ const WHY: Record<string, string> = {
   unconfirmed: "it didn't confirm its start (Herdr couldn't tell whether it began)",
 };
 
-export type HeldReviewer = { who: string; why: string };
+/** agent: its CLI's id, for the card's Try again (review-retry --reviewer); exit: how an empty end ended
+ *  (review_records.exit_of, dmalis/shepherdr#775), in words */
+export type HeldReviewer = { who: string; why: string; agent?: string; exit?: string };
 
 const said = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 300) : "");
 
@@ -24,28 +26,41 @@ export function reviewerHeld(task: any): HeldReviewer[] | null {
   // the person already said to hand it in without review (review_without.holds)
   if ((Number(task.review_without?.at) || 0) >= since && task.review_without) return null;
   const out: HeldReviewer[] = [], seen = new Set<string>();
-  const add = (agent: unknown, why: unknown) => {
+  const add = (agent: unknown, why: unknown, exit?: unknown) => {
     const a = typeof agent === "string" ? agent : "";
     if (seen.has(a)) return;
     seen.add(a);
-    out.push({ who: CLI[a] ?? (a || "Its reviewer"), why: said(why) || "it stopped before its findings" });
+    const e = exitWords(exit);
+    out.push({ who: CLI[a] ?? (a || "Its reviewer"), why: said(why) || "it ended without a verdict",
+               ...(/^[a-z][a-z0-9-]{0,19}$/.test(a) ? { agent: a } : {}), ...(e ? { exit: e } : {}) });
   };
   const rnd = task.review_round;
   if (rnd && rnd.state === "open" && Array.isArray(rnd.slots)) {
-    for (const x of rnd.slots) if (x && THEIRS.includes(x.state)) add(x.agent, x.why);
+    for (const x of rnd.slots) if (x && THEIRS.includes(x.state)) add(x.agent, x.why, x.exit);
   }
   // a later round keeps them too (review_slots.held: this run's, not skipped on the person's word)
   for (const [a, h] of Object.entries(task.review_held ?? {}) as [string, any][]) {
-    if (h && typeof h === "object" && (Number(h.at) || 0) >= since && !h.waived && THEIRS.includes(h.state)) add(a, h.why);
+    if (h && typeof h === "object" && (Number(h.at) || 0) >= since && !h.waived && THEIRS.includes(h.state)) add(a, h.why, h.exit);
   }
   // one reviewer (no round): its newest code-round launch, when it ended so (review_without.refused)
   const rows = (Array.isArray(task.review_launches) ? task.review_launches : []).filter((x: any) => x && typeof x === "object" && !x.design);
   const last = rows[rows.length - 1];
-  if (last && !last.round_id && last.state === "failed" && WHY[last.why]) add(last.agent, WHY[last.why]);
+  if (last && !last.round_id && last.state === "failed" && WHY[last.why]) add(last.agent, WHY[last.why], last.exit);
   return out.length ? out : null;
+}
+
+/** An empty end's record (review_records.exit_of: ran_s, status, tail) in words, or "" (dmalis/shepherdr#775). */
+export function exitWords(e: any): string {
+  if (!e || typeof e !== "object") return "";
+  const out: string[] = [];
+  const s = Number(e.ran_s);
+  if (e.ran_s != null && Number.isFinite(s) && s >= 0) out.push(s < 120 ? `ran ${Math.round(s)} s` : `ran ${Math.round(s / 60)} min`);
+  if (said(e.status)) out.push(`Herdr says ${said(e.status)}`);
+  if (said(e.tail)) out.push(`its last words: “${said(e.tail).slice(0, 200)}”`);
+  return out.join("; ");
 }
 
 /** The card's words: who waits, and why, one line each. */
 export function heldWords(h: HeldReviewer[]) {
-  return h.map((x) => `${x.who}: ${x.why.replace(/[.\s]+$/, "")}.`);
+  return h.map((x) => `${x.who}: ${x.why.replace(/[.\s]+$/, "")}${x.exit ? ` (${x.exit})` : ""}.`);
 }
