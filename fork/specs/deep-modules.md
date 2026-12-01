@@ -4,6 +4,10 @@
 module should own each, and ranks them. Agents and Codex act on it slice by slice. Each slice is its own pull request,
 "Part of" its issue. This file changes no code.
 
+**File:line references are to main at `082d783c`,** the commit Codex's map audited. Lines move. A slice re-reads its
+files first, and names the function, not only the line. landing.py has grown since then: its On hold write is now at
+`landing.py:791`.
+
 **The person's words, the reason for it:**
 
 > We need a centralized system for Needs you: deterministic, everything that touches Needs you goes through one
@@ -106,7 +110,7 @@ Together they found:
 
 | Source | Written | Shown | In the list, red count, push? |
 |---|---|---|---|
-| Landing **On hold** (#730) | `landing.py:575` (`t["on_hold"]`) | `service/applies.ts:167`, the task's Merge card | None. The task reads Working, so its Merge card stands with a count of 0 |
+| Landing **On hold** (#730) | `landing.py:576` at `082d783c`, `:791` now (`t["on_hold"]`) | `service/applies.ts:167`, the task's Merge card | None. The task reads Working, so its Merge card stands with a count of 0 |
 | A settings change only the person may approve (#617) | `overrides.py:246` `request` | `service/applies.ts:124`, `web/plugins/alerts/override-ask.tsx:30` | None. `overrideCards` has no Done guard, so a stale card can stand on a Done task |
 | An earlier merge-queue entry ("I checked GitHub") | `queue_owed.py`, `service/next.ts:614` | `web/plugins/tasks/queue-entry.tsx` | None |
 | A Triage issue held for possible ban risk | `triage.py:931` `hold_risks` | Its own per-issue hold, plus a raw `hc` alert | Push only, from the raw label |
@@ -202,7 +206,7 @@ Readers never decide Needs you again from task status, raw labels or settings.
 
 | Field | What it holds |
 |---|---|
-| `id` | The source's own key, stable for one round of one thing: `prompt:<chat>:<prompt>`, `wait:<wait id>`, `hold:<task>:<head>`, `override:<request id>`. A new round (a new head, a new wait generation) gets a new id, so it is new to the person. This is PagerDuty's `dedup_key` and Opsgenie's alias |
+| `id` | The source's own key, stable for one round of one thing: `prompt:<chat>:<prompt>`, `wait:<wait id>`, `hold:<reason>:<task>:<head>[:<generation>]`, `override:<request id>`. Each hold has its own reason in the id: `landing.py:778-786` can put a vision hold and a proof hold on one head, and they are two needs. On hold adds its own generation. A new round (a new head, a new wait generation) gets a new id, so it is new to the person. This is PagerDuty's `dedup_key` and Opsgenie's alias. Where `projectAttention` already has an id for the same thing (`wait:<id>`, a prompt's id), the record keeps it, so the `sent` records in `alerted.json`, phone tags and links stay valid. Any id that does change is migrated in the ledger before push moves to it |
 | `source` | One of a closed list: `prompt`, `hands`, `ask`, `wait`, `hand-up`, `review`, `hold`, `override`, `alert`, `triage`, `schedule`, `machine`, `chat`. A `hold` names its reason: `vision`, `ask-first`, `ban-risk`, `proof`, `merge-accept`, `on-hold`. A test fails on a source the rule doesn't name |
 | `subject` | What it is about: a task, a space, a chat, a schedule or a machine. A hand-up over several tasks keeps them all in one record |
 | `owner` | Worked out by the rule, never written by a source: the Assistant (Level 1) or the person (Level 2) |
@@ -232,7 +236,12 @@ There are three stores, each for what only it can know. There is no new database
 - **The live facts stay in the service.**
   - A trust, permission or sign-in prompt is a fact of a terminal's screen right now. The service already reads it
     (`service/compat.ts:575-618`, `service/screens.ts:230`).
-  - The service raises those through the same `raise`, in memory, and clears them when the screen changes.
+  - The service raises those through the same `raise`, and clears them when a fresh read shows the screen changed.
+  - **A restart doesn't lose them.** The ledger keeps each open need's last-known record, prompts included. Today,
+    after a restart, `keepLast` needs one good read of a machine before it keeps anything (`service/attention.ts:78-98`).
+    So a prompt on a machine that is away at the restart would vanish.
+  - After a restart, the ledger shows that machine's last-known needs, marked stale. Only fresh evidence from the
+    machine closes a need or moves it to a new level: a read that shows the prompt gone, or the source's clear.
 - **What happened to each need lives in the service's ledger:** the serving machine's `needs.json`, which grows out
   of today's `alerted.json` (`service/alert-ledger.ts`).
   - It holds when each id was first seen and notified, its outcome, the Assistant's note, and the Handled list.
@@ -267,9 +276,20 @@ file, the same way `layout.py`'s paths are shared today, so there is no mirror t
 | In order | When | Level | Owner |
 |---|---|---|---|
 | 1 | `source` is one of the person's four: `prompt` (trust, permission, sign-in); `hold` for the person's own Accept (`ban-risk`, `vision`, `ask-first`, `merge-accept`, `proof`, `on-hold`); `override` that only the person may approve; `hands` | 2 Needs you | The person |
-| 2 | The Assistant handed it up (`up: asked`), its `deadline` (Ask me after) passed, or no Assistant is running in its space (`up: no-shepherdr`) | 2 Needs you | The person |
-| 3 | The repo's settings don't let the Assistant settle this source: Who decides is you (`tasks.decides`, `who_decides.py`) | 2 Needs you | The person |
+| 2 | The Assistant handed it up (`up: asked`) and hasn't taken it back (`settled`); its `deadline` (Ask me after) passed on a record of an action, never a statement; or no Assistant is running in its space (`up: no-shepherdr`) | 2 Needs you | The person |
+| 3 | It is a decision, and the repo's settings don't let the Assistant settle it: Who decides is you (`tasks.decides`, `who_decides.py`). A guidance ask (`shepherdr-task ask` under Who decides = you) is not a decision: it stays the Assistant's (`who_decides.py:14-23`) | 2 Needs you | The person |
 | 4 | Anything else | 1 With Shepherdr | The Assistant |
+
+**`merge-accept` covers Ready waiting for the person's Accept.** It is a counted Level 2 need, and its push goes out
+under the device choice "Needs you" (`web/shared/reach.ts:13-24`, topic `ready`), as today. A Ready task that merges
+on its own raises nothing. Rows 2 and 3 keep the cases `projectAttention` handles today
+(`web/shared/attention.ts:275-287`):
+
+- a worker's words that ask nothing (a statement) never reach Level 2 on a deadline;
+- a hand-up the Assistant took back drops to Level 1;
+- a record still landing stays quiet for at most a tick.
+
+The rule's test pins each of these.
 
 **How the rows follow the person's decisions:**
 
@@ -316,9 +336,9 @@ Every reader reads `needsOf` and nothing else.
 | Quiet Tasks count | `filterCount` over status (`task-filter.ts:136`) | The Level 1 count, labelled With Shepherdr |
 | Needs you list | `needs-open.ts`, `task-filter.ts:106` | `needsOf`, grouped |
 | App badge and its tags | `alerts.ts:41`, plus `snap.asks` | The ids of Level 2 needs |
-| Push and the bell | `alertsOf` (`push.ts:76`), many rules | One alert per id on reaching Level 2, tagged with the id. Ready, Done and messages stay plain notices the person turned on ("Everything"). They are never counted, are read from their own source and are labelled so |
+| Push and the bell | `alertsOf` (`push.ts:76`), many rules | One alert per id on reaching Level 2, tagged with the id. Ready waiting for Accept is one of these (`merge-accept`). The device choices in `web/shared/reach.ts` keep their meaning: Done is pushed only under "Needs you and done", and an Assistant's messages and machine notices stay in the bell only (`BELL_ONLY`). Those are notices, not needs: never counted, read from their own source |
 | Glance | Its own Ready and counts (`glance.ts:227-245`) | `needsOf`, and the same notify decision as push |
-| Question tray | Raw `wait.up` (`open-questions.ts:79`) | `needsOf`, source `ask` or `hand-up` |
+| Question tray | Raw `wait.up` (`open-questions.ts:79`), plus question cards and typed asks (`open-questions.ts:101-120`) | `needsOf`, sources `prompt`, `ask` and `hand-up`. It moves only once every open question has a record of its own: each question card and each typed ask, even one whose task now waits on something else. Each record keeps its answer target (the chat that asked), so an answer still reaches that agent when the Assistant is down. It stays pinned until its own answer or withdrawal (VISION promise 6). `open-questions.test.ts:103` (an unanswered ask hidden by failing checks) stays green |
 | Chat news | `waitsOnPerson` (`needs-you.ts:49`) | Level 1 items for the Assistant, Level 2 lines for the person |
 | Voice, Radar | `snap.needs`, their own `needsYou` | `needsOf` |
 | Handled by Shepherdr | None | Closed Level 1 needs with their note, from the ledger. Quiet, never pushed |
@@ -352,6 +372,12 @@ reaches both.
   - two questions sharing a push tag;
   - one hand-up counted twice;
   - a tray question with no row.
+- **Cases from Codex's review that must not regress:**
+  - a vision hold and a proof hold on one head are two needs;
+  - a prompt on a machine that is away at a service restart stays listed, marked stale;
+  - a question card and a typed ask stay pinned until answered;
+  - a guidance ask under Who decides = you stays the Assistant's;
+  - a statement never escalates on its deadline.
 
 ### Built in this order
 
@@ -362,8 +388,15 @@ Each step is one pull request. Each keeps today's behaviour except where it name
    - `web/shared/needs.ts` holds the table, the record type and `needsOf`.
    - `needsOf` is built by adapting `projectAttention`'s actions, plus the bypassing sources in the table above.
    - Nothing reads it yet. A test compares its counts with today's and lists each difference as a known fix.
-2. **Readers move to `needsOf`.** Counts first, then push and Glance through the shared device decision, then the
-   tray, voice and Radar. The collisions close here.
+2. **Readers move to `needsOf`.**
+   - Counts first.
+   - Then the task card's own visibility decisions (`web/plugins/tasks/client.tsx:514-525`).
+   - Then push and Glance through the shared device decision, with the ledger cutover in `service/main.ts:284-297`.
+     Kept ids, or ids migrated first; see the record's `id`.
+   - Then the tray, once each question has its own record, then voice and Radar.
+   - The collisions close here.
+   - The `needs-you` schedule trigger (`automations.py:847-849`, "its agent asks something, or waits for a reply")
+     keeps firing on the same moments. Its saved schedules depend on it.
 3. **`needs.py` and the Python sources** move to `raise_need` and `clear_need`, one source at a time.
    - Holds come first: On hold, overrides, the queue entry.
    - Waits and hand-ups come next.
@@ -390,7 +423,7 @@ All the paths below without a folder are under `mods/tasks/bin/shepherdr_task/`.
 
 | Rank | Candidate | Strength | Upstream cost (fork-only files cost 0) |
 |---|---|---|---|
-| 1 | [Needs](#1-needs) | Strong | Call swaps in compat.ts 73, commands.py 61, tick.py 40, voice-tools.ts 25, next.ts 21, view.ts 20, push.ts 16, glance.ts 14, alerts.ts 11 |
+| 1 | [Needs](#1-needs) | Strong | Call swaps in main.ts 87, compat.ts 73, commands.py 61, tasks/client.tsx 52, tick.py 40, voice-tools.ts 25, next.ts 21, view.ts 20, push.ts 16, glance.ts 14, alerts.ts 11 |
 | 2 | [Agent state](#2-agent-state) | Strong | Call swaps in compat.ts 73, github.py 36, agents.py 30, news.py 29, tick.py 40, ghnews.py 12 |
 | 3 | [Review ledger](#3-review-ledger) | Strong | Mostly fork-only. Call swaps in commands.py 61, settings.py 43, model.ts 36, next.ts 21 |
 | 4 | [Delivery](#4-delivery) | Strong | actions.ts 47, news.py 29, machines.py 28, send.js 18, ghnews.py 12, shepherdr-artifact 1 |
@@ -405,7 +438,8 @@ All the paths below without a folder are under `mods/tasks/bin/shepherdr_task/`.
 - **Files:**
   - Today's centre: `web/shared/attention.ts`, `service/attention.ts`, `service/alert-ledger.ts`.
   - Readers: `service/push.ts`, `service/glance.ts`, `web/shared/{alerts,view,task-filter,needs-you,needs-open,open-questions}.ts`,
-    `web/plugins/radar/model.ts`, `service/voice-tools.ts`.
+    `web/plugins/radar/model.ts`, `service/voice-tools.ts`, `web/plugins/tasks/client.tsx:514-525`.
+  - The ledger and push cutover: `service/main.ts:284-297`.
   - Writers: `service/{compat,prompts,next}.ts`, and in Python `wait_record.py`, `hand_up.py`, `landing.py`,
     `overrides.py`, `queue_owed.py`, `triage.py`, `provider_stop.py`, plus `commands.py` and `tick.py`.
 - **Problem, with real failures:** see "What is there today":
@@ -421,10 +455,14 @@ All the paths below without a folder are under `mods/tasks/bin/shepherdr_task/`.
   - Locality: one file for "is this the person's?".
   - Leverage: every count, badge, push and list agrees by construction.
   - Tests: one rule table, plus one "reads only `needsOf`" test per reader, replacing per-reader cases.
-- **Upstream cost:** the module's files are fork-only (both attention.ts files, alert-ledger.ts, prompts.ts,
-  wait_record, hand_up, landing and overrides are ours, absent upstream). The upstream files are touched only to swap a read or a write for one
-  call: compat.ts 73, commands.py 61, tick.py 40, voice-tools.ts 25, next.ts 21, view.ts 20, push.ts 16, glance.ts
-  14, alerts.ts 11. compat.ts is the costliest; its four forced-status writes go in one hunk.
+- **Upstream cost:**
+  - The module's own files are fork-only: both attention.ts files, alert-ledger.ts, prompts.ts, wait_record,
+    hand_up, landing and overrides are ours, absent upstream.
+  - Upstream files are touched only to swap a read or a write for one call: service/main.ts 87, compat.ts 73,
+    commands.py 61, web/plugins/tasks/client.tsx 52, tick.py 40, voice-tools.ts 25, next.ts 21, view.ts 20, push.ts
+    16, glance.ts 14, alerts.ts 11.
+  - main.ts and compat.ts cost the most. Keep each one's change to one hunk: the cutover call in main.ts, the four
+    forced-status writes in compat.ts.
 - **Strength:** Strong.
 - **Order:** first. See "Top recommendation".
 
@@ -445,8 +483,10 @@ All the paths below without a folder are under `mods/tasks/bin/shepherdr_task/`.
 - **Solution:** `agent_state.py` (and its twin read in `core/send.js`), with one interface:
   - `agent_state(k) -> working | asking | resting | gone`. `asking` means a card, a prompt, or blocked on its own
     menu. `gone` means a shell, another program, or no terminal.
-  - Behind it: `BG_ONLY`, the dead-shell check, turn 0, Codex's busy line, the typing check and the front check
-    (SHEP-324).
+  - Behind it: `BG_ONLY`, the dead-shell check, turn 0, Codex's busy line, the typing check, the front check
+    (SHEP-324), and a read-only screen read for the agent's own menu or a numbered choice (`news.screen_asks`,
+    #741). An agent's status can say idle while its own menu is open, so the status alone is never enough.
+  - **It answers "when to try", never "may I type now".** That check stays at the send itself (Delivery, below).
   - Deleted: the ten predicates, which become one-word comparisons.
 - **Benefits:**
   - Leverage: Delivery, Start gate and the reviewer watch all ask one question.
@@ -476,7 +516,16 @@ All the paths below without a folder are under `mods/tasks/bin/shepherdr_task/`.
     [never-stalls.md](never-stalls.md)).
 - **Solution:** `review_ledger.py`, with one interface:
   - `ledger(s, t, head) -> {allowed, used, left, covers_head: passed | must_fix | unreviewed | off, record}`.
-  - It is the only reader of `t["reviews"]`, the brief's round cap and `review_rounds_added`.
+  - `allowed` is the authorized budget only, never brief prose. #617 stopped a brief's words from setting rounds
+    (`brief_rounds.py:36-41` `apply` returns None). It comes with where each part came from:
+    - the effective setting and its layer;
+    - a task's own value, set by the person;
+    - a legacy `t["brief_rounds"]`, shown as the brief's, only on a task that already had one;
+    - each added round as its own grant: for which decision and who added it (`overrides.py:534-562`, `grants`).
+  - It is the only reader of `t["reviews"]` and those grants.
+  - A capped review decision stays what it is today: one hand-up to the person with the Assistant's recommendation
+    (`overrides.escalate`). #730 retired the Assistant's added-rounds allowance for tasks started since
+    (`overrides.allowance`, `landing.new`), and that still holds.
   - `show --json` publishes it, so `model.ts`, `applies.ts` and `gate.py` render it instead of re-deriving it.
   - Upstream's `rounds_used` and `carried_over` stay as internals it calls.
   - Deleted: `review_rebase.rounds_left`, one of the two `cmd_reviewed`s, `model.ts`'s own result list, and the
@@ -514,14 +563,21 @@ All the paths below without a folder are under `mods/tasks/bin/shepherdr_task/`.
     - **An uncertain web send** needed #626 and #672.
     - **An answer arrived cut off.** Feedback row 08e1826117: `landing.py:515` and `send.js:83-85` cut at 500 with
       no word.
-- **Solution:** `delivery` (a Python module plus its TypeScript twin over one JSON outbox), with one interface:
-  - `deliver(to, envelope, when) -> receipt`.
-  - `envelope`: who from, which kind (person, news, notice, answer, artifact), and the text.
-  - `when`: now, at rest, or after the answer.
-  - `receipt`: an id the caller can ask about later (sent, held, failed, unknown).
+- **Solution:** `delivery` (a Python module plus its TypeScript twin over one JSON outbox), with two calls:
+  - `deliver(id, to, envelope, when) -> state`.
+    - `id`: the caller's own stable id, made before the first try, as `send-once.ts:35-52` already uses the page's
+      `cid`. A retry passes the same id and never sends twice.
+    - `envelope`: who from, which kind (person, news, notice, answer, artifact), and the text.
+    - `when`: now, at rest, or after the answer.
+  - `state(id) -> sent | held | failed | unknown`: after an uncertain send (a lost answer, a restart), the caller asks
+    about the same id without sending again (VISION promise 2).
   - Behind it:
-    - one outbox, keyed by a send id;
-    - the at-rest check from Agent state;
+    - one outbox, keyed by the caller's id, with a pending record written to disk before the send;
+    - **the send gate, at the moment of every send on every path,** `now`, held and remote alike. A fresh read of
+      the screen just before `hc send`: the agent is in front (SHEP-324), no menu of its own is open, and no numbered
+      choice waits (`service/hub.ts:55-71`, `news.screen_asks` at `news.py:798-812`). `hc send` ends with Enter, and
+      Enter on an agent's own menu would answer it for the person. A message queued before a menu opened is held,
+      not typed. A test pins that case. Agent state only says when to try;
     - Herdr's mark on every non-person envelope, so `someone_wrote` can trust it;
     - the length rule, which says so when it cuts;
     - remote machines through `held_there`;
@@ -707,7 +763,31 @@ spec was written. Its review round follows the spec.
 the map keeps closure inside `projectAttention`, while this plan stores the source's need beside the source's own
 record (`t["needs"]`), so a hold and its need can't drift (#702).
 
-**The review round:** pending. Its challenges and what came of them go here.
+**The review round.** Codex, as reviewer, was asked to challenge the candidates, the Needs you design and the
+upstream cost. It found six blockers and two follow-ups. Each was checked against the code. All six blockers held
+up and are folded in:
+
+| # | Codex's challenge | Checked against | What changed in this plan |
+|---|---|---|---|
+| 1 | Agent state read only `hc` statuses, and Delivery's at-rest check replaced the screen checks. An agent can show idle with its own menu open, and `hc send`'s Enter would answer it | `service/hub.ts:55-71` (front and menu checks, last thing before the send), `news.py:798-812` `screen_asks` | Agent state says when to try, never whether to type. Delivery's send gate re-reads the screen at every send, on every path (now, held, remote). A test pins a menu that opens after a message was queued. The ban-risk section says so |
+| 2 | Moving the question tray to `ask` and `hand-up` records would unpin question cards and typed asks that have no such record | `open-questions.ts:101-120`, `open-questions.test.ts:103` | The tray moves only once every open question has its own record, with its answer target. It stays pinned until its own answer or withdrawal (promise 6) |
+| 3 | The rule table dropped distinctions today's code makes: guidance asks stay with the Assistant under Who decides = you; statements and settled hand-ups never escalate on a deadline; Ready waiting for Accept is pushed under the default device choice | `who_decides.py:14-23`, `attention.ts:275-287`, `reach.ts:13-24` | Rows 2 and 3 name those cases, and the rule's test pins them. Ready waiting for Accept is `merge-accept`, a counted Level 2 need. The device choices keep their meaning |
+| 4 | `hold:<task>:<head>` merges two holds on one head, and live prompts in memory vanish after a restart while a machine is away | `landing.py:778-786`, `service/attention.ts:78-98` | Ids carry the hold's reason and On hold's generation. The ledger keeps last-known needs across a restart, marked stale, and only fresh evidence closes or escalates them. Existing ids are kept, or migrated before push moves |
+| 5 | The review ledger read "the brief's round cap", which #617 retired, and an aggregate count that loses who added each round | `brief_rounds.py:36-41`, `overrides.py:534-562`, `overrides.allowance` | `allowed` is the authorized budget with its sources: the setting, the task's own value, the legacy brief value on old tasks only, and per-decision grants. The capped decision stays one hand-up with a recommendation |
+| 6 | `deliver` returned an id, so a retry after a lost answer couldn't name the first try | `service/send-once.ts:35-52` (`cid`) | `deliver` takes the caller's stable id and writes a pending record first. `state(id)` asks about it without sending again |
+
+**The two follow-ups:**
+
+- **The cutover inventory and upstream cost.** Accepted:
+  - `web/plugins/tasks/client.tsx` (52) and `service/main.ts` (87) are now in Needs' files, cost and step 2.
+  - The `needs-you` schedule trigger (`automations.py:847-849`) keeps its moments.
+  - References are pinned to `082d783c`, with landing.py's moved On hold line refreshed.
+- **A `Part of #n` line.** Rejected for this branch. No issue exists for this plan, and the brief didn't ask the
+  task to file one. The issue for each slice is filed when that slice starts (FORK.md, "Every piece of work is
+  recorded on GitHub"). #617 stays named where its rules apply.
+
+**What Codex didn't challenge:** the ranking, the two levels, the three stores, the Top recommendation and the
+FORK.md rule.
 
 ## Nothing that risks a ban
 
@@ -715,7 +795,10 @@ record (`t["needs"]`), so a hold and its need can't drift (#702).
 - **The modules it proposes would not touch an agent's interface:**
   - Needs reads screens the service already reads, and never answers a prompt.
   - Delivery keeps `hc send` and the documented `hc` commands as its only transport. It makes "never type into an
-    agent mid-turn on Shepherdr's own" one rule in one place, instead of six paths.
-  - Agent state reads `hc` statuses only.
+    agent mid-turn on Shepherdr's own" one rule in one place, instead of six paths. Its send gate re-reads the screen
+    right before every send, on every path, and holds the message while the agent's own menu or prompt is open,
+    because `hc send`'s Enter would answer it (Codex's blocker 1, below).
+  - Agent state reads `hc` statuses and the screen, read-only, as today. It never presses a key, and it never
+    permits a send on its own.
   - None reads an agent's sign-in, tokens or usage, or edits its settings.
 - **Every slice built from this plan repeats this check before ready** (AGENTS.md "Nothing that risks a ban").
