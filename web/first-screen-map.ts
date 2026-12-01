@@ -3,16 +3,11 @@
 // chunk, and which modules it imports statically, so a failed check can name the module that grew and the chain of
 // imports that puts it in the first screen. A first-screen module also gets its own size as brotli, so a module whose
 // code got harder to compress is named too, not only one that got longer.
-//
-// And the changelog's chunk is named by what every checkout of a commit shares, so the build's bytes don't follow how
-// much git history a checkout has (steadyNames).
-import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
 import type { Plugin } from 'vite'
 import { brotliOpts } from './compress.ts'
-import { CHANGELOG_ID } from './shared/changelog.ts'
 
 export const MAP = '.vite/first-screen.json'
 
@@ -69,18 +64,6 @@ export function firstScreenMap(root: string): Plugin {
       this.emitFile({ type: 'asset', fileName: MAP, source: JSON.stringify({ entry, modules } satisfies BuildMap) })
     },
   }
-}
-
-/**
- * Chunk names for the build: each its name and its content's hash, as Vite's own, except the changelog's. That one
- * holds the git history the checkout has (web/changelog.ts), so a shallow clone (GitHub's) builds it different from a
- * full one; its hash would then change the bytes of the first-screen chunk that names it, and the first screen's size
- * with them. It is named instead by the version, the commit and CHANGELOG.md, which every checkout of a commit shares
- * and which change whenever its content can.
- */
-export function steadyNames(version: string, commit: string, changelogMd: string) {
-  const tag = createHash('sha256').update(`${version}\n${commit}\n${changelogMd}`).digest('base64url').slice(0, 8)
-  return (c: { moduleIds: readonly string[] }) => (c.moduleIds.includes('\0' + CHANGELOG_ID) ? `assets/changelog-${tag}.js` : 'assets/[name]-[hash].js')
 }
 
 /** for a test or a build without the plugin: write a map by hand */

@@ -1,13 +1,12 @@
-// The first screen's size check (web/first-screen.ts, fork #163): what it counts, that two checkouts of one commit
-// build the same first screen, and that a failure names the module that grew, its chunk and the imports that bring it in.
+// The first screen's size check (web/first-screen.ts, fork #163): what it counts, that the same code sends the same
+// size whatever the later files' hashes, and that a failure names the module that grew, its chunk and the imports that bring it in.
 import { expect, test } from 'bun:test'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { compressDir } from './compress.ts'
-import { BUDGET, NEAR, baseText, explain, firstScreen, grew, headroom, readBase, via, type Base } from './first-screen.ts'
-import { firstScreenMap, MAP, steadyNames, writeMap, type BuildMap } from './first-screen-map.ts'
-import { CHANGELOG_ID } from './shared/changelog.ts'
+import { BUDGET, NEAR, baseText, explain, firstScreen, grew, headroom, importMap, readBase, stray, via, type Base } from './first-screen.ts'
+import { firstScreenMap, MAP, writeMap, type BuildMap } from './first-screen-map.ts'
 
 const at = (p: string) => new URL(p, import.meta.url).pathname
 
@@ -51,20 +50,40 @@ test('it counts the page’s module script and what it imports, as the brotli co
   expect(BUDGET).toBe(250 * 1024)
 })
 
-test('two checkouts of one commit build the same first screen: the changelog’s chunk is named by what they share', () => {
-  // its content follows the git history a checkout has (a shallow clone has less), so a hash of it would change the
-  // bytes of the first-screen chunk that names it (255950 here, over 256000 on GitHub)
-  const log = { moduleIds: ['\0' + CHANGELOG_ID] }
-  const other = { moduleIds: ['/repo/web/src/settings.tsx'] }
-  const name = steadyNames('3.2.25', 'abc123', '# Changelog\n')
-  expect(name(log)).toMatch(/^assets\/changelog-[\w-]{8}\.js$/)
-  expect(steadyNames('3.2.25', 'abc123', '# Changelog\n')(log)).toBe(name(log))
-  // a new commit, version or CHANGELOG.md, any of which can change its content, gives it a new name
-  for (const n of [steadyNames('3.2.25', 'def456', '# Changelog\n'), steadyNames('3.2.26', 'abc123', '# Changelog\n'), steadyNames('3.2.25', 'abc123', '# Changelog\n- x\n')])
-    expect(n(log)).not.toBe(name(log))
-  // every other chunk keeps Vite's own name and content hash
-  expect(name(other)).toBe('assets/[name]-[hash].js')
-  expect(readFileSync(at('./vite.config.ts'), 'utf8')).toContain("chunkFileNames: steadyNames(VERSION, STAMP?.commit ?? '', readFileSync(at('../CHANGELOG.md'), 'utf8'))")
+// dmalis/shepherdr#728: a first-screen script names the files that come later by keys in the page's import map, so its
+// bytes don't hold their hashes (the changelog's changed with every commit and moved the size by up to ~75 bytes)
+const MAPPED = (log: string) =>
+  `<script type="importmap">{"imports":{"./assets/shared-K1K1K1K1.js":"./assets/shared-c1b2c3d4.js","./assets/changelog-K2K2K2K2.js":"./assets/changelog-${log}.js"}}</script><script type="module" src="./assets/index-a1b2c3d4.js"></script>`
+
+test('a static import named by its import map key is followed to its file, and counted', async () => {
+  const d = await dist({
+    'index.html': MAPPED('Hx6KnXkX'),
+    'assets/index-a1b2c3d4.js': 'import{a}from"./shared-K1K1K1K1.js";const l=()=>import("./changelog-K2K2K2K2.js");',
+    'assets/shared-c1b2c3d4.js': `export const a="${noise(3000)}"`,
+    'assets/changelog-Hx6KnXkX.js': noise(9000),
+  })
+  expect(firstScreen(d).chunks.map((c) => c.file).sort()).toEqual(['assets/index-a1b2c3d4.js', 'assets/shared-c1b2c3d4.js'])
+  expect(importMap(readFileSync(join(d, 'index.html'), 'utf8'))['assets/changelog-K2K2K2K2.js']).toBe('assets/changelog-Hx6KnXkX.js')
+  expect(stray(d)).toEqual([])
+})
+
+test('the same script sends the same size whatever the later files’ hashes; one that names a hashed file fails', async () => {
+  const script = `const l=()=>import("./changelog-K2K2K2K2.js");export const y="${noise(6000, 3)}";`
+  const build = (log: string, js: string) => dist({ 'index.html': MAPPED(log), 'assets/index-a1b2c3d4.js': js, 'assets/shared-c1b2c3d4.js': 'export const a=1', [`assets/changelog-${log}.js`]: noise(9000) })
+  const [a, b] = await Promise.all([build('Hx6KnXkX', script), build('vk9DlL-I', script)])
+  expect(firstScreen(a).br).toBe(firstScreen(b).br)
+  // the size held is the brotli copy the service sends, byte for byte
+  expect(firstScreen(a).br).toBe(readFileSync(join(a, 'assets/index-a1b2c3d4.js.br')).length)
+  // by its hashed name, the script's bytes follow the hash: the check fails and says why
+  const c = await build('Hx6KnXkX', `const l=()=>import("./changelog-Hx6KnXkX.js");export const y="${noise(6000, 3)}";`)
+  expect(stray(c)).toEqual([{ file: 'assets/index-a1b2c3d4.js', names: ['changelog-Hx6KnXkX.js'] }])
+  const run = Bun.spawnSync(['bun', at('./first-screen.ts'), c], { env: { ...process.env, GITHUB_ACTIONS: '' } })
+  expect(run.exitCode).toBe(1)
+  expect(run.stderr.toString()).toContain("assets/index-a1b2c3d4.js names changelog-Hx6KnXkX.js by its hashed file name, so the first screen's size moves whenever that file changes")
+})
+
+test('pinned: the build names later files through an import map', () => {
+  expect(readFileSync(at('./vite.config.ts'), 'utf8')).toContain('chunkImportMap: true')
 })
 
 /** a build of three modules in the first screen and one later, as first-screen-map.ts writes it */

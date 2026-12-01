@@ -4,14 +4,16 @@
 // service sends. What comes later (an `import()`) isn't counted. `bun web/first-screen.ts [dist]` after `bun run build`
 // fails above the budget, and then says which module grew, in which chunk, and the imports that bring it in.
 //
-// The same commit counts the same here and on GitHub: the first screen's files are the same bytes on every checkout of
-// a commit, deep or shallow (the changelog's chunk, the one part built from git history, is named so;
-// first-screen-map.ts steadyNames), and brotli gives the same bytes under Node and Bun.
+// The same code counts the same on every commit and every checkout, deep or shallow, here and on GitHub: the first
+// screen's scripts name the files that come later by keys in the page's import map, never by their hashed names, which
+// change whenever those files do (the changelog's with every commit and with how much git history a checkout has:
+// dmalis/shepherdr#728). stray() fails a build whose first screen names one by its hashed name again. And brotli gives
+// the same bytes under Node and Bun.
 //
 // What grew is told against web/first-screen.base.json, each first-screen module's own code as brotli when it was last
 // saved: `bun web/first-screen.ts --save` after making room. Gzip (a browser without brotli) is shown, not checked.
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MAP, type BuildMap } from './first-screen-map.ts'
 
@@ -28,21 +30,47 @@ export interface Report { chunks: Chunk[]; raw: number; br: number; gz: number }
 /** what the first screen held: its size, and each module's own code as brotli */
 export interface Base { br: number; modules: Record<string, number> }
 
-/** the scripts a page loads before it can run: its module scripts and preloads, and what they import, in turn */
+/** the scripts a page loads before it can run: its module scripts and preloads, and what they import, in turn. A script
+ *  names another by its key in the page's import map, which says the file (web/vite.config.ts chunkImportMap) */
 export function firstScripts(dist: string): string[] {
   const html = readFileSync(join(dist, 'index.html'), 'utf8')
   const start = [...html.matchAll(/<script\b[^>]*\btype="module"[^>]*\bsrc="([^"]+)"|<link\b[^>]*\brel="modulepreload"[^>]*\bhref="([^"]+)"/g)].map((m) => clean(m[1] ?? m[2]!))
+  const map = importMap(html)
   const seen = new Set<string>()
   const walk = (file: string) => {
     if (seen.has(file)) return
     seen.add(file)
     const js = readFileSync(join(dist, file), 'utf8')
     // static imports only (import … from "./x.js", import "./x.js", export … from "./x.js"); import("…") comes later
-    for (const m of js.matchAll(/(?:^|[;}\s])(?:import|export)\s*(?:[\w$*{}\s,]+?\s*from\s*)?["'](\.\/[^"']+\.js)["']/g))
-      walk(join(file, '..', m[1]!).replace(/^\.\//, ''))
+    for (const m of js.matchAll(/(?:^|[;}\s])(?:import|export)\s*(?:[\w$*{}\s,]+?\s*from\s*)?["'](\.\/[^"']+\.js)["']/g)) {
+      const next = join(file, '..', m[1]!).replace(/^\.\//, '')
+      walk(map[next] ?? next)
+    }
   }
   start.forEach(walk)
   return [...seen]
+}
+
+/** the page's import map, each key to its file, both as paths in the build */
+export function importMap(html: string): Record<string, string> {
+  const json = /<script\b[^>]*\btype="importmap"[^>]*>([^<]*)<\/script>/.exec(html)?.[1]
+  if (!json) return {}
+  const { imports = {} } = JSON.parse(json) as { imports?: Record<string, string> }
+  return Object.fromEntries(Object.entries(imports).map(([k, v]) => [clean(k), clean(v)]))
+}
+
+/** the first-screen scripts that name another built file by its own name, hash and all, and which: that hash changes
+ *  whenever the file does (the changelog's with every commit), and would move the first screen's size with it
+ *  (dmalis/shepherdr#728). Named by its import map key, it doesn't */
+export function stray(dist: string): { file: string; names: string[] }[] {
+  const built = new Set(readdirSync(join(dist, 'assets')).filter((f) => /\.(js|css)$/.test(f)))
+  return firstScripts(dist)
+    .map((file) => {
+      const own = basename(file)
+      const names = [...new Set(readFileSync(join(dist, file), 'utf8').match(/[\w.-]+\.(?:js|css)\b/g) ?? [])].filter((n) => n !== own && built.has(n))
+      return { file, names }
+    })
+    .filter((s) => s.names.length)
 }
 
 const clean = (src: string) => src.replace(/^\.?\//, '')
@@ -184,6 +212,9 @@ if (import.meta.main) {
     for (const l of explain(r, map, readBase(basePath))) console.error(l)
     process.exit(1)
   }
+  const named = stray(dist)
+  for (const s of named) console.error(`${s.file} names ${s.names.join(', ')} by its hashed file name, so the first screen's size moves whenever that file changes: name it by its key in the page's import map (web/vite.config.ts chunkImportMap)`)
+  if (named.length) process.exit(1)
   console.log(h.text)
   // close to it: a warning, with what grew, in the pull request that ate the room, before it stops someone's change
   if (h.level === 'near') for (const l of explain(r, map, readBase(basePath), 3)) console.log(l)
