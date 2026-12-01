@@ -1518,7 +1518,8 @@ the contract). Its row 3's split is the first change after it.
 - **Upstream's fixes for new agent versions stop arriving.** When Claude Code or Codex changes a screen, a log
   format or a flag, upstream fixes `service/compat.ts` and `core/screens.js` within days. After the unfork point
   that is our work. The schedule the person chose in [decision 2](#decisions-for-the-person) reads each upstream
-  release's changelog and files what is worth doing here, Claude Code and Codex compatibility fixes first. It is a note for `communication.md`, which owns those files.
+  release's changelog and files what is worth doing here, Claude Code and Codex compatibility fixes first. It is
+  a note for `communication.md`, which owns those files.
 - **Upstream's new features arrive as ideas, not code.** Each is shaped like any other ask.
 
 **What changes at the unfork point, each in a pull request of its own, on the person's yes:**

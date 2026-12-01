@@ -75,6 +75,10 @@ This plan was written at `a87b8052`. It was read again against main at `cbebd285
   is `shepherdr-task project-ask`, never `asks`, which is one letter from the worker's.
 - **The person's new words on settings** (below) add three things to Part 2: a lean list
   ([The settings, lean](#the-settings-lean)), a card with three answers, and an undo for each answer.
+- **The walkthrough of 2026-12-01 decided Part 2's open questions** (#774, "The walkthrough: the developer's
+  decisions"): the lean list goes ahead, every effective value shows with its source, Don't ask again shows beside
+  its setting with Undo (deep-modules.md's decisions 4 and 5), and a change made while tasks run is enforced at
+  once, reaching each running agent on its next turn (communication.md's decision 5). They are written in below.
 - **The fork becomes a product** ([the unfork point](deep-modules.md#the-unfork-point)). "Upstream cost" no longer
   shapes either part: the schema covers every key from its first slice, and the templates take their lines directly.
   The cost lines stay as history.
@@ -363,8 +367,8 @@ upstream's template stayed as it was.
 
 **Once unforked:** the template is ours, whole, and the commands' lines are written in it. Whether a running
 Assistant still learns a new line through `assistant_settings.rows` is communication.md's to say: there, a changed
-switch reaches every running agent it applies to as one `setting` message (its decision 5). The record and
-its rules stay in one file because that is the module, not because the file is ours alone.
+switch reaches every running agent it applies to as one `setting` message (its decision 5, decided 2026-12-01).
+The record and its rules stay in one file because that is the module, not because the file is ours alone.
 
 ### Strength
 
@@ -493,9 +497,16 @@ The person's ask: "check them, remove what we don't need and add what's missing"
 - **Four ways to change one without the app:** `--set` (only `SET_KEYS`), `triage set`, the voice Assistant's
   `setting` action, and editing the file by hand.
 
-The lists below are the recommendation. The person settles them
-([decision 4](deep-modules.md#decisions-for-the-person)); each removal is its own small slice, with a test that
-nothing reads the key.
+**Decided 2026-12-01** ([decision 4](deep-modules.md#decisions-for-the-person), walkthrough 8 on #774): retire
+about 15, and every effective value shows with where it came from. The lists below are what the person agreed to;
+each removal is its own small slice, with a test that nothing reads the key. The person's words with it: "keep in
+mind shep is no blackbox/magic." So a leaner list never means a hidden one:
+
+- **Every setting shows its effective value and its source** (the task, its brief, a repo, a space, Everywhere or
+  the default), in the app's rows and in `setting get`. `effective`'s `source` and `kept_from` are what they show.
+- **A "Don't ask again" shows beside its setting, with Undo** ([the card](#the-card-approve-deny-or-dont-ask-again)),
+  never only in a history.
+- **A retired key goes from the file, the page and `setting list` together.** None is kept as a hidden default.
 
 **Remove: about 15 keys.**
 
@@ -646,12 +657,16 @@ key on a running task the value is the brief's, `source` is its brief, and `kept
   says breaks the brief's promise, which is the failure #527 fixed.
 - **Every other key's answer is read from the code when the schema is written** (step 1), never chosen anew. A
   key the engine reads from Settings on each pass is `live`. What a start fixed (the agent, its model and
-  effort) changes at that agent's next start.
+  effort) changes at that agent's next start, and the task's page says so beside the new value.
+- **A change is enforced at once** (communication.md's decision 5, decided 2026-12-01, walkthrough 6 on #774).
+  From the save, Shepherdr enforces the new value for every `live` key, and every running agent it applies to gets
+  the newest value on its next turn. The task's page shows, per agent, whether it has it yet.
 - **A change to a kept key changes no running task's value.** So it owes those tasks' agents no message. It is
   told to the project's Assistant, and to the agents of tasks whose value did change. A running task's page
   says the value it runs on, "kept from its brief", and what Settings says now.
 - **Making a kept key live is the person's,** key by key: it changes what a running task's brief promised.
-  communication.md's decision 5 (a setting changed while tasks run) doesn't do it by itself.
+  communication.md's decision 5 (a setting changed while tasks run, enforced at once) doesn't do it by itself:
+  the walkthrough decided how a change reaches running tasks, not which keys a brief keeps.
 
 **Undo turns back one change, and only the last one to that key there.**
 
@@ -736,7 +751,10 @@ under "Decided without you".
   key where none was set removes it again.
 - A request is applied only by the person's tap. One message's words apply one change, once, and only one they name.
 - After Don't ask again, an agent's proposal for that setting in that place makes no card and no need, and the agent
-  is told why. One for another setting, or the same setting in another place, still makes a card.
+  is told why. One for another setting, or the same setting in another place, still makes a card. The setting's row
+  shows the standing answer with Undo, and `setting get` names it.
+- Every row and `setting get` give the effective value with its source, and a value kept from a running task's
+  brief says so; no retired key is shown or read.
 - An agent's proposal to lift a standing answer is refused. The person's own undo lifts it.
 - Each answer's undo does what [the card](#the-card-approve-deny-or-dont-ask-again)'s table says, and a standing
   answer outlives the record's pruning.
@@ -761,6 +779,9 @@ answers.
     is made and no red dot shows. The agent is told, so it can say so if the person brings it up.
   - **An agent can't propose lifting it.** That would be the question the person turned off. Only the person lifts
     it, in the app or by a message that names it.
+  - **It shows beside its setting, with Undo** ([decision 5](deep-modules.md#decisions-for-the-person), decided
+    2026-12-01 with the lean list): the setting's row says "Not asked again here, since <date>" with Undo, so a
+    question the person turned off is never invisible.
   - **There is no "Always allow".** An answer that lets an agent change a switch without the person would turn "an
     agent proposes, the person applies" into a setting ([decision 5](deep-modules.md#decisions-for-the-person)).
 - **Each answer is a line in the change record,** beside the changes: who asked, their words, the answer, who gave

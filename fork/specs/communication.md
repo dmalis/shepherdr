@@ -88,8 +88,9 @@ the four says what settles it instead.
    the new value from the moment it is saved. Every running agent it applies to gets the newest value on its next
    turn, as one message with a mark per agent, coalesced (decision 8). What a start fixed (which agent, model and
    effort) changes at that agent's next start, and the screen says so.
-   - The keys a running task keeps from its brief stay kept ([agentic.md](agentic.md#solution-one-command-over-effective-settings),
-     "Which value a running task runs on"). Making one of them live is its own decision, key by key.
+   - The keys a running task keeps from its brief stay kept
+     ([agentic.md](agentic.md#solution-one-command-over-effective-settings), "Which value a running task runs on").
+     Making one of them live is its own decision, key by key.
    - Turned down: only tasks started later get it (today: a running task keeps its old brief).
 6. **A new word on screen: Starting. Not asked: settled as recommended, and the developer can turn it back**
    (VISION promise 4). An agent that has not yet taken its first message shows Starting, with since when and its
