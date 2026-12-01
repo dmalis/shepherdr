@@ -5,8 +5,11 @@ import { expect, test } from "bun:test";
 import { attend } from "./attention.ts";
 import { alertsOf } from "./push.ts";
 import { glanceOf } from "./glance.ts";
-import { answerAsk, answering, askWhere, asksCarried, NO_REV, OFF, personAsksOf, readAsks } from "./person-asks.ts";
-import { PLUGINS } from "./next.ts";
+import { answerAsk, askWhere, NO_REV, personAsksOf, readAsks } from "./person-asks.ts";
+import { PLUGINS, pluginOn } from "./next.ts";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { attentionOf } from "../web/shared/attention.ts";
 import { waiting } from "../web/shared/alerts.ts";
 import { needsChats, needsItems } from "../web/shared/needs-open.ts";
@@ -99,34 +102,39 @@ test("its plain words add no second action: the card says it", () => {
   expect(surfaces(pending).count).toBe(0);
 });
 
-test("switched off while an answer is on its way, its chat's question doesn't come back", () => {
-  // Shepherdr's hold on #756: off, the service still carries the answers on their way (never a card, never counted),
-  // so the Assistant's last words, still that question, add no action meanwhile; the open ones go
-  const asked = { what: "Ship the new checkout today?", turn: 7 };
-  const plain = snapOf({ places: [place("p:box:root", { home: true }), place("p:box:shop", { asks: asked }), place("p:box:blog", { asks: asked })] });
-  const all = personAsksOf([listOf([ask({ answered: { at: NOW, text: "Yes", how: "words", told: false } }),
-    ask({ id: "open", space: "p:box:blog" })])]).asks;
-  expect(asksCarried(all, true).map((a) => a.id)).toEqual(["a1b2c3", "open"]);
-  const off = asksCarried(all, false);
-  expect(off.map((a) => a.id)).toEqual(["a1b2c3"]);
-  expect(asksCarried(undefined, false)).toEqual([]);
-  const s = surfaces({ ...plain, personAsks: off });
-  // the blog's plain question stays an action (its card is off); the shop's, whose answer is on its way, doesn't
-  expect([s.count, s.space]).toEqual([1, 0]);
-  expect(s.items.map((i) => i.place)).toEqual(["p:box:blog"]);
-});
-
-test("switched off in Settings › Plugins, the service shows no card and takes no answer", async () => {
-  // Shepherdr's targeted fix for #756: the switch is registered, so Off is honoured by the service too
+test("switched off in Settings › Plugins, a question already asked stays a card and takes its answer", async () => {
+  // review of #756: Question cards off stops only new asks (shepherdr-task alert --ask refuses them); one already asked
+  // stays under Needs you, answerable, until it is answered or withdrawn, and its chat's plain question adds nothing
   const p = PLUGINS.find((x) => x.id === "person-asks");
   expect(p && !p.always && !p.offByDefault && !p.demo).toBe(true);
-  const ran: string[][] = [];
-  answering.on = () => false;
+  const dir = mkdtempSync(join(tmpdir(), "shep-asks-off-")), file = join(dir, "shepherdr.json");
+  writeFileSync(file, JSON.stringify({ everywhere: { plugins_off: ["person-asks"] } }));
+  const was = process.env.SHEPHERDR_TASK_SETTINGS;
+  process.env.SHEPHERDR_TASK_SETTINGS = file;
   try {
-    expect(await answerAsk({ ask: "a1b2c3", text: "Yes" }, async (a) => (ran.push(a), { code: 0, stdout: "{}", stderr: "" })))
-      .toEqual({ ok: false, error: OFF });
-  } finally { answering.on = () => true; }
-  expect(ran).toEqual([]);
+    expect(pluginOn("person-asks")).toBe(false);
+    const asked = { what: "Ship the new checkout today?", turn: 7 };
+    const plain = snapOf({ places: [place("p:box:root", { home: true }), place("p:box:shop", { asks: asked })] });
+    const s = surfaces({ ...plain, personAsks: readAsks([listOf([ask()])]) });
+    expect([s.count, s.items[0]!.card]).toEqual([1, "ask:a1b2c3"]);
+    const ran: string[][] = [];
+    expect(await answerAsk({ ask: "a1b2c3", text: "Yes", rev: NOW - 20 * min }, async (a) => (ran.push(a), { code: 0, stdout: "{}", stderr: "" })))
+      .toEqual({ ok: true });
+    expect(ran).toEqual([["ask-answer", "a1b2c3", "--rev", String(NOW - 20 * min), "--text=Yes"]]);
+  } finally {
+    if (was === undefined) delete process.env.SHEPHERDR_TASK_SETTINGS;
+    else process.env.SHEPHERDR_TASK_SETTINGS = was;
+  }
+});
+
+test("the cards' page part has no switch of its own, so the page never leaves an open one out", () => {
+  // the page leaves out each plugin named in Settings › Plugins' off list (web/src/boot.ts): the cards' part is named
+  // apart from the person-asks switch
+  const listed = JSON.parse(readFileSync(join(import.meta.dir, "../web/plugins.json"), "utf8")).plugins as string[];
+  expect(listed).toContain("open-asks");
+  expect(listed).not.toContain("person-asks");
+  expect(PLUGINS.map((x) => x.id)).not.toContain("open-asks");
+  expect(readFileSync(join(import.meta.dir, "../web/plugins/open-asks/client.tsx"), "utf8")).toContain("name: 'open-asks',");
 });
 
 test("the answer goes back by shepherdr-task ask-answer, where the ask's list lives", async () => {

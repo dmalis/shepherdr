@@ -17,7 +17,8 @@ tasks' questions wait unseen. This is Shepherdr's own card instead, which holds 
   through classic's hold (sent while the Assistant rests, held while it works). With none running, or the hold
   failing, it stays untold and the scheduler's news pass sends it once one runs (tell_pass); meanwhile its card says
   so.
-- Switched off (plugin `person-asks` in plugins_off) nothing is asked: the Assistant is told to use its question tool.
+- Switched off (plugin `person-asks` in plugins_off) nothing new is asked: the Assistant is told to use its question tool.
+  One already asked stays open (answered from its card, or withdrawn with --settled) until it is closed.
 
 Nothing here reads a screen, answers an agent's own prompt or types into an agent: the answer goes by herdr-core's own
 send to an Assistant that rests (AGENTS.md "Nothing that risks a ban")."""
@@ -31,11 +32,12 @@ from .output import say
 from .store import Busy, open_store
 
 KEY = "person_asks"   # the space's task list's field: every ask of its Assistant's, the open ones and those just closed
-PLUGIN = "person-asks"   # Settings › Plugins (web/plugins.json): off, no card shows, so nothing is asked this way
+PLUGIN = "person-asks"   # Settings › Plugins (service/next.ts PLUGINS): off, nothing new is asked this way
 AGENT_REFUSED = ("Only the person answers their questions, from Shepherdr's app or their own shell, never from an "
                  "agent's terminal. Nothing was answered.")
 OFF = ("Shepherdr's question cards are off (Settings › Plugins), so nothing was asked: ask with your question tool "
-       "instead (Claude Code: AskUserQuestion), or end your message with one full question.")
+       "instead (Claude Code: AskUserQuestion), or end your message with one full question. A question you already "
+       "asked on a card stays open until the person answers it there or you withdraw it (--settled).")
 Q_MAX = 300
 WHY_MAX = 600
 ANSWER_MAX = 2000
@@ -187,12 +189,14 @@ def cmd_ask_person(args):
     if me.get("shepherdr.role") != "coordinator":
         raise Fail("Only a space's Assistant asks the person this way: a task's worker asks its Assistant with "
                    "shepherdr-task ask, and alert --task hands a task's wait up to the person. Nothing was asked.")
-    if plugin_off(PLUGIN):
+    settled = getattr(args, "settled", False)
+    # off stops only new asks: one already asked stays a card until it is answered or withdrawn (--settled)
+    if plugin_off(PLUGIN) and not settled:
         raise Fail(OFF)
     space = space_of(me)
     if not space:
         raise Fail("herdr-core didn't say which space this Assistant is in, so nothing was asked: run it again.")
-    if getattr(args, "settled", False):
+    if settled:
         return withdraw(args, ask_id, space)
     q, why = words(args.title), words(getattr(args, "body", None))
     if not q:

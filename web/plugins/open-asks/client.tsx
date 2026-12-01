@@ -1,12 +1,13 @@
-// Asking the person never stops the Assistant answering its tasks (plugin person-asks, dmalis/shepherdr#756): a space's
+// Asking the person never stops the Assistant answering its tasks (dmalis/shepherdr#756): a space's
 // Assistant asks with `shepherdr-task alert "<q>" --ask`, which returns at once, so it keeps answering its tasks
 // meanwhile. Its question is a card in its own chat, under Needs you (web/shared/person-asks.ts): the question, why, its
 // choices as chips (its recommendation first, marked) and Other… for your own words. The answer goes back to that
 // Assistant as one news line (the service's person-ask action runs shepherdr-task ask-answer, never from an agent's
 // terminal). A Ready task's Accept is never on it: it stays on the task's own card, so a card read before a change can
 // never merge another task. One card per question until it is answered or withdrawn: a re-ask keeps the same card. As
-// GitHub's and Linear's inbox items: what it is, why, and the actions right on it. Switched off in Settings › Plugins,
-// nothing here shows (the service keeps only answers on their way, so their chat's question doesn't come back).
+// GitHub's and Linear's inbox items: what it is, why, and the actions right on it. Question cards off (Settings ›
+// Plugins, `person-asks`) stops only new asks: one already asked stays here, answerable, until it is answered or
+// withdrawn, so this page part has no switch of its own (named apart from person-asks, the page never leaves it out).
 import { useState } from 'react'
 import { attempt, definePlugin } from '@client/kernel.ts'
 import { ActBtn, ActError, Btn, useCardActs } from '@client/ui.tsx'
@@ -14,7 +15,7 @@ import { press, waiting } from '@client/pending.ts'
 import { tierLabel } from '@shared/needs-words.ts'
 import { askKey, askRev, asksSent, asksShown } from '@shared/person-asks.ts'
 import type { PersonAsk, Snapshot } from '@shared/types.ts'
-import './person-asks.css'
+import './open-asks.css'
 
 /** the action a card's answer sends: a choice or your own words, bound to the card's revision: a question asked again
  *  since is refused, to be read again */
@@ -104,7 +105,7 @@ export function personAskCards(snap: Snapshot, thread: { place: string; task?: u
 }
 
 export default definePlugin({
-  name: 'person-asks',
+  name: 'open-asks',
   setup(reg) {
     reg.chatCards.push({ order: 45, cards: personAskCards })
   },

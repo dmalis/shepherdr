@@ -44,8 +44,9 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   // dmalis/shepherdr#581: a project's vision file, read once as a task starts and given to its agents (shepherdr-task vision.py)
   { id: "vision", name: "Project vision", about: "Gives your agents the project’s vision file, when it has one." },
   // dmalis/shepherdr#756: the Assistant's own questions as cards under Needs you (service/person-asks.ts); off, it asks
-  // with its question tool (shepherdr-task alert --ask refuses), and no card shows or takes an answer
-  { id: "person-asks", name: "Question cards", about: "Your Assistant asks you on a card under Needs you and keeps working meanwhile. Off, it asks with its own question tool, which holds its turn until you answer." },
+  // with its question tool (shepherdr-task alert --ask refuses a new one); one already asked stays a card until answered or
+  // withdrawn, so its page part (web/plugins/open-asks) is not switched
+  { id: "person-asks", name: "Question cards", about: "Your Assistant asks you on a card under Needs you and keeps working meanwhile. Off, it asks with its own question tool, which holds its turn until you answer; a question it already asked on a card stays there until you answer it." },
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
 ];
 

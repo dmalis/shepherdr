@@ -58,12 +58,6 @@ export function readAsks(lists: any[]): PersonAsk[] {
 /** where an open ask's answer goes, or null when it is not open any more (answered, withdrawn, or its list gone) */
 export const askWhere = (id: string): AskWhere | null => last.get(id) ?? null;
 
-/** the asks the snapshot carries (service/main.ts): all of them, or with the plugin off (Settings › Plugins) only the
- *  answers still on their way to their Assistant: no card shows or counts, but the plain-words read of their chat
- *  (web/shared/person-asks.ts askingPlaces) doesn't bring the question back as an action meanwhile */
-export const asksCarried = (asks: PersonAsk[] | undefined, on: boolean): PersonAsk[] =>
-  (asks ?? []).filter((a) => on || !!a.sent);
-
 /** each open ask's push alert (service/push.ts alertsOf), "#space · Needs you" with the question, waiting until it is
  *  answered: an Assistant's, so its space's Notify decides whether a device gets it (Off keeps it in the bell, quiet),
  *  and one from a machine that can't be read now stays quiet, as every other action's */
@@ -81,16 +75,15 @@ export function askAlerts(snap: any, mine: Action[]) {
 type Run = (args: string[], folder: string, machine: string | null) => Promise<{ code: number; stdout: string; stderr: string }>;
 const ANSWER_MAX = 2000;
 
-/** the plugin switch (Settings › Plugins, `person-asks`), set by main.ts: off, no card shows and none takes an answer */
-export const answering = { on: (): boolean => true };
-export const OFF = "Question cards are switched off in Settings › Plugins: nothing was sent.";
+// Question cards (Settings › Plugins, `person-asks`) only says whether an Assistant may ask a new one (shepherdr-task
+// alert --ask refuses it when off): one already asked stays a card and takes its answer whatever the switch says, until
+// it is answered or withdrawn, so nothing here reads the switch.
 export const NO_REV = "That card may have changed since you saw it: reload the page, read it again, then answer.";
 
 /** the card's answer (service/actions.ts "person-ask"): a choice or its own words, sent by shepherdr-task ask-answer
  *  where the ask's list lives, never from an agent's terminal. A Ready task's Accept is never here: it stays on the
  *  task's own card, so a card read before a change can never merge another task. */
 export async function answerAsk(b: any, run: Run): Promise<{ ok: true } | { ok: false; error: string }> {
-  if (!answering.on()) return { ok: false, error: OFF };
   const id = typeof b?.ask === "string" ? b.ask.slice(0, 200) : "";
   const w = id ? askWhere(id) : null;
   if (!w) return { ok: false, error: "That question isn't open any more." };

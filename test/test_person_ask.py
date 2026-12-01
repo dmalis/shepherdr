@@ -455,14 +455,22 @@ class PersonAsks(unittest.TestCase):
         x = self.asks()[0]["answered"]
         self.assertEqual((x["tries"], "queued" in x), (1, True))
 
-    def test_switched_off_nothing_is_asked(self):
-        # review of #756: with the plugin off no card shows, so the Assistant is told to use its question tool
+    def test_switched_off_only_new_asks_stop(self):
+        # review of #756: off, the Assistant is told to use its question tool for a new one; the questions it already
+        # asked stay open until the person answers them on their cards or it withdraws them
+        a = self.asked()["ask"]
+        b = self.asked("Rename the project?")["ask"]
         path = os.path.join(self.folder, "settings-off.json")
         with open(path, "w") as f:
             json.dump({"everywhere": {"plugins_off": ["person-asks"]}}, f)
         with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": path}):
-            self.refused(self.asked, "question cards are off", "question tool")
-        self.assertEqual(self.asks(), [])
+            self.refused(self.asked, "question cards are off", "question tool", "already asked", q="Ship today?")
+            self.assertEqual([self.pa.is_open(x) for x in self.asks()], [True, True])
+            self.answered(a, "Yes, dark first")
+            self.assertEqual(self.asked(q="", ask=b, settled=True), {"ask": b, "withdrawn": True})
+        [x, y] = self.asks()
+        self.assertEqual((x["id"], x["answered"]["text"], self.pa.is_open(x)), (a, "Yes, dark first", False))
+        self.assertEqual((y["id"], self.pa.is_open(y)), (b, False))
 
     def test_the_news_pass_hands_over_kept_answers(self):
         """dmalis/shepherdr#756 pins news_pass's hook: a list with an untold answer is read to write, and tell_pass runs."""

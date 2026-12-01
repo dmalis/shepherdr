@@ -21,8 +21,8 @@
     "web/shared/attention.ts",
     "web/shared/needs-open.ts",
     "web/shared/types.ts",
-    "web/plugins/person-asks/client.tsx",
-    "web/plugins/person-asks/person-asks.css",
+    "web/plugins/open-asks/client.tsx",
+    "web/plugins/open-asks/open-asks.css",
     "web/plugins.json",
     "web/demo/data.ts",
     "web/demo/serve.ts",
@@ -34,6 +34,6 @@
     "service/person-asks.test.ts",
     "service/voice-data.test.ts",
     "service/plain-ask.test.ts",
-    "web/plugins/person-asks/card.test.tsx"
+    "web/plugins/open-asks/card.test.tsx"
   ]
 }
