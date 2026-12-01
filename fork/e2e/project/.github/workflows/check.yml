@@ -9,3 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest -v
+      # setup 6 makes main red with this marker: main's own run fails, a pull request's stays green
+      - name: Main isn't marked red
+        if: github.event_name == 'push'
+        run: test ! -f RED_MAIN

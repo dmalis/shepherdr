@@ -107,6 +107,42 @@ def _list(title, items):
     return f"<h3>{esc(title)}</h3><ul>" + "".join(f"<li>{i}</li>" for i in items) + "</ul>" if items else ""
 
 
+def _kind(w):
+    import setups as known
+    return {"card": "the card says so", "screen": "an agent's screen", "inferred": "the run's guess"}[known.wait_kind(w)]
+
+
+def _answer(q):
+    if q.get("refused"):
+        return f"proposed {q.get('proposed')}, refused"
+    return q.get("answer") or "(open)"
+
+
+def _hand_in(ev):
+    """The hand-in's summary, details and proof as the review card got it, cut short; ["(none read)"] without one."""
+    import observe
+    hand = observe.hand_in(ev)
+    out = []
+    for k in observe.HAND_IN:
+        v = hand.get(k)
+        if v in (None, "", [], {}):
+            continue
+        text = v if isinstance(v, str) else json.dumps(v, default=str)
+        out.append(f"<b>{esc(k)}</b>: {esc(text[:600])}{'…' if len(text) > 600 else ''}")
+    return out or ["(none read: the task's evidence was empty when the run read it)"]
+
+
+def _landing(s):
+    p = s.get("landed_pr")
+    if not s.get("merged_at"):
+        return []
+    if not p:
+        return ["(not read from GitHub)"]
+    head = {True: "the head Shepherdr knew", False: "<b>another head than Shepherdr knew</b>", None: "head not compared"}
+    return [f"#{esc(p.get('number'))} {esc(p.get('state'))} at {esc(p.get('merged_at'))}, {head[p.get('head_matches')]}, "
+            f"checks {esc(p.get('checks') or 'none')}"]
+
+
 def page(out):
     """<out>/proof/index.html from report.json, plus <out>/findings.json when it exists: [{what, ref, setups}], each
     problem's Feedback key or issue, written by whoever filed them."""
@@ -142,16 +178,23 @@ def page(out):
             body.append("".join(part))
             continue
         part.append(f"<p>{esc((s.get('result') or {}).get('why'))}</p>")
+        if s.get("result_then"):
+            then = s["result_then"]
+            part.append(f"<p class='muted'>Judged {'PASS' if then.get('pass') else 'FAIL'} by the run's first judges "
+                        f"({esc(then.get('why'))}); the stricter ones above replace that.</p>")
         part.append(f"<p class='muted'>Task {esc(s.get('task') or '(none)')}, last state {esc(s.get('last_state'))}"
                     f"{', landed at ' + mmss(s['merged_at']) if s.get('merged_at') else ''}.</p>")
         part.append(_list("Timeline", [f"<span class='t'>{mmss(e['at'])}</span> <b>{esc(e['who'])}</b>: {esc(e['what'][:240])}"
                                        for e in s.get("events") or []]))
         part.append(_list("Waits and who they waited on",
                           [f"<span class='t'>{mmss(w.get('from'))}–{mmss(w['to']) if w.get('to') else 'end'}</span> "
-                           f"on {esc(w['on'])}: {esc(w['why'][:200])}" for w in s.get("waits") or []]))
+                           f"on {esc(w['on'])} <span class='muted'>({esc(_kind(w))})</span>: {esc(w['why'][:200])}"
+                           for w in s.get("waits") or []]))
         part.append(_list("Questions", [f"<span class='t'>{mmss(q['at'])}</span> {esc(q['by'])} → {esc(q.get('to', 'person'))}"
                                         f"{' <b>(asked again)</b>' if q.get('repeated') else ''}: {esc(q['text'][:240])} "
-                                        f"→ <i>{esc(q.get('answer') or '(open)')}</i>" for q in s.get("questions") or []]))
+                                        f"→ <i>{esc(_answer(q))}</i>" for q in s.get("questions") or []]))
+        part.append(_list("The hand-in", _hand_in(s.get("evidence"))))
+        part.append(_list("The landing, as GitHub has it", _landing(s)))
         part.append(_list("The person's messages and their delivered state",
                           [f"{esc(m['text'][:120])} → <code>{esc((m.get('state') or m.get('answer') or {}).get('state') if isinstance(m.get('state') or m.get('answer'), dict) else m.get('state'))}</code>"
                            for m in s.get("sends") or []]))
@@ -175,9 +218,24 @@ def page(out):
     return os.path.join(out, "proof")
 
 
+def rejudge(s):
+    """A saved setup judged again by today's judges; a changed verdict keeps the old one as result_then."""
+    import observe
+    import setups as known
+    setup = known.BY_NAME.get(s.get("setup"))
+    if not setup:
+        return s
+    o = observe.Observed.from_dict(setup, s)
+    ok, why = setup["judge"](o)
+    new = {"pass": ok, "why": why}
+    if s.get("result") and s["result"] != new:
+        s = {**s, "result_then": s["result"]}
+    return {**s, "result": new}
+
+
 def combine(out, sources, note=None):
     """One report.json in <out> from several runs' folders, each setup taken from the last run that has it (a setup
-    re-run after a stopped run replaces the earlier one), in the six setups' order."""
+    re-run after a stopped run replaces the earlier one), in the six setups' order, judged by today's judges."""
     import setups as known
     order = [s["name"] for s in known.SETUPS]
     by, notes, at = {}, [], []
@@ -187,7 +245,7 @@ def combine(out, sources, note=None):
         at.append(d.get("at"))
         notes += [n for n in d.get("notes") or [] if n not in notes]
         for s in d.get("setups") or []:
-            by[s["setup"]] = s
+            by[s["setup"]] = rejudge(s)
     if note:
         notes.append({"what": note, "evidence": ""})
     data = {"at": " and ".join(a for a in at if a), "repo": d.get("repo"), "notes": notes,

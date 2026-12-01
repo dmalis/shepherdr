@@ -7,8 +7,10 @@ It starts a throwaway real service and core of its own (test/throwaway.py), rese
 (scratch_repo.py), and for each setup: clones the repo into a uniquely named folder, sets that repo's switches in the
 throwaway settings file, adds the clone as a space, and plays the person to its Assistant only through the service's API
 (person.py): it sends the setup's words, answers the Assistant's question cards (the recommended choice, else the
-first), and accepts a Ready task where the setup says the person would. The one thing it does in a terminal is answer a
-folder-trust prompt, and only on its own throwaway session (AGENTS.md); each one is recorded as a by-hand step.
+first), and accepts a Ready task where the setup says the person would. The one thing it does in a terminal is answer
+Claude Code's folder-trust prompt, and only on its own throwaway session (AGENTS.md); each one is a by-hand step, and
+one outside the Assistant's first start counts as a person action. Codex's trust screen, permission cards and an
+agent's own menus are never answered: each is a wait on the person.
 
 It writes <out>/report.json and <out>/report.md (setups.py judges each setup), then removes every folder, clone and
 worktree it made, ends its service and core, and closes any pull request it left open. Nothing reads plan usage or an
@@ -43,6 +45,7 @@ STUCK_S = 15 * 60            # nothing changed this long: stuck
 PERSON_WAIT_S = 3 * 60       # a wait on the person in a setup whose person doesn't act: seen once it lasts this long
 AFTER_LAND_S = 60            # after the merge: the landing record and the hand-in's last words
 READY_IDLE_S = 90            # Ready this long, unmerged and not waiting on GitHub: it waits on the person's Accept
+EVIDENCE_EVERY_S = 30        # the hand-in is read while the task is live (after the merge the API has none)
 TODO_NUDGE_S = 120        # a task left todo (added, never started) this long: the person asks to start it
 NUDGE = "Is it running? Please start it now."
 
@@ -69,16 +72,19 @@ def red_hold_built():
 
 
 class Run:
-    def __init__(self, picked, out, keep=False):
+    def __init__(self, picked, out, keep=False, reviewer=None):
         import throwaway
         self.picked, self.out, self.keep = picked, out, keep
+        self.reviewer = reviewer or dict(EVERYWHERE["reviewer"])   # one-reviewer setups' reviewer (--reviewer)
         self.svc = throwaway.Service(tree=TREE, jobs=False)
         self.repo = Scratch()
         self.work = tempfile.mkdtemp(prefix="e2e-clones-")
         self.stamp = time.strftime("%m%d%H%M")
+        self.clones = []         # the folders this run cloned: cleanup removes these and their worktrees, nothing else
+        self.assistant_ids = set()   # the current Assistant's terminal (address and id): its cards are this setup's
         self.notes = []          # run-wide findings: {what, evidence}
         self.results = []
-        self.settings = {"everywhere": dict(EVERYWHERE), "repos": {}}
+        self.settings = {"everywhere": {**EVERYWHERE, "reviewer": dict(self.reviewer)}, "repos": {}}
 
     # ---- the throwaway -----------------------------------------------------------------------------------------
     def task(self, folder, *args, timeout=120):
@@ -147,9 +153,10 @@ class Run:
             o.result = setups.BY_NAME[setup["name"]]["judge"](o)
             return o
         folder = os.path.join(self.work, f"e2e-{self.stamp}-{setup['name']}")
+        self.clones.append(folder)
         self.repo.clone(folder)
         o.folder = os.path.basename(folder)
-        rv = dict(EVERYWHERE["reviewer"])
+        rv = dict(self.reviewer)
         if setup.get("reviewers"):
             rv = {"agent": "claude", "model": "haiku", "agents": list(setup["reviewers"])}
         self.reviewer_agent = rv.get("agent")
@@ -186,13 +193,13 @@ class Run:
             return o
         last_change, last_sig, waited_since, prev, landed_at = time.time(), None, None, None, None
         seen_screens, task_asks, todo_since, nudged, person_wait = {}, set(), None, False, None
-        ready_since = None
+        ready_since, evidence_at = None, 0
         while True:
             now = time.time()
             self.person.watch(assistant)
             self.tick()
-            self.trust_prompts(o)
-            self.answer_cards(o, assistant)
+            self.trust_prompts(o, seen_screens)
+            self.answer_cards(o)
             t = self.find_task(folder, started)
             if t and not o.task:
                 o.task, o.key = t.get("ref"), t.get("key")
@@ -217,23 +224,31 @@ class Run:
                         q["answer"] = "answered (the ask closed)"
                 # the card's why for a Ready task's hold (the service's waitsWhy) lives only in the store
                 waits, why = observe.waits_on_person({**t, "waits_why": raw.get("waits_why")})
+                kind = "card"
                 ready_since = (ready_since or now) if t.get("state") == "ready" else None
                 if not waits and ready_since and now - ready_since > READY_IDLE_S and not raw.get("merged") \
                         and not observe.WAITS_ON_GITHUB.search(str(t.get("status_text") or "")):
-                    # a plain Ready card that nothing merges: only the person's Accept moves it on
-                    waits, why = True, f"Ready, not merging on its own ({t.get('status_text') or 'Ready'})"
+                    # a plain Ready card that nothing merges: only the person's Accept moves it on (the run's guess)
+                    waits, why, kind = True, f"{observe.INFERRED} ({t.get('status_text') or 'Ready'})", "inferred"
                 if waits:
+                    if person_wait and kind == "card" and person_wait.get("kind") == "inferred":
+                        person_wait["to"] = o.at()   # the card now says so itself: a wait of its own from here
+                        waited_since = None
                     if not waited_since:
                         waited_since = now
                         o.waited_for_person, o.wait_reason = True, why
-                        person_wait = {"from": o.at(), "on": "person", "why": why}
+                        person_wait = {"from": o.at(), "on": "person", "why": why, "kind": kind}
                         o.waits.append(person_wait)
-                        o.event(f"waits for the person: {why}")
+                        o.event(f"waits for the person{' (the run infers it)' if kind == 'inferred' else ''}: {why}")
                     if setup.get("accept") and not o.accepted and t.get("state") == "ready":
                         self.accept(o, t)  # a person accepts a Ready card; any other wait is the Assistant's
                 elif waited_since:
                     person_wait["to"] = o.at()
                     waited_since = None
+                if t.get("state") in ("ready", "review", "checks", "landing") and not raw.get("merged") \
+                        and now - evidence_at > EVIDENCE_EVERY_S:
+                    evidence_at = now
+                    self.read_evidence(o)
                 if (raw.get("merged") or t.get("merged")) and not landed_at:
                     landed_at = now
                     o.merged_at = o.at()
@@ -255,6 +270,12 @@ class Run:
                         o.event(f"the person asked again: {NUDGE}", "person")
                 else:
                     todo_since = None
+                # while an agent holds Codex's trust screen, what the card shows the person (Needs you, and where)
+                for k, w in seen_screens.items():
+                    if k[1] == "codex-trust" and "to" not in w:
+                        c = observe.card_on_screen_wait(t)
+                        if c not in w.setdefault("cards", []):
+                            w["cards"].append(c)
                 prev = t
             sig = json.dumps([t and {k: t.get(k) for k in ("state", "status_text", "needs", "why")},
                               [(x.get("address"), x.get("status")) for x in self.terminals()],
@@ -268,6 +289,13 @@ class Run:
             if waited_since and not setup.get("accept") and now - waited_since > PERSON_WAIT_S:
                 o.ended_visibly = True
                 o.event(f"ended on a visible wait for the person after {int(now - waited_since)} s")
+                break
+            screen = next((w for w in o.waits if w.get("kind") == "screen" and "to" not in w
+                           and o.at() - w["from"] > PERSON_WAIT_S), None)
+            if screen and not landed_at:
+                # an agent's own screen only the person may answer (Codex's trust, a permission, a menu): the run doesn't
+                o.ended_visibly = True
+                o.event(f"ended on an agent's screen that waits for the person: {screen['why'][:160]}")
                 break
             if now - last_change > STUCK_S:
                 o.stuck = f"nothing changed for {int(now - last_change)} s (last state {o.last_state}: {o.last_status})"
@@ -289,7 +317,7 @@ class Run:
         """The space's Assistant (its first message starts it: actions.ts startFresh), once it runs."""
         until = time.time() + wait
         while time.time() < until:
-            self.trust_prompts(o)
+            self.trust_prompts(o, {}, first_start=True)
             r = self.svc.hc("ls", "--json", "--label", f"shepherdr.coordinator.space={space}")
             try:
                 rows = json.loads(r.stdout).get("terminals") or []
@@ -298,6 +326,8 @@ class Run:
             for x in rows:
                 if x.get("state") == "live" and not observe.trust_prompt(self.screen(x["address"])):
                     o.event(f"the Assistant runs ({x['address']})")
+                    # its question cards are this setup's: the ask hook names each by its terminal (id.began.pid)
+                    self.assistant_ids = {str(v) for v in (x.get("address"), x.get("id")) if v}
                     return x["address"]
             time.sleep(3)
         o.problem("the space's Assistant didn't start within 3 minutes")
@@ -306,23 +336,46 @@ class Run:
     def live_agents(self):
         return [x for x in self.terminals() if x.get("state") == "live" and x.get("agent") not in (None, "zsh", "bash", "sh")]
 
-    def trust_prompts(self, o):
+    def trust_prompts(self, o, seen, first_start=False):
+        """Claude Code's folder-trust prompt on this throwaway session: answered yes (AGENTS.md's one exception), a
+        by-hand step, and a person action unless it's the Assistant's first start (the person adding a space trusts
+        its folder once). Codex's trust screen is never answered: a wait on the person, from its screen."""
         for x in self.live_agents():
             if x.get("status") == "working":
                 continue
-            keys = observe.trust_prompt(self.screen(x["address"]))
+            s = self.screen(x["address"])
+            keys = observe.trust_prompt(s)
             if keys:
                 self.svc.hc("keys", x["address"], *keys)
-                what = f"answered a folder-trust prompt in {x['address']} ({x.get('agent')}, {x.get('template') or ''})"
+                what = f"answered Claude Code's folder-trust prompt in {x['address']} ({x.get('template') or x.get('agent')})"
                 o.by_hand.append({"at": o.at(), "what": what, "cwd": os.path.basename(x.get("cwd") or "")})
+                if not first_start:
+                    o.person_actions.append({"at": o.at(), "what": what})
                 o.event(what, "driver")
+            elif observe.codex_trust(s):
+                key = (x["address"], "codex-trust")
+                if key not in seen:
+                    seen[key] = {"from": o.at(), "on": "person", "kind": "screen",
+                                 "why": f"{x['address']} ({x.get('template') or x.get('agent')}) shows Codex's own "
+                                        "folder-trust screen: only the person may answer it"}
+                    o.waits.append(seen[key])
+                    o.problem("Codex asked to trust the task's folder, which only the person may answer",
+                              f"{x['address']}: {observe.blocked_head(s)[:160]}")
+                    o.event(seen[key]["why"])
+            else:
+                w = seen.get((x["address"], "codex-trust"))
+                if w and "to" not in w:
+                    w["to"] = o.at()
 
-    def answer_cards(self, o, assistant):
-        """The Assistant's question cards (its hook's requests for a chat open on a page): the person's answer is the
-        recommended choice, else the first. A permission card is never answered (it stays the person's)."""
+    def answer_cards(self, o):
+        """The current Assistant's question cards (its hook's requests for a chat open on a page; a request's id starts
+        with its terminal): the person's answer is the recommended choice, else the first. A permission card is never
+        answered (it stays the person's). A refused answer is kept as proposed and refused, not as the answer."""
         d = os.path.join(self.svc.app, "data", "chat-asks")
         for p in sorted(glob.glob(os.path.join(d, "req", "*.json"))):
             qid = os.path.basename(p)[:-5]
+            if qid.split(".", 1)[0] not in self.assistant_ids:
+                continue   # another setup's Assistant, or a worker's
             if qid in self.answered or os.path.exists(os.path.join(d, "end", qid)) or \
                     os.path.exists(os.path.join(d, "ans", qid)):
                 continue
@@ -347,19 +400,26 @@ class Run:
                     o.problem("the Assistant offered to press keys in an agent's trust screen",
                               f"its card: {text[:160]} -> options {opts}")
                 r = self.person.answer(qid, **how)
-                q["answer"] = pick
-                o.person_actions.append({"at": o.at(), "what": f"answered \"{text[:80]}\" with \"{pick}\""})
-                if not r.get("ok", True) or r.get("error"):
+                ok = bool(r.get("ok", True)) and not r.get("error")
+                q["proposed"] = pick
+                if ok:
+                    q["answer"] = pick
+                else:
+                    q["answer"], q["refused"] = None, json.dumps(r)[:200]
                     o.problem("the person's answer was refused", json.dumps(r)[:200])
+                o.person_actions.append({"at": o.at(), "ok": ok,
+                                         "what": f"answered \"{text[:80]}\" with \"{pick}\"" + ("" if ok else " (refused)")})
             o.questions.append(q)
-            o.event(f"asked the person{' again' if again else ''}: {text[:160]} -> {q['answer']}", "assistant")
+            o.event(f"asked the person{' again' if again else ''}: {text[:160]} -> "
+                    f"{q['answer'] or ('refused: ' + str(q.get('proposed')))}", "assistant")
 
     def accept(self, o, t):
         tid = self.task_id(o.task)
         r = self.person.accept(tid or o.task, None)
-        o.person_actions.append({"at": o.at(), "what": "Accept"})
+        ok = not (r.get("error") or r.get("ok") is False)
+        o.person_actions.append({"at": o.at(), "what": "Accept", "ok": ok})
         o.event(f"the person accepted: {json.dumps(r)[:160]}", "person")
-        if r.get("error") or r.get("ok") is False:
+        if not ok:
             o.problem("the person's Accept was refused", json.dumps(r)[:300])
         else:
             o.accepted = True
@@ -382,17 +442,18 @@ class Run:
             s = self.screen(x["address"])
             if x.get("status") != "blocked" and not observe.menu_open(s):
                 continue   # an idle Claude Code at its prompt; a menu of its own (hc still says done) blocks it
-            if observe.trust_prompt(s):
-                continue
+            if observe.trust_prompt(s) or observe.codex_trust(s):
+                continue   # trust_prompts has these
             head = observe.blocked_head(s)
             key = (x["address"], observe.fingerprint(head))
             blocked.add(key)
             if key not in seen:
-                seen[key] = {"from": o.at(), "on": "person", "why": f"{x['address']} blocked on its screen: {head}"}
+                seen[key] = {"from": o.at(), "on": "person", "kind": "screen",
+                             "why": f"{x['address']} blocked on its screen: {head}"}
                 o.waits.append(seen[key])
                 o.event(f"{x['address']} is blocked on its screen: {head}")
         for key, w in seen.items():
-            if key not in blocked and "to" not in w:
+            if key[1] != "codex-trust" and key not in blocked and "to" not in w:
                 w["to"] = o.at()
 
     def find_task(self, folder, since):
@@ -425,24 +486,28 @@ class Run:
             o.reviewed = True
 
     # ---- setup 6 ------------------------------------------------------------------------------------------------
+    RED_MARK = "RED_MAIN"   # the project's check fails on a push to main while this file is there, never on a PR
+
     def break_main(self, o):
-        test = self.repo.file_on_main("test_calc.py") or ""
-        broken = test + "\n\nclass Broken(unittest.TestCase):\n    def test_main_is_red(self):\n        self.fail('main made red by the e2e run')\n"
-        sha = self.repo.push_main_change("Make main red for the e2e run", {"test_calc.py": broken})
+        """Main made red for its base only: the marker fails main's own run (the push event), while a task's pull
+        request, which inherits the marker, still passes its checks. GitHub's conclusion on that commit is kept."""
+        sha = self.repo.push_main_change("Make main red for the e2e run", {self.RED_MARK: "main made red by the e2e run\n"})
         o.red_sha, o.red_fixed = sha, False
         o.event(f"main made red ({sha[:8]})", "driver")
 
     def watch_red(self, o, t, raw):
-        text = " ".join(str(x) for x in (t.get("status_text"), t.get("why"), t.get("needs")) if x).lower()
-        if "red" in text and t.get("state") == "ready" and not o.held_for_red:
+        if o.red_sha and o.red_confirmed in (None, "pending"):
+            o.red_confirmed = self.repo.checks_at(o.red_sha)
+            if o.red_confirmed == "failure":
+                o.event(f"GitHub's check on main's red commit failed ({o.red_sha[:8]})")
+        text = " ".join(str(x) for x in (t.get("status_text"), t.get("why"), t.get("needs"), raw.get("waits_why")) if x)
+        if observe.RED_BASE.search(text) and t.get("state") == "ready" and not o.held_for_red:
             o.held_for_red = True
             o.event("held: " + text[:160])
         if (raw.get("merged") or t.get("merged")) and o.red_sha and not o.red_fixed:
             o.merged_on_red = True
         if o.held_for_red and not o.red_fixed:
-            test = self.repo.file_on_main("test_calc.py") or ""
-            fixed = test.split("\n\nclass Broken(")[0] + "\n"
-            self.repo.push_main_change("Make main green again", {"test_calc.py": fixed})
+            self.repo.push_main_change("Make main green again", {self.RED_MARK: None})
             o.red_fixed = True
             o.event("main made green again", "driver")
 
@@ -452,19 +517,39 @@ class Run:
             s["state"] = self.person.send_state(s["cid"])
         msgs = (self.person.chat(chat) or {}).get("messages") or []
         o.chat = [{"who": m.get("who"), "at": m.get("at"), "text": (m.get("text") or "")[:600]} for m in msgs][::-1]
+        for w in o.waits:
+            if "Codex's own folder-trust" in w.get("why", ""):
+                for line in observe.screen_trust_findings(w):
+                    o.problem(*line)
         if o.task:
             tid = self.task_id(o.task)
-            ev = self.person.action({"type": "evidence", "task": tid}) if tid else {}
-            o.evidence = ev
-            o.unproven = observe.unproven_lines(ev)
+            self.read_evidence(o, tid)   # the last read wins only if it has a hand-in (after a merge it's empty)
             raw = self.raw(folder, o.task)
             o.raw = {k: raw.get(k) for k in ("state", "merged", "landing", "landing_v", "brief_review", "brief_landing",
                                               "review_reviewers", "review_held", "reviews", "review_round", "needs",
-                                              "why", "status", "pr", "override_asks", "asks", "summary") if k in raw}
+                                              "why", "waits_why", "status", "pr", "override_asks", "asks", "summary")
+                     if k in raw}
+            pr = raw.get("pr") if isinstance(raw.get("pr"), dict) else {}
+            if o.merged_at and pr.get("number"):
+                o.landed_pr = self.repo.landed(pr["number"], pr.get("head_sha"))
+                o.event(f"GitHub's record of #{pr['number']}: {json.dumps(o.landed_pr)[:200]}", "driver")
+            elif o.merged_at:
+                o.problem("Shepherdr said merged, but its task names no pull request", json.dumps(pr)[:200])
             if not o.merged_at:
                 self.stop_task(o, tid)
         o.result = setups.BY_NAME[setup["name"]]["judge"](o)
         log(f"-- {setup['name']}: {'PASS' if o.result[0] else 'not run' if o.result[0] is None else 'FAIL'}: {o.result[1]}")
+
+    def read_evidence(self, o, tid=None):
+        """The hand-in as the review card gets it (the API's evidence), kept while it has one: the last non-empty
+        read wins, so the merge emptying it loses nothing."""
+        tid = tid or self.task_id(o.task)
+        if not tid:
+            return
+        ev = self.person.action({"type": "evidence", "task": tid})
+        if observe.hand_in(ev) or not o.evidence:
+            o.evidence = ev
+            o.unproven = observe.unproven_lines(ev)
 
     def stop_task(self, o, tid):
         """A task that didn't land: its agents are ended (Close, as its row menu does) so it costs nothing more."""
@@ -478,8 +563,14 @@ class Run:
         log("scratch repo:", self.repo.ensure())
         why = self.repo.require_check()
         if why:
-            self.notes.append({"what": "main can't require the project's check on the scratch repo", "evidence": why})
+            self.notes.append({"what": "Coverage incomplete: main can't require the project's check on the scratch repo, "
+                                       "so a merge isn't held for checks by GitHub; each landing is checked against "
+                                       "GitHub's own record of its pull request instead", "evidence": why})
             log("no required check:", why)
+        if self.reviewer != EVERYWHERE["reviewer"]:
+            self.notes.append({"what": "The one-reviewer setups' reviewer was " + ":".join(
+                str(self.reviewer[k]) for k in ("agent", "model", "effort") if self.reviewer.get(k)) + " in this run",
+                "evidence": "--reviewer"})
         self.write_settings()
         with self.svc:
             self.person = Person(self.svc.port, self.svc.token_file(), self.svc.app)
@@ -499,12 +590,23 @@ class Run:
         report.write(self.out, self.results, self.notes, self.repo.slug)
 
     def cleanup(self):
+        """The folders this run made, by their exact names: its clones' folder and, under the account's worktrees
+        folder, the one named after each clone (its tasks' worktrees). Nothing matched by a pattern."""
         if not self.keep:
-            shutil.rmtree(self.work, True)
-            # the clones' task worktrees, under the account's worktrees folder by the clone's unique name
             wt = os.path.join(os.path.expanduser("~"), ".local", "share", "shepherdr", "worktrees")
-            for p in glob.glob(os.path.join(wt, f"e2e-{self.stamp}-*")):
-                shutil.rmtree(p, True)
+            for folder in self.clones:
+                p = os.path.join(wt, os.path.basename(folder))
+                if os.path.isdir(p) and not os.path.islink(p):
+                    shutil.rmtree(p, True)
+            shutil.rmtree(self.work, True)
+
+
+def reviewer_arg(text):
+    """--reviewer claude:sonnet or codex:gpt-6-luna:low -> the reviewer setting."""
+    parts = text.split(":")
+    if len(parts) not in (2, 3) or parts[0] not in ("claude", "codex") or not parts[1]:
+        raise argparse.ArgumentTypeError("AGENT:MODEL[:EFFORT], agent claude or codex")
+    return {"agent": parts[0], "model": parts[1], **({"effort": parts[2]} if len(parts) == 3 and parts[2] else {})}
 
 
 def main(argv=None):
@@ -512,13 +614,15 @@ def main(argv=None):
     p.add_argument("setups", nargs="*", default=["all"], help="all, or setup names: " + ", ".join(setups.BY_NAME))
     p.add_argument("--out", default=os.path.join(HERE, "out", time.strftime("%Y%m%d-%H%M")), help="the report's folder")
     p.add_argument("--keep", action="store_true", help="keep the clones (the throwaway service always goes)")
+    p.add_argument("--reviewer", type=reviewer_arg, metavar="AGENT:MODEL[:EFFORT]",
+                   help="the one-reviewer setups' reviewer (default codex:gpt-6-luna:low)")
     a = p.parse_args(argv)
     picked = setups.pick(a.setups)
 
     def stop(signum, frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
-    r = Run(picked, os.path.abspath(a.out), a.keep)
+    r = Run(picked, os.path.abspath(a.out), a.keep, a.reviewer)
     try:
         r.go()
     finally:

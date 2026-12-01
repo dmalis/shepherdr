@@ -110,6 +110,9 @@ class Scratch:
         try:
             run(["git", "clone", "-q", "--depth", "5", self.url, d], timeout=180)
             for path, text in files.items():
+                if text is None:   # None removes the file
+                    os.remove(os.path.join(d, path))
+                    continue
                 with open(os.path.join(d, path), "w") as f:
                     f.write(text)
             run(["git", "add", "-A"], cwd=d)
@@ -132,10 +135,45 @@ class Scratch:
         except ValueError:
             return []
 
+    def checks_at(self, sha):
+        """The conclusion of the check runs on one commit: "failure" if any failed, "success" if all passed,
+        "pending" while one runs, None when there are none yet."""
+        r = self.gh("api", f"repos/{self.slug}/commits/{sha}/check-runs", "--jq",
+                    "[.check_runs[] | {name, status, conclusion}]", check=False)
+        try:
+            runs = json.loads(r.stdout or "[]")
+        except ValueError:
+            return None
+        if not runs:
+            return None
+        if any(x.get("conclusion") in ("failure", "timed_out", "cancelled") for x in runs):
+            return "failure"
+        if any(x.get("status") != "completed" for x in runs):
+            return "pending"
+        return "success"
+
     def pr(self, number):
+        """GitHub's own record of a pull request: its state, head commit, merge commit and checks."""
         r = self.gh("pr", "view", str(number), "-R", self.slug, "--json",
-                    "number,state,mergedAt,mergedBy,headRefName,title,body,url", check=False)
+                    "number,state,mergedAt,headRefName,headRefOid,mergeCommit,statusCheckRollup,title,url",
+                    check=False)
         return json.loads(r.stdout) if r.returncode == 0 else None
+
+    def landed(self, number, head_sha=None):
+        """A task's pull request as GitHub has it, for the judges: {number, state, merged_at, head_sha, merge_sha,
+        checks, head_matches}; None when gh can't read it."""
+        p = self.pr(number)
+        if not p:
+            return None
+        rollup = p.get("statusCheckRollup") or []
+        concl = [x.get("conclusion") or x.get("state") for x in rollup]
+        checks = ("failure" if any(c in ("FAILURE", "TIMED_OUT", "CANCELLED", "ERROR") for c in concl)
+                  else "success" if concl and all(c in ("SUCCESS", "NEUTRAL", "SKIPPED") for c in concl)
+                  else "pending" if concl else None)
+        return {"number": p.get("number"), "state": p.get("state"), "merged_at": p.get("mergedAt"),
+                "head_sha": p.get("headRefOid"), "merge_sha": (p.get("mergeCommit") or {}).get("oid"),
+                "checks": checks, "head_matches": None if not head_sha else p.get("headRefOid") == head_sha,
+                "url": p.get("url")}
 
     def prs(self):
         r = self.gh("pr", "list", "-R", self.slug, "--state", "all", "--limit", "50", "--json",
