@@ -644,7 +644,9 @@ def row(cfg):
              "--final-check) is the person's: run edit --set as they asked and Herdr asks them to confirm it on the "
              "task's card (it applies once they do); without that the settings decide")
     if n:
-        text = (f"you may add up to {n} more review round{'s' if n > 1 else ''} to a task yourself (review-more or answer "
+        # dmalis/shepherdr#730: an older setting, kept only for tasks started before the landing switches (allowance)
+        text = ("only for a task started before When review isn't fully green (an older setting, kept for those): "
+                f"you may add up to {n} more review round{'s' if n > 1 else ''} to it yourself (review-more or answer "
                 "--review-more, one per decision), only once its rounds are used, you decide its questions and a "
                 "review decision blocks it: for those rounds this replaces \"add a round only when the person asks\". "
                 f"Past them the decision goes to the person as one question with your recommendation. {other}")

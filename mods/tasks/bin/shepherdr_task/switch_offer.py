@@ -5,7 +5,9 @@ offer_pass (from the tick) finds each live Assistant whose space sits on a git r
 switch-offer notice: the repo's switches as they apply now, by group, and what to do with them: one question card the
 person confirms, changes (Settings › Tasks, the repo's page) or declines. The Assistant never changes a switch itself
 (its settings note says so too: assistant_settings.OFFER_ROW). STATE keeps each repo offered, written before the send
-and put back when it fails, so it is offered once, whatever restarts.
+and put back when it fails, so it is offered once, whatever restarts. The notice carries a mark (held_marks): one whose
+hold was lost before it reached the Assistant (its terminal gone, a hold run out) goes again to the repo's Assistant
+then, at most TRIES times in all; once delivered it is done.
 """
 
 import json
@@ -13,16 +15,18 @@ import os
 
 from .base import STORE, hc_json, now
 
-STATE = os.path.join(STORE, ".switch-offer.json")
+STATE = os.path.join(STORE, ".switch-offer.json")   # {repo folder: {"mark", "tries", "at"} while going, {"done"} once there}
+TRIES = 3   # a notice whose hold is lost goes again, at most this many times in all
 GROUPS = (("Starting", ("agent", "worktrees", "base", "setup", "notes")),
           ("Working", ("decides", "proof")),
           ("Review", ("review", "not_green")),
           ("Landing", ("merge", "ask_first", "vision_changes")),
           ("Telling you", ("daily_note",)))
-ASK = ("Offer the person {name}'s task switches once, on one question card (your question tool), with your recommendation "
-       "first: Confirm (they stay as they are), Change (they open Settings › Tasks, then {name}, and change what they "
-       "want there) or Decline (nothing changes, and it isn't offered again). Never change a switch yourself, whatever "
-       "they answer. Its switches now, by the task's life:")
+ASK = ("Offer the person {name}'s task switches once, on one question card (your question tool). First look at the repo "
+       "(its README, VISION.md, CI checks, what its tasks have needed) and recommend, for each switch you would change, "
+       "the value and one plain reason; when none needs changing, say so. Then: Confirm (they stay as they are), Change "
+       "(they open Settings › Tasks, then {name}, and set what they want there) or Decline (nothing changes, and it "
+       "isn't offered again). Never change a switch yourself, whatever they answer. Its switches now, by the task's life:")
 
 
 def text(name, rs):
@@ -65,31 +69,77 @@ def repo_of(space, d):
     return loc["folder"] if loc.get("kind") == "repo" else None
 
 
-def offer_pass(report):
-    """Each live Assistant on a repo not offered yet gets its one switch-offer notice. Never raises."""
-    from .assistant_settings import rows, space_of
+def same(a, b):
+    return bool(a and b) and os.path.realpath(os.path.expanduser(a)) == os.path.realpath(os.path.expanduser(b))
+
+
+def assistants(d=None):
+    """Each live Assistant, as (address, its hc record, its space, the folder that space sits on: the main checkout of
+    its repo when it is one, so a space on a subfolder counts as its repo's)."""
+    from .assistant_settings import space_folder, space_of
     from .launch import coordinators, is_coordinator
+    for addr in coordinators():
+        k = hc_json("get", addr) or {}
+        if k.get("state") != "live" or not is_coordinator(k):
+            continue
+        space = space_of(k)
+        folder = space_folder(space, d) if space else None
+        if folder:
+            yield addr, k, space, folder
+
+
+def delivery(entry):
+    """Where a notice sent once stands, by its STATE entry ({"mark", "tries"}): "sent" (its Assistant has it), "wait"
+    (held for it), "send" (its hold was lost: a terminal gone, a hold run out; sent again, to the repo's Assistant now)
+    or "done" (an older entry, or given up after TRIES)."""
+    if not isinstance(entry, dict) or entry.get("done") or not entry.get("mark"):
+        return "done"
+    from .held_marks import state
+    got = state([entry["mark"]]).get(entry["mark"])
+    if got in ("sent", "held"):
+        return "sent" if got == "sent" else "wait"
+    return "send" if int(entry.get("tries") or 0) < TRIES else "done"
+
+
+def send(addr, event, msg, mark):
+    """One notice to an Assistant, held while the person writes to it, asked after by mark (held_marks)."""
     from .news import hold
+    esc = msg.replace("<", "‹").replace(">", "›")
+    hold(addr, f'<shepherdr-news event="{event}">{esc}</shepherdr-news>', "news", mark=mark)
+
+
+def offer_pass(report):
+    """Each live Assistant on a repo not offered yet gets its one switch-offer notice; one whose hold was lost (its
+    terminal gone, or never free) goes again to the repo's Assistant then. Never raises."""
+    from .assistant_settings import rows
     from .settings import read_settings
     st = read_state()
     d = read_settings()
-    for addr in coordinators():
+    for addr, k, space, _ in assistants(d):
         try:
-            k = hc_json("get", addr) or {}
-            if k.get("state") != "live" or not is_coordinator(k) or not k.get("turn"):
+            if not k.get("turn"):
                 continue   # just started: it hears it after its first turn
-            space = space_of(k)
-            folder = repo_of(space, d) if space else None
-            if not folder or folder in st:
+            folder = repo_of(space, d)
+            if not folder:
+                continue
+            was = st.get(folder)
+            step = delivery(was) if folder in st else "send"
+            if step == "sent":
+                st[folder] = {"done": True, "at": was.get("at") or now()}
+                write_state(st)
+            if step != "send":
                 continue
             msg = text(os.path.basename(folder.rstrip("/")), rows(space, d, folder))
-            st[folder] = now()
-            write_state(st)   # kept first: a crash after the send never offers it twice
+            tries = int(was.get("tries") or 0) if isinstance(was, dict) else 0
+            st[folder] = {"mark": f"switch-offer:{folder}", "tries": tries + 1, "at": now()}
+            write_state(st)   # kept first: a crash after the send never offers it twice (its mark says it was lost)
             try:
-                esc = msg.replace("<", "‹").replace(">", "›")
-                hold(addr, f'<shepherdr-news event="switch-offer">{esc}</shepherdr-news>', "news")
+                send(addr, "switch-offer", msg, st[folder]["mark"])
             except Exception:  # noqa: BLE001
-                st.pop(folder, None)
+                if was is None:
+                    st.pop(folder, None)
+                else:
+                    st[folder] = was
                 write_state(st)
                 continue
             report.setdefault("switch_offer", []).append(os.path.basename(folder))

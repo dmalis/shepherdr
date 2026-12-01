@@ -9,7 +9,7 @@
 import { useEffect, useId, useState } from 'react'
 import { BASE, NOTES } from '@core/settings.js'
 import type { LevelConfig } from '@shared/types.ts'
-import { BASE_KEY, TEXT_MAX, WORKTREES_KEY, type StartText } from '@shared/task-groups.ts'
+import { ADVICE, BASE_KEY, TEXT_MAX, WORKTREES_KEY, type StartText } from '@shared/task-groups.ts'
 import { attempt, notice, tryAct } from './kernel.ts'
 import { Own, SRow } from './settings-rows.tsx'
 import { I, Tgl } from './ui.tsx'
@@ -34,7 +34,7 @@ export function StartRows({ place, lv, own }: { place: string; lv: LevelConfig; 
       )}
       {(['setup', 'start_notes', 'finish_notes'] as const).map((f) => {
         const n = NOTE(f)
-        return <TextRow key={f} place={place} k={f} title={n.title} about={n.about} saved={String(lv[VALUE[f]] ?? '')} own={own(f)} mono={n.mono} multi={!n.mono}
+        return <TextRow key={f} place={place} k={f} title={n.title} about={ADVICE[f] ? `${n.about} ${ADVICE[f]}` : n.about} saved={String(lv[VALUE[f]] ?? '')} own={own(f)} mono={n.mono} multi={!n.mono}
           placeholder={`e.g. ${n.example}`} label={n.title} />
       })}
     </>

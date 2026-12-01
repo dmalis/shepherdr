@@ -42,23 +42,24 @@ class DailyNote(unittest.TestCase):
         os.makedirs(self.store)
         self.list = os.path.join(self.store, "demo.json")
         self.settings = os.path.join(self.tmp, "settings.json")
+        self.sent = []
+        self.live = "t1"     # the repo's live Assistant (None: none yet)
+        self.marks = {}      # held_marks' answer for each mark: held unless set
+        self.fail = False
+
+        def send(addr, event, text, mark):
+            if self.fail:
+                raise OSError("no room")
+            self.assertEqual(event, "daily-note")
+            self.sent.append((addr, text, mark))
         for p in (mock.patch.object(daily_note, "STATE", os.path.join(self.store, ".daily-note.json")),
                   mock.patch.object(settings, "SETTINGS", self.settings),
                   mock.patch("shepherdr_task.store.store_files", lambda folder=None: [self.list]),
-                  mock.patch.object(daily_note, "space_for", lambda d: "demo")):
+                  mock.patch.object(daily_note, "assistant_for", lambda folder: self.live),
+                  mock.patch.object(switch_offer, "send", send),
+                  mock.patch("shepherdr_task.held_marks.state", lambda ms: {m: self.marks.get(m, "held") for m in ms})):
             p.start()
             self.addCleanup(p.stop)
-        self.sent = []
-        self.live = True
-
-        def tell(space, text):
-            if not self.live:
-                return False
-            self.sent.append((space, text))
-            return True
-        p = mock.patch.object(daily_note, "tell", tell)
-        p.start()
-        self.addCleanup(p.stop)
 
     def tasks(self, *tasks):
         with open(self.list, "w") as f:
@@ -87,8 +88,8 @@ class DailyNote(unittest.TestCase):
         self.busy_day()
         report = self.run_pass()
         self.assertEqual(len(self.sent), 1)
-        space, text = self.sent[0]
-        self.assertEqual(space, "demo")
+        addr, text, _ = self.sent[0]
+        self.assertEqual(addr, "t1")
         self.assertTrue(text.startswith("What landed in demo-repo on "), text)
         self.assertIn("2 merges, 1 task on hold.", text)
         self.assertIn("- Merged: Fix the login (#41): review passed; merged by Shepherdr", text)
@@ -121,22 +122,69 @@ class DailyNote(unittest.TestCase):
     def test_a_restart_never_sends_twice(self):
         self.busy_day()
         self.run_pass()
-        self.run_pass(AT + 60000)                                    # the next tick
+        self.run_pass(AT + 60000)                                    # the next tick: still held for the Assistant
+        repo, day = os.path.realpath(self.repo), YESTERDAY.date().isoformat()
+        mark = self.sent[0][2]
+        self.assertEqual(mark, f"daily-note:{repo}:{day}")
         with open(daily_note.STATE) as f:
-            self.assertEqual(json.load(f), {os.path.realpath(self.repo): YESTERDAY.date().isoformat()})
+            self.assertEqual(json.load(f), {repo: {"day": day, "mark": mark, "tries": 1}})
+        self.marks[mark] = "sent"                                    # it reached the Assistant
         self.run_pass(AT + 3 * 3600000)                              # after a restart, later that day
         self.assertEqual(len(self.sent), 1)
+        self.assertEqual(daily_note.read_state(), {repo: {"day": day, "done": True}})
+        self.marks.clear()                                           # three days on, held_marks forgot it: still done
+        self.run_pass(AT + 4 * 3600000)
         self.run_pass(AT + 86400000)                                 # the next day: that day's note (nothing to say)
         self.assertEqual(len(self.sent), 1)
 
-    def test_an_assistant_not_live_gets_it_at_a_later_pass(self):
+    def test_an_older_state_file_counts_its_day_as_sent(self):
         self.busy_day()
-        self.live = False
+        daily_note.write_state({os.path.realpath(self.repo): YESTERDAY.date().isoformat()})
         self.run_pass()
         self.assertEqual(self.sent, [])
-        self.assertEqual(daily_note.read_state(), {})   # put back
-        self.live = True
+
+    def test_a_lost_note_goes_again_once_to_the_assistant_there_now(self):
+        self.busy_day()
+        self.run_pass()
+        mark = self.sent[0][2]
+        self.marks[mark] = "lost"     # its terminal went before it took the note (or the hold ran out)
+        self.live = None              # no Assistant on the repo for a while: it waits
+        self.run_pass(AT + 60000)
+        self.assertEqual(len(self.sent), 1)
+        self.live = "t9"              # the repo's new Assistant
+        self.run_pass(AT + 120000)
+        self.assertEqual([(a, m) for a, _, m in self.sent], [("t1", mark), ("t9", mark)])
+        self.marks[mark] = "held"     # held for t9 now
+        self.run_pass(AT + 180000)
+        self.marks[mark] = "sent"     # and taken
+        self.run_pass(AT + 240000)
+        self.run_pass(AT + 300000)
+        self.assertEqual(len(self.sent), 2)
+
+    def test_a_note_lost_every_time_stops_after_its_tries(self):
+        self.busy_day()
+        for i in range(6):
+            self.marks = {daily_note.mark_of(os.path.realpath(self.repo), YESTERDAY.date().isoformat()): "lost"}
+            self.run_pass(AT + i * 60000)
+        self.assertEqual(len(self.sent), switch_offer.TRIES)
+
+    def test_an_assistant_not_live_gets_it_at_a_later_pass(self):
+        self.busy_day()
+        self.live = None
+        self.run_pass()
+        self.assertEqual(self.sent, [])
+        self.assertEqual(daily_note.read_state(), {})   # nothing kept: it is still to send
+        self.live = "t1"
         self.run_pass(AT + 600000)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_failed_send_is_put_back(self):
+        self.busy_day()
+        self.fail = True
+        self.run_pass()
+        self.assertEqual(daily_note.read_state(), {})
+        self.fail = False
+        self.run_pass(AT + 60000)
         self.assertEqual(len(self.sent), 1)
 
     def test_nothing_before_the_send_hour(self):
@@ -153,6 +201,62 @@ class DailyNote(unittest.TestCase):
         self.assertTrue(settings.DEFAULTS["tasks"]["daily_note"])   # on by default
 
 
+class WhoHearsIt(unittest.TestCase):
+    """The note goes only to an Assistant on its own repo (a space on a subfolder counts), never another project's."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.repo = os.path.join(self.tmp, "demo-repo")
+        self.other = os.path.join(self.tmp, "other-repo")
+        for r in (self.repo, self.other):
+            os.makedirs(r)
+            subprocess.run(["git", "init", "-q", r], check=True)
+        os.makedirs(os.path.join(self.repo, "web"))
+        self.spaces = [{"id": "other", "folder": self.other}]
+        self.agents = {"t7": {"state": "live", "labels": {"shepherdr.space": "other", "shepherdr.role": "coordinator"}}}
+        for p in (mock.patch("shepherdr_task.launch.core_spaces", lambda: self.spaces),
+                  mock.patch("shepherdr_task.launch.coordinators", lambda: list(self.agents)),
+                  mock.patch.object(switch_offer, "hc_json", lambda _verb, addr: self.agents.get(addr)),
+                  mock.patch.object(settings, "SETTINGS", os.path.join(self.tmp, "settings.json"))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_another_projects_assistant_never_gets_it(self):
+        self.assertIsNone(daily_note.assistant_for(os.path.realpath(self.repo)))
+
+    def test_a_space_on_a_subfolder_of_the_repo_gets_it(self):
+        self.spaces.append({"id": "web", "folder": os.path.join(self.repo, "web")})
+        self.agents["t2"] = {"state": "live", "labels": {"shepherdr.space": "web", "shepherdr.role": "coordinator"}}
+        self.assertEqual(daily_note.assistant_for(os.path.realpath(self.repo)), "t2")
+        self.agents["t2"]["state"] = "gone"
+        self.assertIsNone(daily_note.assistant_for(os.path.realpath(self.repo)))
+
+
+class RedWait(unittest.TestCase):
+    """How long a task waited on its red base branch reaches its landing record (landing.red_wait, systemic.end_hold)."""
+
+    def test_ended_holds_and_the_one_now_add_up(self):
+        from shepherdr_task import landing, systemic
+        t = {"id": 1, "base_hold": {"since": AT - 30 * 60000}}
+        with mock.patch.object(landing, "now", lambda: AT):
+            self.assertEqual(landing.red_wait(t), 30 * 60000)
+            self.assertEqual(systemic.end_hold(t), {"since": AT - 30 * 60000})
+            self.assertNotIn("base_hold", t)
+            t["base_hold"] = {"since": AT - 10 * 60000}        # red again later
+            self.assertEqual(landing.red_wait(t), 40 * 60000)
+        self.assertEqual(systemic.end_hold({"id": 2}), {})   # no hold: nothing to add
+
+    def test_the_landing_record_keeps_it(self):
+        from shepherdr_task import landing
+        s = mock.Mock()
+        t = {"id": 1, "red_wait_ms": 75 * 60000}
+        with mock.patch.object(landing, "new", lambda t: True), \
+                mock.patch.object(landing, "review_kind", lambda *a: "passed"), \
+                mock.patch.object(landing, "deferred", lambda t: []):
+            self.assertEqual(landing.record(s, t, "a" * 40)["red_wait_ms"], 75 * 60000)
+            self.assertNotIn("red_wait_ms", landing.record(s, {"id": 2}, "b" * 40))   # never waited: no line
+
+
 class SwitchOffer(unittest.TestCase):
     """Each repo's Assistant offers its switches once (switch_offer.py), and is told it never changes one itself."""
 
@@ -166,13 +270,15 @@ class SwitchOffer(unittest.TestCase):
         self.folders = {"demo": self.repo, "notes": self.plain}
         self.agents = {"t1": {"state": "live", "turn": 3, "labels": {"shepherdr.space": "demo", "shepherdr.role": "coordinator"}},
                        "t2": {"state": "live", "turn": 1, "labels": {"shepherdr.space": "notes", "shepherdr.role": "coordinator"}}}
-        self.held, self.fail = [], False
+        self.held, self.fail, self.marks = [], False, {}
 
-        def hold(addr, text, how="send", **_):
+        def hold(addr, text, how="send", mark=None, **_):
             if self.fail:
                 raise OSError("no room")
             self.held.append((addr, text, how))
+            self.mark = mark
         for p in (mock.patch.object(switch_offer, "STATE", os.path.join(self.tmp, ".switch-offer.json")),
+                  mock.patch("shepherdr_task.held_marks.state", lambda ms: {m: self.marks.get(m, "held") for m in ms}),
                   mock.patch.object(settings, "SETTINGS", os.path.join(self.tmp, "settings.json")),
                   mock.patch.object(switch_offer, "hc_json", lambda _verb, addr: self.agents.get(addr)),
                   mock.patch("shepherdr_task.launch.coordinators", lambda: list(self.agents)),
@@ -195,6 +301,7 @@ class SwitchOffer(unittest.TestCase):
         self.assertIn('event="switch-offer"', text)
         self.assertIn("Confirm", text)
         self.assertIn("Never change a switch yourself", text)
+        self.assertIn("recommend, for each switch you would change, the value and one plain reason", text)
         for group in ("- Starting: Task agent", "- Working: ", "- Review: Review", "- Landing: Merge", "- Telling you: Daily note: on"):
             self.assertIn(group, text)
         self.assertNotIn("Final check", text)
@@ -212,6 +319,24 @@ class SwitchOffer(unittest.TestCase):
         self.agents["t3"]["turn"] = 1
         self.offer()
         self.assertEqual([h[0] for h in self.held], ["t1", "t3"])
+
+    def test_a_lost_offer_goes_once_to_the_repos_assistant_there_now(self):
+        self.offer()
+        self.marks[self.mark] = "lost"                      # t1's terminal went before it took it
+        del self.agents["t1"]
+        self.agents["t4"] = {"state": "live", "turn": 2, "labels": {"shepherdr.space": "demo", "shepherdr.role": "coordinator"}}
+        self.offer()
+        self.assertEqual([h[0] for h in self.held], ["t1", "t4"])
+        self.marks[self.mark] = "sent"
+        self.offer()
+        self.offer()
+        self.assertEqual(len(self.held), 2)
+        self.assertTrue(switch_offer.read_state()[os.path.realpath(self.repo)]["done"])
+
+    def test_an_older_state_file_counts_as_offered(self):
+        switch_offer.write_state({os.path.realpath(self.repo): 1700000000000})
+        self.offer()
+        self.assertEqual(self.held, [])
 
     def test_a_failed_send_is_offered_again(self):
         self.fail = True

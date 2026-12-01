@@ -190,7 +190,7 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
       {title('landing')}
       <SRow label={<>Merge<Own place={place} own={own('merge')} k="merge" /><small>{lv.merge === 'now' ? MERGE_OLD_NOW : MERGE_HINT[merge as 'checks' | 'done']} {nothingWords(lv.merge)} {QUEUE_OUT_WORDS}</small></>} wrap>
         <Seg label="Merge" values={MERGE_CHOICES.map((m) => m[1])} value={MERGE_CHOICES.find((m) => m[0] === merge)![1]}
-          onChange={(v) => { const to = MERGE_CHOICES.find((m) => m[1] === v)![0]; if (to !== merge) void set(place, 'merge', to) }} />
+          onChange={(v) => { const to = MERGE_CHOICES.find((m) => m[1] === v)![0]; if (to !== lv.merge || (repo && !own('merge'))) void set(place, 'merge', to) }} />
       </SRow>
       {/* fork #730: while a task's base branch is red on GitHub, Shepherdr merges nothing into it without the person's own Accept (GitHub's merge queue can land one first) */}
       <MainBreaksRow place={place} lv={lv} own={own} />

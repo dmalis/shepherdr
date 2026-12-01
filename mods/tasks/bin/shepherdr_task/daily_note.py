@@ -6,11 +6,15 @@ the tasks already keep: their landing records (`landings`, landing.record), foll
 - **When:** the scheduler's first pass after SEND_HOUR local time sends the day before's note (daily_pass, from the
   tick). A repo whose Assistant isn't live then gets it at a later pass that day; a day not sent by the next is dropped
   (only the newest finished day is ever sent, so a machine that was off never catches up with a pile).
-- **Once:** STATE keeps the last day sent for each repo, written before the send and put back if the send fails, so a
-  restart or a second tick never sends twice.
+- **Where:** only to the live Assistant of a space on that repo (one on a subfolder counts: assistant_for); with none,
+  the note waits. Never to another project's Assistant.
+- **Once:** STATE keeps each repo's day and the note's mark (held_marks), written before the send and put back if the
+  send fails. A note whose hold was lost before it reached the Assistant (its terminal gone, the hold run out) goes
+  again, that day, to the repo's Assistant then (switch_offer.delivery, at most TRIES in all); once delivered it is done.
 - **The setting** "Daily note" (`tasks.daily_note`, on by default): the repo's, then Everywhere's.
-- **Room left:** a merge that waited on a red main (`red_wait_ms` on its landing record, once slice 3a keeps it) and
-  reverts (`reverted` on a landing record) each have their line in the format; nothing writes either yet.
+- **A red main:** a merge's landing record keeps how long its task waited on its red base branch (`red_wait_ms`,
+  systemic's holds: landing.red_wait). Reverts (`reverted` on a landing record) have their line too; nothing writes it
+  yet.
 """
 
 import json
@@ -149,27 +153,17 @@ def on(folder, d=None):
     return DEFAULT if v is None else v is not False
 
 
-def space_for(d):
-    """The space whose Assistant hears this repo's note: one sitting on its folder, else the newest task's space."""
-    from .launch import core_spaces
-    folder = os.path.realpath(str(d.get("folder") or ""))
-    for x in core_spaces():
-        if os.path.realpath(os.path.expanduser(str(x.get("folder") or ""))) == folder:
-            return str(x["id"])
-    spaces = [t.get("space") for t in sorted(d.get("tasks") or [], key=lambda t: t.get("done_at") or 0) if t.get("space")]
-    return spaces[-1] if spaces else None
+
+def assistant_for(folder):
+    """The live Assistant of a space on this repo (a space on one of its subfolders counts), or None: then the note
+    waits for one. Never another project's Assistant."""
+    from .settings import read_settings
+    from .switch_offer import assistants, same
+    return next((addr for addr, _k, _space, where in assistants(read_settings()) if same(where, folder)), None)
 
 
-def tell(space, text):
-    """The note to the space's live Assistant (held while the person writes to it). -> sent"""
-    from .launch import coordinator_in
-    from .news import hold
-    to = coordinator_in(space) if space and "/" not in space else None
-    if not to:
-        return False
-    esc = text.replace("<", "‹").replace(">", "›")
-    hold(to, f'<shepherdr-news event="daily-note">{esc}</shepherdr-news>', "news")
-    return True
+def mark_of(folder, day):
+    return f"daily-note:{folder}:{day}"
 
 
 def read_state():
@@ -182,7 +176,7 @@ def read_state():
 
 
 def write_state(st):
-    tmp = STATE + ".tmp"
+    tmp = f"{STATE}.{os.getpid()}.tmp"
     with open(tmp, "w") as f:
         json.dump(st, f)
     os.replace(tmp, STATE)
@@ -191,6 +185,7 @@ def write_state(st):
 def daily_pass(report, folder=None, at=None):
     """Each repo's note for the day before, once (see the module's head). Never raises."""
     from .store import read_list, store_files
+    from .switch_offer import delivery, send
     day = due_day(at)
     if not day:
         return
@@ -198,28 +193,40 @@ def daily_pass(report, folder=None, at=None):
     for p in store_files(folder):
         d = read_list(p)
         where = (d or {}).get("folder")
-        if not d or not where or st.get(where, "") >= day or not os.path.isdir(where):
+        if not d or not where or not os.path.isdir(where):
             continue
         try:
+            was = st.get(where)
+            last = was if isinstance(was, str) else str(was.get("day") or "") if isinstance(was, dict) else ""
+            if last > day:
+                continue
+            if last == day:
+                step = delivery(was)   # an older entry (the day alone) is done
+                if step == "sent":
+                    st[where] = {"day": day, "done": True}
+                    write_state(st)
+                if step != "send":
+                    continue
             if not on(where, d):
                 continue
             text = note(d, day)
             if not text:
-                st[where] = day   # nothing to say: that day is done
+                st[where] = {"day": day, "done": True}   # nothing to say: that day is done
                 write_state(st)
                 continue
-            space = space_for(d)
-            before = st.get(where)
-            st[where] = day
-            write_state(st)   # kept first: a crash after the send never sends it again
+            to = assistant_for(where)
+            if not to:
+                continue   # no Assistant on this repo yet: a later pass that day
+            tries = int(was.get("tries") or 0) if isinstance(was, dict) and last == day else 0
+            st[where] = {"day": day, "mark": mark_of(where, day), "tries": tries + 1}
+            write_state(st)   # kept first: a crash after the send never sends it twice (its mark says it was lost)
             try:
-                sent = tell(space, text)
+                send(to, "daily-note", text, st[where]["mark"])
             except Exception:  # noqa: BLE001
-                sent = False
-            if not sent:
-                st[where] = before
-                if before is None:
+                if was is None:
                     st.pop(where, None)
+                else:
+                    st[where] = was
                 write_state(st)
                 continue
             report.setdefault("daily_note", []).append(os.path.basename(where))

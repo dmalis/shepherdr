@@ -154,7 +154,10 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   // fork #730 slice 4: Reviewers, One, Two side by side or Off (tasks.review_rounds and reviewer.agents)
   const ra = valueOf(l, 'reviewer', 'agents')
   const two = Array.isArray(ra.v) && ['claude', 'codex'].every((a) => (ra.v as unknown[]).includes(a))
-  const rvFrom = n > 0 && two && ORDER.findIndex(([, f]) => f === ra.from) < ORDER.findIndex(([, f]) => f === rr.from) ? ra.from : rr.from
+  // Off is review_rounds' own; One or Two is both keys': the more specific layer of the two says where it comes from
+  // (a repo's own `agents: []` under Everywhere's two is One from the repo)
+  const at = (f: AppliesFrom) => { const i = ORDER.findIndex(([, x]) => x === f); return i < 0 ? ORDER.length : i }
+  const rvFrom = n > 0 && at(ra.from) < at(rr.from) ? ra.from : rr.from
   row({ id: 'review', label: REVIEWERS_LABEL, value: reviewersWords(reviewersOf({ review: n > 0, reviewBoth: two })), from: rvFrom, when: 'brief' })
   row({ id: 'rounds', label: 'Review rounds', value: n > 0 ? rounds(n) : `${rounds(ROUNDS_DEFAULT)} when a task turns review on`, from: n > 0 ? rr.from : 'default', when: 'brief' })
   const mf = valueOf(l, 'tasks', 'must_fix')

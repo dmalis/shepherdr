@@ -86,6 +86,17 @@ test("#11, #730 slice 4: the Tasks page draws the rows in the task's life: Revie
   expect(body).not.toContain("Review by both Claude Code and Codex");
 });
 
+test("#588, #730 slice 4: the start and finish notes show as advice, since they only reach the agent's prompt", async () => {
+  const { ADVICE } = await import("../web/shared/task-groups.ts");
+  for (const k of ["start_notes", "finish_notes"] as const) expect(ADVICE[k]).toStartWith("Advice: ");
+  expect(ADVICE.setup).toBeUndefined();   // a command Shepherdr runs, and stops the start when it fails: enforced
+  const rows = readFileSync(join(import.meta.dir, "../web/src/start-rows.tsx"), "utf8");
+  expect(rows).toContain("about={ADVICE[f] ? `${n.about} ${ADVICE[f]}` : n.about}");
+  // shepherdr-task runs nothing for them: the notes go into the agents' starting prompts
+  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/settings.py"), "utf8");
+  expect(py).toContain("nothing itself: the notes go into the agents' starting prompts");
+});
+
 test("#730: When review isn't fully green and Ask me first for, set and Reset for Everything and a repo, as shepherdr-task reads them", () => {
   writeFileSync(file, JSON.stringify({ everywhere: { tasks: { review_rounds: 1 } } }));
   expect(config().all).toMatchObject({ reviewNotGreen: "decides", askFirstFor: [] });

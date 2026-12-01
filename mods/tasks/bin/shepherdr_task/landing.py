@@ -1074,6 +1074,15 @@ def text(rec):
     return "\n".join([REC_START, *lines, REC_END])
 
 
+def red_wait(t):
+    """How long (ms) task t has waited on its red base branch: its ended holds (`red_wait_ms`, systemic.let_go adds
+    each) plus the one on now (`base_hold`, since when)."""
+    done = t.get("red_wait_ms")
+    since = (t.get("base_hold") or {}).get("since") if isinstance(t.get("base_hold"), dict) else None
+    return int((done if isinstance(done, (int, float)) else 0)
+               + (max(0, now() - since) if isinstance(since, (int, float)) else 0))
+
+
 def merged_by(t, accept=False):
     """Who merges: "person" (their own Accept or Merge, as commands.cmd_accept/cmd_merge told the caller apart:
     merge_by), "agent" (an agent's Merge or Accept where nothing was the person's), else "shepherdr" (on its own)."""
@@ -1091,6 +1100,9 @@ def record(s, t, head, accept=False):
     by = merged_by(t, accept)
     rec = {"head": head, "base": base_of(t), "review": review_kind(s, t, head, by == "person"), "deferred": deferred(t),
            "by": by, "at": now()}
+    wait = red_wait(t)
+    if wait >= 60000:
+        rec["red_wait_ms"] = wait   # dmalis/shepherdr#730 slice 4: the daily note says how long it waited on a red main
     t["landings"] = [r for r in t.get("landings") or [] if isinstance(r, dict) and r.get("head") != head] + [rec]
     s.dirty = True
     return rec

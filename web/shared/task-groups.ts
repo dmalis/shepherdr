@@ -73,5 +73,11 @@ export const dailyNoteOf = (v: unknown): boolean | null => (typeof v === 'boolea
 export const START_TEXTS = ['setup', 'start_notes', 'finish_notes'] as const
 export type StartText = (typeof START_TEXTS)[number]
 export const TEXT_MAX = 8000
+/** dmalis/shepherdr#588: a task's start and finish notes only reach its agent as words in its prompt (settings.notes):
+ *  shown as advice, so nobody takes them for a step Shepherdr checks */
+export const ADVICE: Partial<Record<StartText, string>> = {
+  start_notes: 'Advice: its agent reads them in its brief; Shepherdr doesn’t check they were done.',
+  finish_notes: 'Advice: its agent reads them in its brief; Shepherdr doesn’t check they were done.',
+}
 export const WORKTREES_KEY = 'worktrees'
 export const BASE_KEY = 'base'

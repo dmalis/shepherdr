@@ -256,12 +256,23 @@ def notice(s, base, ep, held):
     return f'<shepherdr-news event="systemic" branch="{attr(base)}">' + esc("\n".join(lines)) + "</shepherdr-news>"
 
 
+def end_hold(t):
+    """Task t's hold on its red base ends: its length is added to `red_wait_ms` (the landing record and the daily note
+    say how long it waited, dmalis/shepherdr#730 slice 4). -> the hold as it was ({} when none)."""
+    from .landing import red_wait
+    if not isinstance(t.get("base_hold"), dict):
+        t.pop("base_hold", None)
+        return {}
+    t["red_wait_ms"] = red_wait(t)
+    return t.pop("base_hold")
+
+
 def let_go(s, base, ep, held, green, report):
     """The hold ends: dropped pull requests queued again once (only once green); every task's fix
     requests flow again (the next look at its pull request decides)."""
     back, rest = [], []
     for t in held:
-        h = t.pop("base_hold", {})
+        h = end_hold(t)
         t.pop("queue_fail", None)
         (t.get("pr") or {}).pop("checked", None)  # looked at again on the next tick
         head = h.get("dropped")
@@ -290,7 +301,7 @@ def let_go(s, base, ep, held, green, report):
         rest.append(s.ref(t))
     for t in s.data["tasks"]:
         if t["id"] in ep["tasks"]:
-            t.pop("base_hold", None)
+            end_hold(t)
     s.dirty = True
     if back:
         report.setdefault("requeued", []).extend(back)

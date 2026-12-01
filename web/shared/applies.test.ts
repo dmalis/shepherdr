@@ -23,6 +23,16 @@ test('a project row: the most specific level, a default value set by hand keeps 
   expect([r.must_fix.value, r.must_fix.from, r.agent.value, r.agent.from, r.base.from]).toEqual(['Major and up', 'default', 'Claude Code', 'default', 'default'])
 })
 
+test('#730 slice 4: Reviewers comes from the more specific of its two keys, One as much as Two', () => {
+  const two = { tasks: { review_rounds: 1 }, reviewer: { agents: ['claude', 'codex'] } }
+  const one = byId(repoApplies(layers({ reviewer: { agents: [] } }, two)))
+  expect([one.review.value, one.review.from]).toEqual(['One', 'project'])
+  const both = byId(repoApplies(layers({}, two)))
+  expect([both.review.value, both.review.from]).toEqual(['Two side by side', 'everywhere'])
+  const off = byId(repoApplies(layers({ tasks: { review_rounds: 0 } }, two)))
+  expect([off.review.value, off.review.from]).toEqual(['Off', 'project'])
+})
+
 test('rounds: a cap its brief set, one set by hand, one kept from the project, and added ones', () => {
   const project = repoApplies(layers({ tasks: { review_rounds: 2 } }))
   const capped = byId(taskApplies(project, { repo: '/r', set: { review_rounds: 7 }, briefRounds: 7, brief: { on: true, by: 'task', rounds: 7, roundsBy: 'task' } }, t0))
