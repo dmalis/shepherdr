@@ -272,3 +272,15 @@ test("a schedule's check line pairs its result with its time", () => {
   // a paused schedule keeps its check line under its Paused
   expect([scheduleLine(row({ on: false })), text({ on: false, lastCheck: { at, result: 'nothing' } })]).toEqual(['Paused', 'Last check today 3:05 · Nothing to do'])
 })
+
+// dmalis/shepherdr#754: a provider's stop shows on its row in place of Paused, whose agent and since when
+test("a schedule its provider stopped says so on its row", () => {
+  const now = new Date(2026, 10, 29, 16, 0).getTime(), at = new Date(2026, 10, 29, 14, 2).getTime()
+  const row = (x: Partial<Automation>): Automation => ({ name: 'Nightly', when: 'Every night 2:00', what: '', on: false, next: [], ...x })
+  expect(scheduleLine(row({ stop: { at, agent: 'Claude Code', limit: true } }), now)).toBe("Stopped by Claude Code's plan limit since today 14:02")
+  expect(scheduleLine(row({ stop: { at, agent: 'Codex', limit: false, why: 'Signed out: codex login' } }), now)).toBe("Stopped by Codex's provider since today 14:02 (Signed out)")
+  expect(scheduleLine(row({ stop: { at, limit: false } }), now)).toBe('Paused after the provider stopped a run')
+  // the stop holds whatever else is set: a Run now meanwhile doesn't turn it back into its trigger's words
+  expect(scheduleLine(row({ on: true, nextWords: 'in 9h', stop: { at, agent: 'Claude Code', limit: true } }), now)).toBe("Stopped by Claude Code's plan limit since today 14:02")
+  expect(scheduleLine(row({}), now)).toBe('Paused')
+})

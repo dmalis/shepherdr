@@ -212,6 +212,9 @@ def gate(s, a, whys, report):
             s.dirty = True
     if not whys:
         return
+    from .tick import stop_at_start
+    if stop_at_start(s, a):  # dmalis/shepherdr#754: a stop that came after the round's scan starts nothing either
+        return
     if a.get("check"):
         a["checking"] = {"since": now(), "whys": [list(w) for w in whys], **({"first": first} if first else {})}
         s.dirty = True
@@ -219,6 +222,8 @@ def gate(s, a, whys, report):
         return
     for why, brief in ([joined(whys)] if a.get("fold") or a.get("gap") else whys):
         t = fire(s, a, why, brief)
+        if t is None:  # dmalis/shepherdr#754: a provider's stop came during this batch: its rest starts nothing
+            return
         report["fired"].append({"folder": s.loc["folder"], "automation": auto_ref(s, a), "task": s.ref(t), "why": why})
 
 
@@ -382,7 +387,8 @@ def settle(j, kind, said, report):
             return  # its check was changed meanwhile: this answer is the old one's, and the next round asks the new one
         if j.get("back") != a.get("space_back"):
             return  # dmalis/shepherdr#563: asked before it came back from a stopped space: an answer for reasons from then
-        if a.get("paused") or a.get("space_paused") or not starts_runs(s, a):
+        from .tick import stop_at_start  # dmalis/shepherdr#754: one that answers after its provider's stop starts nothing
+        if a.get("paused") or a.get("space_paused") or stop_at_start(s, a) or not starts_runs(s, a):
             a.pop("checking")  # paused, or Schedules off (Settings, Plugins): no run, as for a reason heard while off
             s.dirty = True
             return
@@ -443,6 +449,8 @@ def settle(j, kind, said, report):
             note = (f"The schedule's check failed: {said}. So this run started anyway: do it as you would without the check, "
                     "and say in your finish that the check failed and why.")
         t = fire(s, a, why, f"{brief}\n\n{note}" if brief else note)
+        if t is None:  # dmalis/shepherdr#754: held at its launch by a provider's stop
+            return
         run = (a.get("runs") or [{}])[-1]
         # its first failure starts the run anyway: the check still failed; found work says how its run's start went
         checked(a, *(("failed", said) if kind == "failed" else ("not-started", run["error"]) if run.get("error")

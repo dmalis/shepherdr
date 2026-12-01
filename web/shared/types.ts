@@ -646,6 +646,9 @@ export interface Automation {
    *  the folder it watches on another machine (--from) hasn't answered for a while ("Can't reach vm-b since 23:03") */
   error?: string
   failed?: 'fire' | 'start' | 'from'
+  /** dmalis/shepherdr#754: its provider stopped a run (its plan's limit, or a rate limit, sign-out or refusal): since
+   *  when (ms), whose (the agent's name), and why. It starts nothing, new or queued, until the person resumes it. */
+  stop?: { at: number; agent?: string; limit: boolean; why?: string }
   /** when it runs next (ms): none while paused or failed */
   nextAt?: number
   /** the task it added last (its id): a tap on its row opens it */

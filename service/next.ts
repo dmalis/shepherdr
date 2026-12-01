@@ -772,9 +772,20 @@ export function schedulesOf(list: any[], spaces: any[], everything: string | und
       ...(a.next_run && !a.paused ? { nextAt: a.next_run, nextWords: nextWords(a.next_run) } : {}),
       ...(lastWords(a) ? { last: lastWords(a) } : {}), ...(once ? { once: true } : {}), ...(runs.length ? { runs } : {}), ...(agent ? { agent } : {}),
       ...(a.last_error ? { error: String(a.last_error.message ?? "") } : {}), machine,
-      ...(a.check ? { checks: true } : {}), ...(lastCheck ? { lastCheck } : {}),
+      ...(a.check ? { checks: true } : {}), ...(lastCheck ? { lastCheck } : {}), ...providerStopOf(a),
     });
     void taskOf;
   }
   return out;
+}
+
+const STOP_AGENTS: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
+
+/** dmalis/shepherdr#754: a provider's stop of its runs (provider_stop.py), kept until the person's Resume; an older
+ *  list's marker alone (paused, last error of kind provider) counts too. */
+function providerStopOf(a: any): { stop?: NonNullable<Automation["stop"]> } {
+  const p = a.provider_stop && typeof a.provider_stop === "object" ? a.provider_stop : null;
+  if (!p && !(a.paused && a.last_error?.kind === "provider")) return {};
+  const at = Number(p ? p.at : a.last_error.at) || 0, key = p?.agent ? String(p.agent) : "";
+  return { stop: { at, limit: p?.by === "limit", ...(key ? { agent: STOP_AGENTS[key] ?? key } : {}), ...(p?.why ? { why: String(p.why).slice(0, 200) } : {}) } };
 }

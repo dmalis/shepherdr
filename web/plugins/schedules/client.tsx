@@ -9,7 +9,7 @@ import { AgentField, pickFor, SpaceField, type Pick } from '@client/picker.tsx'
 import { Btn, Empty, I, IB } from '@client/ui.tsx'
 import { LAST_KNOWN } from '@client/states.ts'
 import './schedules.css'
-import { checkLine, isEverything, scheduleLine, schedulesOf, whereWords, type Schedule } from '@shared/view.ts'
+import { checkLine, isEverything, scheduleLine, schedulesOf, stopLine, whereWords, type Schedule } from '@shared/view.ts'
 import { History } from './history.tsx'
 
 /** what each does, said with a spinner while it takes longer than a moment (its menu is gone once tapped) */
@@ -91,13 +91,15 @@ function Scheduled({ place }: { place: string }) {
       {list.map((x) => {
         // dmalis/shepherdr#350: when its check last ran and how it ended, as GitHub Actions pairs a run's result with its time
         const check = checkLine(x)
+        const stop = x.stop && stopLine(x.stop)
         return (
           <div className="rowx" key={x.id}>
             <div className="row row2 tk">
               <I n="clock" c="c-mute" />
               <span className="n">
                 <span className="l1">{x.name}</span>
-                <span className="l2">{past ? `${LAST_KNOWN} · ${scheduleLine({ ...x, nextWords: undefined })}` : scheduleLine(x)}</span>
+                {/* dmalis/shepherdr#754: its provider's stop in amber, a warning (docs/design.md), its time plain as its check's */}
+                <span className="l2">{past && `${LAST_KNOWN} · `}{stop ? <><b className="c-working">{stop.word}</b>{stop.rest}</> : scheduleLine(past ? { ...x, nextWords: undefined } : x)}</span>
                 {check && <span className="l2 sch-check">{check.lead}{check.warn ? <b className="c-working">{check.word}</b> : check.word}</span>}
                 {!inSpace && <span className="l2">{whereWords(snap, x.place)}</span>}
               </span>

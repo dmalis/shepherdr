@@ -35,6 +35,7 @@ from .tick import end_done_pass, lost_logs_pass, memory_guard, stopped_pass, tic
 from .machines import machines_pass
 from .takeover import cli_check_pass
 from . import schedule_gate
+from . import provider_stop  # dmalis/shepherdr#754
 
 
 # ---- schedules (stored as automations) ---------------------------------------------------------
@@ -324,7 +325,8 @@ def auto_view(s, a):
     # its space not stopped, schedules on in Settings), its runs each with how it ended, and the last one.
     v.update(name=a.get("title"), what=a.get("prompt"), when=when_words(a), once=bool((a.get("every") or {}).get("kind") == "once"),
              events=a.get("on") or [], space_paused=bool(a.get("space_paused")), paused=bool(a.get("paused")),
-             active=bool(enabled and not a.get("paused") and not a.get("space_paused")), runs=runs, last=runs[-1] if runs else None)
+             active=bool(enabled and not a.get("paused") and not a.get("space_paused") and not provider_stop.of(a)), runs=runs,
+             last=runs[-1] if runs else None, stop=provider_stop.view(a))  # dmalis/shepherdr#754: its provider's stop
     # machine: None here; shepherdr-task --on <machine> names it (cli.remote), so a list across machines says whose it is
     v.update(ref=auto_ref(s, a), **{"from": from_text(a["from"]) if a.get("from") else None}, folder=s.loc["folder"], machine=None, prefix=s.prefix, every=(a.get("every") or {}).get("text"),
              trigger=trigger_words(a), enabled=enabled, may_update=bool(a.get("may_update")), last_update=a.get("last_update"))
@@ -367,9 +369,9 @@ def heard_words(a):
 
 
 def auto_line(v):
-    state = "paused" if v["paused"] else "stopped with its space" if v.get("space_paused") else ("off in Settings" if not v["enabled"] else
+    state = (v.get("stop") or {}).get("words") or "paused" if (v["paused"] or v.get("stop")) else "stopped with its space" if v.get("space_paused") else ("off in Settings" if not v["enabled"] else
                                           (f"next {datetime.datetime.fromtimestamp(v['next_run'] / 1000):%a %H:%M}" if v.get("next_run") else "on events"))
-    err = (f"  ! {v['last_error']['message']}" if v.get("last_error") else
+    err = (f"  ! {v['last_error']['message']}" if v.get("last_error") and not (v.get("stop") and v["last_error"].get("kind") == "provider") else
            f"  ~ {v['from_error']['message']} ({v['from_error']['misses']} round(s) so far)" if v.get("from_error") else "")
     heard = f"; {v['heard_words']}" if v.get("heard_words") else ""
     here = f"; runs in {v['folder']}" if v.get("mode") == "here" and v.get("folder") else ""
@@ -402,7 +404,10 @@ def auto_detail(v):
              ("Check first", v.get("check")), ("Last check", schedule_gate.last_check_words(v)),  # dmalis/shepherdr#350
              # a stored time can't fire while it isn't active (paused, its space stopped, schedules off): resume works it out again
              ("Next run", clock(v.get("next_run")) if v.get("next_run") and v.get("active") else None),
-             ("Last run", last_words), ("Last error", (v.get("last_error") or {}).get("message"))]
+             ("Last run", last_words),
+             # dmalis/shepherdr#754: its provider's stop, in place of the same words as its last error
+             ("Stopped", f"{v['stop']['why']}. It starts nothing on its own until you resume it." if (v.get("stop") or {}).get("why") else None),
+             ("Last error", None if v.get("stop") and (v.get("last_error") or {}).get("kind") == "provider" else (v.get("last_error") or {}).get("message"))]
     out += [f"  {k}: {w}" for k, w in facts if w]
     brief = (v.get("prompt") or "").rstrip()
     out += ["", "Brief:"] + (["  " + x if x else "" for x in brief.split("\n")] if brief else ["  (none)"])
@@ -640,6 +645,8 @@ def cmd_auto(args):
             elif sub == "run-now":
                 t = fire(s, a, "run now")
                 msg = f"{quoted(a['title'])} added {s.name(t)}" + (f", but: {a['last_error']['message']}" if a.get("last_error") else ".")
+                if provider_stop.of(a):  # dmalis/shepherdr#754
+                    msg += f"\n{provider_stop.words(a)}: it starts nothing more on its own until you resume it."
             elif sub == "show":
                 msg = auto_detail(auto_view(s, a))
 
@@ -705,6 +712,11 @@ def fire(s, a, why, brief=None):
         no = fire_refusal(s, a)
         if no:
             raise Fail(no)
+    provider_stop.adopt(a)  # dmalis/shepherdr#754: an older list's stop marker outlives this start's last_error
+    if why != "run now":
+        from .tick import stop_at_start
+        if stop_at_start(s, a):  # dmalis/shepherdr#754: the launch's own read; one batch's next fire after a stop too
+            return None
     prompt = a.get("prompt") or ""
     if brief:
         prompt = f"{prompt.rstrip()}\n\n{brief}" if prompt.strip() else brief
@@ -725,6 +737,8 @@ def fire(s, a, why, brief=None):
     from_schedule(t, a)   # dmalis/shepherdr#617: who set its Review, Merge... for the schedule
     space = a.get("space")
     run_rec = {"at": now(), "why": why, "task": s.ref(t)}
+    if why == "run now" and provider_stop.acted_on(a):
+        run_rec["stop"] = provider_stop.acted_on(a)  # dmalis/shepherdr#754: the stop the person pressed it on
     if a.get("from") and why.split(":")[0] in EVENTS:
         run_rec["from"] = from_text(a["from"])
     try:
@@ -995,7 +1009,8 @@ def starts_runs(s, a):
 def automations_pass(s, seen, report, feeds=None):
     """Fires this folder's automations that are due: their time came (once), or an event they hear
     (once per event). feeds: the --from folders' tasks now (feeds_for)."""
-    autos = [a for a in s.data.get("automations") or [] if not a.get("paused") and not a.get("space_paused")]
+    autos = [a for a in s.data.get("automations") or [] if not a.get("paused") and not a.get("space_paused")
+             and not provider_stop.of(a)]  # dmalis/shepherdr#754
     if not autos:
         return
     gone = []
@@ -1030,7 +1045,9 @@ def automations_pass(s, seen, report, feeds=None):
         # dmalis/shepherdr#229: through its check and its one-run-at-a-time first (without either, each fires as before)
         schedule_gate.gate(s, a, whys, report)
         # A one-off leaves the list after its run (3.2): its task carries on by itself.
-        if any(w == "time" for w, _ in whys) and a["every"]["kind"] == "once" and not a.get("next_run") and not a.get("on"):
+        # dmalis/shepherdr#754: a stopped one stays, so a run of it that waits in the queue stays held
+        if any(w == "time" for w, _ in whys) and a["every"]["kind"] == "once" and not a.get("next_run") and not a.get("on") \
+                and not provider_stop.of(a):
             gone.append(a)
     if gone:
         s.data["automations"] = [a for a in s.data["automations"] if a not in gone]
@@ -1066,6 +1083,10 @@ def one_pass(report):
         lock.close()
         return
     try:
+        try:  # dmalis/shepherdr#754: first, so a run its provider just stopped holds its schedule in this same round
+            stopped_pass(report)
+        except (Exception, SaveError) as e:  # never stops the scheduler
+            print(f"{time.strftime('%H:%M:%S')} stopped: {e}", flush=True)
         seen_all = read_list(SEEN) or {}
         lists = [d for d in map(read_list, store_files()) if d and os.path.isdir(d.get("folder") or "")]
         feeds = feeds_for(lists)
@@ -1090,10 +1111,6 @@ def one_pass(report):
                 if slug:
                     seen_all[slug] = json.loads(kept)
                 print(f"{time.strftime('%H:%M:%S')} {d.get('folder')}: {e}", flush=True)
-        try:
-            stopped_pass(report)
-        except (Exception, SaveError) as e:  # never stops the scheduler
-            print(f"{time.strftime('%H:%M:%S')} stopped: {e}", flush=True)
         try:
             archive_pass(report)
         except (Exception, SaveError) as e:  # never stops the scheduler
