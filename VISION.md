@@ -5,8 +5,12 @@ product call, a yes their switches ask for, a prompt to confirm, or a failure it
 
 ## What Shepherdr is
 
-- **For any developer,** any project, any coding agent.
-- **An agentic IDE.** It talks like a chat, but it is a workbench where coding agents do the work in the open.
+- **For any developer,** any project, any agent: a coding agent or a direct model call, from any provider, in any
+  role.
+- **An agentic IDE.** It talks like a chat, but it is a workbench where agents do the work in the open, and agents
+  can shape Shepherdr itself too.
+- **The developer's software factory.** The developer owns it, each project's Assistant runs its project like a
+  CEO, workers build and reviewers check.
 - **Projects work together.** At its core, projects' Assistants ask each other for what they need, across projects
   and machines, on their own.
 - **Bare bones, with character.** Sensible defaults; switches, plugins, scripts and project files make it the
@@ -19,7 +23,8 @@ product call, a yes their switches ask for, a prompt to confirm, or a failure it
 
 - **Project:** a folder Shepherdr works in: a repo, one part of a repo, or a folder with no git at all.
 - **Assistant:** the one agent per project the developer talks with. **Worker:** the agent that does one task.
-  **Reviewer:** a second agent that checks a worker's task.
+  **Reviewer:** a second agent that checks a worker's task. **Role:** what an agent does in a project; beyond these
+  three, a project may add its own (a researcher, an advisor, a judge).
 - **Start card:** what the Assistant shows before work starts. **Hand-in:** what a task gives back when it's ready.
 - **Task page:** the view of one task, its agents and its questions. **Switch:** a setting the tool enforces.
 
@@ -52,7 +57,9 @@ Each one says what happens when things go wrong, not only when they go right.
 
 How work goes is never built in: it is a switch, global or per project, with the source of its value shown. A
 one-off word in chat ("seven review rounds for this one") overrides a switch for that task only, and shows as an
-override.
+override. Switches change by talking too: the developer asks an Assistant, or an agent proposes a change to
+Shepherdr itself. A proposed change shows for Approve, Deny or Don't ask again, and every change made is shown and
+can be undone.
 - **Understand first:** talk an idea through before work starts, or start at once.
 - **Review:** whether a reviewer checks each task, for how many rounds, and whether the last fix is checked too
   (Final check).
@@ -63,17 +70,21 @@ override.
   lands as it is made, and the hand-in says so.
 - **Who decides:** which choices the Assistant may settle itself, and which go to the developer.
 - **Autopilot:** whether a project starts its next work on its own.
-- **Agents and models:** which coding agent and which model each role runs on.
+- **Agents and models:** which roles a project uses, and which agent, model and provider each runs on: a coding
+  agent or a direct model call.
 - **Working together:** which projects may ask this one for work.
 - **Presets:** named bundles of switches, for example one for a prototype and one for a live product.
 
 ## Who does what
 
 - **The developer is the owner:** they know the product and where it should go.
-- **Each project's Assistant is their CEO:** it learns what they want, from them and the project, runs the work,
-  finds solutions, answers and steers its workers, and asks the developer only what Who decides leaves to them.
-- **Three roles:** the Assistant talks, one worker per task writes, reviewers check with fresh eyes. Any other role
-  is a skill or a plugin on these, never a second writer on the same work.
+- **Each project's Assistant is their CEO:** it runs its project. It learns what they want, from them and the
+  project, runs the work, finds solutions, answers and steers its agents, and asks the developer only what Who
+  decides leaves to them.
+- **Workers build:** one worker per task, the only writer on its work.
+- **Reviewers check:** with fresh eyes, against the Start card.
+- **Other roles, chosen per project:** a researcher, an advisor, a judge or any other the project needs, each on the
+  agent, model and provider its switch names. None of them is a second writer on the same work.
 
 ## Projects work together
 
