@@ -17,7 +17,7 @@ An inferred wait (wait_record.py) is Shepherdr's first, quiet. It becomes the pe
 on its card): the wait is Shepherdr's again, quiet, and its deadline no longer hands it up.
 """
 
-from .base import now
+from .base import Fail, now
 from . import wait_record
 
 MAX_CHOICES = 4
@@ -25,10 +25,14 @@ CHOICE_MAX = 40  # a chip that still fits a phone-wide card
 
 
 def choices_of(raw):
-    """The card's choices, cleaned: each a short line, at most four, no repeats."""
+    """The card's choices, cleaned: each a short line, at most four, no repeats. A longer choice is refused before
+    anything is asked, never cut (a picked chip is the answer its agent gets: dmalis/shepherdr#598)."""
     out = []
     for c in raw or []:
-        c = " ".join(str(c or "").split())[:CHOICE_MAX]
+        c = " ".join(str(c or "").split())
+        if len(c) > CHOICE_MAX:
+            raise Fail(f"A choice is a chip on a phone-wide card: at most {CHOICE_MAX} characters, and \"{c[:CHOICE_MAX]}…\" "
+                       f"has {len(c)}. Shorten it and put the detail in the question. Nothing was asked.")
         if c and c not in out:
             out.append(c)
     return out[:MAX_CHOICES]
@@ -69,8 +73,9 @@ def mark(tasks, alert_id, what, why="", choices=(), wait=None, at=None, lead=Non
     if not open_:
         return [], []
     lead = lead or lead_of(open_)
-    up = {"at": at, "what": " ".join(str(what or "").split())[:120], "lead": lead, "alert": alert_id}
-    why = " ".join(str(why or "").split())[:300]
+    # the card keeps the words whole: it is where the person reads them (dmalis/shepherdr#598)
+    up = {"at": at, "what": " ".join(str(what or "").split()), "lead": lead, "alert": alert_id}
+    why = " ".join(str(why or "").split())
     if why:
         up["why"] = why
     picks = choices_of(choices)

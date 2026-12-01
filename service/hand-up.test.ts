@@ -134,8 +134,8 @@ test("a provider prompt stays the person's only: nothing Shepherdr does takes it
   expect(mine.map((a) => [a.id, a.owner, a.kind])).toEqual([["need:SHOP-11/worker:perm1", "you", "prompt"]]);
 });
 
-test("the wait's hand-up as the service reads it: kept short, junk dropped", () => {
-  expect(handUpOf({ at: 5, what: "Pick", lead: "w1", choices: ["a", "a", "b", "c", "d", "e", 7], why: "x".repeat(400) })).toEqual({ at: 5, what: "Pick", lead: "w1", choices: ["a", "b", "c", "d"], why: "x".repeat(300) });
+test("the wait's hand-up as the service reads it: its words whole (#598), junk dropped", () => {
+  expect(handUpOf({ at: 5, what: "Pick", lead: "w1", choices: ["a", "a", "b", "c", "d", "e", 7], why: "x".repeat(400) })).toEqual({ at: 5, what: "Pick", lead: "w1", choices: ["a", "b", "c", "d"], why: "x".repeat(400) });
   expect(handUpOf({ at: 5, what: "", lead: "w1" })).toBeUndefined();
   expect(handUpOf("nope")).toBeUndefined();
 });

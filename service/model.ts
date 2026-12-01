@@ -442,7 +442,7 @@ export class Model {
           checks_wait: ((cw) => (cw && p.section === "working" && sansLeft(p.why) === sansLeft(cw.line) ? cw : null))(checksWait(task)),
           pick: { agent: task.agent, model: task.model, effort: task.effort, speed: task.speed, perm: task.perm, compact: task.compact },
           // dmalis/shepherdr#602: what explains its settings (What applies here), only what that view shows
-          settings: taskFacts(task) },
+          settings: taskFacts(task, refOf(list, task)) },
         scheduled_for: task.state === "scheduled" ? task.scheduled_for ?? null : null,
         started: task.started ?? null, ready_at: task.ready_at ?? null, done_at: task.done_at ?? null,
         summary: task.summary ?? null, details: task.details ?? null, pr: task.pr ?? task.pr_seen ?? null, prompt: String(task.prompt ?? "").slice(0, 500), why: p.why ?? null,

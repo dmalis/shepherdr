@@ -32,6 +32,7 @@ import { askRecap } from "./recap.ts";
 import { tipCopied } from "./trust-tip.ts";
 import { visionPairArgs } from "../web/shared/vision-changes.ts";
 import { feedback } from "./feedback.ts";
+import { answerTooLong } from "./answer-size.ts";
 
 const attachDir = () => join(appHome(), "data", "chat-attach");
 /** files in one message at most (the page says so before it sends: web/plugins/chat/client.tsx) */
@@ -499,6 +500,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
   if (b?.type === "answer" && typeof b.question === "string") {
     // a hook ask's card (its id is the request's): answered as the window's card answers it
     if (!compat.asks) throw new Error("No questions here.");
+    const long = answerTooLong(b);   // dmalis/shepherdr#598: refused, never sent cut
+    if (long) throw new Error(long);
     await (compat.asks as any).answer(str(b.question, 200), { choice: typeof b.choice === "number" ? b.choice : undefined,
       choices: Array.isArray(b.choices) ? b.choices.filter((n: unknown) => typeof n === "number") : undefined,
       note: typeof b.note === "string" ? b.note.slice(0, 4000) : undefined, other: typeof b.other === "string" ? b.other.slice(0, 4000) : undefined,

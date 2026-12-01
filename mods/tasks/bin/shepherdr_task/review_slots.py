@@ -45,7 +45,6 @@ def rr_line_asked(t):
     return line_asked(t)
 
 CLI = {"codex": "Codex", "claude": "Claude Code"}
-WORDS_MAX = 500
 SLOT_MAX = 40000   # a slot's own words, kept whole up to this (its log has the rest): a record stays readable
 DONE = ("passed", "must_fix", "waived")
 THEIRS = ("refused", "missing", "failed")   # the person's to retry or waive: never started again on its own
@@ -642,7 +641,7 @@ def waive(s, t, rnd, words, head, picked=None):
     """`reviewed --without "<the person's words>" --reviewer <cli>` with a round open: the slots --reviewer names are
     skipped on their word. When no slot gave a verdict, the whole hand-in goes without review (review_without, as with
     one reviewer), naming the commit and any risk an earlier round of this run found."""
-    words = " ".join(str(words or "").split())[:WORDS_MAX]
+    words = " ".join(str(words or "").split())   # the person's words, kept whole (dmalis/shepherdr#598)
     if not words:
         raise Fail("--without takes the person's own words, as they said to go on without that reviewer "
                    "(e.g. --without \"Go on without Claude Code\" --reviewer claude).")

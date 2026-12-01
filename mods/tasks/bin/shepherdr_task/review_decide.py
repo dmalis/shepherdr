@@ -24,7 +24,6 @@ from .base import Fail, git, now
 
 FINAL_MAX = 2          # final checks per task, ever (#558): the first, and one of its fix
 FINDINGS_MAX = 1500    # of the findings in the wait's question (the whole of them: shepherdr-task show)
-WORDS_MAX = 500
 CHOICES = ("Add a review round", "Move it to a follow-up issue", "Turn Final check off for it")
 # an issue as people write one: #548, 548, owner/repo#548, or its GitHub link
 ISSUE = re.compile(r"^(?:#?\d+|[\w.-]+/[\w.-]+#\d+|https://github\.com/[\w.-]+/[\w.-]+/(?:issues|pull)/\d+)$")
@@ -143,7 +142,7 @@ def follow_up(s, t, issue, words, by):
     if not ok or not head:
         raise Fail(f"{s.name(t)}'s worktree isn't here, so Herdr can't say which commit ready may take. Nothing was "
                    "answered.")
-    words = " ".join(str(words or "").split())[:WORDS_MAX]
+    words = " ".join(str(words or "").split())   # kept whole (dmalis/shepherdr#598)
     t["review_follow_up"] = {"issue": issue, "head": head, "on": fix.get("head"), "launch": fix.get("launch"),
                              "words": words, "by": by, "at": now()}
     t.pop("review_out", None)

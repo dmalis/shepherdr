@@ -230,6 +230,21 @@ test("a one-question card through the answer action: a pick, several picks, or t
   expect([got("t61.100.1"), got("t62.100.1"), got("t63.100.1")]).toEqual(["M", "S, M", "XL"]);
 });
 
+test("dmalis/shepherdr#598: typed words go whole, and words longer than the card takes are refused, never sent cut", async () => {
+  const { act } = await import("./actions.ts");
+  const q = { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Which sizes?", header: "Size", options: [{ label: "S" }, { label: "M" }] }] } };
+  put("t64.100.1", q); put("t65.100.1", q);
+  const asks = new Asks();
+  asks.start();
+  const compat = { asks } as any;
+  const whole = "y".repeat(1500);
+  await act({} as any, { type: "answer", chat: "p:sp1", question: "t64.100.1", other: whole }, compat);
+  expect(sent("t64.100.1.json").hookSpecificOutput.decision.updatedInput.answers["Which sizes?"]).toBe(whole);
+  await expect(act({} as any, { type: "answer", chat: "p:sp1", question: "t65.100.1", other: "z".repeat(4001) }, compat))
+    .rejects.toThrow("at most 4,000 characters, and yours has 4,001");
+  expect([existsSync(join(dir, "ans", "t65.100.1.json")), existsSync(join(took, "t65.100.1.json"))]).toEqual([false, false]);
+});
+
 test("dmalis/shepherdr#670: a pick that comes after its hook stopped waiting is refused, and how it ended stays", async () => {
   const id = "t70.100.1";
   put(id, { tool_name: "AskUserQuestion", tool_input: { questions: [{ question: "Which way?", header: "Way", options: [

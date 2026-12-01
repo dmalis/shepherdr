@@ -1595,8 +1595,10 @@ def cmd_alert(args):
     title, body = " ".join(str(args.title or "").split()), " ".join(str(args.body or "").split())
     if not title:
         raise Fail("Say what can't wait: shepherdr-task alert \"Deploy is down\" --body \"Checks fail on main since 12:40\"")
-    if len(title) > 240 or len(body) > 4000:
-        raise Fail("Keep an alert short: a title and a line or two of why.")
+    from .alert_words import refusal, label_body   # dmalis/shepherdr#598: refused before anything is sent, never cut
+    no = refusal(title, body, choices, refs)
+    if no:
+        raise Fail(no)
     me = os.environ.get("HC_TERMINAL_ID")
     if not me:
         raise Fail("Run it from an agent's own terminal (there's no HC_TERMINAL_ID here).")
@@ -1627,7 +1629,7 @@ def cmd_alert(args):
             pre = None
         ref = f"{pre}-{n}" if pre else None
     # The label holds what a toast shows (inbox.js cuts it again to fit).
-    alert = {"id": alert_id, "at": now(), "title": title[:120], "body": body[:300],
+    alert = {"id": alert_id, "at": now(), "title": title, "body": label_body(body, ref if handed else None),
              **({"task": ref} if ref else {}), **({"about": True} if refs else {}),
              # a hand-up: its waits say it (their one action and alert), so the service lets this label go quiet
              **({"tasks": named} if len(named) > 1 else {}), **({"waits": handed} if handed else {})}
