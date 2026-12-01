@@ -47,6 +47,13 @@ A message is checked in this order, and the first failure is the answer:
    each amend one more), else `stale`; a `done` result has no open request or hand-in under it (a review round, a
    candidate), else `open-under`.
 
+Which states each act moves a conversation from and to is one table, the `moves` of each act in `kinds.json`
+(accept moves only `open` to `accepted`, so a second commitment is `closed`); both readers take it from there.
+The sender is always the caller check's answer: the contract has no way to take a message without one, and a
+message's own `from` is replaced by it. A message's print is canonical JSON with each number as JavaScript writes it
+(`3800.0` is `3800`), so a retry has one print in both languages. G7's stall limits are `kinds.json`'s
+`stall_limits`: every agent state, mark and held cause, in minutes or an explicit `null`.
+
 On an inform, `re` names any known message (a reply to a chat, a fact about a task), never a conversation it
 moves; `supersedes` names an earlier fact of the same kind, sender and `coalesce` keys, which becomes `superseded`.
 On an opener, `supersedes` names a live opener of the same kind and sender, which becomes `superseded`.

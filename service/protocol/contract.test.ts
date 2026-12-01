@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Contract } from "./contract.ts";
+import { DATA } from "../../web/shared/protocol-gen.ts";
 import { Schemas } from "./schema.ts";
 import { play } from "./play.ts";
 
@@ -41,5 +42,44 @@ test("a long body is taken whole", () => {
   const book = contract.conversations();
   const note = { v: 1, id: "note:shop:1", act: "inform", kind: "note", from: "assistant:shop", to: ["assistant:data"],
     made: "2026-12-01T09:00:00Z", body: "word ".repeat(40000) };
-  expect(book.take(note).expect).toBe("accepted");
+  expect(book.take(note, note.from).expect).toBe("accepted");
+});
+
+test("every state, mark and held cause has G7's stall limit", () => {
+  // G7's table, written out by hand: minutes, null an explicit none
+  const g7: Record<"agent_state" | "mark" | "held_cause", Record<string, number | null>> = {
+    agent_state: { starting: 3, working: 20, asking: null, resting: null, gone: null },
+    mark: { pending: null, held: null, typed: 2, unknown: 2, taken: null, failed: null, withdrawn: null },
+    held_cause: { working: 30, "prompt-open": null, "developer-typing": 10, starting: 10, unreachable: 10,
+      "not-fetched": 10, "no-agent": 10, "not-safe": null, "too-old": 10 },
+  };
+  for (const [table, limits] of Object.entries(g7) as [keyof typeof g7, Record<string, number | null>][]) {
+    for (const [v, n] of Object.entries(limits)) expect([table, v, contract.stallLimit(table, v)]).toEqual([table, v, n]);
+  }
+});
+
+test("AsyncAPI: every fixture envelope matches exactly one act's message", async () => {
+  const doc = Bun.YAML.parse(await Bun.file(join(import.meta.dir, "..", "..", "protocol", "asyncapi.yaml")).text()) as Record<string, any>;
+  const schemas = new Schemas(DATA.schemas);
+  const named = (ref: string) => doc.components.messages[ref.split("/").pop()!];
+  for (const channel of ["door", "inbox"]) {
+    const messages = Object.values(doc.channels[channel].messages as Record<string, { $ref: string }>).map((m) => named(m.$ref));
+    expect(messages.length).toBe(8);
+    const payloads = messages.map((m) => {
+      const s = doc.components.schemas[m.payload.$ref.split("/").pop()!].schema;
+      // the document's $refs are relative to protocol/; the checker knows the schemas by their own ids
+      return JSON.parse(JSON.stringify(s).replaceAll("./schemas/", ""));
+    });
+    const check = new Schemas({ ...DATA.schemas, ...Object.fromEntries(payloads.map((s, i) => [`p${i}`, { $id: `p${i}.json`, ...s }])) });
+    let seen = 0;
+    for (const f of readdirSync(DIR).filter((f) => f.endsWith(".json"))) {
+      for (const step of JSON.parse(readFileSync(join(DIR, f), "utf8")).steps) {
+        if (!schemas.valid("envelope.schema.json", step.message)) continue;
+        const matches = payloads.filter((_, i) => check.valid(`p${i}.json`, step.message)).length;
+        expect([f, step.message.id, matches]).toEqual([f, step.message.id, 1]);
+        seen++;
+      }
+    }
+    expect(seen).toBeGreaterThan(80);
+  }
 });

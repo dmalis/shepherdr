@@ -7,12 +7,15 @@
 //   contract.roleProblems(profile)   why a role profile is refused ([] when it is taken): its schema, then the registry.
 //   contract.lint()                  what keeps the set small (every act a kind, every opener a closer, every kind a
 //                                    reader, outcomes its closer allows, limits the schemas agree with).
+//   contract.stallLimit(table, value) G7's limit in minutes for an agent state, a mark or a held cause; null is an
+//                                    explicit none.
 //   contract.conversations(roles, maySettle)
 //                                    an in-memory book of conversations; .take(message, caller) checks one message in
-//                                    protocol/README.md's order and answers as a fixture step does.
+//                                    protocol/README.md's order and answers as a fixture step does. caller, the caller
+//                                    check's answer, is required: it is the sender, whatever the message's from says.
 // Both languages play every fixture in protocol/fixtures and must give the same answers (test/test_protocol.py).
 import {
-  Act, Closer, ConversationState as State, DATA, Delivery, Expect, Kind, Position, Reach, Refusal, ResultOutcome,
+  Act, AGENT_STATE, Closer, HELD_CAUSE, MARK, ConversationState as State, DATA, Delivery, Expect, Kind, Position, Reach, Refusal, ResultOutcome,
   RoleScope, WakeParty, Writes,
 } from "../../web/shared/protocol-gen.ts";
 import type { ProtocolData } from "../../web/shared/protocol-gen.ts";
@@ -27,7 +30,6 @@ export type Limit = { field: string; limit: number; got: number };
 const ADDRESS = /^([a-z][a-z0-9-]*):(?:([A-Za-z0-9._-]+):)?([A-Za-z0-9._/-]+?)(?:#([0-9]+))?$/;
 const KIND = /^[a-z][a-z0-9-]{0,39}$/;
 const TOPIC = "topic:";
-const LIVE: string[] = [State.OPEN, State.ACCEPTED];
 const WORK: string[] = [Act.REQUEST, Act.SUBMIT];
 const PRINT = ["act", "kind", "from", "to", "re", "supersedes", "made", "body", "refs", "payload"]; // print-is-the-whole-envelope
 
@@ -77,6 +79,8 @@ export class Contract {
   kinds: Record<string, Rec>;
   acts: Record<string, Rec>;
   builtin: Record<string, Rec> = {};
+  /** The states an obligation is still live in: those a resolve may close (kinds.json's acts' moves). */
+  live: string[];
 
   constructor(data: ProtocolData) {
     this.registry = data.kinds as Rec;
@@ -84,6 +88,12 @@ export class Contract {
     this.kinds = this.registry.kinds;
     this.acts = this.registry.acts;
     for (const p of Object.values(data.roles) as Rec[]) this.builtin[p.role] = p;
+    this.live = this.acts[Act.RESOLVE].moves.from;
+  }
+
+  /** G7: minutes before this agent state, mark or held cause shows as stalled; null is an explicit none. */
+  stallLimit(table: "agent_state" | "mark" | "held_cause", value: string): number | null {
+    return this.registry.stall_limits[table][value];
   }
 
   static load(data: ProtocolData = DATA): Contract {
@@ -135,6 +145,7 @@ export class Contract {
       }
       if (this.acts[k.act].opens) {
         if (!k.resolve_by?.length) out.push(`opener ${name} has no closer`);
+        if (!k.resolved_with?.length) out.push(`opener ${name} has no resolve kind`);
         for (const closer of (k.resolved_with ?? []) as string[]) {
           if (!(closer in this.kinds) || this.kinds[closer].act !== Act.RESOLVE) {
             out.push(`opener ${name} closes with ${closer}, not a resolve kind`);
@@ -159,6 +170,18 @@ export class Contract {
       if (!Object.values(this.kinds).some((d) => (d.resolved_with ?? []).includes(closer))) {
         out.push(`resolve kind ${closer} closes nothing`);
       }
+    }
+    for (const [table, values] of [["agent_state", AGENT_STATE], ["mark", MARK], ["held_cause", HELD_CAUSE]] as const) {
+      const have = Object.keys(this.registry.stall_limits[table]);
+      for (const v of values) {
+        if (!have.includes(v)) out.push(`stall_limits.${table} has no limit or explicit none for ${v}`);
+      }
+      for (const extra of have.filter((h) => !(values as readonly string[]).includes(h)).sort()) {
+        out.push(`stall_limits.${table} names ${extra}, not one of the set`);
+      }
+    }
+    for (const [name, a] of Object.entries(this.acts)) {
+      if (a.opens !== (a.moves !== null && a.moves.from.length === 0)) out.push(`act ${name}: opens and its moves disagree`);
     }
     const limits = this.registry.limits;
     const common = (this.schemas.byId.get("common.schema.json") as Rec).definitions;
@@ -249,9 +272,8 @@ export class Conversations {
 
   /** Check one message, record it when accepted, and answer as a fixture step does. caller is the caller check's
    * answer (#750): from becomes it, whatever the message says. */
-  take(message: Rec, caller: string | null = null): Answer {
-    const m: Rec = { ...message };
-    if (caller !== null && caller !== undefined) m.from = caller;
+  take(message: Rec, caller: string | null): Answer {
+    const m: Rec = { ...message, from: caller };
     const c = this.c;
     const v = m.v;
     if (typeOf(v) === "number" && Number.isInteger(v) && v > c.registry.version) return refused(Refusal.UNSUPPORTED_VERSION);
@@ -300,7 +322,7 @@ export class Conversations {
         const old = this.convs.get(sup);
         if (!old) return refused(Refusal.UNKNOWN_CONVERSATION);
         if (old.kind !== kind || old.message.from !== m.from) return refused(Refusal.WRONG_TARGET);
-        if (!LIVE.includes(old.state)) return refused(Refusal.CLOSED);
+        if (!c.live.includes(old.state)) return refused(Refusal.CLOSED);
         changes[sup] = State.SUPERSEDED;
       }
       for (const cid of (p.covers ?? []) as string[]) {
@@ -339,13 +361,15 @@ export class Conversations {
           return refused(Refusal.WRONG_TARGET);
         }
       }
-      if (!LIVE.includes(conv.state)) return refused(Refusal.CLOSED);
+      const moves = c.acts[act].moves; // the one transition table
+      if (!moves.from.includes(conv.state)) return refused(Refusal.CLOSED);
+      const moved: string = moves.to;
       if (act === Act.ACCEPT) {
         if (!opener.to.includes(m.from)) return refused(Refusal.NOT_ALLOWED);
-        changes[reId] = State.ACCEPTED;
+        changes[reId] = moved;
       } else if (act === Act.WITHDRAW) {
         if (!(ok.withdraw_by as string[]).some((x) => this.is(x, m.from, opener))) return refused(Refusal.NOT_ALLOWED);
-        changes[reId] = State.WITHDRAWN;
+        changes[reId] = moved;
       } else if (act === Act.RESOLVE) {
         if (!(ok.resolve_by as string[]).some((x) => this.is(x, m.from, opener))) return refused(Refusal.NOT_ALLOWED);
         if (ok.settle_rule && !this.maySettle(reId, m.from)) return refused(Refusal.NOT_ALLOWED);
@@ -354,13 +378,13 @@ export class Conversations {
         }
         if (p.outcome === ResultOutcome.DONE && this.under(reId).some((u) => {
           const uc = this.convs.get(u)!;
-          return LIVE.includes(uc.state) && WORK.includes(c.kinds[uc.kind].act);
+          return c.live.includes(uc.state) && WORK.includes(c.kinds[uc.kind].act);
         })) return refused(Refusal.OPEN_UNDER);
-        changes[reId] = State.CLOSED;
+        changes[reId] = moved;
         for (const cid of (op.covers ?? []) as string[]) {
           const q = this.convs.get(cid)!;
-          if (LIVE.includes(q.state)) {
-            changes[cid] = State.CLOSED;
+          if (moves.from.includes(q.state)) {
+            changes[cid] = moved;
             const w = c.kinds[q.kind].wakes;
             const woken = w.party === WakeParty.SENDER && w.on.includes(p.outcome);
             extra[q.message.from] = woken ? Reach.WAKE : Reach.NEXT_TURN;

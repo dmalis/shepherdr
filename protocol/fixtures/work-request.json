@@ -16,6 +16,17 @@
       "expect": "accepted", "state": {"project-ask:shop:3": "accepted"}, "reaches": {"assistant:shop": "next-turn"}
     },
     {
+      "note": "The same commitment sent again is a duplicate; a second one, with a fresh id and another task, is refused: accept moves only open to accepted (kinds.json's acts' moves).",
+      "message": {"v": 1, "id": "accepted:project-ask:shop:3", "act": "accept", "kind": "accepted", "from": "assistant:data", "to": ["assistant:shop"], "re": "project-ask:shop:3", "made": "2026-12-01T10:02:00Z",
+        "payload": {"task": "DATA-12", "eta": "today"}},
+      "expect": "duplicate", "state": {"project-ask:shop:3": "accepted"}
+    },
+    {
+      "message": {"v": 1, "id": "accepted:project-ask:shop:3:again", "act": "accept", "kind": "accepted", "from": "assistant:data", "to": ["assistant:shop"], "re": "project-ask:shop:3", "made": "2026-12-01T10:03:00Z",
+        "payload": {"task": "DATA-13", "eta": "today"}},
+      "expect": {"refused": "closed"}, "state": {"project-ask:shop:3": "accepted"}
+    },
+    {
       "note": "Only the recipient closes it.",
       "message": {"v": 1, "id": "result:project-ask:shop:3:x", "act": "resolve", "kind": "result", "from": "assistant:shop", "to": ["assistant:data"], "re": "project-ask:shop:3", "made": "2026-12-01T10:30:00Z",
         "payload": {"outcome": "done", "summary": "never mind"}},

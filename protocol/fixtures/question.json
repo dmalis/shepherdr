@@ -28,6 +28,12 @@
       "expect": "duplicate"
     },
     {
+      "note": "A retry whose number is written another way (3800.0 for 3800) is the same message: numbers print as JavaScript writes them, in both languages.",
+      "message": {"v": 1, "id": "task:SHOP-7", "act": "request", "kind": "task", "from": "assistant:shop", "to": ["worker:SHOP-7"], "made": "2026-12-01T09:00:00Z",
+        "payload": {"title": "Fix the login redirect", "brief": {"id": "brief:SHOP-7", "rev": "a1b2c3d4", "title": "Fix the login redirect: brief", "size": 3800.0}}},
+      "expect": "duplicate"
+    },
+    {
       "note": "The same id reworded is refused, never a second question.",
       "message": {"v": 1, "id": "question:SHOP-7:1", "act": "ask", "kind": "question", "from": "worker:SHOP-7", "to": ["assistant:shop"], "re": "task:SHOP-7", "made": "2026-12-01T09:13:00Z",
         "payload": {"title": "Session library: keep it?"}},

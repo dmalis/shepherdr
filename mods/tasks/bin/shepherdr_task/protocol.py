@@ -9,14 +9,19 @@ Interface:
                                     registry (a kind it sends must list its position as a sender).
   contract.lint()                   what keeps the set small: every act a kind, every opener a closer, every kind a
                                     reader, outcomes its closer allows, limits the schemas agree with.
+  contract.stall_limit(table, value) G7's limit in minutes for an agent state, a mark or a held cause; None is an
+                                    explicit none.
   contract.conversations(roles=(), may_settle=None)
-                                    an in-memory book of conversations; .take(message, caller=None) checks one
-                                    message in protocol/README.md's order and answers as a fixture step does.
+                                    an in-memory book of conversations; .take(message, caller) checks one message in
+                                    protocol/README.md's order and answers as a fixture step does. caller, the caller
+                                    check's answer, is required: it is the sender, whatever the message's from says.
 
 The check order, the refusals and every transition come from kinds.json; nothing here names a kind except through
 it. Fixtures in protocol/fixtures are the tests both languages must pass with the same answers.
 """
+import decimal
 import json
+import math
 import posixpath
 import re
 
@@ -33,8 +38,35 @@ _DATE_TIME = re.compile(
 
 
 def canonical(value):
-    """One JSON text per value: sorted keys, no spaces, unicode as is. Also how two values are compared."""
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    """One JSON text per value: sorted keys, no spaces, unicode as is, and each number as JavaScript writes it (3800.0
+    is 3800), so a retry's print is the same in both languages. Also how two values are compared."""
+    if isinstance(value, dict):
+        return "{" + ",".join(json.dumps(k, ensure_ascii=False) + ":" + canonical(value[k]) for k in sorted(value)) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(canonical(x) for x in value) + "]"
+    if isinstance(value, float):
+        return _js_number(value)
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _js_number(f):
+    """ECMAScript's Number::toString: the shortest digits that read back, placed by its rules."""
+    if f == 0:
+        return "0"
+    if not math.isfinite(f):
+        raise ValueError("not a JSON number")
+    sign, digits, exp = decimal.Decimal(repr(abs(f))).normalize().as_tuple()
+    d = "".join(map(str, digits))
+    k, n = len(d), len(d) + exp
+    s = "-" if f < 0 else ""
+    if k <= n <= 21:
+        return s + d + "0" * (n - k)
+    if 0 < n <= 21:
+        return s + d[:n] + "." + d[n:]
+    if -6 < n <= 0:
+        return s + "0." + "0" * -n + d
+    e = n - 1
+    return s + d[0] + ("." + d[1:] if k > 1 else "") + "e" + ("+" if e >= 0 else "-") + str(abs(e))
 
 
 def _type_of(v):
@@ -210,7 +242,6 @@ _KEYWORDS = {"$ref", "type", "enum", "const", "minLength", "maxLength", "pattern
 # ---- addresses ----------------------------------------------------------------------------------------------------
 _ADDRESS = re.compile(r"^([a-z][a-z0-9-]*):(?:([A-Za-z0-9._-]+):)?([A-Za-z0-9._/-]+?)(?:#([0-9]+))?\Z")
 _TOPIC = "topic:"
-_LIVE = (State.OPEN, State.ACCEPTED)
 
 
 class Party:
@@ -270,6 +301,8 @@ class Contract:
         self.kinds = self.registry["kinds"]
         self.acts = self.registry["acts"]
         self.builtin = {p["role"]: p for p in data["roles"].values()}
+        # the states an obligation is still live in: those a resolve may close (kinds.json's acts' moves)
+        self.live = tuple(self.acts[Act.RESOLVE]["moves"]["from"])
 
     @classmethod
     def load(cls, data=None):
@@ -327,6 +360,8 @@ class Contract:
             if self.acts[k["act"]]["opens"]:
                 if not k.get("resolve_by"):
                     out.append(f"opener {name} has no closer")
+                if not k.get("resolved_with"):
+                    out.append(f"opener {name} has no resolve kind")
                 for closer in k.get("resolved_with", []):
                     if closer not in self.kinds or self.kinds[closer]["act"] != Act.RESOLVE:
                         out.append(f"opener {name} closes with {closer}, not a resolve kind")
@@ -344,6 +379,16 @@ class Contract:
         for closer in [k for k, d in self.kinds.items() if d["act"] == Act.RESOLVE]:
             if not any(closer in d.get("resolved_with", []) for d in self.kinds.values()):
                 out.append(f"resolve kind {closer} closes nothing")
+        for table, values in (("agent_state", gen.AgentState), ("mark", gen.Mark), ("held_cause", gen.HeldCause)):
+            have = set(self.registry["stall_limits"][table])
+            for v in values:
+                if v.value not in have:
+                    out.append(f"stall_limits.{table} has no limit or explicit none for {v.value}")
+            for extra in sorted(have - {v.value for v in values}):
+                out.append(f"stall_limits.{table} names {extra}, not one of the set")
+        for name, a in self.acts.items():
+            if a["opens"] != (a["moves"] is not None and a["moves"]["from"] == []):
+                out.append(f"act {name}: opens and its moves disagree")
         limits = self.registry["limits"]
         common = self.schemas.by_id["common.schema.json"]["definitions"]
         for key, got in (("title_chars", common["ref"]["properties"]["title"]["maxLength"]),
@@ -352,6 +397,10 @@ class Contract:
             if limits.get(key) != got:
                 out.append(f"limits.{key} is {limits.get(key)}, the schema says {got}")
         return out
+
+    def stall_limit(self, table, value):
+        """G7: minutes before this agent state, mark or held cause shows as stalled; None is an explicit none."""
+        return self.registry["stall_limits"][table][value]
 
     def _outcomes_of(self, resolve_kind):
         node = self.schemas.by_id["acts/resolve.schema.json"]["definitions"][resolve_kind]["properties"]["outcome"]
@@ -422,12 +471,12 @@ class Conversations:
                 homes.update(self.party(a).home for a in conv["message"]["to"])
         return homes
 
-    def take(self, message, caller=None):
+    def take(self, message, caller):
         """Check one message in protocol/README.md's order, record it when accepted, and answer as a fixture step
-        does. caller is the caller check's answer (#750): from becomes it, whatever the message says."""
+        does. caller is the caller check's answer (#750), required: from becomes it, whatever the message says, and
+        with no verified caller (None) the message is invalid."""
         m = dict(message)
-        if caller is not None:
-            m["from"] = caller
+        m["from"] = caller
         c = self.c
         v = m.get("v")
         if _type_of(v) == "number" and float(v).is_integer() and v > c.registry["version"]:
@@ -477,7 +526,7 @@ class Conversations:
                     return _refused(Refusal.UNKNOWN_CONVERSATION)
                 if old["kind"] != kind or old["message"]["from"] != m["from"]:
                     return _refused(Refusal.WRONG_TARGET)
-                if old["state"] not in _LIVE:
+                if old["state"] not in c.live:
                     return _refused(Refusal.CLOSED)
                 changes[sup] = State.SUPERSEDED
             for cid in p.get("covers", []):
@@ -519,16 +568,18 @@ class Conversations:
                     return _refused(Refusal.WRONG_TARGET)
                 if "pick" in p and "options" in op and p["pick"] not in [o["id"] for o in op["options"]]:
                     return _refused(Refusal.WRONG_TARGET)
-            if conv["state"] not in _LIVE:
+            moves = c.acts[act]["moves"]  # the one transition table
+            if conv["state"] not in moves["from"]:
                 return _refused(Refusal.CLOSED)
+            moved = State(moves["to"]) if moves["to"] is not None else None
             if act == Act.ACCEPT:
                 if m["from"] not in opener["to"]:
                     return _refused(Refusal.NOT_ALLOWED)
-                changes[re_id] = State.ACCEPTED
+                changes[re_id] = moved
             elif act == Act.WITHDRAW:
                 if not any(self._is(x, m["from"], opener) for x in ok["withdraw_by"]):
                     return _refused(Refusal.NOT_ALLOWED)
-                changes[re_id] = State.WITHDRAWN
+                changes[re_id] = moved
             elif act == Act.RESOLVE:
                 if not any(self._is(x, m["from"], opener) for x in ok["resolve_by"]):
                     return _refused(Refusal.NOT_ALLOWED)
@@ -538,14 +589,14 @@ class Conversations:
                         p.get("head") != op["head"] or p.get("base") != op["base"]):
                     return _refused(Refusal.STALE)
                 if p["outcome"] == ResultOutcome.DONE and any(
-                        self.convs[u]["state"] in _LIVE and c.kinds[self.convs[u]["kind"]]["act"] in _WORK
+                        self.convs[u]["state"] in c.live and c.kinds[self.convs[u]["kind"]]["act"] in _WORK
                         for u in self._under(re_id)):
                     return _refused(Refusal.OPEN_UNDER)
-                changes[re_id] = State.CLOSED
+                changes[re_id] = moved
                 for cid in op.get("covers", []):
                     q = self.convs[cid]
-                    if q["state"] in _LIVE:
-                        changes[cid] = State.CLOSED
+                    if q["state"] in moves["from"]:
+                        changes[cid] = moved
                         w = c.kinds[q["kind"]]["wakes"]
                         woken = w["party"] == WakeParty.SENDER and p["outcome"] in w["on"]
                         extra[q["message"]["from"]] = Reach.WAKE if woken else Reach.NEXT_TURN

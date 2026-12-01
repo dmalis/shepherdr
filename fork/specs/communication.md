@@ -493,8 +493,9 @@ Built (task A, slice 1): `bin/protocol-gen` writes both modules, and `bin/protoc
 Each module also carries `protocol/`'s registry, schemas and profiles as data: the installed copies have no
 `protocol/` (shepherdr-task travels as a zipapp of `.py` files only), so reading the folder at run time was turned
 down. The `test_repo.py` rule (ClosedSets) covers every file that imports a generated module, tests aside: code still
-on today's words (1,217 compares of values like `done` or `ready`) is held by a ratchet: that count may only go
-down (`ClosedSets.CEILING`), and each rebuild step that moves code onto the enums lowers it in the same pull request.
+on today's words (1,340 compares of values like `done` or `ready`, in 230 files) is held by a ratchet: each one is
+grandfathered by file and value in `test/closed-sets-raw.json`, so removing one never makes room for a new one
+elsewhere, and each rebuild step that moves code onto the enums writes the lower counts in the same pull request.
 A strict repo-wide rule was turned down for now: it would first need that code rewritten. Turned down: a JSON Schema library. shepherdr-task must
 stay a stdlib-only zipapp, so Python needs its own checker anyway; the same small checker in both languages, for the
 declared subset the schemas use, gives one behaviour where ajv on one side would give two.
@@ -625,7 +626,7 @@ failed, so G never waits on K or O:
 | Measure | Today (cohort) | Budget | Checked from |
 |---|---|---|---|
 | Turns a worker spends on its status line | about 14 per task (101 tasks) | 0: Agent state shows it (decision 9) | B |
-| Ready per candidate | 3.5 per task, 64 "again" (101 tasks) | 1 hand-in per candidate, 0 again | L |
+| Ready per candidate | not counted per candidate yet: G counts it first; by task, 3.5 ready calls per task and 64 "again" (101 tasks) | 1 hand-in per candidate, 0 again | L |
 | Waits ended by a timeout | about 130 (47 tasks) | 0 shown as a timeout | F |
 | Heads-ups typed to a held task | 9 to one task (101 tasks) | 0 until it resumes, then the newest per fact | J |
 | Turns an Assistant spends on settings | about 22 per day (15 Assistant transcripts) | 0 (decision 8) | O |
@@ -1335,7 +1336,8 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
   message as its subject, shown on screen at once. It is display-only: no message is queued for any agent, not even
   for its next turn. That is how it differs from today's 6, 12 and 24 hour limits, which drop a message
   (decision 4).
-- **The limits, read from one place:** a `limits` table in the kinds file (slice 1), read by Python and
+- **The limits, read from one place:** the kinds file's `stall_limits` (slice 1: every agent state, mark and held
+  cause, a number of minutes or an explicit none), read by Python and
   TypeScript. Each is counted from the mark's or the state's own since when, so a new cause starts its count again.
   Agent state carries `progress`, when the last sign was seen, so every reader gets the same answer.
 

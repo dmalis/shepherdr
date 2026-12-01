@@ -943,21 +943,25 @@ class ClosedSets(unittest.TestCase):
     its generated enum (shepherdr_task.protocol_gen, web/shared/protocol-gen.ts), never as a raw string: a new value goes
     into protocol/'s schema and bin/protocol-gen, never typed in place. Strict for every file that imports a generated
     module, tests aside (their expected values are written by hand). Everywhere else a ratchet: code still on today's
-    words compares the same values raw (task states like done or ready), and their count may only go down. Each
-    change that moves code onto the enums lowers CEILING to the new count in the same pull request."""
+    words compares the same values raw (task states like done or ready), each one grandfathered in RAW by file and
+    value, so removing one never makes room for a new one elsewhere. A change that removes some writes the lower counts
+    in the same pull request: `cd test && SHEPHERDR_RAW_COMPARES_WRITE=1 python3 -m unittest test_repo.ClosedSets`
+    (refused while anything is over)."""
 
     GENERATED = ("mods/tasks/bin/shepherdr_task/protocol_gen.py", "web/shared/protocol-gen.ts")
-    CEILING = 1217  # the repo-wide count of raw compares against these sets, today's; only ever lowered
+    RAW = J("test", "closed-sets-raw.json")  # {file: {value: count}}: today's raw compares, only ever lowered
+    LIT = r"""(["'`])([^"'`\n$\\]*)\1"""  # a plain string literal: "x", 'x', or a template with no ${}
 
     @classmethod
     def code_files(cls):
-        """Shipped Python and TypeScript, the generated modules and tests aside: (repo path, its text)."""
+        """Shipped Python, TypeScript and JavaScript, the generated modules and tests aside: (repo path, its text)."""
         for top in SHIPPED:
             for d, dirs, files in os.walk(J(top)):
                 dirs[:] = [x for x in dirs if x not in ("__pycache__", "node_modules")]
-                for f in files:
+                for f in sorted(files):
                     rel = os.path.relpath(os.path.join(d, f), ROOT)
-                    if not f.endswith((".py", ".ts", ".tsx")) or rel in cls.GENERATED or re.search(r"\.test\.tsx?$", f):
+                    if not f.endswith((".py", ".ts", ".tsx", ".js", ".mjs", ".jsx")) or rel in cls.GENERATED \
+                            or re.search(r"\.test\.[jt]sx?$", f):
                         continue
                     with open(J(rel), encoding="utf-8") as fh:
                         yield rel, fh.read()
@@ -971,27 +975,41 @@ class ClosedSets(unittest.TestCase):
         return {m.value for o in vars(protocol_gen).values()
                 if isinstance(o, type) and issubclass(o, Enum) and o is not Enum for m in o}
 
-    @staticmethod
-    def raw_compares(src, values):
-        """Each value compared as a raw string in src (Python or TypeScript), comments aside: ==, !=, ===, !==, a case,
-        an `in (...)` or `in [...]` list, a `[...].includes(`."""
+    @classmethod
+    def raw_compares(cls, src, values):
+        """Each value compared as a raw string in src (Python, TypeScript or JavaScript), comments aside: ==, !=, ===,
+        !==, a case, `"x" in y` / `not in`, `.includes("x")`, `.has("x")`, `.indexOf("x")`, an `in (...)`, `in [...]`
+        or `in {...}` list, a `[...].includes(`."""
         src = re.sub(r"/\*.*?\*/|(?<![:\"'`])//[^\n]*|^\s*#[^\n]*", "", src, flags=re.S | re.M)
-        lit = r"""(["'])([^"'\n]*)\1"""
+        lit = cls.LIT
         found = []
-        for pat in (r"(?:===?|!==?)\s*" + lit, lit + r"\s*(?:===?|!==?)", r"\bcase\s+" + lit):
+        for pat in (r"(?:===?|!==?)\s*" + lit, lit + r"\s*(?:===?|!==?)", r"\bcase\s+" + lit,
+                    r"\.(?:includes|has|indexOf)\(\s*" + lit, lit + r"\s+(?:not\s+)?in\b"):
             found += [m.group(2) for m in re.finditer(pat, src)]
-        for m in re.finditer(r"\bin\s*[(\[{]([^()\[\]{}]*)[)\]}]|\[([^\[\]]*)\]\s*\.includes\(", src):
-            found += [x[1] for x in re.findall(r"""(["'])([^"'\n]*)\1""", m.group(1) or m.group(2) or "")]
+        for m in re.finditer(r"\bin\s*[(\[{]([^()\[\]{}]*)[)\]}]|\[([^\[\]]*)\]\s*\.(?:includes|indexOf)\(", src):
+            found += [x[1] for x in re.findall(lit, m.group(1) or m.group(2) or "")]
         return [v for v in found if v in values]
+
+    def counts(self):
+        values, out = self.values(), {}
+        for rel, src in self.code_files():
+            per = {}
+            for v in self.raw_compares(src, values):
+                per[v] = per.get(v, 0) + 1
+            if per:
+                out[rel] = dict(sorted(per.items()))
+        return out
 
     def test_the_rule_catches_a_raw_merge(self):
         values = self.values()
         self.assertIn("merge", values)
         for src in ('if action == "merge":', "if (action === 'merge') {", 'case "merge":', 'if a in ("merge", other):',
-                    'if (["merge"].includes(a)) {'):
+                    'if (["merge"].includes(a)) {', 'if (allowed.includes("merge")) {', 'if "merge" in allowed:',
+                    'if "merge" not in allowed:', 'if (a === `merge`) {', 'if (allowed.has("merge")) {',
+                    'case `merge`:'):
             self.assertEqual(self.raw_compares(src, values), ["merge"], src)
         for src in ('if action == Action.MERGE:', '# action == "merge"', '// a === "merge"', 'label = "merge"',
-                    'if (a === Action.MERGE) {'):
+                    'if (a === Action.MERGE) {', 'if (a === `${x}merge`) {', 'run(["gh", "pr", "merge"])'):
             self.assertEqual(self.raw_compares(src, values), [], src)
 
     def test_code_on_the_contract_compares_through_the_enums(self):
@@ -1003,7 +1021,15 @@ class ClosedSets(unittest.TestCase):
         self.assertEqual(bad, [])
 
     def test_raw_compares_elsewhere_only_go_down(self):
-        values = self.values()
-        n = sum(len(self.raw_compares(src, values)) for _, src in self.code_files())
-        self.assertLessEqual(n, self.CEILING, "a new raw compare against a closed set: compare its generated enum")
-        self.assertEqual(n, self.CEILING, f"fewer raw compares now: lower ClosedSets.CEILING to {n}")
+        now = self.counts()
+        with open(self.RAW, encoding="utf-8") as f:
+            allowed = json.load(f)
+        over = [f"{rel}: {n} raw {v!r} (at most {allowed.get(rel, {}).get(v, 0)})"
+                for rel, per in now.items() for v, n in per.items() if n > allowed.get(rel, {}).get(v, 0)]
+        self.assertEqual(over, [], "a new raw compare against a closed set: compare its generated enum")
+        if now != allowed and os.environ.get("SHEPHERDR_RAW_COMPARES_WRITE") == "1":
+            with open(self.RAW, "w", encoding="utf-8") as f:
+                json.dump(now, f, indent=1, sort_keys=True)
+                f.write("\n")
+            allowed = now
+        self.assertEqual(now, allowed, "fewer raw compares now: write the lower counts (see ClosedSets)")

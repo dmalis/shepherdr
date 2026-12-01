@@ -19,6 +19,13 @@ from shepherdr_task import protocol  # noqa: E402
 from shepherdr_task.protocol_gen import DATA  # noqa: E402
 
 FIXTURES = os.path.join(ROOT, "protocol", "fixtures")
+# G7's table (fork/specs/communication.md), written out by hand: minutes, None an explicit none
+G7 = {
+    "agent_state": {"starting": 3, "working": 20, "asking": None, "resting": None, "gone": None},
+    "mark": {"pending": None, "held": None, "typed": 2, "unknown": 2, "taken": None, "failed": None, "withdrawn": None},
+    "held_cause": {"working": 30, "prompt-open": None, "developer-typing": 10, "starting": 10, "unreachable": 10,
+                   "not-fetched": 10, "no-agent": 10, "not-safe": None, "too-old": 10},
+}
 
 
 def fixtures():
@@ -31,12 +38,13 @@ def fixtures():
 
 
 def play(contract, fixture):
-    """Every step's answer, as plain JSON, plus each role's verdict and the states after each step."""
+    """Every step's answer, as plain JSON, plus each role's verdict and the states after each step. A step without a
+    caller is vouched for by the fixture: its from is the caller check's answer."""
     roles = [r["profile"] for r in fixture.get("roles", []) if not contract.role_problems(r["profile"])]
     book = contract.conversations(roles=roles)
     steps = []
     for step in fixture["steps"]:
-        answer = book.take(copy.deepcopy(step["message"]), caller=step.get("caller")).as_dict()
+        answer = book.take(copy.deepcopy(step["message"]), step.get("caller", step["message"].get("from"))).as_dict()
         answer["after"] = {k: book.state(k) for k in step.get("state", {})}
         steps.append(answer)
     verdicts = ["valid" if not contract.role_problems(r["profile"]) else "invalid" for r in fixture.get("roles", [])]
@@ -106,6 +114,19 @@ class Registry(unittest.TestCase):
         self.assertIn("opener wish: outcome granted is not one answer can carry", problems)
         self.assertIn("kind murmur has no reader", problems)
 
+    def test_an_opener_with_no_resolve_kind_fails(self):
+        data = copy.deepcopy(DATA)
+        data["kinds"]["kinds"]["question"]["resolved_with"] = []
+        self.assertIn("opener question has no resolve kind", protocol.Contract(data).lint())
+
+    def test_every_state_mark_and_held_cause_has_its_stall_limit(self):
+        """Slice 1: G7's table, as the registry gives it; a value with no entry fails the lint."""
+        for table, limits in G7.items():
+            self.assertEqual({v: self.c.stall_limit(table, v) for v in limits}, limits, table)
+        data = copy.deepcopy(DATA)
+        del data["kinds"]["stall_limits"]["held_cause"]["too-old"]
+        self.assertIn("stall_limits.held_cause has no limit or explicit none for too-old", protocol.Contract(data).lint())
+
     def test_a_limit_the_schema_disagrees_with_fails(self):
         data = copy.deepcopy(DATA)
         data["kinds"]["limits"]["title_chars"] = 120
@@ -160,6 +181,44 @@ class Schemas(unittest.TestCase):
         self.assertEqual(s.errors("x.json", "abcd"), [("", "maxLength", 3, 4)])
 
 
+class TheCaller(unittest.TestCase):
+    """The sender is the caller check's answer, never the message's own from (#750)."""
+
+    def setUp(self):
+        """screen.json's proposal to the developer, and the developer's approval of it."""
+        steps = fixtures()["screen.json"]["steps"]
+        self.book = protocol.Contract.load().conversations()
+        proposal = steps[0]["message"]
+        self.assertEqual(self.book.take(proposal, proposal["from"]).expect, "accepted")
+        self.yes = next(s["message"] for s in steps if s["message"]["id"] == "answer:proposal:shop:2")
+        self.pid = proposal["id"]
+
+    def test_there_is_no_take_without_a_caller(self):
+        with self.assertRaises(TypeError):
+            self.book.take(self.yes)
+
+    def test_no_verified_caller_is_invalid_whatever_from_says(self):
+        self.assertEqual(self.book.take(self.yes, None).expect, "invalid")
+        self.assertEqual(self.book.state(self.pid), "open")
+
+    def test_a_worker_writing_developer_is_the_worker(self):
+        self.assertEqual(self.book.take(self.yes, "worker:SHOP-30").refused, "wrong-sender")
+        self.assertEqual(self.book.state(self.pid), "open")
+        self.assertEqual(self.book.take(self.yes, "developer").expect, "accepted")
+        self.assertEqual(self.book.state(self.pid), "closed")
+
+
+class Prints(unittest.TestCase):
+    """A message's print is one text in both languages: numbers as JavaScript writes them."""
+
+    def test_numbers_print_as_javascript_writes_them(self):
+        cases = {3800.0: "3800", 3800: "3800", -2.0: "-2", 0.0: "0", 0.1: "0.1", 1.5e-7: "1.5e-7", 1e21: "1e+21",
+                 1e20: "100000000000000000000", 123456.789: "123456.789", 0.000001: "0.000001", -1.25e30: "-1.25e+30"}
+        for value, text in cases.items():
+            self.assertEqual(protocol.canonical(value), text, repr(value))
+        self.assertEqual(protocol.canonical({"b": [1.0, True, None], "a": "é"}), '{"a":"é","b":[1,true,null]}')
+
+
 class Words(unittest.TestCase):
     """G8: words are taken whole; a real limit names itself."""
 
@@ -167,7 +226,7 @@ class Words(unittest.TestCase):
         book = protocol.Contract.load().conversations()
         note = {"v": 1, "id": "note:shop:1", "act": "inform", "kind": "note", "from": "assistant:shop",
                 "to": ["assistant:data"], "made": "2026-12-01T09:00:00Z", "body": "word " * 40000}
-        self.assertEqual(book.take(note).expect, "accepted")
+        self.assertEqual(book.take(note, note["from"]).expect, "accepted")
 
     def test_a_choice_label_over_its_limit_names_it(self):
         book = protocol.Contract.load().conversations()
@@ -175,7 +234,7 @@ class Words(unittest.TestCase):
              "to": ["assistant:data"], "made": "2026-12-01T09:00:00Z",
              "payload": {"title": "Which?", "options": [{"id": "a", "label": "x" * 81, "changes": "y"},
                                                         {"id": "b", "label": "B", "changes": "z"}]}}
-        got = book.take(q)
+        got = book.take(q, q["from"])
         self.assertEqual((got.expect, got.limit), ("invalid", [{"field": "payload.options[0].label", "limit": 80, "got": 81}]))
 
 
@@ -217,6 +276,7 @@ class BothLanguages(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(r.stdout)
         self.assertEqual(out["lint"], [])
+        self.assertEqual(out["stalls"], G7)
         bun = out["fixtures"]
         c = protocol.Contract.load()
         mine = {name: play(c, fx) for name, fx in fixtures().items()}

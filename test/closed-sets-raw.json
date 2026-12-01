@@ -1,0 +1,1086 @@
+{
+ "core/accept.js": {
+  "done": 1
+ },
+ "core/agents.js": {
+  "approve": 1,
+  "resume": 2
+ },
+ "core/asks.js": {
+  "deny": 1
+ },
+ "core/chat-log.js": {
+  "ask": 1,
+  "assistant": 2,
+  "done": 1,
+  "fix": 1,
+  "prompt": 1,
+  "reply": 1
+ },
+ "core/chat-reader.js": {
+  "none": 2,
+  "pending": 3
+ },
+ "core/chat-view.js": {
+  "assistant": 1,
+  "done": 2,
+  "failed": 1,
+  "fix": 1,
+  "news": 1,
+  "ready": 8,
+  "reply": 1,
+  "working": 3
+ },
+ "core/checks-wait.js": {
+  "failed": 4,
+  "passed": 2,
+  "ready": 1
+ },
+ "core/host.js": {
+  "machine": 1
+ },
+ "core/machines.js": {
+  "unknown": 1
+ },
+ "core/mentions.js": {
+  "done": 2
+ },
+ "core/menus.js": {
+  "done": 1
+ },
+ "core/person.js": {
+  "other": 1,
+  "result": 1
+ },
+ "core/screens.js": {
+  "open": 3,
+  "permission": 1,
+  "prompt": 1,
+  "question": 1
+ },
+ "core/send.js": {
+  "working": 1
+ },
+ "core/settings.js": {
+  "machine": 2
+ },
+ "core/tasklists.js": {
+  "task": 1
+ },
+ "core/tasks.js": {
+  "code": 1,
+  "done": 6,
+  "failed": 1,
+  "gone": 1,
+  "ready": 7,
+  "working": 10
+ },
+ "core/voice.js": {
+  "done": 1,
+  "none": 3,
+  "open": 1,
+  "screen": 1,
+  "working": 1
+ },
+ "herdr/window-notice/notice.js": {
+  "shepherdr": 1
+ },
+ "mods/tasks/bin/shepherdr_task/after_merge.py": {
+  "done": 3,
+  "ready": 1
+ },
+ "mods/tasks/bin/shepherdr_task/agents.py": {
+  "assistant": 6,
+  "declined": 1,
+  "done": 1,
+  "failed": 1,
+  "permission": 1,
+  "ready": 8,
+  "working": 13
+ },
+ "mods/tasks/bin/shepherdr_task/analytics.py": {
+  "done": 3,
+  "ready": 4
+ },
+ "mods/tasks/bin/shepherdr_task/answer_first.py": {
+  "answer": 1,
+  "answered": 1,
+  "reply": 1
+ },
+ "mods/tasks/bin/shepherdr_task/answered.py": {
+  "answered": 1,
+  "working": 1
+ },
+ "mods/tasks/bin/shepherdr_task/archive.py": {
+  "done": 3,
+  "working": 1
+ },
+ "mods/tasks/bin/shepherdr_task/ask_closed.py": {
+  "news": 2
+ },
+ "mods/tasks/bin/shepherdr_task/ask_wait.py": {
+  "answer": 1,
+  "answered": 3,
+  "closed": 2,
+  "pending": 1,
+  "unknown": 1,
+  "working": 1
+ },
+ "mods/tasks/bin/shepherdr_task/asks.py": {
+  "reply": 1
+ },
+ "mods/tasks/bin/shepherdr_task/assistant_settings.py": {
+  "ask": 2,
+  "assistant": 1,
+  "merge": 1
+ },
+ "mods/tasks/bin/shepherdr_task/assistant_wait.py": {
+  "assistant": 1
+ },
+ "mods/tasks/bin/shepherdr_task/automations.py": {
+  "done": 5,
+  "merged": 1,
+  "none": 1,
+  "prompt": 1,
+  "ready": 5,
+  "reply": 2,
+  "resume": 3,
+  "working": 1
+ },
+ "mods/tasks/bin/shepherdr_task/base.py": {
+  "done": 1,
+  "working": 2
+ },
+ "mods/tasks/bin/shepherdr_task/brief_check.py": {
+  "ready": 1
+ },
+ "mods/tasks/bin/shepherdr_task/browsers.py": {
+  "done": 1
+ },
+ "mods/tasks/bin/shepherdr_task/carry_over.py": {
+  "conflict": 3,
+  "failed": 4,
+  "none": 1,
+  "result": 1,
+  "working": 1
+ },
+ "mods/tasks/bin/shepherdr_task/checkwait.py": {
+  "failed": 6,
+  "passed": 5,
+  "ready": 1
+ },
+ "mods/tasks/bin/shepherdr_task/cli.py": {
+  "answer": 1,
+  "ask": 2,
+  "fix": 1
+ },
+ "mods/tasks/bin/shepherdr_task/commands.py": {
+  "answer": 1,
+  "done": 24,
+  "held": 5,
+  "merged": 2,
+  "permission": 1,
+  "prompt": 1,
+  "ready": 13,
+  "review": 4,
+  "shepherdr": 1,
+  "task": 1,
+  "working": 2
+ },
+ "mods/tasks/bin/shepherdr_task/daily_note.py": {
+  "done": 1
+ },
+ "mods/tasks/bin/shepherdr_task/feedback.py": {
+  "declined": 3
+ },
+ "mods/tasks/bin/shepherdr_task/feedback_check.py": {
+  "declined": 2,
+  "duplicate": 1,
+  "open": 2
+ },
+ "mods/tasks/bin/shepherdr_task/feedback_page.py": {
+  "declined": 6
+ },
+ "mods/tasks/bin/shepherdr_task/feedback_post.py": {
+  "chat": 1,
+  "declined": 3
+ },
+ "mods/tasks/bin/shepherdr_task/feedback_ship.py": {
+  "closed": 2,
+  "declined": 2,
+  "duplicate": 1,
+  "fix": 2
+ },
+ "mods/tasks/bin/shepherdr_task/feedback_tie.py": {
+  "closed": 1,
+  "declined": 2,
+  "done": 3,
+  "gone": 3,
+  "none": 1
+ },
+ "mods/tasks/bin/shepherdr_task/feedback_track.py": {
+  "closed": 2,
+  "declined": 1,
+  "duplicate": 4,
+  "open": 4
+ },
+ "mods/tasks/bin/shepherdr_task/filing_gate.py": {
+  "done": 1,
+  "fix": 1,
+  "held": 1
+ },
+ "mods/tasks/bin/shepherdr_task/ghnews.py": {
+  "pass": 2,
+  "pending": 1,
+  "ready": 2,
+  "working": 1
+ },
+ "mods/tasks/bin/shepherdr_task/github.py": {
+  "conflict": 1,
+  "done": 4,
+  "ready": 1
+ },
+ "mods/tasks/bin/shepherdr_task/held_there.py": {
+  "held": 2,
+  "news": 1
+ },
+ "mods/tasks/bin/shepherdr_task/helper_wait.py": {
+  "done": 4,
+  "gone": 1
+ },
+ "mods/tasks/bin/shepherdr_task/home.py": {
+  "done": 1,
+  "pass": 1,
+  "working": 1
+ },
+ "mods/tasks/bin/shepherdr_task/landing.py": {
+  "ask": 4,
+  "failed": 1,
+  "fix": 7,
+  "hold": 4,
+  "landing": 1,
+  "merge": 13,
+  "minor": 1,
+  "none": 1,
+  "passed": 9,
+  "ready": 3
+ },
+ "mods/tasks/bin/shepherdr_task/launch.py": {
+  "done": 2,
+  "ready": 2
+ },
+ "mods/tasks/bin/shepherdr_task/layout.py": {
+  "done": 2,
+  "other": 2
+ },
+ "mods/tasks/bin/shepherdr_task/link.py": {
+  "done": 4,
+  "none": 2,
+  "unreachable": 1
+ },
+ "mods/tasks/bin/shepherdr_task/machines.py": {
+  "asking": 1,
+  "assistant": 2,
+  "failed": 1,
+  "held": 1,
+  "other": 2,
+  "ready": 1,
+  "unreachable": 2,
+  "working": 1
+ },
+ "mods/tasks/bin/shepherdr_task/main_breaks.py": {
+  "none": 2,
+  "unknown": 1
+ },
+ "mods/tasks/bin/shepherdr_task/news.py": {
+  "assistant": 1,
+  "failed": 6,
+  "gone": 1,
+  "held": 3,
+  "news": 4,
+  "other": 4,
+  "ready": 6,
+  "reply": 4,
+  "working": 8
+ },
+ "mods/tasks/bin/shepherdr_task/output.py": {
+  "done": 1,
+  "ready": 4,
+  "reply": 1,
+  "working": 5
+ },
+ "mods/tasks/bin/shepherdr_task/overdue.py": {
+  "done": 2,
+  "gone": 2,
+  "ready": 1,
+  "reply": 1,
+  "working": 1
+ },
+ "mods/tasks/bin/shepherdr_task/overrides.py": {
+  "ask": 1,
+  "assistant": 3,
+  "done": 1,
+  "merge": 3,
+  "ready": 1,
+  "reply": 1,
+  "review": 1
+ },
+ "mods/tasks/bin/shepherdr_task/person_ask.py": {
+  "held": 1,
+  "ready": 1
+ },
+ "mods/tasks/bin/shepherdr_task/provider.py": {
+  "assistant": 2
+ },
+ "mods/tasks/bin/shepherdr_task/provider_stop.py": {
+  "done": 1
+ },
+ "mods/tasks/bin/shepherdr_task/queue_stall.py": {
+  "done": 6,
+  "gone": 1
+ },
+ "mods/tasks/bin/shepherdr_task/queues.py": {
+  "done": 4,
+  "gone": 2
+ },
+ "mods/tasks/bin/shepherdr_task/reactions.py": {
+  "assistant": 1
+ },
+ "mods/tasks/bin/shepherdr_task/ready_again.py": {
+  "passed": 1,
+  "reply": 2
+ },
+ "mods/tasks/bin/shepherdr_task/rename.py": {
+  "ready": 1,
+  "working": 1
+ },
+ "mods/tasks/bin/shepherdr_task/review_design.py": {
+  "failed": 1,
+  "ready": 1
+ },
+ "mods/tasks/bin/shepherdr_task/review_log.py": {
+  "assistant": 5
+ },
+ "mods/tasks/bin/shepherdr_task/review_records.py": {
+  "done": 1,
+  "failed": 2,
+  "held": 2,
+  "pass": 1,
+  "ready": 1
+ },
+ "mods/tasks/bin/shepherdr_task/review_slots.py": {
+  "failed": 6,
+  "open": 2,
+  "passed": 11,
+  "starting": 6
+ },
+ "mods/tasks/bin/shepherdr_task/review_without.py": {
+  "failed": 1
+ },
+ "mods/tasks/bin/shepherdr_task/reviewers.py": {
+  "done": 2,
+  "held": 3,
+  "ready": 1,
+  "screen": 2,
+  "starting": 1
+ },
+ "mods/tasks/bin/shepherdr_task/revive.py": {
+  "resume": 1,
+  "working": 1
+ },
+ "mods/tasks/bin/shepherdr_task/schedule_gate.py": {
+  "failed": 4
+ },
+ "mods/tasks/bin/shepherdr_task/scheduler.py": {
+  "ready": 1
+ },
+ "mods/tasks/bin/shepherdr_task/self_update.py": {
+  "done": 1
+ },
+ "mods/tasks/bin/shepherdr_task/settings.py": {
+  "approve": 1,
+  "assistant": 1,
+  "merge": 2,
+  "none": 1,
+  "permission": 1,
+  "review": 5,
+  "task": 2
+ },
+ "mods/tasks/bin/shepherdr_task/space_resume.py": {
+  "unknown": 2
+ },
+ "mods/tasks/bin/shepherdr_task/stack.py": {
+  "done": 2
+ },
+ "mods/tasks/bin/shepherdr_task/stall_history.py": {
+  "answered": 1,
+  "open": 1
+ },
+ "mods/tasks/bin/shepherdr_task/start_after.py": {
+  "done": 2
+ },
+ "mods/tasks/bin/shepherdr_task/store.py": {
+  "ready": 1
+ },
+ "mods/tasks/bin/shepherdr_task/switch_offer.py": {
+  "accept": 1,
+  "held": 1,
+  "hold": 1
+ },
+ "mods/tasks/bin/shepherdr_task/systemic.py": {
+  "pending": 1,
+  "ready": 3
+ },
+ "mods/tasks/bin/shepherdr_task/task_tmp.py": {
+  "done": 1,
+  "shepherdr": 1
+ },
+ "mods/tasks/bin/shepherdr_task/tick.py": {
+  "conflict": 1,
+  "done": 6,
+  "failed": 1,
+  "ready": 19,
+  "working": 5
+ },
+ "mods/tasks/bin/shepherdr_task/triage.py": {
+  "fix": 2,
+  "ready": 1,
+  "stale": 1
+ },
+ "mods/tasks/bin/shepherdr_task/triage_fix.py": {
+  "ask": 1,
+  "done": 5,
+  "fix": 4,
+  "open": 1,
+  "ready": 10
+ },
+ "mods/tasks/bin/shepherdr_task/triage_gh.py": {
+  "pass": 2
+ },
+ "mods/tasks/bin/shepherdr_task/triage_publish.py": {
+  "declined": 2,
+  "done": 1,
+  "fix": 2,
+  "held": 1,
+  "open": 1,
+  "pass": 2
+ },
+ "mods/tasks/bin/shepherdr_task/triage_stale.py": {
+  "fix": 1,
+  "unknown": 1
+ },
+ "mods/tasks/bin/shepherdr_task/vision_hold.py": {
+  "accept": 1,
+  "ready": 1
+ },
+ "mods/tasks/bin/shepherdr_task/wait_record.py": {
+  "answered": 3,
+  "done": 1,
+  "gone": 2,
+  "ready": 1,
+  "reply": 5,
+  "working": 1
+ },
+ "mods/tasks/bin/shepherdr_task/waits.py": {
+  "ask": 2,
+  "merge": 1,
+  "task": 1
+ },
+ "mods/tasks/bin/shepherdr_task/who_decides.py": {
+  "assistant": 7,
+  "ready": 1
+ },
+ "service/actions.ts": {
+  "accept": 2,
+  "answer": 2,
+  "close": 3,
+  "follow-up": 2,
+  "pending": 1,
+  "working": 2
+ },
+ "service/agent-update.ts": {
+  "working": 1
+ },
+ "service/agents.ts": {
+  "other": 1,
+  "working": 3
+ },
+ "service/alert-ledger.ts": {
+  "prompt": 1,
+  "question": 1
+ },
+ "service/applies.ts": {
+  "ready": 3
+ },
+ "service/artifacts.ts": {
+  "held": 1
+ },
+ "service/asks-there.ts": {
+  "done": 1
+ },
+ "service/attention.ts": {
+  "done": 1,
+  "shepherdr": 2
+ },
+ "service/chats.ts": {
+  "screen": 1,
+  "working": 4
+ },
+ "service/compat.ts": {
+  "answered": 2,
+  "ask": 4,
+  "done": 4,
+  "failed": 1,
+  "news": 1,
+  "none": 1,
+  "open": 1,
+  "passed": 1,
+  "pending": 1,
+  "ready": 2,
+  "working": 6
+ },
+ "service/feedback-machines.ts": {
+  "none": 2,
+  "stale": 1
+ },
+ "service/feedback.ts": {
+  "approve": 3,
+  "closed": 8,
+  "declined": 3,
+  "duplicate": 2,
+  "fixed": 1,
+  "open": 2,
+  "stale": 1,
+  "undo": 1
+ },
+ "service/glance.ts": {
+  "done": 7,
+  "failed": 1,
+  "machine": 1,
+  "passed": 2,
+  "task": 2,
+  "working": 1
+ },
+ "service/hand-up-answer.ts": {
+  "failed": 4,
+  "unknown": 1
+ },
+ "service/inbox.ts": {
+  "assistant": 2,
+  "gone": 1
+ },
+ "service/landing-ask.ts": {
+  "landing": 1
+ },
+ "service/main.ts": {
+  "answer": 4,
+  "ask": 1,
+  "permission": 1,
+  "resume": 1,
+  "screen": 1,
+  "setting": 2,
+  "unknown": 1,
+  "working": 1
+ },
+ "service/model.ts": {
+  "done": 1,
+  "gone": 1,
+  "open": 1,
+  "pass": 2,
+  "ready": 1,
+  "working": 4
+ },
+ "service/next.ts": {
+  "done": 7,
+  "merge": 2,
+  "none": 1,
+  "permission": 1,
+  "question": 1,
+  "ready": 3,
+  "review": 2
+ },
+ "service/person-asks.ts": {
+  "ask": 1
+ },
+ "service/prompts.ts": {
+  "done": 1,
+  "permission": 3,
+  "ready": 1,
+  "working": 1
+ },
+ "service/push.ts": {
+  "done": 1,
+  "machine": 1,
+  "ready": 2,
+  "review": 3
+ },
+ "service/recap.ts": {
+  "working": 1
+ },
+ "service/reviewer-held.ts": {
+  "failed": 1,
+  "open": 1
+ },
+ "service/schedule-tool.ts": {
+  "resume": 1
+ },
+ "service/screens.ts": {
+  "done": 1,
+  "machine": 2,
+  "open": 1,
+  "starting": 1
+ },
+ "service/secrets-move.ts": {
+  "conflict": 1,
+  "machine": 1
+ },
+ "service/secrets.ts": {
+  "machine": 3
+ },
+ "service/serve-from.ts": {
+  "conflict": 1
+ },
+ "service/settings.ts": {
+  "machine": 2
+ },
+ "service/spaces.ts": {
+  "assistant": 1
+ },
+ "service/stalls.ts": {
+  "ask": 1,
+  "done": 1,
+  "held": 2,
+  "permission": 2
+ },
+ "service/store.ts": {
+  "conflict": 1
+ },
+ "service/terminal.ts": {
+  "open": 1
+ },
+ "service/triage-keys.ts": {
+  "fix": 1
+ },
+ "service/triage.ts": {
+  "declined": 6
+ },
+ "service/typed-kept.ts": {
+  "done": 1
+ },
+ "service/voice-hear.ts": {
+  "review": 1
+ },
+ "service/voice-tools.ts": {
+  "answer": 1,
+  "ask": 4,
+  "chat": 3,
+  "done": 6,
+  "failed": 1,
+  "machine": 1,
+  "news": 3,
+  "open": 1,
+  "passed": 1,
+  "ready": 8,
+  "resume": 1,
+  "screen": 5,
+  "setting": 1,
+  "task": 5,
+  "working": 12
+ },
+ "service/wait-record.ts": {
+  "reply": 1
+ },
+ "service/watch.ts": {
+  "open": 1
+ },
+ "web/plugins/alerts/client.tsx": {
+  "open": 1
+ },
+ "web/plugins/alerts/hand-up.tsx": {
+  "failed": 1
+ },
+ "web/plugins/alerts/links.tsx": {
+  "answered": 1,
+  "open": 1
+ },
+ "web/plugins/alerts/override-ask.tsx": {
+  "assistant": 1
+ },
+ "web/plugins/artifacts/answers-view.tsx": {
+  "failed": 1,
+  "held": 1,
+  "note": 1
+ },
+ "web/plugins/artifacts/answers.ts": {
+  "failed": 2,
+  "held": 7,
+  "note": 2
+ },
+ "web/plugins/artifacts/client.tsx": {
+  "answer": 1,
+  "failed": 1
+ },
+ "web/plugins/chat/client.tsx": {
+  "answer": 2,
+  "chat": 1,
+  "done": 1,
+  "failed": 3,
+  "gone": 1,
+  "none": 1
+ },
+ "web/plugins/chat/fold.ts": {
+  "undo": 1
+ },
+ "web/plugins/chat/jobs.tsx": {
+  "done": 1
+ },
+ "web/plugins/chat/markdown.tsx": {
+  "task": 2
+ },
+ "web/plugins/chat/mentions.tsx": {
+  "task": 3
+ },
+ "web/plugins/chat/news.ts": {
+  "done": 1,
+  "ready": 1,
+  "shepherdr": 1
+ },
+ "web/plugins/chat/queued.ts": {
+  "answer": 1,
+  "failed": 1
+ },
+ "web/plugins/chat/restart.tsx": {
+  "gone": 2
+ },
+ "web/plugins/chat/sendto.tsx": {
+  "done": 1
+ },
+ "web/plugins/chat/slide.tsx": {
+  "open": 2,
+  "reply": 2
+ },
+ "web/plugins/chat/task-replies.ts": {
+  "ask": 1
+ },
+ "web/plugins/chat/typing.ts": {
+  "gone": 1
+ },
+ "web/plugins/diff/client.tsx": {
+  "task": 1
+ },
+ "web/plugins/diff/lines.ts": {
+  "done": 1
+ },
+ "web/plugins/feedback/rows.tsx": {
+  "declined": 1,
+  "fixed": 3,
+  "none": 1,
+  "stale": 1,
+  "undo": 1
+ },
+ "web/plugins/feedback/words.ts": {
+  "closed": 2,
+  "done": 1,
+  "duplicate": 3,
+  "gone": 1,
+  "held": 1,
+  "none": 1,
+  "open": 5,
+  "other": 1,
+  "undo": 1
+ },
+ "web/plugins/inbox/client.tsx": {
+  "assistant": 1,
+  "done": 1,
+  "ready": 1
+ },
+ "web/plugins/installed/launch.ts": {
+  "task": 1
+ },
+ "web/plugins/mcp-apps/bridge.ts": {
+  "done": 1
+ },
+ "web/plugins/radar/model.ts": {
+  "held": 1,
+  "none": 1
+ },
+ "web/plugins/radar/page.tsx": {
+  "declined": 2,
+  "done": 1,
+  "fix": 6,
+  "held": 4,
+  "merged": 5,
+  "none": 10,
+  "open": 2,
+  "stale": 1
+ },
+ "web/plugins/radar/say.ts": {
+  "declined": 1,
+  "held": 4,
+  "merged": 1,
+  "none": 1
+ },
+ "web/plugins/radar/timeline.ts": {
+  "declined": 1,
+  "held": 1,
+  "merged": 1
+ },
+ "web/plugins/radar/timeline.tsx": {
+  "none": 1
+ },
+ "web/plugins/schedules/client.tsx": {
+  "resume": 1
+ },
+ "web/plugins/schedules/history.tsx": {
+  "done": 1
+ },
+ "web/plugins/screens/client.tsx": {
+  "chat": 1,
+  "machine": 2,
+  "task": 1,
+  "working": 1
+ },
+ "web/plugins/screens/menu.ts": {
+  "screen": 1
+ },
+ "web/plugins/screens/pane.tsx": {
+  "chat": 2,
+  "gone": 1,
+  "machine": 3,
+  "starting": 4,
+  "task": 6
+ },
+ "web/plugins/tasks/checks-card.tsx": {
+  "failed": 2,
+  "passed": 1
+ },
+ "web/plugins/tasks/client.tsx": {
+  "ask": 7,
+  "chat": 10,
+  "close": 2,
+  "closed": 1,
+  "done": 6,
+  "failed": 3,
+  "merge": 2,
+  "merged": 4,
+  "none": 1,
+  "passed": 2,
+  "ready": 3,
+  "review": 1,
+  "shepherdr": 2,
+  "unknown": 1,
+  "working": 5
+ },
+ "web/plugins/tasks/groups.ts": {
+  "ready": 1
+ },
+ "web/plugins/tasks/icon.tsx": {
+  "none": 1,
+  "pending": 1,
+  "working": 1
+ },
+ "web/plugins/tasks/shortcut.tsx": {
+  "done": 1,
+  "ready": 1,
+  "review": 1
+ },
+ "web/plugins/tasks/swipe.tsx": {
+  "working": 1
+ },
+ "web/plugins/tasks/urgent.tsx": {
+  "done": 1
+ },
+ "web/plugins/terminal/client.tsx": {
+  "done": 1,
+  "prompt": 1
+ },
+ "web/plugins/triage/client.tsx": {
+  "machine": 1
+ },
+ "web/plugins/voice/call.ts": {
+  "closed": 3,
+  "screen": 1,
+  "working": 1
+ },
+ "web/plugins/voice/client.tsx": {
+  "chat": 3,
+  "screen": 4,
+  "task": 1
+ },
+ "web/plugins/voice/screen.ts": {
+  "close": 1,
+  "none": 1,
+  "submit": 1
+ },
+ "web/plugins/voice/settings.tsx": {
+  "none": 3
+ },
+ "web/shared/action-link.ts": {
+  "answered": 1
+ },
+ "web/shared/after-merge.ts": {
+  "done": 1
+ },
+ "web/shared/alerts.ts": {
+  "done": 1,
+  "ready": 1
+ },
+ "web/shared/answered.ts": {
+  "done": 1
+ },
+ "web/shared/applies.ts": {
+  "ask": 1,
+  "done": 2,
+  "machine": 1,
+  "ready": 1,
+  "review": 1,
+  "task": 3
+ },
+ "web/shared/attention.ts": {
+  "done": 2,
+  "none": 1,
+  "question": 1,
+  "ready": 2
+ },
+ "web/shared/decides.ts": {
+  "assistant": 2
+ },
+ "web/shared/hand-up-answer.ts": {
+  "failed": 2,
+  "unknown": 2
+ },
+ "web/shared/landing.ts": {
+  "ask": 1
+ },
+ "web/shared/machine-facts.ts": {
+  "shepherdr": 1
+ },
+ "web/shared/main-breaks.ts": {
+  "hold": 1
+ },
+ "web/shared/needs-open.ts": {
+  "ask": 1,
+  "chat": 1,
+  "question": 2
+ },
+ "web/shared/needs-you.ts": {
+  "question": 3,
+  "review": 1
+ },
+ "web/shared/open-questions.ts": {
+  "done": 1,
+  "prompt": 1,
+  "question": 1
+ },
+ "web/shared/overrides.ts": {
+  "assistant": 3,
+  "direct": 2,
+  "merge": 1,
+  "shepherdr": 1
+ },
+ "web/shared/plain-ask.ts": {
+  "done": 1,
+  "none": 1
+ },
+ "web/shared/reach.ts": {
+  "assistant": 1,
+  "done": 1,
+  "ready": 1
+ },
+ "web/shared/ready-words.ts": {
+  "merge": 1,
+  "review": 1
+ },
+ "web/shared/task-filter.ts": {
+  "ask": 3,
+  "done": 4,
+  "machine": 2,
+  "ready": 1,
+  "working": 2
+ },
+ "web/shared/task-groups.ts": {
+  "done": 1
+ },
+ "web/shared/types.ts": {
+  "done": 2
+ },
+ "web/shared/urgent.ts": {
+  "shepherdr": 1
+ },
+ "web/shared/view.ts": {
+  "ask": 13,
+  "done": 6,
+  "failed": 4,
+  "permission": 1,
+  "prompt": 1,
+  "ready": 9,
+  "shepherdr": 1,
+  "working": 6
+ },
+ "web/shared/vision-changes.ts": {
+  "accept": 1,
+  "merge": 2
+ },
+ "web/shared/vision.ts": {
+  "note": 1
+ },
+ "web/src/App.tsx": {
+  "chat": 2
+ },
+ "web/src/dictate.tsx": {
+  "asking": 2,
+  "starting": 2
+ },
+ "web/src/dictation.ts": {
+  "failed": 1,
+  "prompt": 2
+ },
+ "web/src/dictstate.ts": {
+  "asking": 3,
+  "starting": 2
+ },
+ "web/src/folder-field.tsx": {
+  "none": 1,
+  "open": 1
+ },
+ "web/src/kernel.ts": {
+  "chat": 1,
+  "screen": 3
+ },
+ "web/src/keys.ts": {
+  "submit": 1
+ },
+ "web/src/layer-focus.ts": {
+  "menu": 1
+ },
+ "web/src/list.tsx": {
+  "working": 1
+ },
+ "web/src/motion.ts": {
+  "menu": 2
+ },
+ "web/src/outbox.ts": {
+  "answer": 1,
+  "failed": 6,
+  "none": 4
+ },
+ "web/src/overlay.tsx": {
+  "menu": 8
+ },
+ "web/src/send.ts": {
+  "answer": 2,
+  "failed": 2,
+  "none": 6,
+  "unknown": 1
+ },
+ "web/src/settings.tsx": {
+  "done": 1,
+  "machine": 1
+ },
+ "web/src/ui.tsx": {
+  "working": 1
+ },
+ "web/src/vision-row.tsx": {
+  "task": 1
+ }
+}

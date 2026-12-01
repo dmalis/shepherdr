@@ -34,7 +34,7 @@
         "properties": {
           "note": {"type": "string"},
           "message": {"type": "object"},
-          "caller": {"description": "Who the caller check (#750) says sent it. The message's own from is replaced by this before any check: a from the caller wrote is never trusted.", "type": "string"},
+          "caller": {"description": "Who the caller check (#750) says sent it. The contract takes the sender only from the caller: this replaces the message's own from before any check. Omitted, the fixture vouches for the message's from as the caller's answer.", "type": "string"},
           "limit": {
             "description": "With invalid: each field over its length limit, named with the limit and the length it got (G8). Absent: no length rule was broken.",
             "type": "array", "minItems": 1,

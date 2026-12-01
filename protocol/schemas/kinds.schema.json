@@ -4,23 +4,48 @@
   "title": "The registry of acts and kinds",
   "description": "Shape of protocol/kinds.json. Every kind must say what it earns; an opener must say how it closes.",
   "type": "object",
-  "required": ["version", "positions", "rules", "acts", "states", "delivery", "refusals", "kinds", "limits"],
+  "required": ["version", "positions", "rules", "acts", "states", "delivery", "refusals", "kinds", "limits", "stall_limits"],
   "properties": {
     "version": {"const": 1},
     "acts": {
       "type": "object",
       "propertyNames": {"enum": ["inform", "ask", "request", "accept", "submit", "resolve", "direct", "withdraw"]},
       "minProperties": 8,
-      "additionalProperties": {"type": "object", "required": ["opens", "earns"]}
+      "additionalProperties": {
+        "type": "object",
+        "required": ["opens", "on", "moves", "earns"],
+        "properties": {
+          "moves": {
+            "description": "The one transition table: the conversation states this act may act on, and the state it leaves (null: none, as a direct's revision). An opener moves from no state to open; an inform moves nothing.",
+            "oneOf": [
+              {"type": "null"},
+              {"type": "object", "required": ["from", "to"], "additionalProperties": false, "properties": {
+                "from": {"type": "array", "items": {"$ref": "common.schema.json#/definitions/conversation_state"}},
+                "to": {"oneOf": [{"type": "null"}, {"$ref": "common.schema.json#/definitions/conversation_state"}]}}}
+            ]
+          }
+        }
+      }
     },
     "kinds": {
       "type": "object",
       "propertyNames": {"pattern": "^[a-z][a-z0-9-]{0,39}$"},
       "additionalProperties": {"$ref": "#/definitions/kind"}
     },
-    "limits": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}}
+    "limits": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}},
+    "stall_limits": {
+      "description": "G7: minutes each state, mark and held cause may last before it shows as stalled; null is an explicit none. Every value of each set has an entry (the contract's lint checks it).",
+      "type": "object",
+      "required": ["agent_state", "mark", "held_cause"],
+      "properties": {
+        "agent_state": {"$ref": "#/definitions/stall_table"},
+        "mark": {"$ref": "#/definitions/stall_table"},
+        "held_cause": {"$ref": "#/definitions/stall_table"}
+      }
+    }
   },
   "definitions": {
+    "stall_table": {"type": "object", "additionalProperties": {"oneOf": [{"type": "null"}, {"type": "integer", "minimum": 1}]}},
     "position": {"type": "string", "enum": ["developer", "shepherdr", "assistant", "staff", "topic"]},
     "closer": {"description": "recipient: an address in the opener's to. sender: the opener's sender.", "type": "string", "enum": ["developer", "shepherdr", "assistant", "staff", "recipient", "sender"]},
     "kind": {

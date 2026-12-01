@@ -131,49 +131,49 @@ components:
       name: inform
       title: inform
       summary: A fact or words with no obligation (chat, reply, note, news, setting).
-      payload: {$ref: '#/components/schemas/envelope'}
+      payload: {$ref: '#/components/schemas/inform'}
     ask:
       name: ask
       title: ask
       summary: Opens an obligation to answer (question, hand-up, landing, proposal, prompt).
       correlationId: {$ref: '#/components/correlationIds/re'}
-      payload: {$ref: '#/components/schemas/envelope'}
+      payload: {$ref: '#/components/schemas/ask'}
     request:
       name: request
       title: request
       summary: Opens an obligation to do work (task, review, consult, project-ask, heads-up, stall).
       correlationId: {$ref: '#/components/correlationIds/re'}
-      payload: {$ref: '#/components/schemas/envelope'}
+      payload: {$ref: '#/components/schemas/request'}
     accept:
       name: accept
       title: accept
       summary: Commits to a request whose kind allows it.
       correlationId: {$ref: '#/components/correlationIds/re'}
-      payload: {$ref: '#/components/schemas/envelope'}
+      payload: {$ref: '#/components/schemas/accept'}
     submit:
       name: submit
       title: submit
       summary: Hands over a candidate (hand-in).
       correlationId: {$ref: '#/components/correlationIds/re'}
-      payload: {$ref: '#/components/schemas/envelope'}
+      payload: {$ref: '#/components/schemas/submit'}
     resolve:
       name: resolve
       title: resolve
       summary: Closes a conversation exactly once (answer, review-result, result).
       correlationId: {$ref: '#/components/correlationIds/re'}
-      payload: {$ref: '#/components/schemas/envelope'}
+      payload: {$ref: '#/components/schemas/resolve'}
     direct:
       name: direct
       title: direct
       summary: Changes running work (hold, resume, amend).
       correlationId: {$ref: '#/components/correlationIds/re'}
-      payload: {$ref: '#/components/schemas/envelope'}
+      payload: {$ref: '#/components/schemas/direct'}
     withdraw:
       name: withdraw
       title: withdraw
       summary: Takes back one's own open ask, request or hand-in.
       correlationId: {$ref: '#/components/correlationIds/re'}
-      payload: {$ref: '#/components/schemas/envelope'}
+      payload: {$ref: '#/components/schemas/withdraw'}
     recordChanged:
       name: recordChanged
       title: A record changed
@@ -190,6 +190,54 @@ components:
       schemaFormat: application/schema+json;version=draft-07
       schema:
         $ref: './schemas/envelope.schema.json'
+    inform:
+      schemaFormat: application/schema+json;version=draft-07
+      schema:
+        allOf:
+          - $ref: './schemas/envelope.schema.json'
+          - {required: [act], properties: {act: {const: inform}}}
+    ask:
+      schemaFormat: application/schema+json;version=draft-07
+      schema:
+        allOf:
+          - $ref: './schemas/envelope.schema.json'
+          - {required: [act], properties: {act: {const: ask}}}
+    request:
+      schemaFormat: application/schema+json;version=draft-07
+      schema:
+        allOf:
+          - $ref: './schemas/envelope.schema.json'
+          - {required: [act], properties: {act: {const: request}}}
+    accept:
+      schemaFormat: application/schema+json;version=draft-07
+      schema:
+        allOf:
+          - $ref: './schemas/envelope.schema.json'
+          - {required: [act], properties: {act: {const: accept}}}
+    submit:
+      schemaFormat: application/schema+json;version=draft-07
+      schema:
+        allOf:
+          - $ref: './schemas/envelope.schema.json'
+          - {required: [act], properties: {act: {const: submit}}}
+    resolve:
+      schemaFormat: application/schema+json;version=draft-07
+      schema:
+        allOf:
+          - $ref: './schemas/envelope.schema.json'
+          - {required: [act], properties: {act: {const: resolve}}}
+    direct:
+      schemaFormat: application/schema+json;version=draft-07
+      schema:
+        allOf:
+          - $ref: './schemas/envelope.schema.json'
+          - {required: [act], properties: {act: {const: direct}}}
+    withdraw:
+      schemaFormat: application/schema+json;version=draft-07
+      schema:
+        allOf:
+          - $ref: './schemas/envelope.schema.json'
+          - {required: [act], properties: {act: {const: withdraw}}}
   correlationIds:
     re:
       description: The conversation a message acts on, or for an opener the larger one it belongs to.

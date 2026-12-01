@@ -40,6 +40,7 @@ SETS = [
     ("Verdict", "schemas/common.schema.json", "/definitions/verdict/enum"),
     ("Action", "schemas/common.schema.json", "/definitions/action/enum"),
     ("HoldCause", "schemas/common.schema.json", "/definitions/hold_cause/enum"),
+    ("HeldCause", "schemas/common.schema.json", "/definitions/held_cause/enum"),
     ("Level", "schemas/common.schema.json", "/definitions/level/enum"),
     ("DispositionState", "schemas/common.schema.json", "/definitions/disposition/properties/state/enum"),
     ("CheckResult", "schemas/common.schema.json", "/definitions/check/properties/result/enum"),

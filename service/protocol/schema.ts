@@ -14,7 +14,8 @@ const KEYWORDS = new Set(["$ref", "type", "enum", "const", "minLength", "maxLeng
   "properties", "additionalProperties", "propertyNames", "dependencies", "allOf", "anyOf", "oneOf", "not", "if"]);
 const DATE_TIME = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[Tt]([01]\d|2[0-3]):[0-5]\d:([0-5]\d|60)(\.\d+)?([Zz]|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
 
-/** One JSON text per value: sorted keys, no spaces. Also how two values are compared. */
+/** One JSON text per value: sorted keys, no spaces, numbers as JavaScript writes them (the rule Python's
+ * canonical() follows, so 3800.0 is 3800 in both). Also how two values are compared. */
 export function canonical(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";

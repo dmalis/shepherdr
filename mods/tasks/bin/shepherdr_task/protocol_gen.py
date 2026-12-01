@@ -171,6 +171,21 @@ class HoldCause(str, Enum):
         return self.value
 
 
+class HeldCause(str, Enum):
+    WORKING = "working"
+    PROMPT_OPEN = "prompt-open"
+    DEVELOPER_TYPING = "developer-typing"
+    STARTING = "starting"
+    UNREACHABLE = "unreachable"
+    NOT_FETCHED = "not-fetched"
+    NO_AGENT = "no-agent"
+    NOT_SAFE = "not-safe"
+    TOO_OLD = "too-old"
+
+    def __str__(self):
+        return self.value
+
+
 class Level(str, Enum):
     BLOCKER = "blocker"
     MAJOR = "major"
@@ -326,7 +341,12 @@ DATA = json.loads(r"""{
   "acts": {
    "accept": {
     "earns": "The recipient committed to the work (a task was made for it). Only where the kind allows it.",
-    "moves": "open -> accepted",
+    "moves": {
+     "from": [
+      "open"
+     ],
+     "to": "accepted"
+    },
     "on": [
      "request"
     ],
@@ -334,13 +354,22 @@ DATA = json.loads(r"""{
    },
    "ask": {
     "earns": "Opens an obligation to answer (information or a decision). The one way to need someone's answer.",
-    "moves": "none -> open",
+    "moves": {
+     "from": [],
+     "to": "open"
+    },
     "on": [],
     "opens": true
    },
    "direct": {
     "earns": "Changes running work: hold, resume, amend. Enforced by Shepherdr where it can be, typed to the agent where only it can follow.",
-    "moves": "applies a revision to open|accepted work",
+    "moves": {
+     "from": [
+      "open",
+      "accepted"
+     ],
+     "to": null
+    },
     "on": [
      "request"
     ],
@@ -354,13 +383,22 @@ DATA = json.loads(r"""{
    },
    "request": {
     "earns": "Opens an obligation to do work, apart from answering, so 'agreed' and 'done' are two facts.",
-    "moves": "none -> open",
+    "moves": {
+     "from": [],
+     "to": "open"
+    },
     "on": [],
     "opens": true
    },
    "resolve": {
     "earns": "Closes an obligation exactly once, with an outcome from the opener's kind.",
-    "moves": "open|accepted -> closed",
+    "moves": {
+     "from": [
+      "open",
+      "accepted"
+     ],
+     "to": "closed"
+    },
     "on": [
      "ask",
      "request",
@@ -370,13 +408,22 @@ DATA = json.loads(r"""{
    },
    "submit": {
     "earns": "Hands over a candidate for evaluation (a hand-in). A newer candidate supersedes the older.",
-    "moves": "none -> open",
+    "moves": {
+     "from": [],
+     "to": "open"
+    },
     "on": [],
     "opens": true
    },
    "withdraw": {
     "earns": "The opener takes its own obligation back, with why and what already happened.",
-    "moves": "open|accepted -> withdrawn",
+    "moves": {
+     "from": [
+      "open",
+      "accepted"
+     ],
+     "to": "withdrawn"
+    },
     "on": [
      "ask",
      "request",
@@ -1030,6 +1077,51 @@ DATA = json.loads(r"""{
    "re-on-inform": "On an inform, re names the message it answers or follows (a reply to a chat), not a conversation: it is checked to exist and nothing else. Its supersedes replaces an earlier fact of the same kind, sender and coalesce keys; that fact's state becomes superseded, which is a message's state, not a conversation's.",
    "staff-never-to-developer": "No message from a staff sender has the developer among its recipients, whatever the kind. What reaches the developer from a task is its Assistant's hand-up, or the Needs rule's.",
    "staff-to-staff-in-its-task": "Staff writes to staff only within its own task (a reviewer's result to its worker). Across tasks it goes through the Assistant."
+  },
+  "stall_limits": {
+   "about": "G7: how long each state, mark and held cause may last before it shows as stalled, in minutes from its own since when; null is an explicit none. A limit only shows: it never sends, drops or stops anything.",
+   "agent_state": {
+    "asking": null,
+    "gone": null,
+    "resting": null,
+    "starting": 3,
+    "working": 20
+   },
+   "agent_state_notes": {
+    "asking": "Already a need from its first second (the prompt card, or G9's need).",
+    "gone": "Already shown as gone; its open work is a need.",
+    "resting": "A resting agent with an open conversation it must act on is a stall from a fact, at once, not from a limit.",
+    "working": "From the last sign of progress. While the agent runs a command of its own, that command's own limit applies instead (running_cmd.py's CMD_MAX_MS), never this one."
+   },
+   "held_cause": {
+    "developer-typing": 10,
+    "no-agent": 10,
+    "not-fetched": 10,
+    "not-safe": null,
+    "prompt-open": null,
+    "starting": 10,
+    "too-old": 10,
+    "unreachable": 10,
+    "working": 30
+   },
+   "held_cause_notes": {
+    "not-safe": "Already a need from its first second: G9's need to the Assistant.",
+    "prompt-open": "Already a need from its first second: the prompt card.",
+    "starting": "Also follows the starting limit."
+   },
+   "mark": {
+    "failed": null,
+    "held": null,
+    "pending": null,
+    "taken": null,
+    "typed": 2,
+    "unknown": 2,
+    "withdrawn": null
+   },
+   "mark_notes": {
+    "held": "By its cause: held_cause.",
+    "pending": "Tried at once; a row that stays pending is a held or unknown one by the next event."
+   }
   },
   "states": [
    "open",
@@ -2556,6 +2648,8 @@ DATA = json.loads(r"""{
      "required": [
       "outcome",
       "round",
+      "rounds_max",
+      "final",
       "findings"
      ],
      "type": "object"
@@ -2928,6 +3022,21 @@ DATA = json.loads(r"""{
      ],
      "type": "object"
     },
+    "held_cause": {
+     "description": "Why a message is held for one recipient (a held mark's cause, Delivery's closed list): working, its own prompt is open, the developer is typing there, starting, its machine is unreachable, its machine hasn't fetched it, no agent in that role, not safe to type there, that machine's Shepherdr is too old.",
+     "enum": [
+      "working",
+      "prompt-open",
+      "developer-typing",
+      "starting",
+      "unreachable",
+      "not-fetched",
+      "no-agent",
+      "not-safe",
+      "too-old"
+     ],
+     "type": "string"
+    },
     "hold_cause": {
      "description": "Why work is held, as code matches it; the reason is its words.",
      "enum": [
@@ -3260,7 +3369,7 @@ DATA = json.loads(r"""{
       "additionalProperties": false,
       "properties": {
        "caller": {
-        "description": "Who the caller check (#750) says sent it. The message's own from is replaced by this before any check: a from the caller wrote is never trusted.",
+        "description": "Who the caller check (#750) says sent it. The contract takes the sender only from the caller: this replaces the message's own from before any check. Omitted, the fixture vouches for the message's from as the caller's answer.",
         "type": "string"
        },
        "expect": {
@@ -3540,14 +3649,66 @@ DATA = json.loads(r"""{
       "topic"
      ],
      "type": "string"
+    },
+    "stall_table": {
+     "additionalProperties": {
+      "oneOf": [
+       {
+        "type": "null"
+       },
+       {
+        "minimum": 1,
+        "type": "integer"
+       }
+      ]
+     },
+     "type": "object"
     }
    },
    "description": "Shape of protocol/kinds.json. Every kind must say what it earns; an opener must say how it closes.",
    "properties": {
     "acts": {
      "additionalProperties": {
+      "properties": {
+       "moves": {
+        "description": "The one transition table: the conversation states this act may act on, and the state it leaves (null: none, as a direct's revision). An opener moves from no state to open; an inform moves nothing.",
+        "oneOf": [
+         {
+          "type": "null"
+         },
+         {
+          "additionalProperties": false,
+          "properties": {
+           "from": {
+            "items": {
+             "$ref": "common.schema.json#/definitions/conversation_state"
+            },
+            "type": "array"
+           },
+           "to": {
+            "oneOf": [
+             {
+              "type": "null"
+             },
+             {
+              "$ref": "common.schema.json#/definitions/conversation_state"
+             }
+            ]
+           }
+          },
+          "required": [
+           "from",
+           "to"
+          ],
+          "type": "object"
+         }
+        ]
+       }
+      },
       "required": [
        "opens",
+       "on",
+       "moves",
        "earns"
       ],
       "type": "object"
@@ -3583,6 +3744,26 @@ DATA = json.loads(r"""{
      },
      "type": "object"
     },
+    "stall_limits": {
+     "description": "G7: minutes each state, mark and held cause may last before it shows as stalled; null is an explicit none. Every value of each set has an entry (the contract's lint checks it).",
+     "properties": {
+      "agent_state": {
+       "$ref": "#/definitions/stall_table"
+      },
+      "held_cause": {
+       "$ref": "#/definitions/stall_table"
+      },
+      "mark": {
+       "$ref": "#/definitions/stall_table"
+      }
+     },
+     "required": [
+      "agent_state",
+      "mark",
+      "held_cause"
+     ],
+     "type": "object"
+    },
     "version": {
      "const": 1
     }
@@ -3596,7 +3777,8 @@ DATA = json.loads(r"""{
     "delivery",
     "refusals",
     "kinds",
-    "limits"
+    "limits",
+    "stall_limits"
    ],
    "title": "The registry of acts and kinds",
    "type": "object"

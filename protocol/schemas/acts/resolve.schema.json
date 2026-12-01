@@ -30,7 +30,7 @@
     },
     "review-result": {
       "type": "object",
-      "required": ["outcome", "round", "findings"],
+      "required": ["outcome", "round", "rounds_max", "final", "findings"],
       "oneOf": [{"required": ["head"], "not": {"required": ["artifact"]}}, {"required": ["artifact"], "not": {"required": ["head"]}}],
       "additionalProperties": false,
       "properties": {
