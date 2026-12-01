@@ -141,7 +141,7 @@ How it moves, step by step:
 | 3b | The command table the local API will serve, and the two ports (herdr-core, GitHub) it takes as arguments |
 | 3c | `effective` in Python only; the page reads it through `config --json`, never a TypeScript twin |
 | 5 | **The owner and its local API** (5b, after the store): the task store's one writer runs in it; `list`, `show` and `status` answer from memory; the CLI's task commands call it, with the read-only fallback |
-| 7 | The conversation store's one writer; the service reads through the owner's API and change feed (the bridge layer 1 measures) |
+| 7 | The conversation store's one writer; the service reads through the owner, or read-only with `bun:sqlite` if [the bridge rule](#the-bridge-rule) says so |
 | 9, 10 | `deliver`, `settle` and Needs' writes; the CLI's send commands call the owner |
 | 12 | The service's sends call the owner's `deliver`; the page's revisioned patches come from its change feed |
 | 17 | Settings' one writer, `setting` commands, the change record |
@@ -187,9 +187,20 @@ How it moves, step by step:
 
 - **The conversation store: SQLite,** as communication.md chose, through Python's standard `sqlite3`, written only by
   the owner. It is the industry's standard embedded database for local application state
-  ([Appropriate uses for SQLite](https://www.sqlite.org/whentouse.html)); one writer is exactly its strength. With one
-  owner the service never opens the file, so `bun:sqlite` (and Node's `node:sqlite`, still a release candidate,
-  [Node.js docs](https://nodejs.org/api/sqlite.html)) is not needed.
+  ([Appropriate uses for SQLite](https://www.sqlite.org/whentouse.html)); one writer is exactly its strength. The
+  service reads it only as the bridge rule below allows: read-only, never writing.
+
+#### The bridge rule
+
+communication.md's rule stands, measured the same way each time: **the service reaches the store through Python;
+if that path's p95 from commit to render is over 250 ms, the service reads the database directly, read-only with
+`bun:sqlite`, and Python stays the one writer.** Bun never writes, under either way.
+- **Layer 1** measures today's bridge, a fresh `shepherdr-task` process, and writes the verdict down.
+- **Layer 5b** makes the bridge a call to the running owner instead of a fresh process; layer 1's flows show the
+  difference.
+- **Layers 7 and 12** measure the real flow again, on whichever bridge is then live, and apply the same rule. A
+  direct reader is the second way communication.md describes (its schema-version check, its fallback to the
+  bridge), not a second writer, so one owner still holds.
 - **The task store: JSON files under one writer** (layer 5), human-readable and already migrated twice. Once the
   owner holds both stores, moving tasks into the same SQLite database is a choice for the checkpoint, made on layer
   1's numbers, not before.
@@ -240,7 +251,7 @@ merges. Layers 1, 2 and 3a measure, write rules in code or read only, and may me
 | 7 | Alerts, then the outbox | #831 | Opus, 5 | 2, 3a, 5 | 8 |
 | 8 | The Review ledger, then the Merge gate's foundations | #832 | Opus, 5 | 3b, 3c | 5, 6, 7 |
 | 9 | Safe delivery and settlement | #833 | Opus, 5 | 6, 7 | — |
-| 10 | Authority, fan-out and wakeups | #834 | Opus, 5 | 9, 3a | — |
+| 10 | Authority, fan-out and wakeups | #834 | Opus, 5 | 9, 3a, 3c | — |
 | 11 | Guards and prompts only the developer answers | #847 | Opus, 3 | 6, 10's caller check | 12 |
 | 12 | The page, then the service's sends | #837 | Opus, 5 | 10 | 11 |
 | | **Checkpoint: the foundation is done** ([Part 5](#5-the-checkpoint-after-the-foundation)) | | | | |
@@ -348,9 +359,11 @@ Each layer section below lists only what is its own. Every layer also:
   and bytes per machine per hour; a 200+ task, 1 MB list fixture (#820); the "pause everything" and "limit over,
   resume" flows with agent turns; a review round as a flow; a "snapshot is current" case in reconnect (#704);
   prompt size per round recorded.
-- **Proof:** before numbers for every flow; the bridge's p95 commit to render, with its verdict written down (the
-  bridge, a call to the owner's local API, stays within 250 ms, or the owner pushes changes on its feed instead of
-  being asked; the service never opens the database); the ratchet's first counts. No cheap
+- **Proof:** before numbers for every flow; the bridge's p95 commit to render, measured as #827 and communication.md
+  ("How the Bun service reaches the store") name it: a fresh `shepherdr-task` process reads the changed rows from a
+  scratch database of a real day's size, then wake, patch and render. Its verdict written down by that rule: within
+  250 ms the bridge stays, over it the service reads the database directly, read-only with `bun:sqlite`, and Python
+  stays the one writer. [The bridge rule](#the-bridge-rule) says how layers 5b, 7 and 12 apply it. The ratchet's first counts. No cheap
   end-to-end run: nothing it adds is called.
 - **Libraries:** Python's `time.perf_counter` and `statistics.quantiles`, Bun's own timer (chosen: stdlib, the
   harness drives real child processes). hyperfine, mitata, tinybench considered: microbenchmarks, not flows. For
@@ -494,7 +507,7 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   backup). Deletes the `shepherdr.alert` label and its four writers.
 - **Interface:** Delivery's `deliver(id, kind, to, body, re)` and `state(id)`; Needs' `raise` and `clear` for
   alerts. A storage port: the SQLite adapter, written only by the owner, and an in-memory one; the service reads
-  through the owner's API and change feed, as layer 1's verdict says.
+  through the owner, or read-only with `bun:sqlite`, as [the bridge rule](#the-bridge-rule) decides on this flow.
 - **Must add (#831):** alerts from any local process, with no terminal; a held message reports delivered or failed
   to its sender; "told" written only after the commit, and a pending row never overwritten (#642, #644, #663); "no
   live Assistant reachable" a held, visible state; the alert's words in the durable row; one pending wake keeps a
@@ -567,8 +580,12 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
 
 ### Layer 10: Authority, fan-out and wakeups (#834)
 
-- **Builds:** first the caller check (gap 2: who a command really comes from, never an argument); then live policy
-  applied, covered questions settled, durable marks published; keyed reconciliation, the stall display and repair
+- **Builds:** first the caller check (gap 2: who a command really comes from, never an argument); then **the
+  authority keys' boundary**, before any settle reads them: Who decides and the landing switches get one writer,
+  Settings' `change` for those keys only, which takes the conversation store's write lock, saves the settings file
+  and writes the key's copy into the store in the same transaction (communication.md, "An authority switch and a
+  settle share one boundary"); the page's and the CLI's changes to those keys go through it. The other keys' writer
+  stays for layer 17. Then live policy applied, covered questions settled, durable marks published; keyed reconciliation, the stall display and repair
   counts; the token rules' filter, coalescing and references with the budget replay (tasks G, H, I; slices 8 and
   9; Needs step 4, the two levels). Deletes the tick as the driver (it becomes the sweep), the per-feature repeats
   of news, and every clock that drops, sends or closes (decision 4: only Ask me after acts).
@@ -583,7 +600,10 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   table).
 - **Proof:** with the sweep off, one answer wakes every eligible recipient while an unavailable one stays Not yet
   confirmed with its cause; a dropped wake is recovered by the sweep and counted; silence changes only what is shown;
-  a settle reads Who decides at that moment; the budget table holds on a recorded day. Numbers: agent turns and
+  a settle reads Who decides at that moment; Who decides revoked while a settle runs: the settle commits wholly
+  before the save, or after it under the new value, or is refused, never after the save under the old value; a
+  crash between the save and its copy refuses settles until the copy is written; the budget table holds on a
+  recorded day. Numbers: agent turns and
   tokens per task, idle reads, "pause everything". Cheap end-to-end run.
 - **Libraries:** none: the rule table is data (`needs-rule.json`, `kinds.json`).
 
@@ -620,7 +640,7 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   errors and never drop a section; 11g the 250 ms tests independent of file order; 11h "last confirmed save" (#599);
   11i no key presses rebuilt. Covered: 11j "Agent stopped" for a held worker (#715). #837's snooze UI (#674) moves
   to Roadmap.
-- **Proof:** 250 ms p95 commit to render, the bridge rule applied again; phone and desktop, two tabs, a lost
+- **Proof:** 250 ms p95 commit to render, [the bridge rule](#the-bridge-rule) applied again; phone and desktop, two tabs, a lost
   response, a stale cursor, a slow tab; decisions 1 and 2 as the developer sees them (communication.md's old row 11
   proof, in full). Demo shots at 390 px and desktop, light and dark. Numbers: reconnect, bytes per tab. Cheap
   end-to-end run.
@@ -657,10 +677,24 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   returns the results into the same round; a check that couldn't run is `not-run` with why, never passed. Deletes
   "not run in my sandbox" as a reviewer's prose answer.
 - **Interface:** `checks(round, requested) -> [result | not-run(why)]`, the results a reference in the review
-  packet. Adapters: a throwaway terminal for shell checks, the space's browser for page checks, the GitHub port.
+  packet. A request names checks from a list, never a command line of its own.
+- **What it accepts:** only checks the repo declares (its test files, its type check and build, its demo
+  screenshots, a throwaway service, each named with the command Shepherdr runs for it), on the round's exact
+  commit. Anything else is refused as `not-run`, "not a declared check".
+- **What each adapter can reach:**
+  - **Shell checks:** a throwaway terminal on a fresh copy of the round's commit (a `git archive`, never the
+    worker's worktree), with a throwaway HOME and temp folder, an environment with no secrets and no live
+    herdr-core session (AGENTS.md's Tests rules: `HC_SESSION` a throwaway, the guard on PATH), the network limited to
+    loopback, and a time limit.
+  - **Page checks:** a browser profile of its own, pointed only at that copy's demo or throwaway service on
+    127.0.0.1; never the developer's browser, sign-ins or the live service.
+  - **GitHub:** the GitHub port read-only: the pull request, its checks and their logs. No comment, push, merge,
+    label or workflow run.
 - **Must add:** #845's items; gap 4 (210 of 305 reviews "not run"; 10 Claude reviewer transcripts that failed every
   command).
-- **Proof:** a requested check runs and its result reaches the same round; a refused or failed run shows as not run.
+- **Proof:** a requested check runs and its result reaches the same round; a refused or failed run shows as not
+  run; a refused request has no side effects (no process left, no file changed outside its throwaway folders, no
+  GitHub write); a declared check that tries to read the real HOME, a secret or the live session fails there.
   Numbers: the review round flow, the share of "not run". Cheap end-to-end run.
 - **Libraries:** none beyond what runs checks today (herdr-core, agent-browser, `gh`).
 
@@ -705,7 +739,7 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
 
 ### Layer 17: Settings' write side, then its travel (#839)
 
-- **Builds:** agentic.md Part 2 steps 3 to 6: the revision, the lock and the change record with one writer;
+- **Builds:** agentic.md Part 2 steps 3 to 6: the revision, the lock and the change record with one writer, extending layer 10's authority-key boundary to every key;
   `setting get|list|history`; `change`, `answer` and the one rule, the card (Approve, Deny, Don't ask again) on Needs;
   `setting set|undo|do` for agents; the lean list (about 15 keys retired, presets #603 and brief review #618 added,
   decision 4). Then their travel (task O, slice 13): a change owes one `deliver`, coalesced, next turn. Deletes the
@@ -837,8 +871,20 @@ Feedback: the module each waits for") go with the layer that builds that module.
 
 ## 4. The system: one layer's loop
 
-The Assistant runs it. Only the developer's own yeses stop it: a move between Stable and Insiders, a change to the
-vision file, and what VISION.md reserves for them.
+The Assistant runs it, as automatically as possible (#850). Only what is the developer's waits for them: prompts
+only they may answer (trust, permission, sign-in), a change to the vision file, what VISION.md reserves for them, and
+the go-ahead after the checkpoint ([Part 5](#5-the-checkpoint-after-the-foundation)). The Assistant itself moves
+Shepherdr's own project into Insiders and moves Stable at the checkpoint, and announces each move (#850).
+
+**Keeping it moving** (#850):
+- **Every 20 minutes** the Assistant checks the rebuild: answers waits, looks at every stalled or limit-stopped
+  task (a stall gets its cause found and the task resumed or restarted; a limit stop resumes when the limit
+  resets), starts the next layer when this plan allows, and updates #850's Status.
+- **A new Assistant session** restarts that check before anything else, reading #850's Status and this file first.
+- **Plan usage has no cap.** The developer hears one line per finished layer, plus the daily note; otherwise only
+  what is theirs.
+
+For each layer:
 
 1. **Start.** When every layer in a layer's "Needs first" has merged and switched over in Insiders, the Assistant
    starts its task: the brief points to this file's section and the layer's issue, sets the model and review rounds
@@ -874,8 +920,11 @@ vision file, and what VISION.md reserves for them.
     ratchet's counts before and after, and which layers can start now. It renames the layer's issue to "Core
     rebuild <n>: <name>" when the number differs, posts "Live since" per FORK.md, and leaves closing to the install
     step's rule.
-13. **Next.** Every layer whose "Needs first" is now met starts, those marked Beside together, keeping the "one at a
-    time" files apart.
+13. **Tell the developer** in one line that the layer is done, with its link.
+14. **Next.** Every layer whose "Needs first" is now met starts, those marked Beside together, keeping the "one at a
+    time" files apart. **Except above the foundation:** once layer 12 is switched over, the Assistant runs the
+    checkpoint ([Part 5](#5-the-checkpoint-after-the-foundation)), and no layer from 13 up starts until the developer
+    has decided there.
 
 ## 5. The checkpoint after the foundation
 
@@ -892,14 +941,16 @@ deleted, after:
   dot only when needed, fewer agent turns and tokens per task;
 - some days on Insiders with no rollback.
 
-The move is the developer's yes (#848). The Assistant asks once, with the numbers.
+The Assistant makes the move when all three hold, and announces it to the developer with the numbers (#850: "Stable's
+move at the checkpoint [is] done by the Assistant and announced"). A rollback after the move puts Stable back on its
+last tag, the same way.
 
 **What the developer decides after some weeks on it:**
 - Whether it feels right. Anything that feels wrong while the numbers pass becomes a new target, a layer or a fix
   in the foundation, before anything above it.
 - Which of layers 13 to 18 to build, in which order, or to move to "5 · Roadmap". The default is the order above.
-- Whether Stable follows Insiders on its own after a set time with no rollback (#848's switch), or stays on their
-  yes.
+- Whether Stable, after the checkpoint, follows Insiders on its own after a set time with no rollback (#848's
+  switch), or moves only on their yes.
 - What #824 (splitting big tasks) and #825 (model and effort by kind of work) found, and whether the table's model
   and rounds change for the layers left.
 
@@ -982,10 +1033,16 @@ Where specs or issues disagreed, the developer's decisions won. Each settled her
     (FORK.md: a module being rebuilt is changed only by its rebuild task). Their tests are must-keeps of layers 9, 8
     and 5. Whether #689 and #691 merge first or close in favour of their layer is the Assistant's call before that
     layer starts; #826 was held for data-loss risks, and layer 5 redoes it.
-11. **TypeScript twins.** communication.md and agentic.md give `effective`, `deliver` and `state` a TypeScript twin,
-    and let the service read the conversation store with `bun:sqlite`. The developer's direction for the industry
-    standard ([The stack](#where-state-lives-and-who-owns-it)) makes one owner in Python: the service asks it, and
-    no twin is built.
+11. **TypeScript twins.** communication.md and agentic.md give `effective`, `deliver` and `state` a TypeScript twin.
+    The developer's direction for the industry standard ([The stack](#where-state-lives-and-who-owns-it)) makes one
+    owner in Python: the service asks it, and no twin is built. The bridge rule stays as communication.md wrote it
+    ([The bridge rule](#the-bridge-rule)).
+12. **Who moves Stable at the checkpoint.** #848 moves Stable on the developer's yes or by a timed switch; #850, the
+    developer's later direction, has the Assistant make the checkpoint's move and announce it. #850 wins for the
+    checkpoint; after it, the developer picks #848's switch or their yes ([Part 5](#5-the-checkpoint-after-the-foundation)).
+13. **The rebuild's reach.** The epic and communication.md's rows covered the communication core; the developer
+    widened it to the whole product, bottom up. [The whole product](#the-whole-product-base-to-top) gives every
+    area a verdict, and the rows and #844 to #847 sit inside it.
 
 ## Not proven here
 

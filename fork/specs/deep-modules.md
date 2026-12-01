@@ -1368,8 +1368,9 @@ candidate's "Order" line. Where they and rebuild.md say different things about w
 "Where each module's steps land" names the layer of every step. Where this file names a row of communication.md's
 build order, rebuild.md's "Why this order" gives its layer.
 
-**Build in three lanes, and start with the two read-only first steps: Needs step 1 and the settings declaration.**
-Neither changes anything anyone sees. Each can be checked against today's answers before any reader or caller
+**Three lanes, by the files each owns; when each step starts is rebuild.md's.** Each lane's first step is
+read-only: Needs step 1 (rebuild.md's layer 3a) and the settings declaration (layer 3c, after the split). Neither
+changes anything anyone sees. Each can be checked against today's answers before any reader or caller
 moves. And everything else reads one of them.
 
 | Lane | In order | Its files | Why this order |

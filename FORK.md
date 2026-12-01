@@ -58,8 +58,8 @@ test rules. Its two exceptions to AGENTS.md:
   folder, never stop or restart the live Shepherdr, herdr-core or their agents. Every check runs on throwaway
   sessions and scratch roots (AGENTS.md: Tests).
 - **One module per shared concern.** Needs you, messages between agents, the Assistant and the person, settings,
-  landing, review rounds and starts each have one module with one interface (fork/specs/deep-modules.md names them
-  and the order they are built in). A feature uses that module and never builds a second path to the same thing: no
+  landing, review rounds and starts each have one module with one interface (fork/specs/deep-modules.md names them,
+  fork/specs/rebuild.md the order they are built in). A feature uses that module and never builds a second path to the same thing: no
   second writer of its record, no second rule for the same decision, no reader that works the answer out again from
   raw state. When the module can't carry a new need, the change goes into the module, in the same pull request.
   Where a module isn't built yet, a change in its area moves toward it and adds no new copy. Each built module has
