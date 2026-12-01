@@ -226,8 +226,9 @@ milestone "4 · Core rebuild", and that slice's own review is where the answer i
    merge that nothing recorded.
 4. **A saved setting could miss the agents running on it.** Slice: [7. Effective settings](#7-effective-settings),
    the write side ([agentic.md](agentic.md)). Required tests: a stop after the save and before the send is handed
-   over again on the next read, once, under the same id; and every key says whether a running task keeps its
-   brief's value or follows the live one.
+   over again on the next read, once, under the same id; and a change to any key, the five once kept from the
+   brief included, is enforced for a running task at once and told to its agent on its next turn
+   (communication.md's decision 5, decided 2026-12-01), while a task's own value still wins.
 5. **The Settings and Delivery slices waited on each other.** Slice: the same write side and its card. Required
    test: `change`, `answer` and the card pass on Needs alone, with none of lane C built; communication.md's slice
    13 comes after and changes only how they travel.
@@ -1216,7 +1217,7 @@ if something like this happens. And of course I need a way to undo this."
     ([decision 4](#decisions-for-the-person)): retire about 15.
   - **Nothing hidden** (the same decision; the person's words: "keep in mind shep is no blackbox/magic"):
     - every setting shows its effective value with its source, from `effective`'s `source` and `kept_from`, on the
-      page and in `setting get`. A value a running task keeps from its brief says so, beside what Settings says now;
+      page and in `setting get`. A value set on the task itself says so, beside what Settings says elsewhere;
     - a "Don't ask again" shows beside its setting, with Undo, which lifts it there
       ([decision 5](#decisions-for-the-person));
     - a change made while tasks run is enforced at once, and each running agent's row says whether it has the new
@@ -1464,7 +1465,8 @@ per shared concern").
   - its crash test (a stop after the file is saved) is answered by the record's own debt: a change line with no
     `told` line is handed to `deliver` again at the next read, under the same id;
   - its line that what Shepherdr enforces "follows the live value by construction (#527)" is turned round: #527
-    kept the brief's round cap, and five keys are kept from the brief while a task runs;
+    kept the brief's round cap, and five keys are kept from the brief while a task runs. Since the walkthrough
+    (communication.md's decision 5) that keeping is replaced: every key is live, and the agent is told;
   - its slice 13 says "after the Settings module": that is after this plan's settings slice 5, which needs no
     Delivery;
   - Approve becomes `settle` calling Settings' `answer`, applied once per proposal id;

@@ -644,29 +644,29 @@ second store has to agree with it:
     agent the change applies to has the message once, and the record has one change line and one `told` line;
   - stop it after `deliver` and before the `told` line: still once.
 
-**Which value a running task runs on.** Each schema row says it, in a field `while_running`: `brief` (the task
-keeps what its brief said until it ends) or `live` (it follows Settings). `effective` answers by it: for a `brief`
-key on a running task the value is the brief's, `source` is its brief, and `kept_from` says where that came from.
+**Which value a running task runs on: the live one.** communication.md's decision 5 (decided 2026-12-01,
+walkthrough 6 on #774) says a setting changed while tasks run is enforced at once. So every key is `live` for a
+running task: from the save, Shepherdr enforces the new value, and every running agent it applies to gets the newest
+value on its next turn. The task's page shows, per agent, whether it has it yet.
 
-- **Five keys are kept today, and stay kept:**
-  - Review and Review rounds (`brief_review`, #750 and #527: a running task's round cap follows its brief, not
-    the live setting; fork/specs/review-risk-final-check.md);
-  - When review isn't fully green, the Ask me first items and Ban risk (`landing.keep`, `landing.py:165-174`:
-    "what its brief said holds while it runs, a later change is for tasks added later").
-- **Why they stay:** the brief is what the agent was told. A gate that enforced another value than the brief
-  says breaks the brief's promise, which is the failure #527 fixed.
-- **Every other key's answer is read from the code when the schema is written** (step 1), never chosen anew. A
-  key the engine reads from Settings on each pass is `live`. What a start fixed (the agent, its model and
-  effort) changes at that agent's next start, and the task's page says so beside the new value.
-- **A change is enforced at once** (communication.md's decision 5, decided 2026-12-01, walkthrough 6 on #774).
-  From the save, Shepherdr enforces the new value for every `live` key, and every running agent it applies to gets
-  the newest value on its next turn. The task's page shows, per agent, whether it has it yet.
-- **A change to a kept key changes no running task's value.** So it owes those tasks' agents no message. It is
-  told to the project's Assistant, and to the agents of tasks whose value did change. A running task's page
-  says the value it runs on, "kept from its brief", and what Settings says now.
-- **Making a kept key live is the person's,** key by key: it changes what a running task's brief promised.
-  communication.md's decision 5 (a setting changed while tasks run, enforced at once) doesn't do it by itself:
-  the walkthrough decided how a change reaches running tasks, not which keys a brief keeps.
+- **#527's keep-from-brief rule is replaced by decision 6** (the walkthrough's number; communication.md's decision
+  5). Today five keys keep what a running task's brief said until it ends: Review and Review rounds (`brief_review`,
+  #750 and #527; fork/specs/review-risk-final-check.md), and When review isn't fully green, the Ask me first items
+  and Ban risk (`landing.keep`, `landing.py:165-174`). From this module on they follow Settings like every other key.
+  - **#527's reason still holds:** no agent loosens a running task's checks. Only the person changes these
+    switches (an agent can only propose: [the rule](#the-rule-an-agent-proposes-the-person-applies)), so a change
+    the gate enforces mid-task is always the person's own.
+  - **The brief's promise is kept by telling, not by freezing:** the agent gets the new value on its next turn,
+    so what it was told and what the gate enforces never stay apart.
+  - **Ban risk too:** a change to Ban risk while a task runs applies to that task's next landing decision at once,
+    and its agent is told on its next turn. This is the one place it is said.
+- **A task's own value still wins.** A value set on the task itself (`--set`, or a one-off word in chat, VISION.md's
+  "Switches") is the task's scope, and a change to the repo's, space's or Everywhere's value doesn't reach it. That
+  is scope, not a kept brief: `effective`'s `source` says "this task".
+- **What a start fixed (the agent, its model and effort) changes at that agent's next start,** and the task's page
+  says so beside the new value. It is the only exception, because a running agent can't change it.
+- **The schema has no `while_running` field.** `brief_review` and `landing.keep` go with the slice that makes these
+  keys live, with a test that a change of each mid-task is enforced at the next gate decision and told once.
 
 **Undo turns back one change, and only the last one to that key there.**
 
@@ -839,12 +839,12 @@ again "a setting of its own". Here the record is the Settings module's:
 Nothing the person sees differs: one card, three answers, each undone from Settings. communication.md's next edit
 takes this in ([deep-modules.md](deep-modules.md#what-communicationmd-settled)).
 
-**A second difference: which value a running task runs on.** communication.md says what Shepherdr itself enforces
-"follows the live value by construction (#527)". #527 went the other way: a running task keeps its brief's
-round cap, and four more keys are kept the same way today
-([above](#solution-one-command-over-effective-settings)). Its rule for who is told ("each running worker and
-reviewer whose effective value changed") is right as it stands once `effective` answers per key: a change to a
-kept key changes no running task's value. Its next edit takes this in too.
+**A second difference, now settled: which value a running task runs on.** This plan kept five keys from a
+running task's brief, as #527 and `landing.keep` do today. The walkthrough's decision 6 (communication.md's
+decision 5, 2026-12-01) replaced that: every key is live for a running task, its agent is told on its next turn,
+and only a task's own value and what a start fixed stand apart
+([above](#solution-one-command-over-effective-settings)). communication.md's rule for who is told ("each running
+worker and reviewer whose effective value changed") is right as it stands.
 
 ### Files
 
