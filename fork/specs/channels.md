@@ -76,7 +76,9 @@ repo's `.git`), and the scheduler's maintenance round. A `test/test_repo.py` rul
 
 **Insiders' templates are safe from Stable's rename pass:** Stable's old code rewrites old command names (such as
 `herdr-task`) in every template in herdr-core's shared folder. No template Insiders writes contains a name that pass
-rewrites; a test runs every Insiders template through the rename pass's own rewrite and expects it unchanged.
+rewrites: a test runs every Insiders template through the rename pass's own rewrite and expects it unchanged, and the
+install step runs the same check on every `insiders-*` file in the folder, edited ones too, before it swaps `current`.
+A rewrite would only turn an old name into its new one anyway, which is harmless.
 
 **The same root everywhere:** `layout.py` already writes its paths into the shell (`layout.SH`) and into the one-file
 helpers (`layout.PY`, `bin/sync-shared`), and `core/paths.js` reads them for the service and the web build. Each gets
@@ -138,7 +140,8 @@ would send every session to one core: refused, nothing changed), no inherited `H
 `HC_TERMINAL_ID` or `HC_TERMINAL_SOCKET` crosses (dropped by `layout.channel_env()`), and the core answers with the
 id Insiders recorded. **First boot:** when Insiders has no recorded id, its own command
 (`<root>/bin/shepherdr insiders core-start`) starts the core after the socket and variable checks, from a clean
-environment (only `HOME`, `USER`, `PATH`, `LANG` and `HC_SESSION=shepherdr-insiders`), then records the id from that
+environment (only `HOME`, `USER`, `PATH`, `LANG`, `HC_SESSION=shepherdr-insiders`, and the same resolved
+`XDG_RUNTIME_DIR`, `XDG_STATE_HOME` and `XDG_CONFIG_HOME` every later call uses), then records the id from that
 session's `core.json`; every later call checks it. The runtime guard (`base.home_problem()`) then takes
 the app home `layout.py` resolves for the channel as its own, not as a foreign one.
 
@@ -192,7 +195,9 @@ places themselves stay in `layout.py`.
 - **Releases and a `current` link,** as Capistrano and most deploy tools do: the installer writes the whole new
   install into `<root>/releases/<commit>` and marks it complete, then makes `current` point at it in one step (a new
   link at a temporary name, renamed over `current`). `current` always names a whole release: there is no moment
-  without one. A release never marked complete (a crash, a reboot) is removed by the next run; until a first release
+  without one. A release never marked complete (a crash, a reboot) is removed by the next run; one that `current` already names but
+  that never passed activation (service and scheduler started, health) is finished by the next run, or `current` is
+  pointed back at the last healthy release and both are started again; until a first release
   is complete, Insiders has no `current` and nothing of it runs. The commands and the unit name only `<root>/current`.
   The last three releases are kept.
 - **Health:** Insiders' service on 127.0.0.1:7789 says it is Insiders (its marker) and names its core's session, and
