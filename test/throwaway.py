@@ -234,14 +234,18 @@ class Service:
         self.root = short_dir("shep-svc-")
         d = lambda *p: os.path.join(self.root, *p)  # noqa: E731
         self.bin, self.data, self.store, self.settings = d("bin"), d("data"), d("store"), d("settings.json")
-        # Shepherdr's folders, and Herdr's app home (the service's chat files: attachments, first messages, asks)
-        self.shep, self.app = d("shepherdr"), d("herdr-app")
-        for p in (self.bin, self.data, self.store, self.shep, self.app):
+        # Shepherdr's folders
+        self.shep = d("shepherdr")
+        for p in (self.bin, self.data, self.store, self.shep):
             os.makedirs(p)
         with open(self.settings, "w") as f:
             f.write("{}\n")
         # its core's sockets: a short folder of its own (shepherdr-task's throwaway switch needs one: base.throwaway_problem)
         self.run_dir = short_dir("shep-svr-")
+        # Herdr's app home (the service's chat files: attachments, first messages, asks), inside the runtime folder:
+        # the only app home of its own the switch lets its agents' shepherdr-task run hc with (base.own_app_home)
+        self.app = os.path.join(self.run_dir, "herdr-app")
+        os.makedirs(self.app)
         self.state = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(self.home, ".local", "state"),
                                   "herdr-core", self.session)
         # only a state folder it makes is its own to remove

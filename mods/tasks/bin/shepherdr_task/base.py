@@ -280,7 +280,8 @@ def core_problem():
 # throwaway one: herdr-core's runtime folder (XDG_RUNTIME_DIR, where each session's socket is) is the test's own, not
 # the account's, so any session named from here, the old one carry_over.py reads included, lands on a core in it;
 # HC_SOCKET and HC_TERMINAL_SOCKET, when set, are in it too; herdr-core's config pins no one socket; HERDR_APP_HOME is
-# the account's or unset; SHEPHERDR_SESSION is a throwaway name. herdr-app stays refused (guard).
+# unset or a folder inside that runtime folder (own_app_home); SHEPHERDR_SESSION is a throwaway name. herdr-app stays
+# refused (guard).
 THROWAWAY = "SHEPHERDR_TASK_THROWAWAY"
 LIVE_SESSIONS = ("shepherdr", "default")
 
@@ -315,9 +316,19 @@ def throwaway_problem():
     if pinned_socket():
         return f"herdr-core's config ({hc_config()}) pins one socket for every session"
     app = env.get("HERDR_APP_HOME")
-    if app and not _same(app, os.path.join(real_home(), ".config", "herdr-app")):
-        return f"HERDR_APP_HOME is {app}"
+    if app and not own_app_home(app, run):
+        return f"HERDR_APP_HOME is {app}, not a folder inside the throwaway runtime folder {run}"
     return None
+
+
+def own_app_home(app, run):
+    """Whether HERDR_APP_HOME is a throwaway's own Herdr app home (Feedback 1014d6bb46: test/throwaway.py's service
+    gives its agents one, for their chat asks and attachments, and its Assistant couldn't add a task there): strictly
+    inside the test's own runtime folder, resolved (a symlink out of it is out), never the account's real app folder,
+    and never in a runtime folder that holds it."""
+    real_app = os.path.realpath(os.path.join(real_home(), ".config", "herdr-app"))
+    a, r = os.path.realpath(app), os.path.realpath(run)
+    return a != r and _inside(a, r) and a != real_app and not _inside(real_app, r)
 
 
 def home_problem():
