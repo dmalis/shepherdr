@@ -16,9 +16,17 @@ const store = new Map<string, string>()
 g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) }
 g.isSecureContext = true
 let requests = 0
+// WebKit's WakeLockManager: one display lock under every handle, taken when the first handle is added and let go
+// when the last one goes. A new handle taken while an old one lives refreshes nothing.
+let displayLocks = 0
+// while set, a request waits for it before answering (one still pending when a tap comes)
+let gate: Promise<void> | null = null
 Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => {
   requests++
-  if (answer !== 'hold') throw Object.assign(new Error('refused'), { name: answer })
+  const mine = answer
+  if (gate) await gate
+  if (mine !== 'hold') throw Object.assign(new Error('refused'), { name: mine })
+  if (!asked.some((l) => !l.released)) displayLocks++
   const on: (() => void)[] = []
   const l: Fake = {
     released: false,
@@ -167,7 +175,7 @@ test('a browser that lets go as soon as it holds is not asked again and again: a
   }
   expect(requests - n).toBeLessThan(10)
   expect(held()).toBe(0)
-  expect(awakeNote()).toBe('Not on yet: this browser needs a tap first, anywhere in the app')
+  expect(awakeNote()).toBe('This browser keeps letting go of it: tap anywhere to try again')
   events.get('pointerup')?.()
   await tick()
   expect(held()).toBe(1)
@@ -182,16 +190,18 @@ test('nothing shows while it holds, and nothing while it is off', async () => {
   await fresh()
 })
 
-test('the microphone starting or stopping asks for a new lock, then lets the old one go', async () => {
+test('the microphone starting or stopping takes the display lock afresh: the old lock goes, then a new one holds', async () => {
   setAwake(true)
   await tick()
   const old = asked.at(-1)!
-  const n = asked.length
+  const n = displayLocks
   keepAwakeAgain()
   await tick()
-  expect(asked.length).toBe(n + 1)
+  await tick()
   expect(old.released).toBe(true)
   expect(held()).toBe(1)
+  // a new display lock under it, not the same one handed from handle to handle
+  expect(displayLocks).toBe(n + 1)
   await fresh()
 })
 
@@ -202,14 +212,35 @@ test('the microphone asks nothing while the switch is off', async () => {
   expect(requests).toBe(n)
 })
 
-test('a new lock the microphone asked for that is refused keeps the old one', async () => {
+test('a fresh lock the microphone asked for that is refused says so, and the next tap holds the screen again', async () => {
   setAwake(true)
   await tick()
-  const old = asked.at(-1)!
   answer = 'NotAllowedError'
   keepAwakeAgain()
   await tick()
-  expect(old.released).toBe(false)
+  await tick()
+  expect(held()).toBe(0)
+  expect(awakeNote()).toBe('Not on yet: this browser needs a tap first, anywhere in the app')
+  answer = 'hold'
+  events.get('pointerup')?.()
+  await tick()
+  expect(held()).toBe(1)
+  await fresh()
+})
+
+test('a tap while a request without one is still pending asks again itself: the first tap is not lost', async () => {
+  await fresh()
+  let open = () => {}
+  gate = new Promise((r) => (open = r))
+  answer = 'NotAllowedError'
+  setAwake(true) // pending, outside a tap: it will be refused
+  answer = 'hold'
+  events.get('pointerup')?.()
+  open()
+  gate = null
+  await tick()
+  await tick()
+  expect(held()).toBe(1)
   expect(awakeNote()).toBeNull()
   await fresh()
 })

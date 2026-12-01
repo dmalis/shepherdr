@@ -367,13 +367,14 @@ export function dictate(end: (text: string | null) => void, fail: (why: string) 
   }
   // the microphone and the wave stop as soon as you're done: only the writing is left
   const quiet = () => {
-    // #737: the microphone stopping asks Keep the screen on for a fresh lock (iOS's audio changes over)
-    if (hearing && mic) keepAwakeAgain()
+    const heard = hearing && !!mic
     hearing = false
     if (poll) clearInterval(poll)
     if (giveUp) clearTimeout(giveUp)
     poll = giveUp = null
     mic?.getTracks().forEach((t) => t.stop())
+    // #737: once the microphone has stopped, Keep the screen on takes its lock afresh (iOS's audio changes over)
+    if (heard) keepAwakeAgain()
     ctx?.close().catch(() => undefined)
     ctx = null
     level = null
