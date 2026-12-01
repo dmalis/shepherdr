@@ -27,7 +27,7 @@ from unittest import mock  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import installworld  # noqa: E402
 import syncworld  # noqa: E402
-from sync import gate, install, merged, state  # noqa: E402
+from sync import gate, install, merged, release, state  # noqa: E402
 from sync.state import Refused  # noqa: E402
 
 GREEN = syncworld.GREEN
@@ -137,6 +137,40 @@ class Settle(syncworld.World):
         self.assertEqual((st["phase"], st["candidate"], st["run"]["path"]), ("settled", self.main0, "install-merged"))
         self.assertEqual(install.policy(st, self.RUN), "ours")
         self.assertEqual(install.policy(st, "SYNC-9"), None, "another run's state is no policy")
+
+    def last_sync_on_main(self, record):
+        git = syncworld.git
+        git(self.ours, "pull", "-q", "--no-rebase", "origin", "main")
+        self.write(self.ours, "fork/sync/last-sync.json", record)
+        self.write(self.ours, "a.txt", "one, ours again\n")       # a shipped change, so it installs
+        tip = self.commit(self.ours, "the last sync's record")
+        git(self.ours, "push", "-q", "origin", "main")
+        git(self.space, "config", "--remove-section", f"url.{self.up}")     # upstream out of reach
+        git(self.space, "config", f"url.{os.path.join(self.tmp, 'gone.git')}.insteadOf", syncworld.UPSTREAM_URL)
+        return tip
+
+    def test_our_merges_install_with_upstream_out_of_reach_from_the_last_sync_record(self):
+        """The fork stopped syncing (#841): main's release comes from fork/sync/last-sync.json, never upstream's tags."""
+        tip = self.last_sync_on_main(json.dumps({"tag": "v3.2.21", "sha": self.v21}))
+        with self.assertRaises(Refused, msg="upstream must be out of reach for this test"):
+            release.releases(self.wt)
+        out = self.settle()
+        self.assertEqual((out["path"], out["candidate"]), ("install-merged", tip))
+        self.assertEqual(out["release"], {"tag": "v3.2.21", "sha": self.v21})
+
+    def test_a_last_sync_record_that_cant_be_read_stops(self):
+        self.last_sync_on_main("{not json")
+        with self.assertRaises(Refused) as e:
+            self.settle()
+        self.assertEqual(e.exception.fields.get("outcome"), "stop")
+        self.assertIn("last-sync.json can't be read", e.exception.why)
+
+    def test_the_repos_last_sync_record_is_the_release_main_holds(self):
+        """The record this repo ships names v3.2.31 and a full commit SHA."""
+        with open(os.path.join(ROOT, "fork", "sync", "last-sync.json")) as f:
+            rec = json.load(f)
+        self.assertEqual(rec["tag"], "v3.2.31")
+        self.assertRegex(rec["sha"], r"^[0-9a-f]{40}$")
 
     def test_only_paths_that_install_nothing_are_skipped(self):
         self.edit(baseline={"sha": self.main0})

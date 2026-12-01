@@ -431,5 +431,5 @@ def run(repo, candidate, since, tag, release_tag, gh, dry_run=False, cfg_hostnam
 
 
 def release_in(repo, candidate):
-    rel = next((x for x in release.releases(repo) if is_ancestor(repo, x["sha"], candidate)), None)
+    rel = release.release_in(repo, candidate)
     return rel["tag"] if rel else None

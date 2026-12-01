@@ -1,6 +1,6 @@
 ---
 name: upstream-issue
-description: Follow the person's open issues on upstream Shepherdr until they close, and take upstream's fix when it has one. Use when one of those issues gets a reply or closes, when asked about them, or when upstream already has a fix we carry or need.
+description: Follow the person's open issues on upstream Shepherdr until they close, and build upstream's fix here when it has one. Use when one of those issues gets a reply or closes, when asked about them, or when upstream already has a fix we need.
 ---
 
 # The person's upstream issues
@@ -24,15 +24,14 @@ problem the person finds that upstream might share is filed on dmalis/shepherdr 
 
 ## Following them
 
-- **The "Watch upstream issues" schedule** reads them every 4 hours, with upstream's new releases, and tells this
-  space's Assistant what changed. **Each sync's report** lists the ones closed or answered since the last sync
-  (upstream-sync skill, step 3).
+- **The "Watch upstream issues" schedule** reads them every 4 hours and tells this space's Assistant what changed.
+  Upstream's new releases are read by the "Read upstream releases" schedule (upstream-releases skill).
 - **The author asks something or proposes another way:** rethink it with the shaping-a-request skill (step 4):
   1. Open an issue here labelled `decision`: the person's need, the author's reasoning, both ways tried on the
      current release, the cost of carrying ours, and your recommendation.
   2. Ask the person one question: "Upstream's way", "Ours", or the third way you found. Their reply, if the author
      asked them something, goes as above.
-  3. If the answer is upstream's way, the sync drops our patch.
+  3. If the answer is upstream's way, a task builds theirs here in place of ours (fork-patch skill, step 4).
 - **Closed with a fix:** see "Upstream already has it". The issue leaves the list; nothing is posted.
 - **Closed without a fix:** our patch stays. If we haven't built it yet and the person still needs it, build it
   here (fork-patch skill), shaped by the author's reasons. Our issue gets a comment "declined upstream", with
@@ -40,15 +39,13 @@ problem the person finds that upstream might share is filed on dmalis/shepherdr 
 
 ## Upstream already has it
 
-The upstream check (fork-patch skill, step 1) and each sync (upstream-sync skill, step 3) find these, whoever filed
-the problem.
-- **In a release:** take theirs. Nothing to build; show the person how to use it, or that the next sync brings it.
-  A patch of ours for the same thing is dropped in the sync, and its issue gets `fixed-upstream`. Keep ours only
-  where it is clearly better for the person, cut down to a small addition on top of theirs, and say on its issue
-  why.
-- **On upstream's main, not released yet:** write no fix of our own; the release brings it. Only if it hurts now,
-  carry upstream's own commit as a temporary patch (`git cherry-pick -x`), labelled `fixed-upstream`; the release
-  replaces it.
+The upstream check (fork-patch skill, step 1) and each release read (upstream-releases skill) find these, whoever
+filed the problem. Nothing of upstream's merges in, so their fix reaches the person only when we build it here:
+- **We have the problem too:** an issue here (the upstream-releases skill files a released one), built from
+  upstream's commit or approach (fork-patch skill, step 4). A fix still only on upstream's main is taken the same way
+  when it hurts now; otherwise its release brings it to the upstream-releases skill.
+- **Ours already does it:** keep ours. Change it toward theirs only where theirs is clearly better for the person,
+  and say why on its issue.
 
 ## Naming upstream issues
 
