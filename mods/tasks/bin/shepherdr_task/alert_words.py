@@ -39,7 +39,5 @@ def refusal(title, body, choices, refs):
 def label_body(body, ref):
     """The body as the label shows it. ref: the task whose card keeps all of it (a hand-up), else None (refusal() kept
     such a body within LABEL_MAX)."""
-    if len(body) <= LABEL_MAX or not ref:
-        return body
-    tail = f" (cut; all of it: shepherdr-task show {ref})"
-    return body[:max(0, LABEL_MAX - len(tail))].rstrip() + tail
+    from .whole_words import shown
+    return shown(body, LABEL_MAX, ref) if ref else body

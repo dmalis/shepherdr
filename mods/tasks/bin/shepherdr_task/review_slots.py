@@ -319,7 +319,7 @@ def begin(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
                 raise Fail(f"{cli(x.get('agent'))} still can't review here: {why} Nothing was started; tell the person.")
         for x, (cmd, _, model) in zip(go, cmds):
             h.pop(x.get("agent"), None)
-            x.update(command=cmd, model=model, go_ahead=go_ahead[:2000])
+            x.update(command=cmd, model=model, go_ahead=go_ahead)   # whole (dmalis/shepherdr#598)
             x.pop("why", None)
         t["review_held"] = h
     for x in rnd["slots"]:
@@ -369,7 +369,7 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
         sl.update(state="starting", launch=lid, name=name, at=now(), tries=int(sl.get("tries") or 0) + 1,
                   tried=(sl.get("tried") or [])[-4:] + [lid], covered=covered_words(t, wt, rnd["sha"], last))
         if go_ahead:
-            sl["go_ahead"] = go_ahead[:2000]
+            sl["go_ahead"] = go_ahead   # whole (dmalis/shepherdr#598)
         _save(s)
         try:
             row = rr.start(s, t, wt, rnd["sha"], rnd["round"], rounds, rnd.get("context"), rnd.get("note"),

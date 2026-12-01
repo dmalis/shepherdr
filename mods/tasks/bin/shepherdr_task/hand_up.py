@@ -35,7 +35,10 @@ def choices_of(raw):
                        f"has {len(c)}. Shorten it and put the detail in the question. Nothing was asked.")
         if c and c not in out:
             out.append(c)
-    return out[:MAX_CHOICES]
+    if len(out) > MAX_CHOICES:
+        raise Fail(f"A card holds at most {MAX_CHOICES} choices, and this one has {len(out)}. Keep the {MAX_CHOICES} that "
+                   "matter and say the rest in the question. Nothing was asked.")
+    return out
 
 
 def waits_of(raw):

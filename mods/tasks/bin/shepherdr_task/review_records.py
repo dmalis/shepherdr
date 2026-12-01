@@ -674,7 +674,7 @@ def unconfirmed(s, t, launch, sha, round_no, final, go_ahead=None):
     t.setdefault("review_launches", []).append(
         {"id": launch, "sha": sha, "round": round_no, "agent": rv.get("agent") or "claude",
          "name": f"{s.ref(t).lower()}-review", "at": now(), "state": "failed", "why": "unconfirmed", "unsure": True,
-         **({"final": True} if final else {}), **({"go_ahead": go_ahead[:2000]} if go_ahead else {})})
+         **({"final": True} if final else {}), **({"go_ahead": go_ahead} if go_ahead else {})})   # whole (#598)
     del t["review_launches"][:-20]
     s.dirty = True
 
@@ -963,7 +963,7 @@ def cmd_reviewed(args):
                         out.update(failed="unconfirmed", refused=True, head=head)
                     if row:
                         if go_ahead:
-                            row["go_ahead"] = go_ahead[:2000]   # the person's words it was started again on, kept with it
+                            row["go_ahead"] = go_ahead   # the person's words it was started again on, kept with it whole (#598)
                         text = (f"{s.name(t)}: started your reviewer {row['name']} on commit {head[:7]} ({which}, "
                                 f"not recorded yet). Wait for it with {wait_line(row['name'], ht)}, then run {again} "
                                 "again: Herdr records its own findings.")

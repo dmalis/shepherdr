@@ -72,6 +72,19 @@ test("a deadline escalation, then a hand-up of the same wait: still one alert", 
   expect(pushChanges(first.alerts, asked.alerts, 1)).toEqual([]);
 });
 
+test("dmalis/shepherdr#598: a hand-up's notification shortened for a watch says where all of it is", () => {
+  const why = Array.from({ length: 250 }, (_, i) => `w${String(i).padStart(4, "0")}`).join(" ") + ".";
+  const up = { at: NOW - min, what: "Pick one database", why, lead: "w-SHOP-7" };
+  const x = at(snapOf([task("SHOP-7", { ref: "SHOP-7", wait: rec("w-SHOP-7", { up }) })]));
+  const [push] = x.pushes;
+  expect(push.body.endsWith(" (cut; all of it: shepherdr-task show SHOP-7)")).toBe(true);
+  expect(push.body.length).toBeLessThanOrEqual(80);
+  expect(push.body.startsWith("Pick one database. w0000")).toBe(true);
+  // the bell keeps it whole; nothing of the marker's bookkeeping goes to a device
+  expect(push.full?.body).toBe(`Pick one database. ${why}`);
+  expect("whole" in push).toBe(false);
+});
+
 test("one question over two tasks: one action, one card, one alert, both tasks under Needs you", () => {
   const up = { at: NOW - min, what: "Pick one database for both", lead: "w-SHOP-5" };
   const x = at(snapOf([task("SHOP-5", { wait: rec("w-SHOP-5", { up }) }), task("SHOP-6", { wait: rec("w-SHOP-6", { up }) })]));

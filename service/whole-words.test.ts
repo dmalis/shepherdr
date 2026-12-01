@@ -6,6 +6,7 @@ import { CARD_MAX, shown } from "./whole-words.ts";
 import { handUpOf } from "./wait-record.ts";
 import { answerTooLong, ANSWER_MAX } from "./answer-size.ts";
 import { taskFacts } from "./applies.ts";
+import { typedAskOf } from "./typed-ask.ts";
 
 const LONG = Array.from({ length: 250 }, (_, i) => `w${String(i).padStart(4, "0")}`).join(" ") + ".";
 const MARK = " (cut; all of it: shepherdr-task show SHOP-3)";
@@ -24,6 +25,13 @@ test("a hand-up's card keeps its question and its why whole", () => {
   expect(handUpOf({ at: 5, what: `Choose ${LONG}`, lead: "w1", why: LONG }, "SHOP-3")).toEqual({ at: 5, what: `Choose ${LONG}`, lead: "w1", why: LONG });
   // past what any command writes (it refuses first), the card still says where the rest is
   expect(handUpOf({ at: 5, what: "Pick", lead: "w1", why: "y".repeat(CARD_MAX + 1) }, "SHOP-3")!.why!.endsWith(MARK)).toBe(true);
+});
+
+test("a choice reaches its card whole, also one of emoji (a tap sends it as the answer)", () => {
+  // 31 characters by shepherdr-task's count (it allows 40), 42 UTF-16 units: a slice to 40 cut it to 20 emoji
+  const keep = `${"🧹".repeat(21)} keep logs`;
+  expect(handUpOf({ at: 5, what: "Pick", lead: "w1", choices: [keep, "Drop them"] })!.choices).toEqual([keep, "Drop them"]);
+  expect(typedAskOf({ id: "a1", at: 5, q: `Which? ${"🧹".repeat(150)}`, choices: [`${"🧹".repeat(40)}`] }, true)).toMatchObject({ q: `Which? ${"🧹".repeat(150)}`, choices: ["🧹".repeat(40)] });
 });
 
 test("an On hold card keeps its Assistant's words whole, lines and all; its row lines say where the rest is", () => {

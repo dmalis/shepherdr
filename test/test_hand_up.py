@@ -32,11 +32,14 @@ class Mark(unittest.TestCase):
                                            "choices": ["In place", "Copy then swap"], "lead": "w1", "alert": "a1"})
 
     def test_choices_are_short_and_at_most_four(self):
-        self.assertEqual(hand_up.choices_of(["a", " ", "b", "c", "d", "e"]), ["a", "b", "c", "d"])
+        self.assertEqual(hand_up.choices_of(["a", " ", "b", "c", "d", "d"]), ["a", "b", "c", "d"])
         self.assertEqual(hand_up.choices_of(["x" * hand_up.CHOICE_MAX]), ["x" * hand_up.CHOICE_MAX])
-        # dmalis/shepherdr#598: a longer one is refused (a picked chip is the answer its agent gets), never cut
+        # dmalis/shepherdr#598: a longer one, or a fifth, is refused (a picked chip is the answer its agent gets), never
+        # cut or dropped
         with self.assertRaisesRegex(Fail, "at most 40 characters.*has 200.*Nothing was asked"):
             hand_up.choices_of(["x" * 200])
+        with self.assertRaisesRegex(Fail, "at most 4 choices, and this one has 5.*Nothing was asked"):
+            hand_up.choices_of(["a", "b", "c", "d", "e"])
 
     def test_a_late_hand_up_writes_nothing(self):
         over = task(1, "w1", outcome={"how": "moved-on", "at": 2})

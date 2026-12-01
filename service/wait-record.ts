@@ -30,7 +30,8 @@ export function handUpOf(raw: unknown, ref?: string): HandUp | undefined {
   const at = Number(u.at), what = typeof u.what === "string" ? shown(u.what.trim(), CARD_MAX, ref) : "";
   if (!Number.isFinite(at) || at <= 0 || !what || typeof u.lead !== "string" || !u.lead) return undefined;
   const why = typeof u.why === "string" ? shown(u.why.trim(), CARD_MAX, ref) : "";
-  const choices = Array.isArray(u.choices) ? [...new Set(u.choices.filter((c): c is string => typeof c === "string").map((c) => c.trim().slice(0, 40)).filter(Boolean))].slice(0, 4) : [];
+  // each choice whole: a tap sends it as the answer, and shepherdr-task refuses one past its limit (hand_up.choices_of)
+  const choices = Array.isArray(u.choices) ? [...new Set(u.choices.filter((c): c is string => typeof c === "string").map((c) => c.trim()).filter(Boolean))].slice(0, 4) : [];
   const settled = Number(u.settled);
   // dmalis/shepherdr#617: which of its choices Herdr does itself on this wait (shepherdr_task/overrides.py bind_acts)
   const acts = Object.fromEntries(Object.entries(u.acts && typeof u.acts === "object" ? u.acts as Record<string, unknown> : {})

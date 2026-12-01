@@ -20,8 +20,11 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 
 import test_answer_first  # noqa: E402  (its class reused below, never imported by name: it would run here too)
 import test_hand_up  # noqa: E402
+import test_review_records  # noqa: E402
 
 from shepherdr_task import alert_words, hand_up, landing, review_decide, review_without, wait_record  # noqa: E402
+# imported before any test patches feedback.problems: feedback_ship binds it at import, and would keep the fake
+from shepherdr_task import feedback, feedback_post, feedback_ship  # noqa: E402,F401
 from shepherdr_task.base import Fail  # noqa: E402
 
 # 1,500 characters of plain words, one space apart (what " ".join(x.split()) keeps as it is)
@@ -79,16 +82,20 @@ class WordsReachTheWorkerWhole(unittest.TestCase):
         self.assertIn(f"on hold for the person: {LONG}. Say ready again", self.reached())
         self.assertEqual(self.show()["landing_decision"]["words"], LONG)
 
-    def test_a_typed_answer_reaches_the_worker_whole(self):
-        # pinned (it was whole before too): the plain answer to a typed wait
+    def test_a_typed_answer_reaches_the_worker_and_the_task_whole(self):
+        # the worker had it whole before too; the task kept none of it
         self.answer(LONG)
         self.assertIn(f'wait="{WAIT}">{LONG}</shepherdr-answer>', self.reached())
+        [said] = self.show()["said_to"]
+        self.assertEqual((said["how"], said["wait"], said["words"]), ("answer", WAIT, LONG))
 
-    def test_a_reply_reaches_the_worker_whole(self):
-        # pinned (it was whole before too): the person's reply box
+    def test_a_reply_reaches_the_worker_and_the_task_whole(self):
+        # the person's reply box: the worker had it whole before too; the task kept none of it
         with mock.patch.object(self.news, "person_send", self.w.plain):   # the person's words go in at once
             self.run_cmd(self.commands.cmd_reply, id=self.ref, text=LONG)
         self.assertIn(LONG, self.reached())
+        [said] = self.show()["said_to"]
+        self.assertEqual((said["how"], said["by"], said["words"]), ("reply", "person", LONG))
 
 
 class AnAlertIsRefusedOrWhole(unittest.TestCase):
@@ -106,6 +113,13 @@ class AnAlertIsRefusedOrWhole(unittest.TestCase):
         self.assertLessEqual(len(body), alert_words.LABEL_MAX)
         self.assertTrue(LONG.startswith(body.split(" (cut;")[0]))
 
+    def test_the_labels_marker_names_the_task_whose_card_keeps_it(self):
+        # two tasks named, only SD-2's wait asked for: SD-1's card holds nothing, so the label must send you to SD-2
+        self.alert("Choose a migration plan", task=["SD-1", "SD-2"], wait=["w2"], body=LONG)
+        self.assertNotIn("up", self.tasks["1"]["wait"])
+        self.assertEqual(self.tasks["2"]["wait"]["up"]["why"], LONG)
+        self.assertTrue(self.label()["body"].endswith(" (cut; all of it: shepherdr-task show SD-2)"), self.label()["body"])
+
     def test_a_short_body_is_on_the_label_as_it_is(self):
         self.alert("Choose", task=["SD-1"], wait=["w1"], body="Two plans, both tested")
         self.assertEqual(self.label()["body"], "Two plans, both tested")
@@ -114,7 +128,8 @@ class AnAlertIsRefusedOrWhole(unittest.TestCase):
         for kw, said in (({"title": "x" * 121, "task": ["SD-1"]}, "at most 120 characters"),
                          ({"title": "Disk nearly full", "body": "y" * 301}, "at most 300 characters"),
                          ({"title": "Choose", "task": ["SD-1"], "body": "z" * 4001}, "at most 4000 characters"),
-                         ({"title": "Choose", "task": ["SD-1"], "choice": ["c" * 41]}, "at most 40 characters")):
+                         ({"title": "Choose", "task": ["SD-1"], "choice": ["c" * 41]}, "at most 40 characters"),
+                         ({"title": "Choose", "task": ["SD-1"], "choice": list("abcde")}, "at most 4 choices")):
             with self.subTest(kw), self.assertRaisesRegex(Fail, said):
                 self.alert(**kw)
             self.assertEqual(self.labels, [], "nothing sent")
@@ -161,10 +176,90 @@ class StoredWordsStayWhole(unittest.TestCase):
         hand_up.mark([t], "a1", "Choose " + LONG, LONG)
         self.assertEqual((t["wait"]["up"]["what"], t["wait"]["up"]["why"]), ("Choose " + LONG, LONG))
 
+    def test_a_landing_follow_up_reaches_feedback_and_its_draft_whole(self):
+        import argparse
+        import contextlib
+        rows = {}
+
+        @contextlib.contextmanager
+        def problems():
+            yield rows
+        t = {"id": 1, "space": "sp1"}
+        f = {"state": "intent", "finding": LONG, "head": "a" * 40}
+        with mock.patch.object(feedback, "problems", problems):
+            self.assertTrue(landing._advance(self.S(), t, f))
+        p = rows[f["key"]]
+        # the headline fits Feedback's line and says where all of it is; the details keep every word
+        self.assertTrue(p["line"].endswith(" (cut; all of it: shepherdr-task show SD-1)"), p["line"])
+        self.assertLessEqual(len(p["line"]), feedback.LINE_MAX)
+        self.assertIn(LONG, p["details"])
+        self.assertIn(LONG, p["reports"][-1]["details"])
+        args = argparse.Namespace(**{k: None for k in ("title", "goal", "happened", "tried", "expected", "repro", "comment", "surface")})
+        with mock.patch.object(feedback, "environment", lambda *a: {}):
+            draft = feedback_post.compose(p, f["key"], p["line"], args, {}, None)
+        self.assertIn(LONG, draft["body"])
+
     def test_the_labels_display_marker(self):
         self.assertEqual(alert_words.label_body("short", "SD-1"), "short")
         cut = alert_words.label_body(LONG, "SD-1")
         self.assertEqual((len(cut) <= alert_words.LABEL_MAX, cut.endswith("(cut; all of it: shepherdr-task show SD-1)")), (True, True))
+
+
+class ThePersonsGoAheadIsKeptWhole(unittest.TestCase):
+    """`reviewed --go-ahead "<their own words>"`: the person's words a refused reviewer is started again on are kept on
+    its launch whole (they were cut to 2,000 characters, silently), in a code round, a design round and a round of
+    several reviewers. On test_review_records' throwaway repo, task and fakes (its setUp and helpers reused)."""
+    _r, _d, _e = (test_review_records.ReviewedStartsAndRecords, test_review_records.IssuesRestartsRefusalsAndDesign,
+                  test_review_records.EachReviewerOnItsOwn)
+    setUp, git, commit, reviewed, answer = _r.setUp, _r.git, _r.commit, _r.reviewed, _r.answer
+    design, two, rows, slot_answer = _d.design, _e.two, _e.rows, _e.answer
+    del _r, _d, _e
+    WORDS = LONG + " " + LONG   # 3,001 characters
+
+    def test_a_code_round(self):
+        self.commit("fixed")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], None, end="error")
+        self.reviewed()
+        self.reviewed(go_ahead=self.WORDS)
+        self.assertEqual(self.task["review_launches"][-1]["go_ahead"], self.WORDS)
+
+    def test_a_start_hc_never_confirmed(self):
+        from shepherdr_task import review_records
+
+        def unsure(*a, **k):
+            raise review_records.Unsure("hc run gave no address.")
+        self.commit("fixed")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], None, end="error")
+        self.reviewed()
+        with mock.patch.object(review_records, "start", unsure):
+            self.reviewed(go_ahead=self.WORDS)
+        row = self.task["review_launches"][-1]
+        self.assertEqual((row["why"], row["go_ahead"]), ("unconfirmed", self.WORDS))
+
+    def test_a_design_round(self):
+        self.commit("base")
+        d = self.design()
+        self.reviewed(design=d)
+        self.answer(self.task["review_launches"][-1], None, end="error")
+        self.reviewed(design=d)
+        self.reviewed(design=d, go_ahead=self.WORDS)
+        self.assertEqual(self.task["review_launches"][-1]["go_ahead"], self.WORDS)
+
+    def test_a_round_of_several_reviewers(self):
+        self.live = {"codex": ("codex -m a", None, "a"), "claude": ("claude -m b", None, "b")}
+        p = mock.patch("shepherdr_task.review_slots.live_command", lambda s, t, a: self.live.get(a, (None, "not here.", None)))
+        p.start()
+        self.addCleanup(p.stop)
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.slot_answer(r[1], "Risky change: no\nVerdict: nothing to fix")
+        self.hc.terms[r[2]["address"]].update(state="finished")   # it ended with no answer: the person's
+        self.reviewed()
+        self.reviewed(go_ahead=self.WORDS, reviewer=["claude"])
+        self.assertEqual(self.rows()[2]["go_ahead"], self.WORDS)
 
 
 if __name__ == "__main__":

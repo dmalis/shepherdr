@@ -1605,9 +1605,9 @@ def cmd_alert(args):
     labels = caller_labels()
     ref = None
     alert_id = secrets.token_hex(4)
-    handed, fresh, named = [], [], []
+    handed, fresh, named, kept = [], [], [], []
     if refs:
-        handed, fresh, named = hand_up_mark(args, refs, alert_id, title, body, choices)
+        handed, fresh, named, kept = hand_up_mark(args, refs, alert_id, title, body, choices)
         ref = named[0]
         if handed and not fresh:
             # asked again (a retry): its card has the new words, and nothing new reaches the person or the bell
@@ -1629,7 +1629,8 @@ def cmd_alert(args):
             pre = None
         ref = f"{pre}-{n}" if pre else None
     # The label holds what a toast shows (inbox.js cuts it again to fit).
-    alert = {"id": alert_id, "at": now(), "title": title, "body": label_body(body, ref if handed else None),
+    # dmalis/shepherdr#598: a shortened label names a task whose card keeps all of it (one whose wait was handed up)
+    alert = {"id": alert_id, "at": now(), "title": title, "body": label_body(body, kept[0] if kept else None),
              **({"task": ref} if ref else {}), **({"about": True} if refs else {}),
              # a hand-up: its waits say it (their one action and alert), so the service lets this label go quiet
              **({"tasks": named} if len(named) > 1 else {}), **({"waits": handed} if handed else {})}
@@ -1648,7 +1649,8 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
     """--task: each named task's open wait handed up as one question (hand_up.py). Every task is found and its wait
     read first, so a name that fits nothing fails before anything is written, and the question's lead is the same
     whatever order its tasks were named in. Then each is written inside its list's lock (read again there: a wait over
-    by then is left out). Returns (the waits handed up, the waits not handed up before, the tasks' refs)."""
+    by then is left out). Returns (the waits handed up, the waits not handed up before, the tasks' refs, the refs of
+    the tasks whose wait it holds now)."""
     from . import hand_up
     wait = getattr(args, "wait", None)
     seen, named = [], []
@@ -1663,9 +1665,9 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
         except Busy:
             raise Fail("Not saved: busy, try again. The task list is busy right now, so nothing was changed. Try again in a moment.")
     if not seen:
-        return [], [], named
+        return [], [], named, []
     lead = hand_up.lead_of(seen)
-    handed, fresh, missed = [], [], []
+    handed, fresh, missed, kept = [], [], [], []
     for one, ref in zip(refs, named):
         try:
             with open_store(argparse.Namespace(folder=args.folder, id=one), wait=STATUS_WAIT) as s:
@@ -1673,6 +1675,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
                 if got:
                     handed += got
                     fresh += new
+                    kept.append(ref)
                     s.dirty = True
         except Busy:
             missed.append(ref)
@@ -1680,7 +1683,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
         print(f"{', '.join(missed)}: its task list was busy, so this question doesn't hold it. Hand it up again for it.", file=sys.stderr)
     elif missed:
         raise Fail("Not saved: busy, try again. The task list is busy right now, so nothing was changed. Try again in a moment.")
-    return handed, fresh, named
+    return handed, fresh, named, kept
 
 
 def hand_up_settle(args, refs):
@@ -2537,6 +2540,9 @@ def cmd_reply(args):
             t["state"], t["reopened_at"] = "running", now()
             s.dirty = True
         sent, started = tell(s, t, str(text), args, person=True)
+        from .whole_words import keep   # dmalis/shepherdr#598: the task keeps the person's words whole
+        if keep(t, "reply", text, "person"):
+            s.dirty = True
         from .reviewers import carried_on
         if clear_stopped(t) | carried_on(t):   # dmalis/shepherdr#741: their word lifts a Stop's hold on a review wake
             s.dirty = True
