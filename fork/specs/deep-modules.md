@@ -683,8 +683,9 @@ lands in is [rebuild.md](rebuild.md)'s "Where each module's steps land".
    - Then the task card's own visibility decisions (`web/plugins/tasks/client.tsx:579-587`).
    - Then push and Glance through the shared device decision, with the ledger cutover in `service/main.ts:278-295`.
      Kept ids, or ids migrated first; see the record's `id`.
-   - Then the tray, once each question has its own record, then voice and Radar: communication.md's row 7, after
-     its question records and their answer target are proven, never in row 3 with the readers above.
+   - Then the tray, voice and Radar together, at settlement's cutover: communication.md's row 8 (layer 10), after
+     the open waits are migrated and each question has its own record; until then all three stay on their old path,
+     never in row 3 with the readers above.
    - The collisions close here.
    - The `needs-you` schedule trigger (`automations.py:874-876`, "its agent asks something, or waits for a reply")
      keeps firing on the same moments. Its saved schedules depend on it.

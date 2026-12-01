@@ -1057,11 +1057,13 @@ yet, and nothing in the foundation waits on it.
   results into the same round; a check that can't run or can't be isolated is `not-run` with why, never passed.
   Must add: #845's items, gap 4; the sandbox covers every child process the check starts (a browser included), on
   the round's fresh copy of its commit: on Linux bubblewrap, binding only the toolchains read-only and the copy
-  and a scratch HOME read-write, with a private loopback; on macOS Seatbelt from `(deny default)`, reads only from
-  an explicit list, writes only in scratch, no network or Unix sockets; nothing under the real HOME, no host
+  and a scratch HOME read-write, with a private loopback, a private PID namespace and its own `/proc`; on macOS
+  Seatbelt from `(deny default)`, reads only from an explicit list, writes only in scratch, no network or Unix
+  sockets, process inspection and signals only to the check's own processes; nothing under the real HOME, no host
   socket, no secret. Each platform's runner switches on only after its own isolation test passes there. Proof: a
   permitted check's result reaches the same round; a refused request has no side effects; a check or its child
-  reaching the real HOME, a secret, herdr-core's socket or the live service's port fails there. Depends on 8 and
+  reaching the real HOME, a secret, herdr-core's socket or the live service's port fails there, and so does one
+  inspecting or signalling a harmless host process started for the test. Depends on 8 and
   13's review packet.
 - **Layer 15, continue the hand-in (#836).** Goal: landing decisions typed and tied to the Merge gate's exact pair,
   so a hand-in is never asked twice. Must add: 10a to 10g, edge case 2. Depends on 8, 10 and 13's review path.
