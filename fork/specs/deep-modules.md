@@ -1362,7 +1362,7 @@ labels and the rows' own details.
 | **Effective settings** | Settings flipping to defaults (#711); presets (#603); where each value comes from (#602); a save that couldn't be confirmed (#599); enforced or advice (#588); every automatic action shows its switch (#606), with each gate's verdict |
 | **The status rule** (inside Needs and Agent state) | "Agent stopped" for a worker held before it starts (#715) |
 | **The communication core** (`communication.md`: Agent state, Delivery, events) | Messages never cut silently (#762); Codex's own hook trust screen (#736); a Claude question's history (#732); a guard prompt that stopped a push overnight (#717); a question to the Assistant unseen for an hour (#714); Codex 0.172's log item (#712); a duplicate follow-up task (#705); closure notices (#663); a card's answer exactly once (#657); queue notices (#644, #642); trust and sign-in prompts relayed (#600); delivered or not (#598); what was decided on the way (#594); asks between Assistants (#593); `hc wait` idle at turn 0 (#444); reviewers stopped on a trust screen (#285) |
-| **None of them** | A project without git (#604): both gates assume git, so it follows them. A page that can't reach Shepherdr (#596): the app's shell. Each promise's failure state (#595): checked after each module, against its result type |
+| **None of them** | A project without git (#604): both gates assume git, so it follows them. A page that can't reach Shepherdr (#596): the app's shell. Each promise's failure state (#595): checked after each module, against its result type. A page that explains Shepherdr's insides (#815): the rebuild's last item, written from the rebuilt modules and these specs once every lane has landed |
 
 **Feedback rows** (the Feedback page's ids):
 
