@@ -42,7 +42,8 @@ test("two picks at once with Shepherdr not running: one answer for every task, a
   // waiting its turn: Shepherdr takes the hand-up back once it has it, not here
   expect(calls.filter((c) => c.type === "task-handup-settled")).toEqual([]);
   const s = snapOf();
-  stamp(s, quiet);
+  // the service holds it for Shepherdr's turn
+  stamp(s, () => ({ state: "waiting" }));
   expect(answers(s)).toEqual([{ choice: "Plan A", tasks: ["a", "b"], state: "waiting" }]);
   // the same pick again (the other device's Retry, or a lost reply) sends nothing more
   expect(await pick({ lead: "aaaa01", choice: "Plan A", task: "b" }, run)).toEqual({ ok: true, state: "waiting", tasks: ["a", "b"] });
@@ -57,13 +58,96 @@ test("a choice that went in is taken back on every task the question holds", asy
   expect(calls.map((c) => [c.type, c.chat, c.wait ?? c.replyTask])).toEqual([["send", "p:box:shop", "b"], ["task-handup-settled", "a/worker", "aaaa01"], ["task-handup-settled", "b/worker", "aaaa01"]]);
 });
 
-test("a choice Herdr does itself is done on each task's own wait; one answered already counts as done", async () => {
+test("a choice Herdr does itself is done on each task's own wait; answered already counts only after its own lost reply", async () => {
+  stamp(snapOf({ acts: { "Plan A": "review_more" } }), quiet);
+  const calls: any[] = [];
+  // task a's reply is lost (it was done there); the Retry hears "answered already" from a: this answer's own
+  let lost = true;
+  const run = async (b: any) => {
+    calls.push(b);
+    if (b.type === "task-decide" && b.chat === "a/worker") { if (lost) { lost = false; throw new Error("The link dropped."); } return { ok: false, error: "That wait on Task a is answered already: nothing sent again." }; }
+    return { ok: true };
+  };
+  expect(await pick({ lead: "aaaa01", choice: "Plan A", task: "a" }, run)).toMatchObject({ ok: true, state: "failed" });
+  expect(await pick({ lead: "aaaa01", choice: "Plan A", task: "a" }, run)).toEqual({ ok: true, state: "went", tasks: ["a", "b"] });
+  expect(calls.filter((c) => c.type === "task-decide").map((c) => [c.chat, c.wait, c.act])).toEqual([["a/worker", "aaaa01", "review_more"], ["a/worker", "aaaa01", "review_more"], ["b/worker", "bbbb02", "review_more"]]);
+  expect(calls.some((c) => c.type === "send")).toBe(false);
+});
+
+test("a task answered another way stops a choice Herdr does: nothing is done on the rest, and it says which", async () => {
   stamp(snapOf({ acts: { "Plan A": "review_more" } }), quiet);
   const calls: any[] = [];
   const run = async (b: any) => { calls.push(b); return b.type === "task-decide" && b.chat === "a/worker" ? { ok: false, error: "That wait on Task a is answered already: nothing sent again." } : { ok: true }; };
-  expect(await pick({ lead: "aaaa01", choice: "Plan A", task: "a" }, run)).toEqual({ ok: true, state: "went", tasks: ["a", "b"] });
-  expect(calls.filter((c) => c.type === "task-decide").map((c) => [c.chat, c.wait, c.act])).toEqual([["a/worker", "aaaa01", "review_more"], ["b/worker", "bbbb02", "review_more"]]);
-  expect(calls.some((c) => c.type === "send")).toBe(false);
+  expect(await pick({ lead: "aaaa01", choice: "Plan A", task: "a" }, run)).toMatchObject({ ok: true, state: "failed" });
+  const s = snapOf({ acts: { "Plan A": "review_more" } });
+  stamp(s, quiet);
+  expect(s.handUpAnswers[0].error).toContain("a was answered another way meanwhile");
+  // task b got no decision of its own
+  expect(calls.filter((c) => c.type === "task-decide").map((c) => c.chat)).toEqual(["a/worker"]);
+});
+
+test("a choice Herdr does isn't done on a task no longer waiting on the question: nothing goes, on any task", async () => {
+  // a plain no from task a (it isn't reachable): nothing reached it
+  stamp(snapOf({ acts: { "Plan A": "review_more" } }), quiet);
+  let calls: any[] = [];
+  expect(await pick({ lead: "aaaa01", choice: "Plan A" }, async (b) => { calls.push(b); return { ok: false, error: "Task a's agent isn't running." }; })).toMatchObject({ ok: true, state: "failed" });
+  // task b leaves the question meanwhile (answered in its own chat): the Retry does nothing on a either
+  const s = snapOf({ acts: { "Plan A": "review_more" } });
+  s.attention.actions[0].tasks = ["a"];
+  stamp(s, quiet);
+  calls = [];
+  expect(await pick({ lead: "aaaa01", choice: "Plan A" }, async (b) => { calls.push(b); return { ok: true }; })).toMatchObject({ ok: true, state: "failed" });
+  expect(calls).toEqual([]);
+});
+
+test("an answer that surely went nowhere gives way to another pick; the first confirmed one wins", async () => {
+  stamp(snapOf(), quiet);
+  const sent: string[] = [];
+  // Shepherdr's chat says no outright: nothing reached it
+  expect(await pick({ lead: "aaaa01", choice: "Plan A" }, async (b) => (b.type === "send" ? { ok: false, error: "That chat isn't open." } : { ok: true }))).toMatchObject({ ok: true, state: "failed" });
+  expect(await pick({ lead: "aaaa01", choice: "Plan B" }, async (b: any) => { if (b.type === "send") sent.push(b.text); return { ok: true }; })).toEqual({ ok: true, state: "went", tasks: ["a", "b"] });
+  expect(sent).toEqual(["“Which plan?”: Plan B"]);
+  // now Plan A loses
+  expect(await pick({ lead: "aaaa01", choice: "Plan A" }, async () => ({ ok: true }))).toMatchObject({ ok: false, won: "Plan B" });
+});
+
+test("a waiting answer lost with a restart becomes unknown with Retry; a Retry after its send went in, even hours later, sends nothing", async () => {
+  stamp(snapOf(), quiet);
+  const sent: string[] = [];
+  const run = async (b: any) => { if (b.type === "send") { sent.push(b.cid); return { ok: true, waiting: true }; } return { ok: true }; };
+  await pick({ lead: "aaaa01", choice: "Plan A" }, run);
+  // the service restarts: what it held for Shepherdr's turn is gone with it
+  forget();
+  let s = snapOf();
+  stamp(s, quiet);
+  expect(answers(s)).toEqual([{ choice: "Plan A", tasks: ["a", "b"], state: "unknown" }]);
+  // its receipt says it went in after all (held messages are noted on disk, kept as long as the answer's Retry)
+  s = snapOf();
+  stamp(s, () => ({ state: "went" }));
+  expect(answers(s)[0].state).toBe("went");
+  expect(sent.length).toBe(1);
+  // the same with the Retry pressed before a build saw it go in: the receipt is checked first
+  forget(true);
+  stamp(snapOf(), quiet);
+  await pick({ lead: "aaaa01", choice: "Plan A" }, run);
+  forget();
+  let receipt = "unknown";
+  stamp(snapOf(), () => ({ state: receipt }));
+  receipt = "went";
+  expect(await pick({ lead: "aaaa01", choice: "Plan A" }, run)).toEqual({ ok: true, state: "went", tasks: ["a", "b"] });
+  expect(sent.length).toBe(2);
+});
+
+test("a pick whose question was taken back before the service had it goes as the page saw it: words only", async () => {
+  stamp(snapOf({ open: false }), quiet);
+  const calls: any[] = [];
+  const run = async (b: any) => { calls.push(b); return { ok: true }; };
+  expect(await pick({ lead: "aaaa01", choice: "Plan A", task: "b", what: "Which plan?", tasks: ["a", "b"], chat: "p:box:shop" }, run)).toEqual({ ok: true, state: "went", tasks: ["a", "b"] });
+  expect(calls[0]).toMatchObject({ type: "send", chat: "p:box:shop", text: "“Which plan?”: Plan A", replyTask: "b" });
+  // without the chat (a choice Herdr does on a wait), nothing goes
+  forget(true);
+  stamp(snapOf({ open: false }), quiet);
+  expect((await pick({ lead: "aaaa01", choice: "Plan A", what: "Which plan?", tasks: ["a", "b"] }, run)).ok).toBe(false);
 });
 
 test("an answer that didn't go keeps its Retry when its hand-up is taken back or reworded, and after a restart", async () => {

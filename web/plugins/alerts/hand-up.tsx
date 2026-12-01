@@ -10,12 +10,14 @@
 // (as a poll's vote in Slack) with what became of it under the chips, and while it isn't confirmed its Retry stays,
 // here and, once Shepherdr takes the hand-up back or rewords it meanwhile, on a card of its own in each task it holds,
 // as a message that didn't go keeps its Retry in Slack or iMessage. Nothing is kept on the page: it is the snapshot's.
-import { attempt, go } from '@client/kernel.ts'
+import { useSyncExternalStore } from 'react'
+import { act, attempt, go } from '@client/kernel.ts'
+import { HOLD_MAX, shortError } from '@client/pending.ts'
 import { replyToTask } from '@plugins/chat/slide.tsx'
 import { ActBtn, ActError, useCardActs, type CardActs } from '@client/ui.tsx'
 import { attentionOf, leadOf, type Action } from '@shared/attention.ts'
 import { tierLabel } from '@shared/needs-words.ts'
-import { answerLine, answerOf, retryable, type HandUpAnswer } from '@shared/hand-up-answer.ts'
+import { answerLine, answerOf, lostWords, retryable, type HandUpAnswer } from '@shared/hand-up-answer.ts'
 import type { Snapshot, Task } from '@shared/types.ts'
 
 export { answerText } from '@shared/hand-up-answer.ts'
@@ -31,10 +33,147 @@ export function handUpOf(snap: Snapshot, t: Pick<Task, 'id'>): (Action & { handU
 export const pendingOf = (snap: Snapshot, t: Pick<Task, 'id'>, open: string | null): HandUpAnswer | undefined =>
   snap.handUpAnswers?.find((x) => x.tasks.includes(t.id) && x.lead !== open && x.state !== 'went')
 
-/** the pick: the service claims it once for every task the question holds (a lost one comes back as its words) */
-const pick = (lead: string, choice: string, task: string) => () => attempt({ type: 'handup-answer', lead, choice, task })
+/** a Retry of the answer the service holds: under its one send id, so it never goes twice */
+const retry = (lead: string, choice: string, task: string) => () => attempt({ type: 'handup-answer', lead, choice, task })
+
+/* ---------- this page's picks the service hasn't taken yet ---------- */
+// A pick on its way, or one whose request never got an answer (the link dropped, the service was down) or was refused:
+// the page's own outbox, as a chat's unsent message (Slack, iMessage), until the snapshot holds the service's answer
+// for that hand-up. It is never a second claim: the service decides, and a page's pick only asks it. It keeps the
+// question as the page saw it, so the pick, its Retry, or the note that it lost stays in each task it was asked in when
+// Shepherdr takes the hand-up back meanwhile. In memory only: a reload starts without it.
+
+/** a pick this page sent, as the page saw its hand-up */
+export interface Sent {
+  lead: string
+  what: string
+  choice: string
+  /** the task whose card it was picked on, and every task the question held */
+  task: string
+  tasks: string[]
+  /** Shepherdr's chat in the question's space; none for a choice Herdr does itself (only an open hand-up takes that) */
+  chat?: string
+  at: number
+  /** the service said yes: it waits for the snapshot to show it */
+  ok?: true
+  /** it didn't get through, in the service's or the link's words */
+  error?: string
+  /** another pick was first: the one that won */
+  won?: string
+}
+
+const sent = new Map<string, Sent>()
+const heard = new Set<() => void>()
+let sentVersion = 0
+const told = () => {
+  sentVersion++
+  for (const f of heard) f()
+}
+const useSent = () => useSyncExternalStore((f) => (heard.add(f), () => void heard.delete(f)), () => sentVersion, () => sentVersion)
+
+/** tests: a pick as this page kept it; none to forget them all */
+export function keepSent(s?: Sent) {
+  if (s) sent.set(s.lead, s)
+  else sent.clear()
+  told()
+}
+
+/** this page's pick on hand-up `lead` while the snapshot doesn't hold it yet (the service's own answer is then shown) */
+const sentOf = (snap: Snapshot, lead: string): Sent | undefined => {
+  const s = sent.get(lead)
+  return s && answerOf(snap, lead)?.choice !== s.choice ? s : undefined
+}
+
+/** a pick lost to another: what won, from the service's no or from the snapshot */
+const wonOf = (snap: Snapshot, s: Sent) => s.won ?? (s.ok ? undefined : answerOf(snap, s.lead)?.choice)
+
+/** its line under the chips */
+const sentLine = (snap: Snapshot, s: Sent) => {
+  const won = wonOf(snap, s)
+  if (won && won !== s.choice) return lostWords(s.choice, won)
+  return answerLine(s.error ? { state: 'failed', choice: s.choice, error: s.error } : { state: 'sending', choice: s.choice })
+}
+
+/** asks the service for the pick: what it says is kept on the pick (the card shows it), never thrown at the button */
+async function send(s: Omit<Sent, 'at' | 'ok' | 'error' | 'won'>): Promise<null> {
+  const mine: Sent = { ...s, at: sent.get(s.lead)?.at ?? Date.now() }
+  sent.set(s.lead, mine)
+  told()
+  let r: { ok?: boolean; error?: string; won?: string }
+  try {
+    r = await act({ type: 'handup-answer', lead: s.lead, choice: s.choice, task: s.task, what: s.what, tasks: s.tasks, chat: s.chat })
+  } catch (e) {
+    r = { ok: false, error: e instanceof Error && e.message ? e.message : 'That did not work.' }
+  }
+  if (sent.get(s.lead) !== mine) return null
+  if (r.ok === false) sent.set(s.lead, { ...mine, error: shortError(r.error || 'That did not work.'), ...(r.won ? { won: r.won } : {}) })
+  else {
+    // the service holds it now: shown from the snapshot once that comes, or let go in time
+    const ok: Sent = { ...mine, ok: true }
+    sent.set(s.lead, ok)
+    setTimeout(() => {
+      if (sent.get(s.lead) === ok) {
+        sent.delete(s.lead)
+        told()
+      }
+    }, HOLD_MAX)
+  }
+  told()
+  return null
+}
+
+const forgetSent = (lead: string) => async () => {
+  sent.delete(lead)
+  told()
+  return null
+}
+
+/** its line and buttons: Retry and Don't send while it didn't get through, Dismiss once it lost */
+function SentState({ snap, s, acts, live }: { snap: Snapshot; s: Sent; acts: CardActs; live?: true }) {
+  const won = wonOf(snap, s)
+  const lost = !!won && won !== s.choice
+  return (
+    <>
+      <span className={s.error && !lost ? 's c-red' : 's'} role={live && 'status'} aria-hidden={!live || undefined}>{sentLine(snap, s)}</span>
+      {(lost || s.error) && (
+        <div className="acts">
+          {lost ? (
+            <ActBtn acts={acts} id="dismiss" busy="Dismissing…" hold={false} run={forgetSent(s.lead)}>Dismiss</ActBtn>
+          ) : (
+            <>
+              <ActBtn acts={acts} id="drop" busy="Removing…" hold={false} run={forgetSent(s.lead)}>Don’t send</ActBtn>
+              <ActBtn acts={acts} id="retry" kind="pri" busy="Sending…" hold={false} run={() => send(s)}>Retry</ActBtn>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
+
+/** a pick of this page's whose hand-up is gone from this task before the service took it, or that lost: the question as
+ *  the page saw it, the pick, and what became of it */
+export function SentCard({ snap, lead, t }: { snap: Snapshot; lead: string; t: Task }) {
+  useSent()
+  const acts = useCardActs(`handup-sent:${lead}`, lead)
+  const s = sentOf(snap, lead)
+  if (!s || s.ok) return null
+  return (
+    <div className="card" data-card={`handup:${lead}`}>
+      <span className="t">{tierLabel('person', s.what)}</span>
+      <div className="chips">
+        <button type="button" className="chip" aria-pressed disabled>
+          {s.choice}
+        </button>
+      </div>
+      <SentState snap={snap} s={s} acts={acts} live />
+      <ActError acts={acts} />
+    </div>
+  )
+}
 
 export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
+  useSent()
   const a = handUpOf(snap, t)
   // keyed by the hand-up's own id, so a reworded card keeps a press on its way
   const acts = useCardActs(`handup:${a?.handUp.lead ?? t.id}`, a?.handUp.lead ?? '')
@@ -43,6 +182,10 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
   const chat = snap.places.find((p) => p.id === a.place)?.chat
   const others = (a.tasks ?? []).filter((id) => id !== t.id).map((id) => snap.tasks.find((x) => x.id === id)?.name).filter(Boolean)
   const got = answerOf(snap, u.lead)
+  const mine = sentOf(snap, u.lead)
+  // the pick shown: the service's answer, else this page's on its way
+  const shown = got?.choice ?? mine?.choice
+  const pick = (c: string) => () => send({ lead: u.lead, what: u.what, choice: c, task: t.id, tasks: a.tasks?.length ? a.tasks : [t.id], ...(chat && !u.acts?.[c] ? { chat } : {}) })
   // as a question's card (web/plugins/chat/cards.tsx): its answers as chips, then a way to say more in chat
   return (
     <div className="card" data-card={`handup:${u.lead}`} data-ask="">
@@ -52,11 +195,11 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
       <div className="chips">
         {u.choices?.map((c, i) => (
           // once picked, the pick stays marked and the others wait: the first pick is every task's answer
-          <ActBtn key={c} acts={acts} id={`c${i}`} chip busy="Sending…" run={pick(u.lead, c, t.id)} aria-pressed={got ? got.choice === c : undefined} disabled={!!got}>
+          <ActBtn key={c} acts={acts} id={`c${i}`} chip busy="Sending…" hold={false} run={pick(c)} aria-pressed={shown ? shown === c : undefined} disabled={!!shown}>
             {c}
           </ActBtn>
         ))}
-        {chat && !got && (
+        {chat && !shown && (
           <button
             type="button"
             className="chip"
@@ -71,8 +214,9 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
         )}
       </div>
       {/* the live region is there before the pick, so its "Sending…" and what follows are read out */}
-      <span className="vh" role="status">{got ? answerLine(got) : ''}</span>
+      <span className="vh" role="status">{[got && answerLine(got), mine && sentLine(snap, mine)].filter(Boolean).join(' ')}</span>
       {got && <AnswerState got={got} acts={acts} task={t.id} />}
+      {mine && !mine.ok && <SentState snap={snap} s={mine} acts={acts} />}
       <ActError acts={acts} />
     </div>
   )
@@ -90,7 +234,7 @@ function AnswerState({ got, acts, task, live }: { got: HandUpAnswer; acts: CardA
           <ActBtn acts={acts} id="drop" busy="Removing…" run={() => attempt({ type: 'handup-drop', lead: got.lead })}>
             Don’t send
           </ActBtn>
-          <ActBtn acts={acts} id="retry" kind="pri" busy="Sending…" run={pick(got.lead, got.choice, task)}>
+          <ActBtn acts={acts} id="retry" kind="pri" busy="Sending…" hold={false} run={retry(got.lead, got.choice, task)}>
             Retry
           </ActBtn>
         </div>
@@ -100,8 +244,11 @@ function AnswerState({ got, acts, task, live }: { got: HandUpAnswer; acts: CardA
 }
 
 /** a hand-up's answer whose hand-up is gone before it was confirmed: the question as it was, the pick, and its Retry */
-export function PendingAnswerCard({ got, t }: { got: HandUpAnswer; t: Task }) {
+export function PendingAnswerCard({ snap, got, t }: { snap: Snapshot; got: HandUpAnswer; t: Task }) {
+  useSent()
   const acts = useCardActs(`handup:${got.lead}`, got.lead)
+  // this page's own pick that lost to this answer: said here too
+  const mine = sentOf(snap, got.lead)
   return (
     <div className="card" data-card={`handup:${got.lead}`}>
       <span className="t">{got.what}</span>
@@ -111,18 +258,23 @@ export function PendingAnswerCard({ got, t }: { got: HandUpAnswer; t: Task }) {
         </button>
       </div>
       <AnswerState got={got} acts={acts} task={t.id} live />
+      {mine && !mine.ok && <SentState snap={snap} s={mine} acts={acts} live />}
       <ActError acts={acts} />
     </div>
   )
 }
 
-/** the task thread's card list entries (web/plugins/tasks/client.tsx taskCards): where the hand-up came up, and an
- *  answer to one that is gone before it was confirmed */
+/** the task thread's card list entries (web/plugins/tasks/client.tsx taskCards): where the hand-up came up, an answer
+ *  to one that is gone before it was confirmed, and this page's picks the service hasn't taken while their hand-up is
+ *  gone from this task (or that lost, once the winner's card closed) */
 export const handUpCards = (snap: Snapshot, t: Task) => {
   const a = handUpOf(snap, t)
   const p = pendingOf(snap, t, a?.handUp.lead ?? null)
+  const shown = new Set([a?.handUp.lead, p?.lead])
+  const own = [...sent.values()].filter((s) => s.tasks.includes(t.id) && !shown.has(s.lead) && !s.ok && sentOf(snap, s.lead))
   return [
-    ...(p ? [{ key: `handup:${p.lead}`, at: p.at, after: () => true, node: <PendingAnswerCard got={p} t={t} /> }] : []),
+    ...own.map((s) => ({ key: `handup-sent:${s.lead}`, at: s.at, after: () => true, node: <SentCard snap={snap} lead={s.lead} t={t} /> })),
+    ...(p ? [{ key: `handup:${p.lead}`, at: p.at, after: () => true, node: <PendingAnswerCard snap={snap} got={p} t={t} /> }] : []),
     ...(a ? [{ key: `handup:${a.handUp.lead}`, at: a.handUp.at, after: () => true, node: <HandUpCard snap={snap} t={t} /> }] : []),
   ]
 }

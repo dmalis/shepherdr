@@ -3,7 +3,7 @@
 // other answers wait. The answer is the snapshot's (service/hand-up-answer.ts), never kept on the page. Made-up data.
 import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { handUpCards } from './hand-up.tsx'
+import { handUpCards, keepSent, type Sent } from './hand-up.tsx'
 import type { HandUpAnswer } from '@shared/hand-up-answer.ts'
 
 const NOW = 1_800_000_000_000
@@ -44,6 +44,49 @@ test('a reworded card keeps the pick and its Retry; the other answers wait', () 
   expect(h).toContain('didn’t go through: Can’t reach the service.')
   expect(h).toContain('>Retry<')
   expect(h).not.toContain('Answer in chat')
+})
+
+// a pick whose request the service never answered (the link dropped, the service was down): the page's own outbox
+const mine = (x: Partial<Sent> = {}): Sent => ({ lead: 'aaaa01', what: 'Which plan?', choice: 'Plan B', task: 'a', tasks: ['a', 'b'], chat: 'p:box:shop', at: NOW, ...x })
+
+test('a pick whose request failed keeps its Retry once its card is taken back, in each task it held', () => {
+  keepSent(mine({ error: 'Can’t reach the service.' }))
+  try {
+    // still open: on its own card, pressed, with Retry
+    let h = html(snapOf({ open: { what: 'Which plan?', at: NOW } }), 'a')
+    expect(h).toMatch(/aria-pressed="true"[^>]*>Plan B</)
+    expect(h).toContain('didn’t go through: Can’t reach the service.')
+    expect(h).toContain('>Retry<')
+    // taken back meanwhile: a card of its own, in each task
+    for (const id of ['a', 'b']) {
+      h = html(snapOf({}), id)
+      expect(h).toContain('Which plan?')
+      expect(h).toContain('>Retry<')
+      expect(h).toContain('Don’t send')
+    }
+    // the service holds it after all (its answer was lost on the way back): the service's own answer only
+    h = html(snapOf({ answers: [answer({ choice: 'Plan B', state: 'went' })] }), 'a')
+    expect(h).toBe('')
+  } finally {
+    keepSent()
+  }
+})
+
+test('a pick that lost says so and what won, also once the winner’s card closed, until dismissed', () => {
+  keepSent(mine({ error: 'lost', won: 'Plan A' }))
+  try {
+    let h = html(snapOf({ open: { what: 'Which plan?', at: NOW }, answers: [answer({ state: 'waiting' })] }), 'b')
+    expect(h).toMatch(/aria-pressed="true"[^>]*>Plan A</)
+    expect(h).toContain('“Plan B” wasn’t sent: “Plan A” was picked first')
+    expect(h).toContain('>Dismiss<')
+    expect(h).not.toContain('>Retry<')
+    // the winner went in and its hand-up is taken back: the note stays
+    h = html(snapOf({ answers: [answer({ state: 'went' })] }), 'b')
+    expect(h).toContain('“Plan B” wasn’t sent: “Plan A” was picked first')
+    expect(h).toContain('>Dismiss<')
+  } finally {
+    keepSent()
+  }
 })
 
 test('an open card with no answer yet offers every answer, and Answer in chat', () => {
