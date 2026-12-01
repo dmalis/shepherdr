@@ -47,7 +47,9 @@ then run `XDG_RUNTIME_DIR=<its run folder> HC_SESSION=<the printed session> hc s
 `shep-svc-*`, `shep-svr-*` and `e2e-clones-*` folders and `~/.local/state/herdr-core/<session>`.
 
 Each setup clones the scratch repo into a new, uniquely named temp folder and adds it as a space. Its task worktrees
-go under `~/.local/share/shepherdr/worktrees/e2e-<stamp>-<setup>`. At the end the run removes exactly the folders it
+go under the throwaway service's own data folder (`<its shep-svc-* folder>/shepherdr/data/worktrees/e2e-<stamp>-<setup>`),
+which goes with the service. The run watches only the agents working in a setup's clone or that worktrees folder: an
+earlier setup's agent left on a screen is never the next setup's wait. At the end the run removes exactly the folders it
 made (its clones' folder and that worktrees folder for each clone), never anything matched by a pattern; after a
 `--keep` run, remove them yourself.
 

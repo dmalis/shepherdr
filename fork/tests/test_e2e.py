@@ -209,6 +209,14 @@ class Reading(unittest.TestCase):
         self.assertFalse(observe.ours({"cwd": clone + "-other"}, mine))
         self.assertFalse(observe.ours({}, mine))
 
+    def test_a_throwaway_services_worktrees_are_the_setups_too(self):
+        # a throwaway service keeps task worktrees in its own data folder, not the account's: its reviewer is ours
+        svc = "/var/tmp/x/shep-svc-1/shepherdr/data/worktrees"
+        mine = observe.setup_folders("/var/tmp/x/e2e-clones-1/e2e-1-careful", [svc, "/home/p/.local/share/shepherdr/worktrees"])
+        self.assertTrue(observe.ours({"cwd": svc + "/e2e-1-careful/task-add-mul"}, mine))
+        self.assertTrue(observe.ours({"cwd": "/var/tmp/x/e2e-clones-1/e2e-1-careful"}, mine))
+        self.assertFalse(observe.ours({"cwd": svc + "/e2e-1-hands-off/task-sub"}, mine))
+
     def test_fingerprint_matches_the_same_question_asked_again(self):
         self.assertEqual(observe.fingerprint("Merge it on its own? (1)"), observe.fingerprint("merge it on its own?"))
         self.assertNotEqual(observe.fingerprint("Merge it?"), observe.fingerprint("Review it?"))

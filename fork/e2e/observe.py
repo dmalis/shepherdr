@@ -2,6 +2,7 @@
 
 Pure helpers (no service, no GitHub) live here so fork/tests/test_e2e.py can check them: trust-prompt reading, a
 question's fingerprint, the transitions between two task reads, and the hand-in's unproven lines."""
+import os
 import re
 import time
 
@@ -87,6 +88,14 @@ def task_row_id(rows, ref):
         if ref and isinstance(x, dict) and ref in (x.get("ref"), x.get("key"), x.get("id")):
             return x.get("id")
     return None
+
+
+def setup_folders(clone, worktree_roots):
+    """A setup's folders: its clone and, under each worktrees root (a throwaway service's own data folder keeps them,
+    the account's is the other place Shepherdr puts them), the folder named after the clone; each as given and real."""
+    name = clone.rstrip("/").rsplit("/", 1)[-1]
+    paths = [clone] + [root.rstrip("/") + "/" + name for root in worktree_roots if root]
+    return sorted({q for p in paths for q in (p, os.path.realpath(p))})
 
 
 def ours(terminal, folders):

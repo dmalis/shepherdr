@@ -157,8 +157,8 @@ class Run:
         self.clones.append(folder)
         self.repo.clone(folder)
         o.folder = os.path.basename(folder)
-        wt = os.path.join(os.path.expanduser("~"), ".local", "share", "shepherdr", "worktrees", o.folder)
-        self.mine = sorted({folder, os.path.realpath(folder), wt, os.path.realpath(wt)})
+        self.mine = observe.setup_folders(folder, [os.path.join(self.svc.shep, "data", "worktrees"),
+                                                   os.path.join(os.path.expanduser("~"), ".local", "share", "shepherdr", "worktrees")])
         rv = dict(self.reviewer)
         if setup.get("reviewers"):
             rv = {"agent": "claude", "model": "haiku", "agents": list(setup["reviewers"])}
