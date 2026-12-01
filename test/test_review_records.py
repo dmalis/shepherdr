@@ -222,8 +222,13 @@ class ReviewedStartsAndRecords(unittest.TestCase):
         return self.git(self.wt, "rev-parse", "HEAD")
 
     def reviewed(self, report=None, **more):
-        self.assertTrue(review_records.cmd_reviewed(argparse.Namespace(id="SHEP-1", json=False, folder=None, report=report,
-                                                                       commit=None, proof=None, **more)))
+        args = argparse.Namespace(id="SHEP-1", json=False, folder=None, report=report, commit=None, proof=None, **more)
+        if more.get("go_ahead") is None:
+            self.assertTrue(review_records.cmd_reviewed(args))
+        else:   # SD-576: a go-ahead is only ever the person's own command, from their own shell
+            from shepherdr_task import vision_hold
+            with mock.patch.object(vision_hold, "by_person", lambda args=None: True):
+                self.assertTrue(review_records.cmd_reviewed(args))
         return self.said[-1]
 
     def answer(self, row, words, cwd=None, end="complete"):

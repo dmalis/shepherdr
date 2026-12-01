@@ -156,7 +156,11 @@ def refuse_queue(s, t, v, report):
     # dmalis/shepherdr#327: a check red at its head; #730: a hold that is the person's (Ask me first, On hold)
     why = queue_refusal(t, v) or merge_guard.red_now(t, v) or queued_out(s, t, v)
     head = v.get("headRefOid")
-    if not why or (v.get("mergeable") != "CONFLICTING" and t.get("queue_refused") == head):
+    # SD-576 (dmalis/shepherdr#750): refused once per commit and reason: queued again after a hold was cleared, a newer
+    # failing check at the same commit still takes it out (an older marker, the bare head, matches no reason)
+    was = t.get("queue_refused")
+    if not why or (v.get("mergeable") != "CONFLICTING" and isinstance(was, dict)
+                   and was.get("head") == head and was.get("why") == why):
         return False
     q = queue_entry(t)
     if not q or not (q["in"] or q["auto"]):
@@ -165,7 +169,7 @@ def refuse_queue(s, t, v, report):
     if not ok:
         report.setdefault("github_error", []).append(f"{s.ref(t)}: couldn't take it out of the merge queue: {err}")
         return False
-    t["queue_refused"] = head
+    t["queue_refused"] = {"head": head, "why": why}
     s.dirty = True
     report.setdefault("unqueued", []).append(s.ref(t))
     return True

@@ -139,8 +139,8 @@ def cmd(args):
                 row["refused"] = True
                 text = (f"{s.name(t)}: your design reviewer {name} ended without its findings: {rr.WHY[why]}, which can be "
                         "its provider refusing it. Don't start it again and don't review with the other CLI: ask the person "
-                        f"with your question tool. Once they say to try again, run {again[:-1]} --go-ahead \"<their "
-                        "own words>\"`; else build without the design round, and say so in your summary.")
+                        f"with your question tool. Once they say to try again, they run {again[:-1]} --go-ahead \"<their "
+                        f"own words>\"`{rr.THEMSELVES}; else build without the design round, and say so in your summary.")
                 out.update(failed=why, refused=True)
             else:
                 text = (f"{s.name(t)}: your design reviewer {name} ended without its findings: {rr.WHY.get(why, why)}. Run "
@@ -164,7 +164,8 @@ def cmd(args):
                 # a dispute's --report is never the person's go-ahead (#578): only --go-ahead starts it again
                 raise Fail(f"{s.name(t)}: your design reviewer's last start ended in an error, which can be its provider "
                            "refusing it, so Herdr doesn't start it again on its own. Ask the person with your question tool; "
-                           f"once they say to try again, run {again[:-1]} --go-ahead \"<their own words>\"`.")
+                           f"once they say to try again, they run {again[:-1]} --go-ahead \"<their own words>\"`"
+                           f"{rr.THEMSELVES}.")
             elif len(records(t)) >= ROUNDS:
                 raise Fail(f"{s.name(t)} has had its {ROUNDS} design rounds: build it, or ask the person with your question "
                            "tool for another look.")

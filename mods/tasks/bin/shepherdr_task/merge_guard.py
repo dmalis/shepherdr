@@ -201,11 +201,19 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     return ok, err, False
 
 
-def local(t):
+def local(t, s=None, accept=False):
     """What holds a merge here, in the folder (Accept's fast-forward, or its agent asked to merge it), or None: a Triage
-    fix merges only through its pull request (dmalis/shepherdr#235), where hold() holds it."""
+    fix merges only through its pull request (dmalis/shepherdr#235), where hold() holds it; and (s given, SD-576) every
+    hold that is the person's, read now as at GitHub's merge (landing.persons: Ask me first, proof, review not fully
+    green with no decision for its commit and base, On hold, the vision file), unless it is the person's own Accept."""
     from . import triage_fix
-    return triage_fix.NO_PR if triage_fix.linked(t) else None
+    if triage_fix.linked(t):
+        return triage_fix.NO_PR
+    if s is None or accept:
+        return None
+    from . import landing
+    why = landing.persons(s, t) if landing.new(t) else None
+    return f"{s.name(t)} isn't merged here. {why.rstrip('.')}.{landing.TOLD}" if why else None
 
 
 # ---- e84d70ba69: a check the description's edit starts again ------------------------------------------------------

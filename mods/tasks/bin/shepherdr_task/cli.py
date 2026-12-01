@@ -464,8 +464,9 @@ def main():
                                     "round, or why not, for the next round's reviewer to read beside them")
     # dmalis/shepherdr#578: the person's word to try a refused reviewer again (never --report's or --answer's words)
     c.add_argument("--go-ahead", dest="go_ahead", metavar="WORDS",
-                   help="only after your reviewer ended in an error (maybe its provider refusing it): the person's own "
-                        "words saying to try it again; nothing else starts it again")
+                   help="only after your reviewer ended in an error (maybe its provider refusing it): the person runs "
+                        "it themselves, in their own terminal, with their own words; refused from an agent's terminal, "
+                        "and nothing else starts it again")
     # dmalis/shepherdr#548: the person's word to hand it in without review, after its reviewer's provider refused it
     # dmalis/shepherdr#730: several reviewers: the one the person's --go-ahead or --without is for, never guessed
     c.add_argument("--reviewer", action="append", metavar="CLI",

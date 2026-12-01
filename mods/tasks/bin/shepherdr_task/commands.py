@@ -1918,10 +1918,14 @@ def finalize(s, t):
                             f"{t.get('base') or 'main'}; failing checks: find out why), commit, then run ready again.")
                 return msg + (f" Merging it waits: {err}" if err else " Merged; done.")
             return msg + " It merges by itself once its checks pass."
-        held = merge_guard.local(t)  # dmalis/shepherdr#411: the one guard for a merge here (a Triage fix: #235)
+        # dmalis/shepherdr#411: the one guard for a merge here (a Triage fix: #235; SD-576: the person's holds, read now)
+        held = merge_guard.local(t, s)
         if held:
             t.pop("auto_merge", None)
-            t["attention"], t["attention_at"] = held, now()
+            if triage_fix.linked(t):
+                t["attention"], t["attention_at"] = held, now()
+            else:
+                t["waits_why"] = held   # the person's to merge from its card: a wait, never a problem
             return msg + " " + held
         landing.local_record(s, t)  # dmalis/shepherdr#730: its landing record, before the merge here
         landing.rebasing(s, t)
@@ -2911,8 +2915,9 @@ def cmd_merge(args):
                 sent = merge_failed(s, t, error, args)
                 error += f" Its agent ({sent}) was asked to fix it and hand it in again." if sent else ""
         else:
-            if merge_guard.local(t):
-                raise Fail(merge_guard.local(t))  # dmalis/shepherdr#411: the one guard for a merge here (#235)
+            held = merge_guard.local(t, s, accept=by_person(args))
+            if held:
+                raise Fail(held)  # dmalis/shepherdr#411: the one guard for a merge here (#235; SD-576: the person's holds)
             from .landing import local_record
             local_record(s, t, accept=by_person(args))  # dmalis/shepherdr#730: its landing record, first
             landing.rebasing(s, t)
@@ -3048,8 +3053,9 @@ def cmd_accept(args):
                 t.pop("accepted_at", None)
                 sent = merge_failed(s, t, error, args)
                 error += f" Its agent ({sent}) was asked to fix it and hand it in again." if sent else ""
-        elif merge_guard.local(t):
-            raise Fail(merge_guard.local(t))  # dmalis/shepherdr#411: the one guard for a merge here (#235: never a Triage fix)
+        elif merge_guard.local(t, s, accept=t["merge_by"] == "person"):
+            # dmalis/shepherdr#411: the one guard for a merge here (#235: never a Triage fix; SD-576: the person's holds)
+            raise Fail(merge_guard.local(t, s, accept=t["merge_by"] == "person"))
         elif merged_here(s, t) or in_base(s, t):
             # Its own work already in the base branch, or none of its own: nothing to merge.
             t["merged"] = merged_here(s, t)

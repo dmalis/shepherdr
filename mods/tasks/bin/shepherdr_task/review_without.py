@@ -3,7 +3,7 @@
 When a task's reviewer ends in an error before its findings (which can be its provider refusing it: a limit, a sign-in,
 a content filter), Herdr never starts it again on its own nor moves the review to the other CLI (docs/agents-and-terms.md,
 "A reviewer its provider refused"): its worker asks the person. The person may say to try again (`reviewed --go-ahead
-"<their own words>"`; since #578 a dispute's --report never counts) or to hand it in without review. That second answer had no path: ready refused a final commit with
+"<their own words>"`, their own command in their own terminal since #750; since #578 a dispute's --report never counts) or to hand it in without review. That second answer had no path: ready refused a final commit with
 no round, and the Assistant switched Review off for the task by hand.
 
 Now the refused launch is recorded as refused (its row: `refused`), and `reviewed --without "<the person's words>"`

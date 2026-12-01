@@ -5649,6 +5649,24 @@ class MergeGuard(PrLooks):
             self.assertFalse(self.tick.refuse_queue(self.store, t, v, {}))
         self.assertEqual(out, ["PR_1"])
 
+    def test_a_cleared_hold_never_lets_a_later_red_check_through(self):
+        # SD-576 (dmalis/shepherdr#750): taken out for a hold that is the person's at abc; the hold cleared and queued
+        # again from outside, then an optional check fails at the same commit: it comes out again
+        from shepherdr_task import landing
+        t = self.on_its_own()
+        green = {"state": "OPEN", "headRefOid": "abc", "mergeable": "MERGEABLE", "statusCheckRollup": [self.BUILD, self.LINT_OK]}
+        red = {**green, "statusCheckRollup": [self.BUILD, self.LINT_RED]}
+        out, hold = [], ["Waits for your Accept: it touches what you asked to see first: billing."]
+        with unittest.mock.patch.object(self.tick, "queue_entry", lambda t: {"in": True, "auto": False, "id": "PR_1"}), \
+                unittest.mock.patch.object(self.tick, "unqueue", lambda q: (out.append(q["id"]), (True, None))[1]), \
+                unittest.mock.patch.object(landing, "queued_out", lambda s, t, v: hold[0]):
+            self.assertTrue(self.tick.refuse_queue(self.store, t, green, {}))
+            self.assertFalse(self.tick.refuse_queue(self.store, t, green, {}), "the same hold: refused once")
+            hold[0] = None   # the hold cleared; queued again
+            self.assertFalse(self.tick.refuse_queue(self.store, t, green, {}))
+            self.assertTrue(self.tick.refuse_queue(self.store, t, red, {}), "a newer failing check at the same commit")
+        self.assertEqual(out, ["PR_1", "PR_1"])
+
     def edit_restarts(self, t, *names):
         t["pushed"] = {"sha": "abc", "at": self.clock[0]}
         self.guard.edited(t)

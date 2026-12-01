@@ -828,6 +828,26 @@ class LocalMergeIsTheCheckedTip(Base):
         landing.landed(self.store, self.task)
         self.assertEqual(rec["landed"], self.a)
 
+    def test_a_merge_after_a_rebase_records_the_commit_that_landed(self):
+        # SD-576 (dmalis/shepherdr#750): its agent rebases onto a newer main, merges, and deletes its branch before done
+        landing.local_record(self.store, self.task)
+        landing.rebasing(self.store, self.task)
+        rec = self.task["landings"][-1]
+        with open(os.path.join(self.main, "other.txt"), "w") as f:
+            f.write("another task's\n")
+        self.git(self.main, "add", "-A")
+        self.git(self.main, "commit", "-q", "-m", "another task's")
+        self.git(self.wt, "rebase", "-q", "main")
+        rebased = self.git(self.wt, "rev-parse", "HEAD")
+        self.assertNotEqual(rebased, self.a)
+        self.git(self.main, "merge", "-q", "--ff-only", "task/1")
+        self.git(self.main, "worktree", "remove", "--force", self.wt)
+        self.git(self.main, "branch", "-q", "-D", "task/1")
+        self.git(self.main, "commit", "-q", "--allow-empty", "-m", "a later one on main")
+        landing.landed(self.store, self.task)
+        self.assertEqual(rec["landed"], rebased)
+        self.assertIn(f"; landed as {rebased[:7]}", landing.text(rec))
+
 
 class FinalCheckTwo(Base):
     """The last final check's findings: the person's holds are read live wherever a merge can start."""
@@ -1113,6 +1133,113 @@ class AskedOnce(Base):
         self.assertIn("Review: all 1 round used; no final check; if it isn't fully green then, its landing is yours", words)
         self.rounds = 3
         self.assertIn("Review: 2 of 3 rounds left; no final check", news.typed_words(self.store, self.task, ""))
+class AtEveryMergePoint(Base):
+    """SD-576 (dmalis/shepherdr#750): what lands is what the person's switches and holds allow, at every merge point."""
+    must_fix_used = ShepherdrDecides.must_fix_used   # its tests run once, in ShepherdrDecides
+
+    # 1. required proof, the local merge guard and the queue check read the holds now
+
+    def test_proof_asked_and_missing_holds_before_ready_too(self):
+        a = self.round(NONE)
+        self.head()
+        self.assertEqual(self.task["state"], "running")
+        self.proof = True
+        self.assertEqual(landing.queued_out(self.store, self.task, {"headRefOid": a}), proof_hold.WHY,
+                         "an outside queue entry before ready comes out")
+        self.task["auto_merge"] = "auto"
+        self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD, "GitHub's merge call: held")
+        self.assertEqual(self.task["waits_why"], proof_hold.WHY)
+        self.assertNotIn("auto_merge", self.task)
+        self.assertIsNone(landing.merge_hold(self.store, self.task, a, accept=True), "the person's own Accept merges")
+        self.task["proof"] = "a-proof-1"
+        self.assertIsNone(landing.queued_out(self.store, self.task, {"headRefOid": a}))
+        self.assertIsNone(landing.merge_hold(self.store, self.task, a))
+
+    def test_the_queue_check_reads_the_holds_now_never_an_old_flag(self):
+        self.rounds = 2
+        a = self.round(NONE)
+        self.head()
+        self.task["state"] = "ready"
+        self.task["landing_held"] = {"head": "e" * 40, "why": "Waits for your Accept: an older commit's hold."}
+        self.assertIsNone(landing.queued_out(self.store, self.task, {"headRefOid": a}), "nothing holds this commit now")
+        self.use("decides", ["billing"])
+        b = self.round(BILLING, "billing")
+        self.head()
+        self.assertIn("billing", landing.queued_out(self.store, self.task, {"headRefOid": b}))
+
+    def test_the_local_merge_guard_checks_every_hold_that_is_the_persons(self):
+        from shepherdr_task import merge_guard
+        del self.task["pr"]
+        self.rounds = 2
+        a = self.round(NONE)
+        self.head()
+        self.task["state"] = "ready"
+        p = mock.patch.object(commands, "merge_policy", lambda s, t: "auto")   # Merge on its own
+        p.start()
+        self.addCleanup(p.stop)
+        self.assertIsNone(merge_guard.local(self.task, self.store))
+        self.proof = True
+        held = merge_guard.local(self.task, self.store)
+        self.assertIn(proof_hold.WHY.rstrip("."), held)
+        self.assertIn("won't merge on its own", held)
+        self.assertIsNone(merge_guard.local(self.task, self.store, accept=True), "the person's own Accept")
+        self.proof = None
+        self.round(MUST, "after")
+        self.head()
+        self.assertIn(landing.UNBOUND, merge_guard.local(self.task, self.store), "no decision speaks for this commit")
+        self.assertTrue(a)
+
+    # 2. a refused reviewer starts again only on the person's own command
+
+    def test_an_agents_go_ahead_starts_nothing(self):
+        self.commit("fixed")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], None, end="error")
+        v, text = self.reviewed()
+        self.assertIn("themselves, in their own terminal", text)
+        runs = lambda: len([c for c in self.hc.calls if c[:2] == ["hc", "run"]])   # noqa: E731
+        starts, launches = runs(), len(self.task["review_launches"])
+        args = argparse.Namespace(id="SHEP-1", json=False, folder=None, report=None, commit=None, proof=None,
+                                  go_ahead="The person said try again")
+        with mock.patch.object(vision_hold, "by_person", lambda args=None: False):
+            with self.assertRaises(Fail) as e:
+                review_records.cmd_reviewed(args)
+        self.assertIn("--go-ahead is the person's own", str(e.exception))
+        self.assertIn('shepherdr-task reviewed SHEP-1 --go-ahead "<their own words>"', str(e.exception))
+        self.assertEqual((runs(), len(self.task["review_launches"])), (starts, launches), "nothing started")
+        v, text = self.reviewed(go_ahead="Try it again")   # the person's own command: started once
+        self.assertIn("started your reviewer", text)
+        self.assertEqual(runs(), starts + 1)
+
+    # 3. a decision binds to the base commit too
+
+    def main_commit(self, name, words):
+        main = self.store.loc["folder"]
+        with open(os.path.join(main, name), "a") as f:
+            f.write(words + "\n")
+        self.git(main, "add", "-A")
+        self.git(main, "commit", "-q", "-m", words)
+
+    def test_a_decision_taken_before_main_moved_is_asked_again_when_what_lands_changes(self):
+        a = self.must_fix_used()
+        self.assertTrue(self.task["ask"]["landing_base_at"])
+        self.decide("merge")
+        self.assertEqual(self.task["landing_decision"]["base_at"], self.task["ask"]["landing_base_at"])
+        self.main_commit("other.txt", "another task's change elsewhere")
+        self.assertIsNotNone(landing.decision(self.store, self.task, a), "main moved elsewhere: the same change lands")
+        self.main_commit("login.txt", "another task's change to the same file")
+        self.assertIsNone(landing.decision(self.store, self.task, a), "what lands changed: not decided for")
+        self.policy("auto")
+        self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD)
+        self.assertIn("so Shepherdr decides", self.ready(), "asked again")
+        self.assertNotEqual(self.task["ask"]["landing_base_at"], self.task["landing_decision"]["base_at"])
+
+    def test_a_request_asked_before_main_moved_takes_no_answer(self):
+        self.must_fix_used()
+        self.main_commit("login.txt", "another task's change to the same file")
+        with self.assertRaises(Fail):
+            self.decide("merge")
+        self.assertNotIn("landing_decision", self.task)
 
 
 if __name__ == "__main__":
