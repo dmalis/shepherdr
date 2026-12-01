@@ -241,9 +241,13 @@ class Tied(World):
         import shepherdr_task.commands as commands
         src = inspect.getsource(commands.cmd_ready)
         # review round 2: three hand-ins that went through: already merged, nothing to merge and closed alone, a pull request
-        calls = [i for i in range(len(src)) if src.startswith("feedback_tie_at_ready(s, t)", i)]
+        # review round 3: each only once the task list saved the hand-in (AfterSave's steps)
+        calls = [i for i in range(len(src)) if src.startswith("saved.then.append(lambda: feedback_tie_at_ready(s, t", i)]
         self.assertEqual(len(calls), 3)
-        self.assertLess(src.index("raise Fail(refused)"), calls[0])
+        self.assertEqual(src.count("feedback_tie_at_ready("), 3)
+        self.assertLess(src.index("raise Fail(refused)"), src.index("saved = AfterSave(open_store(args))"))
+        self.assertLess(src.index("with saved as s:"), calls[0])
+        self.assertIn("merged=True", src[calls[0]:calls[0] + 80])
         merged, alone, pr = calls
         self.assertIn('t["merged"] = True', src[src.rindex("if gone is not None", 0, merged):merged])
         self.assertIn('t["closed_alone"] = now(), policy', src[src.rindex("if closes_alone", 0, alone):alone])
@@ -251,6 +255,77 @@ class Tied(World):
             self.assertLess(src.index(before), pr, before)
         self.assertIn("READY_BUT", src[pr - 120:pr])
         self.assertIn("except Exception", inspect.getsource(commands.feedback_tie_at_ready))
+
+    def test_after_save_runs_its_steps_only_once_a_real_task_list_saved(self):
+        # review round 3: a real task list on disk; its save failing (a full disk) runs no step, nor does an error
+        import shepherdr_task.commands as commands
+        from shepherdr_task import durable
+        folder = os.path.join(self.dir, "shop")
+        os.makedirs(folder)
+        loc = store.locate(folder)
+        path = store.store_path(loc["folder"])[1]
+        with open(path, "w") as f:
+            json.dump({"folder": loc["folder"], "prefix": "SHOP", "tasks": [{"id": 12, "title": "Show it", "state": "running"}]}, f)
+
+        def title():
+            with open(path) as f:
+                return json.load(f)["tasks"][0]["title"]
+
+        def full(st):
+            raise durable.NotSaved("Not saved: no space left on the device")
+        ran = []
+        a = commands.AfterSave(store.Store(loc))
+        with self.assertRaises(durable.SaveError):
+            with mock.patch.object(store.Store, "save", full):
+                with a as s:
+                    s.find("12")["title"] = "Renamed"
+                    s.dirty = True
+                    a.then.append(lambda: ran.append("tie"))
+        self.assertEqual((ran, title()), ([], "Show it"))
+        b = commands.AfterSave(store.Store(loc))
+        with self.assertRaises(KeyError):
+            with b as s:
+                b.then.append(lambda: ran.append("tie"))
+                raise KeyError("refused")
+        self.assertEqual(ran, [])
+        c = commands.AfterSave(store.Store(loc))
+        with c as s:
+            s.find("12")["title"] = "Renamed"
+            s.dirty = True
+            c.then.append(lambda: ran.append("tie"))
+        self.assertEqual((ran, title()), (["tie"], "Renamed"))
+
+    def test_a_merged_pull_requests_own_issue_wins_and_a_read_error_stays_with_its_issue(self):
+        # review round 3: a merged pull request ready never confirmed: its description's issue, not the brief's
+        with fb.problems() as ps:
+            ps["045ddfb0a3"] = {**ps.pop("k1"), "id": "045ddfb0a3"}
+
+        class S:
+            loc = {"folder": "/scratch/shop"}
+
+            def ref(self, t):
+                return "SHOP-12"
+
+        t = {"id": 12, "title": "Show the quoted message", "prompt": "Issues: #389\nFeedback key 045ddfb0a3", "pr": {"number": 12, "repo": "acme/shep"}}
+        tie.at_ready(S(), t, "acme/shep", lambda *a: (True, "Part of #388", ""), merged=True)
+        self.assertEqual(fb.problems_read()["045ddfb0a3"]["fixed_by"]["issue"]["number"], 388)
+        # #388's first read failed; tied to #389 next: the error was #388's, and doesn't follow
+        with fb.problems() as ps:
+            ps["045ddfb0a3"]["track_error"] = "HTTP 403"
+        tie.at_ready(S(), t, "acme/shep", lambda *a: (True, "Part of #388", ""))  # not merged: the task's own #389
+        p = fb.problems_read()["045ddfb0a3"]
+        self.assertEqual(p["fixed_by"]["issue"]["number"], 389)
+        self.assertNotIn("track_error", p)
+        # and untied: none comes back
+        self.tie("045ddfb0a3", "none")
+        self.assertNotIn("track_error", fb.problems_read()["045ddfb0a3"])
+
+    def test_listed_ties_say_whether_their_task_is_done(self):
+        # review round 3: an issue may close before its task is done: the page says both
+        self.tie("k1", "SHOP-12")
+        self.assertFalse(self.row()["fixed_by"]["task"]["done"])
+        self.task_list([{"id": 12, "title": "Show the quoted message", "state": "done"}])
+        self.assertTrue(self.row()["fixed_by"]["task"]["done"])
 
     def test_a_failed_github_read_keeps_the_issue_an_earlier_read_confirmed(self):
         # review round 2: an adopted pull request's issue, read once; GitHub refusing the next read changes nothing

@@ -1824,7 +1824,8 @@ export interface FeedbackTie {
   state: 'fixing' | 'open' | 'done'
   /** its issue's last read on GitHub failed */
   failed?: true
-  task?: { title: string }
+  /** done: the task itself is done (its issue may close first, or after) */
+  task?: { title: string; done?: true }
   /** read: GitHub's state as last read (open, or closed for a reason); absent: not read from GitHub yet */
   issue?: { number: number; url: string; title?: string; open?: true; closed?: 'completed' | 'not_planned' | 'other' }
 }

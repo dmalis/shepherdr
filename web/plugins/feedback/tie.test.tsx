@@ -68,7 +68,16 @@ test('review round 1: a tied issue says whether GitHub shows it open or was not 
   expect(W.tieWords({ state: 'open', issue: { ...issue, open: true } }).tail).toBe(' (open)')
   expect(W.tieWords({ state: 'done', issue: { ...issue, closed: 'completed' } }).tail).toBeUndefined()
   // review round 2: a task done beside its issue still open says both
-  expect(W.tieWords({ state: 'done', task: { title: 'Fix it' }, issue: { ...issue, open: true } })).toMatchObject({ lead: 'Fixed by the task “Fix it”, on ', tail: ' (open)' })
+  expect(W.tieWords({ state: 'done', task: { title: 'Fix it', done: true }, issue: { ...issue, open: true } })).toMatchObject({ lead: 'Fixed by the task “Fix it”, on ', tail: ' (open)' })
+  // review round 3: a task done beside its issue declined there says both; an issue closed while its task isn't done
+  // never says the task fixed it
+  expect(W.tieWords({ state: 'done', task: { title: 'Fix it', done: true }, issue: { ...issue, closed: 'not_planned' } }))
+    .toMatchObject({ icon: 'check', fixed: true, lead: 'Fixed by the task “Fix it”, on ', tail: ' (declined there)' })
+  expect(W.tieWords({ state: 'done', task: { title: 'Fix it' }, issue: { ...issue, closed: 'not_planned' } }))
+    .toMatchObject({ icon: 'x', lead: 'Declined there: ', tail: '; the task “Fix it” isn’t done' })
+  expect(W.tieWords({ state: 'done', task: { title: 'Fix it' }, issue: { ...issue, closed: 'completed' } }))
+    .toMatchObject({ icon: 'check', lead: 'Fixed in ', tail: '; the task “Fix it” isn’t done' })
+  expect(W.tieWords({ state: 'done', task: { title: 'Fix it', done: true } })).toEqual({ icon: 'check', fixed: true, lead: 'Fixed by the task “Fix it”' })
   // GitHub unreachable since a read went through: the filed rows' own notice stays, once; before any: the line says so
   const fb = s.feedback!
   const page = (patch: Record<string, any>) => {

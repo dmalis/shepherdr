@@ -100,7 +100,7 @@ export const feedbackGate: FeedbackList = {
     { id: 't2b3c4', line: 'The rate limit notice names no time to wait', kind: 'confusing', section: 'filed', state: 'found', space: 'vm/garden-app', from: { agent: true }, count: 1, at: NOW - 90 * min,
       tie: { state: 'open', issue: { number: 410, url: 'https://github.com/example/shepherdr/issues/410' } } },
     { id: 't3c4d5', line: 'The install step asks twice for the same yes', fix: 'Keep the first yes for the whole install', kind: 'workaround', section: 'filed', state: 'found', space: 'mac-mini/blog', from: { chat: true }, count: 3, at: NOW - 5 * hour,
-      tie: { state: 'done', task: { title: 'One yes per install' } } },
+      tie: { state: 'done', task: { title: 'One yes per install', done: true } } },
   ],
 }
 

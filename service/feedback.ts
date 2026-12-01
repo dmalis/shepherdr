@@ -221,7 +221,7 @@ export function tieOf(p: any): FeedbackRow["tie"] | undefined {
     : undefined;
   if (!title && !issue) return undefined;
   // its issue's last read failed (feedback_track's track_error), even before any read went through: said, not "not read yet"
-  return { state: f.state, ...(title ? { task: { title } } : {}), ...(issue ? { issue } : {}), ...(issue && p.track_error ? { failed: true as const } : {}) };
+  return { state: f.state, ...(title ? { task: { title, ...(f.task?.done === true ? { done: true as const } : {}) } } : {}), ...(issue ? { issue } : {}), ...(issue && p.track_error ? { failed: true as const } : {}) };
 }
 
 /** the person's Works or Still broken, when it was for the build installed now (a newer build is tried again) */

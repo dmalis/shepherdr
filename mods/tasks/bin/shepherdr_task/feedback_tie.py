@@ -151,8 +151,8 @@ def with_state(rows):
             tasks = tasks_here() if tasks is None else tasks
             f = {**f, "state": state(r, tasks)}
             t = tasks.get((f.get("task") or {}).get("key"))
-            if t:
-                f["task"] = {**f["task"], "title": t["title"]}
+            if t:  # its title now, and whether it is done (its issue may close before it, or it before its issue)
+                f["task"] = {**f["task"], "title": t["title"], "done": t["state"] == "done"}
             r = {**r, "fixed_by": f}
         out.append(r)
     return out
@@ -192,10 +192,12 @@ def put(ps, key, want, by):
     tie = {**want, "at": now(), "by": by}
     url = (want.get("issue") or {}).get("url")
     o = rest.get("outcome") or {}
-    if url and o and o.get("url") != url:
-        # an earlier round's read of another issue (it came back): set aside, so its fix isn't this one's
-        tie["aside"] = {k: rest[k] for k in ("outcome", "shipped", "track_error") if k in rest}
-        rest = {k: v for k, v in rest.items() if k not in tie["aside"]}
+    aside = {k: rest[k] for k in ("outcome", "shipped", "track_error") if k in rest} if url and o.get("url") != url else {}
+    if aside:
+        # an earlier round's read of another issue (it came back), or its failed read: set aside, so its fix or its
+        # error isn't this one's
+        tie["aside"] = aside
+        rest = {k: v for k, v in rest.items() if k not in aside}
     ps[key] = {**rest, "fixed_by": tie}
     return True, "tied", "Tied: it leaves Found and shows under Filed with what fixes it."
 
@@ -203,8 +205,12 @@ def put(ps, key, want, by):
 def put_back(p, had):
     """Untied: what a tie set aside comes back."""
     aside = (had or {}).get("aside") if isinstance((had or {}).get("aside"), dict) else {}
-    if aside and tie_url({"fixed_by": had}) == (p.get("outcome") or {}).get("url"):
+    u = tie_url({"fixed_by": had})
+    if aside and u == (p.get("outcome") or {}).get("url"):
         p = {k: v for k, v in p.items() if k not in ("outcome", "shipped", "track_error")}
+    elif u:
+        # while tied, its issue is the one read: a failed read was that issue's, never the next one's (review round 3)
+        p = {k: v for k, v in p.items() if k != "track_error"}
     return {**p, **aside}
 
 
@@ -273,10 +279,11 @@ def pr_issues(t, gh):
     return named_in(body) if ok else None
 
 
-def at_ready(s, t, repo=None, gh=None):
+def at_ready(s, t, repo=None, gh=None, merged=False):
     """Ready, once its hand-in went through, ties the Feedback keys its brief names to its task, and to its pull
-    request's issue when it names exactly one (the task's, else its description's on GitHub). Keys not kept here, rows
-    filed, said no to or tied to other work are left as they are. -> the keys tied."""
+    request's issue when it names exactly one (the task's, else its description's on GitHub; merged: a pull request
+    already merged, whose description ready never confirmed, is read first). Keys not kept here, rows filed, said no to
+    or tied to other work are left as they are. -> the keys tied."""
     keys = brief_keys(t.get("prompt"))
     if not keys:
         return []
@@ -285,7 +292,8 @@ def at_ready(s, t, repo=None, gh=None):
     if not keys:
         return []
     from .issue_link import issues_of
-    issues, unknown = issues_of(t, repo), False
+    pr = t.get("pr") or {}
+    issues, unknown = ([], False) if merged and gh and pr.get("number") and pr.get("repo") else (issues_of(t, repo), False)
     if not issues:
         read = pr_issues(t, gh)
         unknown = read is None
