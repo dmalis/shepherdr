@@ -375,6 +375,11 @@ def move_one(k, dry, have, me, kids, agent_running, status_word, read_record, re
                 "a message in its chat starts a new one in Shepherdr")
         return {**base, "state": "stuck", "why": f"Shepherdr can't tell which conversation it runs, so it can't move it: {rm}; then {what}"}
     argv, keep = cmd
+    from . import launch_gate  # dmalis/shepherdr#754: one its provider stopped stays where it is, never restarted
+    held = launch_gate.log_stop((rec or {}).get("kind"), (rec or {}).get("log"))
+    if held:
+        return {**base, "state": "waiting", "why": f"{held}: it stays in the default session; start it yourself in "
+                                                   "Shepherdr once you want it again"}
     if dry:
         return {**base, "state": "would-move"}
     code, _, err = hc_in(OLD_SESSION, "kill", addr)
@@ -385,9 +390,11 @@ def move_one(k, dry, have, me, kids, agent_running, status_word, read_record, re
     name = ["--name", k["name"]] if k.get("name") else []
     cwd = ["--cwd", k["cwd"]] if k.get("cwd") else []
     start = ["run", "--bg", "--json", "--no-parent", "--no-notify", *(["--keep"] if keep else []), *on, *cwd, *labels]
-    code, out, err = hc_in(SESSION, *start, *name, "--", *argv)
+    def there(a):
+        return hc_in(SESSION, *a[1:])
+    code, out, err = launch_gate.start([*start, *name, "--", *argv], run_with=there)
     if code != 0 and name:
-        code, out, err = hc_in(SESSION, *start, "--", *argv)   # its name taken there: without it
+        code, out, err = launch_gate.start([*start, "--", *argv], run_with=there)   # its name taken there: without it
     try:
         to = (json.loads(out) or {}).get("address") if code == 0 else None
     except ValueError:

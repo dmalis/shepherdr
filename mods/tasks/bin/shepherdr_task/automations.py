@@ -640,6 +640,8 @@ def cmd_auto(args):
                 a["paused"] = True
                 msg = f"{quoted(a['title'])} paused."
             elif sub == "rm":
+                from .tick import stop_at_start
+                stop_at_start(s, a)  # dmalis/shepherdr#754: a stop still only in a run's log lands on it first
                 kept = provider_stop.carry(s, a, now())  # dmalis/shepherdr#754: its waiting runs stay held
                 autos.remove(a)
                 msg = f"{quoted(a['title'])} removed." + (
@@ -742,7 +744,9 @@ def fire(s, a, why, brief=None):
     from_schedule(t, a)   # dmalis/shepherdr#617: who set its Review, Merge... for the schedule
     space = a.get("space")
     run_rec = {"at": now(), "why": why, "task": s.ref(t)}
-    if why == "run now" and provider_stop.acted_on(a):
+    from .launch_gate import by_person
+    by = by_person("run now") if why == "run now" else None  # dmalis/shepherdr#754: an agent's Run now isn't theirs
+    if by and provider_stop.acted_on(a):
         run_rec["stop"] = provider_stop.acted_on(a)  # dmalis/shepherdr#754: the stop the person pressed it on
     if a.get("from") and why.split(":")[0] in EVENTS:
         run_rec["from"] = from_text(a["from"])
@@ -764,7 +768,7 @@ def fire(s, a, why, brief=None):
             t["queue"] = {"argv": argv, "space": space, "parent": parent}
             run_rec["queued"] = reason
         else:
-            begin(s, t, argv, space, parent, hold=hold)
+            begin(s, t, argv, space, parent, hold=hold, by=by, pressed=run_rec.get("stop"))
         a.pop("last_error", None)
     except Held as e:
         run_rec["queued"] = str(e)  # begin() put it in the queue; the stop's own marker stays
@@ -1062,7 +1066,8 @@ def automations_pass(s, seen, report, feeds=None):
         # comes later has a record to land on and holds that run; it leaves once neither is left (after a Resume too)
         if (a.get("spent") or any(w == "time" for w, _ in whys)) and (a.get("every") or {}).get("kind") == "once" \
                 and not a.get("next_run") and not a.get("on"):
-            if provider_stop.of(a) or any(t.get("automation") == a["id"] and t.get("state") == "queued" for t in s.data["tasks"]):
+            from .tick import stop_at_start  # its runs' logs read now: a stop not yet marked keeps it in the list
+            if stop_at_start(s, a) or any(t.get("automation") == a["id"] and t.get("state") == "queued" for t in s.data["tasks"]):
                 if not a.get("spent"):
                     a["spent"] = True
                     s.dirty = True

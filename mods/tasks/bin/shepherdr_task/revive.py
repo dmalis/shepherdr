@@ -201,7 +201,13 @@ def back_after_boot(cut, report):
     left, back = [], []
     for k, rec in cut:
         new = None
-        if rec.get("kind") in ("claude", "codex") and rec.get("session") and rec.get("argv"):
+        from .launch_gate import log_stop
+        held = log_stop(rec.get("kind"), rec.get("log"))  # dmalis/shepherdr#754: its provider stopped it before the boot
+        if held:
+            old = rec.get("launch_refused") or {}
+            rec = {**rec, "launch_refused": {"why": held, "at": old.get("at") if old.get("why") == held else now()}}
+            report.setdefault("stop_held", []).append({"was": k["address"], "why": held})
+        elif rec.get("kind") in ("claude", "codex") and rec.get("session") and rec.get("argv"):
             try:
                 new = restart_assistant(k, None)
             except Exception:  # never stops the tick
@@ -222,6 +228,9 @@ def back_after_boot(cut, report):
         d = read_cut() or {"id": secrets.token_hex(4), "left": []}
         d["at"] = now()
         d["left"] = list(dict.fromkeys([*d["left"], *left]))
+        stops = {x["was"]: x["why"] for x in report.get("stop_held") or []}
+        if stops:
+            d["why"] = {**(d.get("why") or {}), **stops}  # dmalis/shepherdr#754: the alert says why it waits
         write_cut(d)
         report.setdefault("not_back", []).extend(left)
 
@@ -273,8 +282,11 @@ def cut_alert_pass(report):
         write_cut(d)
     names = {str(x["id"]): x.get("name") or os.path.basename(str(x.get("folder") or "").rstrip("/")) for x in core_spaces()}
     who = [names.get(str(space_of(k) or "")) or os.path.basename(str(k.get("cwd") or "").rstrip("/")) or a for a, k in still]
+    # dmalis/shepherdr#754: one its provider had stopped stays stopped until the person starts it (launch_gate)
+    stops = [f" {w}: {(d.get('why') or {})[a]}." for w, (a, _) in zip(who, still) if (d.get("why") or {}).get(a)]
     alert = {"id": d["id"], "at": d.get("at") or now(), "title": CUT_TITLE,
-             "body": f"The machine's restart stopped {', '.join(who)}. Restart all, or write to each to start it again.",
+             "body": f"The machine's restart stopped {', '.join(who)}. Restart all, or write to each to start it again."
+                     + "".join(stops),
              "about": True, "task": machine_name() or "This computer", "restart": [a for a, _ in still]}
     if ours and held == alert:
         return
@@ -297,6 +309,13 @@ RESTART_GAP_MS = 5 * 60000                          # a failed restart is tried 
 # What says where an Assistant lives (its space, tab or chat), carried to the new one as restart.sh does.
 PLACE_LABELS = ("shepherdr.space", "shepherdr.tab", "shepherdr.coordinator.space", "shepherdr.coordinator.tab", "shepherdr.chat",
                 "shepherdr.chat.slot", "shepherdr.chat.origin")
+
+
+def refused(k, rec, why):
+    """dmalis/shepherdr#754: the launch gate held this Assistant (its provider's stop): its record says why and since
+    when (the first refusal's time while the why stays), for its chat and the boot's alert."""
+    old = rec.get("launch_refused") or {}
+    write_record(k, {**rec, "launch_refused": {"why": why, "at": old.get("at") if old.get("why") == why else now()}})
 
 
 def restart_assistant(k, message):
@@ -331,17 +350,27 @@ def restart_assistant(k, message):
         keep = ["--keep"] if labels.get("shepherdr.chat") or not labels.get("shepherdr.tab") else []
         rec = read_record(k) or {}
         cwd = rec.get("cwd") or k.get("cwd") or HOME
-        base = ["hc", "run", "--bg", "--json", "--no-parent", "--cwd", cwd, *keep, *place, "--label", "shepherdr.role=coordinator"]
-        if rec.get("kind") in ("claude", "codex") and rec.get("session") and rec.get("argv"):
-            argv = mcp_wrap(resume_argv(rec["kind"], list(rec["argv"]), rec["session"], message), cwd)
-            argv = with_vision(argv, cwd, space_of(k))   # dmalis/shepherdr#620: a fresh copy of its vision, by its flag
-            argv = assistant_ask_wait(argv)   # dmalis/shepherdr#670: its question hook's day, started before it or not
-            r = run([*base, "--label", f"shepherdr.agent={rec['kind']}", "--", *clean_env(assistant_argv(argv))])
-        elif message:
-            one, done = stock_start("assistant", cwd)   # dmalis/shepherdr#620: its vision's flag, as the service's start
-            r = run([*base, one, message])
-            done()
-        else:
+        base = ["run", "--bg", "--json", "--no-parent", "--cwd", cwd, *keep, *place, "--label", "shepherdr.role=coordinator"]
+        # dmalis/shepherdr#754: never started on its own after its provider stopped it (its log's last line): the
+        # person's own send or Restart in the app starts it (service/actions.ts, restart.sh)
+        from .launch_gate import Refused, assistant_start
+        try:
+            if rec.get("kind") in ("claude", "codex") and rec.get("session") and rec.get("argv"):
+                argv = mcp_wrap(resume_argv(rec["kind"], list(rec["argv"]), rec["session"], message), cwd)
+                argv = with_vision(argv, cwd, space_of(k))   # dmalis/shepherdr#620: a fresh copy of its vision, by its flag
+                argv = assistant_ask_wait(argv)   # dmalis/shepherdr#670: its question hook's day, started before it or not
+                r = assistant_start([*base, "--label", f"shepherdr.agent={rec['kind']}", "--", *clean_env(assistant_argv(argv))],
+                                    rec.get("kind"), rec.get("log"), run_with=run)
+            elif message:
+                one, done = stock_start("assistant", cwd)   # dmalis/shepherdr#620: its vision's flag, as the service's start
+                try:
+                    r = assistant_start([*base, one, message], rec.get("kind"), rec.get("log"), run_with=run)
+                finally:
+                    done()
+            else:
+                return None
+        except Refused as e:
+            refused(k, rec, str(e))
             return None
         try:
             new = (json.loads(r.stdout or "{}") or {}).get("address") if r.returncode == 0 else None

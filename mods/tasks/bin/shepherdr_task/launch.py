@@ -1327,13 +1327,14 @@ def setup_argv(s, task, setup, cmd):
     return ["sh", "-c", SETUP_SH, "shepherdr-setup", setup, setup_log(s, task), own_path(), s.ref(task), s.loc["folder"], *cmd]
 
 
-def launch(s, task, argv, space, message=None, parent=None, resume=None, role=None, setup=None):
+def launch(s, task, argv, space, message=None, parent=None, resume=None, role=None, setup=None, by=None, pressed=None):
     """Starts one agent for the task with no tab or pane of its own (a space can hold thousands
     of tasks): an hc child of `parent`, which parent_for() makes the space's coordinator, reached
     through the Tasks panel. Labels: shepherdr.task (its task), shepherdr.task.space (its space; never
     shepherdr.space, which Herdr gives a pane), shepherdr.agent, shepherdr.coordinator (its coordinator's tab,
     which keeps it under a restarted coordinator) and shepherdr.role=reviewer for a reviewer, kept
-    apart from the task's agents. Returns its record."""
+    apart from the task's agents. Returns its record. by, pressed: the person's own action that releases a provider's
+    stop for this launch (launch_gate, which reads the stop right before hc run and raises Refused)."""
     key = s.key(task)
     cmd = list(resume or argv)
     auto_review = agent_key(argv) == "codex" and codex_auto_review(cmd)
@@ -1370,8 +1371,10 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     env =[*browser_env(key, bare(space)), f"SHEPHERDR_TASK_CODEX_AUTO_REVIEW={int(auto_review)}", *task_tmp.env_for(tmp),
            *github_ssh.shell_env(folder_for(s, task)),  # dmalis/shepherdr#376: its own git fetch and push reach GitHub
            *SHELL_QUIET]
-    r = run(["hc", "run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
-             *low_priority(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), name)])
+    from . import launch_gate  # dmalis/shepherdr#754: the stop read right before its process starts
+    r = launch_gate.task_start(s, task, ["run", "--bg", "--json", "--keep", "--cwd", folder_for(s, task), "--name", name, *labels, *rel, "--",
+                               *low_priority(clean_env(["env", *env, *task_tmp.take_argv(tmp, in_shell(guard_argv(cmd)))]), name)],
+                               by=by, pressed=pressed, run_with=run)
     try:
         out = json.loads(r.stdout)
     except ValueError:

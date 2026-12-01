@@ -583,6 +583,23 @@ class CarryOver(unittest.TestCase):
         self.assertEqual(co.carry_over()["agents"], [])
         self.assertEqual(len(self.runs()), n)
 
+    def test_gate_an_agent_its_provider_stopped_is_never_moved_and_started_again(self):
+        """dmalis/shepherdr#754: its own log ends on its plan's limit: moving it would start it again (launch_gate)."""
+        co = self.co
+        log = os.path.join(self.dir, "bbb.jsonl")
+        with open(log, "w") as f:
+            f.write(json.dumps({"type": "assistant", "isApiErrorMessage": True, "uuid": "u1", "timestamp": "2026-11-22T10:01:00Z",
+                                "error": "", "apiErrorStatus": 0,
+                                "message": {"content": [{"type": "text", "text": "You've hit your usage limit · resets 3pm"}]}}) + "\n")
+        self.agent("t2", {"shepherdr.task": "shop#3"}, status="done", session=None)
+        self.terms[co.OLD_SESSION]["t2"]["labels"]["shepherdr.resume"] = json.dumps(
+            {"kind": "claude", "session": "bbb", "argv": ["claude", "--model", "opus"], "log": log})
+        out = co.carry_over()
+        row = next(x for x in out["agents"] if x["address"] == "t2")
+        self.assertEqual(self.runs(), [], "an agent its provider stopped was ended and started again")
+        self.assertEqual(row["state"], "waiting")
+        self.assertIn("plan limit", row["why"])
+
     def test_an_agent_at_work_or_already_in_shepherdrs_session_is_left_and_said(self):
         co = self.co
         self.agent("t1", {"shepherdr.task": "shop#3"}, status="working")

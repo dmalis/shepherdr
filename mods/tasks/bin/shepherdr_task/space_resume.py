@@ -159,6 +159,12 @@ def resume(args):
     with au.open_store(args) as s:
         a = au.find_auto(s, args.id)
         aid, before, space, stopped = a["id"], snapshot(a), a.get("space"), bool(a.get("space_paused"))
+        from . import provider_stop
+        pressed = provider_stop.acted_on(a)  # dmalis/shepherdr#754: the stop the person resumed it on
+        from .launch_gate import person, point_to_resume
+        if provider_stop.of(a) and not person(args):
+            raise Fail(f"{provider_stop.words(a)}: only the person's own Resume lifts a provider's stop, so nothing was "
+                       "changed. " + point_to_resume(_quoted(a)))
         why = _expired(s, a, au.now())
         if why:
             raise Fail(why)
@@ -176,6 +182,10 @@ def resume(args):
         if snapshot(a) != before or (closes is not None and space_close.of(bare(space)) != closes):
             raise Fail(f"{_quoted(a)} changed while its space was checked (an edit, a pause, or its space archived, removed "
                        "or stopped again), so nothing was changed: look at it again, then resume it.")
+        if provider_stop.acted_on(a) not in (None, pressed):
+            # dmalis/shepherdr#754: a newer stop came while its space was checked: this Resume was pressed on another
+            raise Fail(f"{_quoted(a)} was stopped again while its space was checked ({provider_stop.words(a)}), so "
+                       "nothing was changed: look at it again, then resume it.")
         if space:
             space_check.still(v["seen"])
         now = au.now()  # the clock its next time is worked out by

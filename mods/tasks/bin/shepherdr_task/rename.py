@@ -1071,6 +1071,9 @@ def restart_assistant_resumed(c, k):
     labels = k.get("labels") or {}
     if not rec.get("session") or rec.get("kind") not in ("claude", "codex") or not isinstance(rec.get("argv"), list):
         return False
+    from .launch_gate import log_stop
+    if log_stop(rec["kind"], rec.get("log")):
+        return False  # dmalis/shepherdr#754: its provider stopped it: only the person starts it again
     script = c.p(".local", "share", NEW, "service", "restart.sh")
     if not os.path.isfile(script):
         return False

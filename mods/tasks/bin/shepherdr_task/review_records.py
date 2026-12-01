@@ -429,8 +429,9 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
                "--label", f"shepherdr.review={launch}",
                # final check: its design file, for the watchdog's retry words (reviewers.message)
                *(["--label", f"shepherdr.review.design={design[3]}"] if design and len(design) > 3 else []), "--", *argv, prompt]
+    from .launch_gate import task_start  # dmalis/shepherdr#754: a provider's stop on its task or schedule, read now
     try:
-        r = run(hc_argv, timeout=HC_S)
+        r = task_start(s, t, hc_argv[1:], run_with=run, timeout=HC_S)
     except subprocess.TimeoutExpired:
         raise Unsure(f"hc run didn't answer in {HC_S} s, so Herdr doesn't know whether your reviewer started: run reviewed "
                    f"again (if {name} did start, it says so).")
