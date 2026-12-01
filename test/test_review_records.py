@@ -68,6 +68,13 @@ def claude_rows(prompt, answer="Must fix: none.\nVerdict: nothing to fix", final
         rows += [{"type": "assistant", "message": {"id": "m2", "stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}]}},
                  {"type": "system", "subtype": "stop_hook_summary"},
                  {"type": "assistant", "message": {"id": "m2", "stop_reason": "end_turn", "content": [{"type": "text", "text": answer}]}}]
+    elif final == "split_text":
+        # its text in two rows too: the verdict only in the second
+        head, _, tail = answer.rpartition("\n")
+        rows += [{"type": "assistant", "message": {"id": "m2", "stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}]}},
+                 {"type": "assistant", "message": {"id": "m2", "stop_reason": "end_turn", "content": [{"type": "text", "text": head}]}},
+                 {"type": "assistant", "message": {"id": "m2", "stop_reason": "end_turn", "content": [{"type": "text", "text": tail}]}},
+                 {"type": "system", "subtype": "turn_duration"}]
     elif final == "one_row":
         rows += [{"type": "assistant", "message": {"id": "m2", "stop_reason": "end_turn", "content": [
             {"type": "thinking", "thinking": "hm"}, {"type": "text", "text": answer}]}}]
@@ -120,6 +127,18 @@ class TheReviewersOwnAnswer(unittest.TestCase):
                          ("Must fix: none.\nVerdict: nothing to fix", None))
         self.assertEqual(review_log.first_answer(self.log(claude_rows(self.prompt, final="one_row")), LAUNCH),
                          ("Must fix: none.\nVerdict: nothing to fix", None))
+
+    def test_claude_answer_whose_text_is_split_across_rows_is_read_whole(self):
+        # every row of its last message is read before it counts, so a verdict in a later row is never cut off
+        rows = claude_rows(self.prompt, final="split_text")
+        self.assertEqual(review_log.first_answer(self.log(rows), LAUNCH), ("Must fix: none.\nVerdict: nothing to fix", None))
+        typed = {"type": "user", "message": {"role": "user", "content": "thanks"}}
+        self.assertEqual(review_log.first_answer(self.log(rows + [typed]), LAUNCH),
+                         ("Must fix: none.\nVerdict: nothing to fix", None))
+        # its words before the end, in an earlier message, are never the answer of a thinking-only last message
+        early = [{"type": "assistant", "message": {"id": "m9", "stop_reason": "tool_use", "content": [{"type": "text", "text": "Verdict: nothing to fix"}]}}]
+        self.assertEqual(review_log.first_answer(self.log(claude_rows(self.prompt, final="thinking", extra=early)), LAUNCH),
+                         (None, "no words"))
 
     def test_a_real_claude_code_2_1_333_reviewer_log(self):
         # A Haiku reviewer's log from the end-to-end run, trimmed (prompt, tool calls and thinking cut)

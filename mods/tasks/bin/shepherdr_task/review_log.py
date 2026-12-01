@@ -96,7 +96,16 @@ def first_answer(path, launch):
     (no end of that turn in the log, or a later turn began before one)."""
     named = re.compile(rf"(?<![\w-]){re.escape(launch)}(?![\w-])")
     started, texts, last_id = False, [], None
-    ended = None   # Claude Code: the id of a message marked end_turn whose rows so far had no words
+    # Claude Code: the id of the message marked end_turn. Its rows (Claude Code 2.1.333 logs each block of a message
+    # as a row of its own, every one already marked end_turn: its thinking, then its text) are all read, up to the
+    # next message or the log's end, before its words are its answer: a thinking-only one has none.
+    ended = None
+
+    def answer():
+        if texts and last_id == ended:
+            return "\n".join(texts).strip(), None
+        return None, "no words"
+
     for d in _rows(path):
         p = d.get("payload") or {}
         words = _user_words(d)
@@ -106,9 +115,12 @@ def first_answer(path, launch):
                     return None, "not this launch"
                 started = True
             continue
-        if _typed(words) and not (d.get("type") == "response_item" and named.search(words)):
-            # someone typed to it before its first turn ended (never the record), or after it ended with no words
-            return None, "no words" if ended else "no answer yet"
+        typed = _typed(words) and not (d.get("type") == "response_item" and named.search(words))
+        if ended and (typed or (d.get("type") == "assistant" and not d.get("isSidechain")
+                                and (d.get("message") or {}).get("id") != ended)):
+            return answer()   # its last message is whole: someone typed after it, or another message began
+        if typed:
+            return None, "no answer yet"  # someone typed to it before its first turn ended: never the record
         if d.get("type") == "event_msg":
             if p.get("type") == "turn_aborted":
                 return None, "cut off"
@@ -125,22 +137,16 @@ def first_answer(path, launch):
             continue
         msg = (d.get("message") or {}) if d.get("type") == "assistant" else {}
         mid = msg.get("id")
-        if ended and mid != ended:
-            return None, "no words"   # the ended message had no words, and another began after it
         if text:
             if mid and mid == last_id:
                 texts.append(text)
             else:
                 texts, last_id = [text], mid
-        if msg.get("stop_reason") == "end_turn" or (ended and mid == ended):
-            # Claude Code: the turn's last message, its words in rows of the same message id. Claude Code 2.1.333 logs
-            # its thinking and its text as two rows, each already marked end_turn: a row without words is no end yet
-            if texts and mid and mid == last_id:
-                return "\n".join(texts).strip(), None
-            ended = mid or ended
-            if not mid:
+        if msg.get("stop_reason") == "end_turn" and not ended:
+            if not mid:   # no message id: no rows of its own to read (as before)
                 return None, "no words"
-    return (None, "no words") if ended else (None, "no answer yet")
+            ended = mid   # answer() takes only this message's words, never an earlier one's
+    return answer() if ended else (None, "no answer yet")
 
 
 # dmalis/shepherdr#266: the risk line the prompt asks for just before the verdict: whether merging this change with no
