@@ -96,13 +96,16 @@ Three candidates are new, from a second look with fresh eyes ([the candidates](#
 ### Decisions for the person
 
 Only these need the person. Each has the recommendation first. Everything else in this file is technical and
-settled here.
+settled here. Three are asked in communication.md's decisions, so each is answered once: 1 is its decision 7
+(the standalone cutover), 6 is its decision 10 (the lost message), and 4, 5 and 7 are confirmed together with its
+own product defaults in its decision 11.
 
 1. **When do we stop merging upstream?**
    - **Recommended: one last sync, then stop, before the first rebuild slice that changes a file upstream also
-     changes.** That is the start of the core rebuild. Only new files of ours can run before it: Needs step 1
-     (read-only), and communication.md's slices 1 and 3. communication.md asks the same as its decision 7: it is
-     one decision.
+     changes.** That is the start of the core rebuild. Only new files of ours can run before it: rows 1 and 2 of
+     communication.md's one [build order](communication.md#build-order) (the baseline and the contract) and Needs
+     step 1 (read-only). communication.md asks the same as its decision 7: it is one decision, and its wording
+     there is the one to answer.
    - Why: the rebuild can't be "ours, whole" while upstream's code must stay recognisable for the next merge, and
      upstream lands about 20 commits a day. [The unfork point](#the-unfork-point) has the numbers and
      what it costs.
@@ -116,7 +119,8 @@ settled here.
 3. **What is rebuilt first?**
    - **Recommended: three lanes at once, since their files don't meet.** The Needs read side; the settings
      declaration, then the Review ledger, then the Merge gate; and the communication core. [The
-     order](#top-recommendation-and-order) says why this differs from the first plan in two places.
+     order](#top-recommendation-and-order) says why this differs from the first plan in two places. When each
+     step lands is communication.md's one [build order](communication.md#build-order), which keeps these lanes.
    - Or: one module at a time, in rank order. Slower, and the Merge gate, with the most repeated fixes, waits last.
 4. **Which settings go?**
    - **Recommended: the list in [agentic.md](agentic.md#the-settings-lean), about 15 keys out of about 75.** They
@@ -143,11 +147,13 @@ settled here.
        kept one task from starting. It didn't stop all work.
      - The tested commit, `c3d83a022`, already had the earlier narrow fix for this (messages held while a dialog is
        open, #785). The run met it behind another dialog. Nothing since then changes it.
-   - **Recommended: the narrow Delivery fix first, for this one finding, as #774's plan says.** A message shown as
-     went that never arrived is the failure the plan named ahead of time, and the person can't see it happen. The
-     fix: a message isn't shown as went while any dialog of the agent's own is open; it is held, shown as waiting
-     with why, and typed when the dialog closes. Its test is kept by the rebuild: communication.md's table of
-     findings names it already (the marks, "Delivered needs evidence").
+   - **Recommended (narrowed by the reactivity design's last round, communication.md's decision 10): rerun the
+     existing repro on main first, and take the narrow Delivery fix only if it still shows the message as sent
+     behind an agent's own dialog.** A message shown as went that never arrived is the failure the plan named ahead
+     of time, and the person can't see it happen. The fix: a message isn't shown as went while any dialog of the
+     agent's own is open; it is held, shown as waiting with why, and typed when the dialog closes. Either way the
+     repro is kept by the rebuild as a test of the build order's row 7: communication.md's table of findings names
+     it already (the marks, "Delivered needs evidence").
    - Or: the freeze as written. It waits for Delivery's slices in lane C. The case for that: #785 was already a
      narrow fix for this, and missed a dialog.
    - **For everything else the run found: recommended no.** None stops all work, and the order puts the modules
@@ -443,7 +449,13 @@ Readers never decide Needs you again from task status, raw labels or settings.
 
 ### Where it is stored, and why
 
-There are three stores, each for what only it can know. There is no new database.
+There are three stores, each for what only it can know, and one database, for conversations only.
+
+- **A need a conversation raises lives with its conversation** (a question, a hand-up, a landing, a proposal, and
+  their waits): in communication.md's conversation store, SQLite on the conversation's owning machine, raised and
+  cleared in the same transaction as its message ([How Shepherdr reacts](communication.md#how-shepherdr-reacts)).
+  Needs' rule still decides its level and owner, and `needsOf` reads it beside the rest. Every other need stays
+  where the bullets below put it, until an invariant needs a transaction.
 
 - **The source facts stay with their sources, under their own lock.**
   - Python sources write their needs into one field on the record they already own: `t["needs"][<id>]` on the task.
@@ -646,7 +658,8 @@ reaches both.
 ### Built in this order
 
 Each step is one pull request. Each keeps today's behaviour except where it names a fix, and runs the flow check
-(`test/test_flow.py`).
+(`test/test_flow.py`). The order of the steps among themselves is below; which row of the one build order each
+lands in is communication.md's ["Where each module's own steps sit"](communication.md#where-each-modules-own-steps-sit).
 
 1. **The rule and the record, read-only.** This is Codex's "smallest change", below.
    - `web/shared/needs.ts` holds the table, the record type and `needsOf`.
@@ -1305,6 +1318,12 @@ if something like this happens. And of course I need a way to undo this."
 
 ## Top recommendation and order
 
+**The one order to build in is communication.md's [Build order](communication.md#build-order):** fourteen rows for
+milestone "4 · Core rebuild", from the reactivity design's last round. This section keeps the three lanes, which
+files each owns and why its steps come in their order inside it; so does each candidate's "Order" line. Where they
+and that list say different things about when, the list wins, and its table "Where each module's own steps sit"
+names the row of every step.
+
 **Build in three lanes, and start with the two read-only first steps: Needs step 1 and the settings declaration.**
 Neither changes anything anyone sees. Each can be checked against today's answers before any reader or caller
 moves. And everything else reads one of them.
@@ -1313,7 +1332,7 @@ moves. And everything else reads one of them.
 |---|---|---|---|
 | **A. What the person sees** | Needs step 1 (the rule, the record, `needsOf` as an adapter), then step 2 (readers) | `web/shared/needs.ts` and the readers, all TypeScript | The person's ask; the run's wrong cards are its readers |
 | **B. The engine's decisions** | Split first; the settings declaration and `effective`; the Review ledger; the Merge gate with `merged(t)` | `settings.py`, the review files, `landing.py`, `merge_guard.py` and the holds' files | Each reads the one before: the ledger's `allowed`, the gate's `covers_head` |
-| **C. The communication core** | communication.md's [fifteen slices](communication.md#build-order): the kinds file, Agent state from events, alerts as rows; then Delivery (the outbox, the send gate, conversations and `settle`, the page, other machines). Then the Start gate's holds | communication.md names them | The Start gate needs "did it start" and "is the machine busy". Its first slice, the start intent, needs neither and follows the split in lane B |
+| **C. The communication core** | communication.md's [slices, in its build order's rows](communication.md#build-order): the kinds file, Agent state from events, alerts as rows; then Delivery (the outbox, the send gate, conversations and `settle`, the page, other machines). Then the Start gate's holds | communication.md names them | The Start gate needs "did it start" and "is the machine busy". Its first slice, the start intent, needs neither and follows the split in lane B |
 | **Then, where the lanes meet** | Needs step 3 (the sources raise and clear); Needs steps 4 and 5 with the status rule; the settings' write side and its card; then communication.md's slice 13 (settings travel) | `needs.py`, one line in each source | Each source's module is rebuilt by then, and a question has one way to travel |
 
 **Does Codex's earlier order still hold?** It was: Needs first, read-only; then Agent state and the Review ledger;
@@ -1422,7 +1441,8 @@ side, part upstream's and part ours.
 
 **Where it fits best: at the start of the core rebuild.** One last sync, then no more merges, before the first
 slice that changes a file upstream also changes. Only new files of ours can run before it: Needs step 1
-(read-only), and communication.md's slices 1 and 3.
+(read-only), and rows 1 and 2 of communication.md's [build order](communication.md#build-order) (the baseline and
+the contract). Its row 3's split is the first change after it.
 
 **Why there, and not later:**
 
