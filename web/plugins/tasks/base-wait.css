@@ -1,0 +1,7 @@
+/* A task whose merge waits for its base branch (base-wait.tsx, dmalis/shepherdr#730): the checks card's head, a still
+   amber dot while the base is checked or unread, red while it is red; its run on GitHub below, as the checks card's link */
+.bwcard .bwhead{display:flex;align-items:flex-start;gap:8px;min-width:0;overflow-wrap:anywhere}
+.bwcard .bwdot{flex:none;width:16px;height:16px;margin-top:.15em;color:var(--amber);fill:currentColor;stroke:none}
+.bwcard .bwdot.c-red{color:var(--red)}
+.bwcard .gh{display:inline-flex;align-items:center;gap:4px;justify-self:start;font-size:var(--sec);line-height:var(--secl)}
+.bwcard .gh>.i{width:14px;height:14px}

@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 from shepherdr_task import merge_guard, vision, vision_hold  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
 import shepherdr_task.commands as commands  # noqa: E402
+from no_base_ci import setUpModule, tearDownModule  # noqa: F401,E402  (When main breaks: a base with no CI here)
 import test_shepherdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
 
 PLAIN = "# Vision\n\nShips small, readable changes.\n"

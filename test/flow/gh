@@ -196,6 +196,14 @@ def main(a):
                 "isInMergeQueue": bool(pr.get("queued")) and not dropped and pr.get("state") == "OPEN",
                 "autoMergeRequest": None,
                 "timelineItems": {"nodes": [{"reason": "MERGE_GROUP_TIMED_OUT"}] if dropped else []}}}}}, a)
+        if path == "graphql" and any("statusCheckRollup" in x and "history(" in x for x in a):
+            # When main breaks (dmalis/shepherdr#730): the base's newest commits and their checks: none here, a base
+            # with no CI, as its rules require none (rules/branches below): nothing holds
+            ref = next(x for x in a if x.startswith("ref="))[4:]
+            shas = subprocess.run(["git", "--git-dir", os.environ["FLOW_GH_REMOTE"], "rev-list", "--max-count=6", ref],
+                                  capture_output=True, text=True).stdout.split()
+            return show({"data": {"repository": {"ref": {"target": {"history": {"nodes": [
+                {"oid": s, "message": "", "statusCheckRollup": None} for s in shas]}}}}}}, a)
         if path == "graphql":
             if required is None or not any("isRequired" in x for x in a):
                 return show({"data": {"repository": None}}, a)

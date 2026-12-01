@@ -504,6 +504,12 @@ export interface Task {
   vision?: { path: string; at?: number; by?: string | null }
   /** dmalis/shepherdr#576: an older record's earlier merge queue entry may still be active, until someone checked GitHub */
   queueUnsure?: boolean
+  /** dmalis/shepherdr#730: its merge waits for its base branch on GitHub (red, still checked, no checks, unread) */
+  baseWait?: import('./main-breaks.ts').BaseWait
+  /** dmalis/shepherdr#730: with baseWait: GitHub refused to take it out of its merge queue, until it's out */
+  unqueueFailed?: boolean
+  /** dmalis/shepherdr#730: merged while its base branch held, only on the person's own Accept */
+  redMerge?: import('./main-breaks.ts').RedMerge
   /** it is in a git repository, on its own branch or worktree ("branch"), or changed the folder itself ("folder") */
   repo?: 'branch' | 'folder'
   /** the task it waits for, by title */
@@ -2128,6 +2134,10 @@ export interface LevelConfig {
   visionChanges?: 'accept' | 'merge'
   /** fork #616: set by hand at this level, its default value too */
   visionChangesSet?: boolean
+  /** fork #730: When main breaks (tasks.main_breaks): hold merges while the base is red (the default), or off */
+  mainBreaks?: 'hold' | 'off'
+  /** fork #730: set by hand at this level, its default value too */
+  mainBreaksSet?: boolean
 }
 
 /** dmalis/shepherdr#602 (web/shared/applies.ts): where a value that shapes tasks comes from. legacy: a machine's own
@@ -2136,10 +2146,10 @@ export type AppliesFrom = 'everywhere' | 'project' | 'task' | 'default' | 'legac
 /** when a value reaches a task: when added (its checkout, its base), from its brief, at each review round, when it
  *  says ready, from its brief and again at ready, when a wait opens, at its agent's next start, when it was queued
  *  (its agent's start command), when its worktree is made (a base no one set: the folder's branch then) */
-export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'moved' | 'unrecorded'
+export type AppliesWhen = 'added' | 'brief' | 'round' | 'ready' | 'brief-ready' | 'wait' | 'launch' | 'queued' | 'worktree' | 'moved' | 'unrecorded' | 'merge'
 /** one row of What applies here */
 export interface AppliesRow {
-  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'not_green' | 'ask_first' | 'reviewer' | 'merge' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base'
+  id: 'review' | 'rounds' | 'must_fix' | 'final_check' | 'extra_rounds' | 'not_green' | 'ask_first' | 'reviewer' | 'merge' | 'main_breaks' | 'proof' | 'decides' | 'vision' | 'vision_changes' | 'ask_after' | 'agent' | 'checkout' | 'base'
   label: string
   value: string
   from: AppliesFrom

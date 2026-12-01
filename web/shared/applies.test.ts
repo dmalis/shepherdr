@@ -341,7 +341,7 @@ test('dmalis/shepherdr#643: a task’s Project vision: the copy it kept, its own
   // the plugin off: none is read, whatever its own says
   expect(byId(taskApplies(offNow, { repo: '/r', set: { vision: 'part/VISION.md' } }, t0)).vision).toMatchObject({ value: 'Off', from: 'everywhere' })
   // the sheet shows it beside Changes to the vision file
-  expect(read('web/src/applies-sheet.tsx')).toContain("'merge', 'proof', 'vision', 'vision_changes']],")
+  expect(read('web/src/applies-sheet.tsx')).toContain("'merge', 'main_breaks', 'proof', 'vision', 'vision_changes']],")
 })
 
 test('#602 seam: the facts shepherdr-task keeps and the rules it starts by, and the two places the sheet opens from', () => {

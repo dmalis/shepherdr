@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
 from shepherdr_task import github, issue_link, merge_guard, queue_owed  # noqa: E402
 from shepherdr_task.github import Unsaid  # noqa: E402
+from no_base_ci import setUpModule, tearDownModule  # noqa: F401,E402  (When main breaks: a base with no CI here)
 
 REPO = "dmalis/shepherdr"
 

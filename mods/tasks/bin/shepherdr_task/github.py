@@ -1418,6 +1418,10 @@ def watch_main(s, task, sha=None):
     merged = [m for m in w.get("merged") or [] if now() - (m.get("at") or 0) < 24 * 3600000]
     merged.append({"ref": s.ref(task), "title": task["title"], "pr": task["pr"]["number"], "at": now(), **({"sha": sha} if sha else {})})
     w["merged"] = merged[-30:]
+    task.pop("base_wait", None)
+    task.pop("unqueue_failed", None)
+    from .main_breaks import forget
+    forget(s, base)   # dmalis/shepherdr#730: a new newest commit there: the next merge decision reads it again
     s.dirty = True
 
 

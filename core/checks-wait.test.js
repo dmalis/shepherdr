@@ -3,7 +3,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { checksWait, runWords, waitWords } from "./checks-wait.js";
-import { readyWait, onHoldLine } from "./tasks.js";
+import { readyWait, onHoldLine, UNQUEUE_FAILED } from "./tasks.js";
 import { plainSuggests } from "./plain-suggests.js";
 
 const MIN = 60000;
@@ -64,6 +64,14 @@ test("On hold says why, on its own commit only", () => {
   expect(onHoldLine({ ...t, head: "b2" })).toBeNull();
   expect(onHoldLine({ ...t, on_hold: {} })).toBe("On hold: its Assistant couldn't decide its landing");
   expect(onHoldLine({ ...t, on_hold: undefined })).toBeNull();
+});
+
+// dmalis/shepherdr#730: a withdrawal GitHub refused, said on its row until it's out, as shepherdr-task's main_breaks.queue_line
+test("a refused withdrawal from the merge queue says the base's wait and that it's still queued", () => {
+  const t = { state: "ready", pr: { number: 3 }, merge_queued: true, auto_merge: "checks", base_wait: { line: "Waits: main is red since 14:05 (check)" } };
+  expect(readyWait(t)).toBe("In GitHub's merge queue");
+  expect(readyWait({ ...t, unqueue_failed: true })).toBe(`${UNQUEUE_FAILED}. Waits: main is red since 14:05 (check)`);
+  expect(UNQUEUE_FAILED).toBe("Couldn’t leave the merge queue");
 });
 
 test("a plain Suggested replies list last in a message is read as suggestions", () => {

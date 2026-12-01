@@ -19,6 +19,7 @@ import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { VISION_DEFAULT, visionPathProblem } from "../web/shared/vision.ts";
 import { ASK_FIRST_KEY, ITEMS_MAX, itemsOf, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf } from "../web/shared/landing.ts";  // fork #730
 import { VISION_CHANGES, VISION_CHANGES_DEFAULT, visionChangesOf, visionPairOf } from "../web/shared/vision-changes.ts";
+import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, baseWaitOf, mainBreaksOf, redMergeOf } from "../web/shared/main-breaks.ts";
 import { waitOf } from "./wait-record.ts";
 import { typedAskOf } from "./typed-ask.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
@@ -136,6 +137,8 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
   if (askFirst) own.push(ASK_FIRST_KEY);
   const visionChanges = visionChangesOf(t.vision_changes);  // fork #616
   if (visionChanges) own.push("vision_changes");
+  const mainBreaks = mainBreaksOf(t[MAIN_BREAKS_KEY]);  // fork #730: When main breaks
+  if (mainBreaks) own.push(MAIN_BREAKS_KEY);
   // fork Needs you 3/6: Space alerts, kept as "alerts": "muted" | "on" in a space's own settings
   const alerts = layer?.alerts === "muted" ? "Muted" : layer?.alerts === "on" ? "On" : null;
   if (alerts) own.push("alerts");
@@ -161,6 +164,8 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
       visionChanges: visionChanges ?? base.visionChanges ?? VISION_CHANGES_DEFAULT,
       // fork #616: set by hand at this level (Everything shows Reset for it, its default value too)
       ...(visionChanges ? { visionChangesSet: true } : {}),
+      mainBreaks: mainBreaks ?? base.mainBreaks ?? MAIN_BREAKS_DEFAULT,
+      ...(mainBreaks ? { mainBreaksSet: true } : {}),
       reviewBoth: several ? BOTH.every((a) => several.includes(a)) : base.reviewBoth,
     },
   };
@@ -309,7 +314,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   }
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
-  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "reviewBoth", "merge", "proof", "review_rounds", "must_fix", "ask_after", "vision", "vision_changes", "decides", NOT_GREEN_KEY, ASK_FIRST_KEY].includes(key);
+  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "reviewBoth", "merge", "proof", "review_rounds", "must_fix", "ask_after", "vision", "vision_changes", "decides", NOT_GREEN_KEY, ASK_FIRST_KEY, MAIN_BREAKS_KEY].includes(key);
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");
@@ -402,6 +407,11 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (!pluginOn("vision")) throw new Error("Project vision is switched off in Settings › Plugins.");
     if (value !== null && !VISION_CHANGES.some(([v]) => v === value)) throw new Error("Not one of its choices.");
     task("vision_changes", value);
+  } else if (key === MAIN_BREAKS_KEY) {
+    // fork #730: When main breaks, "hold" or "off" as shepherdr-task reads it (main_breaks.py); null: as Everything's
+    // (Everything's own null: Hold merges)
+    if (value !== null && !MAIN_BREAKS.some(([v]) => v === value)) throw new Error("Not one of its choices.");
+    task(MAIN_BREAKS_KEY, value);
   } else if (key === "alerts" && !repo) {
     // fork Needs you 3/6: Space alerts, On or Muted (null: as Everything's)
     if (value !== null && value !== "On" && value !== "Muted") throw new Error("Not one of its choices.");
@@ -616,6 +626,10 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
         by: typeof x.vision.by === "string" ? x.vision.by.slice(0, 20) : null } } : {}),
       // dmalis/shepherdr#576: an earlier merge queue entry may still be active (its own card, beside any problem)
       ...(x.queue_unsure ? { queueUnsure: true } : {}),
+      // dmalis/shepherdr#730: its merge waits for its base branch on GitHub (red, unchecked): its own card, with the run
+      ...((b) => (b && t.status !== "done" && !t.archived ? { baseWait: b, ...(x.unqueue_failed ? { unqueueFailed: true } : {}) } : {}))(baseWaitOf(x.base_wait)),
+      // and one merged while its base held, only on the person's own Accept: said on its card
+      ...((r) => (r && x.merged ? { redMerge: r } : {}))(redMergeOf(x.red_merge)),
       // dmalis/shepherdr#706: why a queued task can't start by itself (archived, held up), for its row
       ...(x.queue_held ? { queueHeld: String(x.queue_held).slice(0, 300) } : {}),
       // nothing to merge, closed by its Merge setting at ready, or why a Ready one waits for the person (shepherdr_task/waits.py)
