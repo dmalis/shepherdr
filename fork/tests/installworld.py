@@ -285,7 +285,7 @@ class World(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
         # the live service's page: no service runs here (test_merged reads the real check against a page of its own)
-        self.page = mock.patch.object(install, "service_page", side_effect=lambda s, timeout=5: self.cfg.get("page"))
+        self.page = mock.patch.object(install, "service_page", side_effect=lambda s, timeout=5, **kw: self.cfg.get("page"))
         self.page.start()
         self.addCleanup(self.page.stop)
         with state.locked(self.p) as st:
