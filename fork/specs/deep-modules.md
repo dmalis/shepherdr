@@ -97,24 +97,22 @@ Three candidates are new, from a second look with fresh eyes ([the candidates](#
 
 The person answered these on 2026-12-01, in the walkthrough recorded on #774 (its comment "The walkthrough: the
 developer's decisions"), numbered there as on the plain-words plan page; each item below names that number. Each
-now says what was decided and when. The options it replaced stay only where they say why. **One is still open: 1,
-when we stop merging upstream.** Everything else in this file is technical and settled here. Three were asked in
+now says what was decided and when. The options it replaced stay only where they say why. All are decided; 1, when we
+stop merging upstream, was settled later the same evening: stopped. Everything else in this file is technical and
+settled here. Three were asked in
 communication.md's decisions too, and answered once: 1 is its decision 7 (the standalone cutover), 6 its decision
 10 (the lost message); 4, 5 and 7 stood in its decision 11, which the person answered item by item instead.
 
-1. **When do we stop merging upstream? Open** (walkthrough 1; communication.md's decision 7, where its wording is
-   the one to answer).
-   - **Its state on 2026-12-01:** the "Upstream sync" schedule is paused, and "Install each merge" keeps installing
-     our own merges. Pausing also stops the sync's twice-daily retry of posted Feedback handoffs. The person decides
-     in a few days, before build order row 3's first change to a shared file.
-   - Recommended: one last sync, then stop, before the first rebuild slice that changes a file upstream also
-     changes. That is the start of the core rebuild. Only new files of ours can run before it: rows 1 and 2 of
-     communication.md's one [build order](communication.md#build-order) (the baseline and the contract) and Needs
-     step 1 (read-only).
+1. **When do we stop merging upstream? Decided 2026-12-01 (walkthrough 1, settled later the same evening;
+   communication.md's decision 7): stopped.** The person's call: stop syncing with upstream now.
+   - **The last sync is upstream's 3.2.31,** the newest release, which this fork already has. "Install each merge"
+     keeps installing our own merges. From now on decision 2's schedule reads upstream's release notes.
+   - **Nothing waits for it:** rows 3 and 4 of communication.md's one [build order](communication.md#build-order)
+     go ahead, though they change files upstream also changes.
    - Why: the rebuild can't be "ours, whole" while upstream's code must stay recognisable for the next merge, and
-     upstream lands about 20 commits a day. [The unfork point](#the-unfork-point) has the numbers and what it costs.
-   - Or: after the rebuild (every slice pays the merge cost, and half-ours modules are the rule until then), or
-     module by module (the two-pieces state the person ruled out, for months).
+     upstream lands about 20 commits a day. [The unfork point](#the-unfork-point) has the numbers.
+   - Turned down: after the rebuild (every slice pays the merge cost, and half-ours modules are the rule until
+     then), or module by module (the two-pieces state the person ruled out, for months).
 2. **What do we still take from upstream after that? Decided 2026-12-01 (walkthrough 2), as recommended: a schedule
    reads each upstream release's changelog and files what is worth doing here as issues of ours,** fixes for a new
    Claude Code or Codex version first, which upstream ships within days and which we would otherwise meet as
@@ -861,9 +859,11 @@ was not rechecked.
   - `record(t, round)` is the only writer. A round is one record from the moment it starts: its slots are fields of
     it, so "one reviewer is done, one is running" is a state of the round, not a second record.
   - `allowed` is the authorized budget only, never brief prose (#617; `brief_rounds.py:36` `apply`). It comes with
-    where each part came from: the effective setting and its layer; a task's own value, set by the person; a legacy
-    `t["brief_rounds"]` on a task that already had one; and each added round as its own grant, for which decision
-    and who added it (`overrides.grants`, `overrides.py:71`).
+    where each part came from: the live effective setting and its layer, read at each decision, never a copy kept
+    from the brief (communication.md's decision 5, decided 2026-12-01, replaces #527's keep-from-brief rule); a
+    task's own value, set by the person, which wins over the repo's, space's or Everywhere's; and each added round
+    as its own grant, for which decision and who added it (`overrides.grants`, `overrides.py:71`). A legacy
+    `t["brief_rounds"]` is no longer read: the live setting applies, unless the task has its own value.
   - `used` is one count with its kinds, so "artifact rounds" and "rounds this run" are fields, not functions.
   - `reviewers` is #796's per-reviewer state, with `refused` and `failed` saying why in the reviewer's own words.
   - The record gains `kind` and `must_fix`. A research round is a kind, not a round with a missing head.
@@ -1216,14 +1216,18 @@ if something like this happens. And of course I need a way to undo this."
     and two settings and one record are added. The person settled it on 2026-12-01
     ([decision 4](#decisions-for-the-person)): retire about 15.
   - **Nothing hidden** (the same decision; the person's words: "keep in mind shep is no blackbox/magic"):
-    - every setting shows its effective value with its source, from `effective`'s `source` and `kept_from`, on the
-      page and in `setting get`. A value set on the task itself says so, beside what Settings says elsewhere;
+    - every setting shows its effective value with its source, from `effective`'s `source`, on the page and in
+      `setting get`. A value set on the task itself says so, beside what Settings says elsewhere;
+    - no mode hides a setting: while Merge is Wait for my Accept, the rows it makes moot fold under it but still
+      show their effective value, source and any Don't ask again with Undo, marked "not used while Merge waits for
+      you";
     - a "Don't ask again" shows beside its setting, with Undo, which lifts it there
       ([decision 5](#decisions-for-the-person));
     - a change made while tasks run is enforced at once, and each running agent's row says whether it has the new
       value yet; what a start fixed (agent, model, effort) says it changes at the next start (communication.md's
       decision 5).
-    - Proven in communication.md's build order rows 3 (the read side) and 13 (the write side).
+    - Proven in communication.md's build order rows 3 (the read side, on the page) and 13 (the write side,
+      Wait for my Accept, and `setting get`, which ships there).
   - Deleted: the mirror files, the per-switch row components' own values and words, the second setter, the engine's
     own writes to `settings.json`, and `core/settings.js`'s older words for Merge.
 - **Benefits:** a new switch is one declaration and, when it changes a decision, one line in the module that
@@ -1440,8 +1444,8 @@ page: what the tap does.
 
 **Its decisions are its own,** answered with this plan's in the walkthrough of 2026-12-01. One is this plan's too,
 and is asked once: its decision 7 (when this fork stops taking upstream's releases) is [decision
-1](#decisions-for-the-person) here, still open. It proposes "at the latest before slice 4" and says an earlier
-point set here holds there. This plan's point is earlier.
+1](#decisions-for-the-person) here, decided 2026-12-01: syncing stopped, at upstream's 3.2.31, before any
+slice.
 
 **Where the two differ: the record of a setting's change.** One thing can't have two records (FORK.md, "One module
 per shared concern").
@@ -1481,16 +1485,16 @@ The person's direction (2026-12-01): this fork becomes a standalone product. At 
 upstream and read its changelog for ideas and fixes. Templates and core are ours, whole: never two pieces side by
 side, part upstream's and part ours.
 
-**Not decided yet ([decision 1](#decisions-for-the-person)).** On 2026-12-01 the "Upstream sync" schedule was
-paused and "Install each merge" keeps installing our own merges; the person decides before communication.md's
-build order row 3's first change to a shared file.
+**Decided 2026-12-01 ([decision 1](#decisions-for-the-person)): stopped.** The last sync is upstream's 3.2.31,
+which this fork already has; "Install each merge" keeps installing our own merges, and decision 2's schedule reads
+upstream's release notes from now on. No row of communication.md's [build order](communication.md#build-order)
+waits for it.
 
-**Where it fits best: at the start of the core rebuild.** One last sync, then no more merges, before the first
-slice that changes a file upstream also changes. Only new files of ours can run before it: Needs step 1
-(read-only), and rows 1 and 2 of communication.md's [build order](communication.md#build-order) (the baseline and
-the contract). Its row 3's split is the first change after it.
+**Where it was recommended: at the start of the core rebuild.** One last sync, then no more merges, before the
+first slice that changes a file upstream also changes. The person chose it at once, before any slice, so every
+slice is ours whole. What follows is why.
 
-**Why there, and not later:**
+**Why there, and not later (the case the person accepted):**
 
 - **The first plan's shapes are the two-pieces state.** It kept upstream's code recognisable so the next merge
   stayed cheap: "`at_work` and `merge_held` are upstream's, so they keep their names and call the new one",
@@ -1709,7 +1713,7 @@ up and are folded in:
 | 2 | Moving the question tray to `ask` and `hand-up` records would unpin question cards and typed asks that have no such record | `open-questions.ts:101-120`, `open-questions.test.ts:103` | The tray moves only once every open question has its own record, with its answer target. It stays pinned until its own answer or withdrawal (promise 6) |
 | 3 | The rule table dropped distinctions today's code makes: guidance asks stay with the Assistant under Who decides = you; statements and settled hand-ups never escalate on a deadline; Ready waiting for Accept is pushed under the default device choice | `who_decides.py:14-23`, `attention.ts:275-287`, `reach.ts:13-24` | Rows 2 and 3 name those cases, and the rule's test pins them. Ready waiting for Accept is `merge-accept`, a counted Level 2 need. The device choices keep their meaning |
 | 4 | `hold:<task>:<head>` merges two holds on one head, and live prompts in memory vanish after a restart while a machine is away | `landing.py:778-786`, `service/attention.ts:78-98` | Ids carry the hold's reason and On hold's generation. The ledger keeps last-known needs across a restart, marked stale, and only fresh evidence closes or escalates them. Existing ids are kept, or migrated before push moves |
-| 5 | The review ledger read "the brief's round cap", which #617 retired, and an aggregate count that loses who added each round | `brief_rounds.py:36-41`, `overrides.py:534-562`, `overrides.allowance` | `allowed` is the authorized budget with its sources: the setting, the task's own value, the legacy brief value on old tasks only, and per-decision grants. The capped decision stays one hand-up with a recommendation |
+| 5 | The review ledger read "the brief's round cap", which #617 retired, and an aggregate count that loses who added each round | `brief_rounds.py:36-41`, `overrides.py:534-562`, `overrides.allowance` | `allowed` is the authorized budget with its sources: the live setting, the task's own value (which wins), and per-decision grants; a legacy brief value is no longer read (decision 5 replaced #527's keep-from-brief rule). The capped decision stays one hand-up with a recommendation |
 | 6 | `deliver` returned an id, so a retry after a lost answer couldn't name the first try | `service/send-once.ts:35-52` (`cid`) | `deliver` takes the caller's stable id and writes a pending record first. `state(id)` asks about it without sending again |
 
 **The two follow-ups:**

@@ -528,7 +528,7 @@ With them go `core/settings.js`'s older words for Merge, and the second setter (
 | Reviewers (One, Two, Off) writes `tasks.review_rounds` and `reviewer.agents` (`service/next.ts:393-399`), and Review rounds writes `tasks.review_rounds` too: Off is rounds 0 | One key for who reviews and one for how many rounds, each written by one row |
 | `tasks.vision` (the file's name) and the Project vision plugin switch | One switch: the plugin's, with the file's name as its value |
 | `analytics_off` (`T/analytics.py:85`) and the Analytics plugin switch: two switches for one feature | One switch |
-| Eight rows that each answer "may this merge without me": Merge, Who decides, When review isn't fully green, Ask me first for, Ban risk, Changes to the vision file, Proof, When main breaks | The keys stay. They show as one group under Merge, and the rows Merge makes moot are hidden while it is Wait for my Accept. They are the Merge gate's ordered holds, shown in that order |
+| Eight rows that each answer "may this merge without me": Merge, Who decides, When review isn't fully green, Ask me first for, Ban risk, Changes to the vision file, Proof, When main breaks | The keys stay. They show as one group under Merge, and while it is Wait for my Accept the rows Merge makes moot fold under it, marked "not used while Merge waits for you", still showing their effective value, source and any Don't ask again with Undo (decided 2026-12-01: nothing about a setting is hidden). They are the Merge gate's ordered holds, shown in that order |
 | Alerts set in four places: a space's alerts, the device's level, the device's topics, and Needs' own level | `communication.md`'s to fold, with the red dot |
 
 **No row today: each gets one, or goes.** `tasks.worktrees`, `tasks.base`, `tasks.branch`, `tasks.worktree_root`,
@@ -753,8 +753,11 @@ under "Decided without you".
 - After Don't ask again, an agent's proposal for that setting in that place makes no card and no need, and the agent
   is told why. One for another setting, or the same setting in another place, still makes a card. The setting's row
   shows the standing answer with Undo, and `setting get` names it.
-- Every row and `setting get` give the effective value with its source, and a value kept from a running task's
-  brief says so; no retired key is shown or read.
+- Every row and `setting get` give the effective value with its source; no retired key is shown or read.
+- A change to any key while a task runs, the five once kept from its brief included (Review, Review rounds, When
+  review isn't fully green, Ask me first, Ban risk), is what the next gate decision for that task reads. A value
+  set on the task itself still wins over the changed repo, space or Everywhere value, and its source says "this
+  task".
 - An agent's proposal to lift a standing answer is refused. The person's own undo lifts it.
 - Each answer's undo does what [the card](#the-card-approve-deny-or-dont-ask-again)'s table says, and a standing
   answer outlives the record's pruning.
