@@ -1,0 +1,25 @@
+{
+  "issue": 370,
+  "name": "a Feedback row tied to the issue or task that fixes it leaves Found (feedback --fixed-by, and ready ties its brief's keys)",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/feedback_tie.py",
+    "mods/tasks/bin/shepherdr_task/feedback.py",
+    "mods/tasks/bin/shepherdr_task/feedback_track.py",
+    "mods/tasks/bin/shepherdr_task/triage_publish.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
+    "mods/tasks/bin/shepherdr_task/assistant_settings.py",
+    "service/feedback.ts",
+    "web/shared/types.ts",
+    "web/plugins/feedback/words.ts",
+    "web/plugins/feedback/rows.tsx",
+    "web/demo/data.ts"
+  ],
+  "tests": [
+    "test/test_feedback_tie.py",
+    "web/plugins/feedback/tie.test.tsx",
+    "web/plugins/feedback/gate.test.tsx",
+    "test/test_feedback_track.py",
+    "test/test_triage.py"
+  ]
+}
