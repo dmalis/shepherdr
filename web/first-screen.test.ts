@@ -1,7 +1,7 @@
 // The first screen's size check (web/first-screen.ts, fork #163): what it counts, that the same code sends the same
 // size whatever the later files' hashes, and that a failure names the module that grew, its chunk and the imports that bring it in.
 import { expect, test } from 'bun:test'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { compressDir } from './compress.ts'
@@ -80,6 +80,12 @@ test('the same script sends the same size whatever the later files’ hashes; on
   const run = Bun.spawnSync(['bun', at('./first-screen.ts'), c], { env: { ...process.env, GITHUB_ACTIONS: '' } })
   expect(run.exitCode).toBe(1)
   expect(run.stderr.toString()).toContain("assets/index-a1b2c3d4.js names changelog-Hx6KnXkX.js by its hashed file name, so the first screen's size moves whenever that file changes")
+  // and it is never saved as the base
+  writeMap(c, { entry: 'web/index.html', modules: { 'web/index.html': { chunk: 'assets/index-a1b2c3d4.js', size: 0, imports: [] } } })
+  const save = Bun.spawnSync(['bun', at('./first-screen.ts'), c, '--save', `--base=${join(c, 'base.json')}`], { env: { ...process.env, GITHUB_ACTIONS: '' } })
+  expect(save.exitCode).toBe(1)
+  expect(save.stderr.toString()).toContain('not saved')
+  expect(existsSync(join(c, 'base.json'))).toBe(false)
 })
 
 test('pinned: the build names later files through an import map', () => {

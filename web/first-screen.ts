@@ -63,12 +63,12 @@ export function importMap(html: string): Record<string, string> {
  *  whenever the file does (the changelog's with every commit), and would move the first screen's size with it
  *  (dmalis/shepherdr#728). Named by its import map key, it doesn't */
 export function stray(dist: string): { file: string; names: string[] }[] {
-  const built = new Set(readdirSync(join(dist, 'assets')).filter((f) => /\.(js|css)$/.test(f)))
+  const built = readdirSync(join(dist, 'assets')).filter((f) => /\.(js|css)$/.test(f))
   return firstScripts(dist)
     .map((file) => {
-      const own = basename(file)
-      const names = [...new Set(readFileSync(join(dist, file), 'utf8').match(/[\w.-]+\.(?:js|css)\b/g) ?? [])].filter((n) => n !== own && built.has(n))
-      return { file, names }
+      const js = readFileSync(join(dist, file), 'utf8')
+      // as a path ("./x-1a2b3c4d.js"): a plain search, as a pattern over a long script is slow
+      return { file, names: built.filter((n) => n !== basename(file) && js.includes('/' + n)) }
     })
     .filter((s) => s.names.length)
 }
@@ -198,10 +198,13 @@ if (import.meta.main) {
   const map = readMap(dist)
   for (const c of r.chunks) console.log(`${c.file.padEnd(48)} ${kB(c.raw).padStart(9)}  br ${kB(c.br).padStart(9)}  gzip ${kB(c.gz).padStart(9)}`)
   console.log(`first screen: ${r.chunks.length} scripts, ${kB(r.raw)}, sent as ${kB(r.br)} (brotli), ${kB(r.gz)} (gzip); budget ${kB(BUDGET)}, ${r.br > BUDGET ? `${kB(r.br - BUDGET)} over` : `${kB(BUDGET - r.br)} left`}`)
+  const named = stray(dist)
+  for (const s of named) console.error(`${s.file} names ${s.names.join(', ')} by its hashed file name, so the first screen's size moves whenever that file changes: name it by its key in the page's import map (web/vite.config.ts chunkImportMap)`)
   if (save) {
     if (!map) (console.error('no map of the chunks in this build: build it first (bun run build)'), process.exit(1))
-    // a base over the budget would hide what grew: make room first
+    // a base over the budget would hide what grew: make room first; and one whose size follows a hash isn't a base
     if (r.br > BUDGET) (console.error(`not saved: ${kB(r.br - BUDGET)} over the budget`), process.exit(1))
+    if (named.length) (console.error('not saved: its size follows other files’ hashes'), process.exit(1))
     writeFileSync(basePath, baseText(r, map))
     console.log(`saved ${basePath === BASE ? "web/first-screen.base.json" : basePath}`)
   }
@@ -212,8 +215,6 @@ if (import.meta.main) {
     for (const l of explain(r, map, readBase(basePath))) console.error(l)
     process.exit(1)
   }
-  const named = stray(dist)
-  for (const s of named) console.error(`${s.file} names ${s.names.join(', ')} by its hashed file name, so the first screen's size moves whenever that file changes: name it by its key in the page's import map (web/vite.config.ts chunkImportMap)`)
   if (named.length) process.exit(1)
   console.log(h.text)
   // close to it: a warning, with what grew, in the pull request that ate the room, before it stops someone's change
