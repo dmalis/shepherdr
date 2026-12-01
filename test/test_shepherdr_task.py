@@ -9467,6 +9467,15 @@ class TaskFlow(unittest.TestCase):
         self.assertEqual(unmarked(message), self.commands.SWITCH_NUDGE)
         self.assertEqual(self.said[-1], '"Flow": claude t2 resumed its session, t1 ended')
 
+    def test_a_paused_task_restarted_on_a_new_agent_stays_paused(self):
+        """dmalis/shepherdr#756: a restart (its agent, model or settings changed) told a paused task's new session to
+        carry on: its turn ended the pause, and it came back under Needs you. Now it resumes quietly, still Paused."""
+        self.task.update(stopped_by="you", stopped_why="Stopped by you", stopped_at=5, stopped_turns={"t1": 4})
+        events = self.switch_events(state="idle")
+        self.assertEqual([e[0] for e in events], ["run", "launch"])
+        self.assertIsNone(events[1][2])  # no "carry on" nudge
+        self.assertEqual((self.task["stopped_by"], self.task["stopped_at"], self.task["stopped_turns"]), ("you", 5, {}))
+
     def test_chat_picker_resumes_the_idle_session_without_a_new_message(self):
         events = self.switch_events(state="idle", when_idle=True)
         self.assertEqual(events, [
@@ -18174,6 +18183,30 @@ class ParallelCollisions(unittest.TestCase):
         self.tick.heads_up(self.store, b, report)
         self.assertEqual(len(sent), 2)
         self.assertIn("other.txt", sent[1][1])
+
+    def test_a_paused_tasks_heads_up_waits_for_its_resume(self):
+        # dmalis/shepherdr#756: main moved under a task the person paused; told then, its agent took a turn, which ended
+        # the pause (agents.carried_on) and put it back under Needs you all night. Kept on the task till it resumes.
+        import shepherdr_task.ghnews as ghnews
+        import shepherdr_task.heads_up as hu
+        b, sent, _ = self.heads_up_world()
+        self.patch(hu, "resting", ghnews.resting)  # the real rule: its agent rests, its turn over
+        self.patch(ghnews, "workers", lambda s, t: [{"address": "t2", "status": "idle"}])
+        b.update(stopped_by="you", stopped_why="Stopped by you", stopped_at=1, stopped_turns={"t2": 3})
+        report = {}
+        for _ in range(2):
+            b["base_moved"] = 1
+            self.tick.heads_up(self.store, b, report)
+        self.assertEqual(sent, [])  # never to its agent while paused
+        self.assertTrue(b.get("heads_up"))  # kept with the task, said on its card (service/model.ts stopped_kept)
+        self.assertEqual(b["stopped_by"], "you")
+        self.assertNotIn("collides", report)
+        self.commands.clear_stopped(b)  # resumed: the person's message or Resume
+        self.tick.heads_up(self.store, b, report)
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(sent[0][0], "t2")
+        self.assertIn("now conflicts with your branch task/2", sent[0][1])
+        self.assertNotIn("heads_up", b)
 
     def test_a_kept_heads_up_goes_once_its_agent_rebased_or_the_task_left_working(self):
         b, sent, rests = self.heads_up_world()

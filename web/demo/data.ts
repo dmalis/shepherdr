@@ -226,8 +226,8 @@ export const tasks: Task[] = [
   // #1441: its agent stopped at Claude Code's folder-trust screen
   task('BLOG-12', 'Add an RSS feed', P.blog, 'need', { needsAt: NOW - 3 * min, report: { msg: 'A reviewer asks to trust this folder', paused: true } }),
   task('BLOG-11', 'Newsletter signup form', P.blog, 'need', { needsAt: NOW - 12 * min, stopped: { by: 'error', why: 'its session ended' }, report: { msg: 'Adding the form', progress: 45, paused: true } }),
-  // fork Needs you 5/6: one the person stopped: Paused, no one's, under Working
-  task('BLOG-15', 'Tag pages', P.blog, 'need', { needsAt: NOW - 30 * min, stopped: { by: 'you' }, report: { msg: 'Listing the tags', progress: 30, paused: true } }),
+  // fork Needs you 5/6: one the person stopped: Paused, no one's, a group of its own; its base moved meanwhile (dmalis/shepherdr#756)
+  task('BLOG-15', 'Tag pages', P.blog, 'need', { needsAt: NOW - 30 * min, stopped: { by: 'you', at: NOW - 30 * min, kept: ['its base moved'] }, report: { msg: 'Listing the tags', progress: 30, paused: true } }),
   task('SHOP-19', 'Product page reviews', P.shop, 'work', { started: NOW - min, repo: 'branch', worktree: true, branch: 'task/product-page-reviews', base: 'main' }),
   task('BLOG-9', 'Dark mode for code blocks', P.blog, 'queued', { afterTitle: 'Fix typo on the About page', desc: 'Adds a dark theme to the code blocks on the blog', agent: undefined }),
   // dmalis/shepherdr#706: queued after one archived before it started: its row says it can't start, and why

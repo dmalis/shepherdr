@@ -97,7 +97,11 @@ def log_tail(repo, run):
 
 
 def resting(s, t):
-    """The task's agent when it rests (alive, its turn over, not asking), else None."""
+    """The task's agent when it rests (alive, its turn over, not asking), else None. dmalis/shepherdr#756: none while
+    the person paused it (their Stop): a line to it would start a turn, which ends the pause (agents.carried_on) and put
+    it back under Needs you; its news (a heads-up its base moved, its pull request's) stays on the task till it resumes."""
+    if t.get("stopped_by") == "you":
+        return None
     live = workers(s, t)
     k = live[-1] if live else None
     return k if k and status_word(k) not in ("working", "blocked") else None

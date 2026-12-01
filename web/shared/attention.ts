@@ -7,8 +7,9 @@
 // Each open action has one id that stays while it lasts, one owner and one card:
 // - you (red, the only ones that count and notify): a prompt on an agent's own screen (a question card, a permission,
 //   trust or sign-in prompt, a secret, a step for your hands), a task Ready for your review, a hand-up (shepherdr-task
-//   alert --task, while it stands), a space's own Shepherdr asking or stopped, and a wait Shepherdr would handle in a
-//   space where no Shepherdr is running;
+//   alert --task, while it stands), a space's own Shepherdr asking or stopped, a wait Shepherdr would handle in a
+//   space where no Shepherdr is running, a task On hold for their Accept (#730, its review card) and a settings
+//   request only they may confirm (#617, `override:<request>`);
 // - Shepherdr (quiet, never counted, never notifies): a wait the space's Shepherdr handles first (a task went quiet
 //   waiting for a reply, checks failed, a conflict, review rounds out, an error stop). It shows only on that task.
 // A task stopped by the person (Paused), a working one and one waiting for its checks have no action at all.
@@ -18,6 +19,7 @@ import { urgentWaitsFirst } from './urgent.ts'
 import { GROUP_OVER } from './card-group.ts'
 import { asksYou } from './plain-ask.ts'
 import { askKey, askingPlaces, asksShown } from './person-asks.ts'
+import { askWords } from './overrides.ts'
 
 export type Alert = NonNullable<Snapshot['alerts']>[number]
 
@@ -25,7 +27,8 @@ export type Alert = NonNullable<Snapshot['alerts']>[number]
 export type Owner = 'you' | 'shepherdr'
 
 /** prompt: a card or wait of an agent's own; question: a question asked from a card while its chat carries on (its
- *  task stays Working); review: Ready for your review; alert: a hand-up; wait: a wait Shepherdr handles first (or, with
+ *  task stays Working; also a settings request, #617); review: Ready for your review
+ *  (or On hold for your Accept, #730); alert: a hand-up; wait: a wait Shepherdr handles first (or, with
  *  no Shepherdr running, yours); chat: a space's own Shepherdr asking with no record of its own; triage: one of
  *  Triage's yes cards (fork #235); ask: a space's Assistant's own question card (shepherdr-task alert --ask,
  *  dmalis/shepherdr#756), which never holds its turn */
@@ -251,6 +254,19 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
       add({ id: `review:${t.id}:${t.needsAt ?? 0}`, owner: 'you', kind: 'review', what: 'Ready for review', since: t.needsAt ?? t.at ?? 0, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`, card: `review:${t.id}`, ...(stale ? { stale } : {}) })
       theirs.add(t.id)
     }
+    // dmalis/shepherdr#756: what only the person can settle, each the person's at once
+    // (its Assistant can't move it forward under the repo's settings), its card the one this action names:
+    const chat = t.agent?.chat ?? `${t.id}/worker`
+    // - On hold (#730): its Assistant held its landing (Working by its status): only Accept or close moves it on
+    const hold = t.settings?.onHold
+    if (hold && t.status !== 'ready' && t.status !== 'merging' && !t.accepting) {
+      const since = t.settings?.onHoldAt ?? t.needsAt ?? t.at ?? 0
+      add({ id: `review:${t.id}:${since}`, owner: 'you', kind: 'review', what: hold, since, place: t.place, task: t.id, chat, card: `review:${t.id}`, ...(stale ? { stale } : {}) })
+      theirs.add(t.id)
+    }
+    // - a change to its own settings an agent asked for (#617): only the person's yes applies it; its task works on
+    for (const r of t.settings?.overrideAsks ?? [])
+      add({ id: `override:${t.id}:${r.id}`, owner: 'you', kind: 'question', what: `Change ${askWords(r)}?`, since: r.at || t.at || 0, place: t.place, task: t.id, chat, card: `override:${r.id}`, ...(stale ? { stale } : {}) })
   }
   // a hand-up: an agent's own alert about a task, while it stands
   for (const [id, a] of taskAlerts(snap, now)) {

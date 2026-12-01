@@ -2428,10 +2428,16 @@ def cmd_switch(args):
             # sat on "Interrupted" with nothing to do. Its worktree and session stay for the new agent.
             end_agent(s, t, old["address"])
             ended.append(old["address"])
+        note = getattr(args, "note", None) or None
+        # dmalis/shepherdr#756: a task the person paused stays Paused on its new agent: no "carry on" nudge (its turn
+        # would end the pause, agents.carried_on), its Stop kept; a note to it carries on, as any message does
+        pause = None if note or t.get("stopped_by") != "you" else {k: t[k] for k in ("stopped_by", "stopped_why", "stopped_at") if k in t}
         try:
-            a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent,
-                                     message=getattr(args, "note", None) or None,
-                                     nudge=None if when_idle else SWITCH_NUDGE)
+            a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=note,
+                                     nudge=None if when_idle or pause else SWITCH_NUDGE)
+            if pause:
+                t.update(pause, stopped_turns={})
+                s.dirty = True
         except Fail as e:
             if ended:
                 raise Fail(f"{e} The old agent {ended[0]} already ended: its work is kept, `shepherdr-task resume "

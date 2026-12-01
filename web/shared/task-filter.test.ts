@@ -68,11 +68,15 @@ test('chips: one per choice that is on, each one takes itself off', () => {
   expect(chipsOf(snap, NO_FILTER, 'shop')).toEqual([])
 })
 
+// dmalis/shepherdr#756: what the red count counts (web/shared/attention.ts): D stopped on an error is its Assistant's
+// first, quiet, never counted
 test('the count follows what the list shows: what needs you in it', () => {
-  expect(filterCount(snap, NO_FILTER, 'shop')).toBe(3)
+  expect(filterCount(snap, NO_FILTER, 'shop')).toBe(2)
   expect(filterCount(snap, { ...NO_FILTER, here: true }, 'shop')).toBe(1)
-  expect(filterCount(snap, { ...NO_FILTER, repo: ['vm:/srv/shop'] }, 'shop')).toBe(1)
-  expect(filterCount(snap, { ...NO_FILTER, machine: ['vm'] }, 'shop')).toBe(1)
+  expect(filterCount(snap, { ...NO_FILTER, repo: ['vm:/srv/shop'] }, 'shop')).toBe(0)
+  expect(filterCount(snap, { ...NO_FILTER, repo: ['mini:/w/site'] }, 'shop')).toBe(1)
+  expect(filterCount(snap, { ...NO_FILTER, machine: ['vm'] }, 'shop')).toBe(0)
+  expect(filterCount(snap, { ...NO_FILTER, machine: ['mini'] }, 'shop')).toBe(2)
   expect(filterCount(snap, { ...NO_FILTER, state: ['working'] }, 'shop')).toBe(0)
 })
 

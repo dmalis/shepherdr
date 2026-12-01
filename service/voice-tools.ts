@@ -442,7 +442,7 @@ function lookTasks(snap: Snapshot, where: Where, id: unknown, query: string, cou
   else if (query) { const ws = words(query); ts = ts.filter((t) => !t.archived && ws.every((w) => `${t.name} ${t.sub ?? ""} ${t.summary ?? ""}`.toLowerCase().includes(w))); }
   else ts = ts.filter((t) => !["done", "archived"].includes(tstate(t)));
   if (!ts.length) return done(`No tasks${st ? ` ${FILTER_WORDS[st]}` : ""}${scope}${query && !st ? ` matching "${cut(query, 60)}"` : ""}.`);
-  // in the order of Tasks › Now: Needs you, Working, Up next, Done
+  // in the order of Tasks › Now: Needs you, Working, Paused, Up next, Done
   const groups = nowGroups(ts).filter((g) => g.tasks.length);
   const counts = groups.map((g) => `${g.tasks.length} ${g.name === "Needs you" ? (g.tasks.length === 1 ? "needs you" : "need you") : g.name.toLowerCase()}`).join(", ");
   return done(`${ts.length} task${ts.length === 1 ? "" : "s"}${scope}: ${counts}.\n${list(groups.flatMap((g) => g.tasks).map((t) => taskSaid(snap, t, !scope)), count, "tasks")}`);

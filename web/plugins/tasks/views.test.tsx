@@ -15,11 +15,13 @@ const { needsPress, needsRows, Views } = await import('./views.tsx')
 const { listNeeds } = await import('@client/needs-count.tsx')
 const { needsFilter } = await import('@shared/needs-open.ts')
 const { needsCount, tstate } = await import('@shared/view.ts')
+const { withAttention } = await import('@shared/attention.ts')
 const { chipsOf, choices, clean, filterTasks, groupNarrows, inView, NO_FILTER, pickView, startOfDay, viewCounts } = await import('@shared/task-filter.ts')
 
 const ui0 = { ...getState().ui }
 afterEach(() => { setUI({ ...ui0 }); Object.assign(getState(), { snap: null }) })
-const demo = (mode: Parameters<typeof snapshot>[0] = 'normal') => snapshot(mode) as Snapshot
+// as the app gets it: projected by the one rule (web/shared/attention.ts), as the service and the demo serve it
+const demo = (mode: Parameters<typeof snapshot>[0] = 'normal') => withAttention(snapshot(mode) as Snapshot)
 const text = (html: string) => html.replace(/<[^>]+>/g, '')
 
 // a small day of its own: one repo on two machines, a task asked in one space and living in another
@@ -47,8 +49,8 @@ const ids = (snap: Snapshot, f: Partial<typeof NO_FILTER> & { view?: Parameters<
 
 test('each view lists what its question asks: working, stopped, done today, urgent', () => {
   expect(ids(small, {})).toBe('ABCDEFG')
-  // Working is the Working group's: Paused (stopped by you) is there too
-  expect(ids(small, { view: 'working' })).toBe('ABD')
+  // Working is the Working group's: Paused (stopped by you) is a group of its own, under Stopped (dmalis/shepherdr#756)
+  expect(ids(small, { view: 'working' })).toBe('AB')
   // Stopped: every open task whose agent stopped, by an error or by you
   expect(ids(small, { view: 'stopped' })).toBe('CD')
   // Done today: finished since local midnight, never an archived one
@@ -92,7 +94,7 @@ test('Project: a repo on two machines names its machine, one on one machine does
 test("counts are for the view you're in and the other groups' picks; a group's own picks don't narrow it", () => {
   const n = (key: Parameters<typeof choices>[1], f: Partial<typeof NO_FILTER> & { view?: Parameters<typeof pickView>[1] }) => Object.fromEntries(choices(small, key, { ...NO_FILTER, ...f }, 'home', DAY).map((c) => [c.id, c.n]))
   expect(n('machine', {})).toEqual({ mini: 6, vm: 1 })
-  expect(n('machine', { view: 'working' })).toEqual({ mini: 2, vm: 1 })
+  expect(n('machine', { view: 'working' })).toEqual({ mini: 1, vm: 1 })
   // vm picked: the machine group still counts both, the others count vm's alone
   expect(n('machine', { machine: ['vm'] })).toEqual({ mini: 6, vm: 1 })
   expect(n('state', { machine: ['vm'] })).toEqual({ working: 1 })
@@ -100,8 +102,8 @@ test("counts are for the view you're in and the other groups' picks; a group's o
   expect(n('state', { view: 'today' })).toEqual({ done: 1 })
   expect(n('state', { view: 'today', state: ['stopped'] })).toEqual({ done: 1, stopped: 0 })
   // and the views' own counts follow the sheet's picks
-  expect(viewCounts(small, { ...NO_FILTER, machine: ['mini'] }, 'home', DAY)).toMatchObject({ working: 2, stopped: 2, today: 1, urgent: 1 })
-  expect(viewCounts(small, NO_FILTER, 'home', DAY)).toMatchObject({ working: 3, stopped: 2, today: 1, urgent: 1 })
+  expect(viewCounts(small, { ...NO_FILTER, machine: ['mini'] }, 'home', DAY)).toMatchObject({ working: 1, stopped: 2, today: 1, urgent: 1 })
+  expect(viewCounts(small, NO_FILTER, 'home', DAY)).toMatchObject({ working: 2, stopped: 2, today: 1, urgent: 1 })
 })
 
 test('a view is kept with the filter, cleaned like it; picking one takes a red count off and keeps the picks', () => {
@@ -139,7 +141,7 @@ test("in Needs you the sheet counts its rows: each action of yours, and a space'
     const base = demo(mode)
     // a space with no task of its own whose Shepherdr asks you in its chat
     const quiet = base.places.find((p) => !p.needs && !base.tasks.some((t) => (t.asked || t.place) === p.id))!
-    const s = { ...base, places: base.places.map((p) => (p === quiet ? { ...p, needs: true } : p)) } as Snapshot
+    const s = withAttention({ ...base, places: base.places.map((p) => (p === quiet ? { ...p, needs: true } : p)) } as Snapshot)
     const f = { ...NO_FILTER, view: 'needs' as const }
     const sum = (key: 'space' | 'machine') => choices(s, key, f, EV).reduce((n, c) => n + c.n, 0)
     // every row is in one space and on one machine, so each group's counts add up to the list

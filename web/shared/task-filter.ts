@@ -8,7 +8,7 @@
 import type { Snapshot, Task } from './types.ts'
 import { moreActions, needsChats, needsChip, needsTask } from './needs-open.ts'
 import { attentionOf } from './attention.ts'
-import { isEverything, machineLabel, reposOf, spaceLabel, taskGroup, taskInSpace, tstate, workKey } from './view.ts'
+import { isEverything, machineLabel, paused, reposOf, spaceLabel, taskGroup, taskInSpace, tstate, workKey } from './view.ts'
 
 /** the states the filter offers, in the order the person reads them */
 export const STATES = ['needs', 'working', 'ready', 'next', 'scheduled', 'stopped', 'done', 'archived'] as const
@@ -110,8 +110,9 @@ export function inView(t: Task, view: View | undefined, now: number, yours: Set<
   if (!view) return true
   const s = tstate(t)
   if (view === 'needs') return yours.has(t.id)
-  // the Working group's: Paused and a wait the space's Shepherdr handles are there too (taskGroup)
-  if (view === 'working') return taskGroup(t) === 'working'
+  // the Working group's: a wait the space's Shepherdr handles is there too (taskGroup); Paused is a group of its own,
+  // under Stopped (dmalis/shepherdr#756)
+  if (view === 'working') return taskGroup(t) === 'working' && !paused(t)
   // what is stuck: every open task whose agent stopped, by an error or by you, whoever acts next
   if (view === 'stopped') return s === 'ask' && !!t.stopped
   if (view === 'today') return s === 'done' && (t.doneAt ?? 0) >= startOfDay(now)
@@ -132,8 +133,13 @@ export function filterTasks(snap: Snapshot, f: TaskFilter, at: string, now = Dat
   )
 }
 
-/** the Tasks button's number: what needs you among the tasks the list shows */
-export const filterCount = (snap: Snapshot, f: TaskFilter, at: string) => filterTasks(snap, f, at).filter((t) => ['ask', 'ready'].includes(tstate(t))).length
+/** the Tasks button's number: what needs you among the tasks the list shows. dmalis/shepherdr#756: the tasks an open
+ *  action of yours holds (web/shared/attention.ts), never a status of its own: a wait Shepherdr still handles and
+ *  Paused aren't counted, On hold and a settings request are */
+export const filterCount = (snap: Snapshot, f: TaskFilter, at: string) => {
+  const mine = yourTasks(snap)
+  return filterTasks(snap, f, at).filter((t) => mine.has(t.id)).length
+}
 
 /** a filter is on: anything picked, or a quick choice that applies here (the view shows in its own row, not here) */
 export const filterOn = (snap: Snapshot, f: TaskFilter, at: string) => hereOn(snap, f, at) || f.hideDone || !!f.needs?.length || GROUPS.some((g) => f[g.key].length > 0)
@@ -178,7 +184,10 @@ function tally(snap: Snapshot, key: GroupKey, f: TaskFilter, at: string, now: nu
   const add = (v: string, k: number) => count.set(v, (count.get(v) ?? 0) + k)
   let total = 0
   for (const t of filterTasks(snap, f, at, now, key)) {
-    const k = rows && !t.archived ? 1 + moreActions(snap, t).length : 1
+    // dmalis/shepherdr#756: a task that works on with only a question of yours (a settings request) is its question's
+    // row there, not a row of its own too
+    const own = ['ask', 'ready'].includes(taskGroup(t)) ? 1 : 0
+    const k = rows && !t.archived ? own + moreActions(snap, t).length : 1
     add(g.of(snap, t), k)
     total += k
   }

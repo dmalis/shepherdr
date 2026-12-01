@@ -8,6 +8,7 @@ import { afterMergeNote } from './after-merge.ts'
 import { inSlots, type Slotted } from './group-slots.ts'
 import { answeredWords } from './answered.ts'
 import { checksLine } from './checks-wait.ts'
+import { day } from '../../core/tasks.js'
 
 export type Space = Place
 
@@ -177,7 +178,8 @@ export type Tone = 'ask' | 'ready' | 'working' | 'warn' | 'mute'
 /** on a branch or worktree: Mark as done merges it, and closing it without merging says so */
 export const onBranch = (t: Task) => t.repo === 'branch' || (t.repo === undefined && !!(t.branch || t.pr))
 
-/** fork Needs you 5/6: stopped by the person: Paused, under Working, never counted (web/shared/attention.ts) */
+/** fork Needs you 5/6: stopped by the person: Paused, a group of its own (and under the Stopped view), never counted
+ *  (web/shared/attention.ts; dmalis/shepherdr#756) */
 export const paused = (t: Task) => tstate(t) === 'ask' && t.stopped?.by === 'you' && t.action?.owner !== 'you'
 
 /** fork Needs you 5/6: its wait is one the space's Shepherdr handles first: quiet, never counted */
@@ -245,7 +247,8 @@ function rowLine(t: Task): string {
   if (s === 'done' || s === 'archived') return doneWords(t)
   if (t.status === 'merging' || t.accepting) return 'Merging…'
   if (s === 'ready') return 'Ready for review'
-  if (paused(t)) return NEUTRAL_WORDS.paused
+  // dmalis/shepherdr#756: since when, and what it keeps for its resume (its base moved), as a stopped row says why
+  if (paused(t)) return [t.stopped?.at ? `${NEUTRAL_WORDS.paused} since ${day(t.stopped.at)}` : NEUTRAL_WORDS.paused, ...(t.stopped?.kept?.length ? [t.stopped.kept.join(", ")] : [])].join(" · ")
   if (s === 'ask' && withShepherdr(t)) return tierLabel('shepherdr', t.action!.what)
   if (s === 'ask' && t.queueHeld) return t.queueHeld  // dmalis/shepherdr#706: in Needs you, still why, never a reply
   if (t.stopped) return `Stopped${t.stopped.why ? ` · ${t.stopped.why}` : ''}`
@@ -434,13 +437,15 @@ export const askedWords = (snap: Snapshot, t: Task) => (t.asked && snap.places.s
 /** Tasks › Now, grouped by what each task needs. Done newest first. fork Needs you 5/6: Needs you holds the tasks with
  *  an open action of yours (task.action, web/shared/attention.ts); alerting, as before, also puts a task whose agent's
  *  alert stands there (a snapshot without the projection) */
-export function nowGroups(tasks: Task[], alerting?: { has(id: string): boolean }): { name: 'Needs you' | 'Working' | 'Up next' | 'Done' | 'Archived'; tasks: Task[] }[] {
+export function nowGroups(tasks: Task[], alerting?: { has(id: string): boolean }): { name: 'Needs you' | 'Working' | 'Paused' | 'Up next' | 'Done' | 'Archived'; tasks: Task[] }[] {
   const st = (t: Task): TaskState => { const s = taskGroup(t); return alerting?.has(t.id) && (s === 'working' || s === 'next') ? 'ask' : s }
   const by = (s: TaskState[]) => tasks.filter((t) => s.includes(st(t)))
   const newest = (a: Task, b: Task) => (b.doneAt ?? b.at ?? 0) - (a.doneAt ?? a.at ?? 0)
   return [
     { name: 'Needs you' as const, tasks: by(['ask', 'ready']) },
-    { name: 'Working' as const, tasks: by(['working']) },
+    // dmalis/shepherdr#756: stopped by the person: a group of its own, never Working's nor Needs you's
+    { name: 'Working' as const, tasks: by(['working']).filter((t) => !paused(t)) },
+    { name: 'Paused' as const, tasks: by(['working']).filter(paused) },
     { name: 'Up next' as const, tasks: by(['next']) },
     { name: 'Done' as const, tasks: by(['done']).sort(newest) },
     { name: 'Archived' as const, tasks: by(['archived']).sort(newest) },

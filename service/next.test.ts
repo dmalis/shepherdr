@@ -140,6 +140,23 @@ test("Up next: a queued task that can't start carries why, for its row (dmalis/s
   expect(readFileSync(new URL("./model.ts", import.meta.url), "utf8")).toContain("queue_held: queueHeld(task),");
 });
 
+test("a paused task carries since when and what it keeps for its resume, for its row (dmalis/shepherdr#756)", async () => {
+  const { enrich } = await import("./next.ts");
+  const { readFileSync } = await import("node:fs");
+  const spaces = [{ id: "sp1", folder: "/srv/app", machine: null }];
+  const stop = { stopped_by: "you", stopped_why: "Stopped by you", stopped_at: 1_700_000_000_000 };
+  const rows = [{ ref: "APP-1", id: 1, title: "Paused", folder: "/srv/app", machine: null, section: "needs", x: { ...stop, stopped_kept: ["its base moved"] } },
+    { ref: "APP-2", id: 2, title: "Paused, nothing kept", folder: "/srv/app", machine: null, section: "needs", x: { ...stop, stopped_kept: [] } }];
+  const snap: any = { places: [{ id: "sp1", chat: "p:sp1", name: "app", machine: "mini" }], machines: [],
+    tasks: [1, 2].map((id) => ({ id: `APP-${id}`, name: "", place: "sp1", status: "need", state: "running", on: "mini", created: "", age: "" })) };
+  const out: any = enrich(snap, { spaces, rows, archived: [], asked: () => null, reportOf: () => null, config: { plans: [], all: { agents: { Tasks: {} } } } } as any);
+  const by = (id: string) => out.tasks.find((t: any) => t.id === id);
+  expect(by("APP-1").stopped).toEqual({ by: "you", why: "Stopped by you", at: 1_700_000_000_000, kept: ["its base moved"] });
+  expect(by("APP-2").stopped).toEqual({ by: "you", why: "Stopped by you", at: 1_700_000_000_000 });
+  // the seam: the service's facts read the heads-up shepherdr-task keeps on a paused task (ghnews.resting)
+  expect(readFileSync(new URL("./model.ts", import.meta.url), "utf8")).toContain('...(task.heads_up ? ["its base moved"] : [])');
+});
+
 test("Up next: another folder's or machine's task it waits for is named too (dmalis/shepherdr#54: its Start dialog says so)", async () => {
   const { enrich } = await import("./next.ts");
   const spaces = [{ id: "sp1", folder: "/srv/app", machine: null }];

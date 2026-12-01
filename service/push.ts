@@ -117,7 +117,8 @@ export function alertsOf(snap: any, said: (chat: string) => string | undefined =
   const staleReady = new Set(mine.filter((a) => a.kind === "review" && a.stale).map((a) => a.task));
   // (one being accepted keeps its alert, as before: the yes was given, nothing new to send)
   for (const t of snap.tasks ?? []) if (reviews.has(t.id) || (t.status === "ready" && !t.archived && t.accepting))
-    now.set(`ready:${t.id}`, { title: T.toastTitle(taskWho(snap, t.id), T.FINISHED), body: t.summary || "Tap to look at it.", tag: t.id, topic: "ready", place: t.place, waits: true,
+    // dmalis/shepherdr#756: one On hold says why it is held (its Assistant couldn't decide its landing), not Finished
+    now.set(`ready:${t.id}`, { title: T.toastTitle(taskWho(snap, t.id), t.settings?.onHold && t.status !== "ready" ? T.NEEDS_YOU : T.FINISHED), body: (t.status !== "ready" && t.settings?.onHold) || t.summary || "Tap to look at it.", tag: t.id, topic: "ready", place: t.place, waits: true,
       ...((r) => (r ? { url: actionUrl(snap, r), action: r.id } : { url: alertUrl({ place: t.place, task: t.id }) }))(review.get(t.id)),
       // the card's own button, saying what it does (web/shared/ready-words.ts, dmalis/shepherdr#29): Close, Merge into main
       actions: [{ ...ACCEPT, title: readyWords(t).go }], accept: { task: t.id, ...acceptPair(t) }, ...(staleReady.has(t.id) ? held : {}) });
