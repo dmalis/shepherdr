@@ -117,7 +117,9 @@ export function SentAskCard({ a }: { a: PersonAsk & { sent: NonNullable<PersonAs
       <span className="t">{a.q}</span>
       <span className="s">Your answer: “{a.sent.text}”. {a.sent.waiting
         ? 'Its Assistant gets it as soon as its turn ends.'
-        : 'Its Assistant isn’t running, so it gets it when it runs again.'}</span>
+        : a.sent.retrying
+          ? 'Not delivered yet: Shepherdr is retrying.'
+          : 'Its Assistant isn’t running, so it gets it when it runs again.'}</span>
     </section>
   )
 }

@@ -5,7 +5,8 @@ import { expect, test } from "bun:test";
 import { attend } from "./attention.ts";
 import { alertsOf } from "./push.ts";
 import { glanceOf } from "./glance.ts";
-import { answerAsk, askWhere, personAsksOf, readAsks } from "./person-asks.ts";
+import { answerAsk, answering, askWhere, OFF, personAsksOf, readAsks } from "./person-asks.ts";
+import { PLUGINS } from "./next.ts";
 import { attentionOf } from "../web/shared/attention.ts";
 import { waiting } from "../web/shared/alerts.ts";
 import { needsChats, needsItems } from "../web/shared/needs-open.ts";
@@ -90,6 +91,24 @@ test("its plain words add no second action: the card says it", () => {
   const s = surfaces(both);
   expect(s.count).toBe(1);
   expect(s.items[0]!.card).toBe("ask:a1b2c3");
+  // Shepherdr's targeted fix for #756: answered, its reply still on its way to the Assistant (whose last words are
+  // still that question): its plain words never come back under Needs you meanwhile
+  const pending = { ...plain, personAsks: personAsksOf([listOf([ask({ answered: { at: NOW, text: "Yes", how: "words", told: false } })])]).asks };
+  expect(askingPlaces(pending).has("p:box:shop")).toBe(true);
+  expect(surfaces(pending).count).toBe(0);
+});
+
+test("switched off in Settings › Plugins, the service shows no card and takes no answer", async () => {
+  // Shepherdr's targeted fix for #756: the switch is registered, so Off is honoured by the service too
+  const p = PLUGINS.find((x) => x.id === "person-asks");
+  expect(p && !p.always && !p.offByDefault && !p.demo).toBe(true);
+  const ran: string[][] = [];
+  answering.on = () => false;
+  try {
+    expect(await answerAsk({ ask: "a1b2c3", text: "Yes" }, async (a) => (ran.push(a), { code: 0, stdout: "{}", stderr: "" })))
+      .toEqual({ ok: false, error: OFF });
+  } finally { answering.on = () => true; }
+  expect(ran).toEqual([]);
 });
 
 test("an Accept card's button shows only while the task is Ready and not being accepted", () => {
@@ -150,4 +169,7 @@ test("an answer its Assistant hasn't got yet: a quiet card in its space, never c
   // held for a busy Assistant (queued), its delivery not confirmed yet: still shown, as on its way
   const going = ask({ answered: { at: NOW - min, text: "Ship today", how: "words", told: false, queued: { to: "t5", at: NOW } } });
   expect(personAsksOf([listOf([going])]).asks[0]!.sent).toEqual({ at: NOW - min, text: "Ship today", waiting: true });
+  // its hold failing: said as retried
+  const failing = ask({ answered: { at: NOW - min, text: "Ship today", how: "words", told: false, retrying: NOW } });
+  expect(personAsksOf([listOf([failing])]).asks[0]!.sent).toEqual({ at: NOW - min, text: "Ship today", retrying: true });
 });

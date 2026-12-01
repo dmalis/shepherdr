@@ -11,6 +11,7 @@
     "service/person-asks.ts",
     "service/actions.ts",
     "service/main.ts",
+    "service/next.ts",
     "service/model.ts",
     "service/push.ts",
     "service/voice-data.ts",

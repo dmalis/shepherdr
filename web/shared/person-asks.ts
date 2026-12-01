@@ -24,9 +24,10 @@ export const asksSent = (snap: Snap): PersonAsk[] => listed(snap).filter((a) => 
 /** the revision a card sends back with its answer: asked again at, else asked at (shepherdr-task ask-answer --rev) */
 export const askRev = (a: Pick<PersonAsk, 'at' | 'again'>) => a.again ?? a.at
 
-/** the spaces with an open ask of their Assistant's: its card says the question, so the plain-words read of the same
- *  chat (web/shared/plain-ask.ts) adds no second action */
-export const askingPlaces = (snap: Snap) => new Set(asksShown(snap).map((a) => a.place))
+/** the spaces with an ask of their Assistant's still open or with its answer on its way: its card says the question (or
+ *  the answer), so the plain-words read of the same chat (web/shared/plain-ask.ts) adds no second action, nor brings
+ *  its question back while the answer waits for its Assistant */
+export const askingPlaces = (snap: Snap) => new Set(listed(snap).map((a) => a.place))
 
 /** an Accept card's task, while its Accept is still the person's to give: Ready, not being accepted, not done. Else the
  *  card shows it moved on (its words stay answerable) */

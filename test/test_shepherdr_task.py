@@ -23418,6 +23418,30 @@ class AskingThePerson(unittest.TestCase):
         self.assertNotIn('name="asking"', sent["t6"])
         self.assertIn('name="merge"', sent["t6"])
 
+    def test_every_running_assistant_gets_the_new_words_once(self):
+        # Shepherdr's targeted fix for dmalis/shepherdr#756: the row's digest moved with its new words, so an Assistant
+        # told the question-tool words before is sent the card's words once, and never again
+        import hashlib
+        import shepherdr_task.asking as asking
+        before = ("when you wait on the person for a decision or an answer, ask with your question tool (Claude Code: "
+                  "AskUserQuestion), a card that shows under Needs you and can be answered from anywhere, never only in "
+                  "plain chat words: reply bubbles don't replace it. This holds for optional choices too, such as what to "
+                  "work on next once everything is done: name the choice on the card, your recommendation first. Only if "
+                  "your CLI has no such tool, end your message with one full question.")
+        old = hashlib.sha1(before.encode()).hexdigest()[:6]
+        self.assertNotEqual(self.aset.digest([{"key": "asking", "text": asking.TEXT}]), f"asking:{old}")
+        self.assistant()
+        self.aset.session_note("t5")
+        told = self.aset.parse(self.terminals["t5"]["labels"]["shepherdr.settings"])
+        told["asking"] = old   # as an Assistant running since the words before
+        self.terminals["t5"]["labels"]["shepherdr.settings"] = ",".join(f"{k}:{v}" for k, v in told.items())
+        self.aset.settings_pass({}, {})
+        self.assertEqual([k for k, _ in self.sent], ["t5"])
+        self.assertIn("--ask", self.sent[0][1])
+        self.sent.clear()
+        self.aset.settings_pass({}, {})
+        self.assertEqual(self.sent, [])
+
     def test_the_whole_block_to_a_shell_in_front_leaves_it_out(self):
         self.assistant("t5", "sp1")
         self.assistant("t6", "sp2")

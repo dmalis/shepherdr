@@ -1704,9 +1704,10 @@ export interface PersonAsk {
   again?: number
   /** an Accept card: the Ready task (its id) whose own Accept is its button */
   accept?: { task: string; name: string }
-  /** answered, its delivery not confirmed yet: on its way to a busy Assistant (`waiting`), or kept until one runs
+  /** answered, its delivery not confirmed yet: on its way to a busy Assistant (`waiting`), its hand-over failing and
+   *  retried (`retrying`, never said as the Assistant stopped), or kept until one runs
    *  there again. Not counted: nothing is the person's to do */
-  sent?: { at: number; text: string; waiting?: true }
+  sent?: { at: number; text: string; waiting?: true; retrying?: true }
 }
 
 /** One of Triage's yes cards: a draft it holds until you say (another machine's or space's words, or a privacy

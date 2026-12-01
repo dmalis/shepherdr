@@ -141,13 +141,18 @@ def deliver(x):
             changed = True
         to = assistant_of(x)
         if not to:
+            changed = changed or "retrying" in a
+            a.pop("retrying", None)   # none runs there: kept until one does, as its card says
             return changed, None
         from .news import hold
         hold(to, answer_line(x, a.get("text") or "", a.get("how") or "words"), how="news", mark=mark_of(x))
         a["queued"] = {"to": to, "at": now()}
+        a.pop("retrying", None)
         return True, to
-    except Exception:  # noqa: BLE001: kept untold, the next pass tries again
-        return False, None
+    except Exception:  # noqa: BLE001: kept untold, the next pass tries again; its card says so, never "stopped"
+        changed = not a.get("retrying")
+        a["retrying"] = a.get("retrying") or now()
+        return changed, None
 
 
 def tell_pass(s):
@@ -378,6 +383,7 @@ def cmd_ask_answer(args):
             x["answered"] = {"at": at, "text": text, "how": how, "told": False}
             prune(s, at)
             _, to = deliver(x)
+            retrying = bool(x["answered"].get("retrying"))
             s.dirty = True
     except Busy:
         if claim:
@@ -396,9 +402,10 @@ def cmd_ask_answer(args):
                 told = bool(y) and not untold(y)
         except Busy:
             pass   # the news pass confirms it
-    say(args, {"ask": ask_id, "how": how, "answer": text, "to": to, "told": told},
+    say(args, {"ask": ask_id, "how": how, "answer": text, "to": to, "told": told, "retrying": retrying},
         "Answered: its Assistant has it." if told else
         "Answered: Shepherdr gives it to its Assistant as soon as its turn ends." if to else
+        "Answered: not delivered yet, Shepherdr is retrying. It stays on the question meanwhile." if retrying else
         "Answered: kept on the question, and sent to that space's Assistant when it runs again.")
 
 

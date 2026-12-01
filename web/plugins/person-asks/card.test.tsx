@@ -40,4 +40,9 @@ test('an answer kept for its Assistant is a quiet card in its space, with nothin
   const going: PersonAsk = { ...kept, sent: { ...kept.sent!, waiting: true } }
   const [card] = personAskCards({ ...snap, personAsks: [going] }, { place })
   expect(text(card!.node)).toContain('Your answer: “Yes, today”. Its Assistant gets it as soon as its turn ends.')
+  // its hand-over failing: retried, never said as its Assistant stopped
+  const failing: PersonAsk = { ...kept, sent: { ...kept.sent!, retrying: true } }
+  const [f] = personAskCards({ ...snap, personAsks: [failing] }, { place })
+  expect(text(f!.node)).toContain('Your answer: “Yes, today”. Not delivered yet: Shepherdr is retrying.')
+  expect(text(f!.node)).not.toContain('isn’t running')
 })

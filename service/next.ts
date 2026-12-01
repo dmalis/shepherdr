@@ -43,6 +43,9 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "stalls", name: "Stalls", about: "Lists what holds work up. A stop shows at once; a waiting task, reviewer, held message or blocked schedule run after 5 minutes; a wait on another project’s task after 20. A working task shows after 20 minutes with nothing happening, or once it runs past its own estimate by as much again (at least 20 minutes). A space lists up to 50 waits of each kind, fewer if a machine’s list would pass 128 KB, and counts the overdue rest: shepherdr-task overdue lists every one. Quiet or late working tasks aren’t capped. Only the list: retries and alerts keep their own times." },
   // dmalis/shepherdr#581: a project's vision file, read once as a task starts and given to its agents (shepherdr-task vision.py)
   { id: "vision", name: "Project vision", about: "Gives your agents the project’s vision file, when it has one." },
+  // dmalis/shepherdr#756: the Assistant's own questions as cards under Needs you (service/person-asks.ts); off, it asks
+  // with its question tool (shepherdr-task alert --ask refuses), and no card shows or takes an answer
+  { id: "person-asks", name: "Question cards", about: "Your Assistant asks you on a card under Needs you and keeps working meanwhile. Off, it asks with its own question tool, which holds its turn until you answer." },
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
 ];
 

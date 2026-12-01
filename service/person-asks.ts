@@ -39,7 +39,8 @@ export function personAsksOf(lists: any[]): { asks: PersonAsk[]; where: Map<stri
         ...(choices.length ? { choices } : {}),
         ...(ms(x.asked_again) ? { again: ms(x.asked_again) } : {}),
         ...(untold ? { sent: { at: ms(x.answered.at) || at, text: str(x.answered.text).slice(0, 2000),
-          ...(x.answered.queued && typeof x.answered.queued === "object" ? { waiting: true as const } : {}) } } : {}),
+          ...(x.answered.queued && typeof x.answered.queued === "object" ? { waiting: true as const } : {}),
+          ...(ms(x.answered.retrying) ? { retrying: true as const } : {}) } } : {}),
         // its task as the snapshot names it (compat.ts taskId: machine:ref for another machine's)
         ...(task ? { accept: { task: machine ? `${machine}:${task}` : task, name: str(x.accept?.name) || task } } : {}) });
       where.set(id, { folder, machine, ask: own });
@@ -78,9 +79,14 @@ export function askAlerts(snap: any, mine: Action[]) {
 type Run = (args: string[], folder: string, machine: string | null) => Promise<{ code: number; stdout: string; stderr: string }>;
 const ANSWER_MAX = 2000;
 
+/** the plugin switch (Settings › Plugins, `person-asks`), set by main.ts: off, no card shows and none takes an answer */
+export const answering = { on: (): boolean => true };
+export const OFF = "Question cards are switched off in Settings › Plugins: nothing was sent.";
+
 /** the card's answer (service/actions.ts "person-ask"): its words, or its Accept, sent by shepherdr-task ask-answer
  *  where the ask's list lives. The service runs it, never an agent's terminal, so the Accept is the person's own. */
 export async function answerAsk(b: any, run: Run): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!answering.on()) return { ok: false, error: OFF };
   const id = typeof b?.ask === "string" ? b.ask.slice(0, 200) : "";
   const w = id ? askWhere(id) : null;
   if (!w) return { ok: false, error: "That question isn't open any more." };

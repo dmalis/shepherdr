@@ -42,7 +42,7 @@ import { act, findMachines, hc as hcRun } from "./actions.ts";
 import { feedback } from "./feedback.ts";
 import { answerBatch, answerCard, followLevel, TriageView, triageRun, triageWhy } from "./triage.ts";
 import { Stalls } from "./stalls.ts";
-import { askWhere } from "./person-asks.ts"; // dmalis/shepherdr#756
+import { answering, askWhere } from "./person-asks.ts"; // dmalis/shepherdr#756
 import { analyticsAction, howOf, noteVersion, record as note } from "./analytics.ts";
 import { AgentWatch } from "./watch.ts";
 import { Compat, activity, newsKey, placeKey } from "./compat.ts";
@@ -601,6 +601,7 @@ const withTriage = (snap: Snapshot): Snapshot => {
 // the open actions are worked out (alertNewAnd), so they count and push as any other
 const withAsks = (snap: Snapshot, b: { personAsks?: Snapshot["personAsks"] }): Snapshot =>
   pluginOn("person-asks") && b.personAsks?.length ? { ...snap, personAsks: b.personAsks } : snap;
+answering.on = () => pluginOn("person-asks");
 setInterval(() => void triageView.read(), 120_000);
 const triageOn = (folder: string) => triageWhy(folder, JSON.parse(triageFolders), triageView.last);
 // the quiet stall view (plugin stalls, dmalis/shepherdr#488): held installs and the stalls shepherdr-task's news found, from

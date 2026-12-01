@@ -456,6 +456,31 @@ class PersonAsks(unittest.TestCase):
         self.assertNotIn("queued", x["answered"])
         self.assertEqual(len(self.held), 3)   # held once when answered, for t9; never again
 
+    def test_a_failing_hand_over_says_retrying_never_stopped(self):
+        # Shepherdr's targeted fix for #756: the Assistant runs but its hold fails: "not delivered yet, retrying"
+        import shepherdr_task.news as news
+        a = self.asked()["ask"]
+
+        def boom(*a, **k):
+            raise OSError("disk full")
+        with mock.patch.object(news, "hold", boom):
+            out = self.answered(a, "Ship it")
+        self.assertEqual((out["to"], out["retrying"]), (None, True))
+        [x] = self.asks()
+        self.assertTrue(x["answered"]["retrying"])
+        self.assertTrue(self.pa.untold(x))
+        self.news_pass()   # the hold works again: on its way, no longer retrying
+        x = self.asks()[0]
+        self.assertNotIn("retrying", x["answered"])
+        self.assertEqual(x["answered"]["queued"]["to"], "t5")
+        self.news_pass()
+        self.assertFalse(self.pa.untold(self.asks()[0]))
+        # no Assistant there at all: kept, and said so (not retrying)
+        b = self.asked("Next one?")["ask"]
+        self.coordinator = None
+        out = self.answered(b, "Later")
+        self.assertEqual((out["to"], out["retrying"]), (None, False))
+
     def test_the_cli_and_the_news_pass_hold_an_answer_once(self):
         # Shepherdr's targeted fix for #756: ask-answer and the scheduler share one claim, under the list's lock
         a = self.asked()["ask"]
