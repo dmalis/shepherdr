@@ -33,7 +33,7 @@ from . import checkwait
 from . import cutoff, issue_link, merge_guard, ready_again, wait_record
 from .browsers import browser_pass
 from .output import progress_clock, say
-from .commands import back_to_work, begin, merge_failed, merge_now, merge_waits, MERGE_FAILED, restack, workers
+from .commands import back_to_work, begin, Held, merge_failed, merge_now, merge_waits, MERGE_FAILED, restack, workers
 from . import stack
 from .news import news_pass
 from .ghnews import held_by_base, main_pass, pr_deliver, pr_news, PR_NEWS_EVERY, resting
@@ -624,7 +624,9 @@ def tick_turn(s, report):
     schedules = {a["id"]: a for a in s.data.get("automations") or []}
     for t in queued:
         # dmalis/shepherdr#754: a run of a schedule its provider stopped waits for the person's Resume, whatever its pause
-        if stop_holds(s, schedules.get(t.get("automation")), t) or t.get("archived"):  # dmalis/shepherdr#54: archived, it waits
+        # its schedule removed under a stop: the stop stays on the run until the person starts it (provider_stop.carry)
+        if stop_holds(s, schedules.get(t.get("automation")), t) or t.get("stop_hold") \
+                or t.get("archived"):  # dmalis/shepherdr#54: archived, it waits
             continue
         waits = bool(waiting_for(s, t))
         # dmalis/shepherdr#706: another folder's read while one here waits too, so one there that can't start is
@@ -654,7 +656,13 @@ def tick_turn(s, report):
             sp = q.get("space") or t.get("space") or default_space()
             argv = q.get("argv") or worker_argv(s, t, sp)
             check_automatic_agent(argv)
-            a = begin(s, t, argv, sp, q.get("parent"))
+            auto = schedules.get(t.get("automation"))
+            # dmalis/shepherdr#754: read once more after its worktree is made, right before its agent starts
+            a = begin(s, t, argv, sp, q.get("parent"), hold=auto and (
+                lambda: f"{provider_stop.words(auto)}: it waits for your Resume" if stop_holds(s, auto, t) else None))
+        except Held:
+            s.dirty = True  # back in the queue as it was, its plan kept: the person's Resume lets it go
+            continue
         except Fail as e:
             # "Couldn't start: <e>", and still queued with its plan (begin() marks it Working before its launch)
             queue_stall.couldnt_start(t, before, e)
@@ -929,6 +937,11 @@ def gone_cut(s, t):
     a sign-out, a refusal), else None. For a task whose agent is gone before its stop was seen: a log not recorded yet
     is found by the agent's session, as refresh_sessions records it. While it starts, only its newest agent's own log
     counts (an earlier one's cut is the stop it was started again after)."""
+    return last_cut(s, t)[0]
+
+
+def last_cut(s, t):
+    """gone_cut's (by, why), and the id of the log's line it is read from ((None, None) without a provider's stop)."""
     last = (t.get("agents") or [None])[-1] or {}
     log = last.get("log")
     if not log and last.get("session"):
@@ -940,7 +953,30 @@ def gone_cut(s, t):
         log = agent_log(t)
     cut = provider_cut(log) if log else None
     stop = cut_stop(cut) if cut else None
-    return stop if stop and provider_stop.restricted(*stop) else None
+    return (stop, cut.get("id")) if stop and provider_stop.restricted(*stop) else (None, None)
+
+
+def noted_cut(s, t, stop):
+    """A schedule run's provider stop just put on t: the log line it is read from noted (renewed_stop)."""
+    if t.get("automation") and provider_stop.restricted(*stop):
+        cid = last_cut(s, t)[1]
+        if cid:
+            t["stopped_cut"] = cid
+
+
+def renewed_stop(s, t):
+    """dmalis/shepherdr#754: run t already stopped by its provider, and its log now ends on a later provider line than
+    the one noted (`stopped_cut`; the same words too): a new stop on its schedule, so a Run now pressed on the earlier
+    one waits again. The first line seen is only noted."""
+    stop, cid = last_cut(s, t)
+    if not cid or t.get("stopped_cut") == cid:
+        return
+    seen, t["stopped_cut"] = t.get("stopped_cut"), cid
+    s.dirty = True
+    if seen:
+        t["stopped_by"], t["stopped_why"] = stop
+        t["stopped_at"] = now()
+        pause_restricted_schedule(s, t, *stop)
 
 
 def stopped_pass(report):
@@ -990,6 +1026,7 @@ def stopped_pass(report):
                         if want:
                             t["stopped_by"], t["stopped_why"] = want
                             t.setdefault("stopped_at", now())
+                            noted_cut(s, t, want)
                             pause_restricted_schedule(s, t, *want)
                             report["stopped"].append({"task": s.ref(t), "by": want[0], "why": want[1]})
                         else:
@@ -997,6 +1034,8 @@ def stopped_pass(report):
                         s.dirty = True
                     else:
                         owed_stop(s, t)
+                        if t.get("automation") and have and provider_stop.restricted(*have):
+                            renewed_stop(s, t)  # dmalis/shepherdr#754: a later line, its words the same
                 progress_clock(s, t, task_status(t, running)[0])
 
 
@@ -1013,29 +1052,36 @@ def stop_at_start(s, a):
     queued run), not only at the round's first scan: a run of schedule `a` its provider stopped since then (a slow
     round, a check that answered later) holds it now. True while a stop holds. Its runs' logs only, no terminal asked:
     the stop is the line its provider left there. The task is marked as stopped_pass marks it, so a Resume before the
-    next round's pass stays the person's."""
-    if provider_stop.of(a):
-        return True
+    next round's pass stays the person's. Read every time, a stop already open or not: a newer one renews the stop's
+    id, which a Run now pressed on the older one no longer matches."""
     for t in s.data.get("tasks") or []:
         if t.get("automation") != a.get("id") or t.get("state") != "running" or t.get("stopped_by") == "you":
             continue
         if provider_stop.restricted(t.get("stopped_by"), t.get("stopped_why")):
             owed_stop(s, t)  # already the task's: on the schedule unless the person lifted it
+            renewed_stop(s, t)  # and a later line in its log, the same words too, is a new stop
             continue
-        cut = gone_cut(s, t)
+        cut, cid = last_cut(s, t)
         if cut:
             t["stopped_by"], t["stopped_why"] = cut
             t["stopped_at"] = now()
+            t["stopped_cut"] = cid
             pause_restricted_schedule(s, t, *cut)
             s.dirty = True
     return bool(provider_stop.of(a))
 
 
+def launch_held(s, a, pressed=None):
+    """dmalis/shepherdr#754: the launch check, right before any automatic start of schedule `a` (a fire, a batch's next
+    fire, a queued run's start): its runs' logs read again now, then whether a provider's stop holds it. pressed: the
+    stop id a Run now was pressed on, which lets only that start through, and only while that stop is the newest."""
+    stop_at_start(s, a)
+    return provider_stop.held(a, pressed)
+
+
 def stop_holds(s, a, t):
     """Whether queued run t of schedule `a` waits for the person's Resume, its provider's stops read now."""
-    if a:
-        stop_at_start(s, a)
-    return provider_stop.holds(s, a, t)
+    return bool(a) and launch_held(s, a, provider_stop.pressed_on(s, a, t))
 
 
 def pause_restricted_schedule(s, task, by, reason):

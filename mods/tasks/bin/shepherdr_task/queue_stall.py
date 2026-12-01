@@ -344,10 +344,8 @@ def _has_worktree(t):
     return bool(t.get("worktree") and os.path.isdir(t["worktree"]))
 
 
-def couldnt_start(t, before, e):
-    """The tick's start of a queued task failed: begin() may have marked it Working, without its plan, before its agent
-    was launched (a launch refused raises before any agent runs). It stays queued with its plan, and Needs you says why
-    (its age kept while the words stay the same); the next round tries again, with the setup its worktree is owed."""
+def put_back(t, before):
+    """The task as it was before a start that launched no agent (before_start()), with the setup its worktree is owed."""
     for k in START_FIELDS:
         if k in before:
             t[k] = before[k]
@@ -358,6 +356,13 @@ def couldnt_start(t, before, e):
         # its worktree was made by this start, its setup (Before the agent starts) never ran: the next start runs it
         # (launch.setup_for runs it again after a setup that failed; never sent to the agent, it only reads the flag)
         t["setup_failed"] = {"why": "its start was refused before its setup ran", "at": now()}
+
+
+def couldnt_start(t, before, e):
+    """The tick's start of a queued task failed: begin() may have marked it Working, without its plan, before its agent
+    was launched (a launch refused raises before any agent runs). It stays queued with its plan, and Needs you says why
+    (its age kept while the words stay the same); the next round tries again, with the setup its worktree is owed."""
+    put_back(t, before)
     text = f"Couldn't start: {e}"
     if before.get("attention") != text or not before.get("attention_at"):
         t["attention_at"] = now()

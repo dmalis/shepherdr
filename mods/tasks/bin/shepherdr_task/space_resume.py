@@ -131,8 +131,11 @@ def _pause_words(a):
 def _expired(s, a, now):
     """A one-off whose time has passed: words, else None."""
     from . import automations as au
+    from . import provider_stop
     rule = a.get("every") or {}
     if rule.get("kind") == "once" and not a.get("on") and au.next_run(rule, now) is None:
+        if provider_stop.of(a) and provider_stop.waiting(s, a):
+            return None  # dmalis/shepherdr#754: Resume lets its waiting run go, and it schedules nothing more (spent)
         return (f"{_quoted(a)} was a one-off whose time has passed, so it stays paused: give it a new time "
                 f"({_cmd(s, a, 'edit', '--when', shlex.quote('once <day> <time>'))}), then resume it. Nothing was changed.")
     return None
@@ -190,6 +193,8 @@ def resume(args):
         if not still:
             from . import provider_stop
             lifted = provider_stop.words(a)  # dmalis/shepherdr#754: the person's Resume lifts its provider's stop
+            if lifted and (a.get("every") or {}).get("kind") == "once" and au.next_run(a.get("every"), now) is None:
+                a["spent"] = True  # its time passed: it leaves the list once its waiting run starts
             provider_stop.clear(a, now)
             a["paused"] = False
         a["next_run"] = au.next_run(a.get("every"), now)
