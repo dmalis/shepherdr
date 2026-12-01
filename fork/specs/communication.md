@@ -81,9 +81,11 @@ and is settled here, the protocol's shape included (the envelope, the eight acts
      cause (launching, or held on its own start screen). It is never Working and never Agent stopped.
    - The other way: keep two words, which is why a stuck start reads as Working today.
 7. **When this fork stops taking upstream's releases.**
-   - **Recommended:** at the latest before the first task that replaces a send path (task D of the
-     [Build order](#build-order)). After it, every upstream release would be merged against a half-replaced path.
-     From then on upstream's changelog is read for ideas and fixes.
+   - **Asked once, as deep-modules.md's decision 1**, which proposes an earlier point than this file did: one last
+     sync before the first rebuild change to a file upstream also changes. Here that is before task B; only new
+     files of ours run before it (task A, task C's adapter interface, and task D's alerts as rows). It is never
+     later than task D, the first that replaces a send path. From then on upstream's changelog is read for ideas
+     and fixes.
    - The other ways: earlier, where the architecture recheck sets a point for the whole rebuild (that holds here
      too), or later, with merge work at every release until the point is reached.
 8. **Facts never start an agent's turn.**
@@ -1447,8 +1449,9 @@ Needs first, Agent state second, Delivery after. Each task deletes the path it r
 | **O** | **Publish effective settings** (slice 13), next-turn and coalesced | Slice 13's tests; a setting change starts no turn | H, I, the Settings module | M, N |
 | **P** | **Teach and retire** (slice 15): the templates teach the acts, the old kinds and paths go | Slice 15's guard test; no template asks for a status line or a second ready | all | — |
 
-**Lanes.** A, B and C start together (and beside Needs). After D: E and F together. After them: G, H, I and J
-together. Then K, L in order, and M, N, O together. P is last.
+**Lanes.** A, B and C start together (and beside Needs), B after the unfork point (below). After D: E and F
+together. After them: G, H, I and J together. Then K, L in order, and M, N, O together. P is last. deep-modules.md
+cites this file's slices by number; each slice's task is in brackets below.
 
 **Each slice's must-keep tests** (task in brackets):
 
@@ -1473,15 +1476,14 @@ together. Then K, L in order, and M, N, O together. P is last.
 **Where the unfork point fits** (#774 asks this design to propose it; it is decision 7, and the walkthrough sets
 it).
 
-- **Proposed: at the latest before task D,** the first task that replaces a send path (slice 4).
-  - Delivery has the highest upstream cost of deep-modules.md's strong candidates: its call swaps are in
-    `actions.ts`, `news.py`, `machines.py` and `send.js`.
-  - Every upstream release taken after task D would be merged against a half-replaced send path. That is the mix
-    of theirs and ours the developer ruled out.
-  - Tasks A and C are new files of ours and can land before the point. Task B swaps calls in upstream's files
-    too, and can land on either side of it.
-- **The architecture recheck proposes the point for the whole rebuild.** Where it sets one earlier, before Needs,
-  that holds here as well.
+- **The architecture recheck sets the point for the whole rebuild** ([deep-modules.md, the unfork
+  point](deep-modules.md#the-unfork-point)): one last sync, then no more merges, before the first rebuild change to
+  a file upstream also changes. That holds here.
+  - Only new files of ours run before it: task A, task C's adapter interface, and task D's alerts as rows
+    (slice 3). Task B swaps calls in upstream's files, so it starts after the point.
+  - In no case later than task D's outbox (slice 4), the first that replaces a send path: Delivery has the highest
+    upstream cost of deep-modules.md's strong candidates (its call swaps are in `actions.ts`, `news.py`,
+    `machines.py` and `send.js`), and every release after it would be merged against a half-replaced send path.
 - **Until then** every release comes in as today.
 - **From then on** upstream's changelog is read for ideas, and one that touches messages is built as a kind, a rule
   or a slice here, never merged as a second path. The table of upstream's ideas above is the first such reading.
