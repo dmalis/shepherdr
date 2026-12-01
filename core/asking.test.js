@@ -77,7 +77,8 @@ test("a send that went in is not marked asking", async () => {
 test("service seams use core/asking.js", () => {
   const actions = readFileSync(new URL("../service/actions.ts", import.meta.url), "utf8");
   expect(actions).toContain("if (asks() || held.some((h) => h.addr === a && h.answer) || inFlight.has(a)) return afterAnswer();");
-  expect(actions).toContain("if (r.code !== 0 && r.asking) return afterAnswer();");
+  // task "Messages held while a dialog is open": held on its own dialog, it says since when
+  expect(actions).toContain("if (r.code !== 0 && r.asking) return afterAnswer(r.dialog ? Date.now() : undefined);");
   expect(actions).toContain("waitsFor: WAITS_ANSWER");
   expect(actions).toContain("throw new Error(askingWords(carded(compat, a)))");
   expect(actions).not.toContain("answer that first.");

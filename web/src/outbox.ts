@@ -30,6 +30,9 @@ export interface Outgoing {
   waiting?: boolean
   /** why it waits, as the server said */
   waitsFor?: Message['waitsFor']
+  /** the agent's own dialog was open when it was to go (the server's clock): not delivered since then, and it goes once
+   *  the person closes it in its terminal (core/send.js sendTyped) */
+  dialogSince?: number
   /** the chat shows it waiting for the agent (and this one stays hidden behind it) */
   queued?: boolean
   /** when it went in after waiting, by this screen's clock */
@@ -136,7 +139,7 @@ const SLACK = 5000
 const sameFile = (a: string | undefined, b: string) => a === b || (!!a && a.split('/').pop() === b.split('/').pop())
 
 /** not yet confirmed: what it says and why; it stays until you remove it (dmalis/shepherdr#598) */
-export const unsure = (o: Outgoing, why: string): Outgoing => ({ ...o, state: 'unsure', error: why, waiting: undefined, waitsFor: undefined, queued: undefined, offline: undefined, pastAt: undefined, askAgain: undefined })
+export const unsure = (o: Outgoing, why: string): Outgoing => ({ ...o, state: 'unsure', error: why, waiting: undefined, waitsFor: undefined, dialogSince: undefined, queued: undefined, offline: undefined, pastAt: undefined, askAgain: undefined })
 
 /** what this chat now shows of the pending ones Shepherdr said it sent. One that came back from the agent's log goes:
  *  by its id, or (from a machine on an older Shepherdr, or after its restart) by the very same message of yours: its

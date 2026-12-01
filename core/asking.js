@@ -17,5 +17,12 @@ export const ASKING_TERMINAL = "Answer it in its terminal first.";
 export const afterWords = (card) => (card ? AFTER : AFTER_TERMINAL);
 export const askingWords = (card) => (card ? ASKING : ASKING_TERMINAL);
 
+/** One waiting on the agent's own dialog (its status said idle, its screen shows a dialog): not delivered, since when. */
+export const DIALOG = "Not delivered: waits on its own dialog, which only you can answer in its terminal";
+// "since 10:35 AM" never breaks inside (no-break spaces)
+export const dialogWords = (since) => (since ? `${DIALOG} · ${`since ${since}`.replace(/ /g, " ")}` : `${DIALOG}.`);
+/** What can't wait for it: answer it first. */
+export const DIALOG_FIRST = "It waits on its own dialog: answer it in its terminal first.";
+
 /** a held message's waitsFor while its agent asks (web/shared/types.ts Message.waitsFor) */
 export const WAITS_ANSWER = "answer";

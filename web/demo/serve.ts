@@ -2,7 +2,7 @@
 // on 127.0.0.1 only. For looking at every screen and comparing it with the design; nothing is wired to a real agent.
 // `?case=empty` and `?case=down` in the page's address show "Nothing yet" and "Can't reach vm"; `?case=more` adds a
 // third warning (the warnings line coming back after it was closed); `?case=long` gives spaces, tasks and pages long names;
-// `?case=one` and `?case=five` show one machine only and five.
+// `?case=one` and `?case=five` show one machine only and five. `?case=dialog`: every send waits on its agent's own dialog.
 // `?case=mainred` (dmalis/shepherdr#730): shop's main is red: SHOP-21 waits for it, SHOP-15 still in the merge queue.
 // `?case=gate` shows the filing gate's verdicts on Feedback rows (#235): being fixed, already open, fixed before, maybe.
 // `?case=post` gives the Feedback page a draft (File it…) and each step of a post after the yes (#94, slice 4).
@@ -81,6 +81,7 @@ const BEFORE = process.env.DEMO_BEFORE === '1', RACE = 'vm:GARDEN-4/worker'
 /** dmalis/shepherdr#731: another device picks a hand-up's Hide them a moment before the page's pick */
 const HANDUP_RACE = process.env.DEMO_HANDUP_RACE === '1'
 const raced = new Map<string, Message>()
+const dialogs = new Map<string, number>()  // ?case=dialog: each held send's since
 /** ?case=pins: #shop's Shepherdr's own question, as it stands (answered: sent) */
 let pinOwn: Message = structuredClone(PIN_OWN_MSG)
 const coming = new Set<string>()
@@ -745,6 +746,13 @@ const listening = Bun.serve<Sock['data'], never>({
       if (kase === 'fail' && body.type !== 'feedback') return Response.json({ ok: false, error: FAILED })
       // a machine that can't be reached answers a vision check only after shepherdr-task's wait, so "Checking…" shows first
       if (body.type === 'vision' && typeof body.repo === 'string' && body.repo.startsWith('vm:')) await Bun.sleep(2500)
+      // ?case=dialog (task "Messages held while a dialog is open"): its agent's own dialog is open, so a send waits, not
+      // delivered, since when (the service's answer: core/send.js sendTyped read its screen first)
+      if (kase === 'dialog' && body.type === 'send' && !body.hold) {
+        dialogs.set(body.cid, dialogs.get(body.cid) ?? Date.now())
+        return Response.json({ ok: true, waiting: true, waitsFor: 'answer', dialogSince: dialogs.get(body.cid) })
+      }
+      if (kase === 'dialog' && body.type === 'send-state' && dialogs.has(body.cid)) return Response.json({ ok: true, state: 'waiting', waitsFor: 'answer', dialogSince: dialogs.get(body.cid) })
       const out = (action(body) ?? { ok: true }) as Record<string, unknown>
       // a refusal as the service gives it: its words, plain, with its status
       return typeof out.status === 'number' && typeof out.text === 'string' ? new Response(out.text, { status: out.status }) : Response.json(out)

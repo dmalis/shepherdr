@@ -6,8 +6,9 @@ import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Chat, Question } from '@shared/types.ts'
 import type { Outgoing } from '@client/outbox.ts'
-import { AFTER, AFTER_TERMINAL } from '@core/asking.js'
-import { AskLine, afterOf, boxLine, openCard } from './asking-box.tsx'
+import { AFTER, AFTER_TERMINAL, DIALOG } from '@core/asking.js'
+import { AskLine, afterOf, boxLine, heldLine, openCard } from './asking-box.tsx'
+import { timeWords } from '@client/states.ts'
 import { heldOf, isHeld } from './queued.ts'
 import { expire } from '@client/outbox.ts'
 import { getState, setOutbox } from '@client/kernel.ts'
@@ -52,6 +53,18 @@ test('a message waiting for the answer is a held row over the box, not a bubble 
   expect(isHeld({ ...o, state: 'failed' })).toBe(false)
 })
 
+// task "Messages held while a dialog is open": held on its agent's own dialog, the row says not delivered, since when;
+// no Send now (it can't go before the person closes it), and the card's words otherwise
+test('a message held on its agent\'s own dialog: not delivered, waits on its own dialog, since when', () => {
+  const since = new Date(2026, 11, 1, 14, 2).getTime()
+  const line = heldLine({ dialogSince: since }, chat())
+  expect(line).toStartWith(DIALOG)
+  // "since 10:35 AM" stays on one line
+  expect(line).toContain(` · ${`since ${timeWords(since)}`.replace(/ /g, ' ')}`)
+  expect(heldLine({}, chat(permission()))).toBe(AFTER)
+  expect(heldLine({}, { ...chat(), blocked: 'It asks in its terminal' } as Chat)).toBe(AFTER_TERMINAL)
+})
+
 test('the line: quiet, announced, never a refusal', () => {
   const html = renderToStaticMarkup(<AskLine id="ask-p:sp1" words={AFTER} />)
   expect(html).toContain('class="askline"')
@@ -68,7 +81,7 @@ test('the box: Send stays, the line describes the words, a held row waiting for 
   expect(src).toContain('const after = past ? null : boxLine(chat, filled)')
   expect(src).toContain('{after && <AskLine id={`ask-${key}`} words={after} />}')
   expect(src).toContain('aria-describedby={after ? `ask-${key}` : undefined}')
-  expect(src).toContain("{o.waitsFor === 'answer' ? afterOf(chat) : 'Queued'}")
+  expect(src).toContain("{o.waitsFor === 'answer' ? heldLine(o, chat) : 'Queued'}")
   expect(src).toContain("{o.waitsFor !== 'answer' && <button")
   expect(src).not.toContain('Answer its question above first')
   const css = readFileSync(new URL('./asking.css', import.meta.url), 'utf8')

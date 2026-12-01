@@ -1,0 +1,32 @@
+{
+  "issue": 741,
+  "name": "Messages held while a dialog is open",
+  "files": [
+    "core/asking.js",
+    "core/screens.js",
+    "core/send.js",
+    "service/actions.ts",
+    "service/hub.ts",
+    "web/src/send.ts",
+    "web/src/outbox.ts",
+    "web/plugins/chat/asking-box.tsx",
+    "web/plugins/chat/client.tsx",
+    "mods/tasks/bin/shepherdr_task/news.py",
+    "mods/tasks/bin/shepherdr_task/machines.py",
+    "mods/tasks/bin/shepherdr_task/overdue.py",
+    "mods/tasks/bin/shepherdr_task/asks.py",
+    "mods/tasks/bin/shepherdr_task/ask_wait.py",
+    "mods/tasks/bin/shepherdr_task/helper_wait.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
+    "docs/agents-and-terms.md"
+  ],
+  "tests": [
+    "test/test_dialog_hold.py",
+    "test/test_shepherdr_task.py::HeldForTheTrueReason",
+    "test/test_shepherdr_task.py::TypedAsks",
+    "service/dialog-hold.test.ts",
+    "core/send.test.js",
+    "core/asking.test.js",
+    "web/plugins/chat/asking-box.test.tsx"
+  ]
+}

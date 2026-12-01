@@ -4,7 +4,8 @@ import { SESSION } from "./session.ts";
 import { CoreClient } from "./hc/client.ts";
 import type { CoreNotification, CoreTerminal } from "./hc/protocol.ts";
 import { inFront, NOT_TYPED, restRecord, atRest } from "../core/send.js";
-import { agentMenuOf } from "../core/screens.js";
+import { agentMenuOf, dialogOpen } from "../core/screens.js";
+import { DIALOG_FIRST } from "../core/asking.js";
 
 const MENU_OPEN = "It waits on its own menu: answer that in its terminal first.";
 
@@ -58,17 +59,19 @@ export class Hub {
     // never-stalls 4a: never into an agent's own menu open on its screen (Codex's rate-limit switch): the send's Enter
     // would answer it, and only the person does. Read afresh, last thing, so a send before its card shows can't either;
     // refused as its own dialog ("blocked"), so a page's message waits for the answer as it does for a question.
-    if (await this.onMenu(terminal)) return fail("blocked", MENU_OPEN);
+    // (task "Messages held while a dialog is open": so is any dialog of its own, "Teach auto mode…?", for every caller)
+    const open = await this.onMenu(terminal);
+    if (open) return fail("blocked", open === "dialog" ? DIALOG_FIRST : MENU_OPEN);
     // it waits for a person to pause typing there (~3 s), so longer than a plain call
     try { return { code: 0, stdout: JSON.stringify(await this.call("terminal.send", { terminal, text, ...(force ? { force } : {}) }, 120_000)), stderr: "" }; }
     catch (e: any) { return fail(e?.kind ?? null, e?.message ?? String(e)); }
   }
 
-  /** never-stalls 4a: whether its screen shows its agent's own menu open now (core/screens.js agentMenuOf); false when
-   *  it can't be read (as before). */
-  async onMenu(terminal: string): Promise<boolean> {
+  /** never-stalls 4a: whether its screen shows its agent's own menu open now (core/screens.js agentMenuOf), or another
+   *  dialog of its own (dialogOpen); false when it can't be read (as before). Only reads. */
+  async onMenu(terminal: string): Promise<"menu" | "dialog" | false> {
     const r = await this.call<{ text?: string }>("terminal.read", { terminal, lines: 0 }, 5000).catch(() => null);
-    return !!(r?.text && agentMenuOf(r.text));
+    return !r?.text ? false : agentMenuOf(r.text) ? "menu" : dialogOpen(r.text) ? "dialog" : false;
   }
 
   /** What is in front of a terminal now (core/send.js inFront()), asked of herdr-core afresh: the live list's

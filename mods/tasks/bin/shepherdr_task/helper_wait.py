@@ -298,6 +298,9 @@ def refusal(name):
 
 def cmd_wait_for(args):
     timeout, start = max(1, int(args.timeout)), time.monotonic()
+    from .ask_wait import ASK_ID, cmd_wait_for_ask
+    if ASK_ID.fullmatch(args.name or ""):  # its own typed ask's id: queued, delivered, then its answer (ask_wait.py)
+        return cmd_wait_for_ask(args, timeout)
 
     def ended(signum, _frame):
         raise Ended(signum)

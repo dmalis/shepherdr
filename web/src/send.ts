@@ -135,7 +135,7 @@ export function detach(key: string, index: number) {
 const sendOf = (o: Outgoing) => ({ type: 'send', chat: o.chat, text: o.text, attachments: o.files.map((f) => f.path), cid: o.cid, ...(o.reply?.task ? { replyTask: o.reply.task } : { reply: o.reply?.id }), human: true, ...(o.hold ? { hold: true } : {}), ...(o.how ? { how: o.how } : {}) })
 
 /** a send's answer: it went in (or waits its turn, or for an answer) */
-type Answer = { ok?: boolean; error?: string; waiting?: boolean; waitsFor?: Outgoing['waitsFor']; at?: number }
+type Answer = { ok?: boolean; error?: string; waiting?: boolean; waitsFor?: Outgoing['waitsFor']; at?: number; dialogSince?: number }
 /** dmalis/shepherdr#598: only an answer that plainly says yes (`ok: true`) is sent. A no in its body, an answer that
  *  can't be read and any HTTP error leave it not yet confirmed: the service may have sent it before it said so */
 function unsureWhy(r: Answer | undefined): string | null {
@@ -242,7 +242,7 @@ async function deliver(cid: string, pending: Promise<string>[]) {
     return
   }
   const serverAt = typeof r?.at === 'number' ? r.at : undefined
-  setOutbox((all) => all.map((x) => (mineNow(x) ? { ...x, state: 'sent', error: undefined, offline: undefined, serverAt, ...(x.queued || x.wentAt ? {} : { waiting: r?.waiting || undefined, waitsFor: (r?.waiting && r.waitsFor) || undefined }) } : x)))
+  setOutbox((all) => all.map((x) => (mineNow(x) ? { ...x, state: 'sent', error: undefined, offline: undefined, serverAt, ...(x.queued || x.wentAt ? {} : { waiting: r?.waiting || undefined, waitsFor: (r?.waiting && r.waitsFor) || undefined, dialogSince: (r?.waiting && typeof r.dialogSince === 'number' && r.dialogSince) || undefined }) } : x)))
 }
 
 /** Send what a box holds: its words, its files and the message it replies to. `hold`: the agent is working, so it
@@ -370,8 +370,10 @@ export async function recheckWaiting() {
     const set = (p: Partial<Outgoing>) => setOutbox((all) => all.map((x) => (mine(x) ? { ...x, ...p } : x)))
     const doubt = (why: string) => setOutbox((all) => all.map((x) => (mine(x) ? unsure(x, why) : x)))
     try {
-      const s = await act<{ state?: string; at?: number; error?: string }>({ type: 'send-state', cid: o.cid }, AbortSignal.timeout(SEND_TIMEOUT))
-      if (s?.state === 'went') set({ state: 'sent', error: undefined, askAgain: undefined, waiting: undefined, waitsFor: undefined, wentAt: Date.now(), serverAt: typeof s.at === 'number' ? s.at : o.serverAt })
+      const s = await act<{ state?: string; at?: number; error?: string; dialogSince?: number }>({ type: 'send-state', cid: o.cid }, AbortSignal.timeout(SEND_TIMEOUT))
+      if (s?.state === 'went') set({ state: 'sent', error: undefined, askAgain: undefined, waiting: undefined, waitsFor: undefined, dialogSince: undefined, wentAt: Date.now(), serverAt: typeof s.at === 'number' ? s.at : o.serverAt })
+      // still waiting: on its agent's own dialog (since when), or no longer
+      else if (s?.state === 'waiting' && waits && (typeof s.dialogSince === 'number' ? s.dialogSince : undefined) !== o.dialogSince) set({ dialogSince: typeof s.dialogSince === 'number' ? s.dialogSince : undefined })
       else if (s?.state === 'failed') doubt(wordsOf(s.error) || "Shepherdr said it didn't go in.")
       else if (s?.state === 'unknown' && waits) setOutbox((all) => all.map((x) => (mine(x) ? { ...unsure(x, LOST), askAgain: Date.now() } : x)))
     } catch (e) {

@@ -1414,6 +1414,9 @@ def _deliver(names, hows, address, text):
             break
         if why == "asking":  # #12: a question open there is no one writing, and hc send would answer it
             raise Fail("not sent: that Assistant is asking the person something right now; try again once they've answered it")
+        if why == "dialog":  # its own dialog open there: only the person may answer it, and hc send's Enter would
+            raise Fail("not sent: that Assistant waits on a dialog of its own only the person may answer; try again once "
+                       "they've answered it in its terminal")
         if i == 5:
             raise Fail("not sent: the person is writing in that chat right now; try again in a few minutes")
         time.sleep(5)
@@ -1716,6 +1719,7 @@ def sandbox_blocks_hc():
 # #12: why tell-assistant's message waits, said truly (it said "the person is writing to it" for every hold)
 HELD_WHY = {"chat": "the person is writing to it; it goes once they've sent or cleared that",
             "asking": "it's asking the person something; it goes once they've answered or declined it",
+            "dialog": "it waits on a dialog of its own only the person may answer in its terminal; it goes once that's closed",
             "working": "it's in the middle of a turn; it goes once that ends",
             "other": "another program than its agent is in front of its terminal; it goes once that's closed",
             None: "it can't take messages yet; it goes as soon as it can"}

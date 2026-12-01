@@ -166,8 +166,9 @@ def cmd_ask(args):
     # dmalis/shepherdr#639: the question it replaces closed unanswered: its worker hears it here, at once
     replaced = f' It replaces your open question (wait {had["id"]}), which closed without an answer.' if had else ""
     say(args, {"ask": ask, "wait": ask["id"], "task": ref, **({"replaced": had["id"]} if had else {})},
-        f'{name}: asked your Assistant (wait {ask["id"]}).{replaced} End your turn now: its answer comes as a '
-        f'<shepherdr-answer wait="{ask["id"]}"> message.')
+        f'{name}: asked your Assistant (wait {ask["id"]}): queued, it goes once your Assistant can take it '
+        f'(`shepherdr-task wait-for {ask["id"]}` says when, and returns the answer).{replaced} End your turn now: its '
+        f'answer comes as a <shepherdr-answer wait="{ask["id"]}"> message.')
 
 
 def cmd_answer(args):
