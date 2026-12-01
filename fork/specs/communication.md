@@ -494,10 +494,11 @@ Each module also carries `protocol/`'s registry, schemas and profiles as data: t
 `protocol/` (shepherdr-task travels as a zipapp of `.py` files only), so reading the folder at run time was turned
 down. The `test_repo.py` rule (ClosedSets) finds compares by syntax (Python's `ast`, the TypeScript parser) and
 covers every file that imports a generated module, tests aside: code still on today's words (1,306 compares of values
-like `done` or `ready`, in 227 files) is held by a ratchet: each compare is grandfathered by its own text in
-`test/closed-sets-raw.json`, so removing one never makes room for another, and each rebuild step that moves code onto
-the enums writes the file again in the same pull request. Turned down: a count per file and value, which let a removed
-compare pay for a new one.
+like `done` or `ready`, in 227 files) is held by a ratchet: each compare is grandfathered by its enclosing scope and
+its own text (a case with its switch's selector) in `test/closed-sets-raw.json`, so removing one never makes room for
+another, and one moved to another function or selector counts as new; each rebuild step that moves code onto the enums
+writes the file again in the same pull request. Turned down: a count per file and value, which let a removed compare
+pay for a new one.
 A strict repo-wide rule was turned down for now: it would first need that code rewritten. Turned down: a JSON Schema library. shepherdr-task must
 stay a stdlib-only zipapp, so Python needs its own checker anyway; the same small checker in both languages, for the
 declared subset the schemas use, gives one behaviour where ajv on one side would give two.

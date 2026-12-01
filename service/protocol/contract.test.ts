@@ -59,6 +59,9 @@ test("every state, mark and held cause has G7's stall limit", () => {
   for (const [v, n] of Object.entries(g7.held_cause)) expect([v, contract.stallLimit("held_cause", v as HeldCause)]).toEqual([v, n]);
   // @ts-expect-error a mark table takes only a mark
   contract.stallLimit("mark", "working");
+  const table = "mark" as "agent_state" | "mark";
+  // @ts-expect-error a union of tables doesn't widen the value: "working" isn't a mark
+  contract.stallLimit(table, "working");
 });
 
 test("AsyncAPI: every fixture envelope matches exactly one act's message", async () => {
@@ -66,11 +69,15 @@ test("AsyncAPI: every fixture envelope matches exactly one act's message", async
   const schemas = new Schemas(DATA.schemas);
   const named = (ref: string) => doc.components.messages[ref.split("/").pop()!];
   for (const channel of ["door", "inbox"]) {
-    const messages = Object.values(doc.channels[channel].messages as Record<string, { $ref: string }>).map((m) => named(m.$ref));
-    expect(messages.length).toBe(8);
-    const acts = messages.map((m) => m.payload.$ref.split("/").pop()!);
-    const payloads = acts.map((act) => {
-      const s = doc.components.schemas[act].schema;
+    // each message is named by its channel key and its own name; the expected act comes from those, not the payload
+    const entries = Object.entries(doc.channels[channel].messages as Record<string, { $ref: string }>);
+    expect(entries.length).toBe(8);
+    const acts = entries.map(([key, ref]) => {
+      expect([channel, key, named(ref.$ref).name]).toEqual([channel, key, key]);
+      return key;
+    });
+    const payloads = entries.map(([, ref]) => {
+      const s = doc.components.schemas[named(ref.$ref).payload.$ref.split("/").pop()!].schema;
       // the document's $refs are relative to protocol/; the checker knows the schemas by their own ids
       return JSON.parse(JSON.stringify(s).replaceAll("./schemas/", ""));
     });

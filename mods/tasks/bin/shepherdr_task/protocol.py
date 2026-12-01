@@ -407,8 +407,11 @@ class Contract:
                 out.append(f"stall_limits.{table} names {extra}, not one of the set")
         for name, a in self.acts.items():
             mv = a["moves"]
-            if a["opens"] != (mv is not None and mv["from"] == [] and mv["to"] is not None and "supersedes" in mv) or (
-                    not a["opens"] and mv is not None and "supersedes" in mv):
+            if a["opens"]:
+                bad = mv is None or mv["from"] != [] or mv["to"] is None or "supersedes" not in mv
+            else:  # an act on a conversation moves from at least one state, and only an opener supersedes
+                bad = mv is not None and (mv["from"] == [] or "supersedes" in mv)
+            if bad:
                 out.append(f"act {name}: opens and its moves disagree")
         limits = self.registry["limits"]
         common = self.schemas.by_id["common.schema.json"]["definitions"]

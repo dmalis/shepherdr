@@ -134,6 +134,9 @@ class Registry(unittest.TestCase):
         self.assertEqual(book.take(again, q["from"]).refused, "closed")
         del data["kinds"]["acts"]["request"]["moves"]["supersedes"]
         self.assertIn("act request: opens and its moves disagree", protocol.Contract(data).lint())
+        data = copy.deepcopy(DATA)
+        data["kinds"]["acts"]["accept"]["moves"]["from"] = []
+        self.assertIn("act accept: opens and its moves disagree", protocol.Contract(data).lint())
 
     def test_a_stall_limit_takes_only_its_own_set(self):
         with self.assertRaises(ValueError):

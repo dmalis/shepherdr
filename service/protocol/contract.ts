@@ -24,8 +24,8 @@ import { allFinite, canonical, Schemas, typeOf } from "./schema.ts";
 // The registry and messages are JSON the schemas have already checked: read them as plain records.
 // deno-lint-ignore no-explicit-any
 type Rec = Record<string, any>;
-/** Each stall table and the closed set its values come from. */
-type StallSets = { agent_state: AgentState; mark: Mark; held_cause: HeldCause };
+/** A stall table and a value from its own closed set: a union of pairs, so a union of tables can't widen the value. */
+type StallPair = ["agent_state", AgentState] | ["mark", Mark] | ["held_cause", HeldCause];
 type Expectation = string | { refused: string };
 export type Limit = { field: string; limit: number; got: number };
 
@@ -94,7 +94,7 @@ export class Contract {
   }
 
   /** G7: minutes before this agent state, mark or held cause shows as stalled; null is an explicit none. */
-  stallLimit<T extends keyof StallSets>(table: T, value: StallSets[T]): number | null {
+  stallLimit(...[table, value]: StallPair): number | null {
     return this.registry.stall_limits[table][value];
   }
 
@@ -184,8 +184,10 @@ export class Contract {
     }
     for (const [name, a] of Object.entries(this.acts)) {
       const mv = a.moves;
-      if (a.opens !== (mv !== null && mv.from.length === 0 && mv.to !== null && "supersedes" in mv) ||
-        (!a.opens && mv !== null && "supersedes" in mv)) out.push(`act ${name}: opens and its moves disagree`);
+      const bad = a.opens
+        ? mv === null || mv.from.length !== 0 || mv.to === null || !("supersedes" in mv)
+        : mv !== null && (mv.from.length === 0 || "supersedes" in mv); // an act on a conversation moves from a state
+      if (bad) out.push(`act ${name}: opens and its moves disagree`);
     }
     const limits = this.registry.limits;
     const common = (this.schemas.byId.get("common.schema.json") as Rec).definitions;

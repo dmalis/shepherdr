@@ -945,8 +945,9 @@ class ClosedSets(unittest.TestCase):
     TypeScript parser through test/closed-sets-scan.ts), so parentheses, spacing and comments change nothing. Strict
     for every file that imports a generated module, tests aside (their expected values are written by hand). Everywhere
     else a ratchet: code still on today's words compares the same values raw (task states like done or ready), and each
-    such compare is grandfathered by its own text in RAW ({file: {compare: count}}), so removing one never makes room
-    for another. A change that removes some writes the file again in the same pull request:
+    such compare is grandfathered by its enclosing scope and its own text (a case with its selector) in RAW ({file:
+    {"scope: compare": count}}), so removing one never makes room for another, and a compare moved to another function
+    or switch counts as new. A change that removes some writes the file again in the same pull request:
     `cd test && SHEPHERDR_RAW_COMPARES_WRITE=1 python3 -m unittest test_repo.ClosedSets` (refused while any is new)."""
 
     GENERATED = ("mods/tasks/bin/shepherdr_task/protocol_gen.py", "web/shared/protocol-gen.ts")
@@ -980,26 +981,50 @@ class ClosedSets(unittest.TestCase):
 
     @staticmethod
     def py_compares(src):
-        """[(value, the compare's text)] in Python source: ==, !=, is, in and not in with a string literal on either
-        side or in a literal list, tuple or set; a match case's literal."""
+        """[(value, "scope: the compare's text")] in Python source: ==, !=, is, in and not in with a string literal on
+        either side, or in a literal list, tuple, set or dict's keys (also inside set(), frozenset(), tuple(), list()
+        or dict()); a match case's literal, with its subject. The scope is the enclosing classes and functions."""
         import ast
-        out = []
+        tree = ast.parse(src)
+        parent = {c: p for p in ast.walk(tree) for c in ast.iter_child_nodes(p)}
         text = lambda n: " ".join((ast.get_source_segment(src, n) or "").split())  # noqa: E731
+
+        def scope(n):
+            names = []
+            while n in parent:
+                n = parent[n]
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    names.append(n.name)
+            return ".".join(reversed(names)) or "<module>"
 
         def lit(n):
             return n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else None
-        for n in ast.walk(ast.parse(src)):
+
+        def members(n):
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in (
+                    "set", "frozenset", "tuple", "list", "dict") and len(n.args) == 1:
+                n = n.args[0]
+            if isinstance(n, (ast.Tuple, ast.List, ast.Set)):
+                return n.elts
+            if isinstance(n, ast.Dict):
+                return [k for k in n.keys if k is not None]
+            return [n]
+        out = []
+        for n in ast.walk(tree):
             if isinstance(n, ast.Compare):
                 operands = [n.left] + n.comparators
                 for i, op in enumerate(n.ops):
                     if not isinstance(op, (ast.Eq, ast.NotEq, ast.Is, ast.IsNot, ast.In, ast.NotIn)):
                         continue
                     pair = [operands[i], operands[i + 1]]
-                    if isinstance(op, (ast.In, ast.NotIn)) and isinstance(pair[1], (ast.Tuple, ast.List, ast.Set)):
-                        pair = [pair[0]] + pair[1].elts
-                    out += [(v, text(n)) for v in map(lit, pair) if v is not None]
+                    if isinstance(op, (ast.In, ast.NotIn)):
+                        pair = [pair[0]] + members(pair[1])
+                    out += [(v, f"{scope(n)}: {text(n)}") for v in map(lit, pair) if v is not None]
             elif isinstance(n, ast.MatchValue) and lit(n.value) is not None:
-                out.append((lit(n.value), "case " + text(n.value)))
+                match = n
+                while not isinstance(match, ast.Match):
+                    match = parent[match]
+                out.append((lit(n.value), f"{scope(n)}: match {text(match.subject)}: case {text(n.value)}"))
         return out
 
     @classmethod
@@ -1021,6 +1046,8 @@ class ClosedSets(unittest.TestCase):
         values = self.values()
         self.assertIn("merge", values)
         caught = {"a.py": 'if action == "merge":\n    pass\n', "b.py": 'if a in ("merge", other):\n    pass\n',
+                  "f.py": 'if action in {"merge": merge}:\n    pass\n', "g.py": 'ok = a in frozenset(["merge"])\n',
+                  "h.ts": 'if (new Set(["merge"]).has(action)) {}', "i.ts": 'const ok = new Set<string>(["merge"]).has(a);',
                   "c.py": 'if "merge" not in allowed:\n    pass\n', "d.py": 'if action == ("merge"):\n    pass\n',
                   "e.py": 'match a:\n    case "merge":\n        pass\n',
                   "a.ts": "if (action === 'merge') {}", "b.ts": 'if (action === ("merge")) {}',
@@ -1029,13 +1056,26 @@ class ClosedSets(unittest.TestCase):
                   "g.tsx": 'const x = a == ("merge" as string) ? <b/> : null;'}
         clean = {"h.py": 'if action == Action.MERGE:\n    pass\n# action == "merge"\nlabel = "merge"\n'
                          'run(["gh", "pr", "merge"])\n',
-                 "h.ts": 'if (a === Action.MERGE) {}\n// a === "merge"\nconst l = "merge";\nif (a === `${x}merge`) {}\n'
+                 "j.ts": 'if (a === Action.MERGE) {}\n// a === "merge"\nconst l = "merge";\nif (a === `${x}merge`) {}\n'
                          'run(["gh", "pr", "merge"]);\n'}
         got = self.compares({**caught, **clean}, values)
         for k in caught:
             self.assertEqual([v for v, _ in got[k]], ["merge"], k)
         for k in clean:
             self.assertEqual(got[k], [], k)
+
+    def test_a_compare_is_known_by_its_scope_and_its_selector(self):
+        values = self.values()
+        same = {"a.py": 'def f(a):\n    return a == "done"\n', "b.py": 'def g(a):\n    return a == "done"\n',
+                "c.py": 'def f(a, b):\n    match b:\n        case "done":\n            pass\n',
+                "a.ts": 'function f(t) { switch (t.state) { case "done": break; } }',
+                "b.ts": 'function f(t) { switch (t.kind) { case "done": break; } }',
+                "c.ts": 'const g = (t) => { switch (t.state) { case "done": break; } };'}
+        got = {k: [t for _, t in v] for k, v in self.compares(same, values).items()}
+        self.assertEqual(got, {"a.py": ['f: a == "done"'], "b.py": ['g: a == "done"'],
+                               "c.py": ['f: match b: case "done"'],
+                               "a.ts": ['f: switch (t.state) case "done"'], "b.ts": ['f: switch (t.kind) case "done"'],
+                               "c.ts": ['g: switch (t.state) case "done"']})
 
     def test_code_on_the_contract_compares_through_the_enums(self):
         sources = {k: s for k, s in self.code_files().items()

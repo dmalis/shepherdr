@@ -32,7 +32,7 @@ if (import.meta.main) {
   }
   const stalls: Rec = {};
   for (const [table, values] of [["agent_state", AGENT_STATE], ["mark", MARK], ["held_cause", HELD_CAUSE]] as const) {
-    stalls[table] = Object.fromEntries(values.map((v) => [v, contract.stallLimit(table, v)]));
+    stalls[table] = Object.fromEntries(values.map((v) => [v, contract.stallLimit(...([table, v] as Parameters<Contract["stallLimit"]>))]));
   }
   process.stdout.write(canonical({ lint: contract.lint(), fixtures, stalls }) + "\n");
 }
