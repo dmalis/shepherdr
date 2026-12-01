@@ -1,0 +1,77 @@
+// dmalis/shepherdr#730 (slice 4 of The last mile; fork/specs/last-mile.md, "Slice 4 as built"): a task's settings in
+// the order of its life, on Settings › Tasks (Everything's and a repo's) and in What applies here alike:
+// Starting, Working, Review, Landing, Telling you. The words of the rows this slice adds or folds together live here,
+// beside the groups, so the settings page, the sheet and the service say the same.
+// - Reviewers: one row for what were two switches, Review by a second agent (tasks.review_rounds above 0) and Review by
+//   both Claude Code and Codex (reviewer.agents). Kept in those same keys: nothing in a settings file moves.
+// - Merge: two choices. "On its own when checks pass" is tasks.merge "checks"; a file that still says "auto" (its old
+//   Right away) keeps working as it did and shows as that choice; "Ask me" is "ask".
+// - Daily note (tasks.daily_note, on unless set off): once a day, one message in the repo's Assistant chat of what
+//   landed (shepherdr-task's daily_note.py).
+
+import type { AppliesRow, LevelConfig } from './types.ts'
+
+export type TaskGroup = 'starting' | 'working' | 'review' | 'landing' | 'telling'
+export const GROUPS: [TaskGroup, string][] = [['starting', 'Starting'], ['working', 'Working'], ['review', 'Review'], ['landing', 'Landing'], ['telling', 'Telling you']]
+export const groupTitle = (g: TaskGroup) => GROUPS.find(([x]) => x === g)![1]
+
+/** What applies here's rows in the order of a task's life, each group's rows in its own order. final_check shows only
+ *  for a task started before slice 2 that still keeps it (taskApplies) */
+export const GROUP_ROWS: [TaskGroup, AppliesRow['id'][]][] = [
+  ['starting', ['agent', 'checkout', 'base', 'vision']],
+  ['working', ['decides', 'proof']],
+  ['review', ['review', 'reviewer', 'rounds', 'must_fix', 'final_check', 'not_green']],
+  ['landing', ['merge', 'main_breaks', 'ask_first', 'vision_changes']],
+  ['telling', ['ask_after', 'daily_note']],
+]
+export const groupOf = (id: AppliesRow['id']): TaskGroup => GROUP_ROWS.find(([, ids]) => ids.includes(id))?.[0] ?? 'working'
+
+/** rows in the order of their groups and each group's list; empty groups left out */
+export function grouped<T extends { id: AppliesRow['id'] }>(rows: T[]): [TaskGroup, T[]][] {
+  return GROUP_ROWS.map(([g, ids]) => [g, ids.map((id) => rows.find((r) => r.id === id)).filter((r): r is T => !!r)] as [TaskGroup, T[]]).filter(([, rs]) => rs.length)
+}
+
+// ---- Reviewers -----------------------------------------------------------------------------------------------------
+
+export const REVIEWERS_KEY = 'reviewers'
+export type Reviewers = 'one' | 'two' | 'off'
+export const REVIEWERS: [Reviewers, string][] = [['one', 'One'], ['two', 'Two side by side'], ['off', 'Off']]
+export const REVIEWERS_HINT: Record<Reviewers, string> = {
+  one: 'A second agent reviews each task, and its agent fixes what it finds.',
+  two: 'Claude Code and Codex each review every task at the same time. It passes only when both pass it.',
+  off: 'Nobody reviews a task before it’s handed in.',
+}
+export const REVIEWERS_LABEL = 'Reviewers'
+export const reviewersWords = (r: Reviewers) => REVIEWERS.find(([x]) => x === r)![1]
+export const reviewersOf =(lv: Pick<LevelConfig, 'review' | 'reviewBoth'>): Reviewers => (!lv.review ? 'off' : lv.reviewBoth ? 'two' : 'one')
+export const isReviewers = (v: unknown): v is Reviewers => REVIEWERS.some(([x]) => x === v)
+
+// ---- Merge ---------------------------------------------------------------------------------------------------------
+
+/** the row's two choices: the value it writes, then its words */
+export const MERGE_CHOICES: [LevelConfig['merge'], string][] = [['checks', 'On its own when checks pass'], ['done', 'Ask me']]
+/** the choice a level's value shows as: an older "now" (Right away) is On its own, and keeps working as it did */
+export const mergeChoice = (m: LevelConfig['merge']): LevelConfig['merge'] => (m === 'done' ? 'done' : 'checks')
+export const MERGE_HINT: Record<'checks' | 'done', string> = {
+  checks: 'Once a task is ready, Shepherdr merges it when its checks pass. What you’re asked first still waits for you.',
+  done: 'A ready task waits for your Accept, which merges it.',
+}
+/** said under the row when the file still holds the old Right away */
+export const MERGE_OLD_NOW = 'Your older Right away is kept: it merges once the checks its base branch requires pass.'
+
+// ---- Daily note ----------------------------------------------------------------------------------------------------
+
+export const DAILY_NOTE_KEY = 'daily_note'
+export const DAILY_NOTE_DEFAULT = true
+export const DAILY_NOTE_LABEL = 'Daily note'
+export const DAILY_NOTE_HINT = 'Once a day, one message in this repo’s Assistant chat: what merged and how, what was moved to a follow-up, and how long merges waited on a broken main. Nothing on a quiet day.'
+export const dailyNoteOf = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
+
+// ---- Starting ------------------------------------------------------------------------------------------------------
+
+/** the text rows of Starting, in tasks.<field> (core/settings.js NOTES' words): saved on blur, empty: none here */
+export const START_TEXTS = ['setup', 'start_notes', 'finish_notes'] as const
+export type StartText = (typeof START_TEXTS)[number]
+export const TEXT_MAX = 8000
+export const WORKTREES_KEY = 'worktrees'
+export const BASE_KEY = 'base'

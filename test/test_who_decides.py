@@ -324,7 +324,7 @@ class Seams(unittest.TestCase):
     def test_the_window_writes_what_herdr_task_reads(self):
         shared = self.read("web", "shared", "decides.ts")
         self.assertEqual(re.findall(r"\['(\w+)', '[^']+'\]", shared), sorted(who_decides.LINE, reverse=True))
-        self.assertRegex(self.read("service", "next.ts"), r'"decides"(, \w+)*\]\.includes\(key\)')
+        self.assertRegex(self.read("service", "next.ts"), r'"decides"(,\s*(\.\.\.)?\w+)*\]\.includes\(key\)')
         self.assertIn("<DecidesRow place={place} lv={lv} own={own} />", self.read("web", "src", "settings.tsx"))
 
 

@@ -7,6 +7,7 @@
 import type { AppliesRow, Snapshot } from '@shared/types.ts'
 import { BUILT_IN, FROM_WORDS, KEPT_WORDS, WHEN_WORDS, taskApplies } from '@shared/applies.ts'
 import { attentionOf, holds } from '@shared/attention.ts'
+import { groupTitle, grouped } from '@shared/task-groups.ts'
 import { useStore } from './kernel.ts'
 import { openDialog } from './overlay.tsx'
 import { PickerHead } from './picker.tsx'
@@ -14,12 +15,6 @@ import { tilde } from './applies-to.tsx'
 import { I } from './ui.tsx'
 import './applies-sheet.css'
 
-const GROUPS: [string, AppliesRow['id'][]][] = [
-  ['Review', ['review', 'rounds', 'must_fix', 'final_check', 'not_green', 'reviewer']],
-  ['Finishing', ['ask_first', 'merge', 'main_breaks', 'proof', 'vision', 'vision_changes']],
-  ['Questions', ['decides', 'ask_after']],
-  ['Agent and checkout', ['agent', 'checkout', 'base']],
-]
 
 /** Open What applies here for a repo (its Config.repos key) or a task (its id). */
 export function openApplies(o: { repo: string } | { task: string }) {
@@ -43,16 +38,12 @@ function AppliesSheet(o: { repo?: string; task?: string; close: () => void }) {
       ) : (
         <>
           <p className="ap-lead">{task ? 'What this task runs with, where each value comes from and when it took hold.' : 'What a task here gets, where each value comes from and when it reaches the task.'} Change a value in Settings › Tasks{task ? ' or the task’s own Edit' : ''}.</p>
-          {GROUPS.map(([name, ids]) => {
-            const list = ids.map((id) => rows.find((r) => r.id === id)).filter((r): r is AppliesRow => !!r)
-            if (!list.length) return null
-            return (
-              <section key={name} className="ap-grp" aria-label={name}>
-                <h3>{name}</h3>
-                <dl>{list.map((r) => <AppliesItem key={r.id} r={r} task={!!task} />)}</dl>
-              </section>
-            )
-          })}
+          {grouped(rows).map(([g, list]) => (
+            <section key={g} className="ap-grp" aria-label={groupTitle(g)}>
+              <h3>{groupTitle(g)}</h3>
+              <dl>{list.map((r) => <AppliesItem key={r.id} r={r} task={!!task} />)}</dl>
+            </section>
+          ))}
           <BuiltIn />
         </>
       )}

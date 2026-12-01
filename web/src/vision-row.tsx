@@ -13,8 +13,8 @@ import { act, openSettings, tryAct } from './kernel.ts'
 import { openDialog } from './overlay.tsx'
 import { Own, SRow } from './settings-rows.tsx'
 import { Btn, I, Tgl } from './ui.tsx'
-import { VisionChangesRow } from './vision-changes-row.tsx'
 import type { IconName } from './icons.ts'
+import { VisionChangesRow } from './vision-changes-row.tsx'
 import type { LevelConfig, Snapshot } from '@shared/types.ts'
 import {
   changedWords, kb, VISION_DEFAULT, VISION_KEY, VISION_PATH_MAX, type VisionLook, visionAssistantLine, visionLine, visionPathProblem, visionTone, type VisionTone,
@@ -143,7 +143,7 @@ function EverythingSource({ set }: { set: boolean }) {
   ) : <small>Shepherdr’s default</small>
 }
 
-/** the row at `place` ('all' or 'repo:<key>') */
+/** the row at `place` ('all' or 'repo:<key>'), Starting's (slice 4: Changes to the vision file is Landing's, VisionChangesHere) */
 export function VisionRow({ snap, place, lv, own }: { snap: Snapshot; place: string; lv: LevelConfig; own: (k: string) => boolean }) {
   const pluginOn = snap.config?.plugins.find((p) => p.id === 'vision')?.on !== false
   const repo = place.startsWith('repo:') ? snap.config?.repos?.find((r) => r.key === place.slice(5)) : undefined
@@ -164,8 +164,13 @@ export function VisionRow({ snap, place, lv, own }: { snap: Snapshot; place: str
       <PathField place={place} value={path} off={!pluginOn || offHere} />
       {repo && <StateLine repo={repo.key} name={repo.name} path={path} pluginOn={pluginOn} offHere={offHere} place={place} />}
     </div>
-    {/* fork #616: whether a change to that file waits for your Accept; with the vision off, nothing is held */}
-    {pluginOn && !offHere && <VisionChangesRow place={place} lv={lv} own={own} />}
     </>
   )
+}
+
+/** fork #616, Landing's (slice 4): whether a change to the vision file waits for your Accept; with the vision off, nothing
+ *  is held, so no row */
+export function VisionChangesHere({ snap, place, lv, own }: { snap: Snapshot; place: string; lv: LevelConfig; own: (k: string) => boolean }) {
+  const pluginOn = snap.config?.plugins.find((p) => p.id === 'vision')?.on !== false
+  return pluginOn && lv.vision !== false ? <VisionChangesRow place={place} lv={lv} own={own} /> : null
 }

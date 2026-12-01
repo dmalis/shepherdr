@@ -16,11 +16,13 @@ import { openPicker, pickFor, useCatalog, type Role } from './picker.tsx'
 import { Appearance } from './appearance.tsx'
 import { Choice as Seg } from './choice.tsx'
 import { setChatSide, type Layout, type Side } from './sides.ts'
-import { ReviewRows } from './review-rows.tsx'
+import { AskFirstRow, ReviewRows } from './review-rows.tsx'
 import { DecidesRow } from './decides-row.tsx'
 import { AppliesRowButton } from './applies-open.tsx'
-import { VisionRow } from './vision-row.tsx'
 import { MainBreaksRow } from './main-breaks-row.tsx'
+import { VisionChangesHere, VisionRow } from './vision-row.tsx'
+import { StartRows } from './start-rows.tsx'
+import { DAILY_NOTE_HINT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, groupTitle, MERGE_CHOICES, MERGE_HINT, MERGE_OLD_NOW, mergeChoice, REVIEWERS, REVIEWERS_HINT, REVIEWERS_KEY, REVIEWERS_LABEL, reviewersOf, reviewersWords, type TaskGroup } from '@shared/task-groups.ts'
 import { About } from './about.tsx'
 import { SecretList } from './secrets-list.tsx'
 import { AGENT_USAGE, notRead } from '@core/agent-usage.js'
@@ -104,7 +106,8 @@ function Agents({ snap, place, only }: { snap: Snapshot; place: string; only?: R
   const machine = (repo ? repo.machine : place !== 'all' && snap.places.find((p) => p.id === place)?.machine) || snap.host
   const cat = useCatalog(machine)
   // on a repo's Tasks page: what its tasks and their reviews run on
-  const name = (role: Role) => (repo ? (role === 'Tasks' ? 'Agent' : role === 'Reviews' ? 'Reviewer' : role) : role)
+  // fork #730 slice 4: on a Tasks page (only), Starting's and Review's own rows
+  const name = (role: Role) => (repo || only ? (role === 'Tasks' ? 'Task agent' : role === 'Reviews' ? 'Reviewer agent' : role) : role)
   const row = (role: Role, title: string) => {
     const pick = pickFor(snap, place, role)
     // fork #219: one roomy row, the whole row opens its picker (agent-rows.tsx)
@@ -134,7 +137,6 @@ function CodexPerm({ value }: { value: string }) {
   )
 }
 
-const MERGE: [LevelConfig['merge'], string][] = [['done', 'When I mark it as done'], ['checks', 'When all checks pass'], ['now', 'On its own']]
 /** under Merge: what happens to a task that changed nothing (dmalis/shepherdr#29, shepherdr_task/waits.py) */
 export const nothingWords = (merge: LevelConfig['merge']) =>
   merge === 'done' ? 'A task that changed nothing waits for you to close it.' : 'A task that changed nothing closes by itself: what it found stays in the chat.'
@@ -151,29 +153,54 @@ function Tasks({ snap, place }: { snap: Snapshot; place: string }) {
       <AppliesTo snap={snap} repo={repo} />
       {/* dmalis/shepherdr#602: each value its tasks get, its source and timing, read only */}
       {repo && <AppliesRowButton repo={repo} />}
-      {repo && <Agents snap={snap} place={`repo:${repo.key}`} only={['Tasks', 'Reviews']} />}
       <TaskRows snap={snap} place={repo ? `repo:${repo.key}` : 'all'} />
     </>
   )
 }
 
+/** dmalis/shepherdr#730 slice 4: a task's settings in the order of its life (web/shared/task-groups.ts GROUPS), each group
+ *  one titled list as iOS Settings and GitHub's repository settings group theirs, and each row's source under its label
+ *  (Own: Set here, Same as Everything, or this machine's older setting) */
 function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
   const { lv, own } = levelOf(snap.config!, place)
+  const repo = place.startsWith('repo:')
+  const rv = reviewersOf(lv)
+  const merge = mergeChoice(lv.merge)
+  const title = (g: TaskGroup) => <h3>{groupTitle(g)}</h3>
   return (
     <>
-      <SRow label={<>Review by a second agent<Own place={place} own={own('review')} k="review" /></>}><Tgl label="Review by a second agent" on={lv.review} onChange={(v) => void set(place, 'review', v)} /></SRow>
-      {lv.review && <SRow label={<>Review by both Claude Code and Codex<Own place={place} own={own('reviewBoth')} k="reviewBoth" /></>}><Tgl label="Review by both Claude Code and Codex" on={lv.reviewBoth} onChange={(v) => void set(place, 'reviewBoth', v)} /></SRow>}
+      {title('starting')}
+      <Agents snap={snap} place={place} only={['Tasks']} />
+      <StartRows place={place} lv={lv} own={own} />
+      {/* fork #581: the project's vision file and, for a repo, its state */}
+      <VisionRow snap={snap} place={place} lv={lv} own={own} />
+
+      {title('working')}
+      {/* fork #551: who answers a task's questions, you or Shepherdr */}
+      <DecidesRow place={place} lv={lv} own={own} />
+      <SRow label={<>Proof<Own place={place} own={own('proof')} k="proof" /><small>Each task shows real proof of its work in one artifact, linked from Accept.</small></>}><Tgl label="Proof" on={lv.proof} onChange={(v) => void set(place, 'proof', v)} /></SRow>
+
+      {title('review')}
+      <SRow label={<>{REVIEWERS_LABEL}<Own place={place} own={own('review') || own('reviewBoth')} k={REVIEWERS_KEY} /><small>{REVIEWERS_HINT[rv]}</small></>} wrap>
+        <Seg label={REVIEWERS_LABEL} values={REVIEWERS.map((r) => r[1])} value={reviewersWords(rv)} onChange={(v) => void set(place, REVIEWERS_KEY, REVIEWERS.find((r) => r[1] === v)![0])} />
+      </SRow>
+      {lv.review && <Agents snap={snap} place={place} only={['Reviews']} />}
       <ReviewRows place={place} lv={lv} own={own} />
-      <SRow label={<>Merge<Own place={place} own={own('merge')} k="merge" /><small>{nothingWords(lv.merge)} {QUEUE_OUT_WORDS}</small></>} wrap>
-        <Seg label="Merge" values={MERGE.map((m) => m[1])} value={MERGE.find((m) => m[0] === lv.merge)?.[1] ?? MERGE[0]![1]} onChange={(v) => void set(place, 'merge', MERGE.find((m) => m[1] === v)![0])} />
+
+      {title('landing')}
+      <SRow label={<>Merge<Own place={place} own={own('merge')} k="merge" /><small>{lv.merge === 'now' ? MERGE_OLD_NOW : MERGE_HINT[merge as 'checks' | 'done']} {nothingWords(lv.merge)} {QUEUE_OUT_WORDS}</small></>} wrap>
+        <Seg label="Merge" values={MERGE_CHOICES.map((m) => m[1])} value={MERGE_CHOICES.find((m) => m[0] === merge)![1]}
+          onChange={(v) => { const to = MERGE_CHOICES.find((m) => m[1] === v)![0]; if (to !== merge) void set(place, 'merge', to) }} />
       </SRow>
       {/* fork #730: while a task's base branch is red on GitHub, Shepherdr merges nothing into it without the person's own Accept (GitHub's merge queue can land one first) */}
       <MainBreaksRow place={place} lv={lv} own={own} />
-      <SRow label={<>Proof<Own place={place} own={own('proof')} k="proof" /></>}><Tgl label="Proof" on={lv.proof} onChange={(v) => void set(place, 'proof', v)} /></SRow>
-      {/* fork #551: who answers a task's questions, you or Shepherdr */}
-      <DecidesRow place={place} lv={lv} own={own} />
-      {/* fork #581: the project's vision file and, for a repo, its state */}
-      <VisionRow snap={snap} place={place} lv={lv} own={own} />
+      <AskFirstRow place={place} lv={lv} own={own} />
+      <VisionChangesHere snap={snap} place={place} lv={lv} own={own} />
+
+      {title('telling')}
+      <SRow label={<>{DAILY_NOTE_LABEL}<Own place={place} own={own(DAILY_NOTE_KEY)} k={DAILY_NOTE_KEY} /><small>{DAILY_NOTE_HINT}</small></>}>
+        <Tgl label={DAILY_NOTE_LABEL} on={lv.dailyNote !== false} onChange={(v) => void set(place, DAILY_NOTE_KEY, v)} />
+      </SRow>
       {/* fork Needs you 6b: a repo's own Ask me after (Everything's is on Settings › Notifications) */}
       {place.startsWith('repo:') && <AskAfterRow snap={snap} place={place} />}
     </>

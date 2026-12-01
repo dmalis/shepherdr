@@ -34,6 +34,7 @@ import { webBuild } from "./webbuild.ts";
 import { Model } from "./model.ts";
 import { checkFlags } from "./flags.ts";
 import { watchOldNames } from "./old-names.ts";
+import { keepBefore } from "./settings-before.ts";
 import type { Snapshot } from "../web/shared/types.ts";
 import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
@@ -138,6 +139,7 @@ export const VERSION = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8
 ensureData();
 const release = await holdLock(SOCK, OTHER_SOCKS);
 watchOldNames();   // 3.2.27: any old herdr- name left here goes on the warnings line (service/old-names.ts)
+if (!process.env.SHEPHERDR_TASK_STORE && !process.env.SHEPHERDR_NO_MIGRATE) keepBefore();   // #730: the settings file as it was before the grouping, once
 if (!release) {
   console.log("Shepherdr's service is already running.");
   process.exit(0);
@@ -899,6 +901,14 @@ async function doAction(body: any): Promise<Response> {
       if (body.key === "triage.level" && place.startsWith("repo:") && body.value != null && body.value !== "off") {
         const why = triageOn(place.slice(5));
         if (why) return json({ ok: false, error: why });
+      }
+      // fork #730 slice 4: a repo's Base branch, checked there first as the window's (here or on origin)
+      if (body.key === "base" && place.startsWith("repo:") && typeof body.value === "string" && body.value.trim()) {
+        const want = body.value.trim();
+        const { machine: bm, folder: bf } = HCORE.repoOf(place.slice(5));
+        const there = SC.branchShape(want) && (await Promise.all([`refs/heads/${want}`, `refs/remotes/origin/${want}`].map((ref) =>
+          exec(hub, ["git", "-C", bf, "show-ref", "--verify", "--quiet", ref], bm ?? null).catch(() => null)))).some((r) => r?.code === 0);
+        if (!there) return json({ ok: false, error: SC.BASE.missing(want) });
       }
       setConfig(place, body.key, body.value ?? null, sp ? { id: sp.id, name: sp.name, machine: sp.machine ?? null, folder: sp.folder ?? null, repo: spaceRepo(sp) } : null);
       note("settings.changed", { key: body.key, space: place === "all" ? undefined : place });

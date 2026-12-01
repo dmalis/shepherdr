@@ -15,7 +15,7 @@ const t0 = { status: 'work' as const }
 
 test('a project row: the most specific level, a default value set by hand keeps its source, null inherits', () => {
   const r = byId(repoApplies(layers({ tasks: { merge: null, review_rounds: 0, decides: 'person' } }, { tasks: { merge: 'checks', review_rounds: 2, ask_after: 5 } })))
-  expect([r.merge.value, r.merge.from]).toEqual(['When all checks pass', 'everywhere'])
+  expect([r.merge.value, r.merge.from]).toEqual(['On its own when checks pass', 'everywhere'])
   expect([r.review.value, r.review.from]).toEqual(['Off', 'project'])
   // the shipped defaults, set on purpose: still theirs
   expect([r.decides.value, r.decides.from, r.ask_after.value, r.ask_after.from]).toEqual(['Me', 'project', '5 minutes', 'everywhere'])
@@ -119,10 +119,10 @@ test('what history doesn’t say stays not recorded: Who decides, checkout, a ba
 
 test('Merge: its choice kept from ready beside what holds it; the chosen value beside proof; a cause not recorded', () => {
   const project = repoApplies(layers({ tasks: { merge: 'auto' } }))
-  expect(byId(taskApplies(project, { repo: '/r', mode: 'worktree', holds: { proof: true } }, t0)).merge).toMatchObject({ value: 'On its own', from: 'project', hold: 'Waiting for proof' })
+  expect(byId(taskApplies(project, { repo: '/r', mode: 'worktree', holds: { proof: true } }, t0)).merge).toMatchObject({ value: 'On its own when checks pass', from: 'project', hold: 'Waiting for proof' })
   const ready = byId(taskApplies(project, { repo: '/r', mode: 'worktree', autoMerge: 'checks', mergeWait: 'In GitHub’s merge queue' }, t0))
   // its saved source isn't recorded, so today's is named (dmalis/shepherdr#640)
-  expect(ready.merge).toMatchObject({ value: 'When all checks pass', from: 'unknown', kept: true, usual: 'On its own, from This project', hold: 'In GitHub’s merge queue' })
+  expect(ready.merge).toMatchObject({ value: 'On its own when checks pass', from: 'unknown', kept: true, usual: 'On its own when checks pass, from This project', hold: 'In GitHub’s merge queue' })
   expect(mergeHold({ repo: '/r', holds: { risk: true } }, t0)).toContain('risky')
   expect(mergeHold({ repo: '/r' }, { ...t0, checksWait: { line: 'Waiting for GitHub’s checks' } as any })).toBe('Waiting for GitHub’s checks')
   // merging by itself with nothing recorded about why it still waits (an issue line GitHub doesn't show yet, say)
@@ -167,9 +167,9 @@ test('review round 2: what shepherdr-task resolves, where the sheet once guessed
   // ready and the person's: its saved line, not today's setting
   const now = repoApplies(layers({ tasks: { merge: 'auto' } }))
   const ask = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true }, { status: 'ready', waitsWhy: 'Waits for you to merge it: in this repo, tasks merge only when you say so.' })).merge
-  expect(ask).toMatchObject({ value: 'When I mark it as done', from: 'project', kept: true, usual: 'On its own' })
+  expect(ask).toMatchObject({ value: 'Ask me', from: 'project', kept: true, usual: 'On its own when checks pass' })
   const proof = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true, holds: { proof: true } }, { status: 'ready', waitsWhy: 'x' })).merge
-  expect(proof).toMatchObject({ value: 'On its own', from: 'unknown', hold: 'Waiting for proof' })
+  expect(proof).toMatchObject({ value: 'On its own when checks pass', from: 'unknown', hold: 'Waiting for proof' })
   const local = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true }, { status: 'ready', waitsWhy: 'Waits for you to close it.' })).merge
   expect(local).toMatchObject({ value: 'Waits for you', note: 'What it was set to when it said ready isn’t recorded' })
   expect(mergeHold({ repo: '/r', needsApproval: true }, { status: 'ready' })).toBe('Needs an approval on GitHub')
@@ -187,20 +187,20 @@ test('final check: the source a saved line names, its own speed, and timings the
   const ready = { status: 'ready' as const }
   const said = (line: string, project = repoApplies(layers({ tasks: { merge: 'auto' } }))) =>
     byId(taskApplies(project, { repo: '/r', mode: 'worktree', handedIn: true }, { ...ready, waitsWhy: line })).merge
-  expect(said('Waits for you to merge it: in every space, tasks merge only when you say so.')).toMatchObject({ value: 'When I mark it as done', from: 'everywhere', usual: 'On its own, from This project' })
+  expect(said('Waits for you to merge it: in every space, tasks merge only when you say so.')).toMatchObject({ value: 'Ask me', from: 'everywhere', usual: 'On its own when checks pass, from This project' })
   expect(said('Waits for you to merge it: on this machine, tasks merge only when you say so.').from).toBe('legacy')
   expect(said('Waits for you to merge it: this task was set to merge only when you say so.').from).toBe('task')
   expect(said('Waits for you to close it: it has nothing to merge, and by default tasks finish only when you say so.').from).toBe('default')
   const reset = said('Waits for you to merge it: in this repo, tasks merge only when you say so.', repoApplies(layers({ tasks: { merge: null } }, { tasks: { merge: 'checks' } })))
-  expect([reset.from, reset.usual]).toEqual(['project', 'When all checks pass, from Everywhere'])
+  expect([reset.from, reset.usual]).toEqual(['project', 'On its own when checks pass, from Everywhere'])
   // a Reset to Herdr's own default: the same value, its source beside it; a kept on-its-own merge with today's default
   const toDefault = said('Waits for you to merge it: in this repo, tasks merge only when you say so.', repoApplies(layers()))
-  expect([toDefault.value, toDefault.usual]).toEqual(['When I mark it as done', 'When I mark it as done, from Default'])
+  expect([toDefault.value, toDefault.usual]).toEqual(['Ask me', 'Ask me, from Default'])
   const checks = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', autoMerge: 'checks' }, t0)).merge
-  expect([checks.value, checks.usual]).toEqual(['When all checks pass', 'When I mark it as done, from Default'])
+  expect([checks.value, checks.usual]).toEqual(['On its own when checks pass', 'Ask me, from Default'])
   // handed in under When all checks pass (Proof held it), then the project Reset: today's default beside it
   const heldThenReset = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', handedIn: true, holds: { proof: true } }, ready)).merge
-  expect([heldThenReset.value, heldThenReset.usual]).toEqual(['On its own', 'When I mark it as done, from Default'])
+  expect([heldThenReset.value, heldThenReset.usual]).toEqual(['On its own when checks pass', 'Ask me, from Default'])
   // a Fast launch whose own speed went back to Standard after it: its restart starts Standard (argv_speed)
   const fastLaunch = { repo: '/r', launched: argvPick(['claude', '--model', 'opus', '--settings', '{"fastMode": true}'])!, launchedAt: 1, pickAt: 2 }
   expect(fastLaunch.launched.fast).toBe(true)
@@ -287,13 +287,13 @@ test('dmalis/shepherdr#640: a saved Merge with no source names today’s, even w
   // When all checks pass at the project and Everywhere, handed in, then the project Reset: the same value, from Everywhere now
   const reset = repoApplies(layers({ tasks: { merge: null } }, { tasks: { merge: 'checks' } }))
   const m = byId(taskApplies(reset, { repo: '/r', mode: 'worktree', autoMerge: 'checks' }, t0)).merge
-  expect(m).toMatchObject({ value: 'When all checks pass', from: 'unknown', kept: true, usual: 'When all checks pass, from Everywhere' })
+  expect(m).toMatchObject({ value: 'On its own when checks pass', from: 'unknown', kept: true, usual: 'On its own when checks pass, from Everywhere' })
   // a task's own Merge, the same value as the project's today: where today's comes from beside it
   const own = repoApplies(layers({ tasks: { merge: 'checks' } }))
-  expect(byId(taskApplies(own, { repo: '/r', mode: 'worktree', autoMerge: 'checks', set: { merge: 'checks' } }, t0)).merge).toMatchObject({ from: 'task', usual: 'When all checks pass, from This project' })
+  expect(byId(taskApplies(own, { repo: '/r', mode: 'worktree', autoMerge: 'checks', set: { merge: 'checks' } }, t0)).merge).toMatchObject({ from: 'task', usual: 'On its own when checks pass, from This project' })
   // the older machine layer is one of the sheet's sources too
   const older = repoApplies(layers({}, {}, { tasks: { merge: 'checks' } }))
-  expect(byId(older).merge).toMatchObject({ value: 'When all checks pass', from: 'legacy' })
+  expect(byId(older).merge).toMatchObject({ value: 'On its own when checks pass', from: 'legacy' })
 })
 
 test('dmalis/shepherdr#643: Project vision: its path and source, off by false or an off word, the plugin off', () => {
@@ -341,7 +341,7 @@ test('dmalis/shepherdr#643: a task’s Project vision: the copy it kept, its own
   // the plugin off: none is read, whatever its own says
   expect(byId(taskApplies(offNow, { repo: '/r', set: { vision: 'part/VISION.md' } }, t0)).vision).toMatchObject({ value: 'Off', from: 'everywhere' })
   // the sheet shows it beside Changes to the vision file
-  expect(read('web/src/applies-sheet.tsx')).toContain("'merge', 'main_breaks', 'proof', 'vision', 'vision_changes']],")
+  expect(read('web/shared/task-groups.ts')).toContain("['landing', ['merge', 'main_breaks', 'ask_first', 'vision_changes']]")
 })
 
 test('#602 seam: the facts shepherdr-task keeps and the rules it starts by, and the two places the sheet opens from', () => {

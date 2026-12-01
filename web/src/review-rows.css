@@ -6,3 +6,5 @@
 .af-fld{display:grid;gap:4px;min-width:0}
 .af-err{display:flex;align-items:flex-start;gap:6px;margin:0;color:var(--red);font-size:var(--sec);line-height:var(--secl)}
 .af-err .i{flex:none;margin-top:2px}
+/* slice 4: Starting's command and branch fields, in monospace as Project vision's path (vision-row.css) */
+.af-mono .inp{font-family:var(--mono);font-size:var(--code)}

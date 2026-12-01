@@ -739,7 +739,7 @@ const did = (at: number, rows: [string, string, string][], summary?: string): Me
 const ask = (id: string, title: string, by: { ref: string; title: string; chat: string } | undefined, choices: string[], x: Record<string, unknown> = {}): Message => ({ id: `ask:${id}`, who: 'agent', question: { id, title, kind: 'Question', choices: choices.map((label) => ({ label })), to: '', ...(by ? { by } : {}), ...x } })
 
 // a task's brief, its chat's first message (SHEP-330): what the shop's Assistant wrote, its Settings folded away
-const SETTINGS = ['Review: off', 'Merge: after checks', 'Proof: before and after screenshots', 'Agent: claude, model opus, effort high']
+const SETTINGS = ['Review: off', 'Merge: on its own when checks pass', 'Proof: before and after screenshots', 'Agent: claude, model opus, effort high']
 const brief = (title: string, text: string, state: 'waiting' | 'sent' | 'read', at?: number): Message => ({ id: `m${++n}`, who: 'you', text, ...(at ? { at } : {}), taskBrief: { title, text, settings: SETTINGS, from: 'Assistant', state } })
 const LONG_BRIEF = [
   "On phones the checkout button is small and sits right under the total, so people tap the total instead. Make it easy to hit.",

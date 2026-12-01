@@ -1139,6 +1139,16 @@ def cmd_tick(args):
         with Store(locate(d["folder"])) as s:
             tick_store(s, report)
     try:
+        from .daily_note import daily_pass
+        daily_pass(report, args.folder)   # dmalis/shepherdr#730: each repo's note of what landed the day before, once
+    except Exception as e:  # never stops the queue
+        report["daily_note_error"] = str(e)
+    try:
+        from .switch_offer import offer_pass
+        offer_pass(report)   # dmalis/shepherdr#730: each repo's Assistant offers its switches to the person, once
+    except Exception as e:  # never stops the queue
+        report["switch_offer_error"] = str(e)
+    try:
         news_pass(report, args.folder)
     except Exception as e:  # never stops the queue
         report["news_error"] = str(e)

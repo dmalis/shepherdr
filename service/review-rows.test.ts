@@ -69,17 +69,21 @@ test("#11: Everything's and a repo's rounds and Must fix, set and Reset through 
   expect(read().everywhere.tasks).toEqual({ merge: "checks", review_rounds: 2, must_fix: "blocker" });
 });
 
-test("#11: the Tasks page still draws the rows, under the review switch and before Merge", () => {
-  // the patch's one call site in upstream's Settings page: a release that reworks TaskRows can drop it in a clean merge
+test("#11, #730 slice 4: the Tasks page draws the rows in the task's life: Review's under Reviewers, then Landing's", () => {
+  // the patch's call sites in upstream's Settings page: a release that reworks TaskRows can drop them in a clean merge
   const tsx = readFileSync(join(import.meta.dir, "../web/src/settings.tsx"), "utf8");
-  expect(tsx).toContain("import { ReviewRows } from './review-rows.tsx'");
+  expect(tsx).toContain("import { AskFirstRow, ReviewRows } from './review-rows.tsx'");
   const start = tsx.indexOf("\nfunction TaskRows(");
   expect(start).toBeGreaterThan(-1);
   const body = tsx.slice(start, tsx.indexOf("\n}\n", start));
   const at = (s: string) => body.indexOf(s);
-  expect(at("<ReviewRows place={place} lv={lv} own={own} />")).toBeGreaterThan(at('<Tgl label="Review by a second agent"'));
-  expect(at('<Tgl label="Review by a second agent"')).toBeGreaterThan(-1);
-  expect(at('<Seg label="Merge"')).toBeGreaterThan(at("<ReviewRows "));
+  const order = ["{title('starting')}", "<StartRows ", "<VisionRow ", "{title('working')}", "<DecidesRow ", '<Tgl label="Proof"', "{title('review')}",
+    "<Seg label={REVIEWERS_LABEL}", "<ReviewRows ", "{title('landing')}", '<Seg label="Merge"', "<AskFirstRow ", "<VisionChangesHere ", "{title('telling')}", "<Tgl label={DAILY_NOTE_LABEL}", "<AskAfterRow "]
+  for (const s of order) expect(at(s)).toBeGreaterThan(-1);
+  for (let i = 1; i < order.length; i++) expect(at(order[i]!)).toBeGreaterThan(at(order[i - 1]!));
+  // the removed switches show nowhere
+  expect(body).not.toContain("Review by a second agent");
+  expect(body).not.toContain("Review by both Claude Code and Codex");
 });
 
 test("#730: When review isn't fully green and Ask me first for, set and Reset for Everything and a repo, as shepherdr-task reads them", () => {
@@ -153,13 +157,13 @@ test("#602: a task's own seven rounds, its brief's kept rounds and Merge right a
   expect(a.rounds).toMatchObject({ value: "7 rounds", from: "task", when: "round", usual: "2 rounds" });
   // Proof held it at ready: it was set to merge on its own (proof_hold.policy), which way isn't kept
   // its source isn't kept either, so today's is named (dmalis/shepherdr#640)
-  expect(a.merge).toMatchObject({ value: "On its own", from: "unknown", kept: true, usual: "On its own, from This project", hold: "Waiting for proof" });
+  expect(a.merge).toMatchObject({ value: "On its own when checks pass", from: "unknown", kept: true, usual: "On its own when checks pass, from This project", hold: "Waiting for proof" });
   // a restart starts its last command again: no next start promised
   expect(a.agent).toMatchObject({ value: "Codex · gpt-5 · high", from: "unknown", note: "A restart starts it the same way" });
   expect(a.agent.pending).toBeUndefined();
   expect(a.reviewer).toMatchObject({ value: "Claude Code", kept: true });
   // its merge as set when it said ready, beside what it waits on now; Final check off without reviewer records
-  expect(c3.merge).toMatchObject({ value: "When all checks pass", from: "unknown", kept: true, usual: "On its own, from This project", hold: "Merges once it's approved" });
+  expect(c3.merge).toMatchObject({ value: "On its own when checks pass", from: "unknown", kept: true, usual: "On its own when checks pass, from This project", hold: "Merges once it's approved" });
   expect(c3.final_check).toMatchObject({ value: "Off", from: "task", note: "Set to On. It needs reviewer records, which are off for it" });
   expect(c3.agent).toMatchObject({ value: "Claude Code · opus", pending: "Next start: Claude Code · low" });
   expect(d.agent).toMatchObject({ value: "Codex · gpt-5", from: "unknown", kept: true, when: "queued" });

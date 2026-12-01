@@ -23,7 +23,7 @@ const set = (place: string, key: string, value: unknown) => tryAct({ type: 'conf
  *  from the older machine layer says so (dmalis/shepherdr#640: What applies here's This machine, older setting) */
 export function Own({ place, own, k }: { place: string; own: boolean; k: string }) {
   // its row id in the repo's own list: Review rounds is the Review row's (next.ts levelOf)
-  const older = useStore((s) => (place.startsWith('repo:') ? !!s.snap?.config?.repos?.find((r) => r.key === place.slice(5))?.older?.includes(k === 'review_rounds' ? 'review' : k) : false))
+  const older = useStore((s) => (place.startsWith('repo:') ? !!s.snap?.config?.repos?.find((r) => r.key === place.slice(5))?.older?.includes(k === 'review_rounds' || k === 'reviewers' ? 'review' : k) : false))
   if (place === 'all') return null
   return (
     <small>

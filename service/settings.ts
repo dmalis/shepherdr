@@ -60,6 +60,9 @@ const LIMIT_STEPS: Record<string, { min: number; max: number; step: number; scal
 };
 const LIMITS = MACHINES.limits.map((l: any) => ({ ...l, label: l.title, ...LIMIT_STEPS[l.field] })) as { field: string; label: string; about: string; min: number; max: number; step: number; scale: number }[];
 // a stepper's choices in words, low to high (the window's − and + step through them)
+// dmalis/shepherdr#730 slice 4: Merge's Right away ("auto") is no longer offered; a file that still says it keeps it,
+// and shows it as its value until it's changed (Settings › Tasks says "On its own when checks pass" for it)
+const offered = (key: string, choices: any[], now: unknown) => choices.filter(([v]: any) => key !== "tasks.merge" || v !== "auto" || now === "auto").map(([, w]: any) => w);
 const range = (lo: number, hi: number, by: number, word: (n: number) => string) => Array.from({ length: Math.floor((hi - lo) / by) + 1 }, (_, i) => word(lo + i * by));
 const CAPS = [0, 1, 2, 4, 8, 16, 32];
 const FIELDS = ["start_memory", "start_load", "start_disk", "low_priority", "worker_memory"];
@@ -308,7 +311,7 @@ export class Settings {
       const words = (v: any) => wordFor(choices, v);
       const key = `${section}.${field}`;
       return Array.isArray(choices)
-        ? { label, key, value: words(p.value), options: choices.map(([, w]: any) => w), hint: ABOUT[key], ...this.follows(s, p, words, section, field) }
+        ? { label, key, value: words(p.value), options: offered(key, choices, p.value), hint: ABOUT[key], ...this.follows(s, p, words, section, field) }
         // a count: − and + step through it
         : { label, key, value: String(p.value), steps: range(choices.min, choices.max, 1, String), hint: ABOUT[key], ...this.follows(s, p, String, section, field) };
     });

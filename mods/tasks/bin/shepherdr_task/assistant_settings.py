@@ -26,9 +26,9 @@ EVERY_MS = 60000  # looked at again this often, and at once when the settings fi
 HEAD = ("Your settings: (Shepherdr settings, the truth for every task you add. A task gets the settings of the repo or folder "
         "it works in, whichever space adds it; the task lines below are {where}'s, and Repo settings lists the repos that set "
         "their own. A task's own --set wins, and `shepherdr-task show <id>` says what one task has and where each value comes from)")
-MERGE_SHORT = {"ask": "ask the person first (they mark it as done on its card, which merges it)",
-               "checks": "after checks (Shepherdr merges a ready task once all its checks pass)",
-               "auto": "on its own (Shepherdr merges a ready task at once, waiting only on checks its base branch requires)"}
+MERGE_SHORT = {"ask": "ask the person first (they Accept it on its card, which merges it)",
+               "checks": "on its own when checks pass (Shepherdr merges a ready task once all its checks pass)",
+               "auto": "right away, an older setting kept (Shepherdr merges a ready task at once, waiting only on checks its base branch requires)"}
 BY = {"space": "set for this space", "repo": "this repo's setting", "machine": "this machine's setting",
       "everywhere": "your setting everywhere"}
 # A notice can reach an Assistant mid-turn (between its tool calls): it carries on, as with the reactions notice
@@ -141,6 +141,34 @@ def pick_words(p, unset):
     return agent + (f", model {p['model']}" if p.get("model") else "") + (f", effort {p['effort']}" if p.get("effort") else "")
 
 
+OFFER_ROW = ("never change a switch yourself, a repo's or anyone's. Once after Shepherdr groups its task settings, and "
+             "when a new repo is first set up, Shepherdr asks you (a switch-offer notice) to show the person that repo's "
+             "switches on one question card: they confirm them, change them in Settings › Tasks (the repo's page), or "
+             "decline. Their answer is theirs to act on; you change nothing")
+
+
+def landing_rows(cfg):
+    """dmalis/shepherdr#730 slice 4: the Landing and Telling you switches, and that the Assistant only offers them."""
+    from . import daily_note, landing, vision_hold
+    t = cfg.get("tasks") or {}
+    ng = landing.not_green_of(t.get(landing.NOT_GREEN_KEY)) or landing.NOT_GREEN_DEFAULT
+    items = landing.items_of(t.get(landing.ASK_FIRST_KEY))
+    first = ("; ".join(items) + f"; and always {landing.BUILT_IN}") if items else f"only {landing.BUILT_IN}"
+    vc = vision_hold.value_of(t.get(vision_hold.KEY)) or vision_hold.DEFAULT
+    note = t.get(daily_note.KEY) is not False
+    return [
+        ("not_green", landing.NOT_GREEN_LABEL, landing.NOT_GREEN_WORDS[ng], ng, [("tasks", landing.NOT_GREEN_KEY)]),
+        ("ask_first", landing.ASK_FIRST_LABEL, f"{first}: a change a reviewer says touches one waits for the person's "
+         "Accept", ",".join(items) or "none", [("tasks", landing.ASK_FIRST_KEY)]),
+        ("vision_changes", "Changes to the vision file", vision_hold.LINE[vc].format(path=str(t.get("vision") or "VISION.md")),
+         vc, [("tasks", vision_hold.KEY)]),
+        ("daily_note", "Daily note", "on (each morning Shepherdr sends you one note of what landed in this repo the day "
+         "before; pass on what the person would want, and nothing on a quiet day)" if note else
+         "off (no note of what landed)", "on" if note else "off", [("tasks", daily_note.KEY)]),
+        ("switch_offer", "Repo switches", OFFER_ROW, "offer", []),
+    ]
+
+
 def rows(space, d=None, folder=None):
     """The block's lines for a space: [{key, label, text, value, by, scope}]. by: who set a line
     that differs from Herdr's default (None: the default); scope: "space" when the space sets one of
@@ -185,6 +213,7 @@ def rows(space, d=None, folder=None):
              ",".join(notes) or "none", [("tasks", "start_notes"), ("tasks", "finish_notes")]),
             ("setup", "Before the agent starts", (f"{setup} (runs in each new worktree first; if it fails the task waits "
              "with why and its agent doesn't start)") if setup else "none", "on" if setup else "off", [("tasks", "setup")]),
+            *landing_rows(cfg),  # dmalis/shepherdr#730 slice 4: Landing's and Telling you's switches, and the offer
             ("reactions", "Reactions", "on (react to some of the person's messages with one emoji)" if reacting
              else "off (never react to the person's messages)", "on" if reacting else "off", [("agents", "reactions")]),
             ("suggestions", "Suggested replies", SETTINGS_ON  # dmalis/shepherdr#499: the brief's line, reply_note.WHEN
