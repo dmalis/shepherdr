@@ -1092,11 +1092,16 @@ the ones that fit, and its design note says which it used:
 | Its code (step 5) | **tdd**: tests first, through the interface |
 | A bug met on the way | **diagnosing-bugs**, its feedback loop first |
 | A design question words can't settle | **prototype**, thrown away after |
-| The web app's layers (12, 19, and any that touch the page) | FORK.md's UI skills: **frontend-design**, **better-ui**, **better-layout**, **better-typography**, **better-colors**, **better-accessibility**, the motion skills (**design-motion-principles**, **emil-design-eng**, **fixing-motion-performance** where it could jank), the phone ones (**mobile-responsiveness**, **mobile-ios-design**), and **web-design-guidelines** as the review pass before ready |
+| The protocol and the service's interface (layers 2, 5b's local API, 19) | **api-and-interface-design**, beside codebase-design |
+| Every switch-over and old path's removal (steps 10 and 11), and every record migration | **deprecation-and-migration** |
+| Logs, measures and the shadows' difference logs (layers 1 and 4, and any layer's numbers) | **observability-and-instrumentation** |
+| CI, the install step and the nightly use-case runner (layers 1 and 4, and any check added to CI) | **ci-cd-and-automation** |
+| The web app's layers (12, 19, and any that touch the page) | FORK.md's UI skills: **frontend-design**, **better-ui**, **better-layout**, **better-typography**, **better-colors**, **better-accessibility**, the motion skills (**design-motion-principles**, **emil-design-eng**, **fixing-motion-performance** where it could jank), the phone ones (**mobile-responsiveness**, **mobile-ios-design**), and **web-design-guidelines** as the review pass before ready; **vercel-composition-patterns** for its components (the overlay on Base UI among them) |
+| The web app's end-to-end tests (layer 12's browser cases, the use cases through the page) | **playwright-best-practices** |
 | Templates and skills (layers 11, 18, and any that change what agents are told) | **writing-for-agents** |
 | Every library's API (Bun, React, Base UI, Ajv, SQLite, Playwright, and any other) | **Context7**'s current docs, read before the API is used; the design note names the version read |
 
-New skills found later join the repo by a pull request of their own, and this table then names them.
+New skills join the repo by a pull request of their own (the last six by #853), and this table then names them.
 
 For each layer:
 
