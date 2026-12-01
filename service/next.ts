@@ -17,7 +17,7 @@ import { compactOf } from "../core/agents.js";
 import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-after.ts";
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { VISION_DEFAULT, visionPathProblem } from "../web/shared/vision.ts";
-import { ASK_FIRST_KEY, ITEMS_MAX, itemsOf, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf } from "../web/shared/landing.ts";  // fork #730
+import { ASK_FIRST_KEY, BAN_DEFAULT, BAN_KEY, banOf, ITEMS_MAX, itemsOf, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf } from "../web/shared/landing.ts";  // fork #730
 import { VISION_CHANGES, VISION_CHANGES_DEFAULT, visionChangesOf, visionPairOf } from "../web/shared/vision-changes.ts";
 import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, baseWaitOf, mainBreaksOf, redMergeOf } from "../web/shared/main-breaks.ts";
 import { BASE_KEY, BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, dailyNoteOf, isReviewers, REVIEWERS_KEY, START_TEXTS, TEXT_MAX, WORKTREES_KEY } from "../web/shared/task-groups.ts";  // fork #730 slice 4
@@ -137,6 +137,8 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
   if (notGreen) own.push(NOT_GREEN_KEY);
   const askFirst = Array.isArray(t[ASK_FIRST_KEY]) ? itemsOf(t[ASK_FIRST_KEY]) : null;
   if (askFirst) own.push(ASK_FIRST_KEY);
+  const banRisk = banOf(t[BAN_KEY]);  // fork #730: Ban risk
+  if (banRisk) own.push(BAN_KEY);
   const visionChanges = visionChangesOf(t.vision_changes);  // fork #616
   if (visionChanges) own.push("vision_changes");
   const mainBreaks = mainBreaksOf(t[MAIN_BREAKS_KEY]);  // fork #730: When main breaks
@@ -173,6 +175,9 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
       vision: vision ?? base.vision ?? VISION_DEFAULT,
       reviewNotGreen: notGreen ?? base.reviewNotGreen ?? NOT_GREEN_DEFAULT,
       askFirstFor: askFirst ?? base.askFirstFor ?? [],
+      banRisk: banRisk ?? base.banRisk ?? BAN_DEFAULT,
+      // set by hand at this level (Everything shows Reset for it, its default value too)
+      ...(banRisk ? { banRiskSet: true } : {}),
       visionChanges: visionChanges ?? base.visionChanges ?? VISION_CHANGES_DEFAULT,
       // fork #616: set by hand at this level (Everything shows Reset for it, its default value too)
       ...(visionChanges ? { visionChangesSet: true } : {}),
@@ -336,7 +341,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   }
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
-  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "reviewBoth", "merge", "proof", "review_rounds", "must_fix", "ask_after", "vision", "vision_changes", "decides", NOT_GREEN_KEY, ASK_FIRST_KEY,
+  const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "reviewBoth", "merge", "proof", "review_rounds", "must_fix", "ask_after", "vision", "vision_changes", "decides", NOT_GREEN_KEY, ASK_FIRST_KEY, BAN_KEY,
     REVIEWERS_KEY, ...START_TEXTS, BASE_KEY, WORKTREES_KEY, DAILY_NOTE_KEY, BUILD_TO_LAST_KEY, MAIN_BREAKS_KEY].includes(key);
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
@@ -453,6 +458,11 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     if (value !== null && typeof value !== "string" && !Array.isArray(value)) throw new Error("Not a list of phrases.");
     if (Array.isArray(value) && value.length > ITEMS_MAX) throw new Error(`At most ${ITEMS_MAX} of them.`);
     task(ASK_FIRST_KEY, value === null ? null : itemsOf(value));
+  } else if (key === BAN_KEY) {
+    // fork #730: Ban risk, "ask" or "decides" as shepherdr-task reads it (landing.py ban_risk); null: as Everything's
+    // (Everything's own null: Ask me)
+    if (value !== null && !banOf(value)) throw new Error("Not one of its choices.");
+    task(BAN_KEY, value);
   } else if (key === "vision_changes") {
     // fork #616: Changes to the vision file, "accept" or "merge" as shepherdr-task reads it (vision_hold.py); null: as
     // Everything's (Everything's own null: Wait for my Accept)

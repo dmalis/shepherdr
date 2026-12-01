@@ -20,7 +20,7 @@ TRIES = 3   # a notice whose hold is lost goes again, at most this many times in
 GROUPS = (("Starting", ("agent", "worktrees", "base", "setup", "notes")),
           ("Working", ("decides", "proof", "build_to_last")),
           ("Review", ("review", "not_green")),
-          ("Landing", ("merge", "main_breaks", "ask_first", "vision_changes")),
+          ("Landing", ("merge", "main_breaks", "ask_first", "ban_risk", "vision_changes")),
           ("Telling you", ("daily_note",)))
 ASK = ("Offer the person {name}'s task switches once, on one question card (your question tool). First look at the repo "
        "(its README, VISION.md, CI checks, what its tasks have needed) and recommend, for each switch you would change, "
@@ -30,16 +30,21 @@ ASK = ("Offer the person {name}'s task switches once, on one question card (your
 
 
 def offer_rows(space, d, folder):
-    """The settings note's rows (assistant_settings.rows), plus Landing's two the note leaves out for room (its vision
-    part says the vision's): When main breaks (#760) and Changes to the vision file. Build to last (#794) says only
-    its value here: its row's words are for the Assistant, not the person's card."""
-    from . import build_to_last, main_breaks, vision_hold
-    from .assistant_settings import layers, resolve, rows
+    """The settings note's rows (assistant_settings.rows), plus Landing's rows the note leaves out for room (its vision
+    part says the vision's): Ban risk (unless the Assistant decides it), When main breaks (#760) and Changes to the vision
+    file. Build to last (#794) says only its value here: its row's words are for the Assistant, not the person's card."""
+    from . import build_to_last, landing, main_breaks, vision_hold
+    from .assistant_settings import BAN_SHORT, layers, resolve, rows
     t = resolve(layers(d, space, folder)).get("tasks") or {}
     mb = main_breaks.value_of(t.get(main_breaks.KEY)) or main_breaks.DEFAULT
     vc = vision_hold.value_of(t.get(vision_hold.KEY)) or vision_hold.DEFAULT
     short = {build_to_last.KEY: build_to_last.OFFER}
-    return [*({**r, "text": short[r["key"]][r["value"]]} if r["key"] in short else r for r in rows(space, d, folder)),
+    got = [{**r, "text": short[r["key"]][r["value"]]} if r["key"] in short else r for r in rows(space, d, folder)]
+    ban = landing.ban_of(t.get(landing.BAN_KEY)) or landing.BAN_DEFAULT
+    return [*got,
+            # Ban risk: the note says it only when the Assistant decides it; the offer always names it
+            *([] if any(r["key"] == "ban_risk" for r in got) else
+              [{"key": "ban_risk", "label": landing.BAN_LABEL, "text": BAN_SHORT[ban]}]),
             {"key": "main_breaks", "label": "When main breaks",
              "text": "hold merges (while the base branch is red on GitHub, nothing merges into it without the person's "
                      "own Accept)" if mb == "hold" else "off (tasks merge whatever state their base branch is in)"},

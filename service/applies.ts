@@ -5,7 +5,7 @@ import type { TaskSettingFacts } from "../web/shared/types.ts";
 import { argvPick, repoApplies, type Layers } from "../web/shared/applies.ts";
 import { ON_HOLD_NEXT, onHoldLine, readyWait } from "../core/tasks.js";
 import { overrideFacts } from "../web/shared/overrides.ts";
-import { itemsOf, notGreenOf } from "../web/shared/landing.ts";
+import { banOf, itemsOf, notGreenOf } from "../web/shared/landing.ts";
 import { VISION_HOLD_WORDS } from "../web/shared/vision-changes.ts";
 import { CARD_MAX, shown } from "./whole-words.ts";
 
@@ -116,7 +116,8 @@ export function taskFacts(task: any, ref?: string): Omit<TaskSettingFacts, "repo
   const lk = obj(t.brief_landing);
   const ng = notGreenOf(lk.not_green);
   if (ng) out.landingKept = { notGreen: ng, ...("not_green_by" in lk ? { notGreenBy: by(lk.not_green_by) } : {}),
-    askFirst: itemsOf(lk.ask_first), ...("ask_first_by" in lk ? { askFirstBy: by(lk.ask_first_by) } : {}) };
+    askFirst: itemsOf(lk.ask_first), ...("ask_first_by" in lk ? { askFirstBy: by(lk.ask_first_by) } : {}),
+    ...(banOf(lk.ban_risk) ? { banRisk: banOf(lk.ban_risk)!, ...("ban_risk_by" in lk ? { banRiskBy: by(lk.ban_risk_by) } : {}) } : {}) };
   // dmalis/shepherdr#643: the vision it started with (vision.py take): its path, who set it then and the file's state;
   // take writes no "by" for Herdr's default (path_of's None), so none is the default, never unknown
   const vk = obj(t.vision);

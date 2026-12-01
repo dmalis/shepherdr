@@ -122,6 +122,27 @@ test("#730: When review isn't fully green and Ask me first for, set and Reset fo
   expect(py).toContain('ASK_FIRST_KEY, ASK_FIRST_LABEL = "ask_first_for", "Ask me first for"');
   expect(py).toContain("ITEM_MAX, ITEMS_MAX = 120, 12");
 });
+
+test("#730: Ban risk, Ask me by default, set and Reset for Everything and a repo, as shepherdr-task reads it", () => {
+  writeFileSync(file, JSON.stringify({ everywhere: { tasks: { review_rounds: 1 } } }));
+  expect(config().all).toMatchObject({ banRisk: "ask" });
+  expect(config().all.banRiskSet).toBeUndefined();
+  setConfig("all", "ban_risk", "decides");
+  expect(read().everywhere.tasks).toEqual({ review_rounds: 1, ban_risk: "decides" });
+  expect(config().all).toMatchObject({ banRisk: "decides", banRiskSet: true });
+  expect(config().repos![0]).toMatchObject({ banRisk: "decides", own: [] });
+  // a repo's own Ask me over Everything's
+  setConfig("repo:/r/shop", "ban_risk", "ask");
+  expect(read().repos["/r/shop"].tasks).toEqual({ ban_risk: "ask" });
+  expect(config().repos![0]).toMatchObject({ banRisk: "ask", own: ["ban_risk"] });
+  setConfig("repo:/r/shop", "ban_risk", null);
+  expect(read().repos?.["/r/shop"]?.tasks).toBeUndefined();
+  setConfig("all", "ban_risk", null);
+  expect(read().everywhere.tasks).toEqual({ review_rounds: 1 });
+  for (const bad of ["sometimes", "merge", true, 1, ""]) expect(() => setConfig("all", "ban_risk", bad)).toThrow();
+  const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/landing.py"), "utf8");
+  expect(py).toContain('BAN_KEY, BAN_LABEL, BAN_DEFAULT = "ban_risk", "Ban risk", "ask"');
+});
 // dmalis/shepherdr#602, What applies here: the whole path, the stored task (shepherdr-task's JSON) through the model's row
 // and enrich to the task page's rows, beside its repo's. A failure here means a seam the view relies on moved.
 test("#602: a task's own seven rounds, its brief's kept rounds and Merge right away beside Waiting for proof", async () => {

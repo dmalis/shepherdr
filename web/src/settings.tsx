@@ -20,6 +20,7 @@ import { AskFirstRow, ReviewRows } from './review-rows.tsx'
 import { DecidesRow } from './decides-row.tsx'
 import { AppliesRowButton } from './applies-open.tsx'
 import { MainBreaksRow } from './main-breaks-row.tsx'
+import { BanRiskRow } from './ban-risk-row.tsx'
 import { VisionChangesHere, VisionRow } from './vision-row.tsx'
 import { StartRows } from './start-rows.tsx'
 import { BUILD_TO_LAST_ADVICE, BUILD_TO_LAST_HINT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, DAILY_NOTE_HINT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, groupTitle, MERGE_CHOICES, MERGE_HINT, MERGE_OLD_NOW, mergeChoice, REVIEWERS, REVIEWERS_HINT, REVIEWERS_KEY, REVIEWERS_LABEL, reviewersOf, reviewersWords, type TaskGroup } from '@shared/task-groups.ts'
@@ -202,6 +203,8 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
       {/* fork #730: while a task's base branch is red on GitHub, Shepherdr merges nothing into it without the person's own Accept (GitHub's merge queue can land one first) */}
       <MainBreaksRow place={place} lv={lv} own={own} />
       <AskFirstRow place={place} lv={lv} own={own} />
+      {/* fork #730: a reviewer's ban-risk flag waits for the person's Accept, or the Assistant decides its landing */}
+      <BanRiskRow place={place} lv={lv} own={own} />
       <VisionChangesHere snap={snap} place={place} lv={lv} own={own} />
 
       {title('telling')}

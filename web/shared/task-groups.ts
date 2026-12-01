@@ -22,7 +22,7 @@ export const GROUP_ROWS: [TaskGroup, AppliesRow['id'][]][] = [
   ['starting', ['agent', 'checkout', 'base', 'vision']],
   ['working', ['decides', 'proof', 'build_to_last']],
   ['review', ['review', 'reviewer', 'rounds', 'must_fix', 'final_check', 'not_green']],
-  ['landing', ['merge', 'main_breaks', 'ask_first', 'vision_changes']],
+  ['landing', ['merge', 'main_breaks', 'ask_first', 'ban_risk', 'vision_changes']],
   ['telling', ['ask_after', 'daily_note']],
 ]
 export const groupOf = (id: AppliesRow['id']): TaskGroup => GROUP_ROWS.find(([, ids]) => ids.includes(id))?.[0] ?? 'working'

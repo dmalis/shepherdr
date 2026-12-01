@@ -78,11 +78,13 @@ def _pr(t):
 
 
 def merge_line(t, rec):
-    from .landing import BY_WORDS, REVIEW_WORDS, deferred_words
+    from .landing import BAN_LANDED, BY_WORDS, REVIEW_WORDS, deferred_words
     by = {"agent": "an agent's Merge"}.get(rec.get("by"), BY_WORDS.get(rec.get("by"), "Shepherdr")) if rec else None
     how = []
     if rec.get("review"):
         how.append("review " + REVIEW_WORDS.get(rec["review"], rec["review"]))
+    if rec.get("ban_risk"):   # Ban risk: My Assistant decides (dmalis/shepherdr#730)
+        how.append(f"ban risk flagged: {rec['ban_risk']}; {BAN_LANDED}")
     if by:
         how.append("merged by " + by)
     wait = rec.get("red_wait_ms")

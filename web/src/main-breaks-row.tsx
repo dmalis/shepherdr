@@ -12,11 +12,10 @@ import { tryAct } from './kernel.ts'
 import { Own, SRow } from './settings-rows.tsx'
 import { Choice as Seg } from './choice.tsx'
 
-const reset = () => void tryAct({ type: 'config', place: 'all', key: MAIN_BREAKS_KEY, value: null })
-
-/** Everything's source: Shepherdr's default, or set here with Reset; a repo's: Own */
-function Source({ place, own, other }: { place: string; own: boolean; other: boolean }) {
-  if (place !== 'all') return <Own place={place} own={own} k={MAIN_BREAKS_KEY} />
+/** Everything's source: Shepherdr's default, or set here with Reset; a repo's: Own. Ban risk's row shares it. */
+export function Source({ place, own, other, k = MAIN_BREAKS_KEY }: { place: string; own: boolean; other: boolean; k?: string }) {
+  if (place !== 'all') return <Own place={place} own={own} k={k} />
+  const reset = () => void tryAct({ type: 'config', place: 'all', key: k, value: null })
   return other ? (
     <small>Set here · <span className="lk" role="button" tabIndex={0} onClick={reset} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); reset() } }}>Reset</span></small>
   ) : <small>Shepherdr’s default</small>

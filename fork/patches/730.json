@@ -24,7 +24,11 @@
     "service/review-slots.test.ts",
     "fork/specs/last-mile.md",
     "test/test_review_records.py",
-    "test/test_shepherdr_task.py"
+    "test/test_shepherdr_task.py",
+    "web/src/ban-risk-row.tsx",
+    "mods/tasks/bin/shepherdr_task/assistant_settings.py",
+    "mods/tasks/bin/shepherdr_task/switch_offer.py",
+    "mods/tasks/bin/shepherdr_task/daily_note.py"
   ],
   "tests": [
     "test/test_review_records.py",

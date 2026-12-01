@@ -1273,10 +1273,11 @@ def refusal(s, t, wt, base_refusal, carried):
         return None   # dmalis/shepherdr#730: the person said to go on without one reviewer: their word, its merge theirs
     why = base_refusal(s, t, wt)
     if not why and landing.new(t):
-        if (t.get("start") and c.in_base(s, t)) or used < rounds:
+        if t.get("start") and c.in_base(s, t):
             return None
-        # dmalis/shepherdr#730: the rounds are used and review isn't fully green: by When review isn't fully green
-        return landing.at_ready(s, t, head, carried)
+        # dmalis/shepherdr#730: the rounds are used and review isn't fully green: by When review isn't fully green;
+        # with rounds left, only a ban-risk flag its Assistant decides (Ban risk: My Assistant decides)
+        return landing.at_ready(s, t, head, carried, rounds_left=used < rounds)
     if not why:
         if not (fc and t.get("review_gate") and head and wt and os.path.isdir(wt)) or (t.get("start") and c.in_base(s, t)):
             return None

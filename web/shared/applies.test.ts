@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BUILT_IN, SLOW_NONE_MIN, SLOW_OVER_MIN, argvPick, mergeHold, repoApplies, taskApplies } from './applies.ts'
 import { ASK_AFTER_DEFAULT } from './ask-after.ts'
+import { GROUP_ROWS } from './task-groups.ts'
 import type { TaskSettingFacts } from './types.ts'
 
 // dmalis/shepherdr#602, What applies here: the rows' sources, timings and holds, and the seams they rely on. A failure in
@@ -96,6 +97,26 @@ test('Final check, a task started before #730 only: off outside its own worktree
   expect(fresh.final_check).toBeUndefined()
   expect(fresh.not_green).toMatchObject({ value: 'Ask me', from: 'project', kept: true })
   expect(fresh.ask_first).toMatchObject({ value: 'billing, and ban risk', from: 'everywhere', kept: true })
+})
+
+test('#730: Ban risk, a project’s and what a task kept; while the Assistant decides it, Ask me first for leaves it out', () => {
+  const none = byId(repoApplies(layers({ tasks: { review_rounds: 1, ask_first_for: ['billing'] } })))
+  expect(none.ban_risk).toMatchObject({ label: 'Ban risk', value: 'Ask me', from: 'default', when: 'brief' })
+  expect(none.ask_first.value).toBe('billing, and ban risk')
+  const set = repoApplies(layers({ tasks: { review_rounds: 1, ban_risk: 'decides', ask_first_for: ['billing'] } }))
+  expect(byId(set).ban_risk).toMatchObject({ value: 'My Assistant decides', from: 'project' })
+  expect(byId(set).ask_first.value).toBe('billing')
+  expect(byId(repoApplies(layers({ tasks: { ban_risk: 'decides' } }))).ask_first.value).toBe('Nothing')
+  expect(byId(repoApplies(layers({ tasks: { ban_risk: 'sometimes' } }))).ban_risk.from).toBe('default')
+  // a task keeps its brief's; a brief from before the switch follows the project's
+  const kept = { notGreen: 'decides' as const, askFirst: ['billing'], banRisk: 'ask' as const, banRiskBy: 'all' }
+  const k = byId(taskApplies(set, { repo: '/r', brief: { on: true }, landingKept: kept }, t0))
+  expect(k.ban_risk).toMatchObject({ value: 'Ask me', from: 'everywhere', kept: true, usual: 'My Assistant decides' })
+  expect(k.ask_first.value).toBe('billing, and ban risk')
+  const older = byId(taskApplies(set, { repo: '/r', brief: { on: true }, landingKept: { notGreen: 'decides', askFirst: [] } }, t0))
+  expect(older.ban_risk).toMatchObject({ value: 'My Assistant decides', from: 'project' })
+  expect(older.ask_first.value).toBe('Nothing')
+  expect(GROUP_ROWS.find(([g]) => g === 'landing')![1]).toEqual(['merge', 'main_breaks', 'ask_first', 'ban_risk', 'vision_changes'])
 })
 
 test('#730: the landing switches, a project’s and what a task kept; a task started before has no Ask me first', () => {
@@ -351,7 +372,7 @@ test('dmalis/shepherdr#643: a task’s Project vision: the copy it kept, its own
   // the plugin off: none is read, whatever its own says
   expect(byId(taskApplies(offNow, { repo: '/r', set: { vision: 'part/VISION.md' } }, t0)).vision).toMatchObject({ value: 'Off', from: 'everywhere' })
   // the sheet shows it beside Changes to the vision file
-  expect(read('web/shared/task-groups.ts')).toContain("['landing', ['merge', 'main_breaks', 'ask_first', 'vision_changes']]")
+  expect(read('web/shared/task-groups.ts')).toContain("['landing', ['merge', 'main_breaks', 'ask_first', 'ban_risk', 'vision_changes']]")
 })
 
 test('#602 seam: the facts shepherdr-task keeps and the rules it starts by, and the two places the sheet opens from', () => {

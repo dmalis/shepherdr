@@ -344,6 +344,234 @@ class AnAgentCantAccept(Base):
             self.assertIn(landing.MERGE_ASK, landing.refused(self.store, self.task, argparse.Namespace(by_agent=True)))
 
 
+BAN = ("Nothing at or above major.\n**Ask me first:** anything that could get an agent or provider account banned (it "
+       "reads Claude Code's auth file)\nVerdict: nothing to fix")
+BAN_ITEM = "anything that could get an agent or provider account banned (it reads Claude Code's auth file)"
+
+
+class BanRiskSwitch(Base):
+    """dmalis/shepherdr#730: Ban risk: Ask me (the default) holds a ban-risk flag for the person's Accept; My Assistant
+    decides sends it to the Assistant as its landing decision, the reviewer's ban-risk line first."""
+
+    def decides(self, items=()):
+        self.use("decides", items)
+        self.task["brief_landing"]["ban_risk"] = "decides"
+
+    def flagged(self):
+        """A round whose reviewer flags ban risk, then ready: its words."""
+        self.round(BAN)
+        return self.ready()
+
+    def test_ask_me_is_the_default_and_holds_for_the_person(self):
+        self.assertEqual(landing.ban_risk(self.store, self.task), ("ask", None))
+        self.task.pop("brief_landing")
+        landing.keep(self.store, self.task)
+        self.assertEqual(self.task["brief_landing"]["ban_risk"], "ask", "its brief keeps it")
+        self.use("decides")
+        a = self.round(BAN)
+        self.assertIsNone(self.ready(), "no decision request: it hands in")
+        self.assertNotIn("landing", self.task.get("ask") or {})
+        self.assertEqual(self.policy("auto"), "ask")
+        self.assertIn(landing.ASKED, self.task["landing_held"]["why"])
+        self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD)
+        self.assertIn(landing.AGENT, landing.refused(self.store, self.task, argparse.Namespace(by_agent=True)))
+
+    def test_my_assistant_decides_asks_it_with_the_ban_line_first_and_merges_on_merge(self):
+        self.decides()
+        why = self.flagged()
+        self.assertIn("flagged a possible ban risk", why)
+        self.assertIn("your Assistant has the decision", why)
+        ask = self.task["ask"]
+        q = ask["q"]
+        self.assertTrue(q.startswith(f"{self.store.name(self.task)}: its reviewer flagged a possible ban risk on "), q)
+        self.assertIn(f"\"Ask me first: {BAN_ITEM}\"", q)
+        self.assertLess(q.index("Ask me first:"), q.index("Decide its landing"), "the ban-risk line first")
+        self.assertIn(landing.BAN_HOLD_WHEN, q)
+        self.assertNotIn("isn't fully green", q, "review passed: only the flag is asked")
+        self.assertIn("Put it on hold", ask["choices"])
+        self.assertEqual(ask["landing"], self.task["head"])
+        self.assertEqual(self.ready(), why, "the same request while it is unanswered")
+        # nothing merges around it, and an agent's Accept is refused, while it is undecided
+        self.assertEqual(landing.merge_hold(self.store, self.task, ask["landing"]), landing.HELD)
+        self.assertIn(landing.BAN_UNBOUND, self.task["waits_why"])
+        self.assertIn(landing.AGENT, landing.refused(self.store, self.task, argparse.Namespace(by_agent=True)))
+        self.assertIn("ban-risk flag settled", self.decide("merge"))
+        self.assertIsNone(self.ready())
+        self.assertEqual(self.policy("auto"), "auto", "Merge's own: no Accept waited for")
+        self.assertNotIn("landing_held", self.task)
+        self.assertIsNone(landing.merge_hold(self.store, self.task, ask["landing"]))
+
+    def test_its_hold_still_holds_for_the_person(self):
+        self.decides()
+        a = self.round(BAN)
+        self.ready()
+        self.decide("hold", "it reads Claude Code's auth file")
+        self.assertIsNone(self.ready(), "it hands in")
+        self.assertEqual(self.policy("auto"), "ask")
+        self.assertEqual(landing.on_hold_line(self.task), "On hold: it reads Claude Code's auth file")
+        self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD)
+        self.assertIn("On hold", landing.refused(self.store, self.task, argparse.Namespace(by_agent=True)))
+        self.assertEqual(landing.ban_words(self.store, self.task), "", "nothing landed on its decision")
+        self.assertIsNone(landing.merge_hold(self.store, self.task, a, accept=True), "the person's own Accept merges it")
+
+    def test_the_hand_in_record_and_daily_note_list_the_decision(self):
+        from shepherdr_task import daily_note
+        self.decides()
+        a = self.round(BAN)
+        self.ready()
+        self.decide("follow-up", "Read the sign-in state through the CLI's documented command")
+        self.assertIsNone(self.ready())
+        want = f"Ban risk flagged: Ask me first: {BAN_ITEM}; landed on the Assistant's decision."
+        self.assertEqual(landing.ban_words(self.store, self.task), " " + want)
+        self.assertIn("msg += landing.ban_words(s, t)", __import__("inspect").getsource(commands.finalize))
+        rec = landing.record(self.store, self.task, a)
+        self.assertIn("- " + want.rstrip("."), landing.text(rec))
+        self.task.update(merged=True, title="Read the sign-in")
+        [line, _] = daily_note.merge_line(self.task, rec)
+        self.assertIn("ban risk flagged: Ask me first: " + BAN_ITEM + "; landed on the Assistant's decision", line)
+
+    def test_with_rounds_left_it_is_asked_too(self):
+        self.rounds = 2
+        self.decides()
+        self.assertIn("your Assistant has the decision", self.flagged())
+        # a fix goes through a round while rounds are left: no targeted fix offered, nor taken
+        ask = self.task["ask"]
+        self.assertEqual(ask["choices"], ["Merge", "Merge and file a follow-up", "Put it on hold"])
+        self.assertIn("review rounds are left", ask["q"])
+        with self.assertRaises(Fail):
+            self.decide("fix", "drop the auth file read")
+        self.assertNotIn("outcome", self.task["ask"])
+
+    def test_another_item_named_with_it_still_holds_for_the_person(self):
+        self.decides(["billing"])
+        self.round("Nothing at or above major.\nAsk me first: billing; " + BAN_ITEM + "\nVerdict: nothing to fix")
+        self.assertIsNone(self.ready(), "the person's hold: no request to the Assistant")
+        self.assertNotIn("landing", self.task.get("ask") or {})
+        self.assertEqual(self.policy("auto"), "ask")
+        self.assertIn("billing; " + BAN_ITEM, self.task["landing_held"]["why"])
+
+    def test_the_settings_say_it_and_no_task_can_set_it_for_itself(self):
+        from shepherdr_task import assistant_settings, settings
+        self.assertEqual(settings.DEFAULTS["tasks"][landing.BAN_KEY], "ask")
+        # its brief's Settings block names it; Ask me first for says ban risk is the Assistant's while it decides
+        rows = {r[0]: r for r in landing.lines(self.store, self.task)}
+        self.assertEqual(rows[landing.BAN_LABEL][2], "ask")
+        self.decides()
+        rows = {r[0]: r for r in landing.lines(self.store, self.task)}
+        self.assertEqual(rows[landing.BAN_LABEL][1], landing.BAN_WORDS["decides"])
+        self.assertIn("ban risk as Ban risk says", rows[landing.ASK_FIRST_LABEL][1])
+        # the Assistant's note: a row only while it decides (Ask me is in Ask me first for's words)
+        keys = lambda cfg: {r[0]: r for r in assistant_settings.landing_rows(cfg)}
+        self.assertNotIn("ban_risk", keys({"tasks": {}}))
+        self.assertIn("and always ban risk", keys({"tasks": {"ask_first_for": ["billing"]}})["ask_first"][2])
+        got = keys({"tasks": {"ban_risk": "decides", "ask_first_for": ["billing"]}})
+        self.assertIn("plan usage", got["ban_risk"][2])
+        self.assertNotIn("ban risk", got["ask_first"][2])
+        # a task's own --set can't loosen it
+        self.task.pop("brief_landing")
+        self.task["set"] = {"ban_risk": "decides"}
+        self.assertEqual(landing.ban_risk(self.store, self.task)[0], "ask")
+        with self.assertRaises(Fail):
+            settings.set_task({}, "ban_risk", "decides")
+
+    def test_an_item_not_said_as_ban_risk_is_the_persons(self):
+        self.decides(["provider accounts"])
+        self.assertTrue(landing.is_ban(self.store, self.task, landing.BUILT_IN))
+        self.assertTrue(landing.is_ban(self.store, self.task, "could get the Codex account banned"))
+        self.assertFalse(landing.is_ban(self.store, self.task, "provider accounts"), "the person's own item")
+        self.assertFalse(landing.is_ban(self.store, self.task, "touches billing; banner copy"))
+
+    def test_its_hold_holds_at_once_at_every_merge_point(self):
+        """review blocker 1: --land hold holds from its answer on, before its worker hands in again, and is On hold
+        even while proof is missing too"""
+        self.decides()
+        a = self.round(BAN)
+        self.ready()
+        self.decide("hold", "it reads Claude Code's auth file")
+        # GitHub's merge (merge_guard) and the queue, before ready runs again
+        self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD)
+        self.assertEqual(self.task["waits_why"], "On hold: it reads Claude Code's auth file.")
+        self.assertEqual(landing.current(self.store, self.task, a), "On hold: it reads Claude Code's auth file")
+        self.assertIsNotNone(landing.refused(self.store, self.task, argparse.Namespace(by_agent=True)))
+        # proof missing as well: still On hold, for the person, its words on the card
+        self.proof = True
+        self.assertEqual(self.policy("auto"), "ask")
+        self.assertEqual(landing.on_hold_line(self.task), "On hold: it reads Claude Code's auth file")
+        self.assertNotIn("landing_held", self.task, "held by its Assistant, never \"not decided\"")
+
+    def test_a_decision_from_before_the_flag_doesnt_settle_it(self):
+        """review blocker 2: a merge decided before any ban-risk flag, carried over a docs-only commit, doesn't land a
+        round that flags ban risk: its Assistant is asked again, and it holds till then"""
+        self.decides()
+        self.round(MUST)
+        self.ready()
+        self.decide("merge")
+        self.rounds = 2   # the person added a round (One more review round)
+        os.makedirs(os.path.join(self.wt, "docs"), exist_ok=True)
+        with open(os.path.join(self.wt, "docs", "login.md"), "w") as f:
+            f.write("How the login reads the sign-in\n")
+        self.git(self.wt, "add", "-A")
+        self.git(self.wt, "commit", "-q", "-m", "docs")
+        b = self.head()
+        self.assertEqual((landing.decision(self.store, self.task, b) or {}).get("answer"), "merge", "it carries")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], BAN)
+        self.reviewed()
+        self.assertEqual(landing.merge_hold(self.store, self.task, b), landing.HELD, "held before it is asked")
+        why = self.ready()
+        self.assertIn("flagged a possible ban risk", why or "")
+        self.assertIn("Put it on hold", self.task["ask"]["choices"])
+        self.decide("merge")
+        self.assertIsNone(self.ready())
+        self.assertIsNone(landing.merge_hold(self.store, self.task, b), "decided with the flag before it")
+        # a later round that flags it again asks again
+        self.assertTrue(landing.ban_covers(self.store, self.task, landing.decision(self.store, self.task, b)))
+        with mock.patch.object(landing, "ban_mark", lambda s, t: -1):   # a newer round flagged it
+            self.assertFalse(landing.ban_covers(self.store, self.task, landing.decision(self.store, self.task, b)))
+            self.assertEqual(landing.merge_hold(self.store, self.task, b), landing.HELD)
+
+    def test_a_persons_item_in_quotes_or_with_ban_in_it_stays_theirs(self):
+        """review blocker 3: only "banned" or "ban risk" says the built-in item; any of the person's own items in it,
+        quoted or not, keeps it theirs"""
+        self.decides(["ban appeals"])
+        for item in ("“ban appeals”", "**ban appeals**", "'Ban appeals' page copy",
+                     "ban appeals: could get the Codex account banned"):
+            self.assertFalse(landing.is_ban(self.store, self.task, item), item)
+        self.assertFalse(landing.is_ban(self.store, self.task, "a ban on bots"), "a bare ban is no ban risk")
+        self.assertTrue(landing.is_ban(self.store, self.task, "ban risk: it reads the auth file"))
+        self.assertTrue(landing.is_ban(self.store, self.task, "“" + BAN_ITEM + "”"))
+
+    def test_the_card_and_news_carry_the_decision(self):
+        """review blocker 4: the hand-in's details (the person's card) and its ready news line say the flag it landed"""
+        from shepherdr_task import news
+        self.decides()
+        self.round(BAN)
+        self.ready()
+        self.decide("merge")
+        self.ready()
+        want = f"Ban risk flagged: Ask me first: {BAN_ITEM}; landed on the Assistant's decision."
+        got = landing.with_ban_note(self.store, self.task, "- Decided without you: nothing")
+        self.assertEqual(got, f"- Decided without you: nothing\n- {want}")
+        self.assertEqual(landing.with_ban_note(self.store, self.task, got), got, "once, never twice")
+        self.assertEqual(landing.with_ban_note(self.store, self.task, None), f"- {want}")
+        src = __import__("inspect").getsource(commands.cmd_ready)
+        self.assertIn("landing.with_ban_note(s, t, t.get(\"details\"))", src)
+        self.task.update(summary="Reads the sign-in", ban_landed=landing.ban_said(self.store, self.task))
+        line = news.news_line(self.store, self.task, {}, "ready")
+        self.assertIn("Reads the sign-in · " + want.replace("<", "‹").replace(">", "›"), line)
+        # no ban decision: an earlier hand-in's line goes
+        with mock.patch.object(landing, "decision", lambda *a, **k: None):
+            self.assertEqual(landing.with_ban_note(self.store, self.task, got), "- Decided without you: nothing")
+
+    def test_a_brief_from_before_the_switch_keeps_ask_me(self):
+        """a brief kept before Ban risk existed has no ban_risk in it: Ask me, its value then, not today's setting"""
+        with mock.patch.object(landing, "_layered", lambda *a: ("decides", "everywhere")):
+            self.use("decides")
+            self.assertEqual(landing.ban_risk(self.store, self.task), ("ask", None))
+            self.task.pop("brief_landing")
+            self.assertEqual(landing.ban_risk(self.store, self.task), ("decides", "everywhere"), "no brief: the setting")
+
+
 class OnHoldCardIsThePersons(Base):
     """dmalis/shepherdr#730: an On hold task's card offers One more review round (the service runs review-more as the
     person, from no terminal), Merge anyway (accept) and Close it. Only the person's own tap counts: from an agent's

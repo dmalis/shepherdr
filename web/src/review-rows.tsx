@@ -12,7 +12,7 @@
 import { useEffect, useId, useState } from 'react'
 import { MUST_FIX, ROUNDS } from '@core/settings.js'
 import type { LevelConfig } from '@shared/types.ts'
-import { ASK_FIRST_HINT, ASK_FIRST_KEY, ITEMS_MAX, itemsOf, itemsWords, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_HINT, NOT_GREEN_KEY } from '@shared/landing.ts'
+import { askFirstHint, ASK_FIRST_KEY, BAN_DEFAULT, ITEMS_MAX, itemsOf, itemsWords, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_HINT, NOT_GREEN_KEY } from '@shared/landing.ts'
 import { tryAct } from './kernel.ts'
 import { Own, SRow } from './settings.tsx'
 import { Choice as Seg } from './choice.tsx'
@@ -64,7 +64,8 @@ export function AskFirstRow({ place, lv, own }: { place: string; lv: LevelConfig
     setErr(null)
     void tryAct({ type: 'config', place, key: ASK_FIRST_KEY, value: items }, 'Saved')
   }
-  const hint = lv.review ? ASK_FIRST_HINT : `${ASK_FIRST_HINT} With review off, nobody checks them, so any phrase here makes every task wait for you.`
+  const words = askFirstHint(lv.banRisk ?? BAN_DEFAULT)
+  const hint = lv.review ? words : `${words} With review off, nobody checks them, so any phrase here makes every task wait for you.`
   return (
     <div className="kset af-row">
       <SRow label={<>Ask me first for<Own place={place} own={own(ASK_FIRST_KEY)} k={ASK_FIRST_KEY} /><small id={`${id}-hint`}>{hint}</small></>} wrap />

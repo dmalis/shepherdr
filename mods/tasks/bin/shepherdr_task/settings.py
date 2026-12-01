@@ -38,7 +38,7 @@ DEFAULTS = {"tasks": {"merge": "ask", "review_rounds": 0, "must_fix": "major", "
                       "vision": "VISION.md",  # dmalis/shepherdr#581: the Project vision plugin's file (vision.DEFAULT)
                       "vision_changes": "accept",  # dmalis/shepherdr#616: a change to it waits for Accept (vision_hold.py)
                       # dmalis/shepherdr#730: what lands when review isn't fully green, and what the person sees first
-                      "review_not_green": "decides", "ask_first_for": [],  # (landing.py)
+                      "review_not_green": "decides", "ask_first_for": [], "ban_risk": "ask",  # (landing.py)
                       "main_breaks": "hold",  # dmalis/shepherdr#730: merges wait while main is red (main_breaks.py)
                       "daily_note": True,  # dmalis/shepherdr#730: one note a day of what landed (daily_note.py)
                       "build_to_last": True},  # dmalis/shepherdr#794: advice to build for the next change (build_to_last.py)
