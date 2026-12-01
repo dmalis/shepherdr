@@ -417,7 +417,7 @@ const MAIN_RED = { line: 'Waits: main is red since 14:05 (check)', base: 'main',
 const mainRedDay = (s: Snapshot): Snapshot => ({
   ...s,
   tasks: s.tasks.map((t) => (t.id === 'SHOP-21' ? { ...t, checksWait: undefined, pr: { ...t.pr!, checks: 'passed' }, baseWait: MAIN_RED, report: { msg: MAIN_RED.line, progress: 100 } }
-    : t.id === 'SHOP-15' ? { ...t, baseWait: MAIN_RED, unqueueFailed: true, report: { msg: `Couldn't leave the merge queue. ${MAIN_RED.line}`, progress: 100 } }
+    : t.id === 'SHOP-15' ? { ...t, baseWait: MAIN_RED, unqueueFailed: true, report: { msg: `Couldn’t leave the merge queue. ${MAIN_RED.line}`, progress: 100 } }
     : t.id === 'SHOP-20' ? { ...t, redMerge: { by: 'person' as const, base: 'main', state: 'red' as const, check: 'check', url: MAIN_RED.url, since: MAIN_RED.since } }
     : t)),
 })

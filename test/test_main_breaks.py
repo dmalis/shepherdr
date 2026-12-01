@@ -654,7 +654,7 @@ class TheQueue(Base):
         self.assertEqual(took, [False, False])
         self.assertIn("couldn't take it out of the merge queue", report["github_error"][0])
         line = agents.ready_wait(self.task, [])
-        self.assertRegex(line, r"^Couldn't leave the merge queue\. "
+        self.assertRegex(line, r"^Couldn’t leave the merge queue\. "
                                r"Waits: main is red since \d\d:\d\d \(check\)$", "the refusal first: a row cuts its line short")
         self.assertTrue(self.task["merge_queued"])
         # GitHub takes it out at the next pass: the row says only the hold

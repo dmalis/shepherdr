@@ -384,7 +384,7 @@ def out_of_queue(s, t, v, report):
     return True
 
 
-UNQUEUE_FAILED = "Couldn't leave the merge queue"
+UNQUEUE_FAILED = "Couldn’t leave the merge queue"
 
 
 def queue_line(t):
