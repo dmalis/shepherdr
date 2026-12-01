@@ -277,7 +277,7 @@ def connect():
             if method == "machine.exec":
                 ended = {"code": result["code"]}
                 if lists and result["code"] == 0:
-                    ended["news"] = news(argv, base64.b64decode(result["stdout"]))
+                    ended["news"] = news(argv, base64.b64decode(result["stdout"]), params.get("input"))
         except BaseException as e:
             ended = {"error": f"its answer: {e!r}"}
             raise
@@ -296,15 +296,19 @@ def connect():
             framed = True
 
 
-def news(argv, out):
-    """Whether a read of the task lists gave the service a list it didn't hold as it is (#665). Its arguments name each
-    list the service holds, with its stamp (core/tasklists.js changesArgs: sh -c READ_CHANGES sh CHANGES_PY, then
-    name<TAB>stamp<TAB>hashes each), and its answer each list in the store now, with its own (name<TAB>stamp, then its
-    body). The service builds each read's arguments from what it applied, so a read with none proves the service had
-    applied every read before it: one it gave up on would show here as the same news again."""
+def news(argv, out, given=None):
+    """Whether a read of the task lists gave the service a list it didn't hold as it is (#665). Its stdin (the exec's
+    base64 "input": core/tasklists.js changesInput, dmalis/shepherdr#820) or, before #820, its arguments after
+    sh -c READ_CHANGES sh CHANGES_PY name each list the service holds, with its stamp (name<TAB>stamp<TAB>hashes each),
+    and its answer each list in the store now, with its own (name<TAB>stamp, then its body). The service builds each
+    read's from what it applied, so a read with none proves the service had applied every read before it: one it gave
+    up on would show here as the same news again."""
     held = {}
-    for a in argv[5:]:
-        p = str(a).split("\t")
+    lines = [str(a) for a in argv[5:]]
+    if given:
+        lines += base64.b64decode(given).decode("utf-8", "replace").split("\n")
+    for a in lines:
+        p = a.split("\t")
         if len(p) == 3:
             held[p[0]] = p[1]
     now = {}
