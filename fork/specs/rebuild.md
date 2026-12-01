@@ -76,7 +76,7 @@ interface, seam, adapter, depth). This plan adds:
 - **Design note:** a layer's own detailed design, written and reviewed by Codex before its code
   ([Part 4](#4-the-system-one-layers-loop)).
 - **Switch-over:** turning a layer's new path on in Insiders, after which its old path is deleted.
-- **Cheap end-to-end run:** `fork/e2e` on a throwaway copy with the cheapest models that still exercise the flow,
+- **Cheap end-to-end run:** the end-to-end runner (`run.py` in the e2e folder) on a throwaway copy with the cheapest models that still exercise the flow,
   the scenarios the layer touches plus one smoke run, its token cost beside its verdict (#774, 2026-12-01). It runs
   only for a layer that changes what runs.
 - **Ratchet:** the counts of code lines and duplicated lines, per tree, that may only go down from layer 1's count.
@@ -430,6 +430,13 @@ before it (#848's own words).
 names six skills #853 adds to the repo. #853 merges before the first design note or CI change that needs one of them
 (layer 1's CI checks and layer 2's design note are the first); until then those layers wait at their step 3.
 
+**Then one mechanical change: one project, one layout (#859).** FORK.md folds into AGENTS.md, and `fork/` into
+`docs/`, `bin/` and `test/`. It runs after this plan and #848's spec merge and before any foundation layer's next
+pull request (layers 1, 2 and 3a, in progress, rebase onto it). It moves files and changes no behaviour, so it needs
+no switch or Insiders proof. Paths in this plan are given by file name for that reason: the design specs
+(communication.md, deep-modules.md, agentic.md, channels.md) and the layer design notes sit beside this plan, and
+"FORK.md" means its rules wherever they then live.
+
 | # | Layer | Issue | Model, rounds | Needs first | Beside (no shared files) |
 |---|---|---|---|---|---|
 | 1 | Baseline, and the ratchet | #827 | Sonnet, 3 | — | 2, 3a |
@@ -597,7 +604,7 @@ Each layer section below lists only what is its own. Every layer also:
 
 A task of its own under #850, Sonnet, 3 rounds, in two parts:
 - **R's first part needs nothing and comes before #848's switch-over,** which needs the notes app to exist (its
-  step 2): `fork/e2e`'s prompt-safe change (below), the notes app's two repos
+  step 2): the end-to-end runner's prompt-safe change (below), the notes app's two repos
   ([Proving it in Insiders](#proving-it-in-insiders)) in the trusted test folder, and the developer's one trust
   step. Nothing runs the end-to-end setups automatically, #848's own proof included, before it merges.
 - **R's second part** comes once phase 1 is live and layer 1 has merged, and before any layer switches anything
@@ -606,12 +613,12 @@ A task of its own under #850, Sonnet, 3 rounds, in two parts:
   baseline tag, with layer 1's flows as their numbers.
 
 - **No prompt is ever answered by an agent or the runner** (the developer, 2026-12-01):
-  - **The test projects avoid prompts by configuration.** The notes app's folders and `fork/e2e`'s test folders sit
+  - **The test projects avoid prompts by configuration.** The notes app's folders and the end-to-end runner's test folders sit
     under one test folder that the agents' own configuration trusts. The developer sets that trust once, as R's one
     step for them. Shepherdr never trusts a folder for anyone (#285's road, layer 11).
   - **A prompt that appears anyway stops that run** (trust, permission, sign-in, a model's). The run's verdict is
     "stopped on a prompt", never a pass, and the prompt shows under Needs you as the developer's.
-  - **`fork/e2e`'s runner loses its key press on Claude Code's trust prompt** (R's first part), and its
+  - **The end-to-end runner loses its key press on Claude Code's trust prompt** (R's first part), and its
     README and its MVP judge say so: a run counts no answer to a prompt, by anyone, as part of a green task.
 - **The developer's own acts in a run** (U6's accept, U7's Resume, a setup's Accept) go only through the way the
   developer's own tools reach Shepherdr: a request from a process outside every agent's terminal, by
@@ -1064,7 +1071,7 @@ by phase 2's check before Stable moves up, since Insiders runs only on the Linux
 
 ## 3. Every open issue placed
 
-All 79 open issues in "4 · Core rebuild" on 2026-12-01. "Fixed" means a merged pull request already fixed it: it
+All 79 open issues in "4 · Core rebuild" on 2026-12-01, and #859, filed after. "Fixed" means a merged pull request already fixed it: it
 closes on its "Live since" check (FORK.md), and the layer named keeps its test as a must-keep.
 
 | Issue | What | Placed |
@@ -1124,6 +1131,7 @@ closes on its "Live since" check (FORK.md), and the layer named keeps its test a
 | #821 | Archived tasks stay in the live list | Layer 5 (PR #826 held; redone there) |
 | #827, #828, #829, #846, #844, #830, #831, #832, #833, #834, #847, #837, #835, #845, #836, #838, #839, #840 | The layers | Layers 1 to 18, in that order |
 | #848 | Stable and Insiders | The precondition |
+| #859 | One project, one layout: fold the fork's own files into the repo | One mechanical change after this plan and #848's spec, before any foundation layer's next pull request ([the preconditions](#2-the-layers-in-order)) |
 | #841 | Stop syncing with upstream | Done (#849 merged); closes on its Live check |
 | #773 | Agentic Shepherdr | The parent of layers 16 and 17; open until both land |
 | #774 | Trustworthy agent communication | The parent of the communication layers; holds the decisions; open until the finish line |
@@ -1164,7 +1172,7 @@ the ones that fit, and its design note says which it used:
 
 | Work | Skills |
 |---|---|
-| Every layer's design note (step 3) | **codebase-design** for its modules, interfaces, ports and adapters; **domain-modeling** for one word per thing, writing new words and decisions where this repo keeps them: the person's words in `templates/assistant.md` ("The person's words") and docs/develop.md's Rules, the destination's in VISION.md's Words (on the developer's yes), a hard-to-undo choice in the area's spec under `fork/specs/` or a comment at the code (AGENTS.md, "Built to last") |
+| Every layer's design note (step 3) | **codebase-design** for its modules, interfaces, ports and adapters; **domain-modeling** for one word per thing, writing new words and decisions where this repo keeps them: the person's words in `templates/assistant.md` ("The person's words") and docs/develop.md's Rules, the destination's in VISION.md's Words (on the developer's yes), a hard-to-undo choice in the area's spec beside this plan or a comment at the code (AGENTS.md, "Built to last") |
 | Its code (step 5) | **tdd**: tests first, through the interface |
 | A bug met on the way | **diagnosing-bugs**, its feedback loop first |
 | A design question words can't settle | **prototype**, thrown away after |
@@ -1186,7 +1194,7 @@ For each layer:
    from the table (as the task's own values), and names what runs beside it.
 2. **Read again.** The builder re-reads its files on main, the issue's comment "What this step must take in", the
    design specs' parts it names, and any pull request merged since this plan that touched its area.
-3. **Design note.** The builder writes `fork/specs/layers/<n>-<name>.md`, at most a few hundred lines: the
+3. **Design note.** The builder writes `layers/<n>-<name>.md` beside this plan, at most a few hundred lines: the
    interface (calls, promises, errors, order rules), its ports and adapters, the files it owns and deletes, its
    switch, each must-add mapped to a named test, the numbers it will measure, how records migrate, the library
    choice confirmed with versions, and what it leaves out. Where it differs from this plan, it says so and why.
@@ -1309,7 +1317,7 @@ tests, that grows task by task.
 | A layer's proof day | The use cases the layer names that the week's tasks have not passed on its exact tag | Those tasks only |
 | Every 15 minutes while a layer has a shadow | Shadow mode (below) | None |
 | From phase 2 | **Dogfooding:** Shepherdr's own work, this rebuild among it, runs on Insiders. Before phase 2 it runs on Stable, and Insiders' daily use is the notes app | None extra |
-| Before Stable moves (phase 2's promote, at the checkpoint and each move after it) | The six `fork/e2e` setups on the exact tag, every use case the changed layers name, and the rollback with its down steps after writes for every writer that moved; then phase 2's check on the real pair. A setup reported as skipped is not a pass | Those use cases only |
+| Before Stable moves (phase 2's promote, at the checkpoint and each move after it) | The end-to-end runner's six setups on the exact tag, every use case the changed layers name, and the rollback with its down steps after writes for every writer that moved; then phase 2's check on the real pair. A setup reported as skipped is not a pass | Those use cases only |
 
 **Fault tests** use real processes, never a mock of one, and each fault hits the process that owns that boundary
 on a throwaway core:
