@@ -55,7 +55,11 @@ class FakeGH:
             nodes = [{"oid": sha, "message": self.test.git(self.test.main, "log", "-1", "--format=%B", sha),
                       "statusCheckRollup": None if self.checks.get(sha) is None else {"contexts": {"nodes": self.checks[sha]}}}
                      for sha in shas]
-            return True, json.dumps({"data": {"repository": {"ref": {"target": {"history": {"nodes": nodes}}}}}}), ""
+            # the deeper read: only whether each commit has any check (GitHub gives no rollup for a commit without)
+            deep = self.test.git(self.test.main, "rev-list", f"--max-count={main_breaks.SEEN}", "main").split()
+            seen = [{"statusCheckRollup": {"state": "SUCCESS"} if self.checks.get(sha) else None} for sha in deep]
+            return True, json.dumps({"data": {"repository": {"ref": {"target": {
+                "history": {"nodes": nodes}, "seen": {"nodes": seen}}}}}}), ""
         if "isInMergeQueue" in query:
             n = int(next(x for x in a if x.startswith("n="))[2:])
             q = self.queue[n]
@@ -210,20 +214,76 @@ class TheHold(Base):
         self.assertEqual(settings_mod.DEFAULTS["tasks"][main_breaks.KEY], main_breaks.DEFAULT)
         self.assertEqual(main_breaks.DEFAULT, "hold")
 
-    def test_one_read_per_pass_and_a_merge_into_main_reads_again(self):
+    def test_each_green_decision_reads_again_and_sees_a_red_change_in_the_same_pass(self):
         self.main_commit("green", run("check", "SUCCESS", 5))
+        reads = lambda: len([c for c in self.gh.calls if any("statusCheckRollup" in x for x in c)])  # noqa: E731
+        other = dict(self.task, id=2, pr={"number": 8, "repo": "o/r"})
+        self.store.data["tasks"].append(other)
+        self.assertTrue(self.merge()[0])
+        # within the same pass someone else's push breaks main: the next decision reads it, never the green one
+        self.main_commit("broken by a push from elsewhere", run("check", "FAILURE", 7))
+        ok, err, held = self.merge(other)
+        self.assertEqual((ok, held), (False, True), err)
+        self.assertEqual(reads(), 2, "a green answer is never reused")
+        self.assertEqual(len(self.gh.merges()), 1)
+
+    def test_a_hold_is_shared_within_a_pass_and_a_merge_into_main_reads_again(self):
+        self.main_commit("broken", run("check", "FAILURE", 7))
         reads = lambda: len([c for c in self.gh.calls if any("statusCheckRollup" in x for x in c)])  # noqa: E731
         other = dict(self.task, id=2, pr={"number": 8, "repo": "o/r"})
         self.store.data["tasks"].append(other)
         self.merge()
         self.merge(other)
-        self.assertEqual(reads(), 1, "one read in one pass")
-        main_breaks.forget(self.store, "main")   # Herdr merged into main (github.watch_main)
+        self.assertEqual(reads(), 1, "a red read is shared in one pass: it only holds")
+        main_breaks.forget(self.store, "main")   # Shepherdr merged into main (github.watch_main)
         self.merge(other)
         self.assertEqual(reads(), 2)
         self.next_pass()
         self.merge(other)
         self.assertEqual(reads(), 3, "never kept across passes")
+
+    def test_a_skip_ci_commit_s_own_failure_still_holds(self):
+        """[skip ci] skips GitHub's push runs, but a run started by hand on that commit can still fail there"""
+        self.main_commit("green", run("check", "SUCCESS", 5))
+        self.main_commit("docs only [skip ci]", run("check", "FAILURE", 8))
+        ok, err, held = self.merge()
+        self.assertEqual((ok, held), (False, True), err)
+        self.assertRegex(err, r"^Waits: main is red since \d\d:\d\d \(check\)$")
+        self.assertEqual(self.task["base_wait"]["url"], RUN.format(8))
+        self.next_pass()
+        self.main_commit("more docs [skip ci]", run("check", None, 9, status="IN_PROGRESS"))
+        self.assertTrue(self.merge()[2], "still being checked holds too")
+
+    def test_a_green_status_never_hides_a_failed_check_run_of_the_same_name(self):
+        status = {"__typename": "StatusContext", "context": "check", "state": "SUCCESS",
+                  "targetUrl": "https://ci.example.org/1", "createdAt": "2026-12-01T10:05:00Z"}
+        self.main_commit("broken", run("check", "FAILURE", 7, at="2026-12-01T10:00:00Z"), status)
+        ok, err, held = self.merge()
+        self.assertEqual((ok, held), (False, True), err)
+        self.assertEqual(self.task["base_wait"]["url"], RUN.format(7))
+        # nor another app's green check run of the same name
+        self.next_pass()
+        theirs = dict(run("check", "SUCCESS", 9, at="2026-12-01T10:10:00Z"), checkSuite={"app": {"slug": "other-ci"}})
+        mine = dict(run("check", "FAILURE", 8), checkSuite={"app": {"slug": "github-actions"}})
+        self.main_commit("broken again", mine, theirs)
+        self.assertTrue(self.merge()[2])
+
+    def test_a_base_with_ci_further_back_than_the_newest_commits_still_holds(self):
+        """Seven empty pushes after the last checked commit: the deeper read still finds its CI, on a fresh store"""
+        self.gh.required = []
+        self.main_commit("green", run("check", "SUCCESS", 5))
+        for i in range(main_breaks.DEPTH + 1):
+            self.main_commit(f"pushed {i}")
+        self.assertNotIn("ci", main_breaks.place(self.store, "main"), "never seen here before")
+        ok, err, held = self.merge()
+        self.assertEqual((held, err), (True, "Waits: main's newest commit has no checks on GitHub yet"))
+
+    def test_an_outside_ci_s_failure_links_its_run_on_github(self):
+        outside = dict(run("check", "FAILURE", 7), detailsUrl="https://ci.example.org/build/7",
+                       url="https://github.com/o/r/runs/77")
+        self.main_commit("broken", outside)
+        self.merge()
+        self.assertEqual(self.task["base_wait"]["url"], "https://github.com/o/r/runs/77")
 
 
 class TheQueue(Base):
@@ -264,8 +324,8 @@ class TheQueue(Base):
         self.assertEqual(took, [False, False])
         self.assertIn("couldn't take it out of the merge queue", report["github_error"][0])
         line = agents.ready_wait(self.task, [])
-        self.assertRegex(line, r"^Waits: main is red since \d\d:\d\d \(check\)\. Still in GitHub's merge queue: Shepherdr "
-                               r"couldn't take it out$")
+        self.assertRegex(line, r"^Still in GitHub's merge queue: Shepherdr couldn't take it out\. "
+                               r"Waits: main is red since \d\d:\d\d \(check\)$", "the refusal first: a row cuts its line short")
         self.assertTrue(self.task["merge_queued"])
         # GitHub takes it out at the next pass: the row says only the hold
         self.gh.refuse = set()

@@ -20,11 +20,10 @@ on:
   # no paths-ignore here: a docs-only pull request must report a check too, or it could never merge
   pull_request:
     branches: [main]
+  # no paths-ignore on main either (dmalis/shepherdr#730): every commit on main reports Check, so a docs-only merge
+  # neither holds every task's merge (no checks yet) nor hides the red Check of the commit before it
   push:
     branches: [main]
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
   workflow_dispatch:
 
 concurrency:

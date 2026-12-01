@@ -140,7 +140,7 @@ export function readyWait(task, live = []) {
   if (task.merge_requested && live.length) return "Merging";
   // dmalis/shepherdr#730: its base is red and GitHub refused to take it out of its merge queue: said until it's out
   // (shepherdr-task's main_breaks.queue_line)
-  if (task.unqueue_failed && task.base_wait?.line) return `${task.base_wait.line}. ${UNQUEUE_FAILED}`;
+  if (task.unqueue_failed && task.base_wait?.line) return `${UNQUEUE_FAILED}. ${task.base_wait.line}`;  // the refusal first: a row cuts its line short
   if (task.merge_queued && task.pr) return "In GitHub's merge queue";
   // dmalis/shepherdr#730: On hold leaves Ready, its why on its row
   const held = onHoldLine(task);

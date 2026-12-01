@@ -70,7 +70,7 @@ test("On hold says why, on its own commit only", () => {
 test("a refused withdrawal from the merge queue says the base's wait and that it's still queued", () => {
   const t = { state: "ready", pr: { number: 3 }, merge_queued: true, auto_merge: "checks", base_wait: { line: "Waits: main is red since 14:05 (check)" } };
   expect(readyWait(t)).toBe("In GitHub's merge queue");
-  expect(readyWait({ ...t, unqueue_failed: true })).toBe(`Waits: main is red since 14:05 (check). ${UNQUEUE_FAILED}`);
+  expect(readyWait({ ...t, unqueue_failed: true })).toBe(`${UNQUEUE_FAILED}. Waits: main is red since 14:05 (check)`);
   expect(UNQUEUE_FAILED).toBe("Still in GitHub's merge queue: Shepherdr couldn't take it out");
 });
 
