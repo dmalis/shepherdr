@@ -5,7 +5,8 @@
 project's Assistant for work, and one for an agent reading and changing any of Shepherdr's own settings. Agents and
 Codex build it slice by slice. Each slice is its own pull request, "Part of" its issue. This file changes no code.
 
-**File:line references are to main at `a87b8052`.** Lines move. A slice re-reads its files first, and names the
+**File:line references are to main at `cbebd2858`,** rechecked on 2026-12-01
+([the recheck](#the-recheck-2026-12-01)). Lines move. A slice re-reads its files first, and names the
 function, not only the line. `T/` is `mods/tasks/bin/shepherdr_task/`.
 
 **The person's words, the reason for it:**
@@ -37,6 +38,8 @@ No change applies on an agent's word alone. Stricter and looser are the same, an
   agent makes a new one.
 - **The person's command in chat** applies a proposal only when it names that setting and that value plainly.
   Anything less plain becomes a card with the exact proposal, through Needs, for the person's tap.
+- **The card has three answers:** Approve, Deny, or Don't ask again. Each can be undone later
+  ([the card](#the-card-approve-deny-or-dont-ask-again)).
 - **#617's path stays** for a task's guarded switches (Review, Review rounds, Merge, Who decides, When review isn't
   fully green) until its replacement is shown to keep the same promise (Part 2, "What moves behind it").
 - **What isn't a setting stays as it is.** An agent's own work on tasks and schedules through `shepherdr-task` (add a
@@ -48,12 +51,45 @@ No change applies on an agent's word alone. Stricter and looser are the same, an
 
 **Contents**
 
-1. [The words](#the-words)
-2. [Part 1: Asks between projects](#part-1-asks-between-projects)
-3. [Part 2: Every setting by talking](#part-2-every-setting-by-talking)
-4. [The order, with the first plan](#the-order-with-the-first-plan)
-5. [Codex's view](#codexs-view)
-6. [Nothing that risks a ban](#nothing-that-risks-a-ban)
+1. [The recheck (2026-12-01)](#the-recheck-2026-12-01)
+2. [The words](#the-words)
+3. [Part 1: Asks between projects](#part-1-asks-between-projects)
+4. [Part 2: Every setting by talking](#part-2-every-setting-by-talking)
+5. [The order, with the first plan](#the-order-with-the-first-plan)
+6. [Codex's view](#codexs-view)
+7. [Nothing that risks a ban](#nothing-that-risks-a-ban)
+
+## The recheck (2026-12-01)
+
+This plan was written at `a87b8052`. It was read again against main at `cbebd2858`, with
+[deep-modules.md](deep-modules.md#the-recheck-what-changed-and-the-persons-decisions)'s recheck. What that changed:
+
+- **Nothing of either part is built.** No `project_asks`, no `tasks.takes_asks`, no schema, no `effective`, no
+  `setting` command and no change record exist on main. Every "today" line was checked and its file:line corrected
+  in place.
+- **One claim was false and is removed:** that `landing.not_green_of` takes loose spellings the app shows as unset.
+  It is strict now (`T/landing.py:97`). Loose spellings are taken only at `--set` (`T/settings.py:621-623`).
+- **"Ask" was built twice since, so Part 1's word in code is the two words, `project_ask`.** A worker's typed ask
+  (`shepherdr-task ask`, #592) and the Assistant's own question to the person (#756) both landed. With an agent's
+  own question card and an Assistant's `tell-assistant` message, "ask" already means four things. Part 1's command
+  is `shepherdr-task project-ask`, never `asks`, which is one letter from the worker's.
+- **The person's new words on settings** (below) add three things to Part 2: a lean list
+  ([The settings, lean](#the-settings-lean)), a card with three answers, and an undo for each answer.
+- **The fork becomes a product** ([the unfork point](deep-modules.md#the-unfork-point)). "Upstream cost" no longer
+  shapes either part: the schema covers every key from its first slice, and the templates take their lines directly.
+  The cost lines stay as history.
+- **The order is deep-modules.md's three lanes** ([the order](#the-order-with-the-first-plan)). The settings' read
+  side moves from last to first.
+- **`fork/specs/communication.md` now designs Delivery,** how a question travels, and how the proposal's card and
+  its undo travel. Where this plan says Delivery, it needs three things from it: an id per message, `state(id)`, and
+  the at-rest gate. That spec settles the rest.
+
+The person's words for Part 2, from 2026-12-01:
+
+> I don't want to go overboard with the settings: check them, remove what we don't need and add what's missing, and
+> make sure I can change all the settings with the agent as well, and the agent can propose changes. I should get the
+> card to approve or deny, or even "don't remind me again" if something like this happens. And of course I need a way
+> to undo this.
 
 ## The words
 
@@ -61,15 +97,19 @@ This plan uses deep-modules.md's words ([The words](deep-modules.md#the-words)):
 adapter, leverage, locality and the deletion test. Each part has the same fields as a candidate there: Files,
 Problem, Solution, Benefits, Upstream cost, Strength and Order. Upstream cost is upstream commits in 60 days to the
 files a slice would touch, over both the current path and its name before the 3.2.27 rename. A new fork-only file
-costs 0.
+costs 0. **From the unfork point it counts for nothing:** each Upstream cost section below is kept as history, with
+what changes once it is gone.
 
-Two words of its own:
+Three words of its own:
 
-- **Project ask** (in the code, an **ask**; to the person, a **request from another project**): one project's
-  Assistant asking another project's Assistant for work its project needs. It is never a worker's typed ask
-  (`shepherdr-task ask`), which stays within one project.
+- **Project ask** (in the code, always both words, `project_ask`; to the person, a **request from another
+  project**): one project's Assistant asking another project's Assistant for work its project needs. It is never a
+  worker's typed ask (`shepherdr-task ask`), which stays within one project, and never the Assistant's own question
+  to the person.
 - **Proposal:** one exact settings change, or action, that an agent asks for: the operation, the scope, the value and
   the revision it read. It applies once, on the person's command in chat or their tap.
+- **Standing answer:** the person's "Don't ask again" to a proposal: no agent proposes that setting in that place
+  again until the person lifts it.
 
 ## Part 1: Asks between projects
 
@@ -80,23 +120,23 @@ An Assistant can write to another project's Assistant, on this machine or anothe
 - **Who is there:** `shepherdr-task assistants` (`T/machines.py:1333`) lists every live Assistant reachable from here,
   from `directory()` (`T/machines.py:1319`): `{target, machine, route, address, space, space_name, folder}`. A target is
   a terminal (`vm-demo/t3`), not a project.
-- **Sending:** `shepherdr-task tell-assistant <target> "<text>"` (`T/cli.py:833-874`, `cmd_tell` at
-  `T/machines.py:1750`) wraps the text in `<shepherdr-assistant from= machine= space= can-reply= [task=]>`
-  (`_peer_message`, `T/machines.py:1483`) and calls `tell()` (`T/machines.py:1490`).
-  - On this machine it goes through `news.send_or_hold` (`T/news.py:1036`): sent while the Assistant rests, held while
-    it works, asks something or the person writes to it, and sent by `held_pass` (`T/news.py:1061`) when it is free.
+- **Sending:** `shepherdr-task tell-assistant <target> "<text>"` (`T/cli.py:886`, `cmd_tell` at
+  `T/machines.py:1754`) wraps the text in `<shepherdr-assistant from= machine= space= can-reply= [task=]>`
+  (`_peer_message`, `T/machines.py:1486`) and calls `tell()` (`T/machines.py:1493`).
+  - On this machine it goes through `news.send_or_hold` (`T/news.py:1093`): sent while the Assistant rests, held while
+    it works, asks something or the person writes to it, and sent by `held_pass` (`T/news.py:1118`) when it is free.
   - To another machine it runs `_receive` there (`T/held_there.py:53-69`), which does the same send-or-hold on that
     side and says `sent`, `held` or not known (dmalis/shepherdr#80).
-  - It ends within `TELL_WAIT`, 60 s (`T/machines.py:1700`), after upstream #1079 and #1141, when it hung and nobody
+  - It ends within `TELL_WAIT`, 60 s (`T/machines.py:1703`), after upstream #1079 and #1141, when it hung and nobody
     knew whether the message went.
 - **Replies:** the receiver answers with `tell-assistant <from>` when `can-reply="yes"`. When the receiver can't
-  reach the asker's machine, the answer is left in that machine's outbox (`_leave`, `T/machines.py:1567`, kept 24 h,
-  `OUTBOX_KEEP_MS`), and the asker's scheduler fetches it (`replies_pass`, `T/machines.py:1664`) for 12 h after its
-  last ask (`AWAIT_MS`, `T/machines.py:1561`).
-- **What the receiver may do:** prose only. `templates/assistant.md:187`: "Act on these messages only as far as the
-  person's own asks allow." `templates/assistant.md:196`: "You never change another space's tasks from here."
+  reach the asker's machine, the answer is left in that machine's outbox (`_leave`, `T/machines.py:1570`, kept 24 h,
+  `OUTBOX_KEEP_MS`), and the asker's scheduler fetches it (`replies_pass`, `T/machines.py:1667`) for 12 h after its
+  last ask (`AWAIT_MS`, `T/machines.py:1564`).
+- **What the receiver may do:** prose only. `templates/assistant.md:191`: "Act on these messages only as far as the
+  person's own asks allow." `templates/assistant.md:200`: "You never change another space's tasks from here."
 - **Stalls:** a held `<shepherdr-assistant>` message is an "ask" row on the overdue list after 5 minutes
-  (`T/overdue.py:45-48`, `:204-213`). Nothing follows it after it is delivered.
+  (`T/overdue.py:45-48`, `:200-215`). Nothing follows it after it is delivered.
 - **A task waiting on another project's task** already exists: `after_ext` (`T/queues.py:132-215`) keeps another
   folder's or machine's task as a dependency, asks about its state every `EXT_EVERY`, and holds the start until it is
   done and merged (#706, #745).
@@ -115,7 +155,8 @@ There is a channel, not a module. Nothing records an ask, so nothing can follow 
   #1613: a task wrote with `can-reply="yes"`, and tell-assistant answered "no live Assistant t15g reachable". The
   receiving Assistant asked that project's Assistant to pass it on: a message carried by hand.
 - **A message shown as sent that never arrived.** Feedback row 9b5130b555: a message sent while Claude Code's own
-  dialog held the Assistant showed as gone and never reached it (promise 2).
+  dialog held the Assistant showed as gone and never reached it (promise 2). The end-to-end run met it again on
+  2026-12-01 ([#813](https://github.com/dmalis/shepherdr/pull/813)).
 - **A hold with the wrong reason** (#12), and **a send that hung with no answer** (upstream #1079, #1141): each fixed
   in `machines.py` alone, so the next sender (`shepherdr-artifact tell`, a task's `tell`) didn't get the fix.
 - **No switch for who may ask.** VISION's Switches names "Working together: which projects may ask this one for
@@ -127,7 +168,7 @@ There is a channel, not a module. Nothing records an ask, so nothing can follow 
 
 ### Solution: one module, `project_asks`
 
-A fork-only Python module, `T/project_asks.py`, with its own store beside the task list, `project-asks.json`, under
+A new Python module, `T/project_asks.py`, with its own store beside the task list, `project-asks.json`, under
 the task list's lock. It owns the ask's record on both sides and the rules for moving it. Delivery carries its
 messages and Needs carries its waits and its one question. It never types, never reads a screen and never shapes work.
 
@@ -136,7 +177,8 @@ messages and Needs carries its waits and its one question. It never types, never
 - **`ask(to, need, for_task=None, id=None) -> record`.** The asker's Assistant asks project `to` for `need`.
   - `to` is a project, not a terminal: a space on a machine (`vm-b:shop`), found through `directory()`.
   - The id is minted and written to the asker's record, as `asked` with delivery `pending`, before the first send.
-    The command prints it first. A retry names it (`asks send --id <id>`), and a retry with the same id never makes a
+    The command prints it first. A retry names it (`project-ask send --id <id>`), and a retry with the same id never
+    makes a
     second ask or a second task, on either side.
   - Asked again with the same project, need and task while the first is still open, it returns the open ask instead of
     a new one.
@@ -171,7 +213,8 @@ messages and Needs carries its waits and its one question. It never types, never
 | `done` | the receiver | Its task merged, or the need was met without a task. `words` is the result. It ends here |
 | `withdrawn` | the asker | No longer needed. The receiver's task, if any, is told, never stopped by the asker |
 
-**How it rides on Delivery** (deep-modules.md candidate 4):
+**How it rides on Delivery** (deep-modules.md candidate 4, now designed in `fork/specs/communication.md`; the
+calls below are the first plan's, and that spec's interface replaces them):
 
 - Every move is one envelope through `deliver(id, to, envelope, when)`, with the ask's `id:gen` as Delivery's id, so a
   retry after a lost answer is never acted on twice (promise 2, #598).
@@ -185,11 +228,12 @@ messages and Needs carries its waits and its one question. It never types, never
   records settle against each other, not against Delivery:
   - Each side's moves are numbered (`gen`), and each side keeps the highest number it has heard from the other
     (`heard`).
-  - The asker's scheduler asks the receiver's record directly, `shepherdr-task _asks --state <id>` over the same hops,
+  - The asker's scheduler asks the receiver's record directly, `shepherdr-task _project-ask --state <id>` over the
+    same hops,
     while the ask is open and its `heard` is behind. The receiver does the same for the asker's moves (`agree`,
     `withdraw`). This replaces today's outbox for asks.
   - **Nothing is dropped until it is heard.** A move stays in its own side's record until the other side has heard it,
-    with no 12- or 24-hour limit (today's `AWAIT_MS` and `OUTBOX_KEEP_MS`, `T/machines.py:1561-1563`). A closed ask is
+    with no 12- or 24-hour limit (today's `AWAIT_MS` and `OUTBOX_KEEP_MS`, `T/machines.py:1564-1566`). A closed ask is
     kept 30 days after both sides heard its end.
 - The envelope through Delivery is then only the news that something moved. Losing it loses nothing: the next read of
   the other side's record brings the move.
@@ -261,19 +305,20 @@ Each side shows only what it can know. A side with no record yet shows nothing, 
 - The template's prose on acting "only as far as the person's own asks allow" becomes the record's rules plus one
   line per command in `templates/assistant.md`.
 - The asker's hand-written follow-ups, and the overdue list's special case for a held `<shepherdr-assistant>`
-  (`T/overdue.py:204-213`), become one need per open ask.
+  (`T/overdue.py:200-215`), become one need per open ask.
 
-**The commands** (the Assistant's only way in, all in `shepherdr-task`):
+**The commands** (the Assistant's only way in, all under `shepherdr-task project-ask`):
 
-- `asks` lists both sides. `--json` for agents, with `--from-me` and `--to-me`.
-- `asks send <project> "<need>" [--for <task>] [--id <id>]` raises an ask. It writes the record and prints its id
+- `project-ask list` lists both sides. `--json` for agents, with `--from-me` and `--to-me`.
+- `project-ask send <project> "<need>" [--for <task>] [--id <id>]` raises an ask. It writes the record and prints its id
   before it sends, so a send that dies or times out still leaves the id. Run again with `--id <id>`, it retries that
   ask: the same record, never a second one. Its exit and its `--json` say whether the send went, was held, or is
   unknown.
-- `asks take <id> [--task <ref>]`, `asks propose <id> "<other way>"`, `asks decline <id> "<why>"` and
-  `asks done <id> "<result>"` are the receiver's moves.
-- `asks agree <id>` and `asks withdraw <id>` are the asker's moves.
-- `asks answer <id> "<the developer's answer>"` records the developer's answer to the one question.
+- `project-ask take <id> [--task <ref>]`, `project-ask propose <id> "<other way>"`,
+  `project-ask decline <id> "<why>"` and
+  `project-ask done <id> "<result>"` are the receiver's moves.
+- `project-ask agree <id>` and `project-ask withdraw <id>` are the asker's moves.
+- `project-ask answer <id> "<the developer's answer>"` records the developer's answer to the one question.
 
 **Tests at the interface:** one state machine, tested through `ask`, `move`, `settle` and `asks` alone:
 
@@ -290,8 +335,8 @@ proves the cross-machine path.
 
 ### Files
 
-- New, fork-only: `T/project_asks.py`, its store `project-asks.json`, `test/test_project_asks.py`.
-- Changed: `T/cli.py` (the `asks` commands), `T/machines.py` (the reply address; `_receive` checks the switch),
+- New: `T/project_asks.py`, its store `project-asks.json`, `test/test_project_asks.py`.
+- Changed: `T/cli.py` (the `project-ask` commands), `T/machines.py` (the reply address; `_receive` checks the switch),
   `T/held_there.py` (`_receive` writes the record; an ask never falls back to a plain send), `T/overdue.py` (the
   row reads the need), `T/queues.py` (`taken` sets `after_ext`),
   `templates/assistant.md` (one line per command), `docs/settings.md` (the switch row).
@@ -306,21 +351,26 @@ proves the cross-machine path.
 - **The deletion test:** delete `project_asks` and every Assistant writes its own follow-ups, retries and "who asks
   the developer" rule in prose. That is today, and those are today's failures.
 
-### Upstream cost
+### Upstream cost (history)
 
-machines.py 28, cli.py 54, templates/assistant.md 59, queues.py 7, held_there.py 0, overdue.py 0, project_asks.py 0
-(new). Keep the change in upstream files to call sites, and put the record and its rules in the fork-only file.
-`templates/assistant.md` gets its lines through `assistant_settings.rows`, as `asks.py` does (`T/asks.py:25-40`), so
-upstream's template stays as it is.
+The first plan's measure: machines.py 28, cli.py 54, templates/assistant.md 59, queues.py 7, held_there.py 0,
+overdue.py 0, project_asks.py 0 (new). It kept the change in upstream files to call sites, and gave
+`templates/assistant.md` its lines through `assistant_settings.rows`, as `asks.py` does (`T/asks.py:25-40`), so
+upstream's template stayed as it was.
+
+**Once unforked:** the template is ours, whole, and the commands' lines are written in it. Whether a running
+Assistant still learns a new line through `assistant_settings.rows` is `communication.md`'s to say. The record and
+its rules stay in one file because that is the module, not because the file is ours alone.
 
 ### Strength
 
-**Strong.** It is the vision's first line ("Projects work together"), it has real failures, and its core is
-fork-only. It needs Delivery's `id` and `state(id)` to keep promise 2, so it comes after Delivery's first slices.
+**Strong.** It is the vision's first line ("Projects work together"), it has real failures, and it is one new
+file. It needs Delivery's `id` and `state(id)` to keep promise 2, so it comes after Delivery's first slices.
 
 ### Order
 
-After Delivery's outbox and send gate (first plan's order 5). The switch comes first, as #593 says. Its own slices:
+After Delivery's outbox and send gate, in the communication lane (`communication.md` sets where). The switch comes
+first, as #593 says. Its own slices:
 
 1. **The Working together switch,** checked on the receiving side: its schema row (Part 2 step 1, so the app shows
    it), the "None" refusal of plain messages from other projects, and the receiving Assistant's line that work starts
@@ -351,25 +401,27 @@ After Delivery's outbox and send gate (first plan's order 5). The switch comes f
 files before it kept and a checksum, by `service/settings-safe.ts` and `T/settings_safe.py`. It has no record of who
 changed what, or why.
 
-**The app writes almost all of it.** POST `/api/action` calls `Settings.set` (`service/settings.ts:431-570`) or
-`setConfig` (`service/next.ts:263-420`). Both save through `writeSettings` (`service/settings.ts:112`). The service
-then notes the key only, with no value and no one, to personal analytics (`service/main.ts:901`).
+**The app writes almost all of it.** POST `/api/action` calls `Settings.set` (`service/settings.ts:434-571`) or
+`setConfig` (`service/next.ts:293-497`). Both save through `writeSettings` (`service/settings.ts:115`). The service
+then notes the key only, with no value and no one, to personal analytics (`service/main.ts:914`). The voice
+Assistant's `setting` action (`service/voice-tools.ts:962`) takes the same path, as the person.
 
 **An agent can change almost none of it.**
 
-- `shepherdr-task config` (`T/cli.py:682`, `cmd_config` at `T/commands.py:2169`) only reads. It prints each value and
+- `shepherdr-task config` (`T/cli.py:729`, `cmd_config` at `T/commands.py:2295`) only reads. It prints each value and
   its source.
 - Only two commands write the file:
-  - `triage set` (`T/triage.py:140-166`), refused in any agent terminal (`T/triage.py:1361`);
-  - `analytics on|off` (`T/analytics.py:464-485`), which no person-only check stops.
-- One task's switches change with `add|edit --set` (`SET_KEYS`, `T/settings.py:525`, `set_task` at `:574`). The guarded
-  ones become requests (`T/overrides.py:26`, `check_edit` at `:159`, `request` at `:245`, `confirm` at `:273`).
+  - `triage set` (`write_key`, `T/triage.py:142`), refused in any agent terminal (`T/triage.py:1361`);
+  - `analytics on|off` (`cmd_analytics`, `T/analytics.py:460-477`), which no person-only check stops.
+- One task's switches change with `add|edit --set` (`SET_KEYS`, `T/settings.py:528`, `set_task` at `:577`). The guarded
+  ones become requests (`GUARDED`, `T/overrides.py:26`, `check_edit` at `:159`, `request` at `:245`, `confirm` at
+  `:273`).
 
 **What only the app can do today:**
 
 | Area | Settings and actions with no command an agent can run |
 |---|---|
-| Tasks, for a repo or Everywhere | Every `tasks.*` row as a default (Review, Review rounds, Must fix, Merge, Proof, Who decides, When review isn't fully green, Ask me first for, Ask me after, vision and vision changes); base branch, branch names, notes, extra flags, `automations.enabled` |
+| Tasks, for a repo or Everywhere | Every `tasks.*` row as a default (Review, Review rounds, Must fix, Merge, Proof, Who decides, When review isn't fully green, Ask me first for, Ban risk, When main breaks, Build to last, Ask me after, vision and vision changes); base branch, branch names, notes, extra flags, `automations.enabled` |
 | Agents | Which agent, model, effort and speed each role runs on (`role.*`, `agents.*`); Codex permissions; Reactions, Suggestions and Feedback; the feedback repo; Instructions templates |
 | Machines | Start limits for memory, load and disk; low priority; worker memory; which machine is home; the old machine |
 | Plugins | Each plugin on or off (`plugins_off`) |
@@ -383,21 +435,22 @@ then notes the key only, with no value and no one, to personal analytics (`servi
 
 | Button | Where | Undone by |
 |---|---|---|
-| Close, Reset an Assistant, Restart, Restart all | A chat's or a space's menu (`service/actions.ts:661-667`, `:710-716`) | Nothing: the conversation restarts. Reset starts a fresh one |
-| Update an agent | A chat's menu (`service/actions.ts:656-660`) | Nothing: the CLI is updated on its machine |
-| Commit a space's folder | A space's menu (`service/actions.ts:725-730`) | A new commit that reverts it, never a rewrite |
-| Send now, or take back a queued message | The queued message (`service/actions.ts:717-724`) | Nothing: sent is sent |
-| Yes or no to an agent's request on a task | Its card (`service/actions.ts:1007-1016`, #617) | A new request the other way |
+| Close, Reset an Assistant, Restart, Restart all | A chat's or a space's menu (`service/actions.ts:626`, `:663`, `:699-719`) | Nothing: the conversation restarts. Reset starts a fresh one |
+| Update an agent | A chat's menu (`service/actions.ts:658`) | Nothing: the CLI is updated on its machine |
+| Commit a space's folder | A space's menu (`service/actions.ts:728`) | A new commit that reverts it, never a rewrite |
+| Send now, or take back a queued message | The queued message (`service/actions.ts:720`) | Nothing: sent is sent |
+| Yes or no to an agent's request on a task | Its card (`service/actions.ts:1024`, #617) | A new request the other way |
 | Archive or remove a space | A space's menu | Archive: restore. Remove: nothing |
 
-**And what is the device's own,** kept in that browser's storage (`shepherdr.ui`, `web/src/appearance.tsx:85-113`):
+**And what is the device's own,** kept in that browser's storage
+(`shepherdr.ui`, `web/src/kernel.ts:404`, and `web/src/prefs.ts`):
 theme, zoom, chat text size, chat width, the side panels, motion, haptics and sounds, keep the screen on, and the
 device's alert level and topics. No agent can reach a device's browser storage, and this plan doesn't give it a way:
 they stay the device's, changed on the device.
 
-**Who is asking** is decided in three places: `in_agent_terminal()` (`T/feedback_page.py:25-31`), `kind(labels)`
-(`T/overrides.py:81-90`, the person, the Assistant or an agent), and `refusal(argv)` (`T/overrides.py:98-125`), called
-before parsing (`T/cli.py:214`). Each says it "stops mistakes, not a determined agent". The app's own actions run as
+**Who is asking** is decided in three places: `in_agent_terminal()` (`T/feedback_page.py:25`), `kind(labels)`
+(`T/overrides.py:81`, the person, the Assistant or an agent), and `refusal(argv)` (`T/overrides.py:98`), called
+before parsing (`T/cli.py:227`). Each says it "stops mistakes, not a determined agent". The app's own actions run as
 the person.
 
 ### Problem
@@ -408,9 +461,12 @@ the person.
 - **A yes in one place doesn't reach the other.** Feedback row feecd36181: the person's yes on the Assistant's
   question card can't merge a task held for their own Accept, and accept from the Assistant's terminal is refused.
   It takes two taps.
-- **The layer merge is written six times** (deep-modules.md candidate 7): the CLI and the app disagree on a value.
-  #693, #640 and #527 were such failures, and `landing.not_green_of` takes loose spellings that the app shows as
-  unset.
+- **The layer merge has no one home** (deep-modules.md candidate 7): it is spread over about 16 functions in Python
+  and 11 in TypeScript, so the CLI and the app can disagree on a value. #693, #640 and #527 were such failures.
+- **Too many settings, kept unevenly.** About 75 keys. About 20 have no row, seven are ignored and still carried,
+  and several pairs say one thing twice ([The settings, lean](#the-settings-lean)).
+- **A proposal has two answers and no memory.** #617's card is yes or no. The person can't say "not this, and don't
+  bring it up again", so the same proposal can come back, and no answer can be turned back.
 - **What applies isn't always shown.** Feedback row 98fb34576b: What applies here hides a Base branch set for a plain
   folder.
 - **Rows that promise what nothing does.** Feedback row 30f8cda57e: Settings' Backup agent row promises something
@@ -423,12 +479,70 @@ the person.
 - **The tap is not proof of the person** (#274): the app's yes can't be told apart from an agent that holds the
   service token. Feedback row cd986bab0b.
 
+### The settings, lean
+
+The person's ask: "check them, remove what we don't need and add what's missing". Counted on main at `cbebd2858`:
+
+- **About 75 keys,** or about 100 with the plugin switches. About 24 are this fork's own. About 20 have no row in
+  the app.
+- **Five places a value can sit:** Everywhere, a repo, a space, the task's own `--set`, and this device.
+- **Four ways to change one without the app:** `--set` (only `SET_KEYS`), `triage set`, the voice Assistant's
+  `setting` action, and editing the file by hand.
+
+The lists below are the recommendation. The person settles them
+([decision 4](deep-modules.md#decisions-for-the-person)); each removal is its own small slice, with a test that
+nothing reads the key.
+
+**Remove: about 15 keys.**
+
+| Key | Why it can go |
+|---|---|
+| `tasks.final_check`, `tasks.assistant_rounds` | Retired by #730. They are read only for a task made before it, and go with that path once no such task is open |
+| `tasks.review_records` | Off means "the agent starts its own reviewer, as before". The Review ledger has one way to start and record a reviewer, so the old way goes with its rebuild |
+| `automations.enabled` | The Schedules plugin switch says the same, and both are checked (`T/automations.py:322`) |
+| `agents.reactions` | The Reactions plugin switch says the same, and both are checked (`T/settings.py:73`). The key can differ by space and has no row, so nobody sets it per space today without editing the file |
+| `agents.feedback_repo` | Its default is still upstream's repo (`T/settings.py:46`). After the unfork point there is one place a report goes, and it is not a setting |
+| `autopilot`, `tasks.max_running`, the add-ons' off list, Notify, `instructions`, `backup.agent`, `star_prompt` | Ignored since 3.2, and still carried in old files (`service/settings.ts:7-8`, `core/settings.js:103`). The Backup agent row still promises what nothing does (Feedback 30f8cda57e) |
+
+With them go `core/settings.js`'s older words for Merge, and the second setter (`setConfig` beside `Settings.set`).
+
+**Fold: fewer rows for the same choices.**
+
+| Today | Becomes |
+|---|---|
+| Reviewers (One, Two, Off) writes `tasks.review_rounds` and `reviewer.agents` (`service/next.ts:393-399`), and Review rounds writes `tasks.review_rounds` too: Off is rounds 0 | One key for who reviews and one for how many rounds, each written by one row |
+| `tasks.vision` (the file's name) and the Project vision plugin switch | One switch: the plugin's, with the file's name as its value |
+| `analytics_off` (`T/analytics.py:85`) and the Analytics plugin switch: two switches for one feature | One switch |
+| Eight rows that each answer "may this merge without me": Merge, Who decides, When review isn't fully green, Ask me first for, Ban risk, Changes to the vision file, Proof, When main breaks | The keys stay. They show as one group under Merge, and the rows Merge makes moot are hidden while it is Wait for my Accept. They are the Merge gate's ordered holds, shown in that order |
+| Alerts set in four places: a space's alerts, the device's level, the device's topics, and Needs' own level | `communication.md`'s to fold, with the red dot |
+
+**No row today: each gets one, or goes.** `tasks.worktrees`, `tasks.base`, `tasks.branch`, `tasks.worktree_root`,
+`tasks.archive_after`, `tasks.accept_command`, `tasks.setup`, `tasks.start_notes`, `tasks.finish_notes`,
+`tasks.claude_flags`, `tasks.codex_flags`, `tasks.issue_required`, `agents.suggestions`, `agents.feedback`,
+`agents.feedback_note` and the `machine.*` keys (docs/settings.md, "Settings from 3.1 with no row"). The schema gives
+each a row under Advanced,
+so each can be read, changed and undone by talking like any other. A default that lives only in the app moves to the
+schema: Ask me after's 5 is in `web/shared/ask-after.ts:10` alone.
+
+**Add: three settings, one record and two fields.**
+
+| What | Why |
+|---|---|
+| Brief review before start (#618) | One key and one hold in the Start gate, not a new path |
+| Presets (#603) | A named set of values, applied as one change with one undo |
+| A task agent's permission mode (Feedback c5baf01346) | The person can't choose it today |
+| The standing answers: what the person said not to ask again | A record beside the changes, not a key ([the card](#the-card-approve-deny-or-dont-ask-again)) |
+| Where a value comes from (#602), and enforced or advice (#588) | Two fields of every schema row, not settings |
+
+**Looked at and not added:** a merge method switch and snooze lengths. Nothing the person said or the run found
+asks for either.
+
 ### Solution: one command over Effective settings
 
 Part 2 builds deep-modules.md's candidate 7, **Effective settings**, and puts one agent-facing command and one record
 in front of it. Three pieces, each one file in each language, both reading one schema.
 
-**1. The schema: `lib/settings-schema.json`** (fork-only, read by Python and TypeScript):
+**1. The schema: `lib/settings-schema.json`** (new, read by Python and TypeScript):
 
 - One row per setting: key, scopes (Everywhere, machine, repo, space, task), type and allowed values, aliases, the
   default, the words the app shows, and `proposable`: false for what Shepherdr's guard already refuses an agent
@@ -441,7 +555,8 @@ in front of it. Three pieces, each one file in each language, both reading one s
 
 **2. The module: `effective`** (`T/effective.py`, and its twin `service/effective.ts`):
 
-- `effective(subject, key) -> (value, scope, source, kept_from)`, as candidate 7 says.
+- `effective(s, subject, key) -> (value, source, kept_from)`, as candidate 7 says. `source` names the place the
+  value sits (the task, its brief, a repo, a space, Everywhere or the default).
 - `change(subject, key, value, by, how, command=None, rev=None) -> change | proposal`. It is **the only writer of the
   settings file**, through `settings_safe` in each language. `rev` is the revision the caller read: if the file moved
   since, the change is refused, never applied on top.
@@ -453,9 +568,11 @@ in front of it. Three pieces, each one file in each language, both reading one s
   - **The one rule:** it writes when `by` is the person, or when `how` is a command bound to this exact change and not
     used before. Otherwise it keeps a **proposal** for the person's tap, the same shape as a task's `override_asks`
     (#617), now for any subject.
-- `apply(proposal_id, by, how) -> change` applies a kept proposal on the person's tap, once, and only at the revision
-  it names.
-- `changes(subject=None, key=None) -> [change]` and `undo(change_id, by, how) -> change` read and turn back the record.
+- `answer(proposal_id, answer, by, how) -> change | None` records the person's answer to a kept proposal, once:
+  `approve` applies it, and only at the revision it names; `deny` closes it; `never` closes it and keeps a standing
+  answer ([the card](#the-card-approve-deny-or-dont-ask-again)). It was `apply` in the first plan.
+- `changes(subject=None, key=None) -> [change]` and `undo(change_id, by, how) -> change` read and turn back the record,
+  answers and standing answers included.
 
 **3. The record: `settings-changes.jsonl`**, beside the settings file, one line per change:
 
@@ -465,7 +582,10 @@ in front of it. Three pieces, each one file in each language, both reading one s
  "words": "let shop merge on its own once checks pass", "message": "<the person's message id>", "undo_of": null}
 ```
 
-**The file and its record can't disagree.** Two languages write today, and `service/sync.ts:122-158` merges and writes
+A proposal and its answer are lines of the same record: who proposed, their words, the answer (`approve`, `deny`
+or `never`), and who gave it. So the history of one setting is one read.
+
+**The file and its record can't disagree.** Two languages write today, and `service/sync.ts:145-148` merges and writes
 on its own. So:
 
 - **The settings file carries one revision number,** `rev`, raised by every write. Each record line names the `rev`
@@ -507,7 +627,7 @@ under "Decided without you".
 
 - **The person's command in chat** (`how: command`):
   - **What is new:** the service keeps the person's own sent messages, by the page's `cid`, for 24 hours
-    (`service/send-once.ts:35-52` keeps the id, not the text).
+    (`once`, `service/send-once.ts:41`, keeps the id and the send's result for an hour, not the text).
   - The Assistant cites that message with `--command <id>`. `change` checks that it is the person's, sent in that
     space's chat, recent, and **not used before**: one message applies one change, once.
   - **The command must name it.** The Assistant writes the proposal it read it as: the operation, the setting, where,
@@ -520,25 +640,25 @@ under "Decided without you".
     run through `--on` or as a detached job (`--detach`) carries no proof of who started it or which message it
     cites, so the receiving side treats it as a bare proposal, and it becomes a card.
 - **The person's tap on the exact proposal** (`how: app` or `shell`): every other proposal is a card, shown in Needs
-  you as a Level 2 need with source `override` (deep-modules.md, Needs' rule). The card has Apply and Don't apply, and
-  says who asked, in their words, and exactly what it changes.
-  - The person's tap through the app, their own shell, or the Assistant's question card when the person chose Apply
-    there, all count as their tap. That ends feedback feecd36181's two taps.
+  you as a Level 2 need with source `override` (deep-modules.md, Needs' rule). The card has Approve, Deny and Don't
+  ask again ([the card](#the-card-approve-deny-or-dont-ask-again)).
+  - The person's tap through the app, their own shell, or the Assistant's question card when the person chose
+    Approve there, all count as their tap. That ends feedback feecd36181's two taps.
   - **#274 still holds:** until a passkey proves the tap, a determined agent with the service token could post it.
     The card says nothing it can't prove.
 
 **What moves behind it, and what is deleted:**
 
-- `triage.write_key` (`T/triage.py:140`) and `analytics on|off`'s write (`T/analytics.py:473-480`) become `change`
+- `triage.write_key` (`T/triage.py:142`) and `analytics on|off`'s write (`T/analytics.py:466-477`) become `change`
   calls. Their own person-only checks become the one rule in `change`, and `analytics off` gets it too.
 - `overrides.request` and `confirm` (`T/overrides.py:245`, `:273`) become `change`'s request for the subject "task",
   **only once the new card has been shown to keep #617's promise:** the same refusals from an agent's terminal, and the
-  same card button (`service/actions.ts:1007-1016`). Until then #617's path stays as it is, and `change` calls it for
+  same card button (`service/actions.ts:1024`). Until then #617's path stays as it is, and `change` calls it for
   a task's guarded keys. The `override_asks` field stays readable for old tasks.
-- `Settings.set` and `setConfig`'s writes (`service/settings.ts:431-570`, `service/next.ts:263-420`) become one call
+- `Settings.set` and `setConfig`'s writes (`service/settings.ts:434-571`, `service/next.ts:293-497`) become one call
   to `effective.ts`'s `change`, with `by: person, how: app`. Their per-key checks become the schema's types and values.
-- `service/main.ts:901`'s key-only note becomes a reader of the record, with no value sent to analytics.
-- The six layer merges of candidate 7 become `effective()` calls (candidate 7's own slices).
+- `service/main.ts:914`'s key-only note becomes a reader of the record, with no value sent to analytics.
+- Candidate 7's layer merges become `effective()` calls (candidate 7's own slices).
 - Feedback 58ae1efa8c's "Change" button becomes `setting set` from the Assistant, shown as a card.
 
 **What stays out:**
@@ -560,13 +680,54 @@ under "Decided without you".
 - `undo` refuses after any later change to that key, even one back to the same value. Undoing a change that set a
   key where none was set removes it again.
 - A request is applied only by the person's tap. One message's words apply one change, once, and only one they name.
+- After Don't ask again, an agent's proposal for that setting in that place makes no card and no need, and the agent
+  is told why. One for another setting, or the same setting in another place, still makes a card.
+- An agent's proposal to lift a standing answer is refused. The person's own undo lifts it.
+- Each answer's undo does what [the card](#the-card-approve-deny-or-dont-ask-again)'s table says, and a standing
+  answer outlives the record's pruning.
 - A write that dies between the record line and the file leaves a line marked failed. A hand edit shows up as
   "changed outside Shepherdr". A sync's merge is recorded per key.
 - A `test/test_repo.py` guard fails on any other writer of the settings file.
 
+### The card: Approve, Deny, or Don't ask again
+
+The person's ask: "I should get the card to approve or deny, or even 'don't remind me again' if something like this
+happens. And of course I need a way to undo this." The first plan's card had Apply and Don't apply. It now has three
+answers.
+
+- **The card says** who asked, in their words, what exactly changes (the setting, where, from which value to which),
+  and what that changes in practice. It says nothing it can't prove (#274).
+- **Approve** applies that one proposal, once: `answer(id, "approve", …)`.
+- **Deny** closes it. The agent is told, with the person's words if they gave any. A later proposal is a new card.
+- **Don't ask again** is Deny plus a **standing answer**: for this setting in this place, no agent proposes again,
+  whatever the value and whoever asks.
+  - "This place" is the proposal's own subject: one repo, one space, or Everywhere.
+  - `change` then answers such a proposal at once with "the person said not to ask this again, on <date>". No card
+    is made and no red dot shows. The agent is told, so it can say so if the person brings it up.
+  - **An agent can't propose lifting it.** That would be the question the person turned off. Only the person lifts
+    it, in the app or by a message that names it.
+  - **There is no "Always allow".** An answer that lets an agent change a switch without the person would turn "an
+    agent proposes, the person applies" into a setting ([decision 5](deep-modules.md#decisions-for-the-person)).
+- **Each answer is a line in the change record,** beside the changes: who asked, their words, the answer, who gave
+  it and when. A standing answer is never pruned while it stands.
+- **Each answer can be undone, in two places:**
+  - **Right after the tap,** on the answered card.
+  - **Later, at the setting's own row:** its history lists every change, proposal and standing answer for that key
+    there, each with who made it and an Undo. `setting history` lists the same by talking.
+- **What each undo does:**
+
+  | The answer | Its undo |
+  |---|---|
+  | Approve | Turns that one change back, by the rule under "Undo turns back one change" above |
+  | Deny | Shows the proposal again with today's value. The person's tap applies it at today's revision |
+  | Don't ask again | Lifts the standing answer. The denied proposal stays denied |
+
+- **How the card reaches the person, and how its undo travels, is `communication.md`'s.** This plan owns what the
+  card says, its three answers, and the record behind them.
+
 ### Files
 
-- New, fork-only: `lib/settings-schema.json`, `T/effective.py`, `service/effective.ts`,
+- New: `lib/settings-schema.json`, `T/effective.py`, `service/effective.ts`,
   `test/test_effective.py`, `service/effective.test.ts`.
 - Changed: `T/cli.py` (the `setting` command), `T/commands.py` (`config` becomes the alias), `T/triage.py`,
   `T/analytics.py`, `T/overrides.py`, `T/settings.py` (`settings_for` reads through `effective`),
@@ -585,36 +746,42 @@ under "Decided without you".
 - **The deletion test:** delete `effective` and the layer merge, the per-key validation, the person-only checks and
   the request cards come back in each of their callers. That is today.
 
-### Upstream cost
+### Upstream cost (history)
 
-High. settings.py 43, commands.py 61, cli.py 54, service/settings.ts 26, service/next.ts 21, service/main.ts 87, and
-core/settings.js 30 for the rows. Fork-only: effective.py, effective.ts, the schema, overrides.py 0, triage.py 0,
-settings_safe.py 0, send-once.ts 0. To keep it cheap:
+The first plan's measure was high: settings.py 43, commands.py 61, cli.py 54, service/settings.ts 26,
+service/next.ts 21, service/main.ts 87, and core/settings.js 30 for the rows. To keep it cheap, the first plan
+changed only call sites in upstream's files, started the schema with this fork's own keys, and took upstream's
+sections one at a time, stopping where a section cost more than its failures.
 
-- In upstream files, only call sites change: `Settings.set` keeps its signature and calls `change` inside.
-- The schema starts with the fork-only keys, as candidate 7 says (`decides`, `review_not_green`, `ask_after`,
-  `vision_changes`), and with `tasks.takes_asks` from Part 1. Upstream's keys join one section at a time, each slice
-  measuring its own cost.
-- Where upstream adds a setting before we cover its section, `setting get` still reads it raw, and the schema test
-  lists it as "not in the schema yet".
+**Once unforked,** none of that shapes the module:
+
+- The schema covers every key from its first slice. No key is read raw as "not in the schema yet".
+- `Settings.set` and `setConfig` are replaced, not wrapped, and one setter is left.
+- The Settings page's rows come from the schema for every section at once.
 
 ### Strength
 
-**Strong for the command and the record, Worth exploring for moving every key.** The command, the record and undo are
-fork-only and answer real failures (58ae1efa8c, feecd36181, promise 4's missing tool). Moving upstream's writers behind
-`change` is candidate 7's cost, and stays Worth exploring.
+**Strong,** up from Strong for the command and Worth exploring for moving every key. The command, the record and
+undo answer real failures (58ae1efa8c, feecd36181, promise 4's missing tool). Moving every writer behind `change`
+was held back only by upstream cost.
 
 ### Order
 
-1. The schema for the fork-only keys and `tasks.takes_asks`, with Needs step 3 (the first plan already puts it
-   there).
-2. The revision, the lock and the record, written by today's writers through one shared function, and
-   `setting get|list|history`, read-only: no behaviour changes.
-3. `change`, `apply` and the one rule, for the fork-only keys and Triage. The proposal card rides on Needs'
-   `override` source (Needs steps 4 and 5).
-4. `setting set|undo|do` for agents, with the person's command record.
-5. Upstream's sections one at a time: Tasks, then Agents, Machines, Plugins and Spaces. Each slice measures its own
-   upstream cost, and stops if a section costs more than its failures.
+The same work as deep-modules.md's candidate 7's six slices, as this plan's six steps:
+
+1. The schema for every key and `tasks.takes_asks`, read by nothing, with the test that every key read anywhere has
+   a row and every row has a reader. First in the engine lane.
+2. `effective` in the engine, then `config --json` and the app's rows from it. The mirror files go.
+3. The revision, the lock and the record, with one writer of the settings file, and `setting get|list|history`,
+   read-only.
+4. `change`, `answer` and the one rule. The proposal card and its three answers ride on Needs' `override` source
+   (Needs steps 4 and 5) and on `communication.md`.
+5. `setting set|undo|do` for agents, with the person's command record.
+6. [The lean list](#the-settings-lean), key by key. A key that nothing reads can go as soon as slice 1's test
+   exists.
+
+Steps 1 and 2 are candidate 7's slices 1 to 3, step 3 its slice 4, steps 4 and 5 its slice 5, and step 6 its
+slice 6.
 
 ### Nothing that risks a ban
 
@@ -631,33 +798,33 @@ fork-only and answer real failures (58ae1efa8c, feecd36181, promise 4's missing 
 
 ## The order, with the first plan
 
-The first plan's order, with this plan's slices put in it. Rows 1 to 8 are deep-modules.md's, unchanged; this plan
-adds its slices at the step each needs.
+Since the recheck the order is deep-modules.md's [three lanes](deep-modules.md#top-recommendation-and-order). This
+plan's slices sit in them like this. The first plan's twelve-row order is gone: it put the settings last, for their
+upstream cost.
 
-| Order | What | Why then |
+| Where | This plan's slices | Why then |
 |---|---|---|
-| 1 | Needs steps 1 and 2 | The first plan's first |
-| 2 | Agent state | Delivery and Start gate need it |
-| 3 | Needs step 3, with the fork-only settings schema. **Part 2 steps 1 and 2: the schema adds `tasks.takes_asks`; the revision, the record and `setting get|list|history`, read-only** | The schema is built here anyway. Read-only first changes nothing anyone sees |
-| 4 | Review ledger | Unchanged |
-| 5 | Delivery, alert label first | Part 1 needs its id and send gate |
-| 6 | **Part 1 step 1: the Working together switch, checked on the receiving side** | #593's first slice: the switch exists before any ask can start work. Its row comes from the schema (order 3) |
-| 7 | Needs steps 4 and 5. **Part 2 step 3: `change`, `apply` and the one rule, the proposal card on Needs' `override` source** | Needs' Level 2 must exist for the proposal card |
-| 8 | **Part 1 steps 2 to 4: the ask's record, its needs, another machine** | After the switch, Delivery and Needs' levels. The vision's first line |
-| 9 | **Part 2 step 4: `setting set|undo|do` for agents, the person's command bound to one change** | After `change` and the card exist |
-| 10 | **Part 1 step 5: pushback and the one question** | The question needs Needs' Level 2 |
-| 11 | Merge gate, Start gate | The first plan's order 7 |
-| 12 | Effective settings beyond the fork-only keys, **with Part 2 step 5**; the two Speculative ones | The first plan's order 8. Part 2 step 5 is the same work |
+| Lane B (the engine's decisions), first | **Part 2 steps 1 and 2:** the schema for every key, `effective`, `config --json`, the app's rows | Needs' rule, the Review ledger and both gates read settings. Read-only first changes nothing anyone sees |
+| Lane B, after the Merge gate | **Part 2 step 3:** the revision, the record, one writer, `setting get|list|history` | The gate's holds read `effective` by then, so the writers can move without a decision moving |
+| Lane C (the communication core), after Delivery | **Part 1 step 1:** the Working together switch, checked on the receiving side | #593's first slice: the switch exists before any ask can start work. Its row comes from the schema |
+| Where the lanes meet, with Needs steps 4 and 5 | **Part 2 step 4:** `change`, `answer`, the one rule, the card and its three answers | Needs' Level 2 must exist for the card, and `communication.md` says how it and its undo travel |
+| After that | **Part 1 steps 2 to 4:** the project ask's record, its needs, another machine | After the switch, Delivery and Needs' levels. The vision's first line |
+| After that | **Part 2 step 5:** `setting set|undo|do` for agents, the person's command bound to one change | After `change` and the card exist |
+| After that | **Part 1 step 5:** pushback and the one question | The question needs Needs' Level 2 |
+| Any time after Part 2 step 1 | **Part 2 step 6:** the lean list, key by key | Each removal needs only the test that nothing reads the key |
 
 ## Codex's view
 
 Codex is the second view. Its review round challenged both designs, with six blockers. Each was checked against the
 code and the issues it named. What held up is folded in above, and what was rejected is listed here with why.
 
+**This section is the first plan's record.** Its file:line references are `a87b8052`'s. Only the command's name is
+today's: `project-ask send` was first written `asks send`. All six of its points still hold after the recheck.
+
 | Codex's challenge | Checked against | What changed |
 |---|---|---|
 | The person's words bind to the sender, not the change: any recent message could be cited for a change never asked for. `--on` and `--detach` lose who is asking | `service/send-once.ts` (ids only), `T/overrides.py:81-125`, `service/auth.ts` (#274) | **Held.** One message applies one change, once, only a change it names plainly (operation, scope, value), at the `rev` read. Anything else is a card. A call from another machine or a detached job is a bare proposal. #617's path stays until its replacement is shown to keep the same promise |
-| An ask can lose its result, or make work twice on a retry: `asks send` has no caller id. Delivery's `state(id)` only knows transport, and the outbox drops answers after 12 or 24 hours | `T/machines.py:1554-1600` (`AWAIT_MS`, `OUTBOX_KEEP_MS`), the planned `asks send` | **Held.** `asks send` writes the record and prints the id before it sends, and `--id` retries that same ask. The two records settle against each other by `gen`, and nothing is dropped until the other side has heard it. Each side's failures show only what it can know |
+| An ask can lose its result, or make work twice on a retry: `project-ask send` has no caller id. Delivery's `state(id)` only knows transport, and the outbox drops answers after 12 or 24 hours | `T/machines.py:1554-1600` (`AWAIT_MS`, `OUTBOX_KEEP_MS`), the planned `project-ask send` | **Held.** `project-ask send` writes the record and prints the id before it sends, and `--id` retries that same ask. The two records settle against each other by `gen`, and nothing is dropped until the other side has heard it. Each side's failures show only what it can know |
 | The switch comes after the feature it governs, and a receiver too old to check it gets a plain send | #593's comment ("First slice: the 'Working together' switch"), `T/held_there.py:53-59` | **Held.** The switch is Part 1's first slice. An ask never falls back to a plain send. "None" also refuses plain messages from other projects |
 | The settings file and its record can disagree: two writers, a sync that writes on its own, and undo that compares values | `service/sync.ts:122-158`, `service/settings-safe.ts`, `T/settings_safe.py` | **Held.** One revision number, one lock and one order of writing, in both languages. Reconciling on read. A sync is recorded per key. Undo refuses after any later change, and restores "not set" when nothing was set |
 | The inventory leaves out the device's own controls and the cards' buttons, and some actions can't be undone | `web/src/appearance.tsx:85-113`, `service/actions.ts:656-730`, `:1007-1016` | **Held.** The buttons table and the device's own list are added. Actions are recorded with no undo, only a named compensation |
@@ -670,10 +837,12 @@ code and the issues it named. What held up is folded in above, and what was reje
 
 ## Nothing that risks a ban
 
-- **This change is a Markdown plan, and touches no code.**
+- **This change is a Markdown plan, and touches no code.** The recheck changed no code either.
 - **Part 1** carries messages only through herdr-core's documented `hc send`, behind Delivery's send gate. It reads no
   screen of its own, answers no agent's prompt, and runs only `shepherdr-task`'s documented commands on the person's
   own machines.
+- **A standing answer stops Shepherdr's own cards,** never an agent's own prompt: a trust, permission or sign-in
+  screen is still the person's to answer.
 - **Part 2** writes only Shepherdr's own settings file, never an agent's config (`~/.claude`, `~/.claude.json`,
   `~/.codex`). It changes an agent's model or permissions only by restarting it with documented flags, and reads no
   plan usage.
