@@ -94,7 +94,9 @@ def news_line(s, t, v, event, words=None):
     attr = lambda x: str(x).replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
     note = " ".join(str(t.get("agents_md") or "").split())
     said = " ".join(str(t.get("summary") or "").split())
-    text = {"ready": f"{title} is ready" + (f" · {said}" if said else "") + (f" · For AGENTS.md: {note}" if note else ""),
+    ban = " ".join(str(t.get("ban_landed") or "").split())   # dmalis/shepherdr#730: a ban flag its Assistant landed
+    text = {"ready": f"{title} is ready" + (f" · {said}" if said else "") + (f" · {ban}" if ban else "")
+                     + (f" · For AGENTS.md: {note}" if note else ""),
             # dmalis/shepherdr#114: news is written for the Assistant, and "needs you" read as the person. A wait it
             # handles first (a question in chat, checks, a conflict, rounds out) is "waiting"; only a prompt on the
             # agent's own screen (a question card, a permission, trust or sign-in) is the person's, and says so.

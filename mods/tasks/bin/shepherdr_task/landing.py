@@ -58,6 +58,19 @@ NOT_GREEN_WORDS = {
 ASK_FIRST_KEY, ASK_FIRST_LABEL = "ask_first_for", "Ask me first for"
 BUILT_IN = "anything that could get an agent or provider account banned (AGENTS.md)"
 ITEM_MAX, ITEMS_MAX = 120, 12
+# dmalis/shepherdr#730: who decides a reviewer's ban-risk flag (the built-in item): the person (ask, the default) or
+# the task's Assistant, as its landing decision (decides). The Assistant's --land hold still puts it On hold for them.
+BAN_KEY, BAN_LABEL, BAN_DEFAULT = "ban_risk", "Ban risk", "ask"
+BAN_VALUES = {"ask": "ask", "ask me": "ask", "person": "ask",
+              "decides": "decides", "assistant": "decides", "my assistant decides": "decides", "decide": "decides"}
+BAN_WORDS = {"ask": "ask the person: a change a reviewer flags as a possible ban risk waits for their Accept",
+             "decides": "your Assistant decides: a change a reviewer flags as a possible ban risk goes to the "
+                        "Assistant as its landing decision, its reviewer's ban-risk line first; its hold is the "
+                        "person's"}
+# the built-in item as reviewers write it: "banned" (an account banned) or "ban risk"; a bare "ban" ("ban appeals") is
+# no form of it, so it stays the person's
+BAN_RE = re.compile(r"\bbanned\b|\bban[- ]risks?\b", re.I)
+QUOTES = "\"'`“”‘’«»"
 
 
 def new(t):
@@ -121,6 +134,21 @@ def not_green(s, t=None, space=None):
     return _layered(s, t, space, NOT_GREEN_KEY, not_green_of, NOT_GREEN_DEFAULT)
 
 
+def ban_of(v, loose=False):
+    v = " ".join(str(v).lower().split()) if isinstance(v, str) else ""
+    return BAN_VALUES.get(v) if loose else v if v in BAN_WORDS else None
+
+
+def ban_risk(s, t=None, space=None):
+    """(value, by): who decides a ban-risk flag: "ask" (the person, the default) or "decides" (the task's Assistant).
+    Its brief's, else the repo's, else Everywhere's: the person's own Settings only, never a task's --set, so no agent
+    can loosen it for itself. A brief kept before this switch existed (no ban_risk in it) keeps Ask me, its value then."""
+    kept = (t or {}).get("brief_landing")
+    if isinstance(kept, dict):
+        return (kept["ban_risk"], kept.get("ban_risk_by")) if ban_of(kept.get("ban_risk")) else (BAN_DEFAULT, None)
+    return _layered(s, t, space, BAN_KEY, ban_of, BAN_DEFAULT)
+
+
 def ask_first(s, t=None, space=None):
     """(items, by): the person's own Ask me first items for this task (its brief's, else its settings'), [] by default.
     The built-in item (BUILT_IN) isn't one of them: every reviewer is asked about it whatever they say."""
@@ -136,18 +164,23 @@ def keep(s, t, space=None):
     t.pop("brief_landing", None)
     v, by = not_green(s, t, space)
     items, iby = ask_first(s, t, space)
+    ban, bby = ban_risk(s, t, space)
     t["brief_landing"] = {"not_green": v, **({"not_green_by": by} if by else {}), "ask_first": items,
-                          **({"ask_first_by": iby} if iby else {})}
+                          **({"ask_first_by": iby} if iby else {}), "ban_risk": ban,
+                          **({"ban_risk_by": bby} if bby else {})}
 
 
 def lines(s, t, space=None):
-    """The Settings block's two lines: [(label, text, value, by)]."""
+    """The Settings block's lines: [(label, text, value, by)]."""
     v, by = not_green(s, t, space)
     items, iby = ask_first(s, t, space)
+    ban, bby = ban_risk(s, t, space)
     first = ("; ".join(items) + f"; and always {BUILT_IN}") if items else f"only {BUILT_IN}"
     return [(NOT_GREEN_LABEL, NOT_GREEN_WORDS[v], v, by),
             (ASK_FIRST_LABEL, f"{first}: each reviewer says which its change touches (its Ask me first line), and one "
-                              "it names waits for the person's Accept", items, iby)]
+                              "it names waits for the person's Accept" + ("; ban risk as Ban risk says" if ban == "decides"
+                                                                          else ""), items, iby),
+            (BAN_LABEL, BAN_WORDS[ban], ban, bby)]
 
 
 def items_all(s, t):
@@ -271,11 +304,126 @@ def person_hold(s, t, head, carried=None):
         if rec and "ask_first" in rec and rec["ask_first"] is None:
             return NO_LINE + "."
         named = named_this_run(t)   # an item named on an earlier commit holds until the person's Accept
-        if named:
+        if named and not ban_flags(s, t):   # Ban risk: My Assistant decides takes a flag that is ban risk alone
             return f"{ASKED}: {'; '.join(named)}."
     if ask_first(s, t)[0] and not (rec and rec.get("verdict") in ("clear", "minor", "must_fix") and "ask_first" in rec):
         return NO_VERDICT + "."
     return None
+
+
+# ---- Ban risk: My Assistant decides (dmalis/shepherdr#730) ------------------------------------------------------
+
+def plain(x):
+    """An item as words only: no quotes or markup around or in it, one space, lower case."""
+    x = str(x or "").translate({ord(c): " " for c in QUOTES + "*_"})
+    return " ".join(x.split()).strip(" .,;:").lower()
+
+
+def is_ban(s, t, item):
+    """A reviewer's Ask me first item is the built-in ban-risk one: it says an account banned or ban risk (BAN_RE), or
+    is BUILT_IN itself, and names none of the person's own items (in quotes or not). An item it can't tell is the
+    person's: it holds for them."""
+    x = plain(item)
+    if not x:
+        return False
+    if any(re.search(r"\b" + re.escape(plain(i)) + r"\b", x) for i in ask_first(s, t)[0] if plain(i)):
+        return False
+    return x == plain(BUILT_IN) or bool(BAN_RE.search(x))
+
+
+def ban_flags(s, t):
+    """With Ban risk: My Assistant decides and review on: the ban-risk items named this run, when nothing else was
+    (any other item holds for the person as before, ban risk with it), else []. These go to the Assistant."""
+    if not new(t) or ban_risk(s, t)[0] != "decides" or not review_on(s, t):
+        return []
+    named = named_this_run(t)
+    ban = [x for x in named if is_ban(s, t, x)]
+    return ban if ban and len(ban) == len(named) else []
+
+
+def ban_mark(s, t):
+    """The newest review round this run whose reviewer flagged ban risk (its time), else None: a decision speaks only
+    for the flags it was shown, so a round that flags it again asks again, product files the same or not."""
+    from .commands import rounds_this_run
+    for r in reversed(rounds_this_run(t)):
+        for got in [r.get("ask_first")] + [x.get("ask_first") for x in r.get("slots") or [] if isinstance(x, dict)]:
+            if isinstance(got, list) and any(is_ban(s, t, x) for x in got):
+                return r.get("at") or 0
+    return None
+
+
+def ban_covers(s, t, d):
+    """Decision (or request) d was made with this run's newest ban-risk flag before it."""
+    return isinstance(d, dict) and bool(d.get("ban_risk")) and d.get("ban_at") == ban_mark(s, t)
+
+
+def ban_line(s, t):
+    """The reviewer's own Ask me first line that flagged ban risk this run (the newest), as it wrote it, else one made
+    of the items."""
+    from .commands import rounds_this_run
+    for r in reversed(rounds_this_run(t)):
+        for text in [r.get("text")] + [x.get("text") for x in r.get("slots") or [] if isinstance(x, dict)]:
+            for line in reversed(str(text or "").splitlines()):
+                x = line.strip().strip("*_`> ").strip()
+                if x.lower().startswith(PROMPT_LINE.lower()) and any(is_ban(s, t, i) for i in parse(x) or []):
+                    return " ".join(x.replace("**", "").split())[:400]
+    ban = ban_flags(s, t)
+    return f"{PROMPT_LINE} {'; '.join(ban)}" if ban else ""
+
+
+def ban_open(s, t, head):
+    """A ban-risk flag that goes to the Assistant, and no decision of its to merge (merge or follow-up), shown that
+    flag, speaks for head: undecided, held, or decided before the flag was raised."""
+    if not head or not ban_flags(s, t):
+        return False
+    d = decision(s, t, head)
+    return not (d and d.get("answer") in ("merge", "follow_up") and ban_covers(s, t, d))
+
+
+def ban_held(s, t, head):
+    """The Assistant's --land hold, shown the ban-risk flag, for head: the On hold line, else None. It holds from its
+    answer on, at every merge point, before the worker hands in again."""
+    if not head or not ban_flags(s, t):
+        return None
+    d = decision(s, t, head)
+    if d and d.get("answer") == "hold" and ban_covers(s, t, d):
+        return "On hold: " + (" ".join(str(d.get("words") or "").split()) or UNDECIDED)
+    return None
+
+
+BAN_HOLD_WHEN = ("--land hold when the change makes Shepherdr touch an agent's sign-in, tokens, config files, screens "
+                 "or plan usage")
+BAN_UNBOUND = ("Waits for your Accept: its reviewer flagged a possible ban risk, and no landing decision of its "
+               "Assistant speaks for this commit")
+BAN_LANDED = "landed on the Assistant's decision"
+
+
+def ban_landed(d):
+    """The reviewer's ban-risk line a landing decision d (merge or follow-up) settled, else None."""
+    if isinstance(d, dict) and d.get("ban_risk") and d.get("answer") in ("merge", "follow_up"):
+        return d["ban_risk"]
+    return None
+
+
+def ban_said(s, t):
+    """"Ban risk flagged: <line>; landed on the Assistant's decision." for the commit handed in, else ""."""
+    line = ban_landed(decision(s, t, t["head"])) if t.get("head") and new(t) else None
+    return f"Ban risk flagged: {line}; {BAN_LANDED}." if line else ""
+
+
+def ban_words(s, t):
+    """The hand-in's words when its Assistant decided a ban-risk flag for the commit handed in: "" otherwise."""
+    said = ban_said(s, t)
+    return " " + said if said else ""
+
+
+def with_ban_note(s, t, text):
+    """ready's details (what the person's card and the Assistant read) with the ban-risk line once: swapped for this
+    hand-in's (an earlier hand-in's goes), none when its Assistant decided none."""
+    keep = [x for x in str(text or "").split("\n") if not x.startswith("- Ban risk flagged: ")]
+    text = "\n".join(keep).rstrip()
+    said = ban_said(s, t)
+    return (f"{text}\n- {said}" if text else f"- {said}") if said else (text or None)
 
 
 # ---- the decision when review isn't fully green -----------------------------------------------------------------
@@ -388,19 +536,21 @@ def open_request(t, head, base=None, at=None, s=None):
     return a
 
 
-def at_ready(s, t, head, carried=None):
-    """ready's review check for a task this covers, once the rounds are used and review isn't fully green: None (ready
-    takes it: passed, Merge anyway, or a decision for this commit), else the words ready refuses it with (the decision
-    request opened, or the fix it was asked for)."""
+def at_ready(s, t, head, carried=None, rounds_left=False):
+    """ready's review check for a task this covers, once the rounds are used and review isn't fully green, or a
+    reviewer flagged ban risk with Ban risk: My Assistant decides (rounds_left: only that): None (ready takes it:
+    passed, Merge anyway, or a decision for this commit), else the words ready refuses it with (the decision request
+    opened, or the fix it was asked for)."""
     if not new(t) or not head:
         return None
-    state = result(s, t, head, carried)
-    if state in ("off", "passed"):
-        return None
+    ban = bool(ban_flags(s, t))
+    state = "passed" if rounds_left else result(s, t, head, carried)
     mode = not_green(s, t)[0]
-    if mode == "merge":
+    if not ban and (state in ("off", "passed") or mode == "merge"):
         return None
     d = decision(s, t, head, carried)
+    if ban and d and not ban_covers(s, t, d):
+        d = None   # decided before this ban-risk flag was raised: the Assistant hasn't seen it, so it is asked
     if d and d.get("answer") != "fix":
         return None
     d = d or pending_fix(s, t, head)
@@ -408,7 +558,8 @@ def at_ready(s, t, head, carried=None):
         return (f"Your Assistant asked for one targeted fix on {head[:7]}: {d.get('words') or '(see its answer)'}. Fix it "
                 "and commit, run your checks, then say ready: no review round runs for it, and Shepherdr decides again "
                 "on the new commit.")
-    if mode == "ask":
+    green = state in ("off", "passed") or mode == "merge"
+    if mode == "ask" and not green:
         from . import review_decide
         t["review_out"] = now()
         what = (f"its reviewer's must-fix is left on {head[:7]}" if state == "must_fix" else
@@ -422,7 +573,13 @@ def at_ready(s, t, head, carried=None):
             asked.setdefault("landing_base_at", base_now)
         return (f"All review rounds are used and {what}, so it waits for the person at ready (When review isn't fully "
                 "green: Ask me)." + review_decide.asked_words(asked))
-    a = request(s, t, head, state)
+    a = request(s, t, head, state, ban, rounds_left)
+    if green:
+        return (f"Your reviewer flagged a possible ban risk on {head[:7]}, and Ban risk is My Assistant decides, so "
+                f"Shepherdr decides before ready takes it: your Assistant has the decision (wait {a['id']}): merge it, "
+                "merge it and file a follow-up, one targeted fix, or hold it for the person. Its answer comes as a "
+                "<shepherdr-answer wait=\"" + a["id"] + "\"> message. Set your status line to \"Waiting for "
+                "Shepherdr's decision\" and end your turn; don't ask for a round.")
     return (f"All review rounds are used and review isn't fully green on {head[:7]} "
             f"({'a must-fix is left' if state == 'must_fix' else 'your last fix was not reviewed'}), so Shepherdr decides "
             f"before ready takes it: your Assistant has the decision (wait {a['id']}): merge it, merge it and file a "
@@ -430,13 +587,16 @@ def at_ready(s, t, head, carried=None):
             "Set your status line to \"Waiting for Shepherdr's decision\" and end your turn; don't ask for a round.")
 
 
-def request(s, t, head, state):
+def request(s, t, head, state, ban=False, rounds_left=False):
     """The one decision request for head, to the task's Assistant as its typed wait (wait_record): its brief, the diff
-    by commit, the findings, the fixes since and the checks. Opened once per commit; the same one while unanswered."""
+    by commit, the findings, the fixes since and the checks. Opened once per commit; the same one while unanswered.
+    ban: a reviewer flagged ban risk (Ban risk: My Assistant decides): its line comes first, and hold is offered; an
+    open request that wasn't shown this flag is replaced. rounds_left: review rounds are left, so a fix goes through a
+    round, not a targeted fix: merge, follow-up or hold only."""
     from . import wait_record
     base, at = base_of(t), point(s, t, head)
     a = open_request(t, head, base, at, s) or open_carried(s, t, head, base)
-    if a:
+    if a and (not ban or ban_covers(s, t, a)):
         return a
     base_now = base_at(s, t)
     from .review_records import records
@@ -453,8 +613,8 @@ def request(s, t, head, state):
             findings = findings[:FINDINGS_MAX] + f" (cut; all of them: shepherdr-task show {s.ref(t)})"
         diff = diff_words(s, t, head, last.get("head"))
     checks = checks_words(t, head)
-    one_fix = not fixes(t)
-    choices = ["merge", "follow_up", "fix" if one_fix else "hold"]
+    one_fix = not fixes(t) and not rounds_left
+    choices = ["merge", "follow_up", "fix" if one_fix else "hold"] + (["hold"] if ban and one_fix else [])
     wid = secrets.token_hex(8)
     brief = " ".join(str(t.get("prompt") or t.get("title") or "").split())
     if len(brief) > BRIEF_MAX:
@@ -467,19 +627,30 @@ def request(s, t, head, state):
            # dmalis/shepherdr#775: a review that never gave a verdict is no review, never a pass
            "no reviewer gave it a verdict, so it wasn't reviewed" if review_slots.none_judged(t) else
            'its last fix after the rounds was never reviewed')
+    line = ban_line(s, t) if ban else ""
+    # dmalis/shepherdr#730: Ban risk: My Assistant decides: the reviewer's ban-risk line first, and when to hold
+    first = (f"{s.name(t)}: its reviewer flagged a possible ban risk on {head[:7]}: \"{line}\" (Ban risk: My Assistant "
+             f"decides). Read it first; {BAN_HOLD_WHEN} (On hold for the person). " if ban else f"{s.name(t)}: ")
+    if ban and (state in ("off", "passed") or not_green(s, t)[0] == "merge"):
+        middle = f"Asked again: {why}. " if prev else ""
+    else:
+        middle = f"{'Review' if ban else 'review'} isn't fully green on {head[:7]} ({why}). "
     told = review_slots.ask_words(t)
-    q = (f"{s.name(t)}: review isn't fully green on {head[:7]} ({why}). " + (f"{told} " if told else "") +
+    q = (first + middle + (f"{told} " if told else "") +
          f"Decide its landing: --land merge (merges as it is), --land follow-up \"<the finding to file>\" (merges, and "
          f"the finding is filed through Feedback), " +
          ("--land fix \"<the one fix>\" (its worker fixes it; fresh checks and a new decision, no review round)" if one_fix
-          else "--land hold \"<why>\" (On hold for the person: it already had its one fix)") +
+          else "--land hold \"<why>\" (On hold for the person: " + ("review rounds are left, so a fix goes through "
+                                                                     "one, not a targeted fix" if rounds_left else
+                                                                     "it already had its one fix") + ")") +
          f": shepherdr-task answer {s.ref(t)} --wait {wid} --land <it>. Can't decide? --land hold \"<why>\". "
          f"Brief: {brief}. {diff}. Fixes since: {len(fixes(t))} of 1. Checks: {checks}."
          + (f" Findings: {findings}" if findings else ""))
     ask = {"id": wid, "q": q, "choices": [ANSWERS[c] for c in choices], "at": now(), "by": "herdr", "landing": head,
            "landing_base": base, **({"landing_point": at} if at else {}),
            **({"landing_base_at": base_now} if base_now else {}), "landing_checks": checks_read(t, head),
-           "landing_product": product_blobs(t, head), "review": "landing"}
+           "landing_product": product_blobs(t, head), "review": "landing",
+           **({"ban_risk": line, "ban_at": ban_mark(s, t)} if ban else {})}
     had = wait_record.open_ask(t)
     if had:
         had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
@@ -666,10 +837,12 @@ def next_words(s, t, head=None, at_ready=False):
             return (f"Next: a review round for {head[:7]} ({rounds - used} of {rounds} left): run reviewed, not ready; "
                     "ready refuses it until then.")
         return None
-    if not new(t) or result(s, t, head) in ("off", "passed"):
+    if not new(t):
         return None
+    ban = ban_open(s, t, head)
     mode = not_green(s, t)[0]
-    if mode == "merge":
+    green = result(s, t, head) in ("off", "passed") or mode == "merge"
+    if green and not ban:
         return None
     fix = pending_fix(s, t, head)
     if fix:
@@ -679,8 +852,9 @@ def next_words(s, t, head=None, at_ready=False):
     a = open_request(t, head, base_of(t)) or open_carried(s, t, head, base_of(t))
     if a:
         return f"Next: your Assistant's landing decision (wait {a['id']}): end your turn until it answers."
-    who = "your Assistant decides" if mode == "decides" else "the person decides"
-    why = (f"{'its review round is' if rounds == 1 else f'all {rounds} review rounds are'} used and review isn't fully "
+    who = "your Assistant decides" if mode == "decides" or green else "the person decides"
+    why = (f"its reviewer flagged a possible ban risk on {head[:7]} (Ban risk: My Assistant decides)" if green else
+           f"{'its review round is' if rounds == 1 else f'all {rounds} review rounds are'} used and review isn't fully "
            f"green on {head[:7]}")
     if at_ready:
         return f"Next: {who} its landing ({why}): ready runs its checks first, then asks. Don't ask for a round."
@@ -743,16 +917,18 @@ def answer_refused(s, t, a, args, other):
     return None
 
 
-def keep_decision(s, t, head, base, at_point, how, words, by, wid, checks_seen, base_commit=None):
+def keep_decision(s, t, head, base, at_point, how, words, by, wid, checks_seen, base_commit=None, ban=None,
+                  ban_at=None):
     """The decision kept on the task (answer(): only an explicit --land), bound to its commit, base, the point it parts
     from, the base's commit it was asked on (SD-576: base_moved) and its product files' exact blob hashes
-    (product_blobs)."""
+    (product_blobs). ban: the reviewer's ban-risk line it settles; ban_at: the round that flagged it (ban_mark)."""
     at = now()
     blobs = product_blobs(t, head)
     t["landing_decision"] = {"head": head, "base": base, "answer": how, "words": words, "by": by, "at": at,
                              "wait": wid, **({"point": at_point} if at_point else {}),
                              **({"base_at": base_commit} if base_commit else {}),
-                             **({"product": blobs} if blobs else {}), "checks_seen": bool(checks_seen)}
+                             **({"product": blobs} if blobs else {}), "checks_seen": bool(checks_seen),
+                             **({"ban_risk": ban, "ban_at": ban_at} if ban else {})}
     if how == "fix":
         t.setdefault("landing_fixes", []).append({"head": head, "at": at, "words": words})
     if how == "follow_up":
@@ -793,6 +969,10 @@ def answer(s, t, wid, how, words, by):
     # a hold's why keeps its lines: its card's heading is the first, the rest under it (dmalis/shepherdr#730);
     # kept whole, as sent to its worker (dmalis/shepherdr#598)
     words = answer_words(words, how).strip()
+    if (how == "fix" and not a.get("person") and a.get("landing") and isinstance(a.get("choices"), list)
+            and ANSWERS["fix"] not in a["choices"] and not fixes(t)):
+        raise Fail(f"{s.name(t)} has review rounds left: a fix goes through one, not a targeted fix. Merge it, merge it "
+                   "with a follow-up, or put it on hold (--land hold \"<why>\"). Nothing was answered.")
     if how == "fix" and fixes(t):
         raise Fail(f"{s.name(t)} already had its one targeted fix: merge it, merge it with a follow-up, or put it on hold "
                    "(--land hold \"<why>\"). Nothing was answered.")
@@ -800,8 +980,11 @@ def answer(s, t, wid, how, words, by):
         raise Fail(f"--land {how.replace('_', '-')} takes its words: " +
                    {"fix": "the one fix", "follow_up": "the finding to file", "hold": "why"}[how] + ". Nothing was answered.")
     keep_decision(s, t, head, base, at_point, how, words, by, wid, bool(a.get("landing_checks")),
-                  a.get("landing_base_at"))
-    return {"merge": f"(Shepherdr decided: {s.name(t)} merges as it is, its last fix not reviewed again. Say ready again.)",
+                  a.get("landing_base_at"), a.get("ban_risk"), a.get("ban_at"))
+    green = a.get("ban_risk") and result(s, t, head) in ("off", "passed")
+    return {"merge": f"(Shepherdr decided: {s.name(t)} merges as it is" + (", its reviewer's ban-risk flag settled"
+                                                                           if green else ", its last fix not reviewed "
+                                                                           "again") + ". Say ready again.)",
             "follow_up": f"(Shepherdr decided: {s.name(t)} merges as it is, and this is filed as a follow-up: {words}. Say "
                          "ready again; don't file it yourself.)",
             "fix": f"(Shepherdr asked for one targeted fix: {words}. Fix it and commit, run your checks, then say ready: "
@@ -829,7 +1012,9 @@ def policy(s, t, merge):
     for k in ("landing_held", "on_hold"):
         t.pop(k, None)
     would = merge in ("auto", "checks")
-    why = person_hold(s, t, head) if head else None
+    banned = ban_held(s, t, head)   # its Assistant held a ban-risk flag: On hold (below), never "undecided"
+    why = (person_hold(s, t, head) or (BAN_UNBOUND + "." if ban_open(s, t, head) and not banned else None)) if head \
+        else None
     p = merge
     if why:
         t["landing_held"] = {"head": head, "why": why}
@@ -841,9 +1026,10 @@ def policy(s, t, merge):
     if head:
         t["landing_checked"] = head
         d = decision(s, t, head)
-        if not why and p == merge and d and d.get("answer") == "hold":
+        # a ban-risk hold is On hold whatever else holds it too (proof, the vision file): the person sees why
+        if not why and d and d.get("answer") == "hold" and (p == merge or banned):
             t["on_hold"] = {"why": d.get("words") or UNDECIDED, "at": now(), "head": head, "next": ON_HOLD_NEXT}
-            p = "ask" if would else merge
+            p = "ask" if would else p
     return p
 
 
@@ -905,6 +1091,12 @@ def merge_hold(s, t, head, accept=False):
     if s is not None and head and undecided(s, t, head):
         t.pop("auto_merge", None)
         t["waits_why"] = UNBOUND + "."
+        return HELD
+    if s is not None and head and ban_open(s, t, head):
+        # Ban risk: My Assistant decides, and no decision to merge, shown the flag, for head: held from the Assistant's
+        # --land hold on (On hold), before its worker hands in again
+        t.pop("auto_merge", None)
+        t["waits_why"] = (ban_held(s, t, head) or BAN_UNBOUND) + "."
         return HELD
     if s is not None and head and proof_missing(s, t):
         # SD-576 (dmalis/shepherdr#750): Proof asked for and none yet holds every merge Herdr makes on its own, read now
@@ -1043,6 +1235,8 @@ def current(s, t, head):
         d = decision(s, t, head)
         if not (d and d.get("answer") in ("merge", "follow_up")):
             return UNBOUND
+    if ban_open(s, t, head):
+        return ban_held(s, t, head) or BAN_UNBOUND
     return None
 
 
@@ -1163,6 +1357,8 @@ def text(rec):
         lines.append("- Deferred: " + "; ".join(deferred_words(d) for d in rec["deferred"]))
     else:
         lines.append("- Deferred: nothing")
+    if rec.get("ban_risk"):
+        lines.append(f"- Ban risk flagged: {rec['ban_risk']}; {BAN_LANDED}")
     lines.append("- Merged by: " + BY_WORDS.get(rec.get("by"), "Shepherdr"))
     if rec.get("rebase"):
         # a merge here by its agent: the record speaks for the commit asked, and says what landed once it is done
@@ -1221,6 +1417,9 @@ def record(s, t, head, accept=False):
     by = merged_by(t, accept)
     rec = {"head": head, "base": base_of(t), "review": review_kind(s, t, head, by == "person"), "deferred": deferred(t),
            "by": by, "at": now()}
+    ban = ban_landed(decision(s, t, head)) if by != "person" else None
+    if ban:
+        rec["ban_risk"] = ban   # dmalis/shepherdr#730: Ban risk: My Assistant decides, said with what landed
     wait = red_wait(t)
     if wait >= 60000:
         rec["red_wait_ms"] = wait   # dmalis/shepherdr#730 slice 4: the daily note says how long it waited on a red main

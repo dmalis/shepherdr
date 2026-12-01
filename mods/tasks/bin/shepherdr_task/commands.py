@@ -1040,6 +1040,14 @@ def cmd_ready(args):
             from . import review_decide   # dmalis/shepherdr#558: and names a must-fix moved to a follow-up
             if review_decide.with_note(t.get("details"), t) != t.get("details"):
                 t["details"] = review_decide.with_note(t.get("details"), t)
+            from . import landing   # dmalis/shepherdr#730: a ban flag its Assistant decided, on the card and in news
+            banned = landing.with_ban_note(s, t, t.get("details"))
+            if banned != t.get("details"):
+                t["details"] = banned
+            if banned and landing.ban_said(s, t):
+                t["ban_landed"] = landing.ban_said(s, t)
+            else:
+                t.pop("ban_landed", None)
             vision.keep_answers(t, getattr(args, "vision", None))  # dmalis/shepherdr#581: its answers, who checked them
             seen = vision.with_note(s, t, t.get("details"))   # once: it swaps an earlier hand-in's lines for these
             if seen != (t.get("details") or ""):
@@ -1943,6 +1951,7 @@ def finalize(s, t):
     # line (#266) in place of Ask me first
     from . import landing, review_risk, vision_hold
     policy = landing.policy(s, t, merge)
+    msg += landing.ban_words(s, t)   # dmalis/shepherdr#730: a ban-risk flag its Assistant decided, said in its hand-in
     # a hold the person hasn't seen on this commit: never merged on an earlier Accept's word (below)
     person_held = t.get("risk_held") or t.get("vision_held") or t.get("landing_held") or landing.on_hold_line(t)
     if person_held:

@@ -9,7 +9,7 @@ import type { AgentPick, AppliesFrom, AppliesRow, AppliesWhen, Task, TaskSetting
 import { ASK_AFTER_DEFAULT, askAfterOf, askAfterWords } from './ask-after.ts'
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from './decides.ts'
 import { addedWords, type Field, whoSet } from './overrides.ts'
-import { ASK_FIRST_KEY, itemsOf, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf, type NotGreen } from './landing.ts'
+import { ASK_FIRST_KEY, BAN, BAN_DEFAULT, BAN_KEY, BAN_LABEL, banOf, itemsOf, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf, type BanRisk, type NotGreen } from './landing.ts'
 import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
 import { VISION_DEFAULT, VISION_KEY, VISION_PLUGIN, visionIsOff, visionPathProblem } from './vision.ts'
 import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, MAIN_BREAKS_LABEL, mainBreaksOf } from './main-breaks.ts'
@@ -167,9 +167,12 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   const ng = valueOf(l, 'tasks', NOT_GREEN_KEY)
   const ngv = notGreenOf(ng.v)
   row({ id: 'not_green', label: NOT_GREEN_LABEL, value: notGreenWords(ngv ?? NOT_GREEN_DEFAULT), from: ngv ? ng.from : 'default', when: 'brief' })
+  const bn = valueOf(l, 'tasks', BAN_KEY)
+  const bnv = banOf(bn.v)
   const af = valueOf(l, 'tasks', ASK_FIRST_KEY)
   const afv = Array.isArray(af.v) ? itemsOf(af.v) : null
-  row({ id: 'ask_first', label: ASK_FIRST_LABEL, value: askFirstWords(afv ?? []), from: afv ? af.from : 'default', when: 'brief' })
+  row({ id: 'ask_first', label: ASK_FIRST_LABEL, value: askFirstWords(afv ?? [], bnv ?? BAN_DEFAULT), from: afv ? af.from : 'default', when: 'brief' })
+  row({ id: 'ban_risk', label: BAN_LABEL, value: banWords(bnv ?? BAN_DEFAULT), from: bnv ? bn.from : 'default', when: 'brief' })
   const rv = pickOf(l, 'reviewer')
   row({ id: 'reviewer', label: 'Reviewer', value: rv.from === 'default' ? 'The other CLI, else the task’s own' : pickWords(rv.pick), from: rv.from, when: 'brief', pick: rv.plain ?? rv.pick, ...(pickNote(rv) ? { note: pickNote(rv) } : {}) })
   const m = valueOf(l, 'tasks', 'merge')
@@ -229,8 +232,10 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
 const decidesWords = (v: string) => DECIDES.find(([x]) => x === v)?.[1] ?? v
 const NOT_GREEN_LABEL = 'When review isn’t fully green', ASK_FIRST_LABEL = 'Ask me first for'
 const notGreenWords = (v: NotGreen) => NOT_GREEN.find(([x]) => x === v)![1]
-/** the person's phrases, and that ban risk always asks (landing.BUILT_IN) */
-const askFirstWords = (items: string[]) => items.length ? `${items.join(', ')}, and ban risk` : 'Only ban risk'
+/** the person's phrases, and ban risk while Ban risk is Ask me (landing.BUILT_IN) */
+const askFirstWords = (items: string[], ban: BanRisk) => ban === 'decides' ? (items.length ? items.join(', ') : 'Nothing')
+  : items.length ? `${items.join(', ')}, and ban risk` : 'Only ban risk'
+const banWords = (v: BanRisk) => BAN.find(([x]) => x === v)![1]
 
 /** The task page's rows: its project's (its own space's, for an older settings file), with what the task set itself,
  *  what its brief, its launch, its wait or its ready kept (beside what the project gives now), and what holds it. What
@@ -311,7 +316,12 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   }
   // fork #730: the person's Ask me first items, as its brief kept them, else the project's (a task started before them
   // has none of its own)
-  if (lk || !(brief || f.finalKept)) push('ask_first', lk ? { label: ASK_FIRST_LABEL, when: 'brief', value: askFirstWords(lk.askFirst), from: lk.askFirst.length ? fromBy(lk.askFirstBy) : 'default', kept: true } : null)
+  // Ban risk: as its brief kept it; a brief from before the switch, or none yet: the project's (landing.ban_risk)
+  const ban: BanRisk = lk?.banRisk ?? (at('ban_risk')?.value === banWords('decides') ? 'decides' : 'ask')
+  if (lk || !(brief || f.finalKept)) {
+    push('ask_first', lk ? { label: ASK_FIRST_LABEL, when: 'brief', value: askFirstWords(lk.askFirst, ban), from: lk.askFirst.length ? fromBy(lk.askFirstBy) : 'default', kept: true } : null)
+    push('ban_risk', lk?.banRisk ? { label: BAN_LABEL, when: 'brief', value: banWords(lk.banRisk), from: fromBy(lk.banRiskBy ?? null), kept: true } : null)
+  }
   // Merge: set when it said ready (or was accepted) and kept since; before that its own, else the project's. What holds
   // it now beside it.
   const hold = mergeHold(f, t)
@@ -461,7 +471,7 @@ export const BUILT_IN: { label: string; words: string; issue?: number }[] = [
   { label: 'Slow checks', words: `A GitHub check is called slow at twice its usual time or ${SLOW_OVER_MIN} minutes past it, whichever is later; with no usual time, after ${SLOW_NONE_MIN} minutes.` },
   { label: 'Review rounds', words: `A task with review on and no count set gets ${ROUNDS_DEFAULT} rounds. Must fix is major and up unless set.` },
   { label: 'Proof', words: 'With Proof on and none yet, a merge that would happen on its own waits for you.' },
-  { label: 'Ban risk', issue: 730, words: 'Each reviewer is asked whether a change could get an agent or provider account banned. If one says yes, the change waits for your yes, whatever Merge and When review isn’t fully green say.' },
+  { label: 'Ban risk', issue: 730, words: 'Each reviewer is asked whether a change could get an agent or provider account banned. If one says yes, the change waits for your yes, whatever Merge and When review isn’t fully green say, unless Ban risk is My Assistant decides: then your Assistant decides its landing, that line first, and its hold is still yours.' },
   { label: 'Nothing to merge', words: 'A task in its own worktree that changed nothing and left no new files closes by itself, unless its merge waits for you.' },
   { label: 'Open questions', issue: 639,
     words: 'A task’s question to its Assistant stays open until it’s answered or settled. Herdr’s own notices to the task never close it: a notice counts as Herdr’s only in the session of the agent Herdr sent it to, where it first arrived. A copy of one is a message like any other, except where Herdr can’t tell it from that delivery (its record of notices is missing, no longer has it, or a save failed): then the question stays open, never closed by Herdr’s own words. A few notices from before this record still count as messages. If a message to the task, or a newer question, closes it first, the task and its Assistant are both told: the task at its next rest, or at once when it asks the newer question, and its Assistant once one is running to take it, however long that takes, even after the task is archived. When Herdr can’t confirm its Assistant got it (a save failed, and its session doesn’t show it), it is told again rather than lost.' },
