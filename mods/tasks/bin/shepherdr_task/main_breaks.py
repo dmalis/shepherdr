@@ -5,15 +5,17 @@
   still runs, or isn't reported at all, no task merges. Its row says why (wait_line(): the tick keeps it as the pull
   request's wait; "Waits: main is red since 14:05 (check)"), its card links to the failing run, and it lands by
   itself once the base is green.
-- **Missing is never green.** On a base where CI runs (it requires checks, any of its last SEEN commits has any, or it
-  was seen with some before), a newest commit with no check reported, or none at all, holds. A previous commit's green
-  never stands in for it, and no time turns "no answer" into a yes. Only GitHub skipping a commit's checks on purpose
-  lets the commit before it decide: its message says [skip ci] or the like (GitHub's own rule), or every file it
-  changes is in a push trigger's paths-ignore, read from the workflow at that commit (skipped_push.py: a docs-only
-  merge). That walk goes at most WALK commits back, else it holds, and even then what a skipped commit did report red
-  or running counts (a run started by hand, another workflow); its green never decides. A check GitHub ran and marked
-  skipped or neutral passes. A name is green only when every check of that name is (a check run and a commit status
-  alike).
+- **Missing is never green.** On a base where CI runs (it requires checks, any of its last SEEN commits has any, it
+  was seen with some before, or a workflow at its newest commit runs on pushes to it), a newest commit with no check
+  reported, or none at all, holds. A previous commit's green never stands in for it, and no time turns "no answer"
+  into a yes. Only GitHub skipping a commit's checks on purpose lets the commit before it decide, and only for the
+  checks it skipped: [skip ci] or the like in its message (GitHub's own rule: GitHub Actions' runs), or a workflow
+  whose push paths-ignore covers every file it changes, read from that workflow at that commit (skipped_push.py: a
+  docs-only merge). Every other check the commit before has (another workflow, an outside CI) must report on the
+  skipped commit too, else it holds. That walk goes at most WALK commits back, and what a skipped commit did report
+  red or running counts. A check GitHub ran and marked skipped or neutral passes. Checks are told apart by kind, app,
+  workflow and name: one is green only when every one of that name is (a check run and a commit status, two apps, two
+  workflows' jobs alike), and only a re-run of the same one replaces it.
 - **Fresh reads.** Each merge decision reads the base on GitHub then: one GraphQL read of its newest commits and their
   checks, plus its rules. Only an answer that holds is shared, within one pass of the scheduler (_main_breaks_seen on
   the Store object, never saved): a green one is read again at the next decision, so a red change between two
@@ -53,7 +55,8 @@ WAIT = re.compile(r"^Waits: \S+(?: is red since |'s (?:newest commit |checks cou
 QUERY = """query($owner: String!, $name: String!, $ref: String!, $n: Int!) { repository(owner: $owner, name: $name) {
   ref(qualifiedName: $ref) { target { ... on Commit { history(first: $n) { nodes { oid message
     statusCheckRollup { contexts(first: 100) { nodes { __typename
-      ... on CheckRun { name status conclusion detailsUrl url startedAt completedAt checkSuite { app { slug } } }
+      ... on CheckRun { name status conclusion detailsUrl url startedAt completedAt
+        checkSuite { app { slug } workflowRun { workflow { resourcePath } } } }
       ... on StatusContext { context state targetUrl createdAt } } } } } }
     seen: history(first: %d) { nodes { statusCheckRollup { state } } } } } } } }""" % SEEN
 
@@ -95,10 +98,18 @@ def link_of(n):
     return (gh_ or [n.get("detailsUrl") or n.get("url")])[0]
 
 
+def wf_of(n):
+    """The workflow file a check run came from (".github/workflows/check.yml"), or None (an outside CI's)."""
+    path = (((((n.get("checkSuite") or {}).get("workflowRun") or {}).get("workflow") or {}).get("resourcePath")) or "")
+    name = path.partition("/actions/workflows/")[2]
+    return f".github/workflows/{name}" if name else None
+
+
 def rows_of(commit):
-    """A commit's checks, the newest of each (kind, app, name): a check run and a commit status of the same name, or
-    two apps' check runs, are each their own, as GitHub requires each to pass. [{name, state: green / red / running /
-    other, url, at}]."""
+    """A commit's checks, the newest of each (kind, app, workflow, name): a check run and a commit status of the same
+    name, two apps' check runs, or two workflows' jobs of the same name, are each their own, as GitHub requires each to
+    pass; only a re-run of the same one replaces it. [{name, state: green / red / running / other, url, at, key, app,
+    wf}]."""
     nodes = ((((commit or {}).get("statusCheckRollup") or {}).get("contexts") or {}).get("nodes")) or []
     out = {}
     for n in nodes:
@@ -107,13 +118,15 @@ def rows_of(commit):
         if n.get("__typename") == "StatusContext":
             name, said = n.get("context"), (n.get("state") or "").upper()
             state = "green" if said == "SUCCESS" else "red" if said in RED else "running"
-            key = ("status", None, name)
+            app, wf, key = None, None, ("status", None, None, name)
             row = {"name": name, "state": state, "url": n.get("targetUrl"), "at": ms_of(n.get("createdAt")), "from": ms_of(n.get("createdAt"))}
         else:
             name, status, said = n.get("name"), (n.get("status") or "").upper(), (n.get("conclusion") or "").upper()
             state = ("running" if status != "COMPLETED" else "green" if said in GREEN else "red" if said in RED else "other")
-            key = ("run", (((n.get("checkSuite") or {}).get("app") or {}).get("slug")), name)
+            app, wf = (((n.get("checkSuite") or {}).get("app") or {}).get("slug")), wf_of(n)
+            key = ("run", app, wf, name)
             row = {"name": name, "state": state, "url": link_of(n), "at": ms_of(n.get("completedAt")), "from": ms_of(n.get("startedAt"))}
+        row.update(key=key, app=app, wf=wf)
         if name and (key not in out or (row["from"] or 0) >= (out[key]["from"] or 0)):
             out[key] = row
     return list(out.values())
@@ -133,38 +146,57 @@ def verdict(rows, sha, missing=False):
     return {**out, "state": "green"}
 
 
-def judge(commits, required, ci_before=False, seen_ci=False, skipped=None):
+ACTIONS = "github-actions"   # the app [skip ci] stops: GitHub Actions' own runs, never an outside CI's
+
+
+def judge(commits, required, ci_before=False, seen_ci=False, skipped=None, push_ci=None):
     """The base's state from its newest commits (newest first, as GitHub's GraphQL gives them) and the checks it
     requires (a set, maybe empty): {"state": green / red / running / missing / none, "sha", "ci", "failed": [{name,
-    url, at}]}. The commit that decides is the newest one GitHub didn't skip checks on by its message; a newer one it
-    skipped still holds with what it did report red or running. On a CI base its required checks must all be reported
-    and green (with none required: every check it has, and at least one). With no CI (nothing required, no check on
-    any of its last SEEN commits, none seen here before): none, nothing holds. skipped(oid): whether GitHub ran no
-    check on that commit by the repo's own push paths-ignore (skipped_push.skipped): passed over like [skip ci]."""
+    url, at}]}.
+    - The commit that decides is the newest one GitHub didn't skip checks on: by its message ([skip ci]: every GitHub
+      Actions workflow) or by a workflow's push paths-ignore (skipped(oid): those workflow files, skipped_push.skips).
+      A newer skipped one still holds with what it did report red or running, and must report every check the
+      deciding one has that its skip doesn't cover (another workflow, an outside CI), else it holds: a skip stands in
+      only for the checks it stopped.
+    - On a CI base its required checks must all be reported and green (with none required: every check it has, and
+      at least one).
+    - No CI (nothing required, no check on any of its last SEEN commits, none seen here before) is none, nothing
+      holds, only with proof no workflow runs on pushes to it (push_ci(oid) is False, skipped_push.push_ci): an empty
+      history alone is no answer."""
+    newest = (commits[0] if commits else {}).get("oid")
     ci = bool(required) or ci_before or seen_ci or any(rows_of(c) for c in commits)
+    if not ci and push_ci is not None and push_ci(newest) is not False:
+        ci = True   # a workflow there runs on pushes to it (its first run may not be reported yet), or can't be read
     if not ci:
-        return {"state": "none", "ci": False, "sha": (commits[0] if commits else {}).get("oid")}
-    head = None
-    for c in commits:
+        return {"state": "none", "ci": False, "sha": newest}
+
+    def mine(c):
         rows = rows_of(c)
-        if required:
-            rows = [r for r in rows if r["name"] in required]
-        if not SKIP_CI.search(c.get("message") or "") and not (skipped and skipped(c.get("oid"))):
+        return [r for r in rows if r["name"] in required] if required else rows
+
+    head, passed = None, []
+    for c in commits:
+        actions = bool(SKIP_CI.search(c.get("message") or ""))
+        files = set() if actions or not skipped else set(skipped(c.get("oid")) or ())
+        if not actions and not files:
             head = c
             break
-        # GitHub skipped (some of) this commit's checks on purpose ([skip ci], a paths-ignore): what it reported anyway
-        # (a run started by hand, another workflow) still counts red or running; its green never decides
-        said = verdict(rows, c.get("oid"))
+        # GitHub skipped (some of) this commit's checks on purpose: what it reported anyway (a run started by hand,
+        # another workflow) still counts red or running
+        said = verdict(mine(c), c.get("oid"))
         if said["state"] in ("red", "running"):
             return said
+        passed.append((c, actions, files))
     if not head:
-        return {"state": "missing", "ci": True, "sha": (commits[0] if commits else {}).get("oid")}
-    rows = rows_of(head)
-    if required:
-        rows = [r for r in rows if r["name"] in required]
-        missing = bool(required - {r["name"] for r in rows})
-    else:
-        missing = not rows
+        return {"state": "missing", "ci": True, "sha": newest}
+    rows = mine(head)
+    missing = bool(required - {r["name"] for r in rows}) if required else not rows
+    for c, actions, files in passed:
+        there = {r["key"] for r in rows_of(c)}
+        for r in rows:
+            if r["key"] in there or (actions and r["app"] == ACTIONS) or (r["wf"] and r["wf"] in files):
+                continue
+            return {"state": "missing", "ci": True, "sha": newest}   # a check the skip didn't stop, not reported yet
     return verdict(rows, head.get("oid"), missing)
 
 
@@ -209,10 +241,11 @@ def look(s, repo, base):
     except Exception:  # noqa: BLE001: an answer Herdr can't read is no answer: never a crash in the middle of a merge
         got = None
     if got:
-        from .skipped_push import skipped
+        from .skipped_push import push_ci, skips
         folder, fetched = (getattr(s, "loc", None) or {}).get("folder"), []
         got = judge(*got[:2], ci_before=bool(p.get("ci")), seen_ci=got[2],
-                    skipped=lambda oid: skipped(folder, base, oid, fetched))
+                    skipped=lambda oid: skips(folder, base, oid, fetched),
+                    push_ci=lambda oid: push_ci(folder, base, oid, fetched))
     lk = got or {"state": "unknown"}
     if lk.get("ci") and not p.get("ci"):
         p["ci"] = True   # this base runs CI: from now on a commit with no check at all is no answer, never "no CI"
@@ -351,7 +384,7 @@ def out_of_queue(s, t, v, report):
     return True
 
 
-UNQUEUE_FAILED = "Still in GitHub's merge queue: Shepherdr couldn't take it out"
+UNQUEUE_FAILED = "Couldn't leave the merge queue"
 
 
 def queue_line(t):

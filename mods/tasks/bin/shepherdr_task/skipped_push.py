@@ -1,13 +1,14 @@
-"""dmalis/shepherdr#730: a base commit whose push GitHub didn't run checks on, by the repo's own paths-ignore.
+"""dmalis/shepherdr#730: what a base commit's push ran on GitHub, read from the repo's own workflows at that commit.
 
-A docs-only merge to main (check.yml's `push: paths-ignore: ['**/*.md', 'docs/**']`) leaves main's newest commit with
-no Check at all. main_breaks.judge then lets the commit before decide, as it does past a [skip ci] commit, but only when
-this module says so for sure:
-- every file the commit changes against its first parent (local git, never guessed; an empty change never counts)
-- matches the `paths-ignore` of a workflow's `on: push:` trigger for that branch, read from `.github/workflows` at that
-  very commit.
-Anything it can't read for sure (a commit not here even after one fetch, a `paths:` filter, `branches-ignore`, a glob
-it doesn't know, a negation) says no: the commit decides itself, the safe side. Patterns are GitHub's filter globs
+- skips(): the workflows whose push trigger's `paths-ignore` covers every file the commit changes (a docs-only merge
+  to main leaves it with no Check: check.yml's `push: paths-ignore: ['**/*.md', 'docs/**']`). main_breaks.judge lets
+  the commit before decide only for the checks those workflows run; every other check the commit before has (another
+  workflow, an outside CI) must be reported on the skipped commit too, else it holds.
+- push_ci(): whether any workflow at a commit runs on pushes to the branch: a base with no check on any of its last
+  commits counts as one without CI only when none does (an empty history alone is no proof).
+Files changed come from local git against the first parent, never guessed; an empty change never counts. What it
+can't read for sure (a commit not here even after one fetch, a `paths:` filter, a glob it doesn't know, a negation, a
+shape it doesn't read) is never a skip, and always CI: the safe side. Patterns are GitHub's filter globs
 (fork/sync/gate.py reads check.yml the same way for the install's verdict).
 """
 
@@ -19,54 +20,101 @@ from .base import git
 WORKFLOWS = ".github/workflows"
 
 
-def skipped(folder, base, oid, fetched=None):
-    """Whether a push of commit oid to branch base ran no workflow that a paths-ignore leaves out (True only when sure).
-    fetched: a one-item list shared within one read, so a missing commit costs at most one fetch."""
+def skips(folder, base, oid, fetched=None):
+    """The workflow files (".github/workflows/x.yml") a push of commit oid to branch base ran nothing for, by their
+    paths-ignore: an empty set when none or unsure. fetched: a one-item list shared within one read, so a missing
+    commit costs at most one fetch."""
     try:
-        return _skipped(folder, base, oid, fetched)
+        return _skips(folder, base, oid, fetched)
     except Exception:  # noqa: BLE001: what can't be read never passes a commit over
-        return False
+        return set()
 
 
-def _skipped(folder, base, oid, fetched):
+def skipped(folder, base, oid, fetched=None):
+    """Whether some workflow ran nothing for this push by its paths-ignore."""
+    return bool(skips(folder, base, oid, fetched))
+
+
+def push_ci(folder, base, oid, fetched=None):
+    """False only when sure no workflow at commit oid runs on pushes to branch base; True when one does; None when it
+    can't tell (read as CI)."""
+    try:
+        if not _ready(folder, base, oid, fetched):
+            return None
+        ok, out, _ = git(folder, "ls-tree", "--name-only", f"{oid}:{WORKFLOWS}")
+        if not ok:
+            ok, _, _ = git(folder, "cat-file", "-e", f"{oid}:{WORKFLOWS}")
+            return False if not ok else None   # no workflows folder at all: no Actions on any push
+        unsure = False
+        for path, text in _workflows(folder, oid, out):
+            runs = push_runs(text, base)
+            if runs:
+                return True
+            unsure = unsure or runs is None
+        return None if unsure else False
+    except Exception:  # noqa: BLE001: unsure is CI
+        return None
+
+
+def _ready(folder, base, oid, fetched):
     if not folder or not oid or not os.path.isdir(folder):
         return False
-    if not _here(folder, oid):
-        if fetched is None or fetched:
-            return False
-        fetched.append(True)
-        git(folder, "fetch", "-q", "--no-tags", "origin", f"refs/heads/{base}")
-        if not _here(folder, oid):
-            return False
+    if _here(folder, oid):
+        return True
+    if fetched is None or fetched:
+        return False
+    fetched.append(True)
+    git(folder, "fetch", "-q", "--no-tags", "origin", f"refs/heads/{base}")
+    return _here(folder, oid)
+
+
+def _workflows(folder, oid, listing):
+    for name in listing.splitlines():
+        if name.endswith((".yml", ".yaml")):
+            ok, text, _ = git(folder, "show", f"{oid}:{WORKFLOWS}/{name}")
+            yield f"{WORKFLOWS}/{name}", (text if ok else None)
+
+
+def _skips(folder, base, oid, fetched):
+    if not _ready(folder, base, oid, fetched):
+        return set()
     ok, out, _ = git(folder, "diff", "--name-only", "--no-renames", f"{oid}^1", oid)
     files = [f for f in out.splitlines() if f] if ok else []
     if not files:
-        return False
+        return set()
     ok, out, _ = git(folder, "ls-tree", "--name-only", f"{oid}:{WORKFLOWS}")
     if not ok:
-        return False
-    for name in out.splitlines():
-        if not name.endswith((".yml", ".yaml")):
-            continue
-        ok, text, _ = git(folder, "show", f"{oid}:{WORKFLOWS}/{name}")
-        pats = push_paths_ignore(text, base) if ok else None
+        return set()
+    got = set()
+    for path, text in _workflows(folder, oid, out):
+        pats = push_paths_ignore(text, base)
         if pats and all(ignored(f, pats) is True for f in files):
-            return True
-    return False
+            got.add(path)
+    return got
 
 
 def _here(folder, oid):
     return git(folder, "cat-file", "-e", f"{oid}^{{commit}}")[0]
 
 
-def push_paths_ignore(text, branch):
-    """The `paths-ignore` patterns of a workflow's `on: push:` trigger when it runs for pushes to branch; None when
-    there are none or they can't be read for sure (no push trigger, a `paths:` or `branches-ignore` filter, branches
-    that don't name this one, a shape this doesn't read)."""
-    lines = [ln.rstrip() for ln in (text or "").splitlines()]
-    on = next((i for i, ln in enumerate(lines) if re.match(r"^(?:on|\"on\"|'on'|true):\s*$", ln)), None)
+def push_filters(text):
+    """A workflow's `on: push` trigger: {filter key: [values]} ({} for a bare push), False when it has no push
+    trigger, None when it can't be read for sure."""
+    if text is None:
+        return None
+    lines = [ln.rstrip() for ln in text.splitlines()]
+    on = next((i for i, ln in enumerate(lines) if re.match(r"^(?:on|\"on\"|'on'|true):(?:\s|$)", ln)), None)
     if on is None:
         return None
+    inline = re.sub(r"\s+#.*$", "", lines[on].split(":", 1)[1]).strip()
+    if inline:
+        if inline.startswith("["):
+            if not inline.endswith("]"):
+                return None
+            return {} if "push" in [unquote(x) for x in inline[1:-1].split(",")] else False
+        if inline.startswith("{"):
+            return None
+        return {} if unquote(inline) == "push" else False
     push = None
     for i in range(on + 1, len(lines)):
         ln = lines[i]
@@ -74,14 +122,14 @@ def push_paths_ignore(text, branch):
             break
         m = re.match(r"^(\s+)push:\s*(.*)$", ln)
         if m:
-            push = (i, len(m.group(1)), m.group(2).strip())
+            push = (i, len(m.group(1)), re.sub(r"\s*#.*$", "", m.group(2)).strip())
             break
     if push is None:
-        return None
+        return False
     i, indent, rest = push
-    if rest and not rest.startswith("#"):
-        return None
-    got, key = {"paths-ignore": [], "branches": None}, None
+    if rest:
+        return {} if rest in ("null", "~", "{}") else None
+    got, key = {}, None
     for ln in lines[i + 1:]:
         if not ln.strip() or ln.lstrip().startswith("#"):
             continue
@@ -90,24 +138,53 @@ def push_paths_ignore(text, branch):
         m = re.match(r"^\s+([\w-]+):\s*(.*?)\s*(?:#.*)?$", ln)
         if m and not ln.lstrip().startswith("-"):
             key, val = m.group(1), m.group(2)
-            if key not in got:
-                return None     # paths, branches-ignore, tags…: not read here
-            if key == "branches":
-                got["branches"] = []
+            got[key] = []
             if val:
                 if not (val.startswith("[") and val.endswith("]")):
                     return None
                 got[key] += [unquote(x) for x in val[1:-1].split(",") if x.strip()]
             continue
         m = re.match(r"^\s+-\s*(.+?)\s*(?:#.*)?$", ln)
-        if m and key in got and got[key] is not None:
+        if m and key is not None:
             got[key].append(unquote(m.group(1)))
         else:
             return None
-    branches = got["branches"]
-    if branches is not None and not any((glob_rx(b) or re.compile(r"(?!)")).match(branch) for b in branches):
+    return got
+
+
+def _branch_in(branch, globs):
+    """Whether branch matches one of the globs; None when one can't be read."""
+    rxs = [glob_rx(b) for b in globs]
+    if any(r is None for r in rxs):
         return None
-    return got["paths-ignore"] or None
+    return any(r.match(branch) for r in rxs)
+
+
+def push_runs(text, branch):
+    """Whether a workflow runs on pushes to branch (whatever its paths filters say: it is CI there); None if unsure."""
+    f = push_filters(text)
+    if not isinstance(f, dict):
+        return f
+    if "branches" in f:
+        return _branch_in(branch, f["branches"])
+    if "branches-ignore" in f:
+        hit = _branch_in(branch, f["branches-ignore"])
+        return None if hit is None else not hit
+    if "tags" in f or "tags-ignore" in f:
+        return False   # a push trigger for tags only
+    return True
+
+
+def push_paths_ignore(text, branch):
+    """The `paths-ignore` patterns of a workflow's `on: push:` trigger when it runs for pushes to branch; None when
+    there are none or they can't be read for sure (no push trigger, a `paths:`, `branches-ignore` or tags filter,
+    branches that don't name this one, a shape this doesn't read)."""
+    f = push_filters(text)
+    if not isinstance(f, dict) or set(f) - {"paths-ignore", "branches"}:
+        return None
+    if "branches" in f and _branch_in(branch, f["branches"]) is not True:
+        return None
+    return f.get("paths-ignore") or None
 
 
 def unquote(s):

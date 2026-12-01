@@ -23,10 +23,13 @@ MIN = 60_000
 RUN = "https://github.com/o/r/actions/runs/{}/job/1"
 
 
-def run(name, conclusion, n=7, status="COMPLETED", at="2026-12-01T10:00:00Z"):
-    """One check run as GitHub's GraphQL gives it on a commit."""
+def run(name, conclusion, n=7, status="COMPLETED", at="2026-12-01T10:00:00Z", wf="check.yml", app="github-actions"):
+    """One check run as GitHub's GraphQL gives it on a commit: a GitHub Actions job of workflow file wf by default
+    (wf None: an outside CI's, app its app)."""
     return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion if status == "COMPLETED" else None,
-            "detailsUrl": RUN.format(n), "url": RUN.format(n), "startedAt": at, "completedAt": at if status == "COMPLETED" else None}
+            "detailsUrl": RUN.format(n), "url": RUN.format(n), "startedAt": at, "completedAt": at if status == "COMPLETED" else None,
+            "checkSuite": {"app": {"slug": app}, "workflowRun": {"workflow": {"resourcePath": f"/o/r/actions/workflows/{wf}"}}
+                           if wf else None}}
 
 
 class FakeGH:
@@ -268,6 +271,29 @@ class TheHold(Base):
         self.main_commit("broken again", mine, theirs)
         self.assertTrue(self.merge()[2])
 
+    def test_two_workflows_jobs_of_the_same_name_are_each_their_own(self):
+        """Two GitHub Actions workflows, each with a job named check: a newer green one never hides the other's failure;
+        only a re-run of the same workflow's job replaces it"""
+        self.main_commit("broken", run("check", "FAILURE", 7, wf="a.yml", at="2026-12-01T10:00:00Z"),
+                         run("check", "SUCCESS", 8, wf="b.yml", at="2026-12-01T10:10:00Z"))
+        ok, err, held = self.merge()
+        self.assertEqual((ok, held), (False, True), err)
+        self.assertEqual(self.task["base_wait"]["url"], RUN.format(7))
+        self.next_pass()
+        self.main_commit("re-run", run("check", "FAILURE", 7, wf="a.yml", at="2026-12-01T10:00:00Z"),
+                         run("check", "SUCCESS", 9, wf="a.yml", at="2026-12-01T10:10:00Z"))
+        self.assertTrue(self.merge()[0], "the same job, run again green")
+
+    def test_a_skip_ci_commit_still_needs_an_outside_ci_s_checks(self):
+        """[skip ci] stops GitHub Actions only: a required check from another app must report on that commit too"""
+        self.gh.required = ["check", "ext"]
+        self.main_commit("green", run("check", "SUCCESS", 5), run("ext", "SUCCESS", 6, wf=None, app="other-ci"))
+        notes = self.main_commit("notes [skip ci]")
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+        self.next_pass()
+        self.gh.checks[notes] = [run("ext", "SUCCESS", 7, wf=None, app="other-ci")]
+        self.assertTrue(self.merge()[0], "it reported there: Actions' check is the commit before's")
+
     def test_a_base_with_ci_further_back_than_the_newest_commits_still_holds(self):
         """Seven empty pushes after the last checked commit: the deeper read still finds its CI, on a fresh store"""
         self.gh.required = []
@@ -364,6 +390,51 @@ class DocsOnlyMerges(Base):
         self.code("fixed", run("check", "SUCCESS", 9))
         self.docs("docs again", run("fork-check", "FAILURE", 10))
         self.assertRegex(self.merge()[1], r"^Waits: main is red since .*\(fork-check\)$")
+
+    def test_a_check_another_workflow_runs_on_every_push_must_report_on_the_docs_commit(self):
+        """check.yml skips the docs push, fork-check.yml runs on every push: until fork-check reports on the docs
+        commit itself, the code commit's green fork-check never stands in for it (required or not)"""
+        for required in (["check", "fork-check"], []):
+            with self.subTest(required=required):
+                self.next_pass()
+                self.gh.required = required
+                self.code("green", run("check", "SUCCESS", 5), run("fork-check", "SUCCESS", 6, wf="fork-check.yml"))
+                docs = self.docs()
+                self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+                self.next_pass()
+                self.gh.checks[docs] = [run("fork-check", None, 8, wf="fork-check.yml", status="IN_PROGRESS")]
+                self.assertEqual(self.merge()[1:], ("Waits: main's newest commit is still being checked", True))
+                self.next_pass()
+                self.gh.checks[docs] = [run("fork-check", "SUCCESS", 8, wf="fork-check.yml")]
+                self.assertTrue(self.merge()[0], "reported green there: check is the code commit's")
+
+    def test_an_empty_history_holds_while_a_workflow_runs_on_pushes_to_main(self):
+        """No check on the last SEEN commits, nothing required, never seen here: a base without CI only when no
+        workflow at its newest commit runs on pushes to it (the first push that adds one, before its first run)"""
+        self.gh.required = []
+        self.code("pull requests only", yml="name: Check\non:\n  pull_request:\n  workflow_dispatch:\n")
+        self.assertTrue(self.merge()[0], "no workflow runs on pushes to main: no CI there")
+        self.next_pass()
+        self.code("adds CI")
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+        self.next_pass()
+        self.code("broken", run("check", "FAILURE", 7))
+        for i in range(main_breaks.SEEN):
+            self.main_commit(f"pushed {i}")
+        main_breaks.place(self.store, "main").pop("ci", None)   # a fresh store: only the workflow at main says CI
+        self.assertTrue(self.merge()[2], "50 commits without checks on a CI branch still hold")
+
+    def test_which_workflows_run_on_pushes_to_a_branch(self):
+        from shepherdr_task.skipped_push import push_runs
+        self.assertTrue(push_runs(CHECK_YML, "main"), "paths filters still make it CI")
+        self.assertFalse(push_runs(CHECK_YML, "release"))
+        for text, want in (("on: push\n", True), ("on: [pull_request, push]\n", True), ("on: pull_request\n", False),
+                           ("on:\n  push:\n    branches-ignore: [main]\n", False),
+                           ("on:\n  push:\n    tags: ['v*']\n", False),
+                           ("on:\n  push:\n    branches: ['rel/**', main]\n", True),
+                           ("on:\n  schedule:\n    - cron: '0 0 * * *'\n", False),
+                           ("on: {push: {}}\n", None), ("on:\n  push:\n    branches: ['!x']\n", None), ("name: x\n", None)):
+            self.assertEqual(push_runs(text, "main"), want, text)
 
     def test_a_change_outside_paths_ignore_decides_itself(self):
         self.code("green", run("check", "SUCCESS", 5))
@@ -583,7 +654,7 @@ class TheQueue(Base):
         self.assertEqual(took, [False, False])
         self.assertIn("couldn't take it out of the merge queue", report["github_error"][0])
         line = agents.ready_wait(self.task, [])
-        self.assertRegex(line, r"^Still in GitHub's merge queue: Shepherdr couldn't take it out\. "
+        self.assertRegex(line, r"^Couldn't leave the merge queue\. "
                                r"Waits: main is red since \d\d:\d\d \(check\)$", "the refusal first: a row cuts its line short")
         self.assertTrue(self.task["merge_queued"])
         # GitHub takes it out at the next pass: the row says only the hold

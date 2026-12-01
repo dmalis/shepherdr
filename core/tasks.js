@@ -123,7 +123,7 @@ export function retryLine(r, now = Date.now()) {
 export const ON_HOLD_NEXT = "Next: read why, then Accept merges it as it is, or close it.";
 
 // dmalis/shepherdr#730: shepherdr-task's main_breaks.UNQUEUE_FAILED
-export const UNQUEUE_FAILED = "Still in GitHub's merge queue: Shepherdr couldn't take it out";
+export const UNQUEUE_FAILED = "Couldn't leave the merge queue";
 
 export function onHoldLine(task) {
   const h = task.on_hold;
