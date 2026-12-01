@@ -489,6 +489,15 @@ app. Today a card's choices are words, and code matches the words.
 Turned down: one hand-written constants file per language, which would drift from the schemas the receiver checks;
 and labels as ids, which break the moment a card's wording changes.
 
+Built (task A, slice 1): `bin/protocol-gen` writes both modules, and `bin/protocol-gen --check` is CI's drift check.
+Each module also carries `protocol/`'s registry, schemas and profiles as data: the installed copies have no
+`protocol/` (shepherdr-task travels as a zipapp of `.py` files only), so reading the folder at run time was turned
+down. The `test_repo.py` rule (ClosedSets) covers every file that imports a generated module, tests aside: code still
+on today's words (about 1,100 compares of values like `done` or `ready`) joins it when it moves onto the contract,
+since a repo-wide rule would first need that code rewritten. Turned down: a JSON Schema library. shepherdr-task must
+stay a stdlib-only zipapp, so Python needs its own checker anyway; the same small checker in both languages, for the
+declared subset the schemas use, gives one behaviour where ajv on one side would give two.
+
 ### Today's kinds, mapped to acts
 
 | Today | Act | Kind | What changes |

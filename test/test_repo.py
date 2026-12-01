@@ -936,3 +936,61 @@ class OneLaunchGate(unittest.TestCase):
         self.assertLess(gate, first_run, "restart.sh's gate must come before every hc run it makes")
         with open(J("mods", "tasks", "bin", "shepherdr_task", "rename.py"), encoding="utf-8") as fh:
             self.assertIn('_RESTART_GATE": "1"', fh.read())
+
+
+class ClosedSets(unittest.TestCase):
+    """fork/specs/communication.md, "Closed sets": code that speaks the contract compares a closed set's value through
+    its generated enum (shepherdr_task.protocol_gen, web/shared/protocol-gen.ts), never as a raw string: a new value goes
+    into protocol/'s schema and bin/protocol-gen, never typed in place. The rule covers every file that imports a
+    generated module, tests aside (their expected values are written by hand); code still on today's words joins it
+    when it moves onto the contract, since a repo-wide rule would first need the app rewritten (1,148 compares today)."""
+
+    GENERATED = ("mods/tasks/bin/shepherdr_task/protocol_gen.py", "web/shared/protocol-gen.ts")
+
+    @staticmethod
+    def values():
+        import sys
+        from enum import Enum
+        sys.path.insert(0, J("mods", "tasks", "bin"))
+        from shepherdr_task import protocol_gen
+        return {m.value for o in vars(protocol_gen).values()
+                if isinstance(o, type) and issubclass(o, Enum) and o is not Enum for m in o}
+
+    @staticmethod
+    def raw_compares(src, values):
+        """Each value compared as a raw string in src (Python or TypeScript), comments aside: ==, !=, ===, !==, a case,
+        an `in (...)` or `in [...]` list, a `[...].includes(`."""
+        src = re.sub(r"/\*.*?\*/|(?<![:\"'`])//[^\n]*|^\s*#[^\n]*", "", src, flags=re.S | re.M)
+        lit = r"""(["'])([^"'\n]*)\1"""
+        found = []
+        for pat in (r"(?:===?|!==?)\s*" + lit, lit + r"\s*(?:===?|!==?)", r"\bcase\s+" + lit):
+            found += [m.group(2) for m in re.finditer(pat, src)]
+        for m in re.finditer(r"\bin\s*[(\[{]([^()\[\]{}]*)[)\]}]|\[([^\[\]]*)\]\s*\.includes\(", src):
+            found += [x[1] for x in re.findall(r"""(["'])([^"'\n]*)\1""", m.group(1) or m.group(2) or "")]
+        return sorted({v for v in found if v in values})
+
+    def test_the_rule_catches_a_raw_merge(self):
+        values = self.values()
+        self.assertIn("merge", values)
+        for src in ('if action == "merge":', "if (action === 'merge') {", 'case "merge":', 'if a in ("merge", other):',
+                    'if (["merge"].includes(a)) {'):
+            self.assertEqual(self.raw_compares(src, values), ["merge"], src)
+        for src in ('if action == Action.MERGE:', '# action == "merge"', '// a === "merge"', 'label = "merge"',
+                    'if (a === Action.MERGE) {'):
+            self.assertEqual(self.raw_compares(src, values), [], src)
+
+    def test_code_on_the_contract_compares_through_the_enums(self):
+        values = self.values()
+        bad = []
+        for top in SHIPPED:
+            for d, dirs, files in os.walk(J(top)):
+                dirs[:] = [x for x in dirs if x not in ("__pycache__", "node_modules")]
+                for f in files:
+                    rel = os.path.relpath(os.path.join(d, f), ROOT)
+                    if not f.endswith((".py", ".ts", ".tsx")) or rel in self.GENERATED or re.search(r"\.test\.tsx?$", f):
+                        continue
+                    with open(J(rel), encoding="utf-8") as fh:
+                        src = fh.read()
+                    if re.search(r"""\bprotocol_gen\b|["'][./@a-z-]*protocol-gen(\.ts)?["']""", src):
+                        bad += [f"{rel}: raw {v!r}" for v in self.raw_compares(src, values)]
+        self.assertEqual(bad, [])

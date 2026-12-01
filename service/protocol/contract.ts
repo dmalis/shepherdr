@@ -1,0 +1,433 @@
+// The contract: the typed protocol (protocol/ at the repo's root) read in TypeScript, the same way
+// mods/tasks/bin/shepherdr_task/protocol.py reads it in Python. Nothing sends with it yet: Delivery will.
+//
+// Interface:
+//   Contract.load(data = DATA)       the registry, the schemas and the built-in role profiles, from the generated
+//                                    module (bin/protocol-gen), so the installed service needs no protocol/ folder.
+//   contract.roleProblems(profile)   why a role profile is refused ([] when it is taken): its schema, then the registry.
+//   contract.lint()                  what keeps the set small (every act a kind, every opener a closer, every kind a
+//                                    reader, outcomes its closer allows, limits the schemas agree with).
+//   contract.conversations(roles, maySettle)
+//                                    an in-memory book of conversations; .take(message, caller) checks one message in
+//                                    protocol/README.md's order and answers as a fixture step does.
+// Both languages play every fixture in protocol/fixtures and must give the same answers (test/test_protocol.py).
+import {
+  Act, Closer, ConversationState as State, DATA, Delivery, Expect, Kind, Position, Reach, Refusal, ResultOutcome,
+  RoleScope, WakeParty, Writes,
+} from "../../web/shared/protocol-gen.ts";
+import type { ProtocolData } from "../../web/shared/protocol-gen.ts";
+import { canonical, Schemas, typeOf } from "./schema.ts";
+
+// The registry and messages are JSON the schemas have already checked: read them as plain records.
+// deno-lint-ignore no-explicit-any
+type Rec = Record<string, any>;
+type Expectation = string | { refused: string };
+export type Limit = { field: string; limit: number; got: number };
+
+const ADDRESS = /^([a-z][a-z0-9-]*):(?:([A-Za-z0-9._-]+):)?([A-Za-z0-9._/-]+?)(?:#([0-9]+))?$/;
+const KIND = /^[a-z][a-z0-9-]{0,39}$/;
+const TOPIC = "topic:";
+const LIVE: string[] = [State.OPEN, State.ACCEPTED];
+const WORK: string[] = [Act.REQUEST, Act.SUBMIT];
+const PRINT = ["act", "kind", "from", "to", "re", "supersedes", "made", "body", "refs", "payload"]; // print-is-the-whole-envelope
+
+/** One address, read: its position, its role's profile, and the task or project it lives in. */
+export class Party {
+  position: string | null = null;
+  profile: Rec | null = null;
+  home: string | null = null;
+
+  constructor(readonly address: unknown, profiles: Record<string, Rec>) {
+    if (address === Position.DEVELOPER || address === Position.SHEPHERDR) this.position = address;
+    else if (typeof address === "string" && address.startsWith(TOPIC)) this.position = Position.TOPIC;
+    else {
+      const m = typeof address === "string" ? ADDRESS.exec(address) : null;
+      this.profile = m ? (profiles[m[1]] ?? null) : null;
+      this.position = this.profile ? this.profile.position : null;
+      this.home = m ? m[3] : null;
+    }
+  }
+
+  get scope(): string | null {
+    return this.profile ? this.profile.scope : null;
+  }
+}
+
+/** What the protocol answers for one message, the same shape Python's Answer.as_dict() has. */
+export class Answer {
+  constructor(readonly expect: Expectation, readonly state: Record<string, string> = {},
+    readonly reaches: Record<string, string> = {}, readonly limit: Limit[] | null = null) {}
+
+  get refused(): string | null {
+    return typeof this.expect === "object" ? this.expect.refused : null;
+  }
+
+  asDict(): Rec {
+    const d: Rec = { expect: this.expect, state: this.state, reaches: this.reaches };
+    if (this.limit && this.limit.length) d.limit = this.limit;
+    return JSON.parse(canonical(d));
+  }
+}
+
+const refused = (reason: string) => new Answer({ refused: reason });
+
+export class Contract {
+  registry: Rec;
+  schemas: Schemas;
+  kinds: Record<string, Rec>;
+  acts: Record<string, Rec>;
+  builtin: Record<string, Rec> = {};
+
+  constructor(data: ProtocolData) {
+    this.registry = data.kinds as Rec;
+    this.schemas = new Schemas(data.schemas);
+    this.kinds = this.registry.kinds;
+    this.acts = this.registry.acts;
+    for (const p of Object.values(data.roles) as Rec[]) this.builtin[p.role] = p;
+  }
+
+  static load(data: ProtocolData = DATA): Contract {
+    return new Contract(data);
+  }
+
+  roleProblems(profile: Rec, others: Record<string, Rec> = this.builtin): string[] {
+    const errs = this.schemas.errors("role.schema.json", profile);
+    if (errs.length) return errs.map(([p, k]) => `schema: ${p || "(profile)"} ${k}`);
+    const out: string[] = [];
+    if (profile.role in others && others[profile.role] !== profile) out.push(`the role ${profile.role} exists already`);
+    const pos = profile.position;
+    for (const k of profile.sends as string[]) {
+      if (!(k in this.kinds)) out.push(`sends ${k}: no such kind`);
+      else if (!this.kinds[k].from.includes(pos)) out.push(`sends ${k}: only ${this.kinds[k].from.join(", ")} send it`);
+    }
+    for (const k of profile.receives as string[]) {
+      if (!(k in this.kinds)) out.push(`receives ${k}: no such kind`);
+      else if (!this.kinds[k].to.includes(pos)) out.push(`receives ${k}: only ${this.kinds[k].to.join(", ")} receive it`);
+    }
+    for (const s of (profile.subscribes ?? []) as Rec[]) {
+      if (!(s.kind in this.kinds)) out.push(`subscribes to ${s.kind}: no such kind`);
+    }
+    if (profile.writes === Writes.CODE && profile.scope === RoleScope.TASK && Object.values(others).some((o) =>
+      o.writes === Writes.CODE && o.scope === RoleScope.TASK && o.role !== profile.role)) {
+      out.push("a task has one writer already");
+    }
+    return out;
+  }
+
+  lint(): string[] {
+    const out: string[] = [];
+    const byCode = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    for (const name of Object.keys(this.acts)) {
+      const mine = Object.keys(this.kinds).filter((k) => this.kinds[k].act === name).sort(byCode);
+      if (!mine.length) out.push(`act ${name} has no kind`);
+      const listed = [...(this.schemas.byId.get(`acts/${name}.schema.json`) as Rec).properties.kind.enum].sort(byCode);
+      if (canonical(listed) !== canonical(mine)) {
+        out.push(`act ${name}: its schema lists ${JSON.stringify(listed)}, kinds.json ${JSON.stringify(mine)}`);
+      }
+    }
+    const receivers = new Set(Object.values(this.builtin).flatMap((p) => p.receives as string[]));
+    for (const [name, k] of Object.entries(this.kinds)) {
+      if (!(receivers.has(name) || k.to.includes(Position.DEVELOPER) || k.to.includes(Position.TOPIC))) {
+        out.push(`kind ${name} has no reader`);
+      }
+      if (k.from.length === 1 && k.from[0] === Position.STAFF && k.to.includes(Position.DEVELOPER)) {
+        out.push(`kind ${name}: staff writes to the developer`);
+      }
+      if (this.acts[k.act].opens) {
+        if (!k.resolve_by?.length) out.push(`opener ${name} has no closer`);
+        for (const closer of (k.resolved_with ?? []) as string[]) {
+          if (!(closer in this.kinds) || this.kinds[closer].act !== Act.RESOLVE) {
+            out.push(`opener ${name} closes with ${closer}, not a resolve kind`);
+            continue;
+          }
+          const allowed = this.outcomesOf(closer);
+          for (const o of (k.outcomes ?? []) as string[]) {
+            if (!allowed.includes(o)) out.push(`opener ${name}: outcome ${o} is not one ${closer} can carry`);
+          }
+        }
+        for (const o of (k.wakes?.on ?? []) as string[]) {
+          if (!(k.outcomes ?? []).includes(o)) out.push(`opener ${name} wakes on ${o}, not one of its outcomes`);
+        }
+      }
+      for (const target of (k.direct_on ?? []) as string[]) {
+        if (!(target in this.kinds) || !this.acts[this.kinds[target].act].opens) {
+          out.push(`kind ${name} directs ${target}, which opens nothing`);
+        }
+      }
+    }
+    for (const closer of Object.keys(this.kinds).filter((k) => this.kinds[k].act === Act.RESOLVE)) {
+      if (!Object.values(this.kinds).some((d) => (d.resolved_with ?? []).includes(closer))) {
+        out.push(`resolve kind ${closer} closes nothing`);
+      }
+    }
+    const limits = this.registry.limits;
+    const common = (this.schemas.byId.get("common.schema.json") as Rec).definitions;
+    for (const [key, got] of [["title_chars", common.ref.properties.title.maxLength],
+      ["option_label_chars", common.option.properties.label.maxLength],
+      ["summary_chars", common.ref.properties.summary.maxLength]] as [string, number][]) {
+      if (limits[key] !== got) out.push(`limits.${key} is ${limits[key] ?? null}, the schema says ${got}`);
+    }
+    return out;
+  }
+
+  private outcomesOf(resolveKind: string): string[] {
+    let node = (this.schemas.byId.get("acts/resolve.schema.json") as Rec).definitions[resolveKind].properties.outcome;
+    if ("$ref" in node) node = this.schemas.resolve("acts/resolve.schema.json", node.$ref)[1];
+    return node.enum;
+  }
+
+  conversations(roles: Rec[] = [], maySettle?: (conversation: string, sender: string) => boolean): Conversations {
+    return new Conversations(this, roles, maySettle);
+  }
+}
+
+type Conv = { kind: string; message: Rec; state: string; holds: { id: string; from: string }[]; revision: number };
+
+/** One machine's book of messages and conversations, in memory: what Delivery will keep on disk. */
+export class Conversations {
+  profiles: Record<string, Rec>;
+  maySettle: (conversation: string, sender: string) => boolean;
+  messages = new Map<string, { print: string; message: Rec; answer: Answer }>();
+  convs = new Map<string, Conv>();
+  states = new Map<string, string>();
+  projectOf = new Map<string | null, string | null>();
+
+  constructor(readonly c: Contract, roles: Rec[] = [], maySettle?: (conversation: string, sender: string) => boolean) {
+    this.profiles = { ...c.builtin };
+    for (const p of roles) this.profiles[p.role] = p;
+    this.maySettle = maySettle ?? (() => true);
+  }
+
+  party(address: unknown): Party {
+    return new Party(address, this.profiles);
+  }
+
+  state(id: string): string | null {
+    return this.states.get(id) ?? null;
+  }
+
+  private sameTask(a: Party, b: Party): boolean {
+    if (a.scope === b.scope) return a.home === b.home;
+    const [task, proj] = a.scope === RoleScope.TASK ? [a, b] : [b, a];
+    return (this.projectOf.get(task.home) ?? null) === proj.home;
+  }
+
+  private is(closer: string, sender: string, opener: Rec): boolean {
+    if (closer === Closer.SENDER) return sender === opener.from;
+    if (closer === Closer.RECIPIENT) return opener.to.includes(sender);
+    const p = this.party(sender);
+    if (closer === Closer.ASSISTANT) {
+      return p.position === Position.ASSISTANT && (sender === opener.from || opener.to.includes(sender));
+    }
+    return p.position === closer;
+  }
+
+  private under(cid: string): string[] {
+    const out: string[] = [];
+    for (const [oid, conv] of this.convs) {
+      const seen = new Set<string>();
+      let up: string | undefined = conv.message.re ?? undefined;
+      while (up !== undefined && !seen.has(up)) {
+        if (up === cid) {
+          out.push(oid);
+          break;
+        }
+        seen.add(up);
+        up = this.convs.get(up)?.message.re ?? undefined;
+      }
+    }
+    return out;
+  }
+
+  private heldHomes(): Set<string | null> {
+    const homes = new Set<string | null>();
+    for (const conv of this.convs.values()) {
+      if (conv.holds.length) for (const a of conv.message.to) homes.add(this.party(a).home);
+    }
+    return homes;
+  }
+
+  /** Check one message, record it when accepted, and answer as a fixture step does. caller is the caller check's
+   * answer (#750): from becomes it, whatever the message says. */
+  take(message: Rec, caller: string | null = null): Answer {
+    const m: Rec = { ...message };
+    if (caller !== null && caller !== undefined) m.from = caller;
+    const c = this.c;
+    const v = m.v;
+    if (typeOf(v) === "number" && Number.isInteger(v) && v > c.registry.version) return refused(Refusal.UNSUPPORTED_VERSION);
+    const kind = m.kind;
+    if (typeof kind === "string" && !(kind in c.kinds) && KIND.test(kind)) return refused(Refusal.UNKNOWN_KIND);
+    const errs = c.schemas.errors("envelope.schema.json", m);
+    if (errs.length || c.kinds[kind].act !== m.act) {
+      const seen = new Map<string, Limit>();
+      for (const [p, k, lim, got] of errs) {
+        if (k === "maxLength") seen.set(canonical([p, lim, got]), { field: p, limit: lim!, got: got! });
+      }
+      const limit = [...seen.values()].sort((a, b) =>
+        a.field < b.field ? -1 : a.field > b.field ? 1 : a.limit - b.limit || a.got - b.got);
+      return new Answer(Expect.INVALID, {}, {}, limit.length ? limit : null);
+    }
+    const mid: string = m.id;
+    const printed = canonical(Object.fromEntries(PRINT.filter((f) => f in m).map((f) => [f, m[f]])));
+    const first = this.messages.get(mid);
+    if (first) {
+      if (first.print !== printed) return refused(Refusal.SAME_ID_OTHER_PRINT);
+      return new Answer(Expect.DUPLICATE, first.answer.state, first.answer.reaches);
+    }
+    const k = c.kinds[kind];
+    const sender = this.party(m.from);
+    if (sender.position === null || !k.from.includes(sender.position) ||
+      (sender.profile !== null && !sender.profile.sends.includes(kind))) return refused(Refusal.WRONG_SENDER);
+    for (const to of m.to as string[]) {
+      const r = this.party(to);
+      if (r.position === null || !k.to.includes(r.position) ||
+        (r.profile !== null && !r.profile.receives.includes(kind))) return refused(Refusal.WRONG_RECIPIENT);
+      if (sender.position === Position.STAFF && r.position === Position.DEVELOPER) return refused(Refusal.WRONG_RECIPIENT);
+      if (sender.position === Position.STAFF && r.position === Position.STAFF && !this.sameTask(sender, r)) {
+        return refused(Refusal.WRONG_RECIPIENT);
+      }
+    }
+    const act: string = m.act;
+    const changes: Record<string, string> = {};
+    const effects: (() => void)[] = []; // run once every check passed
+    const extra: Record<string, string> = {}; // recipients a resolve adds (a covered question's asker)
+    const reId: string | undefined = m.re ?? undefined;
+    const p: Rec = m.payload ?? {};
+    if (c.acts[act].opens) {
+      if (reId !== undefined && !this.convs.has(reId)) return refused(Refusal.UNKNOWN_CONVERSATION);
+      const sup: string | undefined = m.supersedes ?? undefined;
+      if (sup !== undefined) {
+        const old = this.convs.get(sup);
+        if (!old) return refused(Refusal.UNKNOWN_CONVERSATION);
+        if (old.kind !== kind || old.message.from !== m.from) return refused(Refusal.WRONG_TARGET);
+        if (!LIVE.includes(old.state)) return refused(Refusal.CLOSED);
+        changes[sup] = State.SUPERSEDED;
+      }
+      for (const cid of (p.covers ?? []) as string[]) {
+        const q = this.convs.get(cid);
+        if (!q) return refused(Refusal.UNKNOWN_CONVERSATION);
+        if (q.kind !== Kind.QUESTION) return refused(Refusal.WRONG_TARGET);
+      }
+      changes[mid] = State.OPEN;
+    } else if (act === Act.INFORM) {
+      if (reId !== undefined && !this.messages.has(reId)) return refused(Refusal.UNKNOWN_CONVERSATION);
+      const sup: string | undefined = m.supersedes ?? undefined;
+      if (sup !== undefined) {
+        const old = this.messages.get(sup);
+        if (!old) return refused(Refusal.UNKNOWN_CONVERSATION);
+        const om = old.message;
+        const op: Rec = om.payload ?? {};
+        if (om.kind !== kind || om.from !== m.from ||
+          ((k.coalesce ?? []) as string[]).some((x) => canonical(op[x] ?? null) !== canonical(p[x] ?? null))) {
+          return refused(Refusal.WRONG_TARGET);
+        }
+        if (this.states.get(sup) === State.SUPERSEDED) return refused(Refusal.CLOSED);
+        changes[sup] = State.SUPERSEDED;
+      }
+    } else {
+      const conv = reId === undefined ? undefined : this.convs.get(reId);
+      if (!conv || reId === undefined) return refused(Refusal.UNKNOWN_CONVERSATION);
+      const ok = c.kinds[conv.kind];
+      if (!c.acts[act].on.includes(ok.act)) return refused(Refusal.WRONG_TARGET);
+      if (act === Act.ACCEPT && !ok.accept) return refused(Refusal.WRONG_TARGET);
+      if (act === Act.DIRECT && !(k.direct_on ?? []).includes(conv.kind)) return refused(Refusal.WRONG_TARGET);
+      const opener = conv.message;
+      const op: Rec = opener.payload ?? {};
+      if (act === Act.RESOLVE) {
+        if (!ok.resolved_with.includes(kind) || !ok.outcomes.includes(p.outcome)) return refused(Refusal.WRONG_TARGET);
+        if ("pick" in p && "options" in op && !(op.options as Rec[]).map((o) => o.id).includes(p.pick)) {
+          return refused(Refusal.WRONG_TARGET);
+        }
+      }
+      if (!LIVE.includes(conv.state)) return refused(Refusal.CLOSED);
+      if (act === Act.ACCEPT) {
+        if (!opener.to.includes(m.from)) return refused(Refusal.NOT_ALLOWED);
+        changes[reId] = State.ACCEPTED;
+      } else if (act === Act.WITHDRAW) {
+        if (!(ok.withdraw_by as string[]).some((x) => this.is(x, m.from, opener))) return refused(Refusal.NOT_ALLOWED);
+        changes[reId] = State.WITHDRAWN;
+      } else if (act === Act.RESOLVE) {
+        if (!(ok.resolve_by as string[]).some((x) => this.is(x, m.from, opener))) return refused(Refusal.NOT_ALLOWED);
+        if (ok.settle_rule && !this.maySettle(reId, m.from)) return refused(Refusal.NOT_ALLOWED);
+        if (kind === Kind.ANSWER && "head" in op && "base" in op && (p.head !== op.head || p.base !== op.base)) {
+          return refused(Refusal.STALE);
+        }
+        if (p.outcome === ResultOutcome.DONE && this.under(reId).some((u) => {
+          const uc = this.convs.get(u)!;
+          return LIVE.includes(uc.state) && WORK.includes(c.kinds[uc.kind].act);
+        })) return refused(Refusal.OPEN_UNDER);
+        changes[reId] = State.CLOSED;
+        for (const cid of (op.covers ?? []) as string[]) {
+          const q = this.convs.get(cid)!;
+          if (LIVE.includes(q.state)) {
+            changes[cid] = State.CLOSED;
+            const w = c.kinds[q.kind].wakes;
+            const woken = w.party === WakeParty.SENDER && w.on.includes(p.outcome);
+            extra[q.message.from] = woken ? Reach.WAKE : Reach.NEXT_TURN;
+          }
+        }
+      } else if (kind === Kind.HOLD) {
+        effects.push(() => conv.holds.push({ id: mid, from: m.from }));
+      } else if (kind === Kind.RESUME) {
+        const holds = conv.holds.filter((h) => p.hold === undefined || p.hold === null || p.hold === h.id);
+        if (!holds.length) return refused(Refusal.CLOSED);
+        const hold = holds[holds.length - 1];
+        if (!(m.from === hold.from || sender.position === Position.DEVELOPER || sender.position === Position.SHEPHERDR)) {
+          return refused(Refusal.NOT_ALLOWED);
+        }
+        effects.push(() => conv.holds.splice(conv.holds.indexOf(hold), 1));
+      } else if (kind === Kind.AMEND) {
+        if (p.revision !== conv.revision + 1) return refused(Refusal.STALE);
+        effects.push(() => (conv.revision = p.revision));
+      }
+    }
+    const reaches = this.reaches(m, k, extra);
+    // every check passed: record it
+    for (const f of effects) f();
+    if (c.acts[act].opens) {
+      this.convs.set(mid, { kind, message: m, state: State.OPEN, holds: [], revision: 1 });
+      if (kind === Kind.TASK) for (const to of m.to) this.projectOf.set(this.party(to).home, sender.home);
+    }
+    for (const [cid, st] of Object.entries(changes)) {
+      this.states.set(cid, st);
+      const conv = this.convs.get(cid);
+      if (conv) conv.state = st;
+    }
+    const answer = new Answer(Expect.ACCEPTED, changes, reaches);
+    this.messages.set(mid, { print: printed, message: m, answer });
+    return answer;
+  }
+
+  /** How the message reaches each recipient (kinds.json's delivery and wakes, the token rules). */
+  private reaches(m: Rec, k: Rec, extra: Record<string, string>): Record<string, string> {
+    const c = this.c;
+    const out: Record<string, string> = {};
+    const held = this.heldHomes();
+    const staffNamed = (m.to as string[]).some((a) => this.party(a).position === Position.STAFF);
+    let woken: string | null = null;
+    if (m.act === Act.RESOLVE) {
+      const conv = this.convs.get(m.re)!;
+      const w = c.kinds[conv.kind].wakes;
+      if (w.on.includes(m.payload.outcome)) {
+        if (w.party === WakeParty.SENDER) woken = conv.message.from;
+        else {
+          const parent = conv.message.re == null ? undefined : this.convs.get(conv.message.re);
+          woken = parent ? parent.message.from : null;
+        }
+      }
+    }
+    const all = [...(m.to as string[]), ...Object.keys(extra).filter((a) => !m.to.includes(a))];
+    for (const to of all) {
+      const r = this.party(to);
+      let how: string;
+      if (r.position === Position.DEVELOPER || k.delivery === Delivery.SCREEN) how = Reach.SCREEN;
+      else if (m.act === Act.RESOLVE) how = to === woken || extra[to] === Reach.WAKE ? Reach.WAKE : Reach.NEXT_TURN;
+      else if (k.delivery === Delivery.NEXT_TURN) how = Reach.NEXT_TURN;
+      else if (m.kind === Kind.CHAT && r.position === Position.ASSISTANT && staffNamed) how = Reach.NEXT_TURN;
+      else how = Reach.WAKE;
+      if (how === Reach.WAKE && held.has(r.home) && m.kind !== Kind.HOLD && m.kind !== Kind.RESUME) how = Reach.HELD;
+      out[to] = how;
+    }
+    return out;
+  }
+}

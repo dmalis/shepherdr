@@ -76,7 +76,7 @@ operations:
     description: |
       The answer is the record's id and state, or a refusal from kinds.json (invalid, unsupported-version,
       unknown-kind, wrong-sender, wrong-recipient, unknown-conversation, wrong-target, not-allowed, closed,
-      same-id-other-print, stale). `from` is set from the caller check, never from the payload.
+      same-id-other-print, stale, open-under). `from` is set from the caller check, never from the payload.
   answerAsk:
     action: receive
     channel: {$ref: '#/channels/door'}

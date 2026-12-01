@@ -128,6 +128,14 @@ class Registry(unittest.TestCase):
         self.assertEqual(self.c.role_problems(coder), ["a task has one writer already"])
 
 
+class AsyncApi(unittest.TestCase):
+    def test_it_names_every_refusal(self):
+        with open(os.path.join(ROOT, "protocol", "asyncapi.yaml"), encoding="utf-8") as f:
+            text = f.read()
+        for reason in DATA["kinds"]["refusals"]:
+            self.assertRegex(text, r"[ (,]" + reason + r"[,).]", reason)
+
+
 class Schemas(unittest.TestCase):
     """The schemas use a declared subset of JSON Schema; anything else is refused, not skipped."""
 

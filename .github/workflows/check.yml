@@ -87,6 +87,8 @@ jobs:
           bun-version: 1.4.2
       - name: the helpers carry layout.py's paths (the SHEP block)
         run: python3 bin/sync-shared --check
+      - name: the protocol's generated modules match protocol/ (bin/protocol-gen; fork/specs/communication.md, Closed sets)
+        run: python3 bin/protocol-gen --check
       - name: JavaScript parses (the shared core, the Herdr button)
         run: |
           fail=0
