@@ -34,6 +34,7 @@ test rules. Its two exceptions to AGENTS.md:
 | Install folder | `~/development/projects/shepherdr`: the live Shepherdr's checkout, detached at the installed tag. Only the install step moves it |
 | Record of all work | Issues and pull requests on dmalis/shepherdr |
 | Our own files | `FORK.md`, `VISION.md`, `fork/` (specs, scripts, their tests), `.agents/skills/` (linked from `.claude/skills/`), the fork paragraph at the top of AGENTS.md |
+| The core rebuild | Epic [#850](https://github.com/dmalis/shepherdr/issues/850), its Status updated after each layer; the one plan and order: [fork/specs/rebuild.md](fork/specs/rebuild.md) |
 | Going back on "Work never stalls unseen" | [fork/REVERT.md](fork/REVERT.md): the stall view by its plugin switch, any piece by a revert pull request |
 
 ## Rules

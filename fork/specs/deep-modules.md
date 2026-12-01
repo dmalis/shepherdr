@@ -121,7 +121,7 @@ communication.md's decisions too, and answered once: 1 is its decision 7 (the st
 3. **What is rebuilt first? Technical, so settled here: three lanes at once, since their files don't meet.** The
    Needs read side; the settings declaration, then the Review ledger, then the Merge gate; and the communication
    core. [The order](#top-recommendation-and-order) says why this differs from the first plan in two places. When
-   each step lands is communication.md's one [build order](communication.md#build-order), which keeps these lanes.
+   each step lands is the one order, [rebuild.md](rebuild.md), which keeps these lanes.
    The plain-words page left it out of the walkthrough by the Assistant's mistake; it is the person's to turn back.
    - Turned down: one module at a time, in rank order. Slower, and the Merge gate, with the most repeated fixes,
      waits last.
@@ -671,8 +671,8 @@ reaches both.
 ### Built in this order
 
 Each step is one pull request. Each keeps today's behaviour except where it names a fix, and runs the flow check
-(`test/test_flow.py`). The order of the steps among themselves is below; which row of the one build order each
-lands in is communication.md's ["Where each module's own steps sit"](communication.md#where-each-modules-own-steps-sit).
+(`test/test_flow.py`). The order of the steps among themselves is below; which layer of the one order each
+lands in is [rebuild.md](rebuild.md)'s "Where each module's steps land".
 
 1. **The rule and the record, read-only.** This is Codex's "smallest change", below.
    - `web/shared/needs.ts` holds the table, the record type and `needsOf`.
@@ -1362,11 +1362,11 @@ if something like this happens. And of course I need a way to undo this."
 
 ## Top recommendation and order
 
-**The one order to build in is communication.md's [Build order](communication.md#build-order):** fourteen rows for
-milestone "4 · Core rebuild", from the reactivity design's last round. This section keeps the three lanes, which
-files each owns and why its steps come in their order inside it; so does each candidate's "Order" line. Where they
-and that list say different things about when, the list wins, and its table "Where each module's own steps sit"
-names the row of every step.
+**The one order to build in is [rebuild.md](rebuild.md):** eighteen layers for milestone "4 · Core rebuild". This
+section keeps the three lanes, which files each owns and why its steps come in their order inside it; so does each
+candidate's "Order" line. Where they and rebuild.md say different things about when, rebuild.md wins, and its table
+"Where each module's steps land" names the layer of every step. Where this file names a row of communication.md's
+build order, rebuild.md's "Why this order" gives its layer.
 
 **Build in three lanes, and start with the two read-only first steps: Needs step 1 and the settings declaration.**
 Neither changes anything anyone sees. Each can be checked against today's answers before any reader or caller
@@ -1668,8 +1668,8 @@ Two guard tests hold it so far: the one merge guard's (`test/test_repo.py:338`) 
 **What the recheck asks of it, each for a pull request of its own, on the person's yes** (this task edits no
 FORK.md):
 
-- **It names this file for the modules "and the order they are built in".** The order is now
-  [three lanes](#top-recommendation-and-order). The rule's words still fit.
+- **It names this file for the modules "and the order they are built in".** The order is now [rebuild.md](rebuild.md),
+  which keeps [the three lanes](#top-recommendation-and-order). The rule's words still fit.
 - **At [the unfork point](#the-unfork-point), FORK.md's aim changes,** and with it "Cheap to carry": a patch "built
   the way upstream builds things" with "a test for every upstream behaviour it relies on" is the wrapper shape the
   rebuild leaves behind. The rule above stays as it is. It is what replaces upstream cost as the reason to keep a
