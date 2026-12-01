@@ -16,12 +16,15 @@
         "required": ["opens", "on", "moves", "earns"],
         "properties": {
           "moves": {
-            "description": "The one transition table: the conversation states this act may act on, and the state it leaves (null: none, as a direct's revision). An opener moves from no state to open; an inform moves nothing.",
+            "description": "The one transition table: the conversation states this act may act on, and the state it leaves (null: none, as a direct's revision). An opener moves from no state to open, and its supersedes says which states a newer opener of the same kind may replace; an inform moves nothing.",
             "oneOf": [
               {"type": "null"},
               {"type": "object", "required": ["from", "to"], "additionalProperties": false, "properties": {
                 "from": {"type": "array", "items": {"$ref": "common.schema.json#/definitions/conversation_state"}},
-                "to": {"oneOf": [{"type": "null"}, {"$ref": "common.schema.json#/definitions/conversation_state"}]}}}
+                "to": {"oneOf": [{"type": "null"}, {"$ref": "common.schema.json#/definitions/conversation_state"}]},
+                "supersedes": {"type": "object", "required": ["from", "to"], "additionalProperties": false, "properties": {
+                  "from": {"type": "array", "items": {"$ref": "common.schema.json#/definitions/conversation_state"}},
+                  "to": {"$ref": "common.schema.json#/definitions/conversation_state"}}}}}
             ]
           }
         }

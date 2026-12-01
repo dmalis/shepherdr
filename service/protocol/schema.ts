@@ -15,7 +15,7 @@ const KEYWORDS = new Set(["$ref", "type", "enum", "const", "minLength", "maxLeng
 const DATE_TIME = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[Tt]([01]\d|2[0-3]):[0-5]\d:([0-5]\d|60)(\.\d+)?([Zz]|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
 
 /** One JSON text per value: sorted keys, no spaces, numbers as JavaScript writes them (the rule Python's
- * canonical() follows, so 3800.0 is 3800 in both). Also how two values are compared. */
+ * canonical() follows, so 3800.0 is 3800 and 1e21 is 1e+21 in both). Also how two values are compared. */
 export function canonical(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return "[" + value.map(canonical).join(",") + "]";
@@ -32,6 +32,15 @@ function byCodePoint(a: string, b: string): number {
     if (d) return d;
   }
   return x.length - y.length;
+}
+
+/** The contract's one numeric domain is the double, which JavaScript already holds; a number no double holds
+ * (1e400 parses to Infinity, NaN) makes the message invalid, as Python's as_doubles() does. */
+export function allFinite(v: unknown): boolean {
+  if (typeof v === "number") return Number.isFinite(v);
+  if (Array.isArray(v)) return v.every(allFinite);
+  if (v !== null && typeof v === "object") return Object.values(v).every(allFinite);
+  return true;
 }
 
 export function typeOf(v: unknown): string {

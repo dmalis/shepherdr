@@ -492,10 +492,12 @@ and labels as ids, which break the moment a card's wording changes.
 Built (task A, slice 1): `bin/protocol-gen` writes both modules, and `bin/protocol-gen --check` is CI's drift check.
 Each module also carries `protocol/`'s registry, schemas and profiles as data: the installed copies have no
 `protocol/` (shepherdr-task travels as a zipapp of `.py` files only), so reading the folder at run time was turned
-down. The `test_repo.py` rule (ClosedSets) covers every file that imports a generated module, tests aside: code still
-on today's words (1,340 compares of values like `done` or `ready`, in 230 files) is held by a ratchet: each one is
-grandfathered by file and value in `test/closed-sets-raw.json`, so removing one never makes room for a new one
-elsewhere, and each rebuild step that moves code onto the enums writes the lower counts in the same pull request.
+down. The `test_repo.py` rule (ClosedSets) finds compares by syntax (Python's `ast`, the TypeScript parser) and
+covers every file that imports a generated module, tests aside: code still on today's words (1,306 compares of values
+like `done` or `ready`, in 227 files) is held by a ratchet: each compare is grandfathered by its own text in
+`test/closed-sets-raw.json`, so removing one never makes room for another, and each rebuild step that moves code onto
+the enums writes the file again in the same pull request. Turned down: a count per file and value, which let a removed
+compare pay for a new one.
 A strict repo-wide rule was turned down for now: it would first need that code rewritten. Turned down: a JSON Schema library. shepherdr-task must
 stay a stdlib-only zipapp, so Python needs its own checker anyway; the same small checker in both languages, for the
 declared subset the schemas use, gives one behaviour where ajv on one side would give two.

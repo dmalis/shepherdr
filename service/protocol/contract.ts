@@ -18,12 +18,14 @@ import {
   Act, AGENT_STATE, Closer, HELD_CAUSE, MARK, ConversationState as State, DATA, Delivery, Expect, Kind, Position, Reach, Refusal, ResultOutcome,
   RoleScope, WakeParty, Writes,
 } from "../../web/shared/protocol-gen.ts";
-import type { ProtocolData } from "../../web/shared/protocol-gen.ts";
-import { canonical, Schemas, typeOf } from "./schema.ts";
+import type { AgentState, HeldCause, Mark, ProtocolData } from "../../web/shared/protocol-gen.ts";
+import { allFinite, canonical, Schemas, typeOf } from "./schema.ts";
 
 // The registry and messages are JSON the schemas have already checked: read them as plain records.
 // deno-lint-ignore no-explicit-any
 type Rec = Record<string, any>;
+/** Each stall table and the closed set its values come from. */
+type StallSets = { agent_state: AgentState; mark: Mark; held_cause: HeldCause };
 type Expectation = string | { refused: string };
 export type Limit = { field: string; limit: number; got: number };
 
@@ -92,7 +94,7 @@ export class Contract {
   }
 
   /** G7: minutes before this agent state, mark or held cause shows as stalled; null is an explicit none. */
-  stallLimit(table: "agent_state" | "mark" | "held_cause", value: string): number | null {
+  stallLimit<T extends keyof StallSets>(table: T, value: StallSets[T]): number | null {
     return this.registry.stall_limits[table][value];
   }
 
@@ -181,7 +183,9 @@ export class Contract {
       }
     }
     for (const [name, a] of Object.entries(this.acts)) {
-      if (a.opens !== (a.moves !== null && a.moves.from.length === 0)) out.push(`act ${name}: opens and its moves disagree`);
+      const mv = a.moves;
+      if (a.opens !== (mv !== null && mv.from.length === 0 && mv.to !== null && "supersedes" in mv) ||
+        (!a.opens && mv !== null && "supersedes" in mv)) out.push(`act ${name}: opens and its moves disagree`);
     }
     const limits = this.registry.limits;
     const common = (this.schemas.byId.get("common.schema.json") as Rec).definitions;
@@ -273,6 +277,7 @@ export class Conversations {
   /** Check one message, record it when accepted, and answer as a fixture step does. caller is the caller check's
    * answer (#750): from becomes it, whatever the message says. */
   take(message: Rec, caller: string | null): Answer {
+    if (!allFinite(message)) return new Answer(Expect.INVALID); // one numeric domain, before any check or print
     const m: Rec = { ...message, from: caller };
     const c = this.c;
     const v = m.v;
@@ -315,6 +320,7 @@ export class Conversations {
     const extra: Record<string, string> = {}; // recipients a resolve adds (a covered question's asker)
     const reId: string | undefined = m.re ?? undefined;
     const p: Rec = m.payload ?? {};
+    const moves = c.acts[act].moves; // the one transition table
     if (c.acts[act].opens) {
       if (reId !== undefined && !this.convs.has(reId)) return refused(Refusal.UNKNOWN_CONVERSATION);
       const sup: string | undefined = m.supersedes ?? undefined;
@@ -322,15 +328,15 @@ export class Conversations {
         const old = this.convs.get(sup);
         if (!old) return refused(Refusal.UNKNOWN_CONVERSATION);
         if (old.kind !== kind || old.message.from !== m.from) return refused(Refusal.WRONG_TARGET);
-        if (!c.live.includes(old.state)) return refused(Refusal.CLOSED);
-        changes[sup] = State.SUPERSEDED;
+        if (!moves.supersedes.from.includes(old.state)) return refused(Refusal.CLOSED);
+        changes[sup] = moves.supersedes.to;
       }
       for (const cid of (p.covers ?? []) as string[]) {
         const q = this.convs.get(cid);
         if (!q) return refused(Refusal.UNKNOWN_CONVERSATION);
         if (q.kind !== Kind.QUESTION) return refused(Refusal.WRONG_TARGET);
       }
-      changes[mid] = State.OPEN;
+      changes[mid] = moves.to;
     } else if (act === Act.INFORM) {
       if (reId !== undefined && !this.messages.has(reId)) return refused(Refusal.UNKNOWN_CONVERSATION);
       const sup: string | undefined = m.supersedes ?? undefined;
@@ -361,7 +367,6 @@ export class Conversations {
           return refused(Refusal.WRONG_TARGET);
         }
       }
-      const moves = c.acts[act].moves; // the one transition table
       if (!moves.from.includes(conv.state)) return refused(Refusal.CLOSED);
       const moved: string = moves.to;
       if (act === Act.ACCEPT) {

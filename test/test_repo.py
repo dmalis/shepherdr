@@ -941,30 +941,33 @@ class OneLaunchGate(unittest.TestCase):
 class ClosedSets(unittest.TestCase):
     """fork/specs/communication.md, "Closed sets": code that speaks the contract compares a closed set's value through
     its generated enum (shepherdr_task.protocol_gen, web/shared/protocol-gen.ts), never as a raw string: a new value goes
-    into protocol/'s schema and bin/protocol-gen, never typed in place. Strict for every file that imports a generated
-    module, tests aside (their expected values are written by hand). Everywhere else a ratchet: code still on today's
-    words compares the same values raw (task states like done or ready), each one grandfathered in RAW by file and
-    value, so removing one never makes room for a new one elsewhere. A change that removes some writes the lower counts
-    in the same pull request: `cd test && SHEPHERDR_RAW_COMPARES_WRITE=1 python3 -m unittest test_repo.ClosedSets`
-    (refused while anything is over)."""
+    into protocol/'s schema and bin/protocol-gen, never typed in place. Compares are found by syntax (Python's ast; the
+    TypeScript parser through test/closed-sets-scan.ts), so parentheses, spacing and comments change nothing. Strict
+    for every file that imports a generated module, tests aside (their expected values are written by hand). Everywhere
+    else a ratchet: code still on today's words compares the same values raw (task states like done or ready), and each
+    such compare is grandfathered by its own text in RAW ({file: {compare: count}}), so removing one never makes room
+    for another. A change that removes some writes the file again in the same pull request:
+    `cd test && SHEPHERDR_RAW_COMPARES_WRITE=1 python3 -m unittest test_repo.ClosedSets` (refused while any is new)."""
 
     GENERATED = ("mods/tasks/bin/shepherdr_task/protocol_gen.py", "web/shared/protocol-gen.ts")
-    RAW = J("test", "closed-sets-raw.json")  # {file: {value: count}}: today's raw compares, only ever lowered
-    LIT = r"""(["'`])([^"'`\n$\\]*)\1"""  # a plain string literal: "x", 'x', or a template with no ${}
+    RAW = J("test", "closed-sets-raw.json")
+    SCAN = J("test", "closed-sets-scan.ts")
 
     @classmethod
     def code_files(cls):
-        """Shipped Python, TypeScript and JavaScript, the generated modules and tests aside: (repo path, its text)."""
+        """Shipped Python, TypeScript and JavaScript, the generated modules and tests aside: {repo path: its text}."""
+        out = {}
         for top in SHIPPED:
             for d, dirs, files in os.walk(J(top)):
                 dirs[:] = [x for x in dirs if x not in ("__pycache__", "node_modules")]
-                for f in sorted(files):
+                for f in files:
                     rel = os.path.relpath(os.path.join(d, f), ROOT)
                     if not f.endswith((".py", ".ts", ".tsx", ".js", ".mjs", ".jsx")) or rel in cls.GENERATED \
                             or re.search(r"\.test\.[jt]sx?$", f):
                         continue
                     with open(J(rel), encoding="utf-8") as fh:
-                        yield rel, fh.read()
+                        out[rel] = fh.read()
+        return dict(sorted(out.items()))
 
     @staticmethod
     def values():
@@ -975,61 +978,86 @@ class ClosedSets(unittest.TestCase):
         return {m.value for o in vars(protocol_gen).values()
                 if isinstance(o, type) and issubclass(o, Enum) and o is not Enum for m in o}
 
-    @classmethod
-    def raw_compares(cls, src, values):
-        """Each value compared as a raw string in src (Python, TypeScript or JavaScript), comments aside: ==, !=, ===,
-        !==, a case, `"x" in y` / `not in`, `.includes("x")`, `.has("x")`, `.indexOf("x")`, an `in (...)`, `in [...]`
-        or `in {...}` list, a `[...].includes(`."""
-        src = re.sub(r"/\*.*?\*/|(?<![:\"'`])//[^\n]*|^\s*#[^\n]*", "", src, flags=re.S | re.M)
-        lit = cls.LIT
-        found = []
-        for pat in (r"(?:===?|!==?)\s*" + lit, lit + r"\s*(?:===?|!==?)", r"\bcase\s+" + lit,
-                    r"\.(?:includes|has|indexOf)\(\s*" + lit, lit + r"\s+(?:not\s+)?in\b"):
-            found += [m.group(2) for m in re.finditer(pat, src)]
-        for m in re.finditer(r"\bin\s*[(\[{]([^()\[\]{}]*)[)\]}]|\[([^\[\]]*)\]\s*\.(?:includes|indexOf)\(", src):
-            found += [x[1] for x in re.findall(lit, m.group(1) or m.group(2) or "")]
-        return [v for v in found if v in values]
+    @staticmethod
+    def py_compares(src):
+        """[(value, the compare's text)] in Python source: ==, !=, is, in and not in with a string literal on either
+        side or in a literal list, tuple or set; a match case's literal."""
+        import ast
+        out = []
+        text = lambda n: " ".join((ast.get_source_segment(src, n) or "").split())  # noqa: E731
 
-    def counts(self):
-        values, out = self.values(), {}
-        for rel, src in self.code_files():
-            per = {}
-            for v in self.raw_compares(src, values):
-                per[v] = per.get(v, 0) + 1
-            if per:
-                out[rel] = dict(sorted(per.items()))
+        def lit(n):
+            return n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else None
+        for n in ast.walk(ast.parse(src)):
+            if isinstance(n, ast.Compare):
+                operands = [n.left] + n.comparators
+                for i, op in enumerate(n.ops):
+                    if not isinstance(op, (ast.Eq, ast.NotEq, ast.Is, ast.IsNot, ast.In, ast.NotIn)):
+                        continue
+                    pair = [operands[i], operands[i + 1]]
+                    if isinstance(op, (ast.In, ast.NotIn)) and isinstance(pair[1], (ast.Tuple, ast.List, ast.Set)):
+                        pair = [pair[0]] + pair[1].elts
+                    out += [(v, text(n)) for v in map(lit, pair) if v is not None]
+            elif isinstance(n, ast.MatchValue) and lit(n.value) is not None:
+                out.append((lit(n.value), "case " + text(n.value)))
         return out
+
+    @classmethod
+    def ts_compares(cls, sources):
+        """{path: [(value, the compare's text)]} for TypeScript and JavaScript sources, read by the real parser."""
+        p = subprocess.run(["bun", cls.SCAN], input=json.dumps(sources), capture_output=True, text=True, cwd=ROOT)
+        if p.returncode:
+            raise RuntimeError(p.stderr)
+        return {k: [tuple(x) for x in v] for k, v in json.loads(p.stdout).items()}
+
+    @classmethod
+    def compares(cls, sources, values):
+        """{path: [(value, text)]}, each a raw compare against a closed set's value."""
+        found = {k: cls.py_compares(s) for k, s in sources.items() if k.endswith(".py")}
+        found.update(cls.ts_compares({k: s for k, s in sources.items() if not k.endswith(".py")}))
+        return {k: [(v, t) for v, t in found[k] if v in values] for k in sources}
 
     def test_the_rule_catches_a_raw_merge(self):
         values = self.values()
         self.assertIn("merge", values)
-        for src in ('if action == "merge":', "if (action === 'merge') {", 'case "merge":', 'if a in ("merge", other):',
-                    'if (["merge"].includes(a)) {', 'if (allowed.includes("merge")) {', 'if "merge" in allowed:',
-                    'if "merge" not in allowed:', 'if (a === `merge`) {', 'if (allowed.has("merge")) {',
-                    'case `merge`:'):
-            self.assertEqual(self.raw_compares(src, values), ["merge"], src)
-        for src in ('if action == Action.MERGE:', '# action == "merge"', '// a === "merge"', 'label = "merge"',
-                    'if (a === Action.MERGE) {', 'if (a === `${x}merge`) {', 'run(["gh", "pr", "merge"])'):
-            self.assertEqual(self.raw_compares(src, values), [], src)
+        caught = {"a.py": 'if action == "merge":\n    pass\n', "b.py": 'if a in ("merge", other):\n    pass\n',
+                  "c.py": 'if "merge" not in allowed:\n    pass\n', "d.py": 'if action == ("merge"):\n    pass\n',
+                  "e.py": 'match a:\n    case "merge":\n        pass\n',
+                  "a.ts": "if (action === 'merge') {}", "b.ts": 'if (action === ("merge")) {}',
+                  "c.ts": 'switch (a) { case `merge`: break; }', "d.ts": 'if (["merge"].includes(a)) {}',
+                  "e.ts": 'if (allowed.has("merge")) {}', "f.js": 'if (a /* x */ !== "merge") {}',
+                  "g.tsx": 'const x = a == ("merge" as string) ? <b/> : null;'}
+        clean = {"h.py": 'if action == Action.MERGE:\n    pass\n# action == "merge"\nlabel = "merge"\n'
+                         'run(["gh", "pr", "merge"])\n',
+                 "h.ts": 'if (a === Action.MERGE) {}\n// a === "merge"\nconst l = "merge";\nif (a === `${x}merge`) {}\n'
+                         'run(["gh", "pr", "merge"]);\n'}
+        got = self.compares({**caught, **clean}, values)
+        for k in caught:
+            self.assertEqual([v for v, _ in got[k]], ["merge"], k)
+        for k in clean:
+            self.assertEqual(got[k], [], k)
 
     def test_code_on_the_contract_compares_through_the_enums(self):
-        values = self.values()
-        bad = []
-        for rel, src in self.code_files():
-            if re.search(r"""\bprotocol_gen\b|["'][./@a-z-]*protocol-gen(\.ts)?["']""", src):
-                bad += [f"{rel}: raw {v!r}" for v in sorted(set(self.raw_compares(src, values)))]
+        sources = {k: s for k, s in self.code_files().items()
+                   if re.search(r"""\bprotocol_gen\b|["'][./@a-z-]*protocol-gen(\.ts)?["']""", s)}
+        bad = [f"{rel}: raw {v!r} in {t}" for rel, found in self.compares(sources, self.values()).items()
+               for v, t in found]
         self.assertEqual(bad, [])
 
     def test_raw_compares_elsewhere_only_go_down(self):
-        now = self.counts()
+        now = {}
+        for rel, found in self.compares(self.code_files(), self.values()).items():
+            for _, t in found:
+                now.setdefault(rel, {})[t] = now.get(rel, {}).get(t, 0) + 1
+        now = {rel: dict(sorted(per.items())) for rel, per in now.items()}
         with open(self.RAW, encoding="utf-8") as f:
             allowed = json.load(f)
-        over = [f"{rel}: {n} raw {v!r} (at most {allowed.get(rel, {}).get(v, 0)})"
-                for rel, per in now.items() for v, n in per.items() if n > allowed.get(rel, {}).get(v, 0)]
-        self.assertEqual(over, [], "a new raw compare against a closed set: compare its generated enum")
+        new = [f"{rel}: {t} ({n}, at most {allowed.get(rel, {}).get(t, 0)})"
+               for rel, per in now.items() for t, n in per.items() if n > allowed.get(rel, {}).get(t, 0)]
+        self.assertEqual(new, [], "a new raw compare against a closed set: compare its generated enum")
         if now != allowed and os.environ.get("SHEPHERDR_RAW_COMPARES_WRITE") == "1":
             with open(self.RAW, "w", encoding="utf-8") as f:
-                json.dump(now, f, indent=1, sort_keys=True)
+                json.dump(now, f, indent=1, sort_keys=True, ensure_ascii=False)
                 f.write("\n")
             allowed = now
-        self.assertEqual(now, allowed, "fewer raw compares now: write the lower counts (see ClosedSets)")
+        self.assertEqual(now, allowed, "fewer raw compares now: write the file again (see ClosedSets)")

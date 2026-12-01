@@ -146,6 +146,12 @@ export const DATA: ProtocolData = {
     "earns": "Opens an obligation to answer (information or a decision). The one way to need someone's answer.",
     "moves": {
      "from": [],
+     "supersedes": {
+      "from": [
+       "open"
+      ],
+      "to": "superseded"
+     },
      "to": "open"
     },
     "on": [],
@@ -175,6 +181,12 @@ export const DATA: ProtocolData = {
     "earns": "Opens an obligation to do work, apart from answering, so 'agreed' and 'done' are two facts.",
     "moves": {
      "from": [],
+     "supersedes": {
+      "from": [
+       "open"
+      ],
+      "to": "superseded"
+     },
      "to": "open"
     },
     "on": [],
@@ -200,6 +212,12 @@ export const DATA: ProtocolData = {
     "earns": "Hands over a candidate for evaluation (a hand-in). A newer candidate supersedes the older.",
     "moves": {
      "from": [],
+     "supersedes": {
+      "from": [
+       "open"
+      ],
+      "to": "superseded"
+     },
      "to": "open"
     },
     "on": [],
@@ -3461,7 +3479,7 @@ export const DATA: ProtocolData = {
      "additionalProperties": {
       "properties": {
        "moves": {
-        "description": "The one transition table: the conversation states this act may act on, and the state it leaves (null: none, as a direct's revision). An opener moves from no state to open; an inform moves nothing.",
+        "description": "The one transition table: the conversation states this act may act on, and the state it leaves (null: none, as a direct's revision). An opener moves from no state to open, and its supersedes says which states a newer opener of the same kind may replace; an inform moves nothing.",
         "oneOf": [
          {
           "type": "null"
@@ -3474,6 +3492,25 @@ export const DATA: ProtocolData = {
              "$ref": "common.schema.json#/definitions/conversation_state"
             },
             "type": "array"
+           },
+           "supersedes": {
+            "additionalProperties": false,
+            "properties": {
+             "from": {
+              "items": {
+               "$ref": "common.schema.json#/definitions/conversation_state"
+              },
+              "type": "array"
+             },
+             "to": {
+              "$ref": "common.schema.json#/definitions/conversation_state"
+             }
+            },
+            "required": [
+             "from",
+             "to"
+            ],
+            "type": "object"
            },
            "to": {
             "oneOf": [

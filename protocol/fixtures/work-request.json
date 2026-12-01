@@ -27,6 +27,12 @@
       "expect": {"refused": "closed"}, "state": {"project-ask:shop:3": "accepted"}
     },
     {
+      "note": "Once committed, the request can't be replaced: supersede moves only open (kinds.json's openers' moves). The result the asker waits for still lands.",
+      "message": {"v": 1, "id": "project-ask:shop:4", "act": "request", "kind": "project-ask", "from": "assistant:shop", "to": ["assistant:data"], "supersedes": "project-ask:shop:3", "made": "2026-12-01T10:20:00Z",
+        "payload": {"title": "Fix the orders-by-country error, and the totals", "due": "Thursday"}},
+      "expect": {"refused": "closed"}, "state": {"project-ask:shop:3": "accepted"}
+    },
+    {
       "note": "Only the recipient closes it.",
       "message": {"v": 1, "id": "result:project-ask:shop:3:x", "act": "resolve", "kind": "result", "from": "assistant:shop", "to": ["assistant:data"], "re": "project-ask:shop:3", "made": "2026-12-01T10:30:00Z",
         "payload": {"outcome": "done", "summary": "never mind"}},

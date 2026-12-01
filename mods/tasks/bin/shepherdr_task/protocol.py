@@ -38,15 +38,34 @@ _DATE_TIME = re.compile(
 
 
 def canonical(value):
-    """One JSON text per value: sorted keys, no spaces, unicode as is, and each number as JavaScript writes it (3800.0
-    is 3800), so a retry's print is the same in both languages. Also how two values are compared."""
+    """One JSON text per value: sorted keys, no spaces, unicode as is, and each number as the double JavaScript reads
+    and writes it (3800.0 and 3800 are 3800; 1e21 and 10**21 are 1e+21), so a retry's print is the same in both
+    languages. Also how two values are compared."""
     if isinstance(value, dict):
         return "{" + ",".join(json.dumps(k, ensure_ascii=False) + ":" + canonical(value[k]) for k in sorted(value)) + "}"
     if isinstance(value, list):
         return "[" + ",".join(canonical(x) for x in value) + "]"
-    if isinstance(value, float):
-        return _js_number(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return _js_number(float(value))
     return json.dumps(value, ensure_ascii=False)
+
+
+def as_doubles(value):
+    """The contract's one numeric domain, JSON's number as JavaScript holds it: every number becomes the nearest
+    double (10**21 is 1e21, 2**53 + 1 is 2**53). A number no double holds (1e400, NaN) raises ValueError."""
+    if isinstance(value, dict):
+        return {k: as_doubles(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [as_doubles(v) for v in value]
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            f = float(value)
+        except OverflowError:
+            raise ValueError("a number no double holds") from None
+        if not math.isfinite(f):
+            raise ValueError("a number no double holds")
+        return f
+    return value
 
 
 def _js_number(f):
@@ -387,7 +406,9 @@ class Contract:
             for extra in sorted(have - {v.value for v in values}):
                 out.append(f"stall_limits.{table} names {extra}, not one of the set")
         for name, a in self.acts.items():
-            if a["opens"] != (a["moves"] is not None and a["moves"]["from"] == []):
+            mv = a["moves"]
+            if a["opens"] != (mv is not None and mv["from"] == [] and mv["to"] is not None and "supersedes" in mv) or (
+                    not a["opens"] and mv is not None and "supersedes" in mv):
                 out.append(f"act {name}: opens and its moves disagree")
         limits = self.registry["limits"]
         common = self.schemas.by_id["common.schema.json"]["definitions"]
@@ -400,7 +421,8 @@ class Contract:
 
     def stall_limit(self, table, value):
         """G7: minutes before this agent state, mark or held cause shows as stalled; None is an explicit none."""
-        return self.registry["stall_limits"][table][value]
+        sets = {"agent_state": gen.AgentState, "mark": gen.Mark, "held_cause": gen.HeldCause}
+        return self.registry["stall_limits"][table][sets[table](value).value]  # a value outside the set: ValueError
 
     def _outcomes_of(self, resolve_kind):
         node = self.schemas.by_id["acts/resolve.schema.json"]["definitions"][resolve_kind]["properties"]["outcome"]
@@ -475,7 +497,10 @@ class Conversations:
         """Check one message in protocol/README.md's order, record it when accepted, and answer as a fixture step
         does. caller is the caller check's answer (#750), required: from becomes it, whatever the message says, and
         with no verified caller (None) the message is invalid."""
-        m = dict(message)
+        try:
+            m = as_doubles(dict(message))  # one numeric domain, before any check or print
+        except ValueError:
+            return Answer(Expect.INVALID)
         m["from"] = caller
         c = self.c
         v = m.get("v")
@@ -516,6 +541,7 @@ class Conversations:
         extra = {}    # recipients a resolve adds (a covered question's asker), with how it reaches them
         re_id = m.get("re")
         p = m.get("payload", {})
+        moves = c.acts[act]["moves"]  # the one transition table
         if c.acts[act]["opens"]:
             if re_id is not None and re_id not in self.convs:
                 return _refused(Refusal.UNKNOWN_CONVERSATION)
@@ -526,15 +552,15 @@ class Conversations:
                     return _refused(Refusal.UNKNOWN_CONVERSATION)
                 if old["kind"] != kind or old["message"]["from"] != m["from"]:
                     return _refused(Refusal.WRONG_TARGET)
-                if old["state"] not in c.live:
+                if old["state"] not in moves["supersedes"]["from"]:
                     return _refused(Refusal.CLOSED)
-                changes[sup] = State.SUPERSEDED
+                changes[sup] = State(moves["supersedes"]["to"])
             for cid in p.get("covers", []):
                 if cid not in self.convs:
                     return _refused(Refusal.UNKNOWN_CONVERSATION)
                 if self.convs[cid]["kind"] != Kind.QUESTION:
                     return _refused(Refusal.WRONG_TARGET)
-            changes[mid] = State.OPEN
+            changes[mid] = State(moves["to"])
         elif act == Act.INFORM:
             if re_id is not None and re_id not in self.messages:
                 return _refused(Refusal.UNKNOWN_CONVERSATION)
@@ -568,7 +594,6 @@ class Conversations:
                     return _refused(Refusal.WRONG_TARGET)
                 if "pick" in p and "options" in op and p["pick"] not in [o["id"] for o in op["options"]]:
                     return _refused(Refusal.WRONG_TARGET)
-            moves = c.acts[act]["moves"]  # the one transition table
             if conv["state"] not in moves["from"]:
                 return _refused(Refusal.CLOSED)
             moved = State(moves["to"]) if moves["to"] is not None else None

@@ -1,1086 +1,1390 @@
 {
  "core/accept.js": {
-  "done": 1
+  "x.state === \"done\"": 1
  },
  "core/agents.js": {
-  "approve": 1,
-  "resume": 2
+  "a === \"resume\"": 2,
+  "pick.perm === \"approve\"": 1
  },
  "core/asks.js": {
-  "deny": 1
+  "d.behavior === \"deny\"": 1
  },
  "core/chat-log.js": {
-  "ask": 1,
-  "assistant": 2,
-  "done": 1,
-  "fix": 1,
-  "prompt": 1,
-  "reply": 1
+  "a.commandMode !== \"prompt\"": 1,
+  "l.type === \"assistant\"": 1,
+  "p.role === \"assistant\"": 1,
+  "sub === \"fix\"": 1,
+  "sub === \"reply\"": 1,
+  "w0 === \"done\"": 1,
+  "x.kind === \"ask\"": 1
  },
  "core/chat-reader.js": {
-  "none": 2,
-  "pending": 3
+  "path === \"pending\"": 2,
+  "this.state === \"pending\"": 1,
+  "was !== \"none\"": 2
  },
  "core/chat-view.js": {
-  "assistant": 1,
-  "done": 2,
-  "failed": 1,
-  "fix": 1,
-  "news": 1,
-  "ready": 8,
-  "reply": 1,
-  "working": 3
+  "[\"needs-you\", \"waiting\", \"failed\"].includes(e.event)": 1,
+  "[\"ready\", \"done\"].includes(x.status)": 2,
+  "e.event !== \"ready\"": 1,
+  "e.event === \"done\"": 1,
+  "e.event === \"ready\"": 4,
+  "event === \"ready\"": 1,
+  "it.kind === \"news\"": 1,
+  "j.status === \"working\"": 1,
+  "st === \"working\"": 1,
+  "status === \"working\"": 1,
+  "x?.how !== \"assistant\"": 1,
+  "x?.how === \"fix\"": 1,
+  "x?.how === \"reply\"": 1,
+  "x?.status === \"ready\"": 1
  },
  "core/checks-wait.js": {
-  "failed": 4,
-  "passed": 2,
-  "ready": 1
- },
- "core/host.js": {
-  "machine": 1
+  "pr.checks === \"failed\"": 2,
+  "r.state === \"failed\"": 2,
+  "r.state === \"passed\"": 2,
+  "task.state !== \"ready\"": 1
  },
  "core/machines.js": {
-  "unknown": 1
+  "fresh.state === \"unknown\"": 1
  },
  "core/mentions.js": {
-  "done": 2
+  "t.status !== \"done\"": 1,
+  "t.status === \"done\"": 1
  },
  "core/menus.js": {
-  "done": 1
+  "status !== \"done\"": 1
  },
  "core/person.js": {
-  "other": 1,
-  "result": 1
+  "f === \"other\"": 1
  },
  "core/screens.js": {
-  "open": 3,
-  "permission": 1,
-  "prompt": 1,
-  "question": 1
+  "[\"permission\", \"question\", \"prompt\"].includes(st.kind)": 3,
+  "c?.state === \"open\"": 1,
+  "last?.state === \"open\"": 2
  },
  "core/send.js": {
-  "working": 1
+  "st.state !== \"working\"": 1
  },
  "core/settings.js": {
-  "machine": 2
+  "level === \"machine\"": 1,
+  "scope === \"machine\"": 1
  },
  "core/tasklists.js": {
-  "task": 1
+  "c.why === \"task\"": 1
  },
  "core/tasks.js": {
-  "code": 1,
-  "done": 6,
-  "failed": 1,
-  "gone": 1,
-  "ready": 7,
-  "working": 10
+  "[\"done\", \"gone\"].includes(x.state)": 2,
+  "[\"running\", \"ready\"].includes(task.state)": 1,
+  "[\"todo\", \"queued\", \"scheduled\", \"done\"].includes(st)": 1,
+  "[\"working\", \"needs\"].includes(section)": 1,
+  "a.status === \"working\"": 6,
+  "aa?.state !== \"failed\"": 1,
+  "byId.get(i).state !== \"done\"": 1,
+  "p.section === \"working\"": 1,
+  "section === \"done\"": 2,
+  "section === \"ready\"": 2,
+  "section === \"working\"": 2,
+  "st === \"ready\"": 3,
+  "task.state !== \"ready\"": 1,
+  "x !== \"done\"": 1
  },
  "core/voice.js": {
-  "done": 1,
-  "none": 3,
-  "open": 1,
-  "screen": 1,
-  "working": 1
+  "k.why === \"none\"": 3,
+  "name === \"open\"": 1,
+  "name === \"screen\"": 1,
+  "status === \"done\"": 1,
+  "status === \"working\"": 1
  },
  "herdr/window-notice/notice.js": {
-  "shepherdr": 1
+  "shared(\"layout\") === \"shepherdr\"": 1
+ },
+ "mods/tasks/bin/shepherdr_task/after_accept.py": {
+  "\"code\" in aa": 1
  },
  "mods/tasks/bin/shepherdr_task/after_merge.py": {
-  "done": 3,
-  "ready": 1
+  "t.get(\"state\") != \"done\"": 2,
+  "t.get(\"state\") not in (\"running\", \"ready\")": 1,
+  "t[\"state\"] != \"done\"": 1
  },
  "mods/tasks/bin/shepherdr_task/agents.py": {
-  "assistant": 6,
-  "declined": 1,
-  "done": 1,
-  "failed": 1,
-  "permission": 1,
-  "ready": 8,
-  "working": 13
+  "\"working\" in states": 2,
+  "\"working\" not in states": 1,
+  "(d.get(\"payload\") or {}).get(\"role\") == \"assistant\"": 1,
+  "d.get(\"type\") == \"assistant\"": 1,
+  "d.get(\"type\") in (\"assistant\", \"user\")": 1,
+  "d.get(\"type\") not in (\"assistant\", \"user\")": 1,
+  "d[\"type\"] == \"assistant\"": 1,
+  "item.get(\"status\") in (\"completed\", \"failed\", \"declined\")": 2,
+  "kind == \"permission\"": 1,
+  "p.get(\"role\", \"assistant\") == \"assistant\"": 1,
+  "st == \"ready\"": 3,
+  "st not in (\"running\", \"ready\")": 1,
+  "status_word(h) in (\"working\", \"blocked\")": 1,
+  "status_word(k) == \"working\"": 5,
+  "status_word(k) in (\"working\", \"blocked\")": 3,
+  "status_word(k) not in (\"working\", \"blocked\")": 1,
+  "task[\"state\"] != \"ready\"": 1,
+  "task[\"state\"] == \"ready\"": 2,
+  "task[\"state\"] not in (\"running\", \"ready\")": 1,
+  "x not in (\"idle\", \"done\", \"blocked\")": 1
  },
  "mods/tasks/bin/shepherdr_task/analytics.py": {
-  "done": 3,
-  "ready": 4
+  "a == \"done\"": 1,
+  "a == \"ready\"": 2,
+  "b == \"done\"": 1,
+  "b == \"ready\"": 1
  },
  "mods/tasks/bin/shepherdr_task/answer_first.py": {
-  "answer": 1,
-  "answered": 1,
-  "reply": 1
+  "behind != \"answer\"": 1,
+  "r[\"outcome\"].get(\"how\") in (\"answered\", \"settled\")": 1,
+  "w.get(\"kind\") == \"reply\"": 1
  },
  "mods/tasks/bin/shepherdr_task/answered.py": {
-  "answered": 1,
-  "working": 1
+  "v.get(\"status\") != \"working\"": 1,
+  "verb == \"answered\"": 1
  },
  "mods/tasks/bin/shepherdr_task/archive.py": {
-  "done": 3,
-  "working": 1
+  "status_word(k) in (\"working\", \"blocked\")": 1,
+  "t.get(\"state\") != \"done\"": 1,
+  "t.get(\"state\") == \"done\"": 2
  },
  "mods/tasks/bin/shepherdr_task/ask_closed.py": {
-  "news": 2
+  "x.get(\"how\") == \"news\"": 2
  },
  "mods/tasks/bin/shepherdr_task/ask_wait.py": {
-  "answer": 1,
-  "answered": 3,
-  "closed": 2,
-  "pending": 1,
-  "unknown": 1,
-  "working": 1
+  "got[\"state\"] == \"closed\"": 1,
+  "got[\"state\"] in (\"answered\", \"settled\")": 1,
+  "out.get(\"how\") == \"answered\"": 1,
+  "r.get(\"how\") == \"answer\"": 1,
+  "st == \"answered\"": 1,
+  "st == \"closed\"": 1,
+  "st == \"unknown\"": 1,
+  "st == \"working\"": 1
  },
  "mods/tasks/bin/shepherdr_task/asks.py": {
-  "reply": 1
+  "w.get(\"kind\") != \"reply\"": 1
  },
  "mods/tasks/bin/shepherdr_task/assistant_settings.py": {
-  "ask": 2,
-  "assistant": 1,
-  "merge": 1
+  "ban != \"ask\"": 1,
+  "ban == \"ask\"": 1,
+  "k not in (\"merge\", \"review_rounds\", \"proof\", \"base\", who_decides.KEY, build_to_last.KEY)": 1
  },
  "mods/tasks/bin/shepherdr_task/assistant_wait.py": {
-  "assistant": 1
+  "v.get(\"owner\") == \"assistant\"": 1
  },
  "mods/tasks/bin/shepherdr_task/automations.py": {
-  "done": 5,
-  "merged": 1,
-  "none": 1,
-  "prompt": 1,
-  "ready": 5,
-  "reply": 2,
-  "resume": 3,
-  "working": 1
+  "\"merged\" in prev": 1,
+  "args.every.strip().lower() not in (\"off\", \"none\", \"never\")": 1,
+  "f[\"state\"] != \"done\"": 1,
+  "f[\"state\"] == \"done\"": 1,
+  "f[\"state\"] == \"ready\"": 2,
+  "needs in (\"asks\", \"reply\")": 1,
+  "prev.get(\"needs\") not in (\"asks\", \"reply\")": 1,
+  "prev[\"state\"] != \"done\"": 1,
+  "prev[\"state\"] != \"ready\"": 1,
+  "prev[\"state\"] == \"done\"": 1,
+  "status in (\"working\",)": 1,
+  "sub == \"resume\"": 2,
+  "sub in (\"pause\", \"resume\")": 1,
+  "t.get(\"state\") in (\"running\", \"ready\")": 1,
+  "t[\"state\"] == \"done\"": 1,
+  "t[\"state\"] in (\"running\", \"ready\")": 1
  },
  "mods/tasks/bin/shepherdr_task/base.py": {
-  "done": 1,
-  "working": 2
+  "(st.get(\"state\") if isinstance(st, dict) else st) != \"working\"": 1,
+  "now.get(\"state\") == \"done\"": 1,
+  "st.get(\"state\") != \"working\"": 1
  },
  "mods/tasks/bin/shepherdr_task/brief_check.py": {
-  "ready": 1
+  "getattr(ns, \"cmd\", None) != \"ready\"": 1
  },
  "mods/tasks/bin/shepherdr_task/browsers.py": {
-  "done": 1
+  "t.get(\"state\") == \"done\"": 1
  },
  "mods/tasks/bin/shepherdr_task/carry_over.py": {
-  "conflict": 3,
-  "failed": 4,
-  "none": 1,
-  "result": 1,
-  "working": 1
+  "\"result\" in d": 1,
+  "(done[\"error\"].get(\"data\") or {}).get(\"kind\") == \"conflict\"": 3,
+  "out[\"scheduler\"] != \"failed\"": 1,
+  "out[\"scheduler\"] not in (\"none\",)": 1,
+  "status_word(k) in (\"working\", \"blocked\")": 1,
+  "x.get(\"state\") in (\"failed\", \"refused\")": 1,
+  "x[\"state\"] == \"failed\"": 2
  },
  "mods/tasks/bin/shepherdr_task/checkwait.py": {
-  "failed": 6,
-  "passed": 5,
-  "ready": 1
+  "pr.get(\"checks\") == \"failed\"": 2,
+  "r.get(\"s\") == \"passed\"": 1,
+  "r.get(\"s\") in (\"passed\", \"failed\", \"running\", \"queued\", \"skipped\")": 2,
+  "r[\"s\"] == \"failed\"": 1,
+  "r[\"s\"] == \"passed\"": 1,
+  "r[\"s\"] in (\"passed\", \"failed\", \"skipped\")": 2,
+  "r[\"state\"] == \"failed\"": 1,
+  "r[\"state\"] == \"passed\"": 1,
+  "task.get(\"state\") != \"ready\"": 1
  },
  "mods/tasks/bin/shepherdr_task/cli.py": {
-  "answer": 1,
-  "ask": 2,
-  "fix": 1
+  "f != \"fix\"": 1,
+  "verb == \"ask\"": 1,
+  "verb in (\"ask\", \"answer\")": 2
  },
  "mods/tasks/bin/shepherdr_task/commands.py": {
-  "answer": 1,
-  "done": 24,
-  "held": 5,
-  "merged": 2,
-  "permission": 1,
-  "prompt": 1,
-  "ready": 13,
-  "review": 4,
-  "shepherdr": 1,
-  "task": 1,
-  "working": 2
+  "((old or {}).get(\"status\") or {}).get(\"state\") in (\"working\", \"blocked\")": 1,
+  "(t.get(\"progress\") or {}).get(\"by\") == \"shepherdr\"": 1,
+  "behind == \"answer\"": 1,
+  "k not in (\"id\", \"mode\", \"after\", \"after_ext\", \"base\", \"base_set\", \"base_by\", \"branch\", \"branch_set\", \"pr\", \"agents\", \"created\", \"title\", \"prompt\")": 1,
+  "o.get(\"state\") != \"done\"": 2,
+  "r == \"held\"": 1,
+  "state != \"done\"": 1,
+  "state == \"done\"": 4,
+  "status_word(k) == \"working\"": 1,
+  "t[\"state\"] != \"ready\"": 3,
+  "t[\"state\"] == \"done\"": 10,
+  "t[\"state\"] == \"ready\"": 5,
+  "t[\"state\"] in (\"running\", \"ready\")": 2,
+  "t[\"state\"] in (\"todo\", \"scheduled\", \"queued\", \"done\")": 1,
+  "t[\"state\"] not in (\"running\", \"ready\")": 3,
+  "v[\"state\"] != \"done\"": 1,
+  "v[\"state\"] == \"done\"": 1,
+  "was == \"done\"": 4,
+  "x[\"by\"] != \"task\"": 1
  },
  "mods/tasks/bin/shepherdr_task/daily_note.py": {
-  "done": 1
+  "t.get(\"state\") == \"done\"": 1
  },
  "mods/tasks/bin/shepherdr_task/feedback.py": {
-  "declined": 3
+  "p.get(\"decision\") not in (\"declined\", \"following\")": 1,
+  "p.get(\"state\") != \"declined\"": 1,
+  "state == \"declined\"": 1
  },
  "mods/tasks/bin/shepherdr_task/feedback_check.py": {
-  "declined": 2,
-  "duplicate": 1,
-  "open": 2
+  "kind == \"open\"": 1,
+  "m.get(\"reason\") == \"duplicate\"": 1,
+  "m[\"state\"] == \"open\"": 1,
+  "p.get(\"decision\") == \"declined\"": 1,
+  "p.get(\"state\") in (\"filed\", \"filing\", \"declined\")": 1
  },
  "mods/tasks/bin/shepherdr_task/feedback_page.py": {
-  "declined": 6
+  "p.get(\"decision\") == \"declined\"": 2,
+  "p.get(\"state\") != \"declined\"": 1,
+  "p.get(\"state\") == \"declined\"": 3
  },
  "mods/tasks/bin/shepherdr_task/feedback_post.py": {
-  "chat": 1,
-  "declined": 3
+  "by == \"chat\"": 1,
+  "p.get(\"decision\") == \"declined\"": 2,
+  "p.get(\"state\") == \"declined\"": 1
  },
  "mods/tasks/bin/shepherdr_task/feedback_ship.py": {
-  "closed": 2,
-  "declined": 2,
-  "duplicate": 1,
-  "fix": 2
+  "\"fix\" in o": 1,
+  "c.get(\"state\") == \"closed\"": 1,
+  "k != \"fix\"": 1,
+  "o.get(\"reason\") == \"duplicate\"": 1,
+  "o.get(\"state\") != \"closed\"": 1,
+  "p.get(\"decision\") == \"declined\"": 1,
+  "p.get(\"state\") == \"declined\"": 1
  },
  "mods/tasks/bin/shepherdr_task/feedback_tie.py": {
-  "closed": 1,
-  "declined": 2,
-  "done": 3,
-  "gone": 3,
-  "none": 1
+  "o.get(\"state\") == \"closed\"": 1,
+  "p.get(\"decision\") == \"declined\"": 1,
+  "p.get(\"state\") == \"declined\"": 1,
+  "st == \"gone\"": 1,
+  "st not in (\"done\", \"gone\")": 2,
+  "state(p, tasks) not in (None, \"gone\")": 1,
+  "t[\"state\"] == \"done\"": 2,
+  "v.lower() == \"none\"": 1
  },
  "mods/tasks/bin/shepherdr_task/feedback_track.py": {
-  "closed": 2,
-  "declined": 1,
-  "duplicate": 4,
-  "open": 4
+  "c.get(\"reason\") != \"duplicate\"": 1,
+  "c.get(\"state\") == \"open\"": 1,
+  "m.get(\"reason\") == \"duplicate\"": 1,
+  "o.get(\"state\") in (\"open\", \"closed\")": 2,
+  "o.get(\"state\") not in (\"open\", \"closed\")": 2,
+  "o[\"state\"] == \"open\"": 1,
+  "p.get(\"decision\") != \"declined\"": 1,
+  "r == \"duplicate\"": 1,
+  "was.get(\"reason\") == \"duplicate\"": 1
  },
  "mods/tasks/bin/shepherdr_task/filing_gate.py": {
-  "done": 1,
-  "fix": 1,
-  "held": 1
+  "go == \"held\"": 1,
+  "t[\"state\"] == \"done\"": 1
  },
  "mods/tasks/bin/shepherdr_task/ghnews.py": {
-  "pass": 2,
-  "pending": 1,
-  "ready": 2,
-  "working": 1
+  "state == \"pass\"": 1,
+  "state == \"pending\"": 1,
+  "status_word(k) not in (\"working\", \"blocked\")": 1,
+  "t[\"state\"] != \"ready\"": 2,
+  "verdict(runs, h)[0] == \"pass\"": 1
  },
  "mods/tasks/bin/shepherdr_task/github.py": {
-  "conflict": 1,
-  "done": 4,
-  "ready": 1
+  "\"conflict\" in w": 1,
+  "o.get(\"state\") != \"done\"": 2,
+  "o[\"state\"] == \"ready\"": 1,
+  "status_word(k) in (\"idle\", \"done\")": 1,
+  "t.get(\"state\") == \"done\"": 1
  },
  "mods/tasks/bin/shepherdr_task/held_there.py": {
-  "held": 2,
-  "news": 1
+  "got == \"held\"": 1,
+  "got.get(\"got\") == \"held\"": 1,
+  "items[i].get(\"how\") == \"news\"": 1
  },
  "mods/tasks/bin/shepherdr_task/helper_wait.py": {
-  "done": 4,
-  "gone": 1
+  "got.get(\"status\") in (\"idle\", \"done\")": 1,
+  "got.get(\"status\") not in (\"idle\", \"done\")": 1,
+  "out.get(\"status\") in (\"idle\", \"done\")": 1,
+  "w == \"done\"": 1,
+  "w == \"gone\"": 1
  },
  "mods/tasks/bin/shepherdr_task/home.py": {
-  "done": 1,
-  "pass": 1,
-  "working": 1
+  "status_word(k) == \"working\"": 1,
+  "t.get(\"state\") != \"done\"": 1,
+  "what == \"pass\"": 1
  },
  "mods/tasks/bin/shepherdr_task/landing.py": {
-  "ask": 4,
-  "failed": 1,
-  "fix": 7,
-  "hold": 4,
-  "landing": 1,
-  "merge": 13,
-  "minor": 1,
-  "none": 1,
-  "passed": 9,
-  "ready": 3
+  "a.get(\"review\") != \"landing\"": 1,
+  "d.get(\"answer\") != \"fix\"": 2,
+  "d.get(\"answer\") == \"hold\"": 2,
+  "d.get(\"answer\") in (\"merge\", \"follow_up\")": 7,
+  "found.lower().rstrip(\".\") in (\"none\", \"no\", \"nothing\", \"-\", \"n/a\")": 1,
+  "how == \"fix\"": 3,
+  "how in (\"fix\", \"follow_up\", \"hold\")": 2,
+  "merge_policy(s, t) == \"ask\"": 3,
+  "mode == \"ask\"": 1,
+  "mode == \"merge\"": 3,
+  "not_green(s, t)[0] != \"merge\"": 1,
+  "not_green(s, t)[0] == \"merge\"": 2,
+  "pr.get(\"checks\") in (\"passed\", \"failed\")": 2,
+  "prev.get(\"answer\") == \"fix\"": 1,
+  "rec.get(\"verdict\") in (\"clear\", \"minor\", \"must_fix\")": 1,
+  "result(s, t, head) in (\"off\", \"passed\")": 3,
+  "result(s, t, head) not in (\"off\", \"passed\")": 1,
+  "state in (\"off\", \"passed\")": 4,
+  "str(how or \"\").strip().lower() == \"hold\"": 1,
+  "t.get(\"state\") != \"ready\"": 1,
+  "t.get(\"state\") == \"ready\"": 1,
+  "t.get(\"state\") not in (\"running\", \"ready\")": 1
  },
  "mods/tasks/bin/shepherdr_task/launch.py": {
-  "done": 2,
-  "ready": 2
+  "o.get(\"state\") != \"done\"": 1,
+  "t[\"state\"] in (\"ready\", \"done\")": 2,
+  "t['state'] == 'ready'": 1
  },
  "mods/tasks/bin/shepherdr_task/layout.py": {
-  "done": 2,
-  "other": 2
+  "how != \"done\"": 2,
+  "v[0] != \"other\"": 2
  },
  "mods/tasks/bin/shepherdr_task/link.py": {
-  "done": 4,
-  "none": 2,
-  "unreachable": 1
+  "\"unreachable\" in (r.stderr or \"\")": 1,
+  "head.strip() == \"done\"": 2,
+  "state == \"done\"": 2,
+  "state == \"none\"": 2
  },
  "mods/tasks/bin/shepherdr_task/machines.py": {
-  "asking": 1,
-  "assistant": 2,
-  "failed": 1,
-  "held": 1,
-  "other": 2,
-  "ready": 1,
-  "unreachable": 2,
-  "working": 1
+  "f == \"other\"": 1,
+  "front(k) == \"other\"": 1,
+  "got == \"held\"": 1,
+  "m.get(\"state\") == \"unreachable\"": 1,
+  "s not in (\"ready\", \"installed\")": 1,
+  "status_word(k) in (None, \"blocked\", \"working\")": 1,
+  "why == \"asking\"": 1,
+  "x[\"state\"] == \"failed\"": 1
  },
  "mods/tasks/bin/shepherdr_task/main_breaks.py": {
-  "none": 2,
-  "unknown": 1
+  "lk[\"state\"] in (\"green\", \"none\")": 1,
+  "lk[\"state\"] not in (\"green\", \"none\")": 1,
+  "st == \"unknown\"": 1
  },
  "mods/tasks/bin/shepherdr_task/news.py": {
-  "assistant": 1,
-  "failed": 6,
-  "gone": 1,
-  "held": 3,
-  "news": 4,
-  "other": 4,
-  "ready": 6,
-  "reply": 4,
-  "working": 8
+  "(k or {}).get(\"template\") in (\"assistant\", \"coordinator\")": 1,
+  "(prev or {}).get(\"needs\") in (\"asks\", \"reply\")": 1,
+  "(prev or {}).get(\"status\") in (\"ready\", \"merging\")": 1,
+  "aa.get(\"state\") == \"failed\"": 1,
+  "ev in (\"waiting\", \"failed\")": 2,
+  "event in (\"waiting\", \"failed\")": 2,
+  "event in (\"waiting\", \"needs-you\", \"failed\")": 1,
+  "f != \"other\"": 1,
+  "f == \"gone\"": 1,
+  "f == \"other\"": 3,
+  "got == \"held\"": 1,
+  "got in (\"held\", \"kept\")": 1,
+  "how == \"news\"": 3,
+  "ok in (\"held\", \"kept\")": 1,
+  "state in (\"working\", \"blocked\")": 1,
+  "status_word(k) == \"working\"": 4,
+  "t.get(\"state\") in (\"running\", \"ready\")": 1,
+  "t[\"state\"] in (\"running\", \"ready\")": 3,
+  "v.get(\"needs\") in (\"reply\", \"asks\")": 1,
+  "v[\"status\"] != \"working\"": 1,
+  "v[\"status\"] == \"ready\"": 1,
+  "v[\"status\"] == \"working\"": 2,
+  "w.get(\"kind\") == \"reply\" == v.get(\"needs\")": 2
  },
  "mods/tasks/bin/shepherdr_task/output.py": {
-  "done": 1,
-  "ready": 4,
-  "reply": 1,
-  "working": 5
+  "base == \"working\"": 1,
+  "st == \"working\"": 1,
+  "status not in (\"working\", \"needs\")": 1,
+  "status_word(k) not in (\"idle\", \"done\")": 1,
+  "task[\"state\"] == \"ready\"": 1,
+  "task[\"state\"] in (\"running\", \"ready\")": 2,
+  "v[\"needs\"] == \"reply\"": 1,
+  "v[\"status\"] == \"working\"": 2,
+  "v[\"status\"] in (\"ready\", \"merging\")": 1
  },
  "mods/tasks/bin/shepherdr_task/overdue.py": {
-  "done": 2,
-  "gone": 2,
-  "ready": 1,
-  "reply": 1,
-  "working": 1
+  "run_ended(s, r) in (\"working\", \"queued\")": 1,
+  "t.get(\"state\") in (\"running\", \"ready\")": 1,
+  "t[1] in (\"done\", \"gone\")": 2,
+  "w.get(\"kind\") in (\"reply\", \"attention\", \"stopped\")": 1,
+  "x.get(\"state\") not in (\"done\", \"gone\")": 2
  },
  "mods/tasks/bin/shepherdr_task/overrides.py": {
-  "ask": 1,
-  "assistant": 3,
-  "done": 1,
-  "merge": 3,
-  "ready": 1,
-  "reply": 1,
-  "review": 1
+  "\"merge\" in fields": 1,
+  "(t.get(\"set\") or {}).get(\"merge\") == \"ask\"": 1,
+  "f == \"review\"": 1,
+  "field == \"merge\"": 1,
+  "g.get(\"by\") == \"assistant\"": 2,
+  "r[\"field\"] == \"merge\"": 1,
+  "t.get(\"state\") in (\"ready\", \"done\")": 2,
+  "w.get(\"kind\") == \"reply\"": 1,
+  "who != \"assistant\"": 1
  },
  "mods/tasks/bin/shepherdr_task/person_ask.py": {
-  "held": 1,
-  "ready": 1
+  "st == \"held\"": 1,
+  "t.get(\"state\") in (\"running\", \"ready\", \"merging\")": 1
  },
  "mods/tasks/bin/shepherdr_task/provider.py": {
-  "assistant": 2
+  "d.get(\"type\") == \"assistant\"": 1,
+  "p.get(\"role\") == \"assistant\"": 1
  },
  "mods/tasks/bin/shepherdr_task/provider_stop.py": {
-  "done": 1
+  "u.get(\"state\") not in (\"queued\", \"done\")": 1
  },
  "mods/tasks/bin/shepherdr_task/queue_stall.py": {
-  "done": 6,
-  "gone": 1
+  "p.get(\"state\") != \"done\"": 1,
+  "p.get(\"state\") == \"done\"": 1,
+  "x.get(\"state\") != \"done\"": 1,
+  "x.get(\"state\") == \"done\"": 1,
+  "x.get(\"state\") in (\"done\", \"gone\")": 2,
+  "y.get(\"state\") != \"done\"": 1
  },
  "mods/tasks/bin/shepherdr_task/queues.py": {
-  "done": 4,
-  "gone": 2
- },
- "mods/tasks/bin/shepherdr_task/reactions.py": {
-  "assistant": 1
+  "known[i][\"state\"] != \"done\"": 1,
+  "x.get(\"state\") == \"done\"": 1,
+  "x.get(\"state\") not in (\"done\", \"gone\")": 4
  },
  "mods/tasks/bin/shepherdr_task/ready_again.py": {
-  "passed": 1,
-  "reply": 2
+  "w.get(\"kind\") != \"reply\"": 2,
+  "word != \"passed\"": 1
  },
  "mods/tasks/bin/shepherdr_task/rename.py": {
-  "ready": 1,
-  "working": 1
+  "session not in (\"shepherdr\", \"default\", self.env.get(\"SHEPHERDR_GUARD_SESSION\"))": 1,
+  "state in (\"working\", \"blocked\")": 1,
+  "t.get(\"state\") in (\"running\", \"ready\")": 1
  },
  "mods/tasks/bin/shepherdr_task/review_design.py": {
-  "failed": 1,
-  "ready": 1
+  "last.get(\"state\") == \"failed\"": 1,
+  "t[\"state\"] not in (\"running\", \"ready\")": 1
  },
  "mods/tasks/bin/shepherdr_task/review_log.py": {
-  "assistant": 5
+  "d.get(\"type\") == \"assistant\"": 4,
+  "p.get(\"role\") == \"assistant\"": 1
  },
  "mods/tasks/bin/shepherdr_task/review_records.py": {
-  "done": 1,
-  "failed": 2,
-  "held": 2,
-  "pass": 1,
-  "ready": 1
+  "how == \"held\"": 1,
+  "last.get(\"state\") == \"failed\"": 1,
+  "r in (\"sent\", \"held\")": 1,
+  "r.get(\"result\") in (\"report\", \"pass\", \"changes\")": 1,
+  "row.get(\"state\") != \"failed\"": 1,
+  "status_state(k) in (\"idle\", \"done\")": 1,
+  "t[\"state\"] not in (\"running\", \"ready\")": 1
  },
  "mods/tasks/bin/shepherdr_task/review_slots.py": {
-  "failed": 6,
-  "open": 2,
-  "passed": 11,
-  "starting": 6
+  "last.get(\"state\") == \"failed\"": 1,
+  "r.get(\"state\") == \"open\"": 1,
+  "rnd.get(\"state\") == \"open\"": 1,
+  "row.get(\"state\") == \"failed\"": 1,
+  "sl.get(\"state\") == \"failed\"": 1,
+  "sl.get(\"state\") == \"starting\"": 2,
+  "x.get(\"outcome\") in (\"passed\", \"must_fix\")": 1,
+  "x.get(\"state\") == \"failed\"": 2,
+  "x.get(\"state\") == \"starting\"": 1,
+  "x.get(\"state\") in (\"passed\", \"must_fix\")": 3,
+  "x.get(\"state\") in (\"passed\", \"must_fix\", \"running\", \"starting\", \"waiting\")": 2,
+  "x.get(\"state\") in (\"running\", \"starting\")": 2,
+  "x[\"state\"] != \"passed\"": 2,
+  "x[\"state\"] == \"passed\"": 2,
+  "x[\"state\"] in (\"failed\", \"missing\", \"waived\")": 1,
+  "x[\"state\"] in (\"passed\", \"waived\")": 1,
+  "y.get(\"outcome\") in (\"passed\", \"must_fix\")": 1
  },
  "mods/tasks/bin/shepherdr_task/review_without.py": {
-  "failed": 1
+  "last.get(\"state\") == \"failed\"": 1
  },
  "mods/tasks/bin/shepherdr_task/reviewers.py": {
-  "done": 2,
-  "held": 3,
-  "ready": 1,
-  "screen": 2,
-  "starting": 1
+  "got == \"held\"": 2,
+  "st == \"held\"": 1,
+  "status_word(k) in (\"idle\", \"done\", \"error\")": 1,
+  "status_word(wk) not in (\"idle\", \"done\")": 1,
+  "t.get(\"state\") not in (\"running\", \"ready\")": 1,
+  "why == \"screen\"": 2,
+  "x.get(\"state\") == \"starting\"": 1
  },
  "mods/tasks/bin/shepherdr_task/revive.py": {
-  "resume": 1,
-  "working": 1
+  "a in (\"resume\", \"fork\")": 1,
+  "status_word(k) in (\"working\", \"blocked\")": 1
  },
  "mods/tasks/bin/shepherdr_task/schedule_gate.py": {
-  "failed": 4
+  "kind == \"failed\"": 4
  },
  "mods/tasks/bin/shepherdr_task/scheduler.py": {
-  "ready": 1
+  "t.get(\"state\") in (\"scheduled\", \"queued\", \"running\", \"ready\")": 1
  },
  "mods/tasks/bin/shepherdr_task/self_update.py": {
-  "done": 1
+  "\"code\" in u": 1,
+  "t.get(\"state\") == \"done\"": 1
  },
  "mods/tasks/bin/shepherdr_task/settings.py": {
-  "approve": 1,
-  "assistant": 1,
-  "merge": 2,
-  "none": 1,
-  "permission": 1,
-  "review": 5,
-  "task": 2
+  "\"merge\" in sets": 1,
+  "\"review\" in sets": 1,
+  "\"review\" not in (t.get(\"set\") or {})": 1,
+  "\"review\" not in sets": 1,
+  "changes[3] == \"task\"": 1,
+  "field == \"merge\"": 1,
+  "field == \"review\"": 1,
+  "field in (\"review\", \"proof\", \"final_check\")": 1,
+  "perm == \"approve\"": 1,
+  "v.lower() in (\"none\", \"off\")": 1,
+  "x[\"by\"] == \"task\"": 1
  },
  "mods/tasks/bin/shepherdr_task/space_resume.py": {
-  "unknown": 2
+  "v[\"state\"] == \"unknown\"": 2
  },
  "mods/tasks/bin/shepherdr_task/stack.py": {
-  "done": 2
+  "p.get(\"state\") != \"done\"": 1,
+  "t.get(\"state\") != \"done\"": 1
  },
  "mods/tasks/bin/shepherdr_task/stall_history.py": {
-  "answered": 1,
-  "open": 1
+  "e[\"end\"] not in (\"open\", \"unseen\")": 1,
+  "out.get(\"how\") in (\"answered\", \"settled\")": 1
  },
  "mods/tasks/bin/shepherdr_task/start_after.py": {
-  "done": 2
+  "(before[i] or {}).get(\"state\") != \"done\"": 1,
+  "t.get(\"state\") == \"done\"": 1
  },
  "mods/tasks/bin/shepherdr_task/store.py": {
-  "ready": 1
+  "t.get(\"state\") in (\"running\", \"ready\")": 1
  },
  "mods/tasks/bin/shepherdr_task/switch_offer.py": {
-  "accept": 1,
-  "held": 1,
-  "hold": 1
+  "got in (\"sent\", \"held\")": 1,
+  "mb == \"hold\"": 1,
+  "vc == \"accept\"": 1
  },
  "mods/tasks/bin/shepherdr_task/systemic.py": {
-  "pending": 1,
-  "ready": 3
+  "o[\"state\"] in (\"ready\", \"running\")": 1,
+  "state == \"pending\"": 1,
+  "t[\"state\"] == \"ready\"": 1,
+  "tasks[i][\"state\"] in (\"ready\", \"running\")": 1
  },
  "mods/tasks/bin/shepherdr_task/task_tmp.py": {
-  "done": 1,
-  "shepherdr": 1
+  "os.path.basename(os.path.dirname(cache)) == \"shepherdr\"": 1,
+  "t.get(\"state\") == \"done\"": 1
  },
  "mods/tasks/bin/shepherdr_task/tick.py": {
-  "conflict": 1,
-  "done": 6,
-  "failed": 1,
-  "ready": 19,
-  "working": 5
+  "st in (\"idle\", \"done\")": 1,
+  "status_word(k) == \"working\"": 5,
+  "status_word(k) in (\"idle\", \"done\")": 1,
+  "status_word(k) not in (\"idle\", \"done\")": 1,
+  "t.get(\"state\") == \"done\"": 3,
+  "t.get(\"state\") in (\"queued\", \"scheduled\", \"ready\")": 1,
+  "t[\"state\"] == \"ready\"": 13,
+  "t[\"state\"] in (\"ready\", \"running\")": 1,
+  "t[\"state\"] in (\"running\", \"ready\")": 4,
+  "word == \"failed\"": 1
  },
  "mods/tasks/bin/shepherdr_task/triage.py": {
-  "fix": 2,
-  "ready": 1,
-  "stale": 1
+  "\"ready\" not in add": 1,
+  "keys(d, folder)[\"level\"] == \"fix\"": 1,
+  "keys(read_settings(), folder)[\"level\"] == \"fix\"": 1,
+  "sub == \"stale\"": 1
  },
  "mods/tasks/bin/shepherdr_task/triage_fix.py": {
-  "ask": 1,
-  "done": 5,
-  "fix": 4,
-  "open": 1,
-  "ready": 10
+  "\"ready\" in L": 2,
+  "\"ready\" in labels_of(x)": 1,
+  "\"ready\" in remove": 1,
+  "\"ready\" not in L": 2,
+  "\"ready\" not in have[int(n)]": 1,
+  "((t.get(\"set\") or {}).get(\"merge\") or \"\") == \"ask\"": 1,
+  "k[\"level\"] != \"fix\"": 1,
+  "str((e.get(\"label\") or {}).get(\"name\")) == \"ready\"": 1,
+  "t.get(\"state\") != \"done\"": 3,
+  "t.get(\"state\") == \"done\"": 2,
+  "tri.keys(d, folder)[\"level\"] != \"fix\"": 3,
+  "x.get(\"state\") != \"open\"": 1
  },
  "mods/tasks/bin/shepherdr_task/triage_gh.py": {
-  "pass": 2
+  "fixed[\"verdict\"] != \"pass\"": 1,
+  "free[\"verdict\"] != \"pass\"": 1
  },
  "mods/tasks/bin/shepherdr_task/triage_publish.py": {
-  "declined": 2,
-  "done": 1,
-  "fix": 2,
-  "held": 1,
-  "open": 1,
-  "pass": 2
+  "(r.get(\"fixed_by\") or {}).get(\"state\") in (\"fixing\", \"open\", \"done\")": 2,
+  "c[\"verdict\"] != \"pass\"": 1,
+  "p.get(\"state\") in (\"filed\", \"declined\")": 1,
+  "public.check(line, ctx.get(\"deny\"), ctx.get(\"known\"), ctx.get(\"redact\"))[\"verdict\"] == \"pass\"": 1,
+  "r.get(\"state\") in (\"filed\", \"declined\")": 1,
+  "v[\"go\"] == \"held\"": 1
  },
  "mods/tasks/bin/shepherdr_task/triage_stale.py": {
-  "fix": 1,
-  "unknown": 1
+  "v != \"unknown\"": 1
  },
  "mods/tasks/bin/shepherdr_task/vision_hold.py": {
-  "accept": 1,
-  "ready": 1
+  "mode(s, t)[0] != \"accept\"": 1,
+  "t.get(\"state\") == \"ready\"": 1
  },
  "mods/tasks/bin/shepherdr_task/wait_record.py": {
-  "answered": 3,
-  "done": 1,
-  "gone": 2,
-  "ready": 1,
-  "reply": 5,
-  "working": 1
+  "(a[\"outcome\"] or {}).get(\"how\") in (\"answered\", \"settled\")": 2,
+  "how in (\"gone\", \"moved-on\")": 1,
+  "kind == \"reply\"": 3,
+  "out.get(\"how\") in (\"answered\", \"settled\")": 1,
+  "t.get(\"state\") in (\"done\", \"gone\")": 2,
+  "t.get(\"state\") not in (\"running\", \"ready\")": 1,
+  "v.get(\"status\") == \"working\"": 1,
+  "w.get(\"kind\") != \"reply\"": 2
  },
  "mods/tasks/bin/shepherdr_task/waits.py": {
-  "ask": 2,
-  "merge": 1,
-  "task": 1
+  "\"merge\" in (t.get(\"set\") or {})": 1,
+  "by == \"task\"": 1,
+  "policy != \"ask\"": 1,
+  "policy == \"ask\"": 1
  },
  "mods/tasks/bin/shepherdr_task/who_decides.py": {
-  "assistant": 7,
-  "ready": 1
+  "\"assistant\" not in (decides(s, t)[0], was)": 1,
+  "((k or {}).get(\"labels\") or {}).get(TERMINAL_LABEL) == \"assistant\"": 1,
+  "decides(s, t)[0] != \"assistant\"": 1,
+  "decides(s, t)[0] == \"assistant\"": 2,
+  "t.get(\"state\") != \"ready\"": 1,
+  "v != \"assistant\"": 1,
+  "v == \"assistant\"": 1
  },
  "service/actions.ts": {
-  "accept": 2,
-  "answer": 2,
-  "close": 3,
-  "follow-up": 2,
-  "pending": 1,
-  "working": 2
+  "b.type === \"close\"": 1,
+  "b?.type === \"accept\"": 1,
+  "b?.type === \"answer\"": 2,
+  "b?.type === \"close\"": 1,
+  "b?.type === \"follow-up\"": 1,
+  "case \"accept\"": 1,
+  "case \"close\"": 1,
+  "case \"follow-up\"": 1,
+  "path !== \"pending\"": 1,
+  "st === \"working\"": 2
  },
  "service/agent-update.ts": {
-  "working": 1
+  "state === \"working\"": 1
  },
  "service/agents.ts": {
-  "other": 1,
-  "working": 3
+  "[\"shell\", \"other\"].includes(inFront(t) ?? \"\")": 1,
+  "t.status?.state === \"working\"": 3
  },
  "service/alert-ledger.ts": {
-  "prompt": 1,
-  "question": 1
+  "r.kind === \"prompt\"": 1,
+  "r.kind === \"question\"": 1
  },
  "service/applies.ts": {
-  "ready": 3
+  "t.state === \"ready\"": 3
  },
  "service/artifacts.ts": {
-  "held": 1
+  "[\"held\", \"sent\", \"lost\"].includes(got[m] as string)": 1
  },
  "service/asks-there.ts": {
-  "done": 1
+  "lines.filter((l) => l !== \"\").at(-1) === \"done\"": 1
  },
  "service/attention.ts": {
-  "done": 1,
-  "shepherdr": 2
+  "a.owner === \"shepherdr\"": 2,
+  "t.status !== \"done\"": 1
  },
  "service/chats.ts": {
-  "screen": 1,
-  "working": 4
+  "[\"working\", \"blocked\"].includes(t.status?.state)": 2,
+  "current?.status?.state !== \"working\"": 1,
+  "r?.how === \"screen\"": 1,
+  "t.status?.state === \"working\"": 1
  },
  "service/compat.ts": {
-  "answered": 2,
-  "ask": 4,
-  "done": 4,
-  "failed": 1,
-  "news": 1,
-  "none": 1,
-  "open": 1,
-  "passed": 1,
-  "pending": 1,
-  "ready": 2,
-  "working": 6
+  "[\"ready\", \"merging\", \"done\"].includes(r.section)": 2,
+  "[\"running\", \"failed\", \"passed\"].includes(r.pr.checks)": 2,
+  "[\"user\", \"agent\", \"tools\", \"sent\", \"ask\", \"artifact\"].includes(x.kind)": 1,
+  "[\"working\", \"ready\", \"needs\"].includes(task.state ?? \"\")": 2,
+  "c.state === \"open\"": 1,
+  "r.section !== \"done\"": 1,
+  "r.section === \"working\"": 2,
+  "reader.state === \"none\"": 1,
+  "reader.state === \"pending\"": 1,
+  "st === \"done\"": 1,
+  "st === \"working\"": 2,
+  "t?.status?.state === \"working\"": 1,
+  "task?.status === \"done\"": 1,
+  "x.closed === \"answered\"": 2,
+  "x.kind === \"ask\"": 3,
+  "x.kind === \"news\"": 1
  },
  "service/feedback-machines.ts": {
-  "none": 2,
-  "stale": 1
+  "l.state !== \"none\"": 1,
+  "l.state === \"none\"": 1,
+  "l.state === \"stale\"": 1
  },
  "service/feedback.ts": {
-  "approve": 3,
-  "closed": 8,
-  "declined": 3,
-  "duplicate": 2,
-  "fixed": 1,
-  "open": 2,
-  "stale": 1,
-  "undo": 1
+  "b.do === \"approve\"": 2,
+  "c?.state === \"closed\"": 1,
+  "case \"approve\"": 1,
+  "case \"undo\"": 1,
+  "l.state === \"stale\"": 1,
+  "o.reason === \"duplicate\"": 2,
+  "o.state !== \"closed\"": 1,
+  "o.state !== \"open\"": 1,
+  "o.state === \"closed\"": 2,
+  "o?.state === \"closed\"": 2,
+  "o?.state === \"open\"": 1,
+  "p.decision !== \"declined\"": 1,
+  "p.decision === \"declined\"": 1,
+  "p.state === \"declined\"": 1,
+  "section === \"fixed\"": 1,
+  "x.state === \"closed\"": 2
  },
  "service/glance.ts": {
-  "done": 7,
-  "failed": 1,
-  "machine": 1,
-  "passed": 2,
-  "task": 2,
-  "working": 1
+  "(i as Item).kind === \"done\"": 1,
+  "a.kind === \"done\"": 1,
+  "i.kind === \"done\"": 1,
+  "k === \"task\"": 1,
+  "kind === \"done\"": 2,
+  "kind === \"working\"": 1,
+  "t === \"done\"": 1,
+  "t.pr?.checks === \"failed\"": 1,
+  "t.pr?.checks === \"passed\"": 1,
+  "t.review === \"passed\"": 1,
+  "t.status === \"done\"": 1,
+  "w.kind !== \"machine\"": 1,
+  "w.type === \"task\"": 1
  },
  "service/hand-up-answer.ts": {
-  "failed": 4,
-  "unknown": 1
+  "r.state === \"failed\"": 3,
+  "s.state === \"failed\"": 1,
+  "s.state === \"unknown\"": 1
  },
  "service/inbox.ts": {
-  "assistant": 2,
-  "gone": 1
+  "a.topic === \"assistant\"": 1,
+  "r !== \"gone\"": 1,
+  "x.topic === \"assistant\"": 1
  },
  "service/landing-ask.ts": {
-  "landing": 1
+  "a.review === \"landing\"": 1
  },
  "service/main.ts": {
-  "answer": 4,
-  "ask": 1,
-  "permission": 1,
-  "resume": 1,
-  "screen": 1,
-  "setting": 2,
-  "unknown": 1,
-  "working": 1
+  "(x as any).words?.kind === \"permission\"": 1,
+  "body.do === \"answer\"": 1,
+  "body.op === \"resume\"": 1,
+  "body.type === \"answer\"": 2,
+  "body?.type === \"answer\"": 1,
+  "body?.type === \"screen\"": 1,
+  "body?.type === \"setting\"": 2,
+  "i.kind === \"ask\"": 1,
+  "r?.state === \"unknown\"": 1,
+  "x.section === \"working\"": 1
  },
  "service/model.ts": {
-  "done": 1,
-  "gone": 1,
-  "open": 1,
-  "pass": 2,
-  "ready": 1,
-  "working": 4
+  "[\"report\", \"pass\", \"changes\"].includes(x?.result)": 1,
+  "a.status === \"working\"": 2,
+  "e.state !== \"done\"": 1,
+  "e.state !== \"gone\"": 1,
+  "p.section === \"working\"": 2,
+  "r.section === \"ready\"": 1,
+  "r?.result === \"pass\"": 1,
+  "task.review_round?.state === \"open\"": 1
  },
  "service/next.ts": {
-  "done": 7,
-  "merge": 2,
-  "none": 1,
-  "permission": 1,
-  "question": 1,
-  "ready": 3,
-  "review": 2
+  "[\"review\", \"reviewBoth\", \"merge\", \"proof\", \"review_rounds\", \"must_fix\", \"ask_after\", \"vision\", \"vision_changes\", \"decides\", NOT_GREEN_KEY, ASK_FIRST_KEY, BAN_KEY, REVIEWERS_KEY, ...START_TEXTS, BASE_KEY, WORKTREES_KEY, DAILY_NOTE_KEY, BUILD_TO_LAST_KEY, MAIN_BREAKS_KEY].includes(key)": 2,
+  "key === \"merge\"": 1,
+  "key === \"review\"": 1,
+  "rep?.kind === \"permission\"": 1,
+  "rep?.kind === \"question\"": 1,
+  "t.status !== \"done\"": 2,
+  "t.status === \"done\"": 3,
+  "t.status === \"ready\"": 3,
+  "w.section !== \"done\"": 1,
+  "x.idle === \"none\"": 1,
+  "x.section !== \"done\"": 1
  },
  "service/person-asks.ts": {
-  "ask": 1
+  "a.kind === \"ask\"": 1
  },
  "service/prompts.ts": {
-  "done": 1,
-  "permission": 3,
-  "ready": 1,
-  "working": 1
+  "[\"working\", \"ready\", \"needs\"].includes(task.state ?? \"\")": 2,
+  "e.kind !== \"permission\"": 1,
+  "e.kind === \"permission\"": 1,
+  "t.status === \"done\"": 1,
+  "w?.kind === \"permission\"": 1
  },
  "service/push.ts": {
-  "done": 1,
-  "machine": 1,
-  "ready": 2,
-  "review": 3
+  "a.kind === \"review\"": 3,
+  "t.status !== \"ready\"": 1,
+  "t.status === \"done\"": 1,
+  "t.status === \"ready\"": 1,
+  "w.kind !== \"machine\"": 1
  },
  "service/recap.ts": {
-  "working": 1
+  "st === \"working\"": 1
  },
  "service/reviewer-held.ts": {
-  "failed": 1,
-  "open": 1
+  "last.state === \"failed\"": 1,
+  "rnd.state === \"open\"": 1
  },
  "service/schedule-tool.ts": {
-  "resume": 1
+  "op === \"resume\"": 1
  },
  "service/screens.ts": {
-  "done": 1,
-  "machine": 2,
-  "open": 1,
-  "starting": 1
+  "how === \"done\"": 1,
+  "m.type === \"open\"": 1,
+  "name !== \"machine\"": 1,
+  "name === \"machine\"": 1,
+  "t.code === \"starting\"": 1
  },
  "service/secrets-move.ts": {
-  "conflict": 1,
-  "machine": 1
+  "(e as any).kind !== \"conflict\"": 1,
+  "e?.scope === \"machine\"": 1
  },
  "service/secrets.ts": {
-  "machine": 3
+  "[\"everywhere\", \"machine\", \"space\"].includes(e.scope)": 1,
+  "e.scope === \"machine\"": 1,
+  "x?.scope === \"machine\"": 1
  },
  "service/serve-from.ts": {
-  "conflict": 1
+  "(e as any).kind !== \"conflict\"": 1
  },
  "service/settings.ts": {
-  "machine": 2
+  "[\"machine\", \"home\"].includes(k)": 2
  },
  "service/spaces.ts": {
-  "assistant": 1
+  "name === \"assistant\"": 1
  },
  "service/stalls.ts": {
-  "ask": 1,
-  "done": 1,
-  "held": 2,
-  "permission": 2
+  "rec?.kind === \"permission\"": 2,
+  "t.status === \"done\"": 1,
+  "w.kind === \"ask\"": 1,
+  "w.kind === \"held\"": 2
  },
  "service/store.ts": {
-  "conflict": 1
+  "(err as any).kind !== \"conflict\"": 1
  },
  "service/terminal.ts": {
-  "open": 1
+  "m.type === \"open\"": 1
  },
  "service/triage-keys.ts": {
-  "fix": 1
+  "s === \"fix\"": 1
  },
  "service/triage.ts": {
-  "declined": 6
+  "[\"declined\", \"following\"].includes(p.decision)": 3,
+  "[\"filed\", \"declined\"].includes(p.state)": 3
  },
  "service/typed-kept.ts": {
-  "done": 1
+  "t.status === \"done\"": 1
  },
  "service/voice-hear.ts": {
-  "review": 1
+  "a.kind === \"review\"": 1
  },
  "service/voice-tools.ts": {
-  "answer": 1,
-  "ask": 4,
-  "chat": 3,
-  "done": 6,
-  "failed": 1,
-  "machine": 1,
-  "news": 3,
-  "open": 1,
-  "passed": 1,
-  "ready": 8,
-  "resume": 1,
-  "screen": 5,
-  "setting": 1,
-  "task": 5,
-  "working": 12
+  "[\"done\", \"archived\"].includes(tstate(t))": 1,
+  "a.nav.kind === \"screen\"": 1,
+  "action === \"answer\"": 1,
+  "action === \"setting\"": 1,
+  "case \"chat\"": 2,
+  "case \"done\"": 1,
+  "case \"news\"": 1,
+  "case \"screen\"": 1,
+  "case \"task\"": 2,
+  "checks.state === \"failed\"": 1,
+  "checks.state === \"passed\"": 1,
+  "f === \"ready\"": 1,
+  "f === \"working\"": 1,
+  "kind === \"chat\"": 1,
+  "kind === \"machine\"": 1,
+  "kind === \"task\"": 3,
+  "name === \"open\"": 1,
+  "name === \"screen\"": 1,
+  "op === \"resume\"": 1,
+  "read.status === \"done\"": 1,
+  "read.status === \"working\"": 1,
+  "s !== \"done\"": 1,
+  "s !== \"working\"": 1,
+  "s === \"ask\"": 4,
+  "s === \"done\"": 2,
+  "s === \"ready\"": 6,
+  "s === \"working\"": 4,
+  "tstate(t) === \"working\"": 4,
+  "tstate(x) === \"ready\"": 1,
+  "tstate(x) === \"working\"": 1,
+  "where.tab === \"screen\"": 2,
+  "x.who !== \"news\"": 1,
+  "x.who === \"news\"": 1
  },
  "service/wait-record.ts": {
-  "reply": 1
+  "w.kind === \"reply\"": 1
  },
  "service/watch.ts": {
-  "open": 1
+  "x.state === \"open\"": 1
  },
  "web/plugins/alerts/client.tsx": {
-  "open": 1
+  "e.data?.type === 'open'": 1
  },
  "web/plugins/alerts/hand-up.tsx": {
-  "failed": 1
+  "got.state === 'failed'": 1
  },
  "web/plugins/alerts/links.tsx": {
-  "answered": 1,
-  "open": 1
+  "o.outcome === 'answered'": 1
  },
  "web/plugins/alerts/override-ask.tsx": {
-  "assistant": 1
+  "by === 'assistant'": 1
  },
  "web/plugins/artifacts/answers-view.tsx": {
-  "failed": 1,
-  "held": 1,
-  "note": 1
+  "a.kind === 'note'": 1,
+  "a.state === 'failed'": 1,
+  "a.state === 'held'": 1
  },
  "web/plugins/artifacts/answers.ts": {
-  "failed": 2,
-  "held": 7,
-  "note": 2
+  "a.kind === 'note'": 1,
+  "a.state !== 'held'": 3,
+  "a.state === 'held'": 3,
+  "done?.state === 'failed'": 1,
+  "now.state === 'failed'": 1,
+  "now.state === 'held'": 1,
+  "x.kind === 'note'": 1
  },
  "web/plugins/artifacts/client.tsx": {
-  "answer": 1,
-  "failed": 1
+  "(await sendAnswer({ kind: 'note', place: a.place, artifact: a.id, v, text: t, ...(pin ? { spot: pin } : {}) })) === 'failed'": 1,
+  "d?.shepherdr !== 'answer'": 1
  },
  "web/plugins/chat/client.tsx": {
-  "answer": 2,
-  "chat": 1,
-  "done": 1,
-  "failed": 3,
-  "gone": 1,
-  "none": 1
- },
- "web/plugins/chat/fold.ts": {
-  "undo": 1
+  "chat.notice !== 'gone'": 1,
+  "chat.notice === 'none'": 1,
+  "o.waitsFor !== 'answer'": 1,
+  "o.waitsFor === 'answer'": 1,
+  "r.state === 'failed'": 1,
+  "state === 'done'": 1,
+  "state === 'failed'": 2,
+  "thread.where === 'chat'": 1
  },
  "web/plugins/chat/jobs.tsx": {
-  "done": 1
+  "j.status === 'done'": 1
  },
  "web/plugins/chat/markdown.tsx": {
-  "task": 2
+  "kind === 'task'": 2
  },
  "web/plugins/chat/mentions.tsx": {
-  "task": 3
+  "kind === 'task'": 2
  },
  "web/plugins/chat/news.ts": {
-  "done": 1,
-  "ready": 1,
-  "shepherdr": 1
+  "n.mark === 'done'": 1,
+  "n.mark === 'ready'": 1,
+  "tier === 'shepherdr'": 1
  },
  "web/plugins/chat/queued.ts": {
-  "answer": 1,
-  "failed": 1
+  "o.state !== 'failed'": 1,
+  "o.waitsFor === 'answer'": 1
  },
  "web/plugins/chat/restart.tsx": {
-  "gone": 2
+  "chat.notice === 'gone'": 2
  },
  "web/plugins/chat/sendto.tsx": {
-  "done": 1
+  "t.status !== 'done'": 1
  },
  "web/plugins/chat/slide.tsx": {
-  "open": 2,
-  "reply": 2
+  "o === 'open'": 2,
+  "o === 'reply'": 2
  },
  "web/plugins/chat/task-replies.ts": {
-  "ask": 1
+  "tstate(task) === 'ask'": 1
  },
  "web/plugins/chat/typing.ts": {
-  "gone": 1
+  "chat.notice === 'gone'": 1
  },
  "web/plugins/diff/client.tsx": {
-  "task": 1
+  "src.kind === 'task'": 1
  },
  "web/plugins/diff/lines.ts": {
-  "done": 1
+  "s !== 'done'": 1
  },
  "web/plugins/feedback/rows.tsx": {
-  "declined": 1,
-  "fixed": 3,
-  "none": 1,
-  "stale": 1,
-  "undo": 1
+  "m.state === 'none'": 1,
+  "r.readOnly === 'stale'": 1,
+  "r.section === 'declined'": 1,
+  "r.section === 'fixed'": 3,
+  "what === 'undo'": 1
  },
  "web/plugins/feedback/words.ts": {
-  "closed": 2,
-  "done": 1,
-  "duplicate": 3,
-  "gone": 1,
-  "held": 1,
-  "none": 1,
-  "open": 5,
-  "other": 1,
-  "undo": 1
+  "end.reason === 'duplicate'": 1,
+  "end.state === 'closed'": 1,
+  "end.state === 'open'": 1,
+  "g.go === 'held'": 1,
+  "kind === 'open'": 1,
+  "m.state === 'none'": 1,
+  "m.state === 'open'": 1,
+  "o.reason === 'duplicate'": 2,
+  "o.state === 'closed'": 1,
+  "o.state === 'open'": 2,
+  "t.issue?.closed === 'other'": 1,
+  "t.state !== 'done'": 1,
+  "what === 'undo'": 1,
+  "why === 'gone'": 1
  },
  "web/plugins/inbox/client.tsx": {
-  "assistant": 1,
-  "done": 1,
-  "ready": 1
+  "x.topic === 'assistant'": 1,
+  "x.topic === 'done'": 1,
+  "x.topic === 'ready'": 1
  },
  "web/plugins/installed/launch.ts": {
-  "task": 1
+  "param(href, 'new') === 'task'": 1
  },
  "web/plugins/mcp-apps/bridge.ts": {
-  "done": 1
+  "this.call.state === 'done'": 1
  },
  "web/plugins/radar/model.ts": {
-  "held": 1,
-  "none": 1
+  "i.state === 'held'": 1,
+  "p.level === 'none'": 1
  },
  "web/plugins/radar/page.tsx": {
-  "declined": 2,
-  "done": 1,
-  "fix": 6,
-  "held": 4,
-  "merged": 5,
-  "none": 10,
-  "open": 2,
-  "stale": 1
+  "f === 'declined'": 1,
+  "f === 'open'": 1,
+  "i.held!.why === 'stale'": 1,
+  "i.shipped!.how === 'merged'": 1,
+  "i.shipped.how === 'merged'": 2,
+  "i.shipped?.how === 'merged'": 2,
+  "i.state === 'declined'": 1,
+  "i.state === 'held'": 4,
+  "lv === 'fix'": 3,
+  "p.level !== 'none'": 2,
+  "p.level === 'fix'": 3,
+  "p.level === 'none'": 6,
+  "p?.level === 'none'": 1,
+  "s === 'done'": 1,
+  "scoped.level !== 'none'": 1,
+  "x === 'open'": 1
  },
  "web/plugins/radar/say.ts": {
-  "declined": 1,
-  "held": 4,
-  "merged": 1,
-  "none": 1
+  "a.state === 'held'": 1,
+  "b.state === 'held'": 1,
+  "case 'declined'": 1,
+  "case 'held'": 1,
+  "i.shipped?.how === 'merged'": 1,
+  "i.state === 'held'": 1,
+  "p.level === 'none'": 1
  },
  "web/plugins/radar/timeline.ts": {
-  "declined": 1,
-  "held": 1,
-  "merged": 1
+  "case 'declined'": 1,
+  "case 'held'": 1,
+  "how === 'merged'": 1
  },
  "web/plugins/radar/timeline.tsx": {
-  "none": 1
+  "p.level === 'none'": 1
  },
  "web/plugins/schedules/client.tsx": {
-  "resume": 1
+  "op === 'resume'": 1
  },
  "web/plugins/schedules/history.tsx": {
-  "done": 1
+  "tstate(t) === 'done'": 1
  },
  "web/plugins/screens/client.tsx": {
-  "chat": 1,
-  "machine": 2,
-  "task": 1,
-  "working": 1
+  "kind === 'chat'": 1,
+  "kind === 'machine'": 2,
+  "kind === 'task'": 1,
+  "tstate(t) !== 'working'": 1
  },
  "web/plugins/screens/menu.ts": {
-  "screen": 1
+  "ui.pane === 'screen'": 1
  },
  "web/plugins/screens/pane.tsx": {
-  "chat": 2,
-  "gone": 1,
-  "machine": 3,
-  "starting": 4,
-  "task": 6
+  "case 'gone'": 1,
+  "case 'starting'": 1,
+  "failed.code !== 'starting'": 2,
+  "failed?.code === 'starting'": 1,
+  "kind === 'chat'": 2,
+  "kind === 'machine'": 3,
+  "kind === 'task'": 6
  },
  "web/plugins/tasks/checks-card.tsx": {
-  "failed": 2,
-  "passed": 1
+  "r.state === 'failed'": 1,
+  "r.state === 'passed'": 1,
+  "w.state === 'failed'": 1
  },
  "web/plugins/tasks/client.tsx": {
-  "ask": 7,
-  "chat": 10,
-  "close": 2,
-  "closed": 1,
-  "done": 6,
-  "failed": 3,
-  "merge": 2,
-  "merged": 4,
-  "none": 1,
-  "passed": 2,
-  "ready": 3,
-  "review": 1,
-  "shepherdr": 2,
-  "unknown": 1,
-  "working": 5
+  "c.id === 'close'": 2,
+  "c.id === 'merge'": 2,
+  "c.id === 'review'": 1,
+  "ctx === 'chat'": 9,
+  "ev.checks.state !== 'none'": 1,
+  "ev.checks.state !== 'unknown'": 1,
+  "ev.checks.state === 'failed'": 1,
+  "ev.checks.state === 'passed'": 1,
+  "s !== 'done'": 2,
+  "s === 'done'": 1,
+  "s === 'working'": 1,
+  "st !== 'closed'": 1,
+  "st !== 'merged'": 1,
+  "st === 'failed'": 2,
+  "st === 'merged'": 3,
+  "st === 'passed'": 1,
+  "t.action?.owner === 'shepherdr'": 2,
+  "taskGroup(t) === 'ask'": 1,
+  "tstate(t) === 'ask'": 4,
+  "tstate(t) === 'done'": 3,
+  "tstate(t) === 'ready'": 2,
+  "tstate(t) === 'working'": 4,
+  "w.tone === 'ask'": 2,
+  "w.tone === 'ready'": 1,
+  "where === 'chat'": 1
  },
  "web/plugins/tasks/groups.ts": {
-  "ready": 1
+  "tstate(t) === 'ready'": 1
  },
  "web/plugins/tasks/icon.tsx": {
-  "none": 1,
-  "pending": 1,
-  "working": 1
+  "r.kind === 'pending'": 1,
+  "r.tone === 'working'": 1,
+  "time === 'none'": 1
  },
  "web/plugins/tasks/shortcut.tsx": {
-  "done": 1,
-  "ready": 1,
-  "review": 1
+  "s !== 'done'": 1,
+  "s === 'ready'": 1,
+  "t.action.kind !== 'review'": 1
  },
  "web/plugins/tasks/swipe.tsx": {
-  "working": 1
+  "tstate(t) !== 'working'": 1
  },
  "web/plugins/tasks/urgent.tsx": {
-  "done": 1
+  "s === 'done'": 1
  },
  "web/plugins/terminal/client.tsx": {
-  "done": 1,
-  "prompt": 1
+  "t.blocked === 'prompt'": 1,
+  "tstate(t) !== 'done'": 1
  },
  "web/plugins/triage/client.tsx": {
-  "machine": 1
+  "case 'machine'": 1
  },
  "web/plugins/voice/call.ts": {
-  "closed": 3,
-  "screen": 1,
-  "working": 1
+  "audio.state === 'closed'": 1,
+  "c.state !== 'closed'": 1,
+  "ctx.state !== 'closed'": 1,
+  "nav.kind === 'screen'": 1,
+  "phase === 'working'": 1
  },
  "web/plugins/voice/client.tsx": {
-  "chat": 3,
-  "screen": 4,
-  "task": 1
+  "nav.kind === 'chat'": 2,
+  "nav.kind === 'screen'": 1,
+  "nav.kind === 'task'": 1,
+  "panel === 'chat'": 1,
+  "panel === 'screen'": 1,
+  "str(nav.tab) === 'screen'": 1,
+  "ui.pane === 'screen'": 1
  },
  "web/plugins/voice/screen.ts": {
-  "close": 1,
-  "none": 1,
-  "submit": 1
+  "q.do === 'close'": 1,
+  "r !== 'none'": 1,
+  "t === 'submit'": 1
  },
  "web/plugins/voice/settings.tsx": {
-  "none": 3
+  "c.state !== 'none'": 2,
+  "c.state === 'none'": 1
  },
  "web/shared/action-link.ts": {
-  "answered": 1
+  "o.outcome === 'answered'": 1
  },
  "web/shared/after-merge.ts": {
-  "done": 1
+  "t.status === 'done'": 1
  },
  "web/shared/alerts.ts": {
-  "done": 1,
-  "ready": 1
+  "status === 'done'": 1,
+  "status === 'ready'": 1
  },
  "web/shared/answered.ts": {
-  "done": 1
+  "t.status === 'done'": 1
  },
  "web/shared/applies.ts": {
-  "ask": 1,
-  "done": 2,
-  "machine": 1,
-  "ready": 1,
-  "review": 1,
-  "task": 3
+  "ban !== 'ask'": 1,
+  "by === 'machine'": 1,
+  "by === 'task'": 1,
+  "k === 'review'": 1,
+  "over.from === 'task'": 1,
+  "r.from === 'task'": 1,
+  "t.status !== 'done'": 1,
+  "t.status === 'done'": 1,
+  "t.status === 'ready'": 1
  },
  "web/shared/attention.ts": {
-  "done": 2,
-  "none": 1,
-  "question": 1,
-  "ready": 2
+  "a.kind !== 'question'": 1,
+  "p.shepherdr === 'none'": 1,
+  "t.status !== 'done'": 1,
+  "t.status !== 'ready'": 1,
+  "t.status === 'ready'": 1,
+  "task.status === 'done'": 1
  },
  "web/shared/decides.ts": {
-  "assistant": 2
+  "s === 'assistant'": 1,
+  "v === 'assistant'": 1
  },
  "web/shared/hand-up-answer.ts": {
-  "failed": 2,
-  "unknown": 2
+  "a.state === 'failed'": 1,
+  "a.state === 'unknown'": 1,
+  "case 'failed'": 1,
+  "case 'unknown'": 1
  },
  "web/shared/landing.ts": {
-  "ask": 1
+  "ban === 'ask'": 1
  },
  "web/shared/machine-facts.ts": {
-  "shepherdr": 1
+  "a.id === 'shepherdr'": 1
  },
  "web/shared/main-breaks.ts": {
-  "hold": 1
+  "s === 'hold'": 1
  },
  "web/shared/needs-open.ts": {
-  "ask": 1,
-  "chat": 1,
-  "question": 2
+  "a.kind !== 'question'": 1,
+  "a.kind === 'ask'": 1,
+  "a.kind === 'chat'": 1,
+  "a.kind === 'question'": 1
  },
  "web/shared/needs-you.ts": {
-  "question": 3,
-  "review": 1
+  "a.kind !== 'question'": 2,
+  "a.kind !== 'review'": 1,
+  "w.action.kind !== 'question'": 1
  },
  "web/shared/open-questions.ts": {
-  "done": 1,
-  "prompt": 1,
-  "question": 1
+  "a.kind === 'prompt'": 1,
+  "a.kind === 'question'": 1,
+  "t.status === 'done'": 1
  },
  "web/shared/overrides.ts": {
-  "assistant": 3,
-  "direct": 2,
-  "merge": 1,
-  "shepherdr": 1
+  "a.field === 'merge'": 1,
+  "g.by === 'assistant'": 2,
+  "r.asked === 'shepherdr'": 1,
+  "r.how === 'direct'": 2,
+  "v === 'assistant'": 1
  },
  "web/shared/plain-ask.ts": {
-  "done": 1,
-  "none": 1
+  "p.shepherdr !== 'none'": 1,
+  "t.status !== 'done'": 1
  },
  "web/shared/reach.ts": {
-  "assistant": 1,
-  "done": 1,
-  "ready": 1
+  "t === 'assistant'": 1,
+  "t === 'ready'": 1,
+  "topics.includes('done')": 1
  },
  "web/shared/ready-words.ts": {
-  "merge": 1,
-  "review": 1
+  "id !== 'merge'": 1,
+  "id === 'review'": 1
  },
  "web/shared/task-filter.ts": {
-  "ask": 3,
-  "done": 4,
-  "machine": 2,
-  "ready": 1,
-  "working": 2
+  "['ask', 'ready'].includes(taskGroup(t))": 2,
+  "['done', 'archived'].includes(tstate(t))": 1,
+  "id === 'done'": 1,
+  "key === 'machine'": 2,
+  "s !== 'done'": 1,
+  "s === 'ask'": 2,
+  "s === 'done'": 1,
+  "taskGroup(t) === 'working'": 1,
+  "view === 'working'": 1
  },
  "web/shared/task-groups.ts": {
-  "done": 1
+  "m === 'done'": 1
  },
  "web/shared/types.ts": {
-  "done": 2
+  "t.status !== 'done'": 1,
+  "t.status === 'done'": 1
  },
  "web/shared/urgent.ts": {
-  "shepherdr": 1
+  "a.owner === 'shepherdr'": 1
  },
  "web/shared/view.ts": {
-  "ask": 13,
-  "done": 6,
-  "failed": 4,
-  "permission": 1,
-  "prompt": 1,
-  "ready": 9,
-  "shepherdr": 1,
-  "working": 6
+  "c.result === 'failed'": 1,
+  "s === 'ask'": 11,
+  "s === 'done'": 5,
+  "s === 'ready'": 8,
+  "s === 'working'": 5,
+  "t.action?.owner === 'shepherdr'": 1,
+  "t.blocked === 'permission'": 1,
+  "t.blocked === 'prompt'": 1,
+  "t.checksWait.state === 'failed'": 3,
+  "t.status === 'done'": 1,
+  "t.status === 'ready'": 1,
+  "taskGroup(t) === 'ask'": 1,
+  "tstate(t) !== 'working'": 1,
+  "tstate(t) === 'ask'": 1
  },
  "web/shared/vision-changes.ts": {
-  "accept": 1,
-  "merge": 2
+  "s === 'accept'": 1,
+  "s === 'merge'": 1,
+  "v === 'merge'": 1
  },
  "web/shared/vision.ts": {
-  "note": 1
+  "l.assistant === 'note'": 1
  },
  "web/src/App.tsx": {
-  "chat": 2
+  "c === 'chat'": 1,
+  "on === 'chat'": 1
  },
  "web/src/dictate.tsx": {
-  "asking": 2,
-  "starting": 2
+  "s.k === 'asking'": 2,
+  "s.k === 'starting'": 2
  },
  "web/src/dictation.ts": {
-  "failed": 1,
-  "prompt": 2
+  "p === 'prompt'": 2,
+  "r === 'failed'": 1
  },
  "web/src/dictstate.ts": {
-  "asking": 3,
-  "starting": 2
+  "e.p === 'asking'": 1,
+  "s.k === 'asking'": 2,
+  "s.k === 'starting'": 2
  },
  "web/src/folder-field.tsx": {
-  "none": 1,
-  "open": 1
+  "k.do === 'none'": 1,
+  "k.do === 'open'": 1
  },
  "web/src/kernel.ts": {
-  "chat": 1,
-  "screen": 3
+  "msg.type === 'chat'": 1,
+  "pane !== 'screen'": 1,
+  "s.pane === 'screen'": 1,
+  "ui.pane === 'screen'": 1
  },
  "web/src/keys.ts": {
-  "submit": 1
+  "['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file'].includes(t)": 1
  },
  "web/src/layer-focus.ts": {
-  "menu": 1
+  "kind !== 'menu'": 1
  },
  "web/src/list.tsx": {
-  "working": 1
+  "tstate(t) === 'working'": 1
  },
  "web/src/motion.ts": {
-  "menu": 2
+  "m === 'menu'": 2
  },
  "web/src/outbox.ts": {
-  "answer": 1,
-  "failed": 6,
-  "none": 4
+  "o.dispatch === 'none'": 4,
+  "o.state === 'failed'": 6,
+  "o.waitsFor !== 'answer'": 1
  },
  "web/src/overlay.tsx": {
-  "menu": 8
+  "from.kind === 'menu'": 1,
+  "kind === 'menu'": 3,
+  "l.kind === 'menu'": 2,
+  "x.kind === 'menu'": 2
  },
  "web/src/send.ts": {
-  "answer": 2,
-  "failed": 2,
-  "none": 6,
-  "unknown": 1
+  "first.dispatch !== 'none'": 1,
+  "now.dispatch === 'none'": 2,
+  "o.dispatch !== 'none'": 2,
+  "o.state !== 'failed'": 1,
+  "o.waitsFor === 'answer'": 1,
+  "s?.state === 'failed'": 1,
+  "s?.state === 'unknown'": 1,
+  "x.dispatch === 'none'": 1,
+  "x.waitsFor === 'answer'": 1
  },
  "web/src/settings.tsx": {
-  "done": 1,
-  "machine": 1
+  "e.scope === 'machine'": 1,
+  "merge === 'done'": 1
  },
  "web/src/ui.tsx": {
-  "working": 1
- },
- "web/src/vision-row.tsx": {
-  "task": 1
+  "n === 'working'": 1
  }
 }

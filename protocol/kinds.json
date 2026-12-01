@@ -10,10 +10,10 @@
   },
   "acts": {
     "inform": {"opens": false, "on": [], "moves": null, "earns": "Carries a fact or words with no obligation. Never asks for a reply turn."},
-    "ask": {"opens": true, "on": [], "moves": {"from": [], "to": "open"}, "earns": "Opens an obligation to answer (information or a decision). The one way to need someone's answer."},
-    "request": {"opens": true, "on": [], "moves": {"from": [], "to": "open"}, "earns": "Opens an obligation to do work, apart from answering, so 'agreed' and 'done' are two facts."},
+    "ask": {"opens": true, "on": [], "moves": {"from": [], "to": "open", "supersedes": {"from": ["open"], "to": "superseded"}}, "earns": "Opens an obligation to answer (information or a decision). The one way to need someone's answer."},
+    "request": {"opens": true, "on": [], "moves": {"from": [], "to": "open", "supersedes": {"from": ["open"], "to": "superseded"}}, "earns": "Opens an obligation to do work, apart from answering, so 'agreed' and 'done' are two facts."},
     "accept": {"opens": false, "on": ["request"], "moves": {"from": ["open"], "to": "accepted"}, "earns": "The recipient committed to the work (a task was made for it). Only where the kind allows it."},
-    "submit": {"opens": true, "on": [], "moves": {"from": [], "to": "open"}, "earns": "Hands over a candidate for evaluation (a hand-in). A newer candidate supersedes the older."},
+    "submit": {"opens": true, "on": [], "moves": {"from": [], "to": "open", "supersedes": {"from": ["open"], "to": "superseded"}}, "earns": "Hands over a candidate for evaluation (a hand-in). A newer candidate supersedes the older."},
     "resolve": {"opens": false, "on": ["ask", "request", "submit"], "moves": {"from": ["open", "accepted"], "to": "closed"}, "earns": "Closes an obligation exactly once, with an outcome from the opener's kind."},
     "direct": {"opens": false, "on": ["request"], "moves": {"from": ["open", "accepted"], "to": null}, "earns": "Changes running work: hold, resume, amend. Enforced by Shepherdr where it can be, typed to the agent where only it can follow."},
     "withdraw": {"opens": false, "on": ["ask", "request", "submit"], "moves": {"from": ["open", "accepted"], "to": "withdrawn"}, "earns": "The opener takes its own obligation back, with why and what already happened."}

@@ -119,6 +119,26 @@ class Registry(unittest.TestCase):
         data["kinds"]["kinds"]["question"]["resolved_with"] = []
         self.assertIn("opener question has no resolve kind", protocol.Contract(data).lint())
 
+    def test_the_readers_take_every_move_from_the_table(self):
+        """Change the table and the answers change: no move is written into a reader."""
+        q = fixtures()["question.json"]["steps"][0]["message"]
+        data = copy.deepcopy(DATA)
+        data["kinds"]["acts"]["request"]["moves"]["to"] = "accepted"
+        book = protocol.Contract(data).conversations()
+        book.take(q, q["from"])
+        self.assertEqual(book.state(q["id"]), "accepted")
+        data["kinds"]["acts"]["request"]["moves"]["supersedes"]["from"] = []
+        book = protocol.Contract(data).conversations()
+        book.take(q, q["from"])
+        again = dict(q, id="task:SHOP-7:2", supersedes=q["id"])
+        self.assertEqual(book.take(again, q["from"]).refused, "closed")
+        del data["kinds"]["acts"]["request"]["moves"]["supersedes"]
+        self.assertIn("act request: opens and its moves disagree", protocol.Contract(data).lint())
+
+    def test_a_stall_limit_takes_only_its_own_set(self):
+        with self.assertRaises(ValueError):
+            self.c.stall_limit("mark", "working")
+
     def test_every_state_mark_and_held_cause_has_its_stall_limit(self):
         """Slice 1: G7's table, as the registry gives it; a value with no entry fails the lint."""
         for table, limits in G7.items():
@@ -217,6 +237,14 @@ class Prints(unittest.TestCase):
         for value, text in cases.items():
             self.assertEqual(protocol.canonical(value), text, repr(value))
         self.assertEqual(protocol.canonical({"b": [1.0, True, None], "a": "é"}), '{"a":"é","b":[1,true,null]}')
+
+    def test_one_numeric_domain_the_double(self):
+        self.assertEqual(protocol.canonical(10**21), "1e+21")
+        self.assertEqual(protocol.canonical(2**53 + 1), protocol.canonical(2**53))
+        self.assertEqual(protocol.as_doubles({"a": [10**21, True]}), {"a": [1e21, True]})
+        for n in (10**400, float("inf"), float("nan")):
+            with self.assertRaises(ValueError):
+                protocol.as_doubles({"n": n})
 
 
 class Words(unittest.TestCase):

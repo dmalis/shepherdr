@@ -48,10 +48,14 @@ A message is checked in this order, and the first failure is the answer:
    candidate), else `open-under`.
 
 Which states each act moves a conversation from and to is one table, the `moves` of each act in `kinds.json`
-(accept moves only `open` to `accepted`, so a second commitment is `closed`); both readers take it from there.
+(accept moves only `open` to `accepted`, so a second commitment is `closed`), and an opener's `supersedes` says
+which states a newer opener may replace (only `open`: committed work can't be replaced); both readers take it from
+there.
 The sender is always the caller check's answer: the contract has no way to take a message without one, and a
-message's own `from` is replaced by it. A message's print is canonical JSON with each number as JavaScript writes it
-(`3800.0` is `3800`), so a retry has one print in both languages. G7's stall limits are `kinds.json`'s
+message's own `from` is replaced by it. Numbers have one domain, the double JavaScript holds: every number becomes the
+nearest double before any check (`2^53 + 1` is `2^53`), and one no double holds (`1e400`) is `invalid`. A message's
+print is canonical JSON with each number as JavaScript writes it (`3800.0` is `3800`, `10^21` is `1e+21`), so a retry
+has one print in both languages. G7's stall limits are `kinds.json`'s
 `stall_limits`: every agent state, mark and held cause, in minutes or an explicit `null`.
 
 On an inform, `re` names any known message (a reply to a chat, a fact about a task), never a conversation it

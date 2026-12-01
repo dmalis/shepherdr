@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Contract } from "./contract.ts";
-import { DATA } from "../../web/shared/protocol-gen.ts";
+import { DATA, type AgentState, type HeldCause, type Mark } from "../../web/shared/protocol-gen.ts";
 import { Schemas } from "./schema.ts";
 import { play } from "./play.ts";
 
@@ -47,15 +47,18 @@ test("a long body is taken whole", () => {
 
 test("every state, mark and held cause has G7's stall limit", () => {
   // G7's table, written out by hand: minutes, null an explicit none
-  const g7: Record<"agent_state" | "mark" | "held_cause", Record<string, number | null>> = {
+  const g7: { agent_state: Record<AgentState, number | null>; mark: Record<Mark, number | null>;
+    held_cause: Record<HeldCause, number | null> } = {
     agent_state: { starting: 3, working: 20, asking: null, resting: null, gone: null },
     mark: { pending: null, held: null, typed: 2, unknown: 2, taken: null, failed: null, withdrawn: null },
     held_cause: { working: 30, "prompt-open": null, "developer-typing": 10, starting: 10, unreachable: 10,
       "not-fetched": 10, "no-agent": 10, "not-safe": null, "too-old": 10 },
   };
-  for (const [table, limits] of Object.entries(g7) as [keyof typeof g7, Record<string, number | null>][]) {
-    for (const [v, n] of Object.entries(limits)) expect([table, v, contract.stallLimit(table, v)]).toEqual([table, v, n]);
-  }
+  for (const [v, n] of Object.entries(g7.agent_state)) expect([v, contract.stallLimit("agent_state", v as AgentState)]).toEqual([v, n]);
+  for (const [v, n] of Object.entries(g7.mark)) expect([v, contract.stallLimit("mark", v as Mark)]).toEqual([v, n]);
+  for (const [v, n] of Object.entries(g7.held_cause)) expect([v, contract.stallLimit("held_cause", v as HeldCause)]).toEqual([v, n]);
+  // @ts-expect-error a mark table takes only a mark
+  contract.stallLimit("mark", "working");
 });
 
 test("AsyncAPI: every fixture envelope matches exactly one act's message", async () => {
@@ -65,8 +68,9 @@ test("AsyncAPI: every fixture envelope matches exactly one act's message", async
   for (const channel of ["door", "inbox"]) {
     const messages = Object.values(doc.channels[channel].messages as Record<string, { $ref: string }>).map((m) => named(m.$ref));
     expect(messages.length).toBe(8);
-    const payloads = messages.map((m) => {
-      const s = doc.components.schemas[m.payload.$ref.split("/").pop()!].schema;
+    const acts = messages.map((m) => m.payload.$ref.split("/").pop()!);
+    const payloads = acts.map((act) => {
+      const s = doc.components.schemas[act].schema;
       // the document's $refs are relative to protocol/; the checker knows the schemas by their own ids
       return JSON.parse(JSON.stringify(s).replaceAll("./schemas/", ""));
     });
@@ -75,8 +79,8 @@ test("AsyncAPI: every fixture envelope matches exactly one act's message", async
     for (const f of readdirSync(DIR).filter((f) => f.endsWith(".json"))) {
       for (const step of JSON.parse(readFileSync(join(DIR, f), "utf8")).steps) {
         if (!schemas.valid("envelope.schema.json", step.message)) continue;
-        const matches = payloads.filter((_, i) => check.valid(`p${i}.json`, step.message)).length;
-        expect([f, step.message.id, matches]).toEqual([f, step.message.id, 1]);
+        const matches = acts.filter((_, i) => check.valid(`p${i}.json`, step.message));
+        expect([f, step.message.id, matches]).toEqual([f, step.message.id, [step.message.act]]);
         seen++;
       }
     }
