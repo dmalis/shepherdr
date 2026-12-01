@@ -8,7 +8,8 @@ with no marker. So the stop is kept apart, in `provider_stop` on the schedule ({
 - **Kept whatever the pause:** written when the run stops, paused or not, and kept until the person's own Resume of
   that schedule. Nothing else clears it: not a Run now, not its space coming back, not a later error of the run.
 - **Starts nothing:** while it holds, the schedule fires nothing and a run of it that waits in the queue doesn't start
-  (one the person started with Run now after the stop does: theirs).
+  (one the person started with Run now on this very stop does: theirs, bound to the stop's `id`). Every automatic
+  launch reads it again right before it starts (tick.stop_at_start), and a stopped one-off stays in the list.
 - **Said where Resume and Run now are:** `words()` ("Stopped by Claude Code's plan limit since Tue 14:02"), in the CLI's
   answers and on the app's schedule row (auto_view's `stop`).
 
@@ -36,9 +37,14 @@ def record(s, task, by, why, at):
     a = next((x for x in s.data.get("automations") or [] if x.get("id") == aid), None)
     if not a:
         return
-    if not a.get("provider_stop"):
+    ref = s.ref(task) if task.get("id") else None
+    stop = a.get("provider_stop")
+    if not isinstance(stop, dict):
         agent = next((x.get("agent") for x in reversed(task.get("agents") or []) if x.get("agent")), None) or task.get("agent")
-        a["provider_stop"] = {"at": at, "by": by, "why": why, **({"task": s.ref(task)} if task.get("id") else {}), **({"agent": agent} if agent else {})}
+        a["provider_stop"] = {"at": at, "by": by, "why": why, "id": f"{ref or 'run'}@{at}", **({"task": ref, "last": ref} if ref else {}),
+                              **({"agent": agent} if agent else {})}
+    elif ref and ref != stop.get("last", stop.get("task")):
+        stop["id"], stop["last"] = f"{ref}@{at}", ref  # another run's stop: a Run now from before it waits again (holds)
     a["paused"] = True
     a["last_error"] = {"at": at, "message": f"Paused after the provider stopped a run. {why}", "kind": "provider"}
     s.dirty = True
@@ -90,7 +96,12 @@ def adopt(a):
     start, its failure) can lose it."""
     stop = of(a)
     if stop and not isinstance(a.get("provider_stop"), dict):
-        a["provider_stop"] = stop
+        a["provider_stop"] = {**stop, "id": f"older@{stop.get('at')}"}
+
+
+def acted_on(a):
+    """The stop a Run now is pressed on (its id, kept on its run's record), or None: only that stop lets it start."""
+    return (of(a) or {}).get("id")
 
 
 def clear(a, at):
@@ -110,10 +121,11 @@ def owed(a, t):
 
 def holds(s, a, t):
     """Whether queued run t of schedule a waits for the person's Resume: a provider stop holds, and the person didn't
-    start it with Run now after that stop (one queued before it waits too)."""
+    start it with Run now on this very stop (by its id, not by time: one queued before it, in the same millisecond too,
+    or before another run's stop since, waits)."""
     stop = of(a) if a else None
     if not stop:
         return False
-    ref, at = s.ref(t), stop.get("at") or 0
-    return not any(r.get("task") == ref and r.get("why") == "run now" and (r.get("at") or 0) >= at
-                   for r in a.get("runs") or [])
+    ref, sid = s.ref(t), stop.get("id")
+    return not (sid and any(r.get("task") == ref and r.get("why") == "run now" and r.get("stop") == sid
+                            for r in a.get("runs") or []))

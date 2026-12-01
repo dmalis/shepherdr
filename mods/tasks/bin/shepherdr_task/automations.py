@@ -713,6 +713,10 @@ def fire(s, a, why, brief=None):
         if no:
             raise Fail(no)
     provider_stop.adopt(a)  # dmalis/shepherdr#754: an older list's stop marker outlives this start's last_error
+    if why != "run now":
+        from .tick import stop_at_start
+        if stop_at_start(s, a):  # dmalis/shepherdr#754: the launch's own read; one batch's next fire after a stop too
+            return None
     prompt = a.get("prompt") or ""
     if brief:
         prompt = f"{prompt.rstrip()}\n\n{brief}" if prompt.strip() else brief
@@ -733,6 +737,8 @@ def fire(s, a, why, brief=None):
     from_schedule(t, a)   # dmalis/shepherdr#617: who set its Review, Merge... for the schedule
     space = a.get("space")
     run_rec = {"at": now(), "why": why, "task": s.ref(t)}
+    if why == "run now" and provider_stop.acted_on(a):
+        run_rec["stop"] = provider_stop.acted_on(a)  # dmalis/shepherdr#754: the stop the person pressed it on
     if a.get("from") and why.split(":")[0] in EVENTS:
         run_rec["from"] = from_text(a["from"])
     try:
@@ -1039,7 +1045,9 @@ def automations_pass(s, seen, report, feeds=None):
         # dmalis/shepherdr#229: through its check and its one-run-at-a-time first (without either, each fires as before)
         schedule_gate.gate(s, a, whys, report)
         # A one-off leaves the list after its run (3.2): its task carries on by itself.
-        if any(w == "time" for w, _ in whys) and a["every"]["kind"] == "once" and not a.get("next_run") and not a.get("on"):
+        # dmalis/shepherdr#754: a stopped one stays, so a run of it that waits in the queue stays held
+        if any(w == "time" for w, _ in whys) and a["every"]["kind"] == "once" and not a.get("next_run") and not a.get("on") \
+                and not provider_stop.of(a):
             gone.append(a)
     if gone:
         s.data["automations"] = [a for a in s.data["automations"] if a not in gone]

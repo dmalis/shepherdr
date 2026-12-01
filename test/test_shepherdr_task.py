@@ -25088,3 +25088,98 @@ class ProviderStopKept(unittest.TestCase):
         gate.settle({"folder": self.folder, "id": 1, "command": "true", "why": ["time"]}, "work", "", report)
         self.assertEqual((report["fired"], self.started), ([], ["APP-1"]), "a check's late answer fired after its run hit the limit")
         self.assertEqual(self.stored()["provider_stop"]["by"], "limit")
+
+    # ---- Shepherdr's one targeted fix: the launch's own read, a Run now bound to its stop, a stopped one-off kept ----
+
+    def test_a_run_now_in_the_stops_own_millisecond_starts_only_if_pressed_on_it(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1 runs
+        self.agent("idle")
+        self.clock = self.T0 + 1  # the same millisecond: a Run now, then the stop, then a Run now on it
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.auto("run-now", id=a["ref"])  # APP-2, before the stop
+            self.stopped_pass(self.cut(self.LIMIT))
+            self.auto("run-now", id=a["ref"])  # APP-3, pressed on the stop
+        self.assertEqual(self.stored()["provider_stop"]["at"], self.T0 + 1)
+        self.tick_at(self.T0 + 1)
+        self.assertEqual((self.task(2)["state"], self.task(3)["state"]), ("queued", "running"),
+                         "a Run now from before the stop, in its millisecond, started after it")
+
+    def test_another_runs_stop_holds_a_run_now_pressed_on_the_first_again(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1
+        self.agent("idle")
+        self.clock = self.T0 + 1
+        self.stopped_pass(self.cut(self.LIMIT))  # the first stop
+        self.clock = self.T0 + 2
+        self.auto("run-now", id=a["ref"])  # APP-2 runs: the person's, on that stop
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.auto("run-now", id=a["ref"])  # APP-3 waits in the queue, on that stop too
+        first = self.stored()["provider_stop"]
+        self.clock = self.T0 + self.HOUR
+        self.stopped_pass(self.cut(self.LIMIT))  # then APP-2 hits the limit: a second stop
+        self.assertEqual(self.task(2).get("stopped_by"), "limit")
+        self.tick_at(self.T0 + self.HOUR + 1)
+        self.assertEqual(self.task(3)["state"], "queued", "a Run now pressed on the first stop started after the second")
+        stop = self.stored()["provider_stop"]
+        self.assertEqual(stop["at"], first["at"], "the schedule's first stop time changed")
+        self.assertNotEqual(stop["id"], first["id"])
+
+    def test_a_stop_during_a_batch_holds_its_next_fire(self):
+        import shepherdr_task.schedule_gate as gate
+        import shepherdr_task.tick as tick
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1 at work
+        log = self.write_log([])
+        self.change(1, agents=[{"address": "t9", "agent": "claude", "argv": ["claude"], "at": self.T0, "session": "S1", "log": log}])
+        begun = self.au.begin
+
+        def begin(s, t, *rest):  # APP-1's limit lands while the batch's first run starts
+            self.write_log(self.cut(self.LIMIT))
+            return begun(s, t, *rest)
+        report = {"fired": []}
+        with self.mock.patch.object(self.au, "begin", begin), self.mock.patch.object(tick, "agent_log", lambda t, address=None: log), \
+                self.mock.patch.object(tick, "log_by_session", lambda kind, sid: None, create=True), \
+                self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            gate.gate(s, s.data["automations"][0], [("time", None), ("merged: APP-9", None)], report)
+        self.assertEqual(self.started, ["APP-1", "APP-2"], "a batch's next run fired after its provider's stop")
+        self.assertEqual(self.stored()["provider_stop"]["by"], "limit")
+
+    def test_a_stop_that_comes_while_the_queue_reads_holds_its_launch(self):
+        import shepherdr_task.tick as tick
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.schedule(next_run=self.T0)
+        self.round(self.T0)  # APP-1 runs on its time
+        log = self.write_log([])
+        self.change(1, agents=[{"address": "t9", "agent": "claude", "argv": ["claude"], "at": self.T0, "session": "S1", "log": log}])
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.round(self.T0 + 2 * self.HOUR + 1)  # APP-2 waits in the queue
+        self.agent("idle")
+        reads = lambda s, t, **kw: self.write_log(self.cut(self.LIMIT))  # APP-1's limit lands as the queue reads
+        with self.mock.patch.object(tick, "refresh_ext", reads), self.mock.patch.object(tick, "agent_log", lambda t, address=None: log), \
+                self.mock.patch.object(tick, "log_by_session", lambda kind, sid: None, create=True):
+            self.tick_at(self.T0 + 2 * self.HOUR + 2)
+        self.assertEqual(self.task(2)["state"], "queued", "a queued run started after a stop that came in its own pass")
+        self.assertEqual(self.stored()["provider_stop"]["by"], "limit")
+
+    def test_a_due_one_off_with_a_stop_stays_and_its_queued_run_waits(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1 at work
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.auto("run-now", id=a["ref"])  # APP-2 waits in the queue
+        self.agent("idle")
+        at = datetime.datetime.fromtimestamp((self.T0 + self.HOUR) / 1000)
+        self.schedule(every={"text": f"once {at:%Y-%m-%d %H:%M}", "kind": "once", "at": f"{at:%Y-%m-%d %H:%M}"},
+                      next_run=self.T0 + self.HOUR)
+        self.clock = self.T0 + 2 * self.HOUR  # its time is due, and APP-1's limit comes while the round reads feeds
+        quiet = [{"type": "user", "message": {"role": "user", "content": "go on"}, "timestamp": "2026-11-22T10:00:00Z"}]
+        report = self.one_round(quiet, during_feeds=quiet + self.cut(self.LIMIT)[1:])
+        self.assertEqual((report["fired"], self.started), ([], ["APP-1"]))
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            self.assertEqual(len(s.data.get("automations") or []), 1, "a stopped one-off was deleted, letting its queued run go")
+        self.tick_at(self.T0 + 2 * self.HOUR + 1)
+        self.assertEqual(self.task(2)["state"], "queued")

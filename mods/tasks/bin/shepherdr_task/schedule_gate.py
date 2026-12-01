@@ -222,6 +222,8 @@ def gate(s, a, whys, report):
         return
     for why, brief in ([joined(whys)] if a.get("fold") or a.get("gap") else whys):
         t = fire(s, a, why, brief)
+        if t is None:  # dmalis/shepherdr#754: a provider's stop came during this batch: its rest starts nothing
+            return
         report["fired"].append({"folder": s.loc["folder"], "automation": auto_ref(s, a), "task": s.ref(t), "why": why})
 
 
@@ -447,6 +449,8 @@ def settle(j, kind, said, report):
             note = (f"The schedule's check failed: {said}. So this run started anyway: do it as you would without the check, "
                     "and say in your finish that the check failed and why.")
         t = fire(s, a, why, f"{brief}\n\n{note}" if brief else note)
+        if t is None:  # dmalis/shepherdr#754: held at its launch by a provider's stop
+            return
         run = (a.get("runs") or [{}])[-1]
         # its first failure starts the run anyway: the check still failed; found work says how its run's start went
         checked(a, *(("failed", said) if kind == "failed" else ("not-started", run["error"]) if run.get("error")

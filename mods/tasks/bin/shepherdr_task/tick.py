@@ -647,6 +647,8 @@ def tick_turn(s, report):
             continue
         before = queue_stall.before_start(t)  # dmalis/shepherdr#706
         q = t.get("queue") or {}
+        if stop_holds(s, schedules.get(t.get("automation")), t):  # dmalis/shepherdr#754: read again at its launch
+            continue
         try:
             sp = q.get("space") or t.get("space") or default_space()
             argv = q.get("argv") or worker_argv(s, t, sp)
