@@ -71,6 +71,9 @@ test rules. Its two exceptions to AGENTS.md:
   dmalis/shepherdr ("Update branch" merges upstream's `main`, "Discard commits" throws our work away). An upstream
   fix or feature comes in as an issue of ours and a pull request that builds it, from upstream's commit
   (`git cherry-pick -x`) or in our shape (fork-patch skill, step 4).
+- **The person's standing decisions stay permanent** ("make sure all such decisions stay permanent, either through
+  a bug fix or per-repo settings"): a standing yes or rule they give in chat becomes a setting, or an issue with
+  its fix, the same day; never only an Assistant's session or private notes (#773's comment lists the first ones).
 
 ## Every piece of work is recorded on GitHub
 

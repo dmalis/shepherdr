@@ -1201,7 +1201,11 @@ For each layer:
    design note's "Measured" part; the ratchet; the cheap end-to-end run on a throwaway copy with the switch on, if
    the layer changes what runs (a layer whose new code nothing calls yet runs none; the layer that first wires it
    in runs it).
-7. **Review rounds** as the table says, Codex, at the repo's Must fix level.
+7. **Review rounds** as the table says, Codex, at the repo's Must fix level. **Every review converges the standard
+   way** (the developer, 2026-12-01), design notes and specs included: a later round checks only the last round's
+   findings and the diff since; anything else it finds is a follow-up, unless the diff caused it. When the must-fix
+   count doesn't drop between two rounds, rounds stop, and the Assistant splits the work, simplifies it, or lands it
+   with the rest as follow-ups (#502 builds this into the product).
 8. **An unreviewed last fix** (the rounds ran out): the Assistant has Codex read that fix alone before merge, as
    #850 asks, and merges on its pass. A blocker it finds is fixed and read again the same way.
 9. **Merge** when the checks pass. **Installed in Insiders** by the install step, which every merge triggers.
