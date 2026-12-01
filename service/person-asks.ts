@@ -25,7 +25,8 @@ export function personAsksOf(lists: any[]): { asks: PersonAsk[]; where: Map<stri
     const machine: string | null = l?.machine ?? null, folder = str(l?.folder);
     if (!folder || !Array.isArray(l?.person_asks)) continue;
     for (const x of l.person_asks) {
-      // an answer kept for an Assistant that isn't running (told: false) shows as sent, until it gets it
+      // an answer whose delivery isn't confirmed (told: false) shows as sent until its Assistant has it: held for a
+      // busy one (queued), or kept until one runs there
       const untold = !!x && typeof x === "object" && x.answered?.told === false && !x.withdrawn;
       if (!x || typeof x !== "object" || ((x.answered || x.withdrawn) && !untold)) continue;
       const own = str(x.id), q = str(x.q), space = str(x.space), at = ms(x.at);
@@ -37,7 +38,8 @@ export function personAsksOf(lists: any[]): { asks: PersonAsk[]; where: Map<stri
         ...(str(x.why) ? { why: str(x.why) } : {}),
         ...(choices.length ? { choices } : {}),
         ...(ms(x.asked_again) ? { again: ms(x.asked_again) } : {}),
-        ...(untold ? { sent: { at: ms(x.answered.at) || at, text: str(x.answered.text).slice(0, 2000) } } : {}),
+        ...(untold ? { sent: { at: ms(x.answered.at) || at, text: str(x.answered.text).slice(0, 2000),
+          ...(x.answered.queued && typeof x.answered.queued === "object" ? { waiting: true as const } : {}) } } : {}),
         // its task as the snapshot names it (compat.ts taskId: machine:ref for another machine's)
         ...(task ? { accept: { task: machine ? `${machine}:${task}` : task, name: str(x.accept?.name) || task } } : {}) });
       where.set(id, { folder, machine, ask: own });

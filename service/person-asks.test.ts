@@ -147,4 +147,7 @@ test("an answer its Assistant hasn't got yet: a quiet card in its space, never c
   expect(asksShown(snap)).toEqual([]);
   const s = surfaces(snap);
   expect([s.count, s.items.length, s.pushes.length, s.badge]).toEqual([0, 0, 0, 0]);
+  // held for a busy Assistant (queued), its delivery not confirmed yet: still shown, as on its way
+  const going = ask({ answered: { at: NOW - min, text: "Ship today", how: "words", told: false, queued: { to: "t5", at: NOW } } });
+  expect(personAsksOf([listOf([going])]).asks[0]!.sent).toEqual({ at: NOW - min, text: "Ship today", waiting: true });
 });

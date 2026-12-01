@@ -36,4 +36,8 @@ test('an answer kept for its Assistant is a quiet card in its space, with nothin
   const html = renderToStaticMarkup(cards[0]!.node)
   expect(html).not.toContain('<button')
   expect(text(cards[0]!.node)).toContain('Your answer: “Yes, today”. Its Assistant isn’t running, so it gets it when it runs again.')
+  // on its way to a busy Assistant: kept on the card until it has it
+  const going: PersonAsk = { ...kept, sent: { ...kept.sent!, waiting: true } }
+  const [card] = personAskCards({ ...snap, personAsks: [going] }, { place })
+  expect(text(card!.node)).toContain('Your answer: “Yes, today”. Its Assistant gets it as soon as its turn ends.')
 })

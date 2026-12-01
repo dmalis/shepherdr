@@ -109,12 +109,15 @@ export function PersonAskCard({ a, snap }: { a: PersonAsk; snap: Snapshot }) {
   )
 }
 
-/** an answer kept for an Assistant that isn't running: quiet and uncounted, nothing on it is the person's to do */
+/** an answer its Assistant hasn't got yet (on its way to a busy one, or kept until one runs): quiet and uncounted,
+ *  nothing on it is the person's to do */
 export function SentAskCard({ a }: { a: PersonAsk & { sent: NonNullable<PersonAsk['sent']> } }) {
   return (
     <section className="card pa-card pa-sent" data-card={askKey(a)} data-ask-sent="" aria-label={`Answered: ${a.q}`}>
       <span className="t">{a.q}</span>
-      <span className="s">Your answer: “{a.sent.text}”. Its Assistant isn’t running, so it gets it when it runs again.</span>
+      <span className="s">Your answer: “{a.sent.text}”. {a.sent.waiting
+        ? 'Its Assistant gets it as soon as its turn ends.'
+        : 'Its Assistant isn’t running, so it gets it when it runs again.'}</span>
     </section>
   )
 }

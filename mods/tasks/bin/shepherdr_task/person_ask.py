@@ -39,11 +39,14 @@ AGENT_REFUSED = ("Only the person answers their questions, from Shepherdr's app 
                  "agent's terminal. Nothing was answered.")
 OFF = ("Shepherdr's question cards are off (Settings › Plugins), so nothing was asked: ask with your question tool "
        "instead (Claude Code: AskUserQuestion), or end your message with one full question.")
+BEING_ACCEPTED = ("The person tapped this card's Accept and it is running now: its answer line comes when it is done, "
+                  "then ask again if you still need to.")
 Q_MAX = 300
 WHY_MAX = 600
 ANSWER_MAX = 2000
 KEEP_MS = 24 * 3600 * 1000   # an answered or withdrawn ask stays this long (a page that still shows it reads why it went)
 LOCK_WAIT = 5   # as asks.py: a busy list fails loudly, never hangs the agent
+CLAIM_MS = 15 * 60000   # a task's Accept (its checks, its merge) takes far less: a claim left past this was a crash
 
 
 def words(x):
@@ -73,10 +76,17 @@ def closed_at(x):
 
 
 def untold(x):
-    """An answer saved but not yet handed to the space's Assistant (tell_pass sends it). Kept past KEEP_MS: pruned only
+    """An answer saved whose delivery to an Assistant isn't confirmed yet (deliver). Kept past KEEP_MS: pruned only
     once told."""
     a = x.get("answered") if isinstance(x, dict) else None
     return isinstance(a, dict) and a.get("told") is False
+
+
+def accepting(x, at=None):
+    """An Accept a tap claimed and is running now (cmd_ask_answer): the card can't change or be tapped again meanwhile.
+    One left past CLAIM_MS was never finished (a crash): no claim."""
+    c = x.get("accepting") if isinstance(x, dict) else None
+    return isinstance(c, dict) and (at or now()) - (c.get("at") or 0) < CLAIM_MS
 
 
 def rev_of(x):
@@ -94,33 +104,57 @@ def caller():
 
 
 def assistant_of(x):
-    """Where its answer goes: the space's Assistant running now, or None (it stays untold for tell_pass). Never the
-    terminal that asked once it has ended: the held queue drops a message for a terminal that is gone."""
+    """Where its answer goes: the space's Assistant running now, or None (it stays untold). Keyed to the space, never
+    to the terminal that asked: one that has ended gets nothing."""
     from .launch import coordinator_in
     return coordinator_in(x.get("space"))
 
 
-def tell(x):
-    """Hands an untold answer to the space's running Assistant (held while it works, sent once it rests). -> the
-    address it went to, or None (none runs, or the hold failed: it stays untold)."""
-    a = x.get("answered") or {}
+def mark_of(x):
+    """The held message's mark for this answer's current try (held_marks: held, sent or lost). Made from the answer
+    itself, so a list whose save was lost after the hold finds the same message, never holds it twice."""
+    a = x["answered"]
+    return f"person-ask:{x['id']}:{a.get('at')}:{a.get('tries') or 0}"
+
+
+def deliver(x):
+    """The one claim on an untold answer's delivery, by ask-answer and the news pass alike, each under the list's write
+    lock: confirmed (its held message went to an Assistant): told now. On its way (held): nothing, never twice. Lost
+    (its Assistant ended before it went, or it waited too long) or never held: held for the space's Assistant running
+    now, as a new try. -> (changed, the address it was held for now or None)."""
+    if not untold(x):
+        return False, None
+    a = x["answered"]
     try:
+        from .held_marks import state
+        st = state([mark_of(x)]).get(mark_of(x))
+        if st == "sent":
+            a["told"] = now()
+            a.pop("queued", None)
+            return True, None
+        if st == "held":
+            return False, None
+        changed = False
+        if a.get("queued"):   # held once and lost: a new try, for whichever Assistant runs there now
+            a["tries"] = (a.get("tries") or 0) + 1
+            a.pop("queued")
+            changed = True
         to = assistant_of(x)
         if not to:
-            return None
+            return changed, None
         from .news import hold
-        hold(to, answer_line(x, a.get("text") or "", a.get("how") or "words"), how="news")
-        return to
+        hold(to, answer_line(x, a.get("text") or "", a.get("how") or "words"), how="news", mark=mark_of(x))
+        a["queued"] = {"to": to, "at": now()}
+        return True, to
     except Exception:  # noqa: BLE001: kept untold, the next pass tries again
-        return None
+        return False, None
 
 
 def tell_pass(s):
-    """news.news_pass, for each list it reads with a write lock: the answers still untold go to their space's running
-    Assistant now (news_pass's held_pass right after sends them). Marked told once handed over."""
+    """news.news_pass, for each list it reads with a write lock: each untold answer delivered (deliver), the new ones
+    held for their space's running Assistant (news_pass's held_pass right after sends them)."""
     for x in asks_of(s):
-        if untold(x) and tell(x):
-            x["answered"]["told"] = now()
+        if deliver(x)[0]:
             s.dirty = True
 
 
@@ -194,6 +228,8 @@ def cmd_ask_person(args):
             else:
                 x = next((x for x in mine if words(x.get("q")).casefold() == q.casefold()), None)
             again = x is not None
+            if again and accepting(x, at):
+                raise Fail(BEING_ACCEPTED + " Nothing was asked.")
             if not x:
                 x = {"id": secrets.token_hex(6), "at": at}
                 xs.append(x)
@@ -228,6 +264,8 @@ def withdraw(args, ask_id, space):
             if not is_open(x):
                 say(args, {"ask": ask_id, "withdrawn": False}, f"Ask {ask_id} is closed already: its card is gone.")
                 return
+            if accepting(x):
+                raise Fail(BEING_ACCEPTED + " Nothing was withdrawn.")
             x["withdrawn"] = now()
             prune(s, x["withdrawn"])
             s.dirty = True
@@ -272,62 +310,105 @@ def cmd_ask_answer(args):
     ask_id = words(args.ask_id)
     given = getattr(args, "text_opt", None)
     text = words(given if given is not None else getattr(args, "text", None))
-    accepting = bool(getattr(args, "accept", False))
-    if accepting == bool(text):
+    is_accept = bool(getattr(args, "accept", False))
+    if is_accept == bool(text):
         raise Fail("Give the answer's words, or --accept on an Accept card (not both). Nothing was answered.")
     if len(text) > ANSWER_MAX:
         raise Fail(f"Keep the answer under {ANSWER_MAX} characters. Nothing was answered.")
     rev, task = getattr(args, "rev", None), words(getattr(args, "accept_task", None) or "")
+    if is_accept and (rev is None or not task):
+        # an Accept merges a task: only for the card exactly as it showed (its revision) and the task it named
+        raise Fail("An Accept goes with the card's revision and task as it showed (--rev, --task): open the card again "
+                   "and tap it there. Nothing was accepted.")
 
     def check(x):
-        """The ask as the card showed it: still open, not asked again since, and an Accept still for that task."""
+        """The ask as the card showed it: still open, not asked again since, no Accept running on it, and an Accept
+        still for that task."""
         if not x:
             raise Fail("That question isn't here any more: nothing was answered.")
         if not is_open(x):
             raise Fail("That question was " + ("answered" if x.get("answered") else "withdrawn") + " already: nothing "
                        "was sent again.")
+        if accepting(x):
+            raise Fail("That card's Accept is running already: nothing was sent twice.")
         if rev is not None and rev != rev_of(x):
-            raise Fail("That question was asked again with new words since: read it again. Nothing was answered.")
-        if accepting:
+            raise Fail("That card changed since you saw it: it was asked again with new words. Read it again. Nothing "
+                       "was answered.")
+        if is_accept:
             acc = x.get("accept")
             if not acc:
                 raise Fail("That question has no Accept: answer it in words. Nothing was answered.")
-            if task and task not in (acc.get("ref"), acc.get("task")):
-                raise Fail(f"That question's Accept is for {acc.get('name') or acc.get('ref')} now, not the task its "
-                           "card showed: read it again. Nothing was accepted.")
+            if task not in (acc.get("ref"), acc.get("task")):
+                raise Fail(f"That card changed since you saw it: its Accept is for {acc.get('name') or acc.get('ref')} "
+                           "now, not the task it showed. Read it again. Nothing was accepted.")
         return x
 
-    with open_store(args, write=False, wait=LOCK_WAIT) as s:
-        x = check(next((x for x in asks_of(s) if isinstance(x, dict) and x.get("id") == ask_id), None))
-    how = "words"
-    if accepting:
-        done = accept_now(args, x["accept"]["ref"])
+    def find(s):
+        return next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
+
+    how, claim = "words", None
+    if is_accept:
+        # checked and claimed under one write lock, before the Accept runs: a re-ask, a withdraw or a second tap
+        # meanwhile is refused (cmd_ask_person, withdraw, check), so the Accept is always for the card as it showed
+        claim = {"at": now(), "rev": rev, "task": task}
+        try:
+            with open_store(args, wait=LOCK_WAIT) as s:
+                x = check(find(s))
+                x["accepting"] = claim
+                s.dirty = True
+        except Busy:
+            raise Fail("Not saved: busy, try again. The task list was busy, so nothing was accepted. Tap it again.")
+        try:
+            done = accept_now(args, x["accept"]["ref"])
+        except BaseException:
+            release(args, find, claim)
+            raise
         how = "accept"
         text = done.get("accepted") and f"{x['accept']['name']} accepted ({done['accepted']})" or f"{x['accept']['name']} accepted"
     at = now()
     try:
         with open_store(args, wait=LOCK_WAIT) as s:
-            x = next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
-            if not x or not is_open(x):
-                raise Fail("That question closed meanwhile: nothing was sent.")
-            # kept untold first: a crash or a hold that fails after this leaves it for tell_pass, never lost
+            x = find(s)
+            if claim and x and (x.get("accepting") or {}).get("at") == claim["at"]:
+                x.pop("accepting")   # ours: its Accept ran, its answer is saved now
+            else:
+                check(x)
+            # saved pending, keyed to its space, before any hold: a crash or a failed hold after this leaves it for
+            # the news pass, never lost; it stays pending until its delivery is confirmed (deliver)
             x["answered"] = {"at": at, "text": text, "how": how, "told": False}
             prune(s, at)
+            _, to = deliver(x)
             s.dirty = True
     except Busy:
+        if claim:
+            raise Fail(f"Accepted, but the task list was busy, so the answer isn't saved: tell its Assistant yourself. "
+                       f"{text}.")
         raise Fail("Not saved: busy, try again. The task list was busy, so nothing was answered. Run the same command again.")
-    to = tell(x)
+    told = False
     if to:
-        try:
-            with open_store(args, wait=LOCK_WAIT) as s:
-                y = next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
-                if y and untold(y):
-                    y["answered"]["told"] = now()
-                    s.dirty = True
-        except Busy:
-            pass   # held already: at worst tell_pass hands the same answer over once more
         from .news import held_pass
         held_pass({}, only={to})   # sent now if the Assistant rests, else once its turn ends (never typed into a turn)
-    say(args, {"ask": ask_id, "how": how, "answer": text, "to": to},
-        "Answered: Shepherdr gets it now, or as soon as its turn ends." if to else
+        try:
+            with open_store(args, wait=LOCK_WAIT) as s:
+                y = find(s)
+                if y and deliver(y)[0]:
+                    s.dirty = True
+                told = bool(y) and not untold(y)
+        except Busy:
+            pass   # the news pass confirms it
+    say(args, {"ask": ask_id, "how": how, "answer": text, "to": to, "told": told},
+        "Answered: its Assistant has it." if told else
+        "Answered: Shepherdr gives it to its Assistant as soon as its turn ends." if to else
         "Answered: kept on the question, and sent to that space's Assistant when it runs again.")
+
+
+def release(args, find, claim):
+    """An Accept that failed: its claim taken back (if it is still ours), so the card can be tapped or asked again."""
+    try:
+        with open_store(args, wait=LOCK_WAIT) as s:
+            x = find(s)
+            if x and (x.get("accepting") or {}).get("at") == claim["at"]:
+                x.pop("accepting")
+                s.dirty = True
+    except Busy:
+        pass   # it lapses after CLAIM_MS

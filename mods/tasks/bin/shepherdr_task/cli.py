@@ -566,7 +566,7 @@ def main():
     c.add_argument("--rev", type=int, help="the card's revision as it showed (asked again at, else asked at): a "
                                           "question asked again since is refused, to be read again")
     c.add_argument("--task", dest="accept_task", metavar="TASK",
-                   help="with --accept: the task the card showed; refused when the question now names another")
+                   help="with --accept (required): the task the card showed; refused when the question now names another")
     c.add_argument("--head", help="with --accept: a vision hold's head commit, as the card showed it")
     c.add_argument("--base", help="with --accept: a vision hold's base commit, as the card showed it")
     # Stalls 2d (fork/specs/typed-asks.md): a worker's typed question and its Assistant's typed answer
