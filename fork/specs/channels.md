@@ -115,6 +115,20 @@ honours `SHEPHERDR_NO_LEGACY` or `HERDR_APP_HOME`.
   config pins no one socket for every session (`base.pinned_socket`), and Insiders' `hc` answers with another core
   id than Stable's. Insiders' service checks again after each reconnect that its core reads Insiders' templates (a
   marker template in `hc templates`); when not, it starts no Assistant and says so, with `shepherdr-insiders doctor`.
+- **The person's shell profile:** agents start through the person's interactive shell (`launch.in_shell`:
+  `$SHELL -ic`, `-lic` on a Mac), whose rc file may put `~/.local/bin` (Stable's commands) first again. So the line the
+  shell runs after its rc file starts by setting the channel's variables again and its commands folder first on PATH
+  (`channel.shell_prefix()`), and the shell lookups (`settings.shell_which`, `machines.py`'s `command -v
+  shepherdr-task`) use the same prefix: an agent's `shepherdr-task` and `hc` are its own channel's whatever the rc
+  file says.
+- **The task store:** one rule says where it is: `SHEPHERDR_TASK_STORE` when set, else the channel's data folder's
+  `tasks` (`layout.py`, mirrored by `core/paths.js`'s `pathsFrom`), and the service's task-list watch
+  (`service/model.ts`, today `where().tasks`, which ignores `SHEPHERDR_TASK_STORE`) uses it, so the service and
+  shepherdr-task always read the same store. A test runs both under each combination of the two variables.
+- **The scheduler:** `scheduler.ensure_scheduler` starts the channel's own entry (its install folder's
+  `shepherdr-task`, from the marker, through `wrap`), never the caller's `sys.executable` entry or a `shepherdr-task`
+  found on PATH, and a scheduler that runs another channel's entry is restarted as its own. The service calls
+  shepherdr-task by its channel's commands folder, never by a bare name.
 - **The guard** (`guard.py`) protects every channel's session (`channel.sessions()`).
 
 ## A project's channel
@@ -257,7 +271,10 @@ The pull request carries these as exact commands:
    each core distinct and reading its own templates; Stable's old `~/.herdr` and its rollback marker present, and
    Insiders' browser and desktop helpers writing only under Insiders' home.
 2. Each channel's commands run from the other's agent shell act on their own channel and core only; a worker's call
-   can't approve a person-only action; a core started from a plain shell still reads its own store.
+   can't approve a person-only action; a core started from a plain shell still reads its own store. With a shell rc
+   file that puts `~/.local/bin` first, an Insiders agent's `shepherdr-task`, `hc` and `command -v shepherdr-task`
+   are Insiders'; Insiders' scheduler runs Insiders' entry (also when it was first started from Stable's); with
+   `SHEPHERDR_TASK_STORE` set, the service's task list and shepherdr-task show the same store.
 3. A merge to the scratch main reaches only Insiders; Stable unchanged.
 4. Promote: refused for a tag with a failed or missing e2e, too few hours, a rollback, or a commit that doesn't descend
    from Stable's; done for one that qualifies.
@@ -299,7 +316,8 @@ The pull request carries these as exact commands:
 
 - `mods/tasks/bin/shepherdr_task/channel.py` (places, variables, the marker, PATH and `hc`, `wrap`, the project's
   channel and its rule), `test/test_channel.py`.
-- `layout.py` (a fresh channel layout, `SHEPHERDR_NO_LEGACY`), `core/paths.js` (its blocks, `templatesDir`,
+- `layout.py` (a fresh channel layout, `SHEPHERDR_NO_LEGACY`, the task store rule), `launch.in_shell`,
+  `settings.shell_which`, `scheduler.py`, `core/paths.js` (its blocks, the task store rule, `templatesDir`,
   `TEMPLATES_SH`), `bin/shepherdr-browser`, `bin/shepherdr-desktop`, `agents.py` (the app home from
   `HERDR_APP_HOME`), `guard.py`, `base.py`, `feedback_page.in_agent_terminal`.
 - The `shepherdr-task` entry: `channel.apply()` first; `launch_gate.py`, `commands.py`, `automations.py`,
