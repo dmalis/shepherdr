@@ -34,6 +34,7 @@ test rules. Its two exceptions to AGENTS.md:
 | Install folder | `~/development/projects/shepherdr`: the live Shepherdr's checkout, detached at the installed tag. Only the install step moves it |
 | Record of all work | Issues and pull requests on dmalis/shepherdr |
 | Our own files | `FORK.md`, `VISION.md`, `fork/` (specs, scripts, their tests), `.agents/skills/` (linked from `.claude/skills/`), the fork paragraph at the top of AGENTS.md |
+| The core rebuild | Epic [#850](https://github.com/dmalis/shepherdr/issues/850), its Status updated after each layer; the one plan and order: [fork/specs/rebuild.md](fork/specs/rebuild.md) |
 | Going back on "Work never stalls unseen" | [fork/REVERT.md](fork/REVERT.md): the stall view by its plugin switch, any piece by a revert pull request |
 
 ## Rules
@@ -57,8 +58,8 @@ test rules. Its two exceptions to AGENTS.md:
   folder, never stop or restart the live Shepherdr, herdr-core or their agents. Every check runs on throwaway
   sessions and scratch roots (AGENTS.md: Tests).
 - **One module per shared concern.** Needs you, messages between agents, the Assistant and the person, settings,
-  landing, review rounds and starts each have one module with one interface (fork/specs/deep-modules.md names them
-  and the order they are built in). A feature uses that module and never builds a second path to the same thing: no
+  landing, review rounds and starts each have one module with one interface (fork/specs/deep-modules.md names them,
+  fork/specs/rebuild.md the order they are built in). A feature uses that module and never builds a second path to the same thing: no
   second writer of its record, no second rule for the same decision, no reader that works the answer out again from
   raw state. When the module can't carry a new need, the change goes into the module, in the same pull request.
   Where a module isn't built yet, a change in its area moves toward it and adds no new copy. Each built module has
@@ -70,6 +71,9 @@ test rules. Its two exceptions to AGENTS.md:
   dmalis/shepherdr ("Update branch" merges upstream's `main`, "Discard commits" throws our work away). An upstream
   fix or feature comes in as an issue of ours and a pull request that builds it, from upstream's commit
   (`git cherry-pick -x`) or in our shape (fork-patch skill, step 4).
+- **The person's standing decisions stay permanent** ("make sure all such decisions stay permanent, either through
+  a bug fix or per-repo settings"): a standing yes or rule they give in chat becomes a setting, or an issue with
+  its fix, the same day; never only an Assistant's session or private notes (#773's comment lists the first ones).
 
 ## Every piece of work is recorded on GitHub
 

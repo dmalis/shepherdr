@@ -3,7 +3,7 @@
 **What this is:** a plan, not a build. It covers every message and event between the developer, Assistants, workers
 and reviewers: its kinds, who each is for, how each shows, and the guarantees each one gets, and the typed protocol every
 agent speaks ([The protocol](#the-protocol), reference in [`protocol/`](../../protocol/README.md)). The core rebuild
-builds from it, task by task ([Build order](#build-order)), each its own pull request, "Part of" its issue. This file
+builds from it, layer by layer ([rebuild.md](rebuild.md)), each its own pull request, "Part of" its issue. This file
 changes no code. Part of #774.
 
 **It builds on these and never re-argues them:** [VISION.md](../../VISION.md) (promises 1, 2, 3, 5, 6 and 8, "Who
@@ -40,7 +40,7 @@ each difference.
 19. [Industry practice](#industry-practice)
 20. [Software factories and multi-agent systems](#software-factories-and-multi-agent-systems)
 21. [Every issue, and the part that fixes it](#every-issue-and-the-part-that-fixes-it)
-22. [Build order](#build-order): the one order for milestone "4 · Core rebuild"
+22. [Build order](#build-order): what each row builds and proves; the order is [rebuild.md](rebuild.md)
 23. [Where this differs from deep-modules.md](#where-this-differs-from-deep-modulesmd)
 24. [Not proven here](#not-proven-here)
 25. [Nothing that risks a ban](#nothing-that-risks-a-ban)
@@ -784,8 +784,9 @@ technology. It is one rule and one small store.
     waits for a save in progress. A settle commits either wholly before the revocation is saved, or after it under
     the new value, or is refused. **From the moment the revocation is saved, no settle goes through under the old
     switch:** "enforced at save" holds for the authority keys as for every other.
-  - Until row 13 builds Settings' `change`, today's settings writer saves these keys outside the boundary, and a
-    settle racing a save may still pass under the old value. Row 13 closes that and proves the race.
+  - **The boundary for these keys comes before settlement is switched on** (rebuild.md, layer 10): every writer of
+    the authority keys goes through it, the settings sync included, and the receiving machine fences an older
+    peer's raw whole-file write. Row 13 (layer 17) extends the same `change` to every other key.
 
 - **Not event sourcing.** The records are the truth, and the log beside them is only for waking and catching up.
   Throw the log away and the product still works: that is the test that it is a hint. Event sourcing as the system
@@ -1877,81 +1878,42 @@ third is the Merge gate's, and its hold is a row the moment it exists (G1, G5).
 
 ## Build order
 
-**This is the one build order for milestone "4 · Core rebuild".** It replaces the lists that overlapped: this
-file's own task lanes, deep-modules.md's "Top recommendation and order" and each module's "Order" line. Those keep
-what each module and lane is and why its steps come in their order inside it; when to build what is here. It is
-Codex's second round on how Shepherdr reacts ([How Shepherdr reacts](#how-shepherdr-reacts)), with its rows mapped
-onto this file's tasks A to P and slices 1 to 15.
+**The one order is [rebuild.md](rebuild.md):** its layers, what each needs first and what runs beside it, with
+four steps this list didn't have (the task store, install health, guards, checks run for the reviewer). This
+section keeps what each of this file's fourteen rows builds and proves, which rebuild.md's layers take in by the
+row's number ("Why this order" there maps each row to its layer). It came from Codex's second round on how
+Shepherdr reacts ([How Shepherdr reacts](#how-shepherdr-reacts)), with its rows mapped onto this file's tasks A to
+P and slices 1 to 15.
 
-- **Each row is one or more pull requests, "Part of #774",** each with its proof. A row's tasks keep their own
-  proofs ([What each task builds](#what-each-task-builds)) and their slices' must-keep tests (the slice table
-  below). Each pull request deletes the path it replaces.
-- **The order is by dependency.** Rows whose files don't meet can land together ([Parallel work](#parallel-work)).
+- **A row's tasks keep their own proofs** ([What each task builds](#what-each-task-builds)) and their slices'
+  must-keep tests (the slice table below). Each pull request deletes the path it replaces.
 - **Latency figures are proposed p95 targets** for eligible work on healthy links. Durable commit, delivery attempt,
   receipt and render are measured apart.
+- **The table is listed in rebuild.md's layer order** and says what each row builds and proves, not when: a row's
+  number is only its name, and where the text says "row n", read that row's layer. When each starts, and what it
+  needs first, is rebuild.md's alone.
 
-| Row | What it builds | Tasks, slices and module steps | Needs first | Proof |
-|---|---|---|---|---|
-| 1 | **Baseline.** A throwaway timing harness for an answer, a prompt, a task start, a review, a check, a settings change and a reconnect. Test fixtures only. Also the bridge measurement: how the service will read the conversation store ([the rule](#the-conversation-store-sqlite-for-one-aggregate-only)) | — | — | Before numbers, p50 and p95, for each flow, with idle reads and agent turns counted. The bridge path's p95 from commit to render, with the rule's verdict written down: the bridge stays (within 250 ms) or the service reads directly with `bun:sqlite` (over it) |
-| 2 | **The contract.** The eight acts, the schemas, role profiles, transitions and fixtures, read by Python and TypeScript; AsyncAPI describes the interface; the generated enums | A; slice 1 | — | Python and Bun give the same answer on every fixture. A new role uses an existing act and can't grant itself the owner's authority |
-| 3 | **Prepare the modules.** Needs' rule read-only, then its early readers: counts, the task card's visibility, push and Glance. Not the question tray, voice or Radar: they move in row 7, once every open question has a record of its own. Then (decision 7: upstream syncing stopped, this row goes ahead): split the shared engine files, then Effective settings' read declaration. The Start gate's start intent follows the split | Needs step 1, and step 2 up to push and Glance; deep-modules.md's "split first" with the two port files; Effective settings slices 1 to 3; the Start gate's slice 1 | — (decision 7: nothing waited for) | Today's behaviour and saved schedules pass. Each effective value names its source on the page (`setting get` is proven in row 13). Needs' counts differ from today's only by named fixes. The tray still pins every unanswered question card and typed ask. Add for later starts nothing, and its row says "Not started" and who added it; Start adds and starts in one write |
-| 4 | **Agent state.** herdr-core's watch, snapshot and prompt observations, normalized; each harness adapter's declared signals | B and C; slice 2 | Row 3's split | On Claude Code, Codex, pi and opencode: each one's supported signals recorded. Prompt-to-screen and exit-to-observer latency against row 1. A missed event forced, and recovered from the snapshot |
-| 5 | **Alerts, then the outbox.** Alerts as durable Needs rows. Then the conversation store: the scoped repository, its schema migrator and change log, proven by one real Delivery write through a reader | D; slices 3 and 4; Delivery's first slice | Row 2, and Needs' rule (row 3) | Two alerts at once both survive. A crash before the commit, and one after the commit before the wake: replay finds the row once. A reuse of an id with other contents is refused. An interrupted import runs again and changes nothing |
-| 6 | **The Review ledger, then the Merge gate's foundations.** Verdicts kept by slot and attempt. Pull request and check observation in one budgeted observer. The final verification and the durable landing intent stay in the gate | Review ledger slices 1 to 5; Merge gate slices 1 to 4, `merged(t)` among them; Needs step 3's holds, as the gates return them | The split, and Effective settings (row 3) | Two slots keep two verdicts. A refused review holds. No stale head or base lands. Check-to-screen latency and GitHub requests per hour against row 1 |
-| 7 | **Safe delivery and settlement.** On one side the send gate and its evidence; on the other the conversations' moves, `settle` and `wait-for` by id. Then, with every open question a record carrying its answer target, the question tray, voice and Radar move to `needsOf` | E and F; slices 5 to 7; Needs step 2's last readers; Needs step 3's waits and hand-ups | Row 4 for E; row 5 for both | A prompt that opens before the send holds it. Ambiguous or rotated evidence stays Not yet confirmed. Two answers at once: one wins, and a reconnect returns that same result. Slice 7's review-result and landing-pair cases pass at Delivery's interface on stub ledger ids and a stub `carries`; rows 9 and 10 run them end to end. A question card and a typed ask stay pinned until answered, and an answer reaches the asker with the Assistant down, before the tray moves. Decision 10's repro is a test here |
-| 8 | **Authority, fan-out and wakeups.** Live policy applied; covered questions settled; durable marks published. Keyed reconciliation, the stall display and repair counts wired. The token rules' filter, coalescing and references, with the budget replay | G, H and I; slices 8 and 9; Needs step 4 | Row 7, the caller check, Needs | With the sweep off, one answer wakes every eligible recipient while an unavailable one stays Not yet confirmed, with its cause. A dropped wake is recovered by the sweep and counted. Silence changes only what is shown. A settle reads Who decides as saved at that moment (slice 8's test). The budget table holds on a recorded day |
-| 9 | **Task and review actions.** Revisioned directives in the Start gate. Review requests and results through the ledger, each result owed by the ledger's record until Delivery has it. Scheduler passes move to owners' commits and Agent state as each path is proven | J and K; the Start gate's holds (its slices 2 and 3) | The split, row 4, rows 6 to 8 as each path needs | A stale directive is refused, the right task resumes, and a review result wakes the right worker with the round's delta. A stop after `reviewed` saved the verdict and before `deliver` committed: the worker is still woken, once, under the result's id. Start and result latency measured, with the web service stopped too |
-| 10 | **Continue the hand-in.** Typed landing decisions connected to the Merge gate: `carries`, an approval per exact pair, each decision owed by the gate's record until Delivery has it | L; the Merge gate's slices 5 and 6 | Rows 6 and 8, and row 9's review path | An approval continues the current pair once, with no second ready. A stale or unauthorized approval is refused. A stop between the gate's record and the store's write, for a carried approval and for an open card: the replay makes the current pair's `landing` once, withdraws the old, and never reopens a superseded pair; two moves (A to B to C) during the stop make only C's. A tap on the old pair in the gap is refused and the card redraws on the current pair |
-| 11 | **The page, then the service's sends.** Quiet lines, pinned cards and marks over the WebSocket's revisioned patches and resume; then the old send paths move | M; slices 10 and 11 | Row 8 | **250 ms** p95 commit to render, locally, and the bridge rule applied again on this flow. Phone and desktop, two tabs, a lost response, a stale cursor and a slow tab. Decisions 1 and 2 as the developer sees them: a tap shows Sending in the button's own place within one frame, with no layout shift (the card's box and its neighbours' positions measured before and after); with the asker's receipt held back, the answered card stays in place after the answer and after a reload, the red dot already gone; when the receipt comes it folds, keeping the scroll position and focus, also with a long chat scrolled up; each recipient's mark reads Not yet confirmed until its receipt, and the line stays amber while one recipient waits and the others have it; a held recipient reads "Not yet confirmed" with its cause and since when ("Not yet confirmed: working, since 14:02"), never "Waiting" |
-| 12 | **Other machines, then asks between projects.** herdr-core's links, with receiver-opened catch-up where only that direction works | N; slices 12 and 14 | Rows 7 and 8 | Two throwaway cores converge after an outage, with one-way reachability and a lost receipt. **1 s** p95 commit to peer receipt on a healthy link. With no other traffic, a pull-only receiver finds a first row and resends a lost final receipt on its 15 s pull timer, not the 5-minute sweep. A project ask respects the receiving switch and makes one task on retry |
-| 13 | **Settings' write side, then its travel.** Settings' journal, proposal and undo on Needs first; then the coalesced Delivery marks | Effective settings slices 4 to 6; O; slice 13 | Effective settings and Needs for the writer; row 8 for the travel, and for the authority keys' boundary | A crash between the save and the notice: the newest effective value survives, and each agent is told once. Who decides revoked while a settle runs: the settle commits before the save, or after it under the new value, or is refused; never after the save under the old one. A crash between the save and its copy in the store: a settle is refused until the copy is written. A passive setting change starts no agent turn. What the developer sees (deep-modules.md's decision 4): every setting shows its effective value with where it came from, a value set on the task itself says so, and a change to any key mid-task (the five once kept from the brief included) is enforced at the next gate decision; a Don't ask again shows beside its setting with Undo, and Undo there lifts it; with Merge at Wait for my Accept, every row it makes moot still shows its effective value, source and Undo; a changed setting shows, per running agent, whether it has the new value yet, and a start-fixed one (agent, model, effort) says it changes at the next start. Each retired key is gone from the page and from `setting list` |
-| 14 | **Retire the old paths.** Outstanding records migrated, commands, templates and fixtures taught, each bypass removed in its owning module, the guards on. Peripheral refreshes converted only where row 1 shows a delay that matters | P; slice 15; Needs step 5 | The replacement for each removal | The six end-to-end setups pass. Guard tests catch old sends, a second writer and an ask read off words. Before and after: latency, idle reads, agent turns and sweep repairs |
-
-### Parallel work
-
-- **Rows 1, 2 and the read-only Needs adapter (row 3's first part) start together.**
-- **After the split,** Agent state (row 4) and the Review ledger (row 6) run beside each other: their files don't
-  meet.
-- **In row 7,** the send evidence and the transition checks run beside each other against the agreed repository
-  interface.
-- **The Start gate's directives and the review integration (row 9)** run in their own modules, beside each other.
-- **The page (row 11), other machines (row 12) and Settings' journal (row 13's writer)** run beside each other.
-- **One at a time, always:** edits of Delivery's shared transaction, caller swaps in `service/main.ts` and the
-  scheduler, and changes to the common snapshot types and the task card (deep-modules.md, "Where a slice can't stay
-  in one module's files").
-- **Inside a row, its pull requests stay separate and in order:** the page before the service's sends, the ledger
-  before the Merge gate.
-
-### Where each module's own steps sit
-
-deep-modules.md's lanes say which files each module owns; this table says in which row each of its steps lands.
-
-| Module (deep-modules.md) | Its steps | Row |
-|---|---|---|
-| 1. Needs | Step 1, the rule and the record, read-only; step 2's readers up to push and Glance | 3 |
-| | Step 2's last readers: the question tray, voice and Radar, once each open question has its record | 7 |
-| | Step 3: holds, as the gates return them | 6 (and 9 for the Start gate's) |
-| | Step 3: waits, hand-ups and the Assistant's own question, with `settle` | 7 |
-| | Step 4, the two levels and Handled by Shepherdr | 8 |
-| | Step 5, the guard test | 14 |
-| 2. Agent state | Its slices, as this file's task B | 4 |
-| 3. Review ledger | Slices 1 to 5 | 6 |
-| 4. Delivery | The alert label first, then this file's tasks D to I, M and N | 5, 7, 8, 11, 12 |
-| 5. Merge gate | Slices 1 to 4, `merged(t)` | 6 |
-| | Slices 5 and 6, with `carries` and the approval per pair | 10 |
-| 6. Start gate | Slice 1, the start intent | 3 |
-| | Slices 2 and 3, the holds | 9 |
-| 7. Effective settings | Slices 1 to 3, the read side | 3 |
-| | Slices 4 to 6, the write side and the lean list | 13 |
-| 8. One status rule, 9. One "is it merged" | Inside Needs steps 3 to 5, and Merge gate slice 4 | 6 to 8 |
-| 10. Two ports | Defined in the split | 3 |
-| 11. The ask and the journal | This file's conversations | 7 |
-| 12. The hand-in | Falls out of the ledger and the gate | 10 |
+| Row (its layer) | What it builds | Tasks, slices and module steps | Proof |
+|---|---|---|---|
+| 1 (layer 1) | **Baseline.** A throwaway timing harness for an answer, a prompt, a task start, a review, a check, a settings change and a reconnect. Test fixtures only. Also the bridge measurement: how the service will read the conversation store ([the rule](#the-conversation-store-sqlite-for-one-aggregate-only)) | — | Before numbers, p50 and p95, for each flow, with idle reads and agent turns counted. The bridge path's p95 from commit to render, with the rule's verdict written down: the bridge stays (within 250 ms) or the service reads directly with `bun:sqlite` (over it) |
+| 2 (layer 2) | **The contract.** The eight acts, the schemas, role profiles, transitions and fixtures, read by Python and TypeScript; AsyncAPI describes the interface; the generated enums | A; slice 1 | Python and Bun give the same answer on every fixture. A new role uses an existing act and can't grant itself the owner's authority |
+| 3 (layer 3) | **Prepare the modules.** Needs' rule read-only, then its early readers: counts, the task card's visibility, push and Glance. Not the question tray, voice or Radar: they move in row 8, at settlement's cutover, once every open question has a record of its own. Then (decision 7: upstream syncing stopped, this row goes ahead): split the shared engine files, then Effective settings' read declaration. The Start gate's start intent follows the split | Needs step 1, and step 2 up to push and Glance; deep-modules.md's "split first" with the two port files; Effective settings slices 1 to 3; the Start gate's slice 1 | Today's behaviour and saved schedules pass. Each effective value names its source on the page (`setting get` is proven in row 13). Needs' counts differ from today's only by named fixes. The tray still pins every unanswered question card and typed ask. Add for later starts nothing, and its row says "Not started" and who added it; Start adds and starts in one write |
+| 4 (layer 6) | **Agent state.** herdr-core's watch, snapshot and prompt observations, normalized; each harness adapter's declared signals | B and C; slice 2 | On Claude Code, Codex, pi and opencode: each one's supported signals recorded. Prompt-to-screen and exit-to-observer latency against row 1. A missed event forced, and recovered from the snapshot |
+| 5 (layer 7) | **Alerts, then the outbox.** Alerts as durable Needs rows. Then the conversation store: the scoped repository, its schema migrator and change log, proven by one real Delivery write through a reader | D; slices 3 and 4; Delivery's first slice | Two alerts at once both survive. A crash before the commit, and one after the commit before the wake: replay finds the row once. A reuse of an id with other contents is refused. An interrupted import runs again and changes nothing |
+| 6 (layer 8) | **The Review ledger, then the Merge gate's foundations.** Verdicts kept by slot and attempt. Pull request and check observation in one budgeted observer. The final verification and the durable landing intent stay in the gate | Review ledger slices 1 to 5; Merge gate slices 1 to 4, `merged(t)` among them; Needs step 3's holds, as the gates return them | Two slots keep two verdicts. A refused review holds. No stale head or base lands. Check-to-screen latency and GitHub requests per hour against row 1 |
+| 7 (layer 9) | **Safe delivery and settlement.** On one side the send gate and its evidence; on the other the conversations' moves, `settle` and `wait-for` by id, built and shadowed here. The answer paths, the open waits and the question tray, voice and Radar move to them in row 8's layer, all at once (rebuild.md, layer 9's "Settlement's cutover") | E and F; slices 5 to 7; Needs step 2's last readers; Needs step 3's waits and hand-ups | The send gate, live: a prompt that opens before the send holds it, and ambiguous or rotated evidence stays Not yet confirmed. Settlement, at its interface and in shadow: two answers at once, one wins, and a reconnect returns that same result. Slice 7's review-result and landing-pair cases pass at Delivery's interface on stub ledger ids and a stub `carries`; rows 9 and 10 run them end to end. Decision 10's repro is a test here |
+| 8 (layer 10) | **Authority, fan-out and wakeups.** Settlement's cutover first, after the authority boundary: the answer paths, the open waits and the tray, voice and Radar move together. Then live policy applied; covered questions settled; durable marks published. Keyed reconciliation, the stall display and repair counts wired. The token rules' filter, coalescing and references, with the budget replay | G, H and I; slices 8 and 9; Needs step 4 | A question card and a typed ask stay pinned until answered, and a live answer reaches its asker with the Assistant down, through the new path. With the sweep off, one answer wakes every eligible recipient while an unavailable one stays Not yet confirmed, with its cause. A dropped wake is recovered by the sweep and counted. Silence changes only what is shown. A settle reads Who decides as saved at that moment (slice 8's test). The budget table holds on a recorded day |
+| 11 (layer 12) | **The page, then the service's sends.** Quiet lines, pinned cards and marks over the WebSocket's revisioned patches and resume; then the old send paths move | M; slices 10 and 11 | **250 ms** p95 commit to render, locally, and the bridge rule applied again on this flow. Phone and desktop, two tabs, a lost response, a stale cursor and a slow tab. Decisions 1 and 2 as the developer sees them: a tap shows Sending in the button's own place within one frame, with no layout shift (the card's box and its neighbours' positions measured before and after); with the asker's receipt held back, the answered card stays in place after the answer and after a reload, the red dot already gone; when the receipt comes it folds, keeping the scroll position and focus, also with a long chat scrolled up; each recipient's mark reads Not yet confirmed until its receipt, and the line stays amber while one recipient waits and the others have it; a held recipient reads "Not yet confirmed" with its cause and since when ("Not yet confirmed: working, since 14:02"), never "Waiting" |
+| 9 (layer 13) | **Task and review actions.** Revisioned directives in the Start gate. Review requests and results through the ledger, each result owed by the ledger's record until Delivery has it. Scheduler passes move to owners' commits and Agent state as each path is proven | J and K; the Start gate's holds (its slices 2 and 3) | A stale directive is refused, the right task resumes, and a review result wakes the right worker with the round's delta. A stop after `reviewed` saved the verdict and before `deliver` committed: the worker is still woken, once, under the result's id. Start and result latency measured, with the web service stopped too |
+| 10 (layer 15) | **Continue the hand-in.** Typed landing decisions connected to the Merge gate: `carries`, an approval per exact pair, each decision owed by the gate's record until Delivery has it | L; the Merge gate's slices 5 and 6 | An approval continues the current pair once, with no second ready. A stale or unauthorized approval is refused. A stop between the gate's record and the store's write, for a carried approval and for an open card: the replay makes the current pair's `landing` once, withdraws the old, and never reopens a superseded pair; two moves (A to B to C) during the stop make only C's. A tap on the old pair in the gap is refused and the card redraws on the current pair |
+| 12 (layer 16) | **Other machines, then asks between projects.** herdr-core's links, with receiver-opened catch-up where only that direction works | N; slices 12 and 14 | Two throwaway cores converge after an outage, with one-way reachability and a lost receipt. **1 s** p95 commit to peer receipt on a healthy link. With no other traffic, a pull-only receiver finds a first row and resends a lost final receipt on its 15 s pull timer, not the 5-minute sweep. A project ask respects the receiving switch and makes one task on retry |
+| 13 (layer 17) | **Settings' write side, then its travel.** Settings' journal, proposal and undo on Needs first; then the coalesced Delivery marks | Effective settings slices 4 to 6; O; slice 13 | A crash between the save and the notice: the newest effective value survives, and each agent is told once. Who decides revoked while a settle runs: the settle commits before the save, or after it under the new value, or is refused; never after the save under the old one. A crash between the save and its copy in the store: a settle is refused until the copy is written. A passive setting change starts no agent turn. What the developer sees (deep-modules.md's decision 4): every setting shows its effective value with where it came from, a value set on the task itself says so, and a change to any key mid-task (the five once kept from the brief included) is enforced at the next gate decision; a Don't ask again shows beside its setting with Undo, and Undo there lifts it; with Merge at Wait for my Accept, every row it makes moot still shows its effective value, source and Undo; a changed setting shows, per running agent, whether it has the new value yet, and a start-fixed one (agent, model, effort) says it changes at the next start. Each retired key is gone from the page and from `setting list` |
+| 14 (layer 18) | **Retire the old paths.** Outstanding records migrated, commands, templates and fixtures taught, each bypass removed in its owning module, the guards on. Peripheral refreshes converted only where row 1 shows a delay that matters | P; slice 15; Needs step 5 | The six end-to-end setups pass. Guard tests catch old sends, a second writer and an ask read off words. Before and after: latency, idle reads, agent turns and sweep repairs |
 
 ### What each task builds
 
 Each task is its own pull request with the proof named. They are Codex's tasks, with the three additions (token
-rules, harness adapters, a check that keeps the set small) folded in. Their order is the rows above.
+rules, harness adapters, a check that keeps the set small) folded in. Their order is [rebuild.md](rebuild.md)'s layers.
 
 | Task | Row | What it builds | Proof |
 |---|---|---|---|
@@ -2013,8 +1975,8 @@ added are in it already:
 - **A need a conversation raises lives with its conversation,** in the conversation store, written in the same
   transaction as its message. Every other need stays in `t["needs"]` and `needs.json` (deep-modules.md, "Where it
   is stored, and why").
-- **One build order:** deep-modules.md's lanes and modules stay, and its order defers to this file's
-  [Build order](#build-order).
+- **One build order:** deep-modules.md's lanes and modules stay, and its order defers to
+  [rebuild.md](rebuild.md).
 - **Agent state gains a fifth word, starting,** and a second call, `watch`. It is fed by events.
 - **Delivery's interface grows from two calls to four:** `deliver` and `state` stay; `settle` and `messagesOf` are
   new. Its `when` argument goes: when a message may go follows from its kind and the send gate.

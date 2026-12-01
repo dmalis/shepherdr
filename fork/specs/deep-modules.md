@@ -121,7 +121,7 @@ communication.md's decisions too, and answered once: 1 is its decision 7 (the st
 3. **What is rebuilt first? Technical, so settled here: three lanes at once, since their files don't meet.** The
    Needs read side; the settings declaration, then the Review ledger, then the Merge gate; and the communication
    core. [The order](#top-recommendation-and-order) says why this differs from the first plan in two places. When
-   each step lands is communication.md's one [build order](communication.md#build-order), which keeps these lanes.
+   each step lands is the one order, [rebuild.md](rebuild.md), which keeps these lanes.
    The plain-words page left it out of the walkthrough by the Assistant's mistake; it is the person's to turn back.
    - Turned down: one module at a time, in rank order. Slower, and the Merge gate, with the most repeated fixes,
      waits last.
@@ -671,8 +671,8 @@ reaches both.
 ### Built in this order
 
 Each step is one pull request. Each keeps today's behaviour except where it names a fix, and runs the flow check
-(`test/test_flow.py`). The order of the steps among themselves is below; which row of the one build order each
-lands in is communication.md's ["Where each module's own steps sit"](communication.md#where-each-modules-own-steps-sit).
+(`test/test_flow.py`). The order of the steps among themselves is below; which layer of the one order each
+lands in is [rebuild.md](rebuild.md)'s "Where each module's steps land".
 
 1. **The rule and the record, read-only.** This is Codex's "smallest change", below.
    - `web/shared/needs.ts` holds the table, the record type and `needsOf`.
@@ -683,8 +683,9 @@ lands in is communication.md's ["Where each module's own steps sit"](communicati
    - Then the task card's own visibility decisions (`web/plugins/tasks/client.tsx:579-587`).
    - Then push and Glance through the shared device decision, with the ledger cutover in `service/main.ts:278-295`.
      Kept ids, or ids migrated first; see the record's `id`.
-   - Then the tray, once each question has its own record, then voice and Radar: communication.md's row 7, after
-     its question records and their answer target are proven, never in row 3 with the readers above.
+   - Then the tray, voice and Radar together, at settlement's cutover: communication.md's row 8 (layer 10), after
+     the open waits are migrated and each question has its own record; until then all three stay on their old path,
+     never in row 3 with the readers above.
    - The collisions close here.
    - The `needs-you` schedule trigger (`automations.py:874-876`, "its agent asks something, or waits for a reply")
      keeps firing on the same moments. Its saved schedules depend on it.
@@ -1362,36 +1363,35 @@ if something like this happens. And of course I need a way to undo this."
 
 ## Top recommendation and order
 
-**The one order to build in is communication.md's [Build order](communication.md#build-order):** fourteen rows for
-milestone "4 · Core rebuild", from the reactivity design's last round. This section keeps the three lanes, which
-files each owns and why its steps come in their order inside it; so does each candidate's "Order" line. Where they
-and that list say different things about when, the list wins, and its table "Where each module's own steps sit"
-names the row of every step.
+**The one order to build in is [rebuild.md](rebuild.md):** eighteen layers for milestone "4 · Core rebuild". This
+section keeps the three lanes, which files each owns and why its steps come in their order inside it; so does each
+candidate's "Order" line. Where they and rebuild.md say different things about when, rebuild.md wins, and its table
+"Where each module's steps land" names the layer of every step. Where this file names a row of communication.md's
+build order, rebuild.md's "Why this order" gives its layer.
 
-**Build in three lanes, and start with the two read-only first steps: Needs step 1 and the settings declaration.**
-Neither changes anything anyone sees. Each can be checked against today's answers before any reader or caller
+**Three lanes, by the files each owns; when each step starts is rebuild.md's.** Each lane's first step is
+read-only: Needs step 1 (rebuild.md's layer 3a) and the settings declaration (layer 3c, after the split). Neither
+changes anything anyone sees. Each can be checked against today's answers before any reader or caller
 moves. And everything else reads one of them.
 
-| Lane | In order | Its files | Why this order |
+| Lane | Its modules and steps | Its files | What its steps depend on |
 |---|---|---|---|
-| **A. What the person sees** | Needs step 1 (the rule, the record, `needsOf` as an adapter), then step 2 (readers) | `web/shared/needs.ts` and the readers, all TypeScript | The person's ask; the run's wrong cards are its readers |
-| **B. The engine's decisions** | Split first; the settings declaration and `effective`; the Review ledger; the Merge gate with `merged(t)` | `settings.py`, the review files, `landing.py`, `merge_guard.py` and the holds' files | Each reads the one before: the ledger's `allowed`, the gate's `covers_head` |
-| **C. The communication core** | communication.md's [slices, in its build order's rows](communication.md#build-order): the kinds file, Agent state from events, alerts as rows; then Delivery (the outbox, the send gate, conversations and `settle`, the page, other machines). Then the Start gate's holds | communication.md names them | The Start gate needs "did it start" and "is the machine busy". Its first slice, the start intent, needs neither and follows the split in lane B |
-| **Then, where the lanes meet** | Needs step 3 (the sources raise and clear); Needs steps 4 and 5 with the status rule; the settings' write side and its card; then communication.md's slice 13 (settings travel) | `needs.py`, one line in each source | Each source's module is rebuilt by then, and a question has one way to travel |
+| **A. What the person sees** | Needs step 1 (the rule, the record, `needsOf` as an adapter) and step 2 (readers) | `web/shared/needs.ts` and the readers, all TypeScript | Readers need the rule first. The person's ask; the run's wrong cards are its readers |
+| **B. The engine's decisions** | The split; the settings declaration and `effective`; the Review ledger; the Merge gate with `merged(t)` | `settings.py`, the review files, `landing.py`, `merge_guard.py` and the holds' files | The ledger reads the declaration (`allowed`); the gate reads the ledger (`covers_head`) |
+| **C. The communication core** | communication.md's [slices](communication.md#build-order): the kinds file, Agent state from events, alerts as rows, Delivery (the outbox, the send gate, conversations and `settle`, the page, other machines), and the Start gate's holds | communication.md names them | The Start gate's holds need "did it start" and "is the machine busy" (Agent state); its first slice, the start intent, needs neither, only the split in lane B |
+| **Where the lanes meet** | Needs step 3 (the sources raise and clear); Needs steps 4 and 5 with the status rule; the settings' write side and its card; communication.md's slice 13 (settings travel) | `needs.py`, one line in each source | Each needs its source's module rebuilt, and one way for a question to travel |
 
-**Does Codex's earlier order still hold?** It was: Needs first, read-only; then Agent state and the Review ledger;
-then the communication core. Mostly yes.
+**Why the lanes' steps depend on each other** (when each is built is rebuild.md's; this keeps only the reasons,
+which rebuild.md's order follows):
 
-- **Needs first, read-only: yes.** Nothing that landed or failed on 2026-12-01 argues against it. #756 fixed two
-  bypasses by adding two branches to `projectAttention`, which is the adapter step done by hand.
-- **Agent state and the Review ledger next: yes,** and they can run at once, since their files don't meet. The run
-  put a failure behind each (the reviewer's trust screen; the record and the card disagreeing).
-- **Two changes:**
-  - **The settings declaration moves from last to first,** beside Needs step 1. It was last only for its upstream
-    cost. Needs' rule, the ledger and both gates read settings, and each would otherwise keep its own read until
-    the end.
-  - **The Merge gate moves up to follow the ledger directly,** ahead of Delivery's later slices. It has the most
-    repeated fixes of any module since the first plan, and it holds the person's own holds.
+- **Needs read-only comes before its readers move.** #756 fixed two bypasses by adding two branches to
+  `projectAttention`, which is the adapter step done by hand.
+- **Agent state and the Review ledger share no files.** The run put a failure behind each (the reviewer's trust
+  screen; the record and the card disagreeing).
+- **The settings declaration comes before what reads settings:** Needs' rule, the ledger and both gates, each of
+  which would otherwise keep its own read. It was last in the first plan only for its upstream cost.
+- **The Merge gate depends on the ledger** (`covers_head`). It has the most repeated fixes of any module since the
+  first plan, and it holds the person's own holds.
 - **What waited on communication.md is settled there** ([what communication.md settled](#what-communicationmd-settled)):
   the order inside lane C, how a question travels, the Start gate's later holds, the settings' write side and
   the ledger's link to a reviewer's terminal.
@@ -1668,8 +1668,8 @@ Two guard tests hold it so far: the one merge guard's (`test/test_repo.py:338`) 
 **What the recheck asks of it, each for a pull request of its own, on the person's yes** (this task edits no
 FORK.md):
 
-- **It names this file for the modules "and the order they are built in".** The order is now
-  [three lanes](#top-recommendation-and-order). The rule's words still fit.
+- **It names this file for the modules "and the order they are built in".** The order is now [rebuild.md](rebuild.md),
+  which keeps [the three lanes](#top-recommendation-and-order). The rule's words still fit.
 - **At [the unfork point](#the-unfork-point), FORK.md's aim changes,** and with it "Cheap to carry": a patch "built
   the way upstream builds things" with "a test for every upstream behaviour it relies on" is the wrapper shape the
   rebuild leaves behind. The rule above stays as it is. It is what replaces upstream cost as the reason to keep a

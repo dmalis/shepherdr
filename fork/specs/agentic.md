@@ -377,7 +377,7 @@ file. It needs Delivery's `id` and `state(id)` to keep promise 2, so it comes af
 
 ### Order
 
-After Delivery's outbox and send gate, in the communication lane (communication.md's slice 14). The switch comes
+After Delivery's outbox and send gate, in the communication lane (communication.md's slice 14; [rebuild.md](rebuild.md)'s layer 16). The switch comes
 first, as #593 says. Its own slices:
 
 1. **The Working together switch,** checked on the receiving side: its schema row (Part 2 step 1, so the app shows
@@ -891,7 +891,7 @@ was held back only by upstream cost.
 
 ### Order
 
-The same work as deep-modules.md's candidate 7's six slices, as this plan's six steps:
+The same work as deep-modules.md's candidate 7's six slices, as this plan's six steps. Steps 1 and 2 are [rebuild.md](rebuild.md)'s layer 3c, steps 3 to 6 its layer 17:
 
 1. The schema for every key and `tasks.takes_asks`, read by nothing, with the test that every key read anywhere has
    a row and every row has a reader. First in the engine lane.
@@ -934,9 +934,10 @@ neither lane holds the other.
 
 ## The order, with the first plan
 
-Since the recheck the order is deep-modules.md's [three lanes](deep-modules.md#top-recommendation-and-order). This
-plan's slices sit in them like this. The first plan's twelve-row order is gone: it put the settings last, for their
-upstream cost.
+The one order is [rebuild.md](rebuild.md): Part 2 steps 1 and 2 are its layer 3c, Part 1 its layer 16, Part 2
+steps 3 to 6 and communication.md's slice 13 its layer 17. This table keeps only why each slice comes after what,
+inside deep-modules.md's [three lanes](deep-modules.md#top-recommendation-and-order). The first plan's twelve-row
+order is gone: it put the settings last, for their upstream cost.
 
 | Where | This plan's slices | Why then |
 |---|---|---|
