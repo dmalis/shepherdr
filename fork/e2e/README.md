@@ -12,10 +12,13 @@ python3 fork/e2e/run.py careful --reviewer claude:sonnet   # another reviewer fo
 python3 fork/e2e/run.py careful --trust-codex              # with Settings › Agents › Trust task folders on
 ```
 
-Without `--trust-codex` the throwaway keeps Trust task folders off, as shipped, so a Codex reviewer stops on Codex's
-trust screen. With it, Everywhere's switch is on, as a person who turned it on runs it. The run never answers Codex's
-screen either way, and the report says when the switch was on. Two runs at once share the scratch repo and reset its
-main, so run one at a time.
+Without `--trust-codex`, the throwaway keeps Trust task folders off, as shipped, so a Codex reviewer stops on Codex's
+trust screen. That is the run that gives the verdicts. Trust task folders is the person's own switch
+([docs/agents-and-terms.md](../../docs/agents-and-terms.md)), so use `--trust-codex` only on their yes for that run.
+It turns Everywhere's switch on, as for a person who turned it on themselves. Its results are a diagnostic, not a verdict:
+combine them with `--diagnostic` (below). The run never answers Codex's screen either way, and the report says when the
+switch was on. Two runs share the scratch repo and reset its main, so only one runs at a time. Each report names
+the Shepherdr commit it tested and the main under it.
 
 The report goes to `<out>/report.md` and `<out>/report.json`, and a proof page to `<out>/proof/index.html`. The
 default `<out>` is `fork/e2e/out/<time>`, which git ignores. The run exits 0 when no setup failed. A setup that can't
@@ -24,6 +27,8 @@ run yet counts as "not run", not as a failure.
 ```sh
 python3 fork/e2e/report.py <out>                                  # the page again, after writing <out>/findings.json
 python3 fork/e2e/report.py <all> --from <run1> <run2> --note "…"  # one report from two runs (a re-run setup wins)
+python3 fork/e2e/report.py <all> --from <run> --diagnostic <trust-run> --diagnostic-note "…" --source "<sha>"
+    # a run under another setting kept whole beside the verdicts, never as one
 ```
 
 `<out>/findings.json` is the problems list the page shows: `[{"what", "ref", "setups"}]`, each problem's Feedback key

@@ -361,6 +361,53 @@ class Output(unittest.TestCase):
         self.assertEqual(data["setups"][1]["task"], "E-2")
         self.assertIn("careful was run again", [n["what"] for n in data["notes"]])
 
+    def test_a_run_under_another_setting_is_shown_beside_never_as_the_verdict(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b, out = (os.path.join(d, x) for x in "abo")
+            off, on = seen("careful", task="E-1"), seen("careful", task="E-2")
+            off.result, on.result = (False, "no review was recorded"), (True, "ok")
+            report.write(a, [off], [], "x/y")
+            report.write(b, [on], [], "x/y")
+            report.combine(out, [a], diagnostic=[b], diagnostic_note="Trust task folders on")
+            with open(os.path.join(out, "report.json")) as f:
+                data = __import__("json").load(f)
+            with open(os.path.join(out, "proof", "index.html")) as f:
+                html = f.read()
+        self.assertEqual([s["task"] for s in data["setups"]], ["E-1"])               # the verdict stays the first
+        self.assertEqual([s["task"] for s in data["diagnostic"]["setups"]], ["E-2"])  # the other kept whole
+        table = html[:html.index("<h2>Each setup</h2>")]
+        self.assertIn("class='v bad'>FAIL", table)
+        self.assertNotIn("class='v good'>PASS", table)
+        other = html[html.index("Trust task folders on"):]
+        self.assertIn("Task E-2", other)                                              # its own evidence
+
+    def test_the_page_names_the_shepherdr_it_tested(self):
+        with tempfile.TemporaryDirectory() as d:
+            report.write(d, [seen("mvp", task="M-1")], [], "x/y", source="abc1234 (main, its check green)")
+            with open(os.path.join(d, "proof", "index.html")) as f:
+                html = f.read()
+            out = os.path.join(d, "o")
+            report.combine(out, [d])
+            with open(os.path.join(out, "report.json")) as f:
+                combined = __import__("json").load(f)
+        self.assertIn("Shepherdr tested: abc1234 (main, its check green)", html)
+        self.assertEqual(combined["source"], "abc1234 (main, its check green)")
+
+    def test_the_run_names_its_commit_and_main_under_it(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            git = lambda *a: subprocess.run(["git", "-C", d, *a], capture_output=True, text=True, check=True).stdout.strip()
+            git("init", "-q")
+            for msg in ("base", "harness"):
+                git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", msg)
+                if msg == "base":
+                    git("update-ref", "refs/remotes/origin/main", "HEAD")
+            base, head = git("rev-parse", "--short=9", "origin/main"), git("rev-parse", "--short=9", "HEAD")
+            self.assertEqual(run.tested_source(d), f"{head}, on main's {base}")
+            open(os.path.join(d, "x.py"), "w").close()
+            self.assertEqual(run.tested_source(d), f"{head}, on main's {base}, with changes not committed")
+            self.assertIsNone(run.tested_source(os.path.join(d, "not-a-repo")))
+
     def test_combining_judges_old_runs_again(self):
         with tempfile.TemporaryDirectory() as d:
             a, out = os.path.join(d, "a"), os.path.join(d, "o")

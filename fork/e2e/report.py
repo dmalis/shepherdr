@@ -17,9 +17,10 @@ def mmss(s):
     return f"{s // 60}:{s % 60:02d}"
 
 
-def write(out, results, notes, slug):
+def write(out, results, notes, slug, source=None):
+    """`source`: the Shepherdr the run tested (its commit), so a report says which main it was."""
     os.makedirs(out, exist_ok=True)
-    data = {"at": time.strftime("%Y-%m-%d %H:%M"), "repo": slug, "notes": notes,
+    data = {"at": time.strftime("%Y-%m-%d %H:%M"), "repo": slug, "notes": notes, "source": source,
             "setups": [o.as_dict() for o in results]}
     with open(os.path.join(out, "report.json"), "w") as f:
         json.dump(data, f, indent=1, default=str)
@@ -143,6 +144,48 @@ def _landing(s):
             f"checks {esc(p.get('checks') or 'none')}"]
 
 
+def _setup(s):
+    """One setup's details on the page: its verdict, timeline, waits, hand-in, landing and problems."""
+    v = _v(s)
+    part = [f"<details{' open' if v == 'FAIL' else ''}><summary><span class='v {_cls(v)}'>{v}</span> {esc(s['setup'])}"
+            "</summary>"]
+    if s.get("not_run"):
+        part.append(f"<p>{esc(s['not_run'])}</p></details>")
+        return "".join(part)
+    part.append(f"<p>{esc((s.get('result') or {}).get('why'))}</p>")
+    if s.get("result_then"):
+        then = s["result_then"]
+        part.append(f"<p class='muted'>Judged {'PASS' if then.get('pass') else 'FAIL'} by the run's first judges "
+                    f"({esc(then.get('why'))}); the stricter ones above replace that.</p>")
+    part.append(f"<p class='muted'>Task {esc(s.get('task') or '(none)')}, last state {esc(s.get('last_state'))}"
+                f"{', landed at ' + mmss(s['merged_at']) if s.get('merged_at') else ''}.</p>")
+    part.append(_list("Timeline", [f"<span class='t'>{mmss(e['at'])}</span> <b>{esc(e['who'])}</b>: {esc(e['what'][:240])}"
+                                   for e in s.get("events") or []]))
+    part.append(_list("Waits and who they waited on",
+                      [f"<span class='t'>{mmss(w.get('from'))}–{mmss(w['to']) if w.get('to') else 'end'}</span> "
+                       f"on {esc(w['on'])} <span class='muted'>({esc(_kind(w))})</span>: {esc(w['why'][:200])}"
+                       for w in s.get("waits") or []]))
+    part.append(_list("Questions", [f"<span class='t'>{mmss(q['at'])}</span> {esc(q['by'])} → {esc(q.get('to', 'person'))}"
+                                    f"{' <b>(asked again)</b>' if q.get('repeated') else ''}: {esc(q['text'][:240])} "
+                                    f"→ <i>{esc(_answer(q))}</i>" for q in s.get("questions") or []]))
+    part.append(_list("The hand-in", _hand_in(s.get("evidence"))))
+    part.append(_list("The landing, as GitHub has it", _landing(s)))
+    part.append(_list("The person's messages and their delivered state",
+                      [f"{esc(m['text'][:120])} → <code>{esc((m.get('state') or m.get('answer') or {}).get('state') if isinstance(m.get('state') or m.get('answer'), dict) else m.get('state'))}</code>"
+                       for m in s.get("sends") or []]))
+    part.append(_list("By hand (what Shepherdr should have done)", [f"<span class='t'>{mmss(b['at'])}</span> {esc(b['what'])}"
+                                                                    for b in s.get("by_hand") or []]))
+    if s.get("slots"):
+        part.append(_list("Reviewers", [f"{esc(x['agent'])}: {esc(x['outcome'])}" for x in s["slots"]]))
+    part.append(_list("Unproven in the hand-in", [esc(u) for u in s.get("unproven") or []] or ["(none named)"]))
+    part.append(_list("Stalls over 10 minutes", [f"<span class='t'>{mmss(x['at'])}</span> {x['for_s']} s in {esc(x['state'])}"
+                                                 for x in s.get("stalls") or []] or ["none"]))
+    part.append(_list("Problems", [f"{esc(p['what'])}: <span class='muted'>{esc(p['evidence'][:240])}</span>"
+                                   for p in s.get("problems") or []]))
+    part.append("</details>")
+    return "".join(part)
+
+
 def page(out):
     """<out>/proof/index.html from report.json, plus <out>/findings.json when it exists: [{what, ref, setups}], each
     problem's Feedback key or issue, written by whoever filed them; and <out>/since.json when it exists: {for_you:
@@ -167,7 +210,8 @@ def page(out):
         pass
     body = [_list("For you", [esc(x) for x in since.get("for_you") or []], "h2"),
             f"<p class='muted'>Run {esc(data.get('at'))} on a throwaway service and core, against a private scratch repo. "
-            "The person was played only through the service's API.</p>",
+            "The person was played only through the service's API."
+            f"{' Shepherdr tested: ' + esc(data['source']) + '.' if data.get('source') else ''}</p>",
             f"<div class='scroll'><table><thead><tr><th>Setup</th><th>Result</th><th>Why</th></tr></thead>"
             f"<tbody>{rows}</tbody></table></div>"]
     if since.get("setups"):
@@ -188,46 +232,11 @@ def page(out):
                             f"{' · seen in ' + esc(', '.join(x['setups'])) if x.get('setups') else ''}</span></li>"
                             for x in findings) + "</ul>")
     body.append("<h2>Each setup</h2>")
-    for s in setups:
-        v = _v(s)
-        part = [f"<details{' open' if v == 'FAIL' else ''}><summary><span class='v {_cls(v)}'>{v}</span> {esc(s['setup'])}"
-                "</summary>"]
-        if s.get("not_run"):
-            part.append(f"<p>{esc(s['not_run'])}</p></details>")
-            body.append("".join(part))
-            continue
-        part.append(f"<p>{esc((s.get('result') or {}).get('why'))}</p>")
-        if s.get("result_then"):
-            then = s["result_then"]
-            part.append(f"<p class='muted'>Judged {'PASS' if then.get('pass') else 'FAIL'} by the run's first judges "
-                        f"({esc(then.get('why'))}); the stricter ones above replace that.</p>")
-        part.append(f"<p class='muted'>Task {esc(s.get('task') or '(none)')}, last state {esc(s.get('last_state'))}"
-                    f"{', landed at ' + mmss(s['merged_at']) if s.get('merged_at') else ''}.</p>")
-        part.append(_list("Timeline", [f"<span class='t'>{mmss(e['at'])}</span> <b>{esc(e['who'])}</b>: {esc(e['what'][:240])}"
-                                       for e in s.get("events") or []]))
-        part.append(_list("Waits and who they waited on",
-                          [f"<span class='t'>{mmss(w.get('from'))}–{mmss(w['to']) if w.get('to') else 'end'}</span> "
-                           f"on {esc(w['on'])} <span class='muted'>({esc(_kind(w))})</span>: {esc(w['why'][:200])}"
-                           for w in s.get("waits") or []]))
-        part.append(_list("Questions", [f"<span class='t'>{mmss(q['at'])}</span> {esc(q['by'])} → {esc(q.get('to', 'person'))}"
-                                        f"{' <b>(asked again)</b>' if q.get('repeated') else ''}: {esc(q['text'][:240])} "
-                                        f"→ <i>{esc(_answer(q))}</i>" for q in s.get("questions") or []]))
-        part.append(_list("The hand-in", _hand_in(s.get("evidence"))))
-        part.append(_list("The landing, as GitHub has it", _landing(s)))
-        part.append(_list("The person's messages and their delivered state",
-                          [f"{esc(m['text'][:120])} → <code>{esc((m.get('state') or m.get('answer') or {}).get('state') if isinstance(m.get('state') or m.get('answer'), dict) else m.get('state'))}</code>"
-                           for m in s.get("sends") or []]))
-        part.append(_list("By hand (what Shepherdr should have done)", [f"<span class='t'>{mmss(b['at'])}</span> {esc(b['what'])}"
-                                                                        for b in s.get("by_hand") or []]))
-        if s.get("slots"):
-            part.append(_list("Reviewers", [f"{esc(x['agent'])}: {esc(x['outcome'])}" for x in s["slots"]]))
-        part.append(_list("Unproven in the hand-in", [esc(u) for u in s.get("unproven") or []] or ["(none named)"]))
-        part.append(_list("Stalls over 10 minutes", [f"<span class='t'>{mmss(x['at'])}</span> {x['for_s']} s in {esc(x['state'])}"
-                                                     for x in s.get("stalls") or []] or ["none"]))
-        part.append(_list("Problems", [f"{esc(p['what'])}: <span class='muted'>{esc(p['evidence'][:240])}</span>"
-                                       for p in s.get("problems") or []]))
-        part.append("</details>")
-        body.append("".join(part))
+    body += [_setup(s) for s in setups]
+    diag = data.get("diagnostic") or {}
+    if diag.get("setups"):
+        body.append(f"<h2>Run again under another setting (not the verdict)</h2><p>{esc(diag.get('note'))}</p>")
+        body += [_setup(s) for s in diag["setups"]]
     body.append(_list("Not proven", [esc(x) for x in since.get("not_proven") or []], "h2"))
     html = ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width, initial-scale=1'>"
@@ -253,37 +262,59 @@ def rejudge(s):
     return {**s, "result": new}
 
 
-def combine(out, sources, note=None):
-    """One report.json in <out> from several runs' folders, each setup taken from the last run that has it (a setup
-    re-run after a stopped run replaces the earlier one), in the six setups' order, judged by today's judges."""
-    import setups as known
-    order = [s["name"] for s in known.SETUPS]
-    by, notes, at = {}, [], []
+def _read(sources):
+    """Each run folder's report.json, in order."""
     for src in sources:
         with open(os.path.join(src, "report.json")) as f:
-            d = json.load(f)
+            yield json.load(f)
+
+
+def combine(out, sources, note=None, diagnostic=(), diagnostic_note=None, source=None):
+    """One report.json in <out> from several runs' folders, each setup taken from the last run that has it (a setup
+    re-run after a stopped run replaces the earlier one), in the six setups' order, judged by today's judges. A run
+    under another setting than the shipped one (`diagnostic`) never becomes a verdict: its setups are kept whole in
+    their own part of the page, after the verdicts, with `diagnostic_note` saying what was different. `source` names
+    the Shepherdr the runs tested, when their own reports don't."""
+    import setups as known
+    order = [s["name"] for s in known.SETUPS]
+    by, notes, at, sources_seen = {}, [], [], []
+    for d in _read(sources):
         at.append(d.get("at"))
         notes += [n for n in d.get("notes") or [] if n not in notes]
+        sources_seen += [d["source"]] if d.get("source") and d["source"] not in sources_seen else []
         for s in d.get("setups") or []:
             by[s["setup"]] = rejudge(s)
     if note:
         notes.append({"what": note, "evidence": ""})
     data = {"at": " and ".join(a for a in at if a), "repo": d.get("repo"), "notes": notes,
+            "source": source or " and ".join(sources_seen) or None,
             "setups": sorted(by.values(), key=lambda s: order.index(s["setup"]) if s["setup"] in order else 99)}
+    if diagnostic:
+        other = [rejudge(s) for d in _read(diagnostic) for s in d.get("setups") or []]
+        data["diagnostic"] = {"note": diagnostic_note, "setups": other}
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "report.json"), "w") as f:
         json.dump(data, f, indent=1)
     return page(out)
 
 
+def _args(a, flag, flags=("--from", "--diagnostic", "--note", "--diagnostic-note", "--source")):
+    """The words after `flag` up to the next flag."""
+    if flag not in a:
+        return []
+    rest = a[a.index(flag) + 1:]
+    return rest[:next((i for i, w in enumerate(rest) if w in flags), len(rest))]
+
+
 if __name__ == "__main__":
     # python3 fork/e2e/report.py <out>: the proof page again (after writing <out>/findings.json)
-    # python3 fork/e2e/report.py <out> --from <run> <run> [--note "<why>"]: one report from several runs
+    # python3 fork/e2e/report.py <out> --from <run> <run> [--note "<why>"] [--source "<sha …>"]
+    #     [--diagnostic <run> --diagnostic-note "<what was different>"]: one report from several runs
     import sys
     a = sys.argv[1:]
     if "--from" in a:
-        note = a[a.index("--note") + 1] if "--note" in a else None
-        srcs = a[a.index("--from") + 1:a.index("--note") if "--note" in a else len(a)]
-        print(combine(a[0], srcs, note))
+        one = lambda f: (_args(a, f) or [None])[0]
+        print(combine(a[0], _args(a, "--from"), one("--note"), _args(a, "--diagnostic"), one("--diagnostic-note"),
+                      one("--source")))
     else:
         print(page(a[0]))

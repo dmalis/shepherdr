@@ -58,9 +58,23 @@ EVERYWHERE = {"coordinator": {"agent": "claude", "model": "sonnet"},
 def everywhere(reviewer, trust_codex=False):
     """The settings file's Everywhere layer: the run's agents, and with `trust_codex` Settings › Agents › Trust task
     folders on (agents.codex_trust_tasks, #784; off as shipped), so a Codex agent in a task's worktree starts trusted.
-    The run itself still never answers Codex's trust screen."""
+    The switch is the person's own: only on their yes for that run, and its results are a diagnostic, never a
+    verdict. The run itself still never answers Codex's trust screen."""
     agents = {**EVERYWHERE["agents"], **({"codex_trust_tasks": True} if trust_codex else {})}
     return {**EVERYWHERE, "reviewer": dict(reviewer), "agents": agents}
+
+
+def tested_source(tree=TREE):
+    """The Shepherdr a run tests, for its report: this tree's commit, the main under it (origin/main as last fetched)
+    and whether anything isn't committed. None when the tree isn't a git checkout."""
+    def git(*a):
+        r = subprocess.run(["git", "-C", tree, *a], capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else None
+    if not os.path.isdir(tree) or not git("rev-parse", "--git-dir"):
+        return None
+    head, base = git("rev-parse", "--short=9", "HEAD"), git("merge-base", "HEAD", "origin/main")
+    text = head + (f", on main's {git('rev-parse', '--short=9', base)}" if base else "")
+    return text + (", with changes not committed" if git("status", "--porcelain", "--untracked-files=normal") else "")
 
 
 def log(*a):
@@ -92,6 +106,7 @@ class Run:
         self.assistant_ids = set()   # the current Assistant's terminal (address and id): its cards are this setup's
         self.mine = []           # the current setup's folders (its clone, its tasks' worktrees): only its agents count
         self.notes = []          # run-wide findings: {what, evidence}
+        self.source = tested_source()   # the Shepherdr this run tests, in its report
         self.results = []
         self.settings = {"everywhere": everywhere(self.reviewer, trust_codex), "repos": {}}
 
@@ -586,7 +601,8 @@ class Run:
                 "evidence": "--reviewer"})
         if self.trust_codex:
             self.notes.append({"what": "Settings › Agents › Trust task folders was on (Everywhere) in this run, so Codex "
-                                       "agents started in a task's worktree didn't stop on Codex's trust screen",
+                                       "agents started in a task's worktree didn't stop on Codex's trust screen. The "
+                                       "switch is the person's own: this run is a diagnostic, not a verdict",
                                "evidence": "--trust-codex"})
         self.write_settings()
         with self.svc:
@@ -602,9 +618,9 @@ class Run:
                     log("setup crashed:", e)
                     traceback.print_exc()
                 self.results.append(o)
-                report.write(self.out, self.results, self.notes, self.repo.slug)
+                report.write(self.out, self.results, self.notes, self.repo.slug, self.source)
         self.repo.close_open_prs()
-        report.write(self.out, self.results, self.notes, self.repo.slug)
+        report.write(self.out, self.results, self.notes, self.repo.slug, self.source)
 
     def cleanup(self):
         """The folders this run made, by their exact names: its clones' folder and, under the account's worktrees
