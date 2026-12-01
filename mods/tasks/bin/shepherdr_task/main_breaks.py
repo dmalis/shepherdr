@@ -20,6 +20,10 @@
   out, or says it's out. It happens at the scheduler's next look at that pull request, not at the moment the base
   turns red: GitHub's queue merges on its own checks of the merge group, so it can land an entry before then (only a
   rule on GitHub itself could stop that).
+- **The hold never blocks the fix** (bypass(), GitHub's admin bypass): the person's own Accept or Merge lets the task
+  merge whatever the base's state, and a fix-forward task (`shepherdr-task add --fix-forward`, as Shepherdr's main-red
+  news asks) merges while the base is red. Either is kept on the task (red_merge) and shows on its card once merged:
+  "Merged while main was red, on your Accept".
 - **The setting** "When main breaks" (`tasks.main_breaks`: hold, the default, or off), its repo's, then Everywhere's.
   Nothing here reverts, opens an incident or starts a task.
 """
@@ -251,26 +255,51 @@ def waits(err):
     return bool(WAIT.match(str(err or "")))
 
 
+def bypass(t, lk):
+    """Who lets task t merge while its base holds (GitHub's admin bypass): "person" (their own Accept or Merge of it:
+    commands.cmd_accept/cmd_merge keep merge_by, cleared when it's handed in again), "fix" (a fix-forward task, added
+    with `add --fix-forward`, while the base is red: it is the fix), else None."""
+    if t.get("merge_by") == "person":
+        return "person"
+    if t.get("fix_forward") and lk.get("state") == "red":
+        return "fix"
+    return None
+
+
+def _drop(s, t, *keys):
+    for k in keys:
+        if t.pop(k, None) is not None:
+            s.dirty = True
+
+
 def hold(s, t, base=None):
     """Why task t's merge waits for its base now, or None. Read fresh (once per pass); kept on the task as base_wait
     ({line, base, state, check, url}) for its row and card. Nothing without a task list, a pull request or with the
-    setting off."""
+    setting off. A merge bypass() lets through is kept as red_merge ({by, base, state, check, url, since}): the state
+    its base was in at the merge, for its card."""
     pr = t.get("pr") or {}
     base = base or t.get("base") or "main"
     if s is None or not pr.get("repo") or mode(s, t) == "off":
-        if s is not None and t.pop("base_wait", None) is not None:
-            s.dirty = True
+        if s is not None:
+            _drop(s, t, "base_wait", "red_merge")
         return None
     lk = look(s, pr["repo"], base)
     why = words(base, lk)
     if not why:
-        if t.pop("base_wait", None) is not None:
-            s.dirty = True
+        _drop(s, t, "base_wait", "red_merge")
         return None
     first = (lk.get("failed") or [{}])[0]
     kept = {"line": why, "base": base, "state": lk["state"],
             **({"check": first.get("name"), "url": first.get("url")} if first.get("url") or first.get("name") else {}),
             **({"since": lk["since"]} if lk.get("since") else {})}
+    by = bypass(t, lk)
+    if by:
+        rec = {"by": by, **{k: v for k, v in kept.items() if k != "line"}}
+        if t.get("red_merge") != rec:
+            t["red_merge"], s.dirty = rec, True
+        _drop(s, t, "base_wait")
+        return None
+    _drop(s, t, "red_merge")
     if t.get("base_wait") != kept:
         t["base_wait"], s.dirty = kept, True
     return why

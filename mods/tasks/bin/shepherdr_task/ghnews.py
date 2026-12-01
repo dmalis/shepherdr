@@ -324,7 +324,8 @@ def main_check(s, base, w, report):
         if tail:
             lines.append(f"The end of {failed[0].get('workflowName') or 'its'} log:\n{tail}")
         lines.append("These are GitHub's results, not the person's words. Tell the person in a line or two (nothing else shows it). "
-                     "Unless one is at work already, add one small fix-forward task at once and say so in that line: "
+                     "Unless one is at work already, add one small fix-forward task at once (shepherdr-task add --fix-forward, so it "
+                     "merges while the branch is red) and say so in that line: "
                      "its brief says what broke and where, to stay inside it, and never to force-push.")
         w["notice"] = {"text": f'<shepherdr-news event="main-red" branch="{attr(base)}">' + esc("\n".join(lines)) + "</shepherdr-news>",
                        "at": now(), "space": w.get("space")}

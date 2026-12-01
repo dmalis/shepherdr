@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Task } from '@shared/types.ts'
-import { BaseWaitCard, UNQUEUE_FAILED_LINE, baseWaitHead } from './base-wait.tsx'
+import { BaseWaitCard, RedMergeCard, UNQUEUE_FAILED_LINE, baseWaitHead } from './base-wait.tsx'
 
 // dmalis/shepherdr#730: a task whose merge waits for its red base branch: its own card, what it waits for, that it
 // merges by itself, and the failing run on GitHub; a withdrawal GitHub refused said on it until it's out
@@ -32,4 +32,19 @@ test('a refused withdrawal shows on the card; an unchecked base has no link and 
 
 test('no wait, no card', () => {
   expect(renderToStaticMarkup(<BaseWaitCard t={task()} />)).toBe('')
+  expect(renderToStaticMarkup(<RedMergeCard t={task()} />)).toBe('')
+})
+
+test('merged while main was red: on the person’s Accept, or as main’s fix, with the run that was failing', () => {
+  const { line: _, ...was } = red
+  const html = renderToStaticMarkup(<RedMergeCard t={task({ status: 'done', redMerge: { ...was, by: 'person' } })} />)
+  expect(html).toContain('Merged while main was red, on your Accept')
+  expect(html).toContain('href="https://github.com/o/r/actions/runs/9"')
+  expect(html).toContain('See the run that was failing (check)')
+  expect(html).toContain('data-card="red-merge:SHOP-25"')
+  const fix = renderToStaticMarkup(<RedMergeCard t={task({ status: 'done', redMerge: { ...was, by: 'fix' } })} />)
+  expect(fix).toContain('Merged while main was red: it’s the fix for main')
+  const early = renderToStaticMarkup(<RedMergeCard t={task({ status: 'done', redMerge: { base: 'main', state: 'running', by: 'person' } })} />)
+  expect(early).toContain('Merged before main’s newest commit passed its checks, on your Accept')
+  expect(early).not.toContain('href=')
 })

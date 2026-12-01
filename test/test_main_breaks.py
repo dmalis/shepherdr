@@ -110,11 +110,11 @@ class Base(unittest.TestCase):
             delattr(self.store, "_main_breaks_seen")
         self.clock[0] += MIN
 
-    def merge(self, t=None, base="main"):
+    def merge(self, t=None, base="main", accept=False):
         """The one merge guard, as every merge reaches it (the tick's, Merge's, Accept's)."""
         t = t or self.task
         v = {"headRefOid": t["head"], "statusCheckRollup": [], "baseRefName": base, "state": "OPEN"}
-        return merge_guard.pr_merge(t, t["head"], "--squash", v, self.store, call=self.gh)
+        return merge_guard.pr_merge(t, t["head"], "--squash", v, self.store, call=self.gh, accept=accept)
 
 
 class TheHold(Base):
@@ -284,6 +284,116 @@ class TheHold(Base):
         self.main_commit("broken", outside)
         self.merge()
         self.assertEqual(self.task["base_wait"]["url"], "https://github.com/o/r/runs/77")
+
+
+class TheFixGoesThrough(Base):
+    """The hold never blocks the fix (GitHub's admin bypass): the person's own Accept merges while main is red, and so
+    does a fix-forward task; each is kept on the task for its card. An agent's Accept still waits."""
+
+    def test_the_person_s_own_accept_merges_while_main_is_red_and_its_card_says_so(self):
+        self.main_commit("broken", run("check", "FAILURE", 7))
+        self.task["merge_by"] = "person"   # as commands.cmd_accept keeps the person's own Accept (vision_hold.by_person)
+        ok, err, held = self.merge(accept=True)
+        self.assertTrue(ok, err)
+        self.assertFalse(held)
+        self.assertEqual(len(self.gh.merges()), 1, "GitHub is asked to merge it")
+        self.assertNotIn("base_wait", self.task)
+        rec = self.task["red_merge"]
+        self.assertEqual({k: rec.get(k) for k in ("by", "base", "state", "check", "url")},
+                         {"by": "person", "base": "main", "state": "red", "check": "check", "url": RUN.format(7)})
+        # a later merge while main is green says nothing of a red one
+        self.next_pass()
+        self.main_commit("the fix", run("check", "SUCCESS", 9))
+        self.assertTrue(self.merge(accept=True)[0])
+        self.assertNotIn("red_merge", self.task)
+
+    def test_an_agent_s_accept_still_waits(self):
+        self.main_commit("broken", run("check", "FAILURE", 7))
+        self.task["merge_by"] = "agent"   # cmd_accept from an agent's terminal
+        ok, err, held = self.merge(accept=True)
+        self.assertTrue(held)
+        self.assertRegex(err, r"^Waits: main is red since ")
+        self.assertEqual(self.gh.merges(), [])
+        self.assertNotIn("red_merge", self.task)
+
+    def test_a_fix_forward_task_merges_while_main_is_red_only(self):
+        self.task["fix_forward"] = True
+        self.main_commit("green", run("check", "SUCCESS", 5))
+        self.main_commit("pushed, nothing reported yet")
+        self.assertTrue(self.merge()[2], "main unchecked: the fix waits like any task (nothing red to fix yet)")
+        self.next_pass()
+        self.main_commit("broken", run("check", "FAILURE", 7))
+        ok, err, held = self.merge()
+        self.assertTrue(ok, err)
+        self.assertEqual(len(self.gh.merges()), 1)
+        self.assertEqual((self.task["red_merge"]["by"], self.task["red_merge"]["state"]), ("fix", "red"))
+
+    def test_a_queued_task_the_person_accepted_stays_in_the_queue(self):
+        self.task.pop("auto_merge")
+        self.task.update(merge_queued=1, merge_by="person")
+        self.gh.queue[7] = {"in": True, "auto": False}
+        self.main_commit("broken", run("check", "FAILURE", 7))
+        self.assertFalse(main_breaks.out_of_queue(self.store, self.task, {"state": "OPEN", "baseRefName": "main"}, {}))
+        self.assertEqual(self.gh.taken_out(), [])
+
+    def test_add_fix_forward_marks_the_task(self):
+        """`shepherdr-task add --fix-forward`, as Shepherdr's main-red news asks the Assistant to add the fix"""
+        import contextlib
+        import io
+        from unittest import mock
+        from shepherdr_task import cli, ghnews
+        got = []
+        with mock.patch.object(cli, "cmd_add", lambda a: got.append(a) or 0), \
+                mock.patch.object(sys, "argv", ["shepherdr-task", "add", "Fix main", "--fix-forward", "--prompt", "x"]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(), 0)
+        self.assertTrue(got[0].fix_forward)
+        with open(ghnews.__file__) as f:
+            self.assertIn("add --fix-forward", f.read(), "the main-red news names the flag")
+
+
+class LeftOut(Base):
+    """What this slice leaves out, as the pull request and its proof list it: each pinned here as it behaves today, so
+    a change to it is seen."""
+
+    def test_github_s_queue_landing_a_pull_request_first_is_beyond_the_withdrawal(self):
+        """GitHub's merge queue merged it before Shepherdr's next look: nothing to take out, and nothing undone"""
+        self.task.pop("auto_merge")
+        self.task["merge_queued"] = 1
+        self.gh.queue[7] = {"in": False, "auto": False}
+        self.main_commit("broken", run("check", "FAILURE", 7))
+        self.assertFalse(main_breaks.out_of_queue(self.store, self.task, {"state": "MERGED", "baseRefName": "main"}, {}))
+        self.assertEqual(self.gh.taken_out(), [])
+        self.assertEqual([c for c in self.gh.calls if c[:1] == ("api",)], [], "not even read: it already landed")
+
+    def test_more_skip_ci_commits_than_the_newest_read_hold_until_a_checked_one_lands(self):
+        """Only the newest DEPTH commits are read: a longer run of [skip ci] commits never reaches the green one before it"""
+        self.main_commit("green", run("check", "SUCCESS", 5))
+        for i in range(main_breaks.DEPTH):
+            self.main_commit(f"notes {i} [skip ci]")
+        ok, err, held = self.merge()
+        self.assertEqual((held, err), (True, "Waits: main's newest commit has no checks on GitHub yet"))
+
+    def test_a_long_run_of_commits_without_checks_on_a_fresh_store_looks_like_no_ci(self):
+        """No required checks, none on the last SEEN commits, never seen here: the base reads as one without CI, so a
+        red commit further back doesn't hold"""
+        self.gh.required = []
+        self.main_commit("broken", run("check", "FAILURE", 7))
+        for i in range(main_breaks.SEEN):
+            self.main_commit(f"pushed {i}")
+        ok, err, held = self.merge()
+        self.assertTrue(ok, err)
+
+
+class FixForwardAdded(unittest.TestCase):
+    """add --fix-forward keeps the mark main_breaks.bypass reads, on a real task list on disk (Scheduled's)."""
+    _s = test_shepherdr_task.Scheduled
+    setUp, run_cmd, add, task = _s.setUp, _s.run_cmd, _s.add, _s.task
+
+    def test_add_fix_forward_marks_only_that_task(self):
+        fix, other = self.add("Fix main", here=True, fix_forward=True), self.add("Other", here=True)
+        self.assertIs(self.task(fix["ref"]).get("fix_forward"), True)
+        self.assertNotIn("fix_forward", self.task(other["ref"]))
 
 
 class TheQueue(Base):

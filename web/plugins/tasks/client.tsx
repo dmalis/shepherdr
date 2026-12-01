@@ -39,7 +39,7 @@ import { afterMergeNote, offersAfterMerge } from '@shared/after-merge.ts'
 import { ChecksCard } from './checks-card.tsx'
 import { QueueEntryCard } from './queue-entry.tsx'
 import { ReviewerHeldCard } from './reviewer-held.tsx'
-import { BaseWaitCard } from './base-wait.tsx'
+import { BaseWaitCard, RedMergeCard } from './base-wait.tsx'
 import { UrgentMark, UrgentTag, UrgentWord, urgentRows } from './urgent.tsx'
 import { explainAt, explainHeld, HeadRing } from './marks.tsx'
 import { urgentFirst } from '@shared/urgent.ts'
@@ -584,7 +584,7 @@ function taskCards(snap: Snapshot, thread: Thread): { key: string; at?: number; 
     // a Ready card still waiting goes below what was said after it (#1475)
     return [...(reviewing(t) ? [{ key: `review:${t.id}`, at: t.needsAt ?? t.needsAtWas, past: tstate(t) === 'done', after: () => true, node: <ReviewCard t={t} ctx="thread" /> }] : []), ...(t.checksWait ? [{ key: `checks:${t.id}`, at: t.at, after: () => true, node: <ChecksCard t={t} /> }] : []), ...(t.queueUnsure ? [{ key: `queue-entry:${t.id}`, at: t.needsAt ?? t.at, after: () => true, node: <QueueEntryCard t={t} /> }] : []), ...(heldReviewer(t) ? [{ key: `reviewer-held:${t.id}`, at: t.needsAt ?? t.at, after: () => true, node: <ReviewerHeldCard t={t} /> }] : []),
       // fork #730: its merge waits for its base branch on GitHub (red, unchecked): beside the checks card
-      ...(t.baseWait ? [{ key: `base-wait:${t.id}`, at: t.at, after: () => true, node: <BaseWaitCard t={t} /> }] : []), ...(halted(t) ? [{ key: `stopped:${t.id}`, at: t.needsAt, node: <StoppedCard t={t} /> }] : []), ...(offersAfterMerge(t) ? [{ key: `after-merge:${t.id}`, at: t.doneAt, after: () => true, node: <AfterMergeCard t={t} /> }] : []), ...(alert ? [{ key: `alert:${alert.id}`, at: alert.at, after: () => true, node: <AlertCard a={alert} /> }] : []), ...handUpCards(snap, t), ...overrideCards(t)]
+      ...(t.baseWait ? [{ key: `base-wait:${t.id}`, at: t.at, after: () => true, node: <BaseWaitCard t={t} /> }] : []), ...(t.redMerge ? [{ key: `red-merge:${t.id}`, at: t.doneAt, after: () => true, node: <RedMergeCard t={t} /> }] : []), ...(halted(t) ? [{ key: `stopped:${t.id}`, at: t.needsAt, node: <StoppedCard t={t} /> }] : []), ...(offersAfterMerge(t) ? [{ key: `after-merge:${t.id}`, at: t.doneAt, after: () => true, node: <AfterMergeCard t={t} /> }] : []), ...(alert ? [{ key: `alert:${alert.id}`, at: alert.at, after: () => true, node: <AlertCard a={alert} /> }] : []), ...handUpCards(snap, t), ...overrideCards(t)]
   }
   // cards stay in the chat that asked (SHEP-325): a space's Tasks also holds what works in its folder, its chat does not
   const mine = tasksIn(snap, thread.place).filter((t) => isEverything(snap, thread.place) || t.place === thread.place)

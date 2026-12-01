@@ -19,7 +19,7 @@ import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { VISION_DEFAULT, visionPathProblem } from "../web/shared/vision.ts";
 import { ASK_FIRST_KEY, ITEMS_MAX, itemsOf, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf } from "../web/shared/landing.ts";  // fork #730
 import { VISION_CHANGES, VISION_CHANGES_DEFAULT, visionChangesOf, visionPairOf } from "../web/shared/vision-changes.ts";
-import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, baseWaitOf, mainBreaksOf } from "../web/shared/main-breaks.ts";
+import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, baseWaitOf, mainBreaksOf, redMergeOf } from "../web/shared/main-breaks.ts";
 import { waitOf } from "./wait-record.ts";
 import { typedAskOf } from "./typed-ask.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
@@ -628,6 +628,8 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...(x.queue_unsure ? { queueUnsure: true } : {}),
       // dmalis/shepherdr#730: its merge waits for its base branch on GitHub (red, unchecked): its own card, with the run
       ...((b) => (b && t.status !== "done" && !t.archived ? { baseWait: b, ...(x.unqueue_failed ? { unqueueFailed: true } : {}) } : {}))(baseWaitOf(x.base_wait)),
+      // and one merged while its base held, on the person's Accept or as main's fix-forward: said on its card
+      ...((r) => (r && x.merged ? { redMerge: r } : {}))(redMergeOf(x.red_merge)),
       // dmalis/shepherdr#706: why a queued task can't start by itself (archived, held up), for its row
       ...(x.queue_held ? { queueHeld: String(x.queue_held).slice(0, 300) } : {}),
       // nothing to merge, closed by its Merge setting at ready, or why a Ready one waits for the person (shepherdr_task/waits.py)

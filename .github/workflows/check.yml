@@ -177,6 +177,8 @@ jobs:
         working-directory: test
         env:
           FLOW_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # dmalis/shepherdr#730: a docs-only push to main compares with the newest code commit's own base (test_flow.code_base)
+          FLOW_EVENT: ${{ github.event_name }}
         run: |
           case "$FLOW_BASE" in ''|0000000000000000000000000000000000000000) unset FLOW_BASE ;; esac
           python3 -m unittest -v test_flow

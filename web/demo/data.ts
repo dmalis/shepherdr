@@ -411,12 +411,14 @@ const stallsDay = (s: Snapshot): Snapshot => ({
 
 // ?case=mainred (dmalis/shepherdr#730, When main breaks): shop's main went red at 14:05. SHOP-21 said ready, its own
 // checks passed, and it waits for main, its card linking the failing run; SHOP-15 was in GitHub's merge queue, and
-// GitHub refused to take it out, said on its row and card until it's out.
+// GitHub refused to take it out, said on its row and card until it's out. SHOP-20 merged
+// while main was red, on the person's own Accept, kept on its card.
 const MAIN_RED = { line: 'Waits: main is red since 14:05 (check)', base: 'main', state: 'red' as const, check: 'check', url: 'https://github.com/example/shop/actions/runs/4182', since: NOW - 25 * min }
 const mainRedDay = (s: Snapshot): Snapshot => ({
   ...s,
   tasks: s.tasks.map((t) => (t.id === 'SHOP-21' ? { ...t, checksWait: undefined, pr: { ...t.pr!, checks: 'passed' }, baseWait: MAIN_RED, report: { msg: MAIN_RED.line, progress: 100 } }
     : t.id === 'SHOP-15' ? { ...t, baseWait: MAIN_RED, unqueueFailed: true, report: { msg: `Still in GitHub's merge queue: Shepherdr couldn't take it out. ${MAIN_RED.line}`, progress: 100 } }
+    : t.id === 'SHOP-20' ? { ...t, redMerge: { by: 'person' as const, base: 'main', state: 'red' as const, check: 'check', url: MAIN_RED.url, since: MAIN_RED.since } }
     : t)),
 })
 

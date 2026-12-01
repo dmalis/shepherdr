@@ -10,7 +10,7 @@ process.env.SHEPHERDR_TASK_SETTINGS = file;
 const { configOf, setConfig } = await import("./next.ts");
 const { repoApplies } = await import("../web/shared/applies.ts");
 const { layersFor } = await import("./applies.ts");
-const { baseWaitOf } = await import("../web/shared/main-breaks.ts");
+const { baseWaitOf, redMergeOf } = await import("../web/shared/main-breaks.ts");
 
 const pick = { agent: "claude", model: null, effort: null, fast: false, perm: null };
 const repo = { key: "/r/shop", folder: "/r/shop", machine: null, name: "shop", spaces: [], tasks: 1 };
@@ -47,4 +47,14 @@ test("#730: a task's base wait reaches the app only as shepherdr-task keeps it, 
   expect(baseWaitOf({ ...b, state: "fine" })).toBeNull();
   expect(baseWaitOf({ ...b, line: "" })).toBeNull();
   expect(baseWaitOf(null)).toBeNull();
+});
+
+test("#730: a merge the hold let through reaches the app as kept, by the person or as main's fix, its link only to GitHub", () => {
+  const r = { by: "person", base: "main", state: "red", check: "check", url: "https://github.com/o/r/actions/runs/1", since: 5 };
+  expect(redMergeOf(r)).toEqual(r as any);
+  expect(redMergeOf({ ...r, by: "fix" })).toMatchObject({ by: "fix" });
+  expect(redMergeOf({ ...r, url: "javascript:alert(1)" })).toEqual({ by: "person", base: "main", state: "red", check: "check", since: 5 });
+  expect(redMergeOf({ ...r, by: "agent" })).toBeNull();
+  expect(redMergeOf({ ...r, state: "fine" })).toBeNull();
+  expect(redMergeOf(null)).toBeNull();
 });
