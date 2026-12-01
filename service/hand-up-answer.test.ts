@@ -7,6 +7,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { drop, forget, pick, stamp } from "./hand-up-answer.ts";
+import { ANSWER_KEEP } from "./send-once.ts";
 
 const was = process.env.SHEPHERDR_DATA;
 process.env.SHEPHERDR_DATA = mkdtempSync(join(tmpdir(), "hand-up-answer-"));
@@ -207,4 +208,58 @@ test("a pick of a question that isn't open, or not one of its answers, sends not
   const s = snapOf();
   stamp(s, quiet);
   expect(s.handUpAnswers).toEqual([]);
+});
+
+test("a Retry while its send is still queued or going in sends nothing: that send is the answer", async () => {
+  stamp(snapOf(), quiet);
+  const sent: string[] = [];
+  // the link to the service dropped on the way back: the page saw no answer, but the send was queued
+  let drop = true;
+  const run = async (b: any) => { if (b.type === "send") { sent.push(b.cid); if (drop) { drop = false; throw new Error("The link dropped."); } return { ok: true, waiting: true }; } return { ok: true }; };
+  expect(await pick({ lead: "aaaa01", choice: "Plan A" }, run)).toMatchObject({ ok: true, state: "failed" });
+  for (const going of ["waiting", "sending"]) {
+    // its send id is in the held line, or out of it and going in right now
+    const s = snapOf();
+    stamp(s, () => ({ state: going }));
+    expect(answers(s)[0].state).toBe("waiting");
+    expect(await pick({ lead: "aaaa01", choice: "Plan A" }, run)).toEqual({ ok: true, state: "waiting", tasks: ["a", "b"] });
+    expect(sent.length).toBe(1);
+  }
+  // the same when the Retry comes before a build sees it queued: the receipt is checked first
+  forget(true);
+  drop = true;
+  let receipt = "unknown";
+  stamp(snapOf(), () => ({ state: receipt }));
+  await pick({ lead: "aaaa01", choice: "Plan A" }, run);
+  receipt = "sending";
+  expect(await pick({ lead: "aaaa01", choice: "Plan A" }, run)).toEqual({ ok: true, state: "waiting", tasks: ["a", "b"] });
+  expect(sent.length).toBe(2);
+});
+
+test("an answer whose claim expired goes again under its first send id, so its receipt stops a second send; a re-ask gets its own", async () => {
+  stamp(snapOf(), quiet);
+  const cids: string[] = [];
+  const run = async (b: any) => { if (b.type === "send") { cids.push(b.cid); throw new Error("Can’t reach the service."); } return { ok: true }; };
+  await pick({ lead: "aaaa01", choice: "Plan A" }, run);
+  const real = Date.now;
+  try {
+    Date.now = () => real() + ANSWER_KEEP + 60_000;
+    // the claim is gone (a month, unconfirmed), the question is still up: the page picks it again
+    const s = snapOf();
+    stamp(s, quiet);
+    expect(s.handUpAnswers).toEqual([]);
+    await pick({ lead: "aaaa01", choice: "Plan A" }, run);
+    // and a page whose card was taken back meanwhile, picking from what it saw (the ask's own time with it)
+    forget(true);
+    stamp(snapOf({ open: false }), quiet);
+    await pick({ lead: "aaaa01", choice: "Plan A", what: "Which plan?", tasks: ["a", "b"], chat: "p:box:shop", asked: NOW - 60_000 }, run);
+    expect(new Set(cids).size).toBe(1);
+    // a re-ask of the same hand-up is a new question: its answer is a new send
+    forget(true);
+    stamp(snapOf({ at: NOW + 5_000 }), quiet);
+    await pick({ lead: "aaaa01", choice: "Plan A" }, run);
+    expect(new Set(cids).size).toBe(2);
+  } finally {
+    Date.now = real;
+  }
 });

@@ -867,6 +867,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       // still waiting here (its first answer long gone): the same one, never a second
       const w = held.find((x) => x.cid === cid);
       if (w) return { ok: true, waiting: true, waitsFor: w.answer ? WAITS_ANSWER : "turn" };
+      // dmalis/shepherdr#731: out of the held line and going in right now (a Retry meanwhile): that one, never a second
+      if (onItsWay.has(cid)) return { ok: true, waiting: true, waitsFor: "turn" };
       return await once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || said(await sendNow(hub, b, compat, again)));
     }
     case "stop": {

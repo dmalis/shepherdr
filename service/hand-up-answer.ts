@@ -7,6 +7,7 @@
 // A choice goes as before: words to Shepherdr's chat as the person's own (by one send id per answer, so a Retry never
 // sends it twice: send-once.ts), or a choice Herdr does itself on each task's wait (#617), then the hand-up taken back
 // on each task it holds.
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DATA } from "./paths.ts";
@@ -87,9 +88,16 @@ const old = (r: Rec) => (r.state === "went" ? Date.now() - (r.wentAt ?? r.at) > 
 /** an answer in words to Shepherdr's chat, waiting its turn or not known after a restart: what its send id's receipt
  *  says became of it (it went in, or it couldn't go), so a Retry never sends what went in */
 function reconcile(r: Rec): boolean {
-  if (r.act || (r.state !== "waiting" && r.state !== "unknown") || driving.has(r.lead)) return false;
+  if (r.act || r.state === "went" || r.state === "sending" || driving.has(r.lead)) return false;
   const s = known(r.cid);
   if (s.state === "went") { r.state = "went"; r.wentAt = Date.now(); delete r.error; return true; }
+  // still in the held line, or going in right now: that send is this answer, so a Retry waits for it and sends nothing
+  if (s.state === "waiting" || s.state === "sending") {
+    if (r.state === "waiting") return false;
+    r.state = "waiting"; r.reached = true; delete r.error;
+    return true;
+  }
+  if (r.state === "failed") return false;
   if (s.state === "failed") { r.state = "failed"; r.error = short(s.error); return true; }
   // held for its turn in memory only: after a restart, or once dropped, it is no longer there, so it may go again
   if (r.state === "waiting" && s.state === "unknown") { r.state = "unknown"; return true; }
@@ -142,7 +150,7 @@ const nowhere = (r: Rec) => r.state === "failed" && !r.reached && !r.done.length
  *  after a restart), under the same send id; another pick is refused with what won, unless the first surely went
  *  nowhere. A pick of a question taken back before the service had it (the page's request was lost on its way) goes as
  *  the page saw it (`what`, `tasks`, `chat`): words to Shepherdr's chat, never a decision on a wait that is over. */
-export async function pick(b: { lead?: unknown; choice?: unknown; task?: unknown; what?: unknown; tasks?: unknown; chat?: unknown }, run: Run): Promise<{ ok: true; state: HandUpAnswerState; tasks: string[] } | { ok: false; error: string; won?: string }> {
+export async function pick(b: { lead?: unknown; choice?: unknown; task?: unknown; what?: unknown; tasks?: unknown; chat?: unknown; asked?: unknown }, run: Run): Promise<{ ok: true; state: HandUpAnswerState; tasks: string[] } | { ok: false; error: string; won?: string }> {
   const lead = typeof b.lead === "string" ? b.lead.slice(0, 80) : "", choice = typeof b.choice === "string" ? b.choice.slice(0, 400) : "";
   if (!lead || !choice) throw new Error("Not a choice this card offers.");
   const d = load();
@@ -161,7 +169,7 @@ export async function pick(b: { lead?: unknown; choice?: unknown; task?: unknown
     const task = typeof b.task === "string" && o.tasks.includes(b.task) ? b.task : o.tasks[0] ?? "";
     // claimed, on disk, before anything goes: a second pick from now on is refused
     r = { lead, what: o.what, choice, text: answerText(o.what, choice), tasks: o.tasks, waits: o.waits, names: o.names, chat: act ? null : o.chat, replyTask: task,
-      ...(act ? { act } : {}), cid: `hu-${lead}-${Date.now().toString(36)}`.slice(0, 80), at: Date.now(), state: "sending", done: [] };
+      ...(act ? { act } : {}), cid: cidOf(lead, o.at, choice), at: Date.now(), state: "sending", done: [] };
     d.set(lead, r);
     persist();
   } else if (!driving.has(lead)) {
@@ -173,14 +181,20 @@ export async function pick(b: { lead?: unknown; choice?: unknown; task?: unknown
   return { ok: true, state: r.state, tasks: r.tasks };
 }
 
+/** an answer's one send id: the same for the same pick on the same ask (`asked`, the hand-up's own time), so a claim
+ *  made again after the first one expired, or was lost, goes under the first one's id, and its kept receipt (send-once,
+ *  as long as a claim) stops it from going twice. A re-ask is a new ask, so its answer gets an id of its own */
+const cidOf = (lead: string, asked: number, choice: string) =>
+  `hu-${lead.slice(0, 50)}-${createHash("sha256").update(`${asked}\n${choice}`).digest("hex").slice(0, 16)}`;
+
 /** a hand-up the service no longer has, as the page that picked on it saw it: only words to Shepherdr's chat (a choice
  *  Herdr does is a decision on a wait, and a wait that is over takes none) */
-function asSeen(lead: string, b: { choice?: unknown; what?: unknown; tasks?: unknown; chat?: unknown }): Open | null {
+function asSeen(lead: string, b: { choice?: unknown; what?: unknown; tasks?: unknown; chat?: unknown; asked?: unknown }): Open | null {
   const chat = typeof b.chat === "string" && b.chat.startsWith("p:") ? b.chat.slice(0, 200) : "";
   const what = typeof b.what === "string" ? b.what.slice(0, 1000) : "";
   const tasks = Array.isArray(b.tasks) ? b.tasks.filter((t): t is string => typeof t === "string" && !!t).map((t) => t.slice(0, 80)).slice(0, 50) : [];
   if (!chat || !what || !tasks.length || typeof b.choice !== "string") return null;
-  return { lead, at: 0, what, choices: [b.choice.slice(0, 400)], acts: {}, tasks, waits: {}, names: {}, chat };
+  return { lead, at: typeof b.asked === "number" && Number.isFinite(b.asked) ? b.asked : 0, what, choices: [b.choice.slice(0, 400)], acts: {}, tasks, waits: {}, names: {}, chat };
 }
 
 function drive(r: Rec, run: Run): Promise<void> {

@@ -53,6 +53,8 @@ export interface Sent {
   tasks: string[]
   /** Shepherdr's chat in the question's space; none for a choice Herdr does itself (only an open hand-up takes that) */
   chat?: string
+  /** when the hand-up was asked (HandUp.at): the same pick on the same ask keeps one send id in the service */
+  asked?: number
   at: number
   /** the service said yes: it waits for the snapshot to show it */
   ok?: true
@@ -101,7 +103,7 @@ async function send(s: Omit<Sent, 'at' | 'ok' | 'error' | 'won'>): Promise<null>
   told()
   let r: { ok?: boolean; error?: string; won?: string }
   try {
-    r = await act({ type: 'handup-answer', lead: s.lead, choice: s.choice, task: s.task, what: s.what, tasks: s.tasks, chat: s.chat })
+    r = await act({ type: 'handup-answer', lead: s.lead, choice: s.choice, task: s.task, what: s.what, tasks: s.tasks, chat: s.chat, asked: s.asked })
   } catch (e) {
     r = { ok: false, error: e instanceof Error && e.message ? e.message : 'That did not work.' }
   }
@@ -185,7 +187,7 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
   const mine = sentOf(snap, u.lead)
   // the pick shown: the service's answer, else this page's on its way
   const shown = got?.choice ?? mine?.choice
-  const pick = (c: string) => () => send({ lead: u.lead, what: u.what, choice: c, task: t.id, tasks: a.tasks?.length ? a.tasks : [t.id], ...(chat && !u.acts?.[c] ? { chat } : {}) })
+  const pick = (c: string) => () => send({ lead: u.lead, what: u.what, asked: u.at, choice: c, task: t.id, tasks: a.tasks?.length ? a.tasks : [t.id], ...(chat && !u.acts?.[c] ? { chat } : {}) })
   // as a question's card (web/plugins/chat/cards.tsx): its answers as chips, then a way to say more in chat
   return (
     <div className="card" data-card={`handup:${u.lead}`} data-ask="">

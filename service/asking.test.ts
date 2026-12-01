@@ -187,6 +187,29 @@ test("dmalis/shepherdr#671: asked about while it goes in, it says sending, never
   expect(w.sent).toEqual(["x"]);
 });
 
+test("dmalis/shepherdr#731: a Retry while the held line sends it is that send, never a second", async () => {
+  const w = world(true);
+  w.slowly(1500);
+  await act(w.hub, { type: "send", chat: "p:sp1", text: "x", cid: "asking-g2" }, w.compat);
+  w.answer();
+  let state = "waiting";
+  for (let n = 0; n < 100 && state === "waiting"; n++) {
+    await Bun.sleep(50);
+    state = ((await act(w.hub, { type: "send-state", cid: "asking-g2" }, w.compat)) as any).state;
+  }
+  expect(state).toBe("sending");
+  // the page's Retry (its first answer lost) while it goes in, its kept answer gone (expired with its hour)
+  forgetAll();
+  expect(await act(w.hub, { type: "send", chat: "p:sp1", text: "x", cid: "asking-g2" }, w.compat)).toMatchObject({ ok: true, waiting: true });
+  await Bun.sleep(1800);
+  // long enough for a second one queued behind it to go too
+  w.slowly(0);
+  await tick();
+  await tick();
+  expect(w.sent).toEqual(["x"]);
+  expect(await act(w.hub, { type: "send-state", cid: "asking-g2" }, w.compat)).toMatchObject({ state: "went" });
+});
+
 test("still waiting after its first answer expired: the same id is the same one, never a second", async () => {
   const w = world(true);
   await act(w.hub, { type: "send", chat: "p:sp1", text: "x", cid: "asking-e1" }, w.compat);
