@@ -5,8 +5,9 @@ with (its first turn), from the log of exactly that launch. Local files only: no
 types into the reviewer or answers its screens (docs/agents-and-terms.md, "Transcript, context and token estimates").
 
 A turn counts only by the log's own word that it ended: Codex's task_complete (without an error) for that turn, or
-Claude Code's assistant message whose stop_reason is end_turn and that has words of its own. Anything else (cut off,
-an API error, thinking only, still writing) is no answer.
+Claude Code's assistant message whose stop_reason is end_turn and that has words of its own, read across all its rows
+(one message id: Claude Code may log its thinking and its text as separate rows, each marked end_turn). Anything else
+(cut off, an API error, thinking only, still writing) is no answer.
 """
 
 import json
@@ -95,6 +96,7 @@ def first_answer(path, launch):
     (no end of that turn in the log, or a later turn began before one)."""
     named = re.compile(rf"(?<![\w-]){re.escape(launch)}(?![\w-])")
     started, texts, last_id = False, [], None
+    ended = None   # Claude Code: the id of a message marked end_turn whose rows so far had no words
     for d in _rows(path):
         p = d.get("payload") or {}
         words = _user_words(d)
@@ -105,7 +107,8 @@ def first_answer(path, launch):
                 started = True
             continue
         if _typed(words) and not (d.get("type") == "response_item" and named.search(words)):
-            return None, "no answer yet"  # someone typed to it before its first turn ended: never the record
+            # someone typed to it before its first turn ended (never the record), or after it ended with no words
+            return None, "no words" if ended else "no answer yet"
         if d.get("type") == "event_msg":
             if p.get("type") == "turn_aborted":
                 return None, "cut off"
@@ -122,17 +125,22 @@ def first_answer(path, launch):
             continue
         msg = (d.get("message") or {}) if d.get("type") == "assistant" else {}
         mid = msg.get("id")
+        if ended and mid != ended:
+            return None, "no words"   # the ended message had no words, and another began after it
         if text:
             if mid and mid == last_id:
                 texts.append(text)
             else:
                 texts, last_id = [text], mid
-        if msg.get("stop_reason") == "end_turn":
-            # Claude Code: the turn's last message, its words in entries of the same message id (thinking only: none)
+        if msg.get("stop_reason") == "end_turn" or (ended and mid == ended):
+            # Claude Code: the turn's last message, its words in rows of the same message id. Claude Code 2.1.333 logs
+            # its thinking and its text as two rows, each already marked end_turn: a row without words is no end yet
             if texts and mid and mid == last_id:
                 return "\n".join(texts).strip(), None
-            return None, "no words"
-    return None, "no answer yet"
+            ended = mid or ended
+            if not mid:
+                return None, "no words"
+    return (None, "no words") if ended else (None, "no answer yet")
 
 
 # dmalis/shepherdr#266: the risk line the prompt asks for just before the verdict: whether merging this change with no

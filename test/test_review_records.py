@@ -63,6 +63,14 @@ def claude_rows(prompt, answer="Must fix: none.\nVerdict: nothing to fix", final
     if final == "end_turn":
         rows += [{"type": "assistant", "message": {"id": "m2", "stop_reason": None, "content": [{"type": "thinking", "thinking": "hm"}]}},
                  {"type": "assistant", "message": {"id": "m2", "stop_reason": "end_turn", "content": [{"type": "text", "text": answer}]}}]
+    elif final == "two_rows":
+        # Claude Code 2.1.333: the last message's thinking and its text are two rows, both already marked end_turn
+        rows += [{"type": "assistant", "message": {"id": "m2", "stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": ""}]}},
+                 {"type": "system", "subtype": "stop_hook_summary"},
+                 {"type": "assistant", "message": {"id": "m2", "stop_reason": "end_turn", "content": [{"type": "text", "text": answer}]}}]
+    elif final == "one_row":
+        rows += [{"type": "assistant", "message": {"id": "m2", "stop_reason": "end_turn", "content": [
+            {"type": "thinking", "thinking": "hm"}, {"type": "text", "text": answer}]}}]
     elif final == "thinking":
         rows += [{"type": "assistant", "message": {"id": "m2", "stop_reason": "end_turn", "content": [{"type": "thinking", "thinking": "hm"}]}}]
     elif final == "api_error":
@@ -106,8 +114,26 @@ class TheReviewersOwnAnswer(unittest.TestCase):
         self.assertEqual(review_log.first_answer(self.log(claude_rows(self.prompt)), LAUNCH),
                          ("Must fix: none.\nVerdict: nothing to fix", None))
 
+    def test_claude_answer_logged_as_a_thinking_row_then_its_text_row(self):
+        # Claude Code 2.1.333 writes the last message as two rows of one id, both end_turn: the thinking row is no end
+        self.assertEqual(review_log.first_answer(self.log(claude_rows(self.prompt, final="two_rows")), LAUNCH),
+                         ("Must fix: none.\nVerdict: nothing to fix", None))
+        self.assertEqual(review_log.first_answer(self.log(claude_rows(self.prompt, final="one_row")), LAUNCH),
+                         ("Must fix: none.\nVerdict: nothing to fix", None))
+
+    def test_a_real_claude_code_2_1_333_reviewer_log(self):
+        # A Haiku reviewer's log from the end-to-end run, trimmed (prompt, tool calls and thinking cut)
+        words, why = review_log.first_answer(os.path.join(ROOT, "test", "fixtures", "claude-reviewer-2.1.333.jsonl"), LAUNCH)
+        self.assertIsNone(why)
+        self.assertTrue(words.startswith("Must fix: none."))
+        self.assertEqual(review_log.verdict(words), "clear")
+
     def test_claude_thinking_only_or_api_error_is_no_answer(self):
         self.assertEqual(review_log.first_answer(self.log(claude_rows(self.prompt, final="thinking")), LAUNCH), (None, "no words"))
+        # its turn ended with thinking only, and someone typed after: still no words
+        typed = {"type": "user", "message": {"role": "user", "content": "well?"}}
+        self.assertEqual(review_log.first_answer(self.log(claude_rows(self.prompt, final="thinking") + [typed]), LAUNCH),
+                         (None, "no words"))
         self.assertEqual(review_log.first_answer(self.log(claude_rows(self.prompt, final="api_error")), LAUNCH), (None, "an error"))
 
     def test_a_message_typed_before_its_first_answer_ended_is_no_record(self):
