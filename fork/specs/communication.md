@@ -27,27 +27,31 @@ each difference.
 8. [The protocol](#the-protocol): the envelope, acts, conversations, role profiles, authority, events, token rules,
    harness adapters, closed sets as enums
 9. [Events: what an agent or a machine is doing](#events-what-an-agent-or-a-machine-is-doing)
-10. [A message's life](#a-messages-life)
-11. [The guarantees, and how each is kept](#the-guarantees-and-how-each-is-kept)
-12. [The interface](#the-interface)
-13. [On screen](#on-screen)
-14. [Settings: a change, a proposal and its undo](#settings-a-change-a-proposal-and-its-undo)
-15. [Other machines](#other-machines)
-16. [herdr-core: what it gives, what Shepherdr does by hand, what to use](#herdr-core-what-it-gives-what-shepherdr-does-by-hand-what-to-use)
-17. [The six prisms](#the-six-prisms)
-18. [Industry practice](#industry-practice)
-19. [Software factories and multi-agent systems](#software-factories-and-multi-agent-systems)
-20. [Every issue, and the part that fixes it](#every-issue-and-the-part-that-fixes-it)
-21. [Build order](#build-order)
-22. [Where this differs from deep-modules.md](#where-this-differs-from-deep-modulesmd)
-23. [Not proven here](#not-proven-here)
-24. [Nothing that risks a ban](#nothing-that-risks-a-ban)
+10. [How Shepherdr reacts](#how-shepherdr-reacts): state is the truth, a change log, SQLite for conversations, the
+    sweep, what stays polled, the page, Delivery as the one way into an agent, each harness's signals
+11. [A message's life](#a-messages-life)
+12. [The guarantees, and how each is kept](#the-guarantees-and-how-each-is-kept)
+13. [The interface](#the-interface)
+14. [On screen](#on-screen)
+15. [Settings: a change, a proposal and its undo](#settings-a-change-a-proposal-and-its-undo)
+16. [Other machines](#other-machines)
+17. [herdr-core: what it gives, what Shepherdr does by hand, what to use](#herdr-core-what-it-gives-what-shepherdr-does-by-hand-what-to-use)
+18. [The six prisms](#the-six-prisms)
+19. [Industry practice](#industry-practice)
+20. [Software factories and multi-agent systems](#software-factories-and-multi-agent-systems)
+21. [Every issue, and the part that fixes it](#every-issue-and-the-part-that-fixes-it)
+22. [Build order](#build-order): the one order for milestone "4 · Core rebuild"
+23. [Where this differs from deep-modules.md](#where-this-differs-from-deep-modulesmd)
+24. [Not proven here](#not-proven-here)
+25. [Nothing that risks a ban](#nothing-that-risks-a-ban)
 
 ## Decisions for the developer
 
-Only these nine are the developer's. Each has the recommendation first. Everything else in this file is technical
+Only these eleven are the developer's. Each has the recommendation first. Everything else in this file is technical
 and is settled here, the protocol's shape included (the envelope, the eight acts, JSON Schema draft-07 under AsyncAPI
-3.1, roles as data, the harness adapters).
+3.1, roles as data, the harness adapters), and so is how Shepherdr reacts (a change log, SQLite for conversations,
+the WebSocket kept: [How Shepherdr reacts](#how-shepherdr-reacts)). Decisions 7, 10 and 11 are what the reactivity
+design's last round left open; 7 and 10 are also deep-modules.md's 1 and 6, asked once.
 
 1. **What "Delivered" means.**
    - **Recommended:** a message shows Delivered only when the agent it is for has taken it into its turn. Typed into
@@ -82,14 +86,15 @@ and is settled here, the protocol's shape included (the envelope, the eight acts
    - **Recommended:** an agent that has not yet taken its first message shows Starting, with since when and its
      cause (launching, or held on its own start screen). It is never Working and never Agent stopped.
    - The other way: keep two words, which is why a stuck start reads as Working today.
-7. **When this fork stops taking upstream's releases.**
-   - **Asked once, as deep-modules.md's decision 1**, which proposes an earlier point than this file did: one last
-     sync before the first rebuild change to a file upstream also changes. Here that is before task B; only new
-     files of ours run before it (task A, task C's adapter interface, and task D's alerts as rows). It is never
-     later than task D, the first that replaces a send path. From then on upstream's changelog is read for ideas
-     and fixes.
-   - The other ways: earlier, where the architecture recheck sets a point for the whole rebuild (that holds here
-     too), or later, with merge work at every release until the point is reached.
+7. **When this fork stops taking upstream's releases (the standalone cutover).**
+   - **Asked once, as deep-modules.md's decision 1. Recommended: if the date is still open, take one final upstream
+     sync before the first rebuild change to a file upstream also changes, then stop.** In the one
+     [Build order](#build-order) that is before row 3's split: rows 1 and 2, and row 3's read-only Needs adapter,
+     are new files of ours and run before it. It is never later than row 5's outbox, the first that replaces a send
+     path. From then on upstream's changelog is read for ideas and fixes, harness compatibility fixes first (a new
+     Claude Code or Codex version), and deep-modules.md's three lanes stay.
+   - The other ways: later, with merge work at every release until the point is reached, or module by module (the
+     two-pieces state the developer ruled out).
 8. **Facts never start an agent's turn.**
    - **Recommended:** only the party an act obliges is woken: the one who must answer, fix or decide. Facts (a
      setting changed, a task merged, a candidate handed in, "taken on") reach an agent on its next turn, coalesced,
@@ -102,6 +107,24 @@ and is settled here, the protocol's shape included (the envelope, the eight acts
      last command), and the worker writes words only for what Agent state can't know: an expected time, or what
      it is blocked on. Today a worker spends about 14 calls per task writing status lines.
    - The other way: keep asking each worker to write a status line every few minutes.
+10. **The lost message: a narrow fix before the rebuild, or not.**
+    - **Asked once, as deep-modules.md's decision 6. Recommended: rerun the existing repro on main first, and take
+      the narrow fix only if it still shows a message as sent behind an agent's own dialog** (the developer's "Is
+      it running?" shown as went while Claude Code's dialog held the Assistant, feedback 9b5130b555). The fix holds
+      the message while any dialog of the agent's own is open, shows it as waiting with why, and types it when the
+      dialog closes. Either way the repro is carried into Delivery as a must-keep test of row 7
+      ([Build order](#build-order)).
+    - The other ways: the narrow fix first whatever the repro shows (deep-modules.md's first recommendation), or the
+      core freeze as written, with no fix until Delivery's rows.
+11. **The product defaults, confirmed as one.**
+    - **Recommended: confirm them as this file and deep-modules.md recommend.** Delivered means taken (decision 1).
+      The card folds when the asker takes the answer and keeps the other recipients' marks (2). One quiet line per
+      conversation (3). Only Ask me after escalates on a clock (4). Starting is a state of its own (6). A plain
+      `add` starts nothing (deep-modules.md's decision 7). The settings the recheck names are retired
+      (deep-modules.md's 4), and Don't ask again covers that setting in that scope, with Undo (its 5). A changed
+      setting is enforced by the tool from the moment it is saved, and each agent it applies to gets the newest
+      value on its next turn (5 and 8).
+    - The other way: answer each of those decisions on its own.
 
 ## The developer's words: what the design must meet
 
@@ -665,6 +688,286 @@ unreachable, each with since when and why.
 - **A lost event stream is itself a state.** herdr-core sends a heartbeat every 15 seconds. When heartbeats stop,
   every agent on that link shows "not known since …", never its last word as if it were live (promise 1).
 
+## How Shepherdr reacts
+
+The developer's words, the goal of this part:
+
+> When we are wiring this into Shepherdr, reactivity is my goal… Just make sure it's up to modern approaches, how
+> the system then uses this communication framework the best and in the most efficient way. By industry standards.
+
+Simple to maintain, reliable, no agent tokens wasted, any harness. Codex answered in two rounds, with an
+independent second answer between them, and the two converged. The second round is the decision; the first round
+and the independent answer are its reasons. File names in this part are main's at `ad72f4188`.
+
+**Today is half reactive already.** The page gets snapshots, patches and chat updates over its WebSocket
+(`service/live.ts`), and the service already subscribes to herdr-core's events (`service/hub.ts`,
+`service/hc/client.ts`). Most of the delay is before that: the service and the scheduler find changes by looking
+again every few seconds ([What polls today](#what-polls-today-and-what-wakes-it-after)). What is missing is not a
+technology. It is one rule and one small store.
+
+### The rule: state is the truth, a change wakes whoever can act on it
+
+- **Each record's current state is the truth.** A wake is a hint. Whoever is woken reads the record as it is now,
+  decides and acts, written so that running twice or running late is harmless. A lost or doubled wake then costs
+  time, never correctness.
+- **One writer per record.** Each record has one owning module, and only it writes. Everyone else reads, or asks
+  the owner through its interface (FORK.md, "One module per shared concern").
+
+  | Record | Its writer | Where it lives |
+  |---|---|---|
+  | Conversations, their Needs rows, envelopes, recipient marks, the change log | Delivery, with Needs' rule for the rows | The conversation store: SQLite, one per owning machine ([below](#the-conversation-store-sqlite-for-one-aggregate-only)) |
+  | Tasks | The task store (`store.py`) | The task list's JSON, with its confirmed save, revision and operation id, as today |
+  | Review rounds and their evidence | The Review ledger | Its record on the task, as today |
+  | Settings, their change journal and its debt to Delivery | Settings | The settings file and its own record, under the file's lock (deep-modules.md) |
+  | Needs that no conversation raised (holds, machine warnings) | Needs | `t["needs"]` and `needs.json`, as deep-modules.md has them |
+  | Terminals, agents, links between machines | herdr-core | herdr-core |
+  | Pull requests and checks | GitHub | GitHub, read by one observer ([What stays polled](#what-stays-polled-on-purpose)) |
+
+- **A message another owner's record owes is that owner's debt until Delivery has it.** A review result (the
+  Review ledger), a landing decision (the Merge gate) and a setting change (Settings) are committed in their
+  owner's record first, and that record names the message id it owes (the ids of
+  [Ids that another module owns](#ids-that-another-module-owns)). The owner then calls `deliver` with that id. A
+  crash between the two leaves a record whose owed id has no envelope in the conversation store: the owner finds
+  it at its next read and at the sweep, and hands it to `deliver` again under the same id and print, so it is
+  delivered once (G3). Delivery keeps no copy of the owner's record and recovers nothing from its own rows. Settings
+  already works this way ([Settings](#settings-a-change-a-proposal-and-its-undo)); rows 9, 10 and 13 prove it for
+  each owner. A landing's replay is toward the gate's current pair only, never step by step
+  ([Ids that another module owns](#ids-that-another-module-owns)).
+- **An authority switch and a settle share one boundary: the conversation store's write lock.** `may_settle`
+  reads Who decides and the landing switches, which are Settings', and `settle` commits in the conversation store.
+  So for those keys only (the authority keys), Settings' `change` takes the conversation store's write lock first
+  (`BEGIN IMMEDIATE`), then saves its record line and the settings file under the file's own lock, writes the key's
+  new value and revision into the store as its copy, and commits. The lock order is always the store's, then the
+  file's; `settle` never takes the file's lock.
+  - `settle` runs `may_settle` inside its own write transaction, on the store's copy, and first compares the copy's
+    revision with the one in Settings' record (read without its lock: the file is replaced whole). A record newer
+    than the copy means a change was saved and its copy never committed (a crash between the two): the settle is
+    refused, "a setting is being applied", and Settings' next read writes the copy.
+  - SQLite runs one writer at a time, so a revocation's save waits for a settle that holds the lock, and a settle
+    waits for a save in progress. A settle commits either wholly before the revocation is saved, or after it under
+    the new value, or is refused. **From the moment the revocation is saved, no settle goes through under the old
+    switch:** "enforced at save" holds for the authority keys as for every other.
+  - Until row 13 builds Settings' `change`, today's settings writer saves these keys outside the boundary, and a
+    settle racing a save may still pass under the old value. Row 13 closes that and proves the race.
+
+- **Not event sourcing.** The records are the truth, and the log beside them is only for waking and catching up.
+  Throw the log away and the product still works: that is the test that it is a hint. Event sourcing as the system
+  of record would replay terminal sends and GitHub calls, make old code understand old events, and is hard to
+  retrofit (Fowler; Microsoft's pattern page). Nothing here needs time travel.
+- **At least once, never "exactly once".** Every wake can come twice. What makes an effect happen once is its id
+  and the owner's record of it (G3), never the wake.
+
+### The change log: pointers, committed with the change
+
+- **Every write to the conversation store appends one row per change, in the same transaction:** `seq` (a counter
+  per owning machine), the change's `kind`, its `subject` (the record's id) and the record's `revision`. The origin
+  is the stream it came from. The row carries no payload: a reader loads the current record.
+- **Why no payload.** A fat row is a second copy of the state, which drifts, and needs a schema of its own at every
+  replay. A pointer can't disagree with its record.
+- **A deletion is said, never inferred:** an explicit invalidation row, or a snapshot reset for the readers.
+- **A burst coalesces by subject.** Five hundred changes to one conversation are one re-read. A reader's cursor
+  moves only after the whole range it scanned is covered, so coalescing never skips a subject.
+- **The log is bounded:** 7 days or 100,000 rows per origin, whichever comes first. A reader whose cursor is older
+  gets "reset": a consistent snapshot with its `seq`, then reads forward (Linear's delta sync, Electric's
+  must-refetch).
+- **Message delivery never depends on the log's retention.** Envelopes, review evidence and receipts stay in their
+  owning records. A peer replays pending envelopes and unacknowledged receipts from those records even after the
+  log rolled over ([Other machines](#other-machines)).
+
+### The conversation store: SQLite for one aggregate only
+
+- **SQLite holds the conversation aggregate:** conversations, their Needs rows, envelopes, recipient marks and the
+  change log, together. An answer, its conversation's close, its cleared need and every recipient's mark are one
+  transaction ([G6](#g6-atomic-one-write-or-none)). The same transaction covers a hand-up over several tasks.
+- **It starts with one flow:** one question, its answer, one recipient, proven with a real write and a real reader
+  (row 5 of the [Build order](#build-order)) before anything else moves into it.
+- **Every other record keeps its revisioned file until an invariant needs a transaction.** Task JSON already has
+  a confirmed save, a revision and an operation id; a directory watch and a revision check are enough to refresh a
+  view of it. A record moves into a transaction only when two of its changes must land together and a crash
+  between them would show the developer something false; that move is its own row of work, with that crash as its
+  test.
+- **Turned down, and why:**
+  - *An append-only log file beside the task JSON, under the same lock.* A crash between replacing the file and
+    appending leaves a change nobody hears of, or a log row for a change that was never saved. Where a reader can
+    recover by rereading the file, the revision already does the job.
+  - *The outbox inside one project JSON file.* Atomic, but that file then carries every conversation's history and
+    a growing set of marks.
+  - *One database for everything at once.* It moves every writer in one cutover, and no invariant asks for it.
+  - *A broker (NATS JetStream).* Its per-subject sequences, acknowledgements and bounded consumers are the model for
+    peer delivery here, but it is one more daemon to install, secure and upgrade on every machine, for a few
+    machines that are already linked.
+- **A conversation has one owning machine.** Peers receive durable copies and send their marks back on their own.
+  A database file is never shared between machines or over a network filesystem (SQLite's own rule for WAL).
+- **Python has the one repository and the one schema migrator** (in `shepherdr_task`). `shepherdr-task` commands
+  work with the service stopped. Transactions are short; each change is applied with a revision check; terminal,
+  peer and GitHub calls happen outside a transaction, never inside one.
+- **SQLite's ordinary rollback journal first.** WAL is revisited only if measured readers wait on the writer.
+- **Cutover by import.** Open records of today's stores are imported by id before their old writer is cut over,
+  and an import stopped half way can run again and changes nothing the second time.
+
+**How the Bun service reaches the store: one rule, decided by a measurement.**
+
+- **First way, round two's:** the service reaches the store through the task-command bridge: it runs a
+  `shepherdr-task` command as a child process (through `service/spawn.ts`), for reads and for changes. One
+  language touches the database.
+- **Second way:** the service opens the same database read-only with `bun:sqlite`
+  (`new Database(path, { readonly: true })`) and reads through one read module. Every change still goes through
+  Python, the one writer. The read module checks the schema version the migrator wrote (`PRAGMA user_version`) and
+  falls back to the bridge on any mismatch. A read can meet a commit in progress, so it sets a busy timeout, and
+  the rollback journal's reader waits are measured.
+- **The rule that decides:** row 1 measures the bridge. A scratch command started the way the bridge starts one (a
+  fresh `shepherdr-task` process) reads the changed rows from a scratch database of a real day's size, and the
+  rest of the path (wake, patch over the socket, render) is measured with it. **If that path's p95 from commit to
+  render is within 250 ms on the serving machine, the bridge stays. If it is over, the service reads directly, and
+  Python stays the one writer.** Row 11 measures the real flow again and applies the same rule. Under neither way
+  does Bun write.
+
+### Wake, then drain from a cursor
+
+- **After a commit the writer wakes whoever can act on it:** in-process at once, and other processes on the same
+  machine through one local wake. The pattern exists already: `start_after.py`'s wake file, which the scheduler's
+  sleep watches. SQLite's own hooks belong to one connection and can't wake another process.
+- **A woken reader drains from its last cursor:** it reads every log row after its `seq`, re-reads each subject
+  once, acts, and only then moves its cursor. A wake that never arrived costs latency until the next wake or the
+  sweep, never a lost change.
+- **Startup, a reconnect, a watch that overflowed, or herdr-core's `missed`** reconcile the affected records at
+  once, from a snapshot, before anything waits for a wake.
+- **Across machines** the same contract runs over herdr-core's links: a cursor per origin, pushed, or pulled where
+  only the receiver can open the link ([Other machines](#other-machines)). herdr-core's document notices are an
+  optional wake until slice 12 proves them across links.
+
+### The safety sweep
+
+- **One keyed sweep every 5 minutes, jittered,** per module that owns records. It reconciles each open subject
+  against its record: a held mark whose cause ended, an effect a wake should have started, a need whose closing
+  fact holds.
+- **Every repair is counted, and the count is visible** in diagnostics, per module. A count above zero is a
+  missed wake: a bug to find, never the way something is noticed. A day's replay with no dropped wake shows 0.
+- **The scheduler's 15-second round becomes this sweep,** as [G5](#g5-instant-events-wake-every-send) says. Its
+  wake-file nap stays as the local wake.
+- **The sweep also reads the clock, for display only** ([G7](#g7-never-stuck-unseen)): blocks, exits and
+  disconnects show on their first signal; silence gets an age and, past its limit, "cause unknown". A limit never
+  resends, closes or stops anything. Ask me after stays the one clock that decides.
+
+### What polls today, and what wakes it after
+
+Round one's inventory, by code, at `ad72f4188`: the nominal wait for the next look, before command time, busy
+rounds or throttling. Each row goes when its replacement is proven; the peripheral ones only where row 1's
+baseline shows a delay a person would feel.
+
+| What waits | How often it looks today | What wakes it after |
+|---|---|---|
+| Task starts, schedules and event triggers, review completion, news, stopped agents, cleanup | The Python scheduler every 15 s, with a 500 ms look for its wake file; the service's tick every 15 s and 2 s after a task-agent change (`automations.py`, `start_after.py`, `service/jobs.ts`) | Task commits, Agent state events, a child's exit and schedule deadlines, reconciled by key. The 15 s round becomes the sweep |
+| An agent's or reviewer's start, prompts, exit, session discovery | Start screens and sign-in every 2.5 s (`service/watch.ts`); a per-agent watcher every 5 s (`automations.py`); a 5 min freeze limit (`reviewers.py`); shell attach in 100 ms steps (`service/shells.ts`) | herdr-core's status, turn, foreground and exit events. An output change triggers one targeted screen read, only for a prompt the harness can't report. A watch on the session-log folder, on its own machine |
+| `wait-for` on a question or a helper | Questions reread every 2 s (`ask_wait.py`); helpers re-arm 2 s after startup idle, a prompt or an interruption (`helper_wait.py`); briefs ask for 90 s commands | A subscription by conversation or review-attempt id. A command returns "still open" only at its harness's own limit, and the wait stays live |
+| Held sends and first messages | Held sends 1 s, an Assistant on an offline machine 15 s, first idle 2 s, a revived Assistant 500 ms, send settling 400 ms per look (`service/actions.ts`, `core/send.js`) | Delivery, woken when the hold's cause changes. herdr-core checks eligibility at the moment of typing |
+| Hook questions and chat logs | The hook every 300 ms (`hooks/ask-hook.sh`); its receipt in 50 ms steps; local requests every 4 s beside a watch, remote every 3 s, machine discovery every 6 s (`service/asks.ts`); followed chats every 1 s (`service/chats.ts`); plain asks at 2 and 6 s (`service/plain-ask.ts`) | The hook's request and answer as a conversation, woken by its commit. Log watches for chats. Typed asks instead of plain ones |
+| Task lists, repository facts, remote jobs | The model every 10 s with a page, 2 min without (`service/model.ts`); git facts after 60 s; home every 60 s (`home.py`); remote job results 200 ms to 1 s (`link.py`) | Owner commits; a `.git` watch on the owning machine; a durable job-completion record |
+| Settings, the serving host, secrets, saves | The settings keeper and its sync every 5 s; the remote app store 3 s; host 15 s; secrets 15 and 3 s, cleanup 5 s; remote saves 30 s (`service/settings-keeper.ts`, `sync.ts`, `store.ts`, `host.ts`, `secrets.ts`, `main.ts`) | Settings' revisions, herdr-core's document notices, a terminal's exit, versioned save receipts |
+| Artifacts, Feedback, stalls, Triage | Artifacts 15 s beside a watch; Feedback 3 s local, 30 s remote; stalls 30 s while watched; Triage 2 min (`service/artifacts.ts`, `feedback.ts`, `stalls.ts`, `main.ts`) | Publish and edit commits; Agent state and progress deadlines |
+| The page's own refreshes | The outbox recheck 30 s (`web/src/send.ts`), the expiry pass 2 s, held artifact answers 20 s, shell output 3 s, the MCP view 2 s | Pushed marks, output and view readiness, where the baseline shows the delay matters |
+
+### What stays polled, on purpose
+
+| What | How often | Why it stays |
+|---|---|---|
+| The safety sweep | Every 5 min, jittered | It finds missed wakes and counts them. Without it "instant" becomes "instant, and sometimes never" |
+| An older peer that only answers request and response | Every 15 s while connected, idle or not | The only way to find its first new row and a final receipt that was lost |
+| Pull requests and checks | One budgeted GitHub observer for active pull requests, today's 1 to 3 min, longer under budget pressure (`tick.py`) | A machine has no stable inbound address, and webhook deliveries fail and need recovery anyway. One observer replaces each module's own reads. A merge verifies the head, base and checks fresh, whatever the observer saw. Webhooks come only when a measured delay matters |
+| Capacity, provider limits, reach and tailnet checks | As today (`service/machines.ts`, the reach map, the tailnet check) | Their source only answers questions. A machine that went away sends nothing |
+| A screen read for a prompt | Targeted and bounded, on an output change, never on a timer alone | Only for a harness that can't report the prompt. A screen read never authorizes typing ([G9](#g9-the-developers-protections-hold-at-every-send)) |
+| Thumbnails, the microphone level | Only while their view or session is open | Sampling a live picture or sound is the feature |
+| Heartbeats and reconnect backoff | herdr-core's 15 s; the page's link ping (`web/src/link.ts`) | Only a heartbeat can tell a silent link from a quiet one. It feeds a shown state and decides nothing |
+| Deadlines | One timer at the deadline: schedules, snoozes, an age on screen, Ask me after | Time itself is the event |
+
+### The page: the WebSocket stays
+
+- **The page keeps its one WebSocket,** and gains revisioned patches and resume for the view it has open. Each
+  patch names the revision it builds on. On a reconnect the page sends its last revision; the service sends what
+  changed since, or, when that base is gone or the page's subscription changed, a fresh snapshot with its revision,
+  and goes on from there.
+- **A slow tab gets a bounded buffer.** Past it, that tab is reset to a snapshot; the service never waits on a
+  page, and other tabs stay current.
+- **Why not server-sent events.** Their reconnect and `Last-Event-ID` are good for a new one-way feed. Here the
+  socket also carries the page's own messages: which chats it watches, whether it is on screen, where the developer
+  is, and its "resync" when a patch base is missing (`service/live.ts`). Moving to SSE would add a second
+  connection, or move those to HTTP, for a resume the socket can carry itself.
+- **The target:** 250 ms p95 from a commit to the page's render, locally (row 11). The developer's own tap is drawn
+  before any answer comes back ([On screen](#on-screen)).
+
+### Delivery: the only way into an agent's context
+
+- **A log row wakes a module, never an agent.** Only the module that owns the change decides that it earns a
+  message, and only Delivery puts a message in front of an agent.
+- **Delivery checks, at the send:** the sender from the caller check, its live authority
+  ([Authority](#authority)), and an explicit recipient, role, or a topic the recipient's profile may subscribe to.
+- **Its class decides what the agent spends** ([Token rules](#token-rules-only-the-obliged-party-wakes)): `wake`
+  starts a turn only when the agent may take one; `next-turn` coalesces and rides on the next turn or command;
+  `screen` never enters a context.
+- **No courtesy turns.** Acknowledgements, status narration and passive facts take no model turn: a receipt is a
+  mark, progress is Agent state.
+- **A setting takes effect in the tool when it is committed.** Each agent it applies to gets the newest value that
+  applies to it, on its next turn (decisions 5 and 8).
+
+### Each harness adapter declares its signals
+
+A harness adapter ([Harness adapters](#harness-adapters)) declares which of these signals it can supply, and from
+where (a herdr-core event, the agent's session log, a hook, a screen read). Row 4 records them on real agents:
+Claude Code, Codex, pi and opencode.
+
+| Signal | What it feeds | Without it |
+|---|---|---|
+| Startup | Starting, and its limit | Starting until the first evidence of a turn |
+| Safe input | Whether a `wake` may be typed now | The message is `held`, "not safe to type there": shown as Waiting |
+| A prompt opening and clearing | The `prompt` card, and the hold on every send | A targeted screen read on output change may raise a card; it never clears a send |
+| Turn progress | Agent state's `progress`, and the quiet limit | "No progress since …" can't be shown sooner than the session log or output shows it |
+| Exit | gone, with its reason | herdr-core's `finished` and `lost` still give it |
+| Session identity | Which log is evidence 2, and whether it covers a try | Only evidence 1 and 3 count; a message stays Not yet confirmed until one comes |
+
+- **Every adapter sends through Delivery's one herdr-core send path,** with eligibility checked at the moment of
+  typing.
+- **Taken needs evidence tied to that try** ([The marks](#the-marks)): herdr-core says this send started the turn,
+  the agent's input log holds this envelope's id, or a typed command cites it. An unrelated later turn proves
+  nothing.
+- **A harness with only some signals still runs.** It shows its status, and where it can't take a message safely
+  the message stays Waiting, with why, and Delivery types it once the harness reports safe input or the sweep finds
+  it eligible. Nobody is asked to carry it: the Assistant may offer the text to copy as an option on the waiting
+  mark, and a copy marks nothing taken. If eligibility can't be established the mark is Waiting; if a try's result can't be
+  proven, Not yet confirmed, with the marks' rules for a retry.
+
+### Targets
+
+Proposed p95 targets for eligible work on healthy links, measured on throwaway setups (row 1 takes the before
+numbers): commit to the page's render **250 ms** locally; commit to a peer's receipt **1 s**. Durable commit, the
+delivery attempt, the receipt and the render are measured apart, so a miss names its step. Each row also counts
+idle reads, agent turns and sweep repairs, before and after.
+
+### Industry practice for reacting
+
+| Practice | Source | What we take | What we leave |
+|---|---|---|---|
+| A controller watches, queues the key, reconciles current state toward desired; after an expired watch, list again and restart at the new version | Kubernetes: controllers (kubernetes.io/docs/concepts/architecture/controller), client-go's architecture, API concepts on list and watch | Wakes by key, re-read the state, a snapshot and its version on a gap, the sweep | The API server, etcd and leader election |
+| Write the message in the same transaction as the change; a relay may send twice, so consumers are idempotent | Transactional outbox: AWS Prescriptive Guidance, microservices.io | The log row and the outbox in the change's transaction | A separate relay process; Debezium's change data capture, for a system that must tail a database it doesn't control |
+| Event sourcing pays when history must rebuild state; it is costly to replay and to retrofit | Martin Fowler, "Event Sourcing"; Microsoft's Event Sourcing pattern | State with a change feed | The log as the system of record |
+| Persisted intent, resumable steps, idempotent effects | Temporal: durable execution, activity definitions | Effects once per id; a gate's intent recorded before its effect | A workflow server and deterministic replay |
+| A client cursor, deltas since it, a full bootstrap on a gap; a server poke; offset-based shapes with a must-refetch | Linear's delta sync post (linear.app/now/rebuilding-delta-sync-read-path); Replicache's "How it works"; Zero; Electric's HTTP API | The cursor, "since N", the reset to a snapshot, the poke as a wake | A general replicated data layer; offline edits to shared authority (starts, approvals, merges) |
+| WAL lets readers run beside one writer, on one host; hooks are per connection | SQLite: WAL (sqlite.org/wal.html), `update_hook` and `wal_hook` | One store per machine, the wake as our own signal | WAL before it is measured; a file across machines |
+| SSE reconnects and sends `Last-Event-ID`; WebSockets carry both ways | WHATWG HTML, server-sent events; the WebSocket standard | Resume by revision, on the socket we have | A second connection |
+| Per-subject sequences, acknowledgements, bounded consumers | NATS JetStream consumers (docs.nats.io) | The semantics for peer delivery | The broker |
+| Watch files where they live; runners dial out for work and report progress apart; streaming dispatch with a polling fallback | VS Code's file-watcher internals; GitHub Actions runner (its broker listener and job server queue); Buildkite's job dispatch | Source-local watches, outbound links, progress apart from messages | Nothing |
+| Webhook deliveries fail and need redelivery; `gh run watch` itself polls | GitHub: handling failed webhook deliveries; the `gh run watch` manual | One budgeted observer, verified fresh at merge | Webhooks before a measured need |
+
+**Where the three answers differed, and what was settled:**
+
+- *SSE for the page* (the independent answer) against *keep the WebSocket* (both of Codex's rounds): kept, above.
+- *One SQLite database for every record* (round one) against *SQLite for the conversation aggregate only*
+  (round two): only the aggregate, until an invariant needs more.
+- *Python writes through the service's API* (the independent answer) against *Python is the writer, Bun reaches it
+  through the bridge* (round two): Python is the writer, so commands work with the service stopped; how Bun reads
+  is row 1's measurement.
+- *Payload-free rows* (the independent answer) and *proving one real flow before generalizing*: both taken.
+- *GitHub webhooks*: neither now. One budgeted observer, a fresh check at merge, webhooks only on a measured need.
+
 ## A message's life
 
 ### The record
@@ -705,12 +1008,24 @@ with that record.
   - **When the head or the base changes, the gate judges whether the review carries over,** by its own rule (a merge
     of the base that changes no reviewed code, or a commit that leaves the reviewed change as it was). Delivery only
     takes its verdict. The gate's call is `carries(old pair, new pair) -> yes or no, with why`.
-  - **It carries, and the old pair was approved:** the decision id stays, and the developer is not asked again. In
-    one write the gate records a new approval for the new pair, by `shepherdr`, carried from the approval of the
-    old one and naming it and why, and the new pair's `landing` is made already closed by it. The line says
+  - **Two writes, in this order, for every case below.** The gate's own record comes first: its current pair, and
+    for that pair an approval carried, an approval to ask for, or a new decision. That record is the truth of which
+    pair is current. Then one transaction of the conversation store moves the conversation to match: it closes or
+    withdraws every open `landing` of that decision whose pair is not the current one, makes the current pair's
+    (closed by a carried approval, or open), and moves its need. Where the cases below say "in one write", it is
+    this store transaction, after the gate's.
+  - **A stop between the two is replayed toward the gate's current pair,** by the gate at its next read and at the
+    sweep, under the current pair's id, so it is made once (G3). The replay never walks the steps it missed: after
+    A to B to C it makes C's `landing` and withdraws A's, and B's is never made. It never reopens a pair the gate
+    has moved past. Meanwhile the card still shows the old pair: a tap on it is refused against the gate's record,
+    "this was for an older commit", the refusal runs the replay at once, and the page redraws the card on the
+    current pair.
+  - **It carries, and the old pair was approved:** the decision id stays, and the developer is not asked again. The
+    gate records a new approval for the new pair, by `shepherdr`, carried from the approval of the old one and
+    naming it and why; then in one write the new pair's `landing` is made already closed by it. The line says
     "carried to <new head>: the reviewed change is the same". The old approval still holds only for its own pair.
-  - **It carries, and nothing was approved yet** (the card is still open): there is no approval to carry. In one
-    write the old pair's `landing` is withdrawn, "moved to <new head>", and the new pair's is made, open, with the
+  - **It carries, and nothing was approved yet** (the card is still open): there is no approval to carry. The gate
+    records the new pair as current; then in one write the old pair's `landing` is withdrawn, "moved to <new head>", and the new pair's is made, open, with the
     same choices. Its need takes the old one's place in that write, so the card and the red dot stay and only its
     pair changes. A tap on the old pair is refused as above, and the page redraws the card on the new pair.
   - **It doesn't carry:** a new decision id and a new `landing`. The old one closes as moved on in the write that
@@ -768,9 +1083,12 @@ and the conversation closes when they answer.
 ### G1 Recorded before it is sent
 
 - The row is written to the outbox before the first try, in the same write as the change that caused it
-  ([G6](#g6-atomic-one-write-or-none)). A crash at any point after that leaves a row to carry on from.
-- **One outbox per machine,** in the task store, under the task list's lock. Python and TypeScript read and write the
-  same rows through twin files with one shared schema.
+  ([G6](#g6-atomic-one-write-or-none)). A crash at any point after that leaves a row to carry on from. Where the
+  change is another owner's record (a review result, a landing decision, a setting), that record owes the message
+  until its row exists ([How Shepherdr reacts](#the-rule-state-is-the-truth-a-change-wakes-whoever-can-act-on-it)).
+- **One outbox per machine,** in the conversation store, SQLite, with Python's one repository as its writer
+  ([How Shepherdr reacts](#the-conversation-store-sqlite-for-one-aggregate-only)). The service reads it through the
+  task-command bridge, or directly and read-only if row 1's measurement says so; it never writes it.
 - Five of today's six stores go: `.held.json`, the service's `held.json`, `sent.json`, the artifact's `told` map and
   the `ask_closed` record. `.news.json` becomes rows of kind `news`.
 - **Alerts are rows too.** Today four writers share one `shepherdr.alert` label on a terminal and overwrite each
@@ -869,8 +1187,9 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
   - the Assistant, when the developer answered, so it knows what was decided.
 - **Only one who may settle it settles it.** Owning a need and being allowed to settle it are two facts. The owner
   is who is shown it now (the red dot follows the owner). Who may settle it is Needs' answer to
-  `may_settle(need, caller)`, worked out at the moment of the `settle`, under the same lock, from Who decides as it
-  is then. It is never a grant stored when the need was raised, so a switch changed while a question is open holds
+  `may_settle(need, caller)`, worked out at the moment of the `settle`, inside its transaction, from Who decides as
+  it is then: the conversation store's copy of the switch, ordered against Settings' change
+  ([How Shepherdr reacts](#the-rule-state-is-the-truth-a-change-wakes-whoever-can-act-on-it)). It is never a grant stored when the need was raised, so a switch changed while a question is open holds
   from that moment (promise 8):
   - The developer may always settle a question.
   - The Assistant may too, unless Who decides, as it is now, leaves that question to the developer alone.
@@ -936,18 +1255,21 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
   and each such find is counted, so a missed event shows up in a test and in the stall record (#536).
 - **After a dropped stream** herdr-core says `missed` and sends a fresh snapshot. The subscriber rebuilds every state
   from it and ignores older events, as the protocol says.
-- **The page hears a change over the socket it already has.** A write to the outbox tells the service the way a task
-  list write does today.
+- **The page hears a change over the socket it already has.** A commit to the conversation store appends its log
+  rows and wakes the service, which drains from its cursor and sends a revisioned patch
+  ([How Shepherdr reacts](#how-shepherdr-reacts)).
 - **The developer's own tap is drawn before any answer comes back** ([On screen](#on-screen)).
 
 ### G6 Atomic: one write or none
 
 - **The change and its messages are one write.** Closing a question, clearing its need and making its `answer`
-  message for every recipient happen in one write under the task list's lock. After a crash either all of it is
-  there or none of it is. This is the transactional outbox.
+  message for every recipient happen in one transaction of the conversation store, with their change-log rows
+  ([How Shepherdr reacts](#the-conversation-store-sqlite-for-one-aggregate-only)). After a crash either all of it
+  is there or none of it is. This is the transactional outbox. The task's own record is not in that transaction:
+  a reader that needs both reads the task by its revision.
 - **Delivery then runs from the rows.** Each recipient is tried on its own. One that can't take it doesn't hold the
   others back, and it shows as such.
-- **One process tries a mark at a time.** A process claims the mark under the lock (`trying`, with its process id
+- **One process tries a mark at a time.** A process claims the mark in a transaction (`trying`, with its process id
   and start time), types, and writes the result. A claim whose process is gone is stale at once, by that fact and
   not by a timer, and its mark is `unknown`.
 - **A setting's change is recorded by Settings, never by Delivery.** Settings writes its record and the file under
@@ -1137,7 +1459,10 @@ recheck's. This part says only how a change, a proposal and an undo travel as me
 - **The change's record is the Settings module's; Delivery only carries it** ([deep-modules.md, what
   communication.md settled](deep-modules.md#what-communicationmd-settled)). One thing has one record:
   1. Settings' `change` writes its record line and the settings file together, under the file's own lock, one
-     revision per write. That is when the change takes effect: from then on Shepherdr enforces the new value.
+     revision per write. That is when the change takes effect: from then on Shepherdr enforces the new value. For
+     an authority key (Who decides, the landing switches) the save is made inside the conversation store's write
+     lock, with the key's copy for `may_settle`, so no settle commits under the old value once it is saved
+     ([How Shepherdr reacts](#the-rule-state-is-the-truth-a-change-wakes-whoever-can-act-on-it)).
   2. It then calls `deliver` with the change's own id (`setting:<scope>:<key>:<revision>`) and `seq`.
   3. The `setting` message's row holds who was told and each mark, never the value or its history.
   - A crash between 1 and 2: Settings' record has a change line with no `told` line. At its next read it hands
@@ -1170,8 +1495,9 @@ recheck's. This part says only how a change, a proposal and an undo travel as me
 - **A proposal is one `proposal` message from the Assistant to the developer,** shown as one card: what would change,
   from what to what, where (everywhere, this project, this task), and why. Its choices are Approve, Deny and Don't
   ask again, each saying what it changes (feedback 58ae1efa8c).
-  - Approve is `settle` plus the change's `setting` row, in one write: both are in the task store. The settings
-    file follows from the row, as above.
+  - Approve is `settle`, which calls Settings' `answer` under the proposal's id, applied once (deep-modules.md).
+    The proposal's conversation closes in the conversation store; the change is Settings' record and file, and
+    travels as above.
   - Deny closes it. The same proposal's id can't be raised again; a new reason is a new proposal.
   - Don't ask again closes it and records that choice as a setting of its own, so it shows in Settings and can be
     turned back there.
@@ -1209,11 +1535,12 @@ recheck's. This part says only how a change, a proposal and an undo travel as me
   - **Pull:** the sender can't reach the receiver, so it never asks. The receiver's fetch is one call both ways:
     it sends every report the sender has not yet acknowledged and gets the rows meant for it. The sender records
     the reports in the write that answers, and its answer names the highest report number it now holds.
-  - **A pull-only receiver calls every sender it pulls from at each of its sweeps, whatever it holds,** idle or
-    not. That is how it finds a first row it knows nothing of yet, and how a report whose call failed goes again
+  - **A pull-only receiver calls every sender it pulls from on its pull timer, every 15 seconds while the link is
+    up, whatever it holds,** idle or not ([What stays polled](#what-stays-polled-on-purpose); it is not the
+    5-minute safety sweep). That is how it finds a first row it knows nothing of yet, and how a report whose call failed goes again
     after its mark closed. It also calls at once after it writes a received row and on every change of a mark for
-    that sender, so `received` and `taken` reach the sender without waiting for a sweep. A row made while the
-    receiver is idle reaches it within one sweep, and the sender's mark says "not fetched by that machine since
+    that sender, so `received` and `taken` reach the sender without waiting for its timer. A row made while the
+    receiver is idle reaches it within one pull timer, and the sender's mark says "not fetched by that machine since
     <its last call>" meanwhile. herdr-core's `doc` events are tried in slice 9 as a wake signal to shorten that.
   - **Losing one report loses nothing.** The receiver keeps every report above the number the sender last
     acknowledged, open mark or not, and sends them on every call until they are acknowledged. A report heard twice
@@ -1488,33 +1815,102 @@ third is the Merge gate's, and its hold is a row the moment it exists (G1, G5).
 
 ## Build order
 
-Sixteen tasks, A to P, each its own pull request with the proof named, "Part of #774". They are Codex's tasks, with
-the three additions (token rules, harness adapters, a check that keeps the set small) folded in, and the earlier
-slices' tests kept: the slice table after this one is each task's must-keep list. deep-modules.md's order holds:
-Needs first, Agent state second, Delivery after. Each task deletes the path it replaces.
+**This is the one build order for milestone "4 · Core rebuild".** It replaces the lists that overlapped: this
+file's own task lanes, deep-modules.md's "Top recommendation and order" and each module's "Order" line. Those keep
+what each module and lane is and why its steps come in their order inside it; when to build what is here. It is
+Codex's second round on how Shepherdr reacts ([How Shepherdr reacts](#how-shepherdr-reacts)), with its rows mapped
+onto this file's tasks A to P and slices 1 to 15.
 
-| Task | What it builds | Proof | Needs first | Runs beside |
+- **Each row is one or more pull requests, "Part of #774",** each with its proof. A row's tasks keep their own
+  proofs ([What each task builds](#what-each-task-builds)) and their slices' must-keep tests (the slice table
+  below). Each pull request deletes the path it replaces.
+- **The order is by dependency.** Rows whose files don't meet can land together ([Parallel work](#parallel-work)).
+- **Latency figures are proposed p95 targets** for eligible work on healthy links. Durable commit, delivery attempt,
+  receipt and render are measured apart.
+
+| Row | What it builds | Tasks, slices and module steps | Needs first | Proof |
 |---|---|---|---|---|
-| **A** | **Publish the contract.** `protocol/` read by Python and TypeScript: the registry, the schemas, the profiles; both give the fixtures' answers. A check that keeps the set small: every kind has a reader and a move, every opener a closer, every act a kind, every field a reader (slice 1). Every closed set's enum generated from the schemas into one TypeScript module (`as const` unions) and one Python module (`Enum`/`Literal`), checked in, and a `test_repo.py` rule against raw strings for them ([Closed sets](#closed-sets-enums-from-one-source)) | Both languages play every fixture and give the same answer per step; a kind with no reader, an opener with no closer, or a staff kind to the developer fails the check; CI fails when the generated modules differ from a fresh generation; a raw `"merge"` compared outside them fails `test_repo` | none | B, C, Needs |
-| **B** | **Agent state from events.** One subscription per machine; five states; one list of a task's agents; the prompts table filled from real agents (slice 2) | Slice 2's tests; on throwaway cores with real Claude Code and Codex, each prompt's report recorded | none | A, C |
-| **C** | **Harness adapters.** One interface: start, type in, taken, prompts, wait limit. Claude Code and Codex built; pi and opencode named, held until proven | On throwaway cores: a message typed to each harness is seen taken by evidence 2; a harness with no proven log only reaches evidence 1 and 3; a wait returns before the harness's limit | none | A, B |
-| **D** | **Record before sending, alerts as rows** (slices 3, 4): the outbox and `deliver`, every message an envelope | Slices 3 and 4's tests; a message that fails its schema or the registry is refused before a row is written | A, Needs | — |
-| **E** | **Send safely and confirm** (slices 5, 6) through C's adapters, the typed form, references over the inline limit | Slices 5 and 6's tests, on both harnesses | D, C | F |
-| **F** | **Settle and wait by id** (slice 7): conversations' moves as `kinds.json` has them, waits woken by the record's events, and `shepherdr-task send` for any kind | Slice 7's tests; the fixtures' refusals through the real command; a role added only as a profile sends and is refused as its fixture says | D | E |
-| **G** | **Filter, coalesce, reference** (the token rules) and the budget test | The budget table of [Token rules](#token-rules-only-the-obliged-party-wakes) replayed on a recorded day: every line at or under budget | E, F | H, I, J |
-| **H** | **Protect and fan out decisions** (slice 8): authority, `may_settle`, one answer to everyone | Slice 8's tests; the researcher and advisor fixtures' refusals end to end | E, F, the caller check | G, I, J |
-| **I** | **Project facts and wake on events** (slice 9): news with outcomes, topics, stalls one per cause; the sweep counts misses | Slice 9's tests; the sweep's miss count is 0 on a day's replay | E, F | G, H, J |
-| **J** | **Version task directives:** hold, resume, amend enforced by the scheduler and the Merge gate | `fixtures/control.json` end to end: a held task gets nothing typed, the newest heads-up per fact on resume, a hand-in on an old brief revision can't land | F | G, H, I |
-| **K** | **Review threads by reference:** the packet, the delta, dispositions, the worker's checks | A round 2 packet is the delta; its inline size is under 4,000 characters on the studies' largest review | F, G, the Review ledger | L after |
-| **L** | **Continue the hand-in:** landing answers, sent-back with the check inline, no ready again | `fixtures/review.json` end to end: one ready per candidate | H, K, the Merge gate | — |
-| **M** | **Show and send conversations** (slices 10, 11): one quiet line per conversation, its marks | Slices 10 and 11's tests | H, I | N, O |
-| **N** | **Other machines and asks between projects** (slices 12, 14) | Slices 12 and 14's tests; `fixtures/work-request.json` across two throwaway cores | E, F | M, O |
-| **O** | **Publish Settings' committed changes** (slice 13): Settings' `change` calls `deliver` under the change's own id; Delivery holds only marks; next-turn and coalesced | Slice 13's tests; a setting change starts no turn; a stop between Settings' save and `deliver` sends the change once, from Settings' record, and Delivery's row holds no value | H, I, the Settings module | M, N |
-| **P** | **Teach and retire** (slice 15): the templates teach the acts, the old kinds and paths go | Slice 15's guard test; no template asks for a status line or a second ready | all | — |
+| 1 | **Baseline.** A throwaway timing harness for an answer, a prompt, a task start, a review, a check, a settings change and a reconnect. Test fixtures only. Also the bridge measurement: how the service will read the conversation store ([the rule](#the-conversation-store-sqlite-for-one-aggregate-only)) | — | — | Before numbers, p50 and p95, for each flow, with idle reads and agent turns counted. The bridge path's p95 from commit to render, with the rule's verdict written down: the bridge stays (within 250 ms) or the service reads directly with `bun:sqlite` (over it) |
+| 2 | **The contract.** The eight acts, the schemas, role profiles, transitions and fixtures, read by Python and TypeScript; AsyncAPI describes the interface; the generated enums | A; slice 1 | — | Python and Bun give the same answer on every fixture. A new role uses an existing act and can't grant itself the owner's authority |
+| 3 | **Prepare the modules.** Needs' rule read-only, then its early readers: counts, the task card's visibility, push and Glance. Not the question tray, voice or Radar: they move in row 7, once every open question has a record of its own. After the standalone cutover (decision 7): split the shared engine files, then Effective settings' read declaration. The Start gate's start intent follows the split | Needs step 1, and step 2 up to push and Glance; deep-modules.md's "split first" with the two port files; Effective settings slices 1 to 3; the Start gate's slice 1 | The cutover, for every edit of a shared file | Today's behaviour and saved schedules pass. Each effective value names its source. Needs' counts differ from today's only by named fixes. The tray still pins every unanswered question card and typed ask. A plain `add` starts nothing |
+| 4 | **Agent state.** herdr-core's watch, snapshot and prompt observations, normalized; each harness adapter's declared signals | B and C; slice 2 | The cutover | On Claude Code, Codex, pi and opencode: each one's supported signals recorded. Prompt-to-screen and exit-to-observer latency against row 1. A missed event forced, and recovered from the snapshot |
+| 5 | **Alerts, then the outbox.** Alerts as durable Needs rows. Then the conversation store: the scoped repository, its schema migrator and change log, proven by one real Delivery write through a reader | D; slices 3 and 4; Delivery's first slice | Row 2, and Needs' rule (row 3) | Two alerts at once both survive. A crash before the commit, and one after the commit before the wake: replay finds the row once. A reuse of an id with other contents is refused. An interrupted import runs again and changes nothing |
+| 6 | **The Review ledger, then the Merge gate's foundations.** Verdicts kept by slot and attempt. Pull request and check observation in one budgeted observer. The final verification and the durable landing intent stay in the gate | Review ledger slices 1 to 5; Merge gate slices 1 to 4, `merged(t)` among them; Needs step 3's holds, as the gates return them | The split, and Effective settings (row 3) | Two slots keep two verdicts. A refused review holds. No stale head or base lands. Check-to-screen latency and GitHub requests per hour against row 1 |
+| 7 | **Safe delivery and settlement.** On one side the send gate and its evidence; on the other the conversations' moves, `settle` and `wait-for` by id. Then, with every open question a record carrying its answer target, the question tray, voice and Radar move to `needsOf` | E and F; slices 5 to 7; Needs step 2's last readers; Needs step 3's waits and hand-ups | Row 4 for E; row 5 for both | A prompt that opens before the send holds it. Ambiguous or rotated evidence stays Not yet confirmed. Two answers at once: one wins, and a reconnect returns that same result. Slice 7's review-result and landing-pair cases pass at Delivery's interface on stub ledger ids and a stub `carries`; rows 9 and 10 run them end to end. A question card and a typed ask stay pinned until answered, and an answer reaches the asker with the Assistant down, before the tray moves. Decision 10's repro is a test here |
+| 8 | **Authority, fan-out and wakeups.** Live policy applied; covered questions settled; durable marks published. Keyed reconciliation, the stall display and repair counts wired. The token rules' filter, coalescing and references, with the budget replay | G, H and I; slices 8 and 9; Needs step 4 | Row 7, the caller check, Needs | With the sweep off, one answer wakes every eligible recipient while an unavailable one stays Waiting. A dropped wake is recovered by the sweep and counted. Silence changes only what is shown. A settle reads Who decides as saved at that moment (slice 8's test). The budget table holds on a recorded day |
+| 9 | **Task and review actions.** Revisioned directives in the Start gate. Review requests and results through the ledger, each result owed by the ledger's record until Delivery has it. Scheduler passes move to owners' commits and Agent state as each path is proven | J and K; the Start gate's holds (its slices 2 and 3) | The split, row 4, rows 6 to 8 as each path needs | A stale directive is refused, the right task resumes, and a review result wakes the right worker with the round's delta. A stop after `reviewed` saved the verdict and before `deliver` committed: the worker is still woken, once, under the result's id. Start and result latency measured, with the web service stopped too |
+| 10 | **Continue the hand-in.** Typed landing decisions connected to the Merge gate: `carries`, an approval per exact pair, each decision owed by the gate's record until Delivery has it | L; the Merge gate's slices 5 and 6 | Rows 6 and 8, and row 9's review path | An approval continues the current pair once, with no second ready. A stale or unauthorized approval is refused. A stop between the gate's record and the store's write, for a carried approval and for an open card: the replay makes the current pair's `landing` once, withdraws the old, and never reopens a superseded pair; two moves (A to B to C) during the stop make only C's. A tap on the old pair in the gap is refused and the card redraws on the current pair |
+| 11 | **The page, then the service's sends.** Quiet lines, pinned cards and marks over the WebSocket's revisioned patches and resume; then the old send paths move | M; slices 10 and 11 | Row 8 | **250 ms** p95 commit to render, locally, and the bridge rule applied again on this flow. Phone and desktop, two tabs, a lost response, a stale cursor and a slow tab |
+| 12 | **Other machines, then asks between projects.** herdr-core's links, with receiver-opened catch-up where only that direction works | N; slices 12 and 14 | Rows 7 and 8 | Two throwaway cores converge after an outage, with one-way reachability and a lost receipt. **1 s** p95 commit to peer receipt on a healthy link. With no other traffic, a pull-only receiver finds a first row and resends a lost final receipt on its 15 s pull timer, not the 5-minute sweep. A project ask respects the receiving switch and makes one task on retry |
+| 13 | **Settings' write side, then its travel.** Settings' journal, proposal and undo on Needs first; then the coalesced Delivery marks | Effective settings slices 4 to 6; O; slice 13 | Effective settings and Needs for the writer; row 8 for the travel, and for the authority keys' boundary | A crash between the save and the notice: the newest effective value survives, and each agent is told once. Who decides revoked while a settle runs: the settle commits before the save, or after it under the new value, or is refused; never after the save under the old one. A crash between the save and its copy in the store: a settle is refused until the copy is written. A passive setting change starts no agent turn |
+| 14 | **Retire the old paths.** Outstanding records migrated, commands, templates and fixtures taught, each bypass removed in its owning module, the guards on. Peripheral refreshes converted only where row 1 shows a delay that matters | P; slice 15; Needs step 5 | The replacement for each removal | The six end-to-end setups pass. Guard tests catch old sends, a second writer and an ask read off words. Before and after: latency, idle reads, agent turns and sweep repairs |
 
-**Lanes.** A, B and C start together (and beside Needs), B after the unfork point (below). After D: E and F
-together. After them: G, H, I and J together. Then K, L in order, and M, N, O together. P is last. deep-modules.md
-cites this file's slices by number; each slice's task is in brackets below.
+### Parallel work
+
+- **Rows 1, 2 and the read-only Needs adapter (row 3's first part) start together,** before the cutover.
+- **After the split,** Agent state (row 4) and the Review ledger (row 6) run beside each other: their files don't
+  meet.
+- **In row 7,** the send evidence and the transition checks run beside each other against the agreed repository
+  interface.
+- **The Start gate's directives and the review integration (row 9)** run in their own modules, beside each other.
+- **The page (row 11), other machines (row 12) and Settings' journal (row 13's writer)** run beside each other.
+- **One at a time, always:** edits of Delivery's shared transaction, caller swaps in `service/main.ts` and the
+  scheduler, and changes to the common snapshot types and the task card (deep-modules.md, "Where a slice can't stay
+  in one module's files").
+- **Inside a row, its pull requests stay separate and in order:** the page before the service's sends, the ledger
+  before the Merge gate.
+
+### Where each module's own steps sit
+
+deep-modules.md's lanes say which files each module owns; this table says in which row each of its steps lands.
+
+| Module (deep-modules.md) | Its steps | Row |
+|---|---|---|
+| 1. Needs | Step 1, the rule and the record, read-only; step 2's readers up to push and Glance | 3 |
+| | Step 2's last readers: the question tray, voice and Radar, once each open question has its record | 7 |
+| | Step 3: holds, as the gates return them | 6 (and 9 for the Start gate's) |
+| | Step 3: waits, hand-ups and the Assistant's own question, with `settle` | 7 |
+| | Step 4, the two levels and Handled by Shepherdr | 8 |
+| | Step 5, the guard test | 14 |
+| 2. Agent state | Its slices, as this file's task B | 4 |
+| 3. Review ledger | Slices 1 to 5 | 6 |
+| 4. Delivery | The alert label first, then this file's tasks D to I, M and N | 5, 7, 8, 11, 12 |
+| 5. Merge gate | Slices 1 to 4, `merged(t)` | 6 |
+| | Slices 5 and 6, with `carries` and the approval per pair | 10 |
+| 6. Start gate | Slice 1, the start intent | 3 |
+| | Slices 2 and 3, the holds | 9 |
+| 7. Effective settings | Slices 1 to 3, the read side | 3 |
+| | Slices 4 to 6, the write side and the lean list | 13 |
+| 8. One status rule, 9. One "is it merged" | Inside Needs steps 3 to 5, and Merge gate slice 4 | 6 to 8 |
+| 10. Two ports | Defined in the split | 3 |
+| 11. The ask and the journal | This file's conversations | 7 |
+| 12. The hand-in | Falls out of the ledger and the gate | 10 |
+
+### What each task builds
+
+Each task is its own pull request with the proof named. They are Codex's tasks, with the three additions (token
+rules, harness adapters, a check that keeps the set small) folded in. Their order is the rows above.
+
+| Task | Row | What it builds | Proof |
+|---|---|---|---|
+| **A** | 2 | **Publish the contract.** `protocol/` read by Python and TypeScript: the registry, the schemas, the profiles; both give the fixtures' answers. A check that keeps the set small: every kind has a reader and a move, every opener a closer, every act a kind, every field a reader (slice 1). Every closed set's enum generated from the schemas into one TypeScript module (`as const` unions) and one Python module (`Enum`/`Literal`), checked in, and a `test_repo.py` rule against raw strings for them ([Closed sets](#closed-sets-enums-from-one-source)) | Both languages play every fixture and give the same answer per step; a kind with no reader, an opener with no closer, or a staff kind to the developer fails the check; CI fails when the generated modules differ from a fresh generation; a raw `"merge"` compared outside them fails `test_repo` |
+| **B** | 4 | **Agent state from events.** One subscription per machine; five states; one list of a task's agents; the prompts table filled from real agents (slice 2) | Slice 2's tests; on throwaway cores with real Claude Code and Codex, each prompt's report recorded |
+| **C** | 4 | **Harness adapters.** One interface: start, type in, taken, prompts, wait limit, and each harness's declared signals ([How Shepherdr reacts](#each-harness-adapter-declares-its-signals)). Claude Code and Codex built; pi and opencode named, held until proven | On throwaway cores: a message typed to each harness is seen taken by evidence 2; a harness with no proven log only reaches evidence 1 and 3; a wait returns before the harness's limit |
+| **D** | 5 | **Record before sending, alerts as rows** (slices 3, 4): the conversation store and its change log, the outbox and `deliver`, every message an envelope | Slices 3 and 4's tests; a message that fails its schema or the registry is refused before a row is written |
+| **E** | 7 | **Send safely and confirm** (slices 5, 6) through C's adapters, the typed form, references over the inline limit | Slices 5 and 6's tests, on both harnesses |
+| **F** | 7 | **Settle and wait by id** (slice 7): conversations' moves as `kinds.json` has them, waits woken by the record's events, and `shepherdr-task send` for any kind | Slice 7's tests; the fixtures' refusals through the real command; a role added only as a profile sends and is refused as its fixture says |
+| **G** | 8 | **Filter, coalesce, reference** (the token rules) and the budget test | The budget table of [Token rules](#token-rules-only-the-obliged-party-wakes) replayed on a recorded day: every line at or under budget |
+| **H** | 8 | **Protect and fan out decisions** (slice 8): authority, `may_settle`, one answer to everyone | Slice 8's tests; the researcher and advisor fixtures' refusals end to end |
+| **I** | 8 | **Project facts and wake on events** (slice 9): news with outcomes, topics, stalls one per cause; the sweep counts its repairs | Slice 9's tests; the sweep's repair count is 0 on a day's replay |
+| **J** | 9 | **Version task directives:** hold, resume, amend enforced by the scheduler and the Merge gate | `fixtures/control.json` end to end: a held task gets nothing typed, the newest heads-up per fact on resume, a hand-in on an old brief revision can't land |
+| **K** | 9 | **Review threads by reference:** the packet, the delta, dispositions, the worker's checks | A round 2 packet is the delta; its inline size is under 4,000 characters on the studies' largest review |
+| **L** | 10 | **Continue the hand-in:** landing answers, sent-back with the check inline, no ready again | `fixtures/review.json` end to end: one ready per candidate |
+| **M** | 11 | **Show and send conversations** (slices 10, 11): one quiet line per conversation, its marks, the WebSocket's revisioned patches and resume | Slices 10 and 11's tests |
+| **N** | 12 | **Other machines and asks between projects** (slices 12, 14) | Slices 12 and 14's tests; `fixtures/work-request.json` across two throwaway cores |
+| **O** | 13 | **Publish Settings' committed changes** (slice 13): Settings' `change` calls `deliver` under the change's own id; Delivery holds only marks; next-turn and coalesced | Slice 13's tests; a setting change starts no turn; a stop between Settings' save and `deliver` sends the change once, from Settings' record, and Delivery's row holds no value |
+| **P** | 14 | **Teach and retire** (slice 15): the templates teach the acts, the old kinds and paths go | Slice 15's guard test; no template asks for a status line or a second ready |
+
+deep-modules.md cites this file's slices by number; each slice's task is in brackets below.
 
 **Each slice's must-keep tests** (task in brackets):
 
@@ -1531,7 +1927,7 @@ cites this file's slices by number; each slice's task is in brackets below.
 | 9 | **Held messages go on events.** (I) The tick becomes the sweep; silence has a limit that only shows | A message held for a working agent goes within one event of its rest, with the tick turned off in the test. A send the sweep had to start is counted. A reviewer that stays working, with heartbeats and no sign of progress, shows stalled with "cause unknown" once its limit passes, and its Assistant is told once. A mark Not yet confirmed past its limit shows stalled. On a fake clock, for each row of G7's limits table: one minute under the limit shows no stall, one past shows one, with its cause; an agent starting for longer than its limit shows stalled; a mark held on one cause past that cause's limit does, and a new cause starts its count again. A worker running a silent test for 40 minutes, within its command's own limit, shows "Running <command> since <time>" and no stall; past that limit it shows one. In all of them, nothing is dropped, closed or sent again by the limit |
 | 10 | **The page.** (M) The quiet line per conversation, the marks, the tap drawn at once and rolled back when refused | Demo shots at 390 px and desktop, light and dark, by named click paths: tap, Sending, marks, fold; a refused tap rolls back; an amber line with Send again. A question to the Assistant draws no card and no red dot. An Assistant's `reply` that says "up to you", with no `hand-up`, draws no Needs you row and no red dot. A tap on a Needs you row whose chat is already open scrolls to the asking message and highlights it |
 | 11 | **The service's sends move on.** (M) The developer's chat, held and sent lines through the TypeScript twin | #657's reproductions (a reload mid-send, two tabs, a lost answer) pass through `deliver` and `state` |
-| 12 | **Other machines.** (N) The same row pushed or pulled through `_receive`; received and taken apart; a link down shown | Two throwaway cores: an answer made while the link is down arrives once when it is back; with only one direction reachable it is fetched, once. A row received while its agent is working shows received, not Delivered, on the sender's side. A receiver with no `_receive` gets nothing typed. With only the receiver able to reach the sender: the sender's mark goes received, then Delivered, without the sender ever calling the receiver; a report lost on the way comes with the next call, and a report heard twice changes nothing. With no other traffic: a row made while the receiver is idle with nothing open is fetched at its next sweep; the call carrying the last `taken` report fails, and the next sweep sends it again, its mark already closed on the receiver. A guard test: no send to another machine's terminal |
+| 12 | **Other machines.** (N) The same row pushed or pulled through `_receive`; received and taken apart; a link down shown | Two throwaway cores: an answer made while the link is down arrives once when it is back; with only one direction reachable it is fetched, once. A row received while its agent is working shows received, not Delivered, on the sender's side. A receiver with no `_receive` gets nothing typed. With only the receiver able to reach the sender: the sender's mark goes received, then Delivered, without the sender ever calling the receiver; a report lost on the way comes with the next call, and a report heard twice changes nothing. With no other traffic: a row made while the receiver is idle with nothing open is fetched at its next pull timer (15 s); the call carrying the last `taken` report fails, and the next pull sends it again, its mark already closed on the receiver. A guard test: no send to another machine's terminal |
 | 13 | **Settings travel.** (O) `setting` to running agents with marks, from Settings' committed changes; `proposal` and undo. After the Settings module | A change while a task runs: its agent gets one message, and the page shows which value it runs on. Kill the process after Settings saved the change and before `deliver`: after a restart the value is the new one and each running agent is told once, from Settings' record. Kill it before the save: nothing changed and nobody is told. Two writers on one key: the newer `seq` wins in the file (Settings' rule) and no agent is told the older value. Two changes of one setting while a worker is busy: when it rests it gets one message with the newest value, the older shows Withdrawn, and no older value is typed after a newer one. A project change at revision 5, then the task's own override at revision 1: the task's agent gets the override. A project change under that override sends that agent nothing; removing the override sends it the project's value. Approve, Deny and Don't ask again each close the card once; undo travels as a change |
 | 14 | **Asks between projects ride on it** (N) (agentic.md, Part 1) | agentic.md's own tests, with Delivery's marks as the ask's delivery. An ask to a project whose switch says None: a `declined` record on both sides and nothing typed there. An ask received while the receiving Assistant is not running: both chats show it received and not taken, with since when, and it is typed once when the Assistant is back |
 | 15 | **Delete what is left.** (P) The five stores, the per-feature marks, the old paths, the word list that reads an ask off a reply | The guard test in `test/test_repo.py`: no `hc send`, `hc keys` or herdr-core status read outside the two modules, and no reader that makes a need from an agent's words |
@@ -1542,21 +1938,28 @@ it).
 - **The architecture recheck sets the point for the whole rebuild** ([deep-modules.md, the unfork
   point](deep-modules.md#the-unfork-point)): one last sync, then no more merges, before the first rebuild change to
   a file upstream also changes. That holds here.
-  - Only new files of ours run before it: task A, task C's adapter interface, and task D's alerts as rows
-    (slice 3). Task B swaps calls in upstream's files, so it starts after the point.
-  - In no case later than task D's outbox (slice 4), the first that replaces a send path: Delivery has the highest
+  - Only new files of ours run before it: row 1 (the baseline), row 2 (task A) and row 3's read-only Needs adapter.
+    Row 3's split and row 4's Agent state change upstream's files, so they start after the point.
+  - In no case later than row 5's outbox (slice 4), the first that replaces a send path: Delivery has the highest
     upstream cost of deep-modules.md's strong candidates (its call swaps are in `actions.ts`, `news.py`,
     `machines.py` and `send.js`), and every release after it would be merged against a half-replaced send path.
 - **Until then** every release comes in as today.
-- **From then on** upstream's changelog is read for ideas, and one that touches messages is built as a kind, a rule
-  or a slice here, never merged as a second path. The table of upstream's ideas above is the first such reading.
-- **If the walkthrough sets it later,** tasks D to P still hold. Each then costs the merge work deep-modules.md
+- **From then on** upstream's changelog is read for ideas, harness compatibility fixes first, and one that touches
+  messages is built as a kind, a rule or a slice here, never merged as a second path. The table of upstream's ideas
+  above is the first such reading.
+- **If the walkthrough sets it later,** rows 3 to 14 still hold. Each then costs the merge work deep-modules.md
   counts, at every release, until the point is reached.
 
 ## Where this differs from deep-modules.md
 
-deep-modules.md is not changed by this task. These are the differences its next edit takes in:
+These are the differences deep-modules.md takes in. The two that [How Shepherdr reacts](#how-shepherdr-reacts)
+added are in it already:
 
+- **A need a conversation raises lives with its conversation,** in the conversation store, written in the same
+  transaction as its message. Every other need stays in `t["needs"]` and `needs.json` (deep-modules.md, "Where it
+  is stored, and why").
+- **One build order:** deep-modules.md's lanes and modules stay, and its order defers to this file's
+  [Build order](#build-order).
 - **Agent state gains a fifth word, starting,** and a second call, `watch`. It is fed by events.
 - **Delivery's interface grows from two calls to four:** `deliver` and `state` stay; `settle` and `messagesOf` are
   new. Its `when` argument goes: when a message may go follows from its kind and the send gate.
@@ -1620,6 +2023,10 @@ deep-modules.md is not changed by this task. These are the differences its next 
   ([G9](#g9-the-developers-protections-hold-at-every-send)).
 - `--re` on the commands that change tasks is new. Slice 5 proves a second run changes nothing.
 - The cost in upstream files is deep-modules.md's count, not counted again here.
+- [How Shepherdr reacts](#how-shepherdr-reacts) was read from code and sources, not timed. The cadences in its
+  polling table are the code's nominal intervals; the 250 ms and 1 s targets are proposed; whether the task-command
+  bridge meets 250 ms, and whether SQLite's rollback journal makes the service's reads wait, are row 1's and row 11's
+  measurements. Whether herdr-core's document notices wake reliably across a link is slice 12's.
 - Four pages on receipts and notifications could not be read ([Industry practice](#industry-practice)), and Gas
   Town's launch post.
 
