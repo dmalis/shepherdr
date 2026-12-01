@@ -136,25 +136,40 @@ const HOLD_CLOSES: Partial<Record<Hold, string>> = {
  *  None named: Ready waiting for their Accept */
 function holdsOf(t: Task | undefined): Hold[] {
   if (!t) return ['merge-accept']
-  if (t.settings?.onHold && t.status !== 'ready') return ['on-hold']
   const h = t.settings?.holds
-  const out: Hold[] = [...(t.visionHeld || h?.vision ? ['vision' as const] : []), ...(h?.proof ? ['proof' as const] : []), ...(h?.risk ? ['ban-risk' as const] : [])]
+  const vision: Hold[] = t.visionHeld || h?.vision ? ['vision'] : [], proof: Hold[] = h?.proof ? ['proof'] : []
+  // On hold: its Assistant held its landing (a ban-risk flag); the proof and vision holds landing.py keeps beside it
+  // stay needs of their own (mods/tasks/bin/shepherdr_task/landing.py, "a ban-risk hold is On hold whatever else holds it")
+  if (t.settings?.onHold && t.status !== 'ready') return ['on-hold', ...vision, ...proof]
+  const out: Hold[] = [...vision, ...proof, ...(h?.risk ? ['ban-risk' as const] : [])]
   return out.length ? out : ['merge-accept']
 }
 
-/** one hold's own words, as the task's row says them (web/shared/applies.ts mergeHold, the one owner of those words).
- *  A vision hold known only from visionHeld keeps the task's saved reason (waitsWhy) when it is the only hold;
- *  merge-accept and on-hold keep today's line */
-function holdWhy(hold: Hold, t: Task | undefined, today: string, alone: boolean): string {
-  if (hold === 'vision' && !t?.settings?.holds?.vision) return alone ? t?.waitsWhy || today : 'Waits for your Accept: it changes the vision file'
-  const one = hold === 'proof' ? { proof: true } : hold === 'ban-risk' ? { risk: true } : hold === 'vision' ? { vision: t!.settings!.holds!.vision } : null
-  return (one && t && mergeHold({ holds: one } as Parameters<typeof mergeHold>[0], t)) || today
+/** proof's fixed words, as shepherdr_task/proof_hold.py WHY saves them in waitsWhy */
+const PROOF_SAVED = 'Waits for you to merge it: Proof is on and it has none yet.'
+
+/** one hold's own words. The saved reasons come first: the vision file's words (holds.vision), On hold's line, and
+ *  the task's one saved reason (waitsWhy), which goes to the hold that wrote it: proof's fixed line is proof's; any
+ *  other is the risk hold's when there is one (its reviewer's words, or a legacy hand-in without review), else a vision
+ *  hold's with no words of its own, else the plain Accept's. A hold with no saved words takes the row's generic ones
+ *  (web/shared/applies.ts mergeHold) */
+function holdWhy(hold: Hold, t: Task | undefined, today: string, all: Hold[]): string {
+  const h = t?.settings?.holds, saved = t?.waitsWhy
+  const free = saved && saved !== PROOF_SAVED && saved !== h?.vision ? saved : undefined
+  const owner: Hold | undefined = !free ? undefined : all.includes('ban-risk') ? 'ban-risk' : all.includes('vision') && !h?.vision ? 'vision' : all.includes('merge-accept') ? 'merge-accept' : undefined
+  if (free && hold === owner) return free
+  if (hold === 'vision') return h?.vision ?? 'Waits for your Accept: it changes the vision file'
+  if (hold === 'proof') return saved === PROOF_SAVED ? saved : mergeHold({ holds: { proof: true } } as Parameters<typeof mergeHold>[0], t!)!
+  // a risk hold with no saved words: never called a risky change, which a hand-in without review isn't
+  if (hold === 'ban-risk') return 'Waits for you to merge it'
+  return today
 }
 
-/** a hold's id: a vision hold is the head it holds (a new head on the same hand-in is a new need the person hasn't
- *  seen, deep-modules.md "The record"); every other Accept hold is its hand-in. Either way it stays when a sibling
- *  hold on the same head clears */
-const holdId = (hold: Hold, a: Action, t: Task | undefined) => `hold:${hold}:${a.task}:${hold === 'vision' && t?.visionHeld?.head ? t.visionHeld.head : a.since}`
+/** a hold's id: a vision hold is the pair it holds, head and base (a new head, or a new base, is a new need the person
+ *  hasn't seen; deep-modules.md "The record"); every other Accept hold is its hand-in. Either way it stays when a
+ *  sibling hold on the same head clears */
+const holdId = (hold: Hold, a: Action, t: Task | undefined) =>
+  `hold:${hold}:${a.task}:${hold === 'vision' && t?.visionHeld?.head ? `${t.visionHeld.head}..${t.visionHeld.base}` : a.since}`
 
 /** the facts today's action gives the rule, or null when it is no need (a chat's ask read off its words). A review
  *  action is read in needsOf, one record per hold */
@@ -230,7 +245,7 @@ export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): N
         const facts: RuleFacts = { source: 'hold', hold, ...(hold === 'ban-risk' ? { up: 'asked' as const } : {}) }
         const r = rule(facts)
         if (r) out.push({ id: holdId(hold, a, t), source: 'hold', hold, ...(facts.up ? { up: facts.up } : {}), ...(a.task ? { task: a.task } : {}),
-          place: a.place, ...(a.chat ? { chat: a.chat } : {}), ...r, why: holdWhy(hold, t, a.what, all.length === 1), since: a.since, closes: CLOSES.hold, card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) })
+          place: a.place, ...(a.chat ? { chat: a.chat } : {}), ...r, why: holdWhy(hold, t, a.what, all), since: a.since, closes: CLOSES.hold, card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) })
       }
       continue
     }

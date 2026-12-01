@@ -241,16 +241,52 @@ describe("round 1's findings, as cases", () => {
     expect(compareWithToday(proof, {}, NOW).differences).toEqual([])
   })
 
-  test('a vision hold names the head it holds: a new head is a new need, a sibling clearing keeps it, its saved reason stays', () => {
+  test('a vision hold names the pair it holds: a new head or base is a new need, a sibling clearing keeps it, its saved reason stays', () => {
     const why = 'Waits for your Accept: it changes the project’s vision file.'
     const held = (head: string, holds: object) => snapOf({ tasks: [task('A', { status: 'ready', needsAt: T0, waitsWhy: why, visionHeld: { head, base: 'b' }, settings: { holds } as Task['settings'] })] })
     // as the demo's SHOP-12: only visionHeld and the saved reason
-    expect(needsYou(held('h1', {}), {}, NOW).map((n) => [n.id, n.hold, n.why])).toEqual([['hold:vision:A:h1', 'vision', why]])
+    expect(needsYou(held('h1', {}), {}, NOW).map((n) => [n.id, n.hold, n.why])).toEqual([['hold:vision:A:h1..b', 'vision', why]])
     expect(compareWithToday(held('h1', {}), {}, NOW).differences).toEqual([])
     // the merge guard parks a new head on the same hand-in: a new need
-    expect(needsYou(held('h2', {}), {}, NOW).map((n) => n.id)).toEqual(['hold:vision:A:h2'])
+    expect(needsYou(held('h2', {}), {}, NOW).map((n) => n.id)).toEqual(['hold:vision:A:h2..b'])
+    // the base moves, the head stays: a new pair to accept, a new need
+    const rebased = snapOf({ tasks: [task('A', { status: 'ready', needsAt: T0, waitsWhy: why, visionHeld: { head: 'h1', base: 'b2' } })] })
+    expect(needsYou(rebased, {}, NOW).map((n) => n.id)).toEqual(['hold:vision:A:h1..b2'])
     // a proof hold beside it on h1, then cleared: the vision hold's id stays
-    expect(needsYou(held('h1', { proof: true }), {}, NOW).map((n) => n.id)).toEqual(['hold:proof:A:1000000000', 'hold:vision:A:h1'])
+    expect(needsYou(held('h1', { proof: true }), {}, NOW).map((n) => n.id)).toEqual(['hold:proof:A:1000000000', 'hold:vision:A:h1..b'])
+  })
+
+  test('mixed holds each keep their saved words, not the generic ones', () => {
+    const waived = 'Waits for you to merge it: one of its reviewers was skipped on your word.'
+    const s = snapOf({ tasks: [task('A', { status: 'ready', needsAt: T0, waitsWhy: waived, visionHeld: { head: 'h', base: 'b' }, settings: { holds: { vision: 'VISION.md changed: Who it is for', proof: true, risk: true } } as Task['settings'] })] })
+    expect(needsYou(s, {}, NOW).map((n) => [n.hold, n.why])).toEqual([
+      ['ban-risk', waived],
+      ['proof', 'Waiting for proof'],
+      ['vision', 'VISION.md changed: Who it is for'],
+    ])
+    // a vision hold known only from visionHeld, beside a proof hold whose fixed line is the saved one: each its own
+    const pair = snapOf({ tasks: [task('A', { status: 'ready', needsAt: T0, waitsWhy: 'Waits for you to merge it: Proof is on and it has none yet.', visionHeld: { head: 'h', base: 'b' }, settings: { holds: { proof: true } } as Task['settings'] })] })
+    expect(needsYou(pair, {}, NOW).map((n) => [n.hold, n.why])).toEqual([
+      ['proof', 'Waits for you to merge it: Proof is on and it has none yet.'],
+      ['vision', 'Waits for your Accept: it changes the vision file'],
+    ])
+  })
+
+  test('a risk hold with no saved words is not called a risky change; the plain Accept keeps its saved reason', () => {
+    const legacy = snapOf({ tasks: [task('A', { status: 'ready', needsAt: T0, settings: { holds: { risk: true } } as Task['settings'] })] })
+    expect(needsYou(legacy, {}, NOW).map((n) => [n.hold, n.why])).toEqual([['ban-risk', 'Waits for you to merge it']])
+    const plain = snapOf({ tasks: [task('A', { status: 'ready', needsAt: T0, waitsWhy: 'Waits for your Accept: its checks are green.' })] })
+    expect(needsYou(plain, {}, NOW).map((n) => [n.hold, n.why])).toEqual([['merge-accept', 'Waits for your Accept: its checks are green.']])
+  })
+
+  test('On hold keeps the proof and vision holds landing keeps beside it, each a need of its own', () => {
+    const s = snapOf({ tasks: [task('A', { status: 'need', visionHeld: { head: 'h', base: 'b' }, settings: { onHold: 'Its Assistant held it: a ban-risk flag', onHoldAt: T0, holds: { vision: 'VISION.md changed', proof: true } } as Task['settings'] })] })
+    expect(needsYou(s, {}, NOW).map((n) => [n.id, n.hold, n.why])).toEqual([
+      ['hold:on-hold:A:1000000000', 'on-hold', 'Its Assistant held it: a ban-risk flag'],
+      ['hold:proof:A:1000000000', 'proof', 'Waiting for proof'],
+      ['hold:vision:A:h..b', 'vision', 'VISION.md changed'],
+    ])
+    expect(compareWithToday(s, {}, NOW).differences).toEqual([{ kind: 'count', key: 'review:A:1000000000', today: 1, needs: 3, fix: 'each-hold-its-own-need' }])
   })
 
   test("a task on another machine (its id carries the machine's name) pairs its holds by its own id", () => {
