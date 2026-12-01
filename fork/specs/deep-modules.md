@@ -63,7 +63,7 @@ This plan uses the codebase-design vocabulary:
 - **Solution:** the deep module, its one interface in words, what moves behind it, what gets deleted.
 - **Benefits**
 - **Upstream cost:** upstream commits in 60 days to the files a slice would touch, from `git log upstream/main
-  --since=60.days --oneline -- <file> | wc -l` over both the current folder and the old `herdr_task/` one. Per
+  --since=60.days --oneline -- <file> | wc -l` over both the current folder and its name before the 3.2.27 rename. Per
   FORK.md "Cheap to carry", the lower the better. A new fork-only file costs 0. An upstream file costs its number
   even when the slice only swaps a call in it.
 - **Strength:** Strong, Worth exploring or Speculative.
