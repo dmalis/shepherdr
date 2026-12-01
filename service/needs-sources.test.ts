@@ -5,6 +5,7 @@
 import { expect, test } from "bun:test";
 import { attend } from "./attention.ts";
 import { alertsOf } from "./push.ts";
+import { waitOf } from "./wait-record.ts";
 import { yours } from "../web/shared/attention.ts";
 import { waiting } from "../web/shared/alerts.ts";
 import { moreActions, needsItems } from "../web/shared/needs-open.ts";
@@ -43,7 +44,10 @@ test("a task On hold for the person is under Needs you, in the count, the badge 
   expect(x.shown).toEqual([1, 1, 1, 1, 1]);
   expect(yours(x.snap)[0]).toMatchObject({ id: `review:SHOP-1:${HOLD.onHoldAt}`, owner: "you", kind: "review", card: "review:SHOP-1" });
   // its notice says why it is held, never "Finished"
-  expect([...alertsOf(x.snap).values()].find((a: any) => a.tag === "SHOP-1")).toMatchObject({ body: HOLD.onHold });
+  const note: any = [...alertsOf(x.snap).values()].find((a: any) => a.tag === "SHOP-1");
+  expect(note).toMatchObject({ body: HOLD.onHold });
+  // and it only opens its card: no Merge on the notice, which couldn't hold to the commit it was held at (onHoldHead)
+  expect([note.actions, note.accept]).toEqual([undefined, undefined]);
   // without the hold it is Working, and nothing counts
   expect(surfaces(snapOf({ tasks: [task("SHOP-1", { state: "ready" })] })).shown).toEqual([0, 0, 0, 0, 0]);
 });
@@ -80,4 +84,17 @@ test("a question a paused task asked before its pause stays under Needs you", ()
   const x = surfaces(snapOf({ tasks: [pausedTask()], needs: [q] }));
   expect(x.shown).toEqual([1, 1, 1, 1, 1]);
   expect(nowGroups(x.snap.tasks).find((g) => g.name === "Needs you")!.tasks.map((t: any) => t.id)).toEqual(["SHOP-5"]);
+});
+
+test("a wait handed up to the person before their Stop stays under Needs you while paused", () => {
+  // the record as shepherdr_task/wait_record.py keeps it open over the Stop, read by the service as next.ts does
+  const raw = { id: "w1", gen: 1, kind: "reply", first: PAUSED_AT - 20 * min, deadline: PAUSED_AT - 15 * min, up: { at: PAUSED_AT - 15 * min, what: "Which port?", lead: "w1" } };
+  const wait = waitOf({ wait: raw }, "stopped", true).wait;
+  expect(wait?.up?.what).toBe("Which port?");
+  const x = surfaces(snapOf({ tasks: [pausedTask({ wait })] }));
+  expect(x.shown).toEqual([1, 1, 1, 1, 1]);
+  expect(yours(x.snap)[0]).toMatchObject({ id: "wait:w1", card: "handup:w1", up: "asked" });
+  // settled, or never handed up: the pause holds it, as before
+  expect(waitOf({ wait: { ...raw, up: { ...raw.up, settled: PAUSED_AT } } }, "stopped", true).wait).toBeUndefined();
+  expect(waitOf({ wait: { ...raw, up: undefined } }, "stopped", true).wait).toBeUndefined();
 });

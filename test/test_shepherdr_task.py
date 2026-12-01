@@ -9406,7 +9406,7 @@ class TaskFlow(unittest.TestCase):
         self.commands.cmd_switch(self.args(space=None, agent="claude", argv=None, parent=None, keep=False))
         self.assertEqual(got, ["sp-a"])  # none given: the old agent's own space
 
-    def switch_events(self, me=None, state="working", when_idle=False):
+    def switch_events(self, me=None, state="working", when_idle=False, argv='["claude", "--model", "opus"]'):
         """cmd_switch with the old agent t1 on session S1: what it ran, in order."""
         self.live = [{"address": "t1", "status": {"state": state}, "labels": {"shepherdr.task.space": "sp-a"}}]
         self.task["agents"] = [{"address": "t1", "agent": "claude", "argv": ["claude"], "at": 1, "session": "S1"}]
@@ -9426,7 +9426,7 @@ class TaskFlow(unittest.TestCase):
         if me:
             env["HC_TERMINAL_ID"] = me
         with self.mock.patch.dict(os.environ, env, clear=True):
-            self.commands.cmd_switch(self.args(space=None, agent=None, argv='["claude", "--model", "opus"]', parent=None,
+            self.commands.cmd_switch(self.args(space=None, agent=None, argv=argv, parent=None,
                                                keep=False, when_idle=when_idle))
         return events
 
@@ -9475,6 +9475,24 @@ class TaskFlow(unittest.TestCase):
         self.assertEqual([e[0] for e in events], ["run", "launch"])
         self.assertIsNone(events[1][2])  # no "carry on" nudge
         self.assertEqual((self.task["stopped_by"], self.task["stopped_at"], self.task["stopped_turns"]), ("you", 5, {}))
+
+    def test_a_paused_task_moved_to_another_agent_holds_its_handoff_till_it_resumes(self):
+        """dmalis/shepherdr#756 (review): Claude to Codex starts a new session, whose handoff was its first message: a
+        turn that ended the pause. Now the new agent starts with none, and the handoff waits, held for the task, sent
+        once the person carries it on (asks.held_back)."""
+        import shepherdr_task.news as news
+        held = []
+        self.patch(news, "hold", lambda address, text, **k: held.append((address, text, k)))
+        self.task.update(stopped_by="you", stopped_why="Stopped by you", stopped_at=5, stopped_turns={"t1": 4})
+        events = self.switch_events(state="idle", argv='["codex"]')
+        self.assertEqual([e[0] for e in events], ["run", "launch"])
+        self.assertEqual(events[1][1:], (None, None))  # a new session, with no first message
+        [(address, text, k)] = held
+        self.assertEqual(address, "t2")
+        self.assertEqual(k["for_task"], self.store.key(self.task))
+        self.assertEqual(k["keep_ms"], news.TASK_KEEP_MS)
+        self.assertTrue(text)  # its handoff, kept whole
+        self.assertEqual(self.task["stopped_by"], "you")
 
     def test_chat_picker_resumes_the_idle_session_without_a_new_message(self):
         events = self.switch_events(state="idle", when_idle=True)
@@ -16213,6 +16231,24 @@ class Next32(unittest.TestCase):
                 self.mock.patch.object(tick, "now", lambda: self.task(1)["stopped_at"] + 60000):
             tick.stopped_pass(report)
         self.assertNotIn("stopped_by", self.task(1))
+
+    def test_a_conflict_found_while_paused_stays_on_it_till_it_resumes(self):
+        """dmalis/shepherdr#756: its pull request's poll found a conflict while the person paused it: no news to its
+        Assistant and no new wait (the Stop comes first); once resumed, the conflict is a wait as ever."""
+        import shepherdr_task.news as news
+        import shepherdr_task.wait_record as wr
+        self.begun()
+        self.agent("idle", turn=4)
+        self.change(stopped_by="you", stopped_why="Stopped by you.", stopped_at=1, stopped_turns={"t9": 4},
+                    attention="It conflicts with main", attention_at=1)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(1)
+            v, event, _ = news.news_state(s, t, list(self.live))
+            self.assertEqual((v["needs"], v.get("stopped_by"), event), ("stopped", "you", None))
+            self.assertIsNone(wr.inferred(v))  # nothing for the wait tracker to record
+            self.commands.clear_stopped(t)  # resumed
+            v, event, _ = news.news_state(s, t, list(self.live))
+            self.assertEqual((v["needs"], event, wr.inferred(v)), ("attention", "waiting", "attention"))
 
     def test_a_quick_turn_between_looks_still_clears_it(self):
         self.begun()

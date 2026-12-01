@@ -205,6 +205,10 @@ def task_status(task, live, helpers=()):
     # agent is told and takes it up; until then the task reads as it would without it.
     if task.get("attention") and now() - (task.get("attention_at") or 0) < GRACE_MS:
         return task_status({**task, "attention": None}, live, helpers)
+    # dmalis/shepherdr#756: the person's Stop comes first. What Herdr finds while the task is paused stays on it (its
+    # card says so: service/model.ts stopped_kept), with no new wait and no news to its Assistant until it resumes.
+    if st == "running" and task.get("stopped_by") == "you" and not carried_on(task, live, states):
+        return "needs", "stopped", task.get("stopped_why") or STOPPED
     # What Herdr found that stops it (failing checks, a conflict): Needs you, unless its agent is
     # already on it (on_it()); then it is Working, with its agent's own status line.
     if task.get("attention") and not on_it(task, live):
@@ -257,6 +261,11 @@ def task_status(task, live, helpers=()):
     # agent still running, or its fresh status line says it waits on CI or a review: Working, its
     # status line shown, unless its last message asks the person something.
     if live and own_work(task, live):
+        return "working", None, None
+    # dmalis/shepherdr#756: a command its worker runs (a test run, a build: read from the process tree only,
+    # running_cmd.py) is work whatever its agent's own status reads, until that command's own limit (news.stall_of)
+    from .running_cmd import running
+    if live and running(live):
         return "working", None, None
     # Just gone quiet (SHEP-133): still Working for GRACE_MS, as its agent often ends a turn a
     # moment before it says ready or takes up the next thing on its own.

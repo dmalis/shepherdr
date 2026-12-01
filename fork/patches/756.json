@@ -11,9 +11,13 @@
     "mods/tasks/bin/shepherdr_task/held_marks.py",
     "mods/tasks/bin/shepherdr_task/running_cmd.py",
     "mods/tasks/bin/shepherdr_task/ghnews.py",
+    "mods/tasks/bin/shepherdr_task/agents.py",
+    "mods/tasks/bin/shepherdr_task/wait_record.py",
     "core/tasks.js",
+    "docs/agents-and-terms.md",
     "service/person-asks.ts",
     "service/actions.ts",
+    "service/wait-record.ts",
     "service/applies.ts",
     "service/main.ts",
     "service/next.ts",
@@ -49,6 +53,7 @@
     "web/plugins/open-asks/card.test.tsx",
     "web/shared/view.test.ts",
     "web/shared/task-filter.test.ts",
-    "web/plugins/tasks/views.test.tsx"
+    "web/plugins/tasks/views.test.tsx",
+    "test/test_wait_record.py"
   ]
 }

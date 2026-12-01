@@ -11,6 +11,7 @@ Code's Bash tool and Codex both run commands as `<shell> -c <command>`), later t
 servers start with it and are no command (#946). Under Codex's code-mode host, its commands count the same.
 """
 import os
+import re
 import shlex
 
 from .base import SHELLS, now, run
@@ -37,8 +38,46 @@ def command_of(args):
             cmd = shlex.split(cmd[at + 6:])[0]
         except (ValueError, IndexError):
             pass
-    cmd = " ".join(cmd.split())
-    return (cmd[:WORDS - 1] + "…" if len(cmd) > WORDS else cmd) or None
+    return label(cmd)
+
+
+def label(cmd):
+    """A command's safe words for the row and the Assistant: its program and the plain words after it, stopping at
+    the first that could carry a secret (an `X=...` setting, a quoted or spaced word, a long run of letters and
+    digits like a key or token) or at the shell's next step (|, ;, &&). Its first step that isn't a `cd`, and leading
+    settings (`API_KEY=... bun test`) dropped. A command's arguments never leave the machine whole."""
+    try:
+        words = shlex.split(cmd)
+    except ValueError:
+        words = cmd.split()
+    steps, step = [], []
+    for w in words + [";"]:
+        if w in STEPS:
+            if step:
+                steps.append(step)
+            step = []
+        else:
+            step.append(w)
+    words = next((s for s in steps if s[0] != "cd"), steps[0] if steps else [])
+    while words and "=" in words[0] and not words[0].startswith("-"):
+        words.pop(0)  # FOO=bar before the program
+    out = []
+    for w in words[:LABEL_WORDS]:
+        if not SAFE_WORD.fullmatch(w) or "=" in w or _keylike(w):
+            break
+        out.append(w)
+    text = " ".join(out)
+    return (text[:WORDS - 1] + "…" if len(text) > WORDS else text) or None
+
+
+LABEL_WORDS = 6
+STEPS = {"&&", "||", ";", "|", "&"}
+SAFE_WORD = re.compile(r"[A-Za-z0-9._/:@+,~-]+")
+
+
+def _keylike(w):
+    """a word that could be a key or token: 20 or more characters with letters and digits, no path in it"""
+    return len(w) >= 20 and "/" not in w and any(c.isdigit() for c in w) and any(c.isalpha() for c in w)
 
 
 def running(live):

@@ -281,7 +281,8 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
   // stopped on an error or a limit) is Shepherdr's; with no Shepherdr running in its space, it is the person's at once.
   // One that says nothing of whose it is stays the person's, as before this list: nothing that may need them is hidden.
   for (const t of snap.tasks) {
-    if (!open(t) || t.status !== 'need' || theirs.has(t.id) || t.stopped?.by === 'you') continue
+    // dmalis/shepherdr#756: except a wait already handed up to the person before their Stop: it stays where it was
+    if (!open(t) || t.status !== 'need' || theirs.has(t.id) || (t.stopped?.by === 'you' && !(t.wait?.up && !t.wait.up.settled))) continue
     const n = inferred.get(t.id)
     // fork "Needs you 6a": the wait as shepherdr-task keeps it where it happens (its id, first seen and deadline: a new
     // question is a new one, a restart keeps them); a source that keeps none yet, keyed by the task's own facts

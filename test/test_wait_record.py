@@ -113,6 +113,17 @@ class WaitLifecycle(unittest.TestCase):
         self.task["state"] = "done"
         self.assertEqual(self.run_pass({"status": "done", "needs": None, "why": None})["outcome"]["how"], "gone")
 
+    def test_a_wait_handed_up_before_the_persons_stop_stays_open_while_paused(self):
+        """dmalis/shepherdr#756: the person's Stop pauses only new waits; one already theirs stays where it was."""
+        self.start()
+        w = self.run_pass({"status": "needs", "needs": "reply", "why": "Which port?"}, began=1000)
+        w["up"] = {"at": 5, "what": "Which port?", "lead": w["id"]}  # handed up (hand_up.py)
+        paused = self.run_pass({"status": "needs", "needs": "stopped", "why": "Stopped by you.", "stopped_by": "you"})
+        self.assertEqual((paused["id"], paused.get("outcome")), (w["id"], None))
+        # settled: the Stop pauses it as any other
+        paused["up"]["settled"] = 9
+        self.assertEqual(self.run_pass({"status": "needs", "needs": "stopped", "why": "Stopped by you.", "stopped_by": "you"})["outcome"]["how"], "paused")
+
     def test_back_within_a_moment_is_the_same_wait(self):
         self.start()
         reply = {"status": "needs", "needs": "reply", "why": "Which colour?"}

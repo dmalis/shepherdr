@@ -67,12 +67,13 @@ def stall_of(task, v, live):
     p = task.get("progress") or {}
     said = isinstance(p.get("left"), (int, float)) and p.get("at")
     eta, gone = (p["left"] // 60000, (now() - p["at"]) // 60000) if said else (0, 0)
-    if now() - last >= QUIET_MS or said and gone > eta + max(eta, 20):
-        # dmalis/shepherdr#756: a command its worker runs (a test run, a build) is work until its own limit
-        cmd = running_cmd.running(live)
-        if cmd:
+    # dmalis/shepherdr#756: a command its worker runs (a test run, a build) is work until its own limit, which counts
+    # apart from the quiet timer: its agent's own words meanwhile never hide a command past it
+    cmd = running_cmd.running(live)
+    if cmd:
+        if now() - last >= QUIET_MS or said and gone > eta + max(eta, 20):
             v["running"] = {"cmd": cmd["cmd"], "since": cmd["since"]}  # the row says so (core/tasks.js)
-            return running_cmd.stall(cmd)
+        return running_cmd.stall(cmd)
     if now() - last >= QUIET_MS:
         return f"quiet:{last}", f"went quiet: nothing for {(now() - last) // 60000} min"
     if said and gone > eta + max(eta, 20):

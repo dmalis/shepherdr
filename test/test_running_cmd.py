@@ -61,7 +61,7 @@ class StallOf(unittest.TestCase):
         self.ps = ps([AGENT, MCP, TEST_RUN, TEST_CHILD])
         self.assertIsNone(self.stall())
         found = running_cmd.running(self.live)
-        self.assertEqual(found["cmd"], "cd test && python3 -m unittest test_shepherdr_task 2>&1 | tail -'5'")
+        self.assertEqual(found["cmd"], "python3 -m unittest test_shepherdr_task")
         self.assertEqual(found["since"], int((AGENT_AT + 600) * 1000))
         # what its row says (core/tasks.js: "Running <command> since <time>"), kept by news_pass on the task
         v = {"status": "working"}
@@ -100,6 +100,48 @@ class StallOf(unittest.TestCase):
         self.assertTrue(self.stall()[0].startswith("quiet:"))
 
 
+class StatusPath(unittest.TestCase):
+    """dmalis/shepherdr#756 (review): through news_state on a real task list (Next32's: agents and hc faked). A worker
+    quiet at its prompt while its command runs reads Working, not "Waits for a reply"; a command past its own limit is
+    a stall even when its agent wrote a minute ago."""
+    run_cmd, task, add, agent, begun, change = (th.Next32.run_cmd, th.Next32.task, th.Next32.add, th.Next32.agent,
+                                                 th.Next32.begun, th.Next32.change)
+
+    def setUp(self):
+        th.Next32.setUp(self)
+        self.ps = ps([AGENT, MCP, TEST_RUN, TEST_CHILD])
+        self.clock = int((AGENT_AT + 600) * 1000) + 30 * 60000
+        from shepherdr_task import agents, output
+        for mod, name, value in ((running_cmd, "run", lambda args, **kw: SimpleNamespace(stdout=self.ps)),
+                                 (running_cmd, "now", lambda: self.clock), (news, "now", lambda: self.clock),
+                                 (agents, "now", lambda: self.clock), (agents, "settling", lambda live: False),
+                                 (news, "activity", lambda task, live: self.clock - 60000),
+                                 (news, "starting", lambda task: False), (agents, "starting", lambda task: False),
+                                 (output, "own_work", lambda *a, **k: False)):
+            p = mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.begun()
+        self.agent("idle", turn=4, foreground={"name": "claude", "pid": 100})
+
+    def state(self):
+        from shepherdr_task.store import Store, locate
+        with Store(locate(self.folder)) as s:
+            v, event, stall = news.news_state(s, s.find(1), list(self.live))
+        return v["status"], v["needs"], stall
+
+    def test_quiet_at_its_prompt_with_its_command_running_is_working(self):
+        self.assertEqual(self.state(), ("working", None, None))
+        self.ps = ps([AGENT, MCP])  # the command ended: its rest is a wait again
+        self.assertEqual(self.state()[:2], ("needs", "reply"))
+
+    def test_a_command_past_its_limit_is_a_stall_though_its_agent_wrote_a_minute_ago(self):
+        self.clock = int((AGENT_AT + 600) * 1000) + running_cmd.CMD_MAX_MS + 60_000
+        status, _, stall = self.state()
+        self.assertEqual(status, "working")
+        self.assertEqual(stall[0], f"command:{int((AGENT_AT + 600) * 1000)}")
+
+
 class CommandOf(unittest.TestCase):
     def test_words(self):
         self.assertEqual(running_cmd.command_of("/bin/zsh -lc npm run build"), "npm run build")
@@ -108,6 +150,20 @@ class CommandOf(unittest.TestCase):
         self.assertIsNone(running_cmd.command_of("/bin/bash -l script.sh"))
         long = running_cmd.command_of("/bin/sh -c " + "x" * 200)
         self.assertEqual(len(long), running_cmd.WORDS)
+
+    def test_a_secret_in_its_arguments_never_reaches_the_row(self):
+        """Only its program and plain words are kept: it is saved on the task, shown in the app and, past its limit,
+        told to the project's Assistant."""
+        key = "sk-ant-api03-AbC123dEf456GhI789"
+        for cmd, said in ((f"OPENAI_API_KEY={key} bun test core", "bun test core"),
+                          (f"curl -H 'Authorization: Bearer {key}' https://x.test", "curl -H"),
+                          (f"tool --token={key} run", "tool"),
+                          (f"tool --token {key} run", "tool --token"),
+                          (f"cd web && npm run build | tail -5", "npm run build"),
+                          (f"echo {key}", "echo")):
+            got = running_cmd.command_of(f"/bin/bash -c {cmd}")
+            self.assertEqual(got, said, cmd)
+            self.assertNotIn("AbC123", got)
 
 
 if __name__ == "__main__":
