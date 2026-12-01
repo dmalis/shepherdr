@@ -1849,6 +1849,19 @@ export interface FeedbackRow {
       task (attach), already open (comment), may be fixed already (held), maybe the same as one of a few (maybe), or new
       (post); why, in plain words. File it… is the person's own Yes, which posts it as a new issue whatever it says */
   gate?: FeedbackGate
+  /** dmalis/shepherdr#370: the issue or task that fixes it (shepherdr-task feedback --fixed-by, or its task's ready): it
+      shows under Filed, being fixed while its task isn't done or its issue is open, fixed once one of them is */
+  tie?: FeedbackTie
+}
+
+export interface FeedbackTie {
+  state: 'fixing' | 'open' | 'done'
+  /** its issue's last read on GitHub failed */
+  failed?: true
+  /** done: the task itself is done (its issue may close first, or after) */
+  task?: { title: string; done?: true }
+  /** read: GitHub's state as last read (open, or closed for a reason); absent: not read from GitHub yet */
+  issue?: { number: number; url: string; title?: string; open?: true; closed?: 'completed' | 'not_planned' | 'other' }
 }
 
 export interface FeedbackGate {

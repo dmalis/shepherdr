@@ -28,8 +28,9 @@ ISSUE = re.compile(r"https://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/issues/
 
 def issue_of(p):
     """The issue a problem follows, as (repo, number, url): what was followed or filed (a comment's issue, not the
-    comment), else None."""
-    for u in ((p.get("outcome") or {}).get("url"), p.get("url")):
+    comment), else None. A row tied to an issue that fixes it (#370, feedback_tie) follows that one."""
+    from .feedback_tie import tie_url
+    for u in (tie_url(p), (p.get("outcome") or {}).get("url"), p.get("url")):
         m = ISSUE.match(str(u or ""))
         if m:
             return m.group(1), int(m.group(2)), f"https://github.com/{m.group(1)}/issues/{m.group(2)}"
@@ -41,7 +42,9 @@ def followed(p, d=None):
     its origin's offers on, and not yet said to work."""
     if not isinstance(p, dict) or not issue_of(p):
         return False
-    filed = p.get("state") == "filed" or p.get("decision") == "following" or (p.get("post") or {}).get("state") == "posted"
+    from .feedback_tie import tie_url
+    filed = p.get("state") == "filed" or p.get("decision") == "following" or (p.get("post") or {}).get("state") == "posted" \
+        or bool(tie_url(p))  # tied to the issue that fixes it (#370)
     works = (p.get("tried") or {}).get("result") == "works"
     return filed and p.get("decision") != "declined" and not works and feedback_on(p.get("space"), d)
 

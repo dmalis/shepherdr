@@ -1025,7 +1025,8 @@ def cmd_ready(args):
         handed = vision.handed_in(before, t, mark=not (refused or gone_tree))
     if refused:
         raise Fail(refused)
-    with open_store(args) as s:
+    saved = AfterSave(open_store(args))   # dmalis/shepherdr#370: its Feedback ties only once this hand-in is saved
+    with saved as s:
         t = s.find(args.id)
         superseded(t, handed["wrote"].get("ready_try"))   # dmalis/shepherdr#635: a newer ready saved meanwhile
         # Its review is the agent's own, as its brief's Settings block says (shepherdr-task starts no
@@ -1049,6 +1050,9 @@ def cmd_ready(args):
                 watch_main(s, t, (gone.get("mergeCommit") or {}).get("oid"))
                 update_main(s, t)
             finish(s, t, even_if_busy=True)
+            # merged: only a pull request confirmed merged here (gone); "its work is already in main" keeps the task's issues
+            pr_merged = bool(gone) and (t.get("pr") or {}).get("number") == gone.get("number")
+            saved.then.append(lambda: feedback_tie_at_ready(s, t, merged=pr_merged))
             v = view(s, t)
             how = f"pull request #{gone['number']} is merged" if gone else f"its work is already in {t.get('base') or 'main'}"
             say(args, v, f"{s.name(t)}: {how}; done.")
@@ -1076,6 +1080,7 @@ def cmd_ready(args):
             for k in ("review", "auto_merge", "waits_why"):
                 t.pop(k, None)
             finish(s, t, even_if_busy=True, quiet=True)
+            saved.then.append(lambda: feedback_tie_at_ready(s, t))
             v = view(s, t)
             say(args, v, closed_words(s, t, policy))
             return
@@ -1084,6 +1089,8 @@ def cmd_ready(args):
         except (Unsaid, issue_link.Unlinked) as e:
             raise vision.unsaved(s, t, handed, e) or e   # dmalis/shepherdr#581, #635: nothing of this hand-in kept
         t.pop("ready_base", None)   # dmalis/shepherdr#635: this hand-in went through: the one a later refusal goes back to
+        if not msg.startswith(f"{s.name(t)} {READY_BUT}"):
+            saved.then.append(lambda: feedback_tie_at_ready(s, t))
         # Its own background work still running (SHEP-148): the task shows Working until it ends.
         # #1093: named, and Codex's only while something of its own really runs (ended ones never listed)
         mine = next((k for k in live_agents(s.key(t)) if k.get("address") == me), None) if me else None
@@ -1107,6 +1114,35 @@ def cmd_ready(args):
 
 
 REVIEWED = ("report", "pass", "changes")  # a recorded review round (report: the agent's own reviewed)
+
+
+class AfterSave:
+    """dmalis/shepherdr#370: a task list whose `then` steps run only once its save went through (never on a refusal,
+    an error or a save that failed: what the list didn't keep, nothing else records)."""
+
+    def __init__(self, store):
+        self.store, self.then = store, []
+
+    def __enter__(self):
+        return self.store.__enter__()
+
+    def __exit__(self, kind, *rest):
+        out = self.store.__exit__(kind, *rest)   # a failed save raises here: no step runs
+        if kind is None:
+            for step in self.then:
+                step()
+        return out
+
+
+def feedback_tie_at_ready(s, t, merged=False):
+    """dmalis/shepherdr#370: a hand-in that went through and was saved (a pull request, already merged, or nothing to
+    merge) ties the Feedback rows its brief names to it and its one issue (merged: as its pull request's description on
+    GitHub says); never in ready's way (the Assistant can still tie them)."""
+    try:
+        from .feedback_tie import at_ready
+        at_ready(s, t, github(s), gh, merged=merged)
+    except Exception:
+        pass
 
 
 def rounds_used(t):

@@ -11,7 +11,7 @@ import { PaneFrame } from '@client/App.tsx'
 import { Btn, Cnt, cx, Empty, Hd, I, useGrow } from '@client/ui.tsx'
 import type { FeedbackList, FeedbackMatch, FeedbackRow, Place, Snapshot } from '@shared/types.ts'
 import { everything, isEverything, machineLabel, spaceLabel } from '@shared/view.ts'
-import { backWords, cameBackWords, doneWords, elsewhereWords, filedWords, followingWords, fromAction, fromBox, gateNote, gateWords, LATER, lockWords, lookUrl, machineWords, matchWords, metaOf, newerWords, offWords, chatOfSpace, outcomeWords, postWords, sectionsOf, shipWords, spaceOfChat, tryable, tryWords, unknownOn, W, writeUpText } from './words.ts'
+import { backWords, cameBackWords, doneWords, elsewhereWords, filedWords, followingWords, fromAction, fromBox, gateNote, gateWords, LATER, lockWords, lookUrl, machineWords, matchWords, metaOf, newerWords, offWords, chatOfSpace, outcomeWords, postWords, sectionsOf, shipWords, spaceOfChat, tieWords, tryable, tryWords, unknownOn, W, writeUpText } from './words.ts'
 import { openFileIt, sendPost } from './confirm.tsx'
 // fork #163: the page's look comes with the page, when it is first opened (page.ts)
 import './feedback.css'
@@ -111,6 +111,22 @@ function GateView({ r }: { r: FeedbackRow }) {
   )
 }
 
+/** a tied row's status (#370): the task or issue that fixes it and how far it is, as GateView says a verdict's, the
+ *  issue's title linked; it stands for GitHub's side (OutcomeView), which it already says */
+function TieView({ t, failed }: { t: NonNullable<FeedbackRow['tie']>; failed?: boolean }) {
+  const w = tieWords(t)
+  return (
+    <>
+      <p className={cx('fb-st', w.fixed && 'fixed')}>
+        <I n={w.icon} c="s16" />
+        <span>{w.lead}{w.link && <a className="fb-ml" href={w.link.url} target="_blank" rel="noreferrer">{w.link.text}</a>}{w.tail}</span>
+      </p>
+      {/* "this is the last it showed": once a read went through (before that, the line itself says it couldn't be read) */}
+      {failed && (t.issue?.open || t.issue?.closed) && <p className="fb-note">{W.trackFailed}</p>}
+    </>
+  )
+}
+
 /** a filed row's status on GitHub (slice 5), as GitHub's notifications and Linear's synced issues show theirs: a mark
  *  and the state in words, a duplicate's canonical issue linked; under it, when GitHub couldn't be reached since */
 function OutcomeView({ o }: { o: NonNullable<FeedbackRow['outcome']> }) {
@@ -137,7 +153,7 @@ function ShipView({ r, on = '' }: { r: FeedbackRow; on?: string }) {
     <>
       {w ? (
         <p className={cx('fb-st', w.fixed && 'fixed')}><I n={w.icon} c="s16" /><span>{w.text}</span></p>
-      ) : r.outcome && <OutcomeView o={r.outcome} />}
+      ) : r.outcome && !r.tie && <OutcomeView o={r.outcome} />}
       {w && r.outcome?.failed && <p className="fb-note">{W.trackFailed}</p>}
       {t && <p className="fb-try"><span className="fb-k">{W.tryIt}</span> {t}</p>}
       {ask && r.ship?.unknown && !r.ship.here && <p className="fb-note">{on ? unknownOn(on) : W.unknown}</p>}
@@ -243,7 +259,7 @@ function RowView({ r, snap, now, note: setNote, leaving, leave }: { r: FeedbackR
     )
   }
   const note = r.section === 'later' ? backWords(r.until, now)
-    : r.section === 'filed' ? filedWords(r)
+    : r.section === 'filed' ? (r.tie ? '' : filedWords(r))
     : r.section === 'fixed' ? ''
     : r.off ? offWords(where)
     : r.section === 'found' && (o.why || !to) && !r.readOnly ? elsewhereWords(where, o.why, to ? (isEverything(snap, to.id) ? 'Everything' : spaceLabel(snap, to.id)) : '', on) : ''
@@ -263,6 +279,7 @@ function RowView({ r, snap, now, note: setNote, leaving, leave }: { r: FeedbackR
         {r.section === 'found' && !r.off && <GateView r={r} />}
         {r.section === 'found' && !r.off && <CheckView r={r} busy={!!busy} onFollow={(m) => void run('follow', () => follow(r, m), true)} />}
         {note && <p className={cx('fb-note', r.off && 'off')}>{note}</p>}
+        {r.section === 'filed' && r.tie && <TieView t={r.tie} failed={(!!r.tie.failed || !!r.outcome?.failed) && !shipWords(r, on)} />}
         {(r.section === 'filed' || r.section === 'fixed') && !postWords(r) && <ShipView r={r} on={on} />}
         {lock && <p className="fb-st fb-lock"><I n={r.readOnly === 'stale' ? 'clock' : 'info'} c="s16" /><span>{lock}</span></p>}
         <div className="fb-acts">{btns()}</div>
