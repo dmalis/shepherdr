@@ -1815,7 +1815,7 @@ export interface FeedbackRow {
       task (attach), already open (comment), may be fixed already (held), maybe the same as one of a few (maybe), or new
       (post); why, in plain words. File it… is the person's own Yes, which posts it as a new issue whatever it says */
   gate?: FeedbackGate
-  /** dmalis/shepherdr#370: the issue or task that fixes it (herdr-task feedback --fixed-by, or its task's ready): it
+  /** dmalis/shepherdr#370: the issue or task that fixes it (shepherdr-task feedback --fixed-by, or its task's ready): it
       shows under Filed, being fixed while its task isn't done or its issue is open, fixed once one of them is */
   tie?: FeedbackTie
 }

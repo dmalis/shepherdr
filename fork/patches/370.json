@@ -2,6 +2,7 @@
   "issue": 370,
   "name": "a Feedback row tied to the issue or task that fixes it leaves Found (feedback --fixed-by, and ready ties its brief's keys)",
   "files": [
+    "test/flow/differences/370.json",
     "mods/tasks/bin/shepherdr_task/feedback_tie.py",
     "mods/tasks/bin/shepherdr_task/feedback.py",
     "mods/tasks/bin/shepherdr_task/feedback_track.py",
