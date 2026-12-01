@@ -124,6 +124,8 @@ test('its choices sit beside their lines on a wide card, under them on a narrow 
   expect(css).toMatch(/@container rvcard \(max-width:420px\)\{[^@]*\.holdch\{grid-template-columns:minmax\(0,1fr\)/)
   expect(css).toContain('.app.phone .holdch{grid-template-columns:minmax(0,1fr)')
   expect(css).toContain('.card.holdcard>.holdr{white-space:pre-line}')
+  // on touch the reply link's row starts below the last choice's touch pad, so that button keeps a finger's 44 px
+  expect(css).toMatch(/\.app\.tap \.card\.holdcard>\.holdre\{[^}]*margin-block:calc\([^;]*\+ \(var\(--hit\) - var\(--btn\)\) \/ 2\)/)
 })
 
 test('the demo’s ?case=more has two hold cards that recommend different things', () => {
