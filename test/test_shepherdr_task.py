@@ -22985,6 +22985,53 @@ class ScheduleFold(unittest.TestCase):
         self.assertEqual(len(self.started), 2)
         self.assertIn('the task "Third" was merged', self.task(self.started[1][0])["prompt"])
 
+    def stopped(self, ref, at, **kw):
+        """Its run's task as the tick keeps it once no agent of its own runs (stopped_pass)."""
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(ref).update(**{"alive": False, "stopped_by": "error", "stopped_why": "Its agent is no longer running.",
+                                  "stopped_at": at, **kw})
+            s.dirty = True
+
+    def test_a_run_whose_worker_is_gone_past_the_stall_limit_no_longer_holds_its_merges(self):
+        """dmalis/shepherdr#739: a run whose agent died held every merge after it folded forever (the install's check,
+        which takes over a dead run, was never asked). Past the stall limit, never sooner, never a run the person or its
+        plan's limit stopped, an agent alive or a provider's pause, they go through the check as one run that says
+        whose work it takes over. The dead run's task is left as it is."""
+        self.auto("add", title="Install", prompt="Install it.", on="merged", fold=True, check="echo install")
+        self.merge("First")
+        first = self.started[0][0]
+        self.merge("Second")
+        self.merge("Third")
+        self.assertEqual(len(self.started), 1)  # its run is open: folded
+        t0 = int(__import__("time").time() * 1000)
+        stall = self.au.STALL_MS
+        self.stopped(first, t0)
+        self.round(t0 + stall - 60_000)
+        self.assertEqual(len(self.started), 1)  # not yet the stall limit
+        for held in ({"stopped_by": "you"}, {"stopped_by": "limit"}, {"alive": True}, {"stopped_by": None}):
+            self.stopped(first, t0, **held)
+            self.round(t0 + stall + 60_000)
+            self.assertEqual(len(self.started), 1, held)
+        self.stopped(first, t0)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.data["automations"][0].update(paused=True, last_error={"kind": "provider", "message": "Paused", "at": t0})
+            s.dirty = True
+        self.auto("resume", id="1")  # the person resumes it: the provider's stop no longer holds
+        self.assertEqual(len(self.started), 1)
+        self.round(t0 + stall + 60_000)
+        self.assertEqual(len(self.started), 2)
+        p = self.task(self.started[1][0])["prompt"]
+        for title in ("Second", "Third"):
+            self.assertIn(f'the task "{title}" was merged', p)
+        self.assertIn("The schedule's check found:\ninstall", p)
+        self.assertIn(f'This run takes over from the run "Install" (its key, for commands only: {first}), whose agent '
+                      'stopped at', p)
+        self.assertIn("(Its agent is no longer running) and never came back", p)
+        self.assertEqual(self.task(first)["state"], "running")  # left as it is, shown stalled
+        self.assertIsNone(self.schedule().get("folded"))
+        self.merge("Fourth")  # the new run is open: folded behind it, not behind the dead one
+        self.assertEqual(len(self.started), 2)
+
     def test_no_fold_starts_what_was_folded(self):
         self.auto("add", title="Install", prompt="Install it.", on="merged", fold=True)
         self.merge("First")

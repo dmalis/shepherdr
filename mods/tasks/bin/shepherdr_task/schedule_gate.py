@@ -16,7 +16,9 @@
   check failed twice is still run once a check works, without a run for every failure of an outage.
 - **One run at a time** (`--fold`): while the schedule's last run is open (its task queued, scheduled or running),
   what sets it off is kept (`folded`); one run starts when that run ends, naming every reason (GitHub Actions'
-  concurrency, Jenkins' queue). The first one starts at once.
+  concurrency, Jenkins' queue). The first one starts at once. A run whose worker is gone (run_gone: no agent of its own
+  for the stall limit, not the person's stop or its plan's limit, no provider's pause) no longer holds it
+  (dmalis/shepherdr#739): the next run starts, its brief naming the run it takes over from.
 
 - **A gap between runs** (`--gap <minutes>`, dmalis/shepherdr#469): at most one run that starts a task in that many
   minutes, as a throttle's trailing edge. What sets it off sooner is kept (`spaced`) and goes as one run once the gap
@@ -141,11 +143,50 @@ def earliest(*at):
     return min(at) if at else None
 
 
+def last_run(a):
+    """This schedule's last run that added a task, or None."""
+    return next((r for r in reversed(a.get("runs") or []) if r.get("task") and not r.get("error")), None)
+
+
 def run_open(s, a):
-    """Whether this schedule's last run that added a task is still open."""
+    """Whether this schedule's last run that added a task is still open: a run whose worker is gone (run_gone) is not."""
     from .automations import run_ended
-    r = next((r for r in reversed(a.get("runs") or []) if r.get("task") and not r.get("error")), None)
-    return bool(r) and run_ended(s, r) in OPEN
+    r = last_run(a)
+    return bool(r) and run_ended(s, r) in OPEN and not run_gone(s, a, r)
+
+
+def run_gone(s, a, r):
+    """dmalis/shepherdr#739: the run's task when its worker is gone, so --fold stops waiting behind it; else None.
+    Working, no agent of its own running (`alive`) and stopped for STALL_MS (automations' stall limit) by something
+    other than the person or its plan's limit, its schedule not paused by a provider's stop (pause_restricted_schedule).
+    Never while its agent runs or waits on someone. Its task stays as it is, shown stalled with its cause; the next
+    run's brief names it (took_over)."""
+    from . import automations
+    try:
+        n = int(str(r.get("task") or "").rsplit("-", 1)[-1])
+    except ValueError:
+        return None
+    t = next((t for t in s.data.get("tasks") or [] if t.get("id") == n), None)
+    if not t or t.get("state") != "running" or t.get("alive") is True:
+        return None
+    if not t.get("stopped_by") or t["stopped_by"] in ("you", "limit"):
+        return None
+    if a.get("paused") and (a.get("last_error") or {}).get("kind") == "provider":
+        return None
+    at = t.get("stopped_at")
+    if not isinstance(at, (int, float)) or automations.now() - at < automations.STALL_MS:
+        return None
+    return t
+
+
+def took_over(s, t):
+    """The brief line of a run that starts while the last one's worker is gone (run_gone)."""
+    at = datetime.datetime.fromtimestamp(t["stopped_at"] / 1000)
+    why = " ".join(str(t.get("stopped_why") or "").split())[:200]
+    return (f"This run takes over from the run {s.name(t)} (its key, for commands only: {s.ref(t)}), whose agent "
+            f"stopped at {at:%H:%M}"
+            + (f" ({why.rstrip('.')})" if why else "") + " and never came back. Its task is left as it is. Look at what "
+            "it already did (its branch, pull request and notes) before doing anything again, so nothing is done twice.")
 
 
 def gate(s, a, whys, report):
@@ -193,6 +234,10 @@ def gate(s, a, whys, report):
             first = earliest(first, f.get("since"))
             whys = [tuple(w) for w in f["whys"]] + whys
             s.dirty = True
+        r = last_run(a)
+        left = run_gone(s, a, r) if whys and r else None
+        if left:
+            whys = whys + [(whys[-1][0], took_over(s, left))]  # its why once (joined), the takeover in the brief
     if a.get("spaced") and not a.get("gap"):
         f = a.pop("spaced")
         first = earliest(first, f.get("since"))

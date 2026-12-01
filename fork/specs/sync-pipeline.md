@@ -151,7 +151,10 @@ calls `fire`). The serial point is ours:
   guess, and a run with no schedule stays the person's. A done, missing or gone owner is taken over: with an unfinished
   phase this run resumes it, and merges recorded for the owner (`pending`) stay recorded until this run's `settle`
   pins a tip that holds them. So a merge queued behind a run whose worker died is installed by the next schedule
-  run, the "Install each merge" check starting one for it. The run record (its path, merge and sync branch) becomes this
+  run, the "Install each merge" check starting one for it. Its `--fold` holds merges while the dead run's task still
+  reads Working, so the scheduler stops waiting behind a run whose worker has been gone for its stall limit (30
+  minutes; `schedule_gate.run_gone`, the same reading plus that time) and asks the check, whose run's brief names the
+  run it takes over from; the dead run's task stays as it is, shown stalled. The run record (its path, merge and sync branch) becomes this
   run's, and the merge's review gate reads the rounds of the run that recorded the sync branch's head.
 - The lease is let go at the end of a run whose phase is final (`healthy`, `rolled-back`, `held`), never on
   `installing`, `rolling-back` or `broken`.
