@@ -732,5 +732,177 @@ class FinalCheckTwo(Base):
         self.assertIn("baseRefName", ghbatch.PR)
 
 
+class AskedOnce(Base):
+    """dmalis/shepherdr#730, asked once (fork/specs/last-mile.md "Asked once"): a landing answer binds to the findings it
+    answered, an ordered commit gets its decision once, the Assistant's own words settle a worker's "hand in?", and
+    the next step and the review left are said up front."""
+    must_fix_used = ShepherdrDecides.must_fix_used
+
+    def side(self, path, words):
+        """Commit a tests-or-docs file: the commit."""
+        full = os.path.join(self.wt, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "a") as f:
+            f.write(words + "\n")
+        self.git(self.wt, "add", "-A")
+        self.git(self.wt, "commit", "-q", "-m", words)
+        return self.git(self.wt, "rev-parse", "HEAD")
+
+    def worker_asks(self, q="Hand in?"):
+        self.task["ask"] = {"id": "w" * 16, "q": q, "choices": [], "at": 1}
+        return self.task["ask"]
+
+    # 1: an answer binds to the findings it answered
+    def test_a_tests_or_docs_commit_keeps_the_answer_and_a_product_commit_asks_only_what_it_changed(self):
+        a = self.must_fix_used()
+        self.decide("follow-up", "Say fixed on the error page too")
+        b = self.side("test/test_login.py", "a test for the error page")
+        self.assertIsNone(self.ready(), "a tests-only commit: the answer holds, no second request")
+        self.side("docs/login.md", "how the login says fixed")
+        self.assertIsNone(self.ready(), "docs only: the same")
+        self.assertIsNone(landing.current(self.store, self.task, self.head()), "nor does the merge guard wait")
+        c = self.commit("a product change after the answer")
+        why = self.ready()
+        self.assertIn("so Shepherdr decides", why, "product code changed: asked again")
+        q = self.task["ask"]["q"]
+        self.assertIn(f"git diff {a[:12]}..{c[:12]}", q)
+        self.assertIn("its product files: login.txt", q)
+        self.assertIn("changes product code", q)
+        self.assertNotIn("the login still says broken", q, "never the old findings, answered already")
+        self.assertNotIn("test_login.py", q.split("its product files:")[1])
+        self.assertNotEqual(self.task["ask"]["landing"], b)
+
+    def test_an_open_request_carries_over_a_tests_only_commit(self):
+        a = self.must_fix_used()
+        wid = self.task["ask"]["id"]
+        self.side("tests/login.test.js", "the test")
+        self.assertIn(f"wait {wid}", self.ready(), "the same request, never a second")
+        self.assertEqual(self.task["ask"]["landing"], a)
+        self.decide("merge")
+        self.assertIsNone(self.ready(), "its answer speaks for the tests-only commit after it")
+
+    def test_a_kept_decision_waits_for_the_new_commits_checks(self):
+        from shepherdr_task import merge_guard
+        self.must_fix_used()
+        self.task["ask"]["landing_checks"] = True
+        self.decide("merge")
+        b = self.side("test/test_login.py", "a test")
+        v = {"baseRefName": "main", "headRefOid": b, "statusCheckRollup": [{"name": "t", "status": "IN_PROGRESS"}]}
+        self.assertEqual(landing.view_hold(self.task, v), merge_guard.RUNNING, "its checks were never seen")
+
+    # 2: a commit ordered comes back once, after it
+    def test_a_fix_asked_for_comes_back_once_after_it_and_not_for_its_tests(self):
+        self.must_fix_used()
+        self.decide("fix", "Say fixed on the error page")
+        self.side("test/test_login.py", "a test first")
+        self.assertIn("asked for one targeted fix", self.ready(), "its fix isn't made yet: no request")
+        c = self.commit("the one fix")
+        self.assertIn("so Shepherdr decides", self.ready())
+        ask = self.task["ask"]
+        self.assertIn("the one targeted fix asked for on", ask["q"])
+        self.assertNotIn("Findings:", ask["q"])
+        self.assertEqual(ask["choices"], ["Merge", "Merge and file a follow-up", "Put it on hold"])
+        self.side("test/test_login.py", "its test")
+        self.ready()
+        self.assertEqual(self.task["ask"]["id"], ask["id"], "once: a test after the fix asks nothing more")
+        self.assertEqual(self.task["ask"]["landing"], c)
+
+    def test_the_assistants_words_that_order_a_commit_are_the_one_fix(self):
+        self.must_fix_used()
+        self.task["ask"]["outcome"] = {"how": "replaced"}
+        a = self.worker_asks("The login fix: hand in or fix the error page too?")
+        note = landing.plain(self.store, self.task, a, "Fix the error page copy, then hand in as is.", "assistant")
+        self.assertIn("the one targeted fix", note)
+        self.assertIn("asked for one targeted fix", self.ready())
+        self.commit("the error page copy")
+        self.assertIn("so Shepherdr decides", self.ready(), "the ordered commit gets its decision once")
+        self.assertEqual(self.task["ask"]["choices"][-1], "Put it on hold", "never a second fix")
+
+    # 3: the Assistant's plain answer to its worker's own question
+    def test_hand_in_as_is_settles_the_workers_own_question(self):
+        self.round(MUST)
+        b = self.commit("the last fix")
+        a = self.worker_asks()
+        self.assertIsNone(landing.plain(self.store, self.task, a, "Hand it in as is.", "agent"), "never an agent's words")
+        self.assertIsNone(landing.plain(self.store, self.task, a, "Don't hand it in as is.", "assistant"))
+        self.assertIsNone(landing.plain(self.store, self.task, a, "Sounds good.", "assistant"))
+        note = landing.plain(self.store, self.task, a, "Yes: hand it in as is.", "assistant")
+        self.assertIn("merges as it is", note)
+        self.assertEqual(self.task["landing_decision"]["head"], b)
+        self.assertIsNone(self.ready(), "no second wait for the same decision")
+        self.assertNotEqual(self.task["ask"].get("landing"), b)
+
+    def test_as_is_with_a_must_fix_left_files_it_as_a_follow_up(self):
+        a = self.round(MUST)
+        note = landing.plain(self.store, self.task, self.worker_asks(), "Ready as is", "assistant")
+        self.assertIn("filed as a follow-up: 1. major: the login still says broken.", note)
+        self.assertEqual(self.task["landing_decision"]["answer"], "follow_up")
+        self.assertEqual(self.task["follow_ups"][0]["head"], a)
+        self.assertIsNone(self.ready())
+
+    def test_plain_words_decide_nothing_while_rounds_are_left_or_shepherdr_doesnt_decide(self):
+        self.rounds = 2
+        self.round(MUST)
+        self.assertIsNone(landing.plain(self.store, self.task, self.worker_asks(), "Hand in as is", "assistant"))
+        self.rounds = 1
+        self.use("ask")
+        self.assertIsNone(landing.plain(self.store, self.task, self.worker_asks(), "Hand in as is", "assistant"))
+        self.assertNotIn("landing_decision", self.task)
+
+    # 4: the next step up front
+    def test_the_next_step_is_said_before_readys_checks(self):
+        self.rounds = 2
+        self.commit("work")
+        self.assertIn("Next: a review round", landing.next_words(self.store, self.task))
+        self.assertIn("isn't reviewed", landing.ready_first(self.store, self.task, self.wt, self.head()))
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], MUST)
+        self.reviewed()
+        self.assertIsNone(landing.ready_first(self.store, self.task, self.wt, self.head()), "ready's own words for a must-fix")
+        self.commit("the fix")
+        self.reviewed()
+        self.answer(self.task["review_launches"][-1], MUST)
+        self.reviewed()
+        self.assertIn("your Assistant decides its landing first", landing.next_words(self.store, self.task))
+        self.assertIsNone(landing.ready_first(self.store, self.task, self.wt, self.head()), "rounds used: ready opens it")
+        self.ready()
+        self.assertIn("your Assistant's landing decision (wait", landing.next_words(self.store, self.task))
+
+    def test_ready_says_a_round_is_due_before_it_fetches_or_asks_github(self):
+        self.rounds = 2
+        self.commit("work")
+
+        def fetched(*a, **k):
+            raise AssertionError("ready fetched or asked GitHub before saying a round is due")
+        args = argparse.Namespace(id="SHEP-1", json=False, folder=None, summary="Done", details=None, pr=None,
+                                  issue=None, vision=None, proof=None, agents_md=None, nothing=False, told=None)
+        with mock.patch.object(commands, "own_core_check", lambda: None), \
+                mock.patch.object(commands, "collision", fetched), \
+                mock.patch.object(commands, "ready_words", lambda a: ("Done", None)), \
+                mock.patch.object(commands.pr_body_file, "take", lambda a: None), \
+                mock.patch.object(commands.issue_link, "refusal", fetched):
+            with self.assertRaises(Fail) as e:
+                commands.cmd_ready(args)
+        self.assertIn("isn't reviewed", str(e.exception))
+        # and a status line says it too
+        with mock.patch.object(commands, "own_core_check", lambda: None), \
+                mock.patch.object(commands, "live_agents", lambda key: []):
+            commands.cmd_status(argparse.Namespace(id="SHEP-1", json=False, folder=None, text="Handing in", done=90,
+                                                   left="5m"))
+        v, text = self.said[-1]
+        self.assertIn("Next: a review round", text)
+        self.assertIn("Next: a review round", v["next"])
+
+    # 5: what review the task has left, in its question to the Assistant
+    def test_a_question_says_what_review_is_left(self):
+        from shepherdr_task import news
+        self.round(MUST)
+        self.worker_asks("Hand in or fix the copy?")
+        words = news.typed_words(self.store, self.task, "")
+        self.assertIn("Review: all 1 round used; no final check; if it isn't fully green then, its landing is yours", words)
+        self.rounds = 3
+        self.assertIn("Review: 2 of 3 rounds left; no final check", news.typed_words(self.store, self.task, ""))
+
+
 if __name__ == "__main__":
     unittest.main()

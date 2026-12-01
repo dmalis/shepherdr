@@ -23200,6 +23200,28 @@ class TypedAsks(unittest.TestCase):
         for w in words:
             self.assertIn(w, str(e.exception))
 
+    def test_the_assistants_words_that_name_the_landing_settle_it_with_the_answer(self):
+        """dmalis/shepherdr#730, asked once: the Assistant's own words to its worker's question go to landing.plain,
+        which keeps them as the landing decision when they name it ("hand in as is"), and its note rides along."""
+        import shepherdr_task.landing as landing
+        seen = []
+
+        def plain(s, t, a, text, by):
+            seen.append((a["id"], text, by))
+            return "(Shepherdr took this as its landing decision.)"
+        wid = self.ask("Hand in?")["wait"]
+        self.me = {"shepherdr.role": "coordinator"}
+        with self.mock.patch.object(landing, "plain", plain):
+            self.answer(wid, "Hand it in as is.")
+        self.assertEqual(seen, [(wid, "Hand it in as is.", "assistant")])
+        self.assertIn("Hand it in as is. (Shepherdr took this as its landing decision.)", self.held[-1][1])
+        self.me = {}
+        wid = self.ask("Anything else?")["wait"]
+        self.me = {"shepherdr.role": "coordinator"}
+        with self.mock.patch.object(landing, "plain", plain):
+            self.answer(wid, settled=True)
+        self.assertEqual(len(seen), 1, "--settled names nothing")
+
     def test_an_ask_opens_its_typed_wait_at_once(self):
         out = self.ask(choice=["Rename", "Keep"])
         t = self.task(self.ref)

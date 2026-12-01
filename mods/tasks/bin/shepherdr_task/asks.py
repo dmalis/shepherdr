@@ -239,6 +239,14 @@ def cmd_answer(args):
                 text = land_answer(s, t, args.wait, land, text,
                                    "assistant" if me.get("shepherdr.role") == "coordinator" else
                                    "person" if by_person(args) else "agent")
+            elif text and not decided and a and a.get("id") == args.wait:
+                # dmalis/shepherdr#730, asked once: words to its worker's own question that name how it lands ("hand
+                # in as is", or a commit to make) are that decision, so ready opens no second wait for it
+                from .landing import plain
+                from .vision_hold import by_person
+                note = plain(s, t, a, text, "assistant" if me.get("shepherdr.role") == "coordinator" else
+                             "person" if by_person(args) else "agent")
+                text = f"{text} {note}" if note else text
             if on_hidden:
                 # feedback 5e26511521: its worker's typed ask, open while another wait (a conflict, failing checks)
                 # holds the task's wait record: answered by its own id, that other wait left as it is

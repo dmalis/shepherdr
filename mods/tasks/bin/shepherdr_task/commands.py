@@ -870,6 +870,11 @@ def cmd_ready(args):
                 # dmalis/shepherdr#388: an unreadable HEAD was kept as "" and refused as "this task's work isn't reviewed"
                 raise Fail(f"Ready couldn't read the newest commit in {wt} (git rev-parse HEAD: {err or 'no answer'}). "
                            "Fix that, then run ready again.")
+            # dmalis/shepherdr#730, asked once: a review round still due is said up front, before the fetch and GitHub
+            from .landing import ready_first
+            first = None if stack.stacked(t) else ready_first(s, t, wt, t["head"])
+            if first:
+                raise Fail(first)
             # #1403: its base, another task's branch, merged (squash too, its branch maybe deleted): it moves onto that
             # branch's base first, only its own commits rebased there, rather than a pull request into a branch that's gone
             gone = stack.merged_base(s, t) if stack.stacked(t) and not (t.get("pr") or {}).get("number") else None
@@ -1524,7 +1529,14 @@ def cmd_status(args):
     # Every status gives the time left, a rough guess beats none (SHEP-13): one without it asks for it.
     if left is None:
         note += " Add --left with your best guess of the time left (like 20m) to every status."
-    say(args, {**v, "cut": shown != text, **({"queued": True} if queued else {})}, f"{s.name(t)}: {shown}"
+    # dmalis/shepherdr#730, asked once: the next step said up front when it is a review round or a landing decision,
+    # read after the list is let go (git only, nothing written)
+    from .landing import next_words
+    nxt = next_words(s, t) if t.get("state") == "running" else None
+    if nxt:
+        note += f" {nxt}"
+    say(args, {**v, "cut": shown != text, **({"queued": True} if queued else {}), **({"next": nxt} if nxt else {})},
+        f"{s.name(t)}: {shown}"
         + (f" · {args.done}%" if args.done is not None else "")
         + (f" · ~{minutes(round(left / 60000))} left" if left is not None else "") + "." + note)
 
