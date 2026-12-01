@@ -66,12 +66,13 @@ export const WRITES = [
   "send", "held-now", "held-drop", "react", "answer", "trust-tip", "secret", "secret-saved", "stop", "stop-job", "restart", "agent-update", "agent-restart", "assistant-close", "assistant-reset", "read", "keys", "text", "model", "effort", "call", "recap",
   // tasks: the review card (Mark as done [and merge]), Start task, Start a follow-up, the row's menu
   "accept", "close", "delete", "archive", "reopen", "task-start", "task-resume", "follow-up", "task-rename", "task-urgent", "task-move", "schedule", "pause", "pin",
-  // fork Needs you 6b: a hand-up's choice sent, its hand-up taken back
-  "task-handup-settled",
+  // dmalis/shepherdr#731: a hand-up card's pick (or its Retry), claimed once for every task it holds, and its Don't send.
+  // The service does the rest itself (fork #617's choice on each task's wait, fork Needs you 6b's take-back)
+  "handup-answer", "handup-drop",
   // dmalis/shepherdr#576: I checked GitHub, on an earlier merge queue entry's card
   "task-queue-checked",
-  // fork #617: a used-up review's card choice (Add a review round, Turn Final check off), an agent's requested change confirmed or kept
-  "task-decide", "task-override",
+  // an agent's requested change confirmed or kept
+  "task-override",
   // dmalis/shepherdr#730: an On hold card's One more review round
   "task-review-more",
   // dmalis/shepherdr#756: an Assistant's own question card answered (a choice or its own words)
