@@ -196,5 +196,24 @@ describe("the demo's days: Needs' counts differ from today's only by named fixes
         expect(c.differences.filter((d) => d.fix === null)).toEqual([])
         for (const d of c.differences) expect(Object.keys(FIXES)).toContain(d.fix!)
       }
+      // every need of the person's has a row to open: its task's (one Needs you lists), else its chat's
+      const held = tasksNeedingYou(s, {}, now)
+      for (const n of needsYou(s, {}, now)) expect(n.task ? held.has(n.task) : !!n.chat).toBe(true)
     })
+})
+
+describe("issue #829's must-adds for this row", () => {
+  test("a status line is never a need: a working task whose worker's line asks something raises nothing", () => {
+    const s = snapOf({ tasks: [task('A', { report: { msg: 'Which database do you want?' } as Task['report'] })] })
+    expect(needsOf(s, {}, NOW)).toEqual([])
+    expect(compareWithToday(s, {}, NOW).differences).toEqual([])
+  })
+
+  test('a blocked command on a working task is a need of the person\'s, and holds the task', () => {
+    // its agent stopped on its own permission prompt while the task's status still says Working
+    const s = snapOf({ tasks: [task('A')], needs: [{ id: 'perm-1', chat: 'A/worker', place: 'shop', task: 'A', at: T0, text: 'Allow rm -rf build/?' } as Need] })
+    expect(needsYou(s, {}, NOW).map((n) => [n.id, n.source, n.task, n.why])).toEqual([['need:A/worker:perm-1', 'prompt', 'A', 'Allow rm -rf build/?']])
+    expect([...tasksNeedingYou(s, {}, NOW)]).toEqual(['A'])
+    expect(compareWithToday(s, {}, NOW).differences).toEqual([])
+  })
 })
