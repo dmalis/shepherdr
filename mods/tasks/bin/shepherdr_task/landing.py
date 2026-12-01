@@ -474,12 +474,14 @@ def diff_words(s, t, head, reviewed):
 CARRIES = ("merge", "follow_up", "hold")   # the answers a tests-or-docs commit keeps; a fix asked for gets its own
 TEST_DIRS = {"test", "tests", "__tests__", "testing", "spec"}
 DOC_DIRS = {"docs", "doc"}
+SPEC_DIRS = {"specs"}   # a specs folder's documents (this repo's fork/specs/*.md); its other files are code
 DOC_EXT = (".md", ".mdx", ".rst", ".adoc")
 
 
 def side_file(path):
-    """A path that is tests or docs, never product code: in a test or docs folder, a test file by its name, or a
-    document at the repo's root. Anything else counts as product code (asked again)."""
+    """A path that is tests or docs, never product code: in a test or docs folder, a test file by its name, a
+    document in a specs folder, or a document at the repo's root. Anything else counts as product code (asked
+    again)."""
     parts = [p for p in str(path or "").split("/") if p]
     if not parts:
         return False
@@ -488,34 +490,21 @@ def side_file(path):
         return True
     if re.match(r"test_.+\.py$", name) or re.search(r"_test\.\w+$", name) or re.search(r"\.(test|spec)\.\w+$", name):
         return True
-    return not dirs and name.lower().endswith(DOC_EXT)
-
-
-def product_change(wt, base, commit):
-    """commands.own_diff, the tests and docs left out: the task's own product-code changes against base, or None."""
-    from .commands import own_diff
-    text = own_diff(wt, base, commit)
-    if text is None:
-        return None
-    keep, on = [], True
-    for ln in text.split("\n"):
-        if ln.startswith("diff --git "):
-            m = re.match(r"diff --git a/(.+) b/(.+)$", ln)
-            on = not (m and side_file(m.group(1)) and side_file(m.group(2)))   # a name git quoted: product code
-        if on:
-            keep.append(ln)
-    return "\n".join(keep)
+    return name.lower().endswith(DOC_EXT) and (not dirs or any(p in SPEC_DIRS for p in dirs))
 
 
 def same_product(s, t, a, b):
-    """Commits a and b make the same product-code changes against the base (only tests or docs differ, also after a
-    merge or rebase onto a newer base): what was decided for a is what merges at b."""
+    """Commits a and b hold the very same product code: every file that differs between them, by content or mode, is
+    tests or docs. What was decided for a is then what merges at b. Compared file by file at the two commits, never
+    by diff lines (the same edit moved to another place differs); a newer base that brings product code of its own
+    differs too, and asks again."""
     wt = t.get("worktree")
     if not (a and b and a != b and wt and os.path.isdir(wt)):
         return False
-    ref = base_ref(s, t)
-    x = product_change(wt, ref, a)
-    return x is not None and x == product_change(wt, ref, b)
+    ok, out, _ = git(wt, "diff", "--name-only", "--no-renames", "-z", a, b)
+    if not ok:
+        return False
+    return all(side_file(n) for n in out.split("\0") if n)
 
 
 def this_run(t):
@@ -525,11 +514,12 @@ def this_run(t):
 
 
 def pending_fix(s, t, head):
-    """The one targeted fix asked for, not made yet at head (only tests or docs since), or None."""
+    """The one targeted fix asked for, not made yet at head (no commit since it was asked), or None. Any commit after
+    it is the fix, tests or docs only too (a fix can be a test): ready then asks for its decision, once."""
     d = this_run(t)
     if not d or d.get("answer") != "fix" or d.get("base", "") != base_of(t):
         return None
-    return d if d.get("head") == head or same_product(s, t, d.get("head"), head) else None
+    return d if d.get("head") == head else None
 
 
 def open_carried(s, t, head, base):
@@ -572,32 +562,62 @@ LEAD = re.compile(r"^(?:(?:ok(?:ay)?|yes|sure|then|first|please|and|but|so|just)
 NEG = re.compile(r"\b(?:not|no|never|don'?t|do\s+not|without|nothing)\b|n't\b", re.I)
 SURE = re.compile(r"make\s+sure\b", re.I)   # "make sure it's in" orders nothing
 LATER = re.compile(r"\bfollow[\s-]?up\b|\blater\b|\bseparate\b|\banother task\b|\bnew task\b", re.I)
+MARKS = re.compile(r"[*_`~]+")                           # Markdown emphasis and code: "**Fix** it" orders as "Fix it" does
+BULLET = re.compile(r"^(?:[-+•>#]+|\d+[.)])\s*")          # a list item's or quote's or heading's mark
 
 
 def outcome(text):
-    """"fix" (the words order a commit), "as_is" (hand it in as it is), or None."""
+    """"fix" (the words order a commit), "as_is" (hand it in as it is), or None. Read as plain text (Markdown marks
+    dropped); a question settles nothing ("Can we hand it in as is?"), and any clause that orders a change wins over
+    "as is" ("Fix X first, then hand it in as is")."""
     found = None
-    for part in re.split(r"[.;!?\n]+|,?\s+then\s+|,?\s+and\s+then\s+", str(text or "")):
-        clause = LEAD.sub("", part.strip())
-        if not clause:
-            continue
-        if ORDER.match(clause) and not (LATER.search(clause) or NEG.search(clause) or SURE.match(clause)):
-            return "fix"
-        m = AS_IS.search(clause)
-        if m and not NEG.search(clause[:m.start()]):
-            found = "as_is"
+    for part in re.findall(r"[^.;!?\n]+[.;!?]*", MARKS.sub("", str(text or ""))):
+        ask = part.rstrip().endswith("?")
+        for piece in re.split(r",?\s+(?:and\s+)?then\s+", part.strip().rstrip(".;!?")):
+            clause = LEAD.sub("", BULLET.sub("", piece.strip()))
+            if not clause or ask:
+                continue
+            if ORDER.match(clause) and not (LATER.search(clause) or NEG.search(clause) or SURE.match(clause)):
+                return "fix"
+            m = AS_IS.search(clause)
+            if m and not NEG.search(clause[:m.start()]):
+                found = "as_is"
     return found
 
 
-def finding_line(t, head):
-    """The must-fix to file when "as is" leaves one: the first finding line of the last round, else a plain line."""
+HEADING = re.compile(r"^[A-Za-z][\w\s/-]{0,30}:$")   # "Must fix:", "Follow-up:": a section, not a finding
+
+
+def must_items(t):
+    """The must-fix findings of the last round, as plain lines: the items under its "Must fix" heading (or, with no
+    headings, every finding line), without list marks, Markdown, headings or its Ask me first and Verdict lines."""
     from .review_records import records
     recs = records(t)
+    items, section = [], None
     for ln in str((recs[-1] if recs else {}).get("text") or "").splitlines():
-        x = " ".join(ln.split()).strip("*_` ")
-        if x and not x.lower().startswith(("verdict", PROMPT_LINE.lower())):
-            return x[:300]
-    return f"the must-fix its last review round left on {head[:7]}"
+        x = BULLET.sub("", " ".join(MARKS.sub("", ln).split())).strip()
+        if not x or x.lower().startswith(("verdict", PROMPT_LINE.lower(), "nothing at or above")):
+            continue
+        if HEADING.match(x):
+            section = x[:-1].strip().lower()
+            continue
+        if section is None or re.match(r"must[\s-]*fix", section):
+            items.append(x[:300])
+    return items
+
+
+def blocker_left(s, t):
+    """A must-fix left that is a blocker: one named so, or every must-fix where Must fix is blocker only. Only a
+    targeted fix or a hold settles it, never "as is" (dmalis/shepherdr#730)."""
+    from .review_records import must_words
+    return must_words(s, t) == "blocker" or any(re.match(r"blocker\b", x, re.I) for x in must_items(t))
+
+
+def finding_line(t, head):
+    """The must-fix to file when "as is" leaves one: the first must-fix finding of the last round, else a plain
+    line."""
+    items = must_items(t)
+    return items[0] if items else f"the must-fix its last review round left on {head[:7]}"
 
 
 def plain(s, t, a, text, by):
@@ -630,6 +650,9 @@ def plain(s, t, a, text, by):
         words = " ".join(text.split())[:500]
     else:
         how = "follow_up" if result(s, t, head) == "must_fix" else "merge"
+        if how == "follow_up" and blocker_left(s, t):
+            return (f"(Not taken as its landing decision: a blocker is left on {head[:7]}, and only one targeted fix or a "
+                    "hold settles a blocker. Say ready: your Assistant decides it with the findings in front of it.)")
         words = finding_line(t, head) if how == "follow_up" else ""
     at_point = point(s, t, head)
     keep_decision(s, t, head, base_of(t), at_point, how, words, by, a.get("id"), checks_read(t, head), plain=True)
@@ -670,9 +693,10 @@ def review_left(s, t):
     return f" · Review: {words}"
 
 
-def next_words(s, t, head=None):
+def next_words(s, t, head=None, at_ready=False):
     """`status` and `ready`, before any check: the next step when it is a review round or a landing decision, in a
-    line, or None. Reads git, never GitHub; writes nothing."""
+    line, or None. at_ready: said by ready itself, before its slower checks. Reads git, never GitHub; writes
+    nothing."""
     from . import commands as c
     from . import review_records
     wt = t.get("worktree") if t.get("mode") == "worktree" else None
@@ -688,7 +712,7 @@ def next_words(s, t, head=None):
         return None
     used = c.rounds_used(t)
     if used < rounds:
-        if review_records.running(t):
+        if at_ready or review_records.running(t):   # ready: ready_first says a round due, in ready's own words
             return None   # its reviewer runs: reviewed's own wait says the rest
         if c.review_refusal(s, {**t, "head": head}, wt):
             return (f"Next: a review round for {head[:7]} ({rounds - used} of {rounds} left): run reviewed, not ready; "
@@ -708,8 +732,11 @@ def next_words(s, t, head=None):
     if a:
         return f"Next: your Assistant's landing decision (wait {a['id']}): end your turn until it answers."
     who = "your Assistant decides" if mode == "decides" else "the person decides"
-    return (f"Next: say ready, and {who} its landing first: {'its review round is' if rounds == 1 else f'all {rounds} review rounds are'} used and review isn't fully "
-            f"green on {head[:7]}. Don't ask for a round.")
+    why = (f"{'its review round is' if rounds == 1 else f'all {rounds} review rounds are'} used and review isn't fully "
+           f"green on {head[:7]}")
+    if at_ready:
+        return f"Next: {who} its landing ({why}): ready runs its checks first, then asks. Don't ask for a round."
+    return f"Next: say ready, and {who} its landing first: {why}. Don't ask for a round."
 
 
 def ready_first(s, t, wt, head):

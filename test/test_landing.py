@@ -772,6 +772,47 @@ class AskedOnce(Base):
         self.assertNotIn("test_login.py", q.split("its product files:")[1])
         self.assertNotEqual(self.task["ask"]["landing"], b)
 
+    def test_the_same_edit_moved_to_other_product_code_asks_again(self):
+        # review: own changes compared without their places, so the same False -> True moved from the owner's check to the
+        # guest's (a test beside it) kept the merge decided for the owner's
+        main = self.store.loc["folder"]
+        perm = "def owner():\n    return False\n\n\ndef guest():\n    return False\n"
+        with open(os.path.join(main, "perm.py"), "w") as f:
+            f.write(perm)
+        self.git(main, "add", "-A")
+        self.git(main, "commit", "-q", "-m", "perm")
+        self.git(self.wt, "merge", "-q", "--ff-only", "main")
+        with open(os.path.join(self.wt, "perm.py"), "w") as f:
+            f.write(perm.replace("False", "True", 1))
+        self.git(self.wt, "commit", "-qam", "owners may delete")
+        a = self.must_fix_used()
+        self.decide("merge")
+        with open(os.path.join(self.wt, "perm.py"), "w") as f:
+            f.write(perm[::-1].replace("eslaF", "eurT", 1)[::-1])   # owner False again, guest True
+        os.makedirs(os.path.join(self.wt, "test"), exist_ok=True)
+        with open(os.path.join(self.wt, "test", "test_perm.py"), "w") as f:
+            f.write("assert True\n")
+        self.git(self.wt, "add", "-A")
+        self.git(self.wt, "commit", "-q", "-m", "guests may delete")
+        def perm_lines(commit):
+            d = commands.own_diff(self.wt, "main", commit)
+            return re.search(r"diff --git a/perm\.py b/perm\.py\n(.*?)(?=\ndiff --git|\Z)", d, re.S).group(1)
+        self.assertEqual(perm_lines(a), perm_lines(self.head()),
+                         "the very case: the same lines added and taken away, in another place")
+        self.assertFalse(landing.same_product(self.store, self.task, a, self.head()))
+        self.assertIn("so Shepherdr decides", self.ready(), "product code changed: asked again")
+        self.assertIsNotNone(landing.current(self.store, self.task, self.head()), "and the merge guard waits")
+
+    def test_a_specs_document_is_docs_and_keeps_the_answer(self):
+        # review: fork/specs/last-mile.md alone reopened the decision
+        self.must_fix_used()
+        self.decide("merge")
+        self.side("fork/specs/last-mile.md", "the spec says it")
+        self.assertIsNone(self.ready(), "a specs document: the answer holds")
+        self.assertTrue(landing.side_file("fork/specs/last-mile.md"))
+        self.assertFalse(landing.side_file("fork/specs/build.py"), "a specs folder's code is product code")
+        self.assertFalse(landing.side_file("templates/worker.md"), "a document in another folder can be product (a prompt)")
+
     def test_an_open_request_carries_over_a_tests_only_commit(self):
         a = self.must_fix_used()
         wid = self.task["ask"]["id"]
@@ -791,11 +832,10 @@ class AskedOnce(Base):
         self.assertEqual(landing.view_hold(self.task, v), merge_guard.RUNNING, "its checks were never seen")
 
     # 2: a commit ordered comes back once, after it
-    def test_a_fix_asked_for_comes_back_once_after_it_and_not_for_its_tests(self):
+    def test_a_fix_asked_for_comes_back_once_after_it(self):
         self.must_fix_used()
         self.decide("fix", "Say fixed on the error page")
-        self.side("test/test_login.py", "a test first")
-        self.assertIn("asked for one targeted fix", self.ready(), "its fix isn't made yet: no request")
+        self.assertIn("asked for one targeted fix", self.ready(), "no commit yet: its fix isn't made, no request")
         c = self.commit("the one fix")
         self.assertIn("so Shepherdr decides", self.ready())
         ask = self.task["ask"]
@@ -806,6 +846,18 @@ class AskedOnce(Base):
         self.ready()
         self.assertEqual(self.task["ask"]["id"], ask["id"], "once: a test after the fix asks nothing more")
         self.assertEqual(self.task["ask"]["landing"], c)
+
+    def test_a_fix_that_is_a_test_reaches_its_decision(self):
+        # review: "Add a test for the error page", then that test committed, still told the worker to make the fix
+        self.must_fix_used()
+        self.decide("fix", "Add a test for the error page")
+        self.task["ask"]["outcome"] = {"how": "answered", "at": 1}   # as answer closes it
+        c = self.side("test/test_login.py", "the error page's test")
+        self.assertIn("so Shepherdr decides", self.ready(), "the commit after the order is its fix: its decision, once")
+        self.assertIn("the one targeted fix asked for on", self.task["ask"]["q"])
+        self.assertEqual(self.task["ask"]["landing"], c)
+        self.assertIsNone(landing.pending_fix(self.store, self.task, c), "no fix still owed")
+        self.assertIn("your Assistant's landing decision (wait", landing.next_words(self.store, self.task))
 
     def test_the_assistants_words_that_order_a_commit_are_the_one_fix(self):
         self.must_fix_used()
@@ -835,17 +887,51 @@ class AskedOnce(Base):
     def test_as_is_with_a_must_fix_left_files_it_as_a_follow_up(self):
         a = self.round(MUST)
         note = landing.plain(self.store, self.task, self.worker_asks(), "Ready as is", "assistant")
-        self.assertIn("filed as a follow-up: 1. major: the login still says broken.", note)
+        self.assertIn("filed as a follow-up: major: the login still says broken.", note)
         self.assertEqual(self.task["landing_decision"]["answer"], "follow_up")
         self.assertEqual(self.task["follow_ups"][0]["head"], a)
         self.assertIsNone(self.ready())
+
+    def test_as_is_files_the_finding_not_its_heading(self):
+        # review: the reviewer template's "Must fix:" heading was filed as the follow-up
+        self.round("**Must fix:**\n\n- **Major:** the login copy is wrong.\n\n**Follow-up:**\n\n- a nit\n"
+                   "Ask me first: none\nVerdict: must fix")
+        note = landing.plain(self.store, self.task, self.worker_asks(), "Hand it in as is.", "assistant")
+        self.assertIn("filed as a follow-up: Major: the login copy is wrong.", note)
+        self.assertEqual(self.task["follow_ups"][0]["finding"], "Major: the login copy is wrong.")
+
+    def test_as_is_never_settles_a_blocker(self):
+        # review: a blocker under "Must fix:" merged as a follow-up
+        self.round("**Must fix:**\n\n- Blocker: retry deletes unsaved work\n\nAsk me first: none\nVerdict: must fix")
+        note = landing.plain(self.store, self.task, self.worker_asks(), "Hand it in as is.", "assistant")
+        self.assertIn("Not taken as its landing decision: a blocker is left", note)
+        self.assertNotIn("landing_decision", self.task)
+        self.assertNotIn("follow_ups", self.task)
+        self.assertIn("so Shepherdr decides", self.ready(), "the blocker goes to the Assistant's decision, findings shown")
+        self.assertIn("retry deletes unsaved work", self.task["ask"]["q"])
+
+    def test_a_bold_fix_order_or_a_question_is_never_as_is(self):
+        # review: "**Fix** the data loss first, then hand it in as is." merged, and so did "Can we hand it in as is?"
+        self.round(MUST)
+        note = landing.plain(self.store, self.task, self.worker_asks(),
+                             "**Fix** the data loss first, then hand it in as is.", "assistant")
+        self.assertIn("the one targeted fix", note)
+        self.assertEqual(self.task["landing_decision"]["answer"], "fix")
+        self.assertIn("asked for one targeted fix", self.ready())
+        self.task.pop("landing_decision")
+        self.task.pop("landing_fixes")
+        self.assertIsNone(landing.plain(self.store, self.task, self.worker_asks(), "Can we hand it in as is?", "assistant"))
+        self.assertNotIn("landing_decision", self.task)
 
     def test_which_words_name_the_outcome(self):
         for text, want in [("Hand it in as is.", "as_is"), ("OK, ready as is", "as_is"), ("Merge it as it is", "as_is"),
                            ("Fix the copy, then hand in as is.", "fix"), ("Yes. Add a test for the error page.", "fix"),
                            ("Don't hand it in as is", None), ("Make sure the docs say it, then hand in as is", "as_is"),
                            ("Change nothing; hand in as is.", "as_is"), ("File a follow-up for the copy later", None),
-                           ("Fix the copy in a follow-up and hand in as is", "as_is"), ("Looks fine to me", None)]:
+                           ("Fix the copy in a follow-up and hand in as is", "as_is"), ("Looks fine to me", None),
+                           ("**Fix** the data loss first, then hand it in as is.", "fix"),
+                           ("Can we hand it in as is?", None), ("- **Hand it in** as is", "as_is"),
+                           ("1. `fix` the copy\n2. then ready as is", "fix"), ("Should I fix the copy?", None)]:
             self.assertEqual(landing.outcome(text), want, text)
 
     def test_plain_words_decide_nothing_while_rounds_are_left_or_shepherdr_doesnt_decide(self):
@@ -900,6 +986,30 @@ class AskedOnce(Base):
         v, text = self.said[-1]
         self.assertIn("Next: a review round", text)
         self.assertIn("Next: a review round", v["next"])
+
+    def test_ready_says_a_landing_decision_is_next_before_it_fetches(self):
+        # review: with the rounds used, ready reached its fetch before saying a decision comes next
+        self.round(MUST)
+        err = io.StringIO()
+        seen = []
+
+        def fetched(*a, **k):
+            seen.append(err.getvalue())
+            raise RuntimeError("stopped at the first slow check")
+        args = argparse.Namespace(id="SHEP-1", json=False, folder=None, summary="Done", details=None, pr=None,
+                                  issue=None, vision=None, proof=None, agents_md=None, nothing=False, told=None)
+        with mock.patch.object(commands, "own_core_check", lambda: None), \
+                mock.patch.object(commands, "collision", fetched), \
+                mock.patch.object(commands, "ready_words", lambda a: ("Done", None)), \
+                mock.patch.object(commands.pr_body_file, "take", lambda a: None), \
+                mock.patch.object(commands.issue_link, "refusal", fetched), \
+                contextlib.redirect_stderr(err):
+            with self.assertRaises(RuntimeError):
+                commands.cmd_ready(args)
+        self.assertTrue(seen, "ready reached a slow check")
+        self.assertIn("Next: your Assistant decides its landing", seen[0])
+        self.assertIn("ready runs its checks first, then asks", seen[0])
+        self.assertNotIn("landing", self.task.get("ask") or {}, "said only: the checks still come first")
 
     # 5: what review the task has left, in its question to the Assistant
     def test_a_question_says_what_review_is_left(self):

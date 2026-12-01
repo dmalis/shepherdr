@@ -879,6 +879,11 @@ def cmd_ready(args):
                 early = Fail(first)
                 early.save_store = True   # kept as a refusal below keeps it: its HEAD, its proof
                 raise early
+            # and a landing decision ahead is said now too, before the slow checks; the checks still gate the hand-in
+            from .landing import next_words
+            ahead = None if stack.stacked(t) else next_words(s, t, t["head"], at_ready=True)
+            if ahead:
+                print(f"{s.name(t)}: {ahead}", file=sys.stderr, flush=True)
             # #1403: its base, another task's branch, merged (squash too, its branch maybe deleted): it moves onto that
             # branch's base first, only its own commits rebased there, rather than a pull request into a branch that's gone
             gone = stack.merged_base(s, t) if stack.stacked(t) and not (t.get("pr") or {}).get("number") else None
