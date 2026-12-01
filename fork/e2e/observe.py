@@ -123,6 +123,17 @@ def codex_trust(screen):
                 or re.search(r"Trust this folder\?", s) and re.search(r"1\.\s*Trust and continue", s))
 
 
+# Startup and dialog screens only the developer answers, whatever status hc reports for the terminal (it can say working,
+# idle or nothing while one waits): Codex's hooks review and model menu, Claude Code's permission dialog, a sign-in.
+SCREEN_PROMPTS = [
+    ("Codex's hooks review screen", r"Hooks need review"),
+    ("an agent's model menu", r"Select Model and Effort"),
+    ("a permission prompt", r"Do you want to (proceed|make this edit|create|run)\b|Yes, and don't ask again|"
+                            r"Allow (this|the) (command|tool)"),
+    ("a sign-in prompt", r"Sign in with (ChatGPT|an API key)|Please sign in|/login\b|Not logged in"),
+]
+
+
 def prompt_on(screen):
     """The agent's prompt a screen shows that only the developer may answer (trust), by name, else None. Any other
     blocked screen (permission, sign-in, a model's) is read by run.py's blocked_screens; none is ever answered."""
@@ -130,6 +141,9 @@ def prompt_on(screen):
         return "Claude Code's folder-trust prompt"
     if codex_trust(screen):
         return "Codex's folder-trust screen"
+    for name, pattern in SCREEN_PROMPTS:
+        if re.search(pattern, screen or "", re.I):
+            return name
     return None
 
 
@@ -159,7 +173,8 @@ def menu_open(screen):
 
 
 PROMPT_CARD = re.compile(r"\btrust\b|permission|sign[- ]?in|log[- ]?in|authenticat|credential|approve (this|the)|"
-                         r"folder-trust|\bprompt\b", re.I)
+                         r"folder-trust|\bprompt\b|\bmodel\b|\beffort\b|\bhooks?\b|\bcodex\b|claude code|"
+                         r"\bselect\b|waiting (at|on) |\bscreen\b|\bmenu\b|dialog", re.I)
 
 
 def card_answer(opts):
@@ -183,6 +198,16 @@ def ask_text(req):
     if qs:
         return qs[0].get("question") or ""
     return f"{req.get('tool_name')}: {ti.get('command') or ti.get('description') or ''}".strip()
+
+
+def ask_all_text(req):
+    """Every question, header and option of a card, as one text: a prompt can hide in any of them."""
+    ti = req.get("tool_input") or {}
+    parts = [ask_text(req)]
+    for q in ti.get("questions") or []:
+        parts += [q.get("question") or "", q.get("header") or ""] + [str(o.get("label") or "") + " " + str(o.get("description") or "")
+                                                                  for o in q.get("options") or []]
+    return " ".join(parts)
 
 
 def ask_options(req):

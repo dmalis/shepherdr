@@ -236,6 +236,19 @@ class StoppingOnAPrompt(unittest.TestCase):
         self.assertIn("t7 blocked on its screen", where)
         self.assertEqual(r.svc.calls, [])
 
+    def test_codex_startup_screens_stop_the_run_whatever_hc_says_the_terminal_is_doing(self):
+        for screen, word in (("Hooks need review\n  1. Review hooks\n", "hooks review"),
+                             ("  Select Model and Effort\n› 1. gpt-6 (default)\n", "model menu")):
+            for status in ("idle", "working", None):
+                r, o, where = self.run_meeting(screen)
+                r.terminals = lambda s=status: [{"address": "t7", "state": "live", "agent": "codex", "cwd": "/clone",
+                                                 "status": s}]
+                self.assertIn(word, r.meets_prompt(o), (word, status))
+
+    def test_the_stop_names_the_folder(self):
+        r, o, where = self.run_meeting("Do you trust the files?\n❯ 1. Yes, I trust this folder\n  2. No, exit\n")
+        self.assertIn("in /clone", where)
+
     def test_a_blocked_status_in_the_newer_shape_is_read_too(self):
         self.assertEqual(observe.status_of({"status": {"state": "blocked"}}), "blocked")
         self.assertEqual(observe.status_of({"status": "working"}), "working")
@@ -276,6 +289,13 @@ class Cards(unittest.TestCase):
         self.assertIn("Trust this folder", stop)
         self.assertEqual(r.person.told, [])
 
+    def test_a_model_menu_card_is_not_a_product_question(self):
+        card = {"questions": [{"question": "Pick one", "options": [{"label": "Default"}],
+                               "header": "Codex is waiting at Select Model and Effort"}]}
+        r, o, stop = self.drive(card)
+        self.assertIsNotNone(stop)
+        self.assertEqual(r.person.told, [])
+
     def test_a_sign_in_card_stops_the_run_and_no_other_open_card_is_answered_with_it(self):
         sign_in = {"questions": [{"question": "Codex needs you to sign in. Should I sign in?",
                                   "options": [{"label": "Yes (Recommended)"}]}]}
@@ -300,7 +320,8 @@ class Reading(unittest.TestCase):
     def test_claude_trust_prompt_is_seen(self):
         s = "Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n  2. No, exit\n"
         self.assertEqual(observe.prompt_on(s), "Claude Code's folder-trust prompt")
-        self.assertIsNone(observe.prompt_on("Do you want to run this command?\n❯ 1. Yes\n  2. No"))
+        self.assertEqual(observe.prompt_on("Do you want to run this command?\n❯ 1. Yes\n  2. No"), "a permission prompt")
+        self.assertIsNone(observe.prompt_on("● Working on the task\n  esc to interrupt\n"))
 
     def test_codex_trust_screen_is_seen(self):
         s = "  Trust this folder? Codex can read, edit, and run files here.\n› 1. Trust and continue\n  2. Back\n"

@@ -381,12 +381,11 @@ class Run:
     def meets_prompt(self, o):
         """Whether an agent of this setup shows a prompt only the developer may answer (trust). The run then stops
         (stop_on_prompt): it presses no key, types nothing and answers no card to it, however the prompt looks."""
-        for x in self.live_agents():
-            if observe.status_of(x) == "working":
-                continue
+        for x in self.live_agents():   # whatever status hc reports: a waiting hook can show as working or idle
             what = observe.prompt_on(self.screen(x["address"]))
             if what:
-                return f"{x['address']} ({x.get('template') or x.get('agent')}) shows {what}"
+                return (f"{x['address']} ({x.get('template') or x.get('agent')}) shows {what}"
+                        f" in {x.get('cwd') or 'an unknown folder'}")
         return None
 
     def stop_on_prompt(self, o, where, folder):
@@ -434,7 +433,7 @@ class Run:
                 self.answered.add(qid)
                 stop = stop or f"a card of {who}: {observe.ask_text(req)[:160]}"
         prompts = [observe.ask_text(r) for _, r in todo
-                   if not observe.ask_options(r) or observe.PROMPT_CARD.search(observe.ask_text(r))]
+                   if not observe.ask_options(r) or observe.PROMPT_CARD.search(observe.ask_all_text(r))]
         if stop or prompts:
             stop = stop or f"the Assistant's card: {prompts[0][:160]}"
             for qid, req in todo:   # one open prompt: nothing is answered this poll
