@@ -659,8 +659,26 @@ def verdict_word(rec):
 WHY = {"cut off": "its turn was cut off", "an error": "it ended in an error", "no words": "it ended with no words",
        "not this launch": "its log is another run's", "no log": "Herdr found no log of it",
        "no answer yet": "it ended before its answer",
-       "restarted": "it ended with the agent it belonged to (a restart)"}   # #544
+       "restarted": "it ended with the agent it belonged to (a restart)",   # #544
+       # dmalis/shepherdr#741: hc run never said whether it began (it may have, and its provider may have refused it)
+       "unconfirmed": "it didn't confirm its start (Herdr couldn't tell whether it began)"}
 # dmalis/shepherdr#548: the person's two answers to a refused reviewer, each one command ({again}: reviewed, unclosed)
+UNCONFIRMED_WORDS = ("didn't confirm its start: hc run never said whether it began (it may have, and its provider may "
+                     "have refused it)")
+
+
+def unconfirmed(s, t, launch, sha, round_no, final, go_ahead=None):
+    """dmalis/shepherdr#741: a start `hc run` never confirmed (start() raised Unsure), kept as a failed launch row, so
+    the next reviewed reads it as the person's (review_without.refused) instead of starting a second reviewer."""
+    rv = t.get("review_reviewer") or reviewer_row(s, t) or {}
+    t.setdefault("review_launches", []).append(
+        {"id": launch, "sha": sha, "round": round_no, "agent": rv.get("agent") or "claude",
+         "name": f"{s.ref(t).lower()}-review", "at": now(), "state": "failed", "why": "unconfirmed", "unsure": True,
+         **({"final": True} if final else {}), **({"go_ahead": go_ahead[:2000]} if go_ahead else {})})
+    del t["review_launches"][:-20]
+    s.dirty = True
+
+
 REFUSED_CHOICES = ("Offer them two choices. Try again: once they say so, run {again} --go-ahead \"<their own words>\"`. Hand it "
                    "in without review: once they say so, run {again} --without \"<their own words>\"`, then say ready (its "
                    "card and pull request say no review ran and why, and the person merges it).")
@@ -858,9 +876,12 @@ def cmd_reviewed(args):
                     raise Fail(f"{s.name(t)}: the person said to hand it in without review after your reviewer was refused "
                                "(recorded): say ready. To have it reviewed after all, only on their word, run "
                                f"{again[:-1]} --go-ahead \"<their own words>\"`.")
-                raise Fail(f"{s.name(t)}: your reviewer's last start ended in an error, which can be its provider refusing "
-                           "it (a limit, a sign-in or a content filter), so Herdr doesn't start it again on its own. Ask the "
-                           f"person with your question tool. {REFUSED_CHOICES.format(again=again[:-1])}")
+                raise Fail(f"{s.name(t)}: your reviewer's last start "
+                           + (f"{UNCONFIRMED_WORDS}," if refused(t).get("why") == "unconfirmed" else
+                              "ended in an error, which can be its provider refusing it (a limit, a sign-in or a content "
+                              "filter),")
+                           + " so Herdr doesn't start it again on its own. Ask the person with your question tool. "
+                           f"{REFUSED_CHOICES.format(again=again[:-1])}")
             # #578: the command Herdr prints for the retry carries no --report: a dispute the refused start was for goes on
             report = getattr(args, "report", None) or (go_ahead and (refused(t) or {}).get("dispute")) or None
             # #5: once the rounds are used, a dispute is the person's (they add a round), never the final check's
@@ -926,14 +947,27 @@ def cmd_reviewed(args):
                                launch=rnd["id"], head=head, slots=review_slots.outcomes(rnd["slots"]),
                                **({"final": True} if final else {}))
                 else:
-                    row = start(s, t, wt, head, used + 1, rounds, context, report, final,
-                                answer=getattr(args, "answer", None))
-                    if go_ahead:
-                        row["go_ahead"] = go_ahead[:2000]   # the person's words it was started again on, kept with it
-                    text = (f"{s.name(t)}: started your reviewer {row['name']} on commit {head[:7]} ({which}, "
-                            f"not recorded yet). Wait for it with {wait_line(row['name'], ht)}, then run {again} "
-                            "again: Herdr records its own findings.")
-                    out.update(started=row["name"], launch=row["id"], head=head, **({"final": True} if final else {}))
+                    lid = "rv-" + secrets.token_hex(6)
+                    try:
+                        row = start(s, t, wt, head, used + 1, rounds, context, report, final,
+                                    answer=getattr(args, "answer", None), launch_id=lid)
+                    except Unsure:
+                        # dmalis/shepherdr#741: maybe it began: kept as the person's, as one of several is
+                        # (review_slots.launch), never started a second time by the next reviewed
+                        unconfirmed(s, t, lid, head, used + 1, final, go_ahead)
+                        row = None
+                        text = (f"{s.name(t)}: your reviewer {s.ref(t).lower()}-review on commit {head[:7]} "
+                                f"{UNCONFIRMED_WORDS}. It is no review round, and Herdr doesn't start it again on its "
+                                "own: ask the person with your question tool, saying what failed. "
+                                f"{REFUSED_CHOICES.format(again=again[:-1])}")
+                        out.update(failed="unconfirmed", refused=True, head=head)
+                    if row:
+                        if go_ahead:
+                            row["go_ahead"] = go_ahead[:2000]   # the person's words it was started again on, kept with it
+                        text = (f"{s.name(t)}: started your reviewer {row['name']} on commit {head[:7]} ({which}, "
+                                f"not recorded yet). Wait for it with {wait_line(row['name'], ht)}, then run {again} "
+                                "again: Herdr records its own findings.")
+                        out.update(started=row["name"], launch=row["id"], head=head, **({"final": True} if final else {}))
             v = c.view(s, t)
         from .review_without import refresh
         refresh(s, t)   # dmalis/shepherdr#730: a card's details say each reviewer's outcome now, an open round's too

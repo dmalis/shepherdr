@@ -146,7 +146,12 @@ def settled(s, t, row, k, get=None):
     if not k or k.get("state") != "live" or status_word(k) == "error":
         return True
     from .review_records import LOST_MS, answer_of, at_rest
-    if not (k.get("turn") or 0) or not at_rest(k):
+    if not (k.get("turn") or 0):
+        return False
+    if not at_rest(k):
+        # dmalis/shepherdr#741: at work again (someone typed to it): its rest starts over, as collect's rule has it
+        if row.pop("quiet_since", None) is not None:
+            s.dirty = True
         return False
     if answer_of(s, t, row, k)[0] is not None:
         return True
@@ -162,46 +167,130 @@ def task_wake(s, t, report, get=None, worker=None):
     launch rows still running) is settled, ended ones too, and its worker sits idle (a message cut its wait short),
     that worker is told once to run reviewed, as task news goes, marked as Herdr's own notice and never delivered once
     the person stopped the task (news' for_task guard). Once for that set of reviewers (t["review_woke"]): a round's
-    reviewer started again is a new wait. Only words: nothing typed into a reviewer, nothing answered for it."""
-    if t.get("state") != "running" or t.get("stopped_by"):
-        return None   # the person's Stop: its worker stays as they left it
+    reviewer started again is a new wait. Only words: nothing typed into a reviewer, nothing answered for it.
+
+    dmalis/shepherdr#741: a Ready task's extra round (review-more) too. Each reviewer's rest is timed every tick, before
+    anything else (whatever its worker does, a Stop too), so the moment collect gives it runs from when it rested. A
+    wake held for its worker (the person writes to it, or its agent exited between two reads) is no wake yet: it is
+    kept, with a mark, and recorded once it went (held_marks); one dropped is tried again. The person's Stop, Ready or
+    Working, holds it (STOP_HOLD) until their next message to the task, from its chat (the said label) or a reply, or
+    its resume. A slot left unstarted after a crash ("waiting", no launch) never holds the others back, and one left
+    "starting" (maybe begun) keys its own wait until reviewed reads it, so its reviewer's end is a wait of its own."""
+    if t.get("state") not in ("running", "ready"):
+        return None
     from .review_records import running_all
     from . import review_slots
+    get = get or hc_json
     rows = running_all(t)
+    # every one read and timed now, never cut short by the first still at work
+    done = [settled(s, t, r, get("get", r.get("address")) if r.get("address") else None, get) for r in rows]
+    if t.get("stopped_by"):
+        return None   # the person's Stop: its worker stays as they left it
     rnd = review_slots.current(t)
     loose = review_slots.unconfirmed(t, rnd) if rnd else []
-    if rnd and any(x.get("state") == "waiting" or (x.get("state") == "starting" and x not in loose)
-                   for x in rnd["slots"]):
+    last = max([int(x.get("at") or 0) for x in rnd["slots"]] + [int(rnd.get("at") or 0)]) if rnd else 0
+    if rnd and any((x.get("state") == "waiting" and (x.get("launch") or now() - last < STARTING_MS))
+                   or (x.get("state") == "starting" and x not in loose) for x in rnd["slots"]):
         return None   # reviewed is starting one: its own words say what next
     if any(now() - int(x.get("at") or 0) < STARTING_MS for x in loose):
         return None   # maybe its reviewed is still at that start (a crash mid-start shows once this has passed)
     if not rows and not loose:
         return None   # nothing out
-    # once per wait: a round's own launches (a slot collected keeps the key; one started again is a new wait)
-    ids = [x.get("launch") for x in rnd["slots"] if x.get("launch")] if rnd else [r.get("id") for r in rows]
+    # once per wait: a round's own launches (a slot collected keeps the key; one started again is a new wait). A start
+    # never confirmed keys apart ("?"): read on by reviewed (adopt), its reviewer's own end is a new wait
+    ids = ([x["launch"] + ("?" if x in loose else "") for x in rnd["slots"] if x.get("launch")] if rnd
+           else [r.get("id") for r in rows])
     key = (rnd["id"] + ":" if rnd else "") + ",".join(sorted(str(i) for i in ids))
     if t.get("review_woke") == key:
         return None
-    get = get or hc_json
-    if not all(settled(s, t, r, get("get", r.get("address")) if r.get("address") else None, get) for r in rows):
+    if kept_wake(s, t, key):
+        return None   # held for its worker, or it went just now
+    if not all(done):
         return None   # one still at work, unknown, or not yet past collect's moment: the key stays unused
-    # a crash mid-start (a slot left "starting", no launch row): its worker's reviewed reads it (review_slots.adopt:
-    # read on if herdr-core or its log knows it, else the person's), so it is told once that moment has passed
+    for x in loose:
+        # a crash mid-start (a slot left "starting", no launch row): its worker's reviewed reads it (review_slots.adopt),
+        # so it is told once that moment has passed, unless herdr-core shows it began and is still at it
+        got = get("ls", "--label", f"shepherdr.review={x['launch']}")
+        if not isinstance(got, dict):
+            return None   # herdr-core didn't answer: unknown
+        k = next((y for y in got.get("terminals") or [] if y.get("state") == "live"), None)
+        if k and not ((k.get("turn") or 0) and status_word(k) in ("idle", "done", "error")):
+            return None
     if worker is None:
         from .asks import worker_of
         worker = worker_of(s, t)
     wk = get("get", worker) if worker else None
+    if t.get(STOP_HOLD) and not said_since(wk, t[STOP_HOLD]):
+        return None   # the person's Stop, Ready or Working: Herdr doesn't carry it on for them
+    if t.pop(STOP_HOLD, None) is not None:
+        s.dirty = True   # they wrote to it from its chat since: carried on
     if not wk or wk.get("state") != "live" or status_word(wk) not in ("idle", "done"):
         return None   # at work (its own wait sees the end), or gone (its next agent runs reviewed): no nudge
-    from .news import send_or_hold
+    from .news import hold, send_or_hold, NO_AGENT
     names = [str(r.get("name") or r.get("address")) for r in rows] + [str(x.get("name")) for x in loose if x.get("name")]
-    if send_or_hold(worker, done_words(names, s.ref(t)), for_task=s.key(t)) not in ("sent", "held"):
+    words, mark = done_words(names, s.ref(t)), "rw-" + os.urandom(6).hex()
+    got = send_or_hold(worker, words, for_task=s.key(t), mark=mark)
+    if got == NO_AGENT:
+        # its agent exited between two reads: kept for the agent that restarts the task, never typed into a shell
+        hold(worker, words, "send", task=s.key(t), mark=mark, for_task=s.key(t))
+        got = "held"
+    if got == "sent":
+        t["review_woke"] = key
+    elif got == "held":
+        t["review_wake_held"] = {"key": key, "mark": mark, "at": now(), "to": worker}
+    else:
         return None
-    t["review_woke"] = key
     s.dirty = True
     report.setdefault("reviewers", []).append({"reviewer": ", ".join(names), "why": "finished", "task": s.key(t),
-                                               "ended": False})
+                                               "ended": False, **({"held": True} if got == "held" else {})})
     return worker
+
+
+# dmalis/shepherdr#741: the person's Stop on a task (Ready or Working), when: no reviewer's wake goes until they carry
+# it on (their message to it, or its resume)
+STOP_HOLD = "review_wake_stop"
+
+
+def stop_hold(t):
+    """commands.cmd_stop, under the task list's lock."""
+    t[STOP_HOLD] = now()
+
+
+def carried_on(t):
+    """Their reply to the task (commands.cmd_reply) or its resume (cmd_resume): True when a hold came off."""
+    return t.pop(STOP_HOLD, None) is not None
+
+
+def said_since(k, at):
+    """The person wrote to this agent from its chat after `at` (the service labels its terminal news.SAID as it sends:
+    service/actions.ts saidTo)."""
+    from .news import SAID
+    try:
+        return int(((k or {}).get("labels") or {}).get(SAID) or 0) > int(at)
+    except (TypeError, ValueError):
+        return False
+
+
+def kept_wake(s, t, key):
+    """A wake held for its worker (t["review_wake_held"]): True while it waits in the held list; once it went, the
+    wait's key is recorded as woken (True). A held wake for another wait, or one dropped (its agent ended, kept too
+    long), comes off: False, so it is tried again."""
+    w = t.get("review_wake_held")
+    if not isinstance(w, dict):
+        return False
+    if w.get("key") == key:
+        from .held_marks import state
+        st = state([w.get("mark")]).get(w.get("mark"))
+        if st == "held":
+            return True   # the held list shows it, as every held message (overdue.py's held rows)
+        if st == "sent":
+            t["review_woke"] = key
+            t.pop("review_wake_held", None)
+            s.dirty = True
+            return True
+    t.pop("review_wake_held", None)
+    s.dirty = True
+    return False
 
 
 @notice  # dmalis/shepherdr#639: Herdr's own words, never someone writing to an open ask

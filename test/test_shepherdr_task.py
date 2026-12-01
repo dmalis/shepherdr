@@ -18928,7 +18928,7 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
         self.woken = []
         self.answers = {"rv-a": "Verdict: nothing to fix", "rv-b": "Verdict: nothing to fix", "rv-c": "Verdict: must fix"}
 
-        def send_or_hold(address, text, how="send", for_task=None):
+        def send_or_hold(address, text, how="send", for_task=None, mark=None):
             self.woken.append((address, text, for_task))
             return "sent"
         for target, value in (("shepherdr_task.news.send_or_hold", send_or_hold),
@@ -18940,8 +18940,63 @@ class ReviewerThatNeverAnswers(unittest.TestCase):
 
     def wake(self):
         report = {}
-        got = self.rv.task_wake(self.s, self.task, report, get=lambda verb, a: self.terms.get(a), worker="t1")
+        got = self.rv.task_wake(self.s, self.task, report, get=self.wake_get, worker="t1")
         return got, report
+
+    def wake_get(self, verb, *a):
+        if verb == "ls":   # hc ls --label k=v
+            k, _, v = a[1].partition("=")
+            return {"terminals": [x for x in self.terms.values() if (x.get("labels") or {}).get(k) == v]}
+        return self.terms.get(a[0])
+
+    def test_an_unconfirmed_start_never_takes_the_wake_before_it_settles(self):
+        """dmalis/shepherdr#741 item 2: a slot left "starting" (its start never confirmed, no launch row) beside one
+        that finished. Herdr-core shows it began and is still at it: no wake yet. Once it is past and the worker is
+        told, reviewed reads it on (adopt): that reviewer's own end is a wait of its own, woken again."""
+        from shepherdr_task.reviewers import STARTING_MS
+        self.wake_setup()
+        rnd = self.task["review_round"]
+        rnd["slots"][1] = {"slot": 2, "agent": "codex", "state": "starting", "launch": "rv-x", "name": "shop-1-review-2",
+                           "at": self.clock[0]}
+        self.task["review_launches"] = self.task["review_launches"][:1]
+        self.terms["t7"]["labels"] = {"shepherdr.review": "rv-x"}   # it began: herdr-core knows it by its label
+        self.terms["t1"]["status"] = {"state": "idle"}
+        self.terms["t5"].update(turn=1, status={"state": "idle"})
+        self.clock[0] += STARTING_MS
+        self.assertIsNone(self.wake()[0], "the one never confirmed is still at work: not settled")
+        self.terms["t7"].update(turn=1, status={"state": "idle"})
+        self.assertEqual(self.wake()[0], "t1")
+        self.assertEqual(self.task["review_woke"], "rd-1:rv-a,rv-x?")
+        # its worker's reviewed reads it on (adopt: a running row, the same launch id); it works again, then ends
+        rnd["slots"][1]["state"] = "running"
+        self.task["review_launches"].append({"id": "rv-x", "address": "t7", "name": "shop-1-review-2", "state": "running",
+                                             "round_id": "rd-1"})
+        self.task["review_launches"][0]["state"] = "recorded"
+        self.terms["t7"].update(turn=2, status={"state": "working"})
+        self.assertIsNone(self.wake()[0])
+        self.terms["t7"].update(status={"state": "idle"})
+        self.answers["rv-x"] = "Verdict: nothing to fix"
+        self.assertEqual(self.wake()[0], "t1", "its own end: a wait of its own")
+        self.assertEqual(len(self.woken), 2)
+
+    def test_a_slot_never_started_never_holds_the_others_back(self):
+        """dmalis/shepherdr#741 item 2: a crash before a slot's start left it "waiting" with no launch: once that start
+        can no longer be in progress, the others' end wakes the worker (its reviewed starts or reads the rest)."""
+        from shepherdr_task.reviewers import STARTING_MS
+        self.wake_setup()
+        rnd = self.task["review_round"]
+        rnd["at"] = self.clock[0]
+        rnd["slots"][1] = {"slot": 2, "agent": "codex", "state": "waiting", "at": self.clock[0]}
+        self.task["review_launches"] = self.task["review_launches"][:1]
+        self.terms["t1"]["status"] = {"state": "idle"}
+        self.terms["t5"].update(turn=1, status={"state": "idle"})
+        self.assertIsNone(self.wake()[0], "its reviewed may be starting it now")
+        self.clock[0] += STARTING_MS
+        self.assertEqual(self.wake()[0], "t1")
+        self.assertEqual(self.task["review_woke"], "rd-1:rv-a")
+        rnd["slots"][1]["launch"] = "rv-y"
+        rnd["slots"][1]["state"] = "waiting"
+        self.assertIsNone(self.wake()[0], "one with a launch is reviewed's own start: its words say what next")
 
     def test_a_failed_hc_get_is_unknown_and_keeps_the_wake(self):
         """The Assistant's check, Codex's case: a transient `hc get` failure on a reviewer is unknown, never settled:

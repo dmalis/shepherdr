@@ -648,13 +648,14 @@ def person_send(address, text):
     return "sent"
 
 
-def plain_send(address, text):
+def plain_send(address, text, mark=None):
     """An agent's message (hc send) to `address`, herdr-core's send alone. Never typed into a terminal whose agent isn't
-    in front (SHEP-324: not_typed())."""
+    in front (SHEP-324: not_typed()): then "kept" (dmalis/shepherdr#741: held for its task's next agent, not
+    delivered; truthy, as before) or "restarted:<address>" (an Assistant started with it), else False."""
     k = hc_json("get", address)
     f = front(k)
     if f == "shell":
-        return bool(not_typed(address, text, "send", k))
+        return not_typed(address, text, "send", k, mark=mark) or False
     if f != "agent":
         return False
     from .ask_closed import sent_to
@@ -673,8 +674,8 @@ def plain_send(address, text):
 
 TYPING = "shepherdr.typing"
 TYPING_KEEP_MS = 5 * 60000     # unsent words untouched this long hold nothing any more
-# The person's last message to an agent: the chat (window or web) labels its terminal shepherdr.said=<ms>
-# as it sends (core/send.js markSaid).
+# The person's last message to an agent: the web chat labels its task worker's terminal shepherdr.said=<ms> as it
+# sends (service/actions.ts saidTo; dmalis/shepherdr#741: their message carries a stopped task's review wake on).
 SAID = "shepherdr.said"
 CHATTING_MS = 5 * 60000        # a message this recent: the person is chatting with it
 
@@ -926,7 +927,7 @@ def is_assistant(k):
     return labels.get("shepherdr.role") == "coordinator" or (k or {}).get("template") in ("assistant", "coordinator")
 
 
-def not_typed(address, text, how, k, unheld=()):
+def not_typed(address, text, how, k, unheld=(), mark=None):
     """A message for `address`, whose agent isn't in front (front(k) == "shell"): nothing is typed. An Assistant starts
     again on its own conversation with the message as its first (revive.restart_assistant); a task's agent's message
     is kept for the agent that restarts the task (take_kept). -> "restarted:<new address>", "kept", or None (neither:
@@ -935,7 +936,7 @@ def not_typed(address, text, how, k, unheld=()):
     task = ((k or {}).get("labels") or {}).get("shepherdr.task")
     if task:
         if rest.strip():
-            hold(address, rest, how, task=task)
+            hold(address, rest, how, task=task, **({"mark": mark} if mark else {}))
         return "kept"
     if is_assistant(k):
         from .revive import restart_assistant
@@ -994,21 +995,22 @@ def put_back(key, taken):
     not_going([x for _, x in taken])
 
 
-def send_or_hold(address, text, how="send", for_task=None):
+def send_or_hold(address, text, how="send", for_task=None, mark=None):
     """Sends it now, or holds it while the person is writing to that agent (or another program than its agent is in
     front). Returns "sent", "held", NO_AGENT (its agent isn't running: a plain shell is in front; nothing was typed or
-    kept, the caller decides) or None when it couldn't go (hc refused it). for_task: the task it is about (hold's)."""
+    kept, the caller decides) or None when it couldn't go (hc refused it). for_task: the task it is about (hold's).
+    dmalis/shepherdr#741: "held" too when its agent exited between the two reads (kept for the agent that restarts its
+    task: not delivered). mark: what the caller asks after a held one by (held_marks)."""
     k = hc_json("get", address)
     f = front(k)
     if f == "shell":
         return NO_AGENT
     from .answer_first import answer_held  # dmalis/shepherdr#580: an answer held for it goes first
     if f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)) or answer_held(address):
-        hold(address, text, how, **({"for_task": for_task} if for_task else {}))
+        hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}))
         return "held"
-    if how == "news":
-        return "sent" if news_send(address, text, check=False) else None
-    return "sent" if plain_send(address, text) else None
+    got = news_send(address, text, check=False) if how == "news" else plain_send(address, text, mark=mark)
+    return "held" if got in ("held", "kept") else "sent" if got else None
 
 
 def held_pass(report, only=None):

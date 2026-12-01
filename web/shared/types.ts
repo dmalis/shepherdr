@@ -561,6 +561,10 @@ export interface Task {
   /** dmalis/shepherdr#601: its Reviewer switch didn't take effect when its brief was written (signed out, too old, not
    *  installed): the switch, what was asked, what runs instead and why, in one line (shepherdr-task's brief_reviewer_fallback) */
   reviewerNotice?: string
+  /** dmalis/shepherdr#741: its reviewers that wait for the person while it works or waits (refused, maybe by their
+   *  provider; ended without findings; start never confirmed; can't run here): who and why, never started again on
+   *  their own (service/reviewer-held.ts) */
+  reviewerHeld?: { who: string; why: string }[]
   /** its worker's own helper agents (SHEP-54: a reviewer it started), newest last */
   subagents?: { chat: string; title: string; status: 'working' | 'needs' | 'done'; at: number; ended?: number }[]
   desc?: string

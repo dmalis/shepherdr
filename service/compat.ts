@@ -536,6 +536,7 @@ export class Compat {
         ...(r.proof ? { proof: r.proof } : {}),
         ...(r.review ? { review: r.review } : {}),
         ...(r.reviewerNotice ? { reviewerNotice: r.reviewerNotice } : {}),
+        ...(r.reviewerHeld ? { reviewerHeld: r.reviewerHeld } : {}),
         // the task's browser (agent-browser), relayed for this machine's tasks
         ...(r.machine ? { browser: { ready: false, hint: `This task runs on ${r.machine}. Its browser can be watched only on that machine for now.` } } : { browser: { ready: true } }),
         ...(r.pinned ? { pinned: 1 } : {}),

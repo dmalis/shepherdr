@@ -1,0 +1,6 @@
+/* A reviewer that waits for the person's word (reviewer-held.tsx, dmalis/shepherdr#741): the queue entry card's head,
+   an amber mark at the first line of a title that may wrap; one line per reviewer, its name first */
+.rhcard .rhhead{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.rhcard .rhhead>.i{flex:none;width:16px;height:16px;margin-top:.15em;color:var(--amber)}
+.rhcard .rhrows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
+.rhcard .rhrows b{font-weight:600}
