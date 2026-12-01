@@ -139,7 +139,15 @@ test("#730: Ban risk, Ask me by default, set and Reset for Everything and a repo
   expect(read().repos?.["/r/shop"]?.tasks).toBeUndefined();
   setConfig("all", "ban_risk", null);
   expect(read().everywhere.tasks).toEqual({ review_rounds: 1 });
-  for (const bad of ["sometimes", "merge", true, 1, ""]) expect(() => setConfig("all", "ban_risk", bad)).toThrow();
+  // #801: Off, Everything's, and a repo's own Ask me over it
+  setConfig("all", "ban_risk", "off");
+  expect(read().everywhere.tasks).toEqual({ review_rounds: 1, ban_risk: "off" });
+  expect(config().all).toMatchObject({ banRisk: "off", banRiskSet: true });
+  setConfig("repo:/r/shop", "ban_risk", "ask");
+  expect(config().repos![0]).toMatchObject({ banRisk: "ask", own: ["ban_risk"] });
+  setConfig("repo:/r/shop", "ban_risk", null);
+  setConfig("all", "ban_risk", null);
+  for (const bad of ["sometimes", "merge", "Off", true, 1, ""]) expect(() => setConfig("all", "ban_risk", bad)).toThrow();
   const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/landing.py"), "utf8");
   expect(py).toContain('BAN_KEY, BAN_LABEL, BAN_DEFAULT = "ban_risk", "Ban risk", "ask"');
 });

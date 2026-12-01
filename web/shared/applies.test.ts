@@ -119,6 +119,19 @@ test('#730: Ban risk, a project’s and what a task kept; while the Assistant de
   expect(GROUP_ROWS.find(([g]) => g === 'landing')![1]).toEqual(['merge', 'main_breaks', 'ask_first', 'ban_risk', 'vision_changes'])
 })
 
+test('#801: Ban risk Off, a project’s and what a task kept: Ask me first for lists only the person’s items', () => {
+  const set = repoApplies(layers({ tasks: { review_rounds: 1, ban_risk: 'off', ask_first_for: ['billing'] } }))
+  expect(byId(set).ban_risk).toMatchObject({ value: 'Off', from: 'project' })
+  expect(byId(set).ask_first.value).toBe('billing')
+  expect(byId(repoApplies(layers({ tasks: { ban_risk: 'off' } }))).ask_first.value).toBe('Nothing')
+  // a task kept Off at its brief; a brief from before the switch follows the project's Off
+  const k = byId(taskApplies(repoApplies(layers({ tasks: {} })), { repo: '/r', brief: { on: true }, landingKept: { notGreen: 'decides', askFirst: ['billing'], banRisk: 'off', banRiskBy: 'repo' } }, t0))
+  expect(k.ban_risk).toMatchObject({ value: 'Off', from: 'project', kept: true })
+  expect(k.ask_first.value).toBe('billing')
+  const older = byId(taskApplies(set, { repo: '/r', brief: { on: true }, landingKept: { notGreen: 'decides', askFirst: [] } }, t0))
+  expect(older.ask_first.value).toBe('Nothing')
+})
+
 test('#730: the landing switches, a project’s and what a task kept; a task started before has no Ask me first', () => {
   const none = byId(repoApplies(layers({ tasks: { review_rounds: 1 } })))
   expect(none.not_green).toMatchObject({ value: 'Shepherdr decides', from: 'default', when: 'brief' })

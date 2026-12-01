@@ -306,7 +306,11 @@ LANDING_RULE = (LANDING_OLD + " Once the rounds are used with a must-fix left or
                 "say ready again, with no review round), or that it waits for the person. An Ask me first for line: ask "
                 "each reviewer for its `Ask me first:` line, the items of that list (and ban risk) its change touches, or "
                 "`none`, just before its verdict.")
-WORKER_MD = WORKER_MD_BEFORE_LANDING.replace(LANDING_OLD, LANDING_RULE)
+# dmalis/shepherdr#801: ban risk is on that list only by the Ban risk switch, and the Settings block's own Ask me first
+# line says so: the template no longer names it (BAN_OLD below reaches a template already written)
+WORKER_BAN_OLD, WORKER_BAN_RULE = "the items of that list (and ban risk) its change touches", \
+    "the items of that list its change touches"
+WORKER_MD = WORKER_MD_BEFORE_LANDING.replace(LANDING_OLD, LANDING_RULE.replace(WORKER_BAN_OLD, WORKER_BAN_RULE))
 
 REVIEWER_MD_BEFORE_SUBAGENT = """You review one Herdr task's work before it can merge. Read only: never edit files, commit or push.
 - Read the task, then the diff of its branch against its base, and run the project's checks.
@@ -390,7 +394,11 @@ REVIEWER_LANDING_RULE = (REVIEWER_LANDING_OLD + "- When your prompt lists what t
                          "always on it: could this change get an agent or provider account banned?), end with a line "
                          "`Ask me first: <the items this change touches, in their words, separated by ;>` or `Ask me "
                          "first: none`, just before your verdict; say none only when it touches none of them.\n")
-REVIEWER_MD = REVIEWER_MD_BEFORE_LANDING.replace(REVIEWER_LANDING_OLD, REVIEWER_LANDING_RULE)
+# dmalis/shepherdr#801: ban risk is on that list only by the Ban risk switch, and the prompt's own list (prompt_words)
+# names it then: the template no longer says it is always there
+REVIEWER_BAN_OLD = " (ban risk is always on it: could this change get an agent or provider account banned?)"
+REVIEWER_MD = REVIEWER_MD_BEFORE_LANDING.replace(REVIEWER_LANDING_OLD,
+                                                 REVIEWER_LANDING_RULE.replace(REVIEWER_BAN_OLD, ""))
 
 
 # Earlier worker defaults: a file still saying one, unedited, gets today's.
@@ -452,6 +460,9 @@ def instructions(role):
         body = when_rule(body)
     if role == "reviewer" and REVIEWER_SOCKETS_RULE not in body:
         body = body.replace(REVIEWER_SOCKETS_OLD, REVIEWER_SOCKETS_RULE).replace(REVIEWER_SERVER_OLD, REVIEWER_SERVER_RULE)
+    # dmalis/shepherdr#801: whether ban risk is on the list is the switch's, said in the brief and the prompt: any
+    # template still saying it is always there loses those words, the rest of it kept
+    body = body.replace(WORKER_BAN_OLD, WORKER_BAN_RULE) if role == "worker" else body.replace(REVIEWER_BAN_OLD, "")
     new = head + body.strip() + "\n"
     if text is None or new.strip() != text.strip():
         try:

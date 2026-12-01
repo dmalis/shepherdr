@@ -4,10 +4,10 @@
 //   or the last fix not reviewed): "decides" (the default: the Assistant decides), "ask" (the person's card) or
 //   "merge" (merged anyway; the person's own holds still hold);
 // - tasks.ask_first_for: short phrases; a change a reviewer says touches one waits for the person's yes. Ban risk is
-//   always on the list, built in;
+//   on the list, built in, unless Ban risk is off;
 // - tasks.ban_risk (Ban risk): what a reviewer's ban-risk flag does: "ask" (the default: it waits for the person's
 //   Accept) or "decides" (it goes to the Assistant as a landing decision, the reviewer's ban-risk line first; its
-//   hold is still the person's).
+//   hold is still the person's), or "off" (dmalis/shepherdr#801: no ban-risk check at all).
 
 export const NOT_GREEN_KEY = 'review_not_green'
 export type NotGreen = 'decides' | 'ask' | 'merge'
@@ -21,19 +21,20 @@ export const NOT_GREEN_HINT: Record<NotGreen, string> = {
 }
 
 export const ASK_FIRST_KEY = 'ask_first_for'
-/** the row's small print: ban risk is on the list while Ban risk is Ask me */
+/** the row's small print: ban risk is on the list while Ban risk is Ask me, the Assistant's while it decides, gone while off */
 export const askFirstHint = (ban: BanRisk) =>
-  `Each reviewer says which of these a change touches, and those wait for your yes. ${ban === 'ask' ? 'Anything that could get an account banned always does.' : 'Ban risk is your Assistant’s, as Ban risk says.'} Separate them with commas.`
+  `Each reviewer says which of these a change touches, and those wait for your yes. ${ban === 'ask' ? 'Anything that could get an account banned always does.' : ban === 'decides' ? 'Ban risk is your Assistant’s, as Ban risk says.' : 'Ban risk is off.'} Separate them with commas.`
 
 export const BAN_KEY = 'ban_risk'
 export const BAN_LABEL = 'Ban risk'
-export type BanRisk = 'ask' | 'decides'
+export type BanRisk = 'ask' | 'decides' | 'off'
 export const BAN_DEFAULT: BanRisk = 'ask'
 /** the row's choices, in its order: value, then the words on the control */
-export const BAN: [BanRisk, string][] = [['ask', 'Ask me'], ['decides', 'My Assistant decides']]
+export const BAN: [BanRisk, string][] = [['ask', 'Ask me'], ['decides', 'My Assistant decides'], ['off', 'Off']]
 export const BAN_HINT: Record<BanRisk, string> = {
   ask: 'When a reviewer says a change could get an agent or provider account banned, it waits for your Accept.',
   decides: 'When a reviewer says a change could get an agent or provider account banned, your Assistant reads that line first and merges it, files a follow-up or puts it on hold for you. It holds a change that touches an agent’s sign-in, tokens, config files, screens or plan usage.',
+  off: 'No ban-risk check: reviewers aren’t asked about it, and nothing waits for it. What you list above still waits for your Accept.',
 }
 /** a settings value as one of the choices, as landing.ban_of reads it; anything else: null */
 export const banOf = (v: unknown): BanRisk | null => BAN.some(([x]) => x === v) ? v as BanRisk : null

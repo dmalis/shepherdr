@@ -153,7 +153,9 @@ NOT_GREEN_SHORT = {"decides": "Shepherdr decides (a task whose rounds are used w
                    "merge": "merge anyway (such a task merges as Merge says)"}
 BAN_SHORT = {"ask": "ask the person (a reviewer's ban-risk flag waits for their Accept)",
              "decides": "you decide (a reviewer's ban-risk flag asks you at ready: read its line first; hold when the "
-                        "change makes Shepherdr touch an agent's sign-in, tokens, config files, screens or plan usage)"}
+                        "change makes Shepherdr touch an agent's sign-in, tokens, config files, screens or plan usage)",
+             # dmalis/shepherdr#801
+             "off": "off (no ban-risk check: briefs ask none, reviewers aren't asked, nothing waits for it)"}
 
 
 def landing_rows(cfg):
@@ -172,8 +174,8 @@ def landing_rows(cfg):
         ("not_green", landing.NOT_GREEN_LABEL, NOT_GREEN_SHORT[ng], ng, [("tasks", landing.NOT_GREEN_KEY)]),
         ("ask_first", landing.ASK_FIRST_LABEL, f"{first} (a change a reviewer says touches one waits for the person's "
          "Accept)", ",".join(items) or "none", [("tasks", landing.ASK_FIRST_KEY)]),
-        # Ban risk: said only when the Assistant decides it (Ask me is said in Ask me first for), so the note stays short
-        *([("ban_risk", landing.BAN_LABEL, BAN_SHORT[ban], ban, [("tasks", landing.BAN_KEY)])] if ban == "decides" else []),
+        # Ban risk: said only when it isn't Ask me (that is said in Ask me first for), so the note stays short
+        *([("ban_risk", landing.BAN_LABEL, BAN_SHORT[ban], ban, [("tasks", landing.BAN_KEY)])] if ban != "ask" else []),
         ("daily_note", "Daily note", "on (each morning, one note of what landed here the day before: pass on what "
          "matters)" if note else "off (no note of what landed)", "on" if note else "off", [("tasks", daily_note.KEY)]),
         ("switch_offer", "Repo switches", OFFER_ROW, "offer", []),

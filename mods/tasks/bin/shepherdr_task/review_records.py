@@ -348,12 +348,14 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
         parts.append(lasting)
     from . import landing
     if landing.covers(t):
-        # dmalis/shepherdr#730: the person's Ask me first list (ban risk built in) replaces the risk line
+        # dmalis/shepherdr#730: the person's Ask me first list (ban risk built in, unless Ban risk is off: #801)
+        # replaces the risk line; with nothing on it, the reviewer is asked for no such line
+        asked = landing.prompt_words(s, t)
         parts.append("Your findings are your last message: must-fix apart from follow-up, each with its proof and its "
-                     "level. " + landing.prompt_words(s, t) + " Herdr reads it: an item named, or no such line, waits "
-                     "for the person before an automatic merge. Then, last, the verdict line: the word Verdict and a "
-                     "colon, then must fix when any finding is at or above the Must fix level, else nothing to fix. "
-                     "Herdr records that message as this round, word for word.")
+                     "level. " + (asked + " Herdr reads it: an item named, or no such line, waits for the person before "
+                                  "an automatic merge. " if asked else "") + "Then, last, the verdict line: the word "
+                     "Verdict and a colon, then must fix when any finding is at or above the Must fix level, else "
+                     "nothing to fix. Herdr records that message as this round, word for word.")
         return "\n\n".join(parts)
     parts.append("Your findings are your last message: must-fix apart from follow-up, each with its proof and its level. End "
                  "that message with two lines of their own, in this order. First the risk line: the words Risky change and a "
@@ -461,7 +463,7 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
            "state": "running", "command": rv["command"], "argv": argv, "prompt": keep, "cwd": wt,
            "hc": hc_argv[:-1],   # #255: the whole launch but its prompt (that is its file)
            **({"design": True, "design_file": design[0], "design_hash": design[2]} if design else
-              line_asked(t)),    # #266: its prompt asks for the risk line (#730: Ask me first), so its record carries one
+              line_asked(s, t)),    # #266: its prompt asks for the risk line (#730: Ask me first), so its record carries one
            **({"final": True} if final else {}),
            **({"vision": True} if not design and vision_in(s, t) else {}),   # dmalis/shepherdr#581: for its hand-in
            **({"vision_seen": seen_answers} if seen_answers and not design and vision_in(s, t) else {}),   # #623
@@ -883,7 +885,7 @@ def cmd_reviewed(args):
                         + (f"reviewers' own logs, each on its own ({review_slots.outcomes(rec['slots'])}; {how}). The "
                            "round's verdict (must fix when any reviewer's is)" if rnd else
                            f"reviewer's own log ({how}). Its verdict")
-                        + f": {verdict_word(rec)}.{risk_words(rec)}"
+                        + f": {verdict_word(rec)}.{risk_words(rec, s, t)}"
                         # #730: a reviewer skipped on the person's word: no pass of its own, so the person merges it
                         + (f" {' and '.join(review_slots.cli(a) for a in skipped)} was skipped on the person's word and "
                            "hasn't judged the change since, so its merge waits for the person, whatever later rounds find "
@@ -1337,11 +1339,13 @@ FINAL_SPENT = ("All {rounds} review rounds of {name} and its final checks (the l
                "final check\" and end your turn.")
 
 
-def line_asked(t):
-    """The line a code round's prompt asks for, kept on its launch row: Ask me first (dmalis/shepherdr#730), or an
-    older task's risk line (#266)."""
-    from .landing import covers
-    return {"ask_first_line": True} if covers(t) else {"risk_line": True}
+def line_asked(s, t):
+    """The line a code round's prompt asks for, kept on its launch row: Ask me first (dmalis/shepherdr#730; none when
+    there is nothing on it: Ban risk off and no items of the person's, #801), or an older task's risk line (#266)."""
+    from .landing import covers, items_all
+    if covers(t):
+        return {"ask_first_line": True} if items_all(s, t) else {}
+    return {"risk_line": True}
 
 
 def landing_parse(words):
@@ -1349,13 +1353,20 @@ def landing_parse(words):
     return parse(words)
 
 
-def risk_words(rec):
-    """#266: what reviewed says of a record's risk line (#730: its Ask me first line)."""
+def risk_words(rec, s=None, t=None):
+    """#266: what reviewed says of a record's risk line (#730: its Ask me first line; a ban-risk item named while Ban
+    risk is off is said as holding nothing, as landing.person_hold reads it: #801)."""
     if "ask_first" in rec:
         a = rec["ask_first"]
         if a is None:
             return (" It gave no Ask me first line (right above its verdict), which counts as touching what the person "
                     "asked to see first: an automatic merge waits for the person.")
+        if a and t is not None:
+            from . import landing
+            if landing.ban_risk(s, t)[0] == "off" and any(landing.is_ban(s, t, x) for x in a):
+                rest = [x for x in a if not landing.is_ban(s, t, x)]
+                return (" Ask me first: " + "; ".join(a) + ": Ban risk is off, so " +
+                        (f"only {'; '.join(rest)} waits for the person." if rest else "it holds nothing."))
         return (" Ask me first: " + "; ".join(a) + ": an automatic merge waits for the person.") if a else \
             " Ask me first: none."
     if "risk" not in rec:

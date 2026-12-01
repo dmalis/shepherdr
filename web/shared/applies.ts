@@ -232,8 +232,8 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
 const decidesWords = (v: string) => DECIDES.find(([x]) => x === v)?.[1] ?? v
 const NOT_GREEN_LABEL = 'When review isn’t fully green', ASK_FIRST_LABEL = 'Ask me first for'
 const notGreenWords = (v: NotGreen) => NOT_GREEN.find(([x]) => x === v)![1]
-/** the person's phrases, and ban risk while Ban risk is Ask me (landing.BUILT_IN) */
-const askFirstWords = (items: string[], ban: BanRisk) => ban === 'decides' ? (items.length ? items.join(', ') : 'Nothing')
+/** the person's phrases, and ban risk while Ban risk is Ask me (landing.BUILT_IN; off: dmalis/shepherdr#801) */
+const askFirstWords = (items: string[], ban: BanRisk) => ban !== 'ask' ? (items.length ? items.join(', ') : 'Nothing')
   : items.length ? `${items.join(', ')}, and ban risk` : 'Only ban risk'
 const banWords = (v: BanRisk) => BAN.find(([x]) => x === v)![1]
 
@@ -317,7 +317,7 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   // fork #730: the person's Ask me first items, as its brief kept them, else the project's (a task started before them
   // has none of its own)
   // Ban risk: as its brief kept it; a brief from before the switch, or none yet: the project's (landing.ban_risk)
-  const ban: BanRisk = lk?.banRisk ?? (at('ban_risk')?.value === banWords('decides') ? 'decides' : 'ask')
+  const ban: BanRisk = lk?.banRisk ?? BAN.find(([, w]) => w === at('ban_risk')?.value)?.[0] ?? 'ask'
   if (lk || !(brief || f.finalKept)) {
     push('ask_first', lk ? { label: ASK_FIRST_LABEL, when: 'brief', value: askFirstWords(lk.askFirst, ban), from: lk.askFirst.length ? fromBy(lk.askFirstBy) : 'default', kept: true } : null)
     push('ban_risk', lk?.banRisk ? { label: BAN_LABEL, when: 'brief', value: banWords(lk.banRisk), from: fromBy(lk.banRiskBy ?? null), kept: true } : null)
@@ -471,7 +471,7 @@ export const BUILT_IN: { label: string; words: string; issue?: number }[] = [
   { label: 'Slow checks', words: `A GitHub check is called slow at twice its usual time or ${SLOW_OVER_MIN} minutes past it, whichever is later; with no usual time, after ${SLOW_NONE_MIN} minutes.` },
   { label: 'Review rounds', words: `A task with review on and no count set gets ${ROUNDS_DEFAULT} rounds. Must fix is major and up unless set.` },
   { label: 'Proof', words: 'With Proof on and none yet, a merge that would happen on its own waits for you.' },
-  { label: 'Ban risk', issue: 730, words: 'Each reviewer is asked whether a change could get an agent or provider account banned. If one says yes, the change waits for your yes, whatever Merge and When review isn’t fully green say, unless Ban risk is My Assistant decides: then your Assistant decides its landing, that line first, and its hold is still yours.' },
+  { label: 'Ban risk', issue: 730, words: 'Each reviewer is asked whether a change could get an agent or provider account banned. If one says yes, the change waits for your yes, whatever Merge and When review isn’t fully green say, unless Ban risk is My Assistant decides: then your Assistant decides its landing, that line first, and its hold is still yours. With Ban risk Off, reviewers aren’t asked and nothing waits for it.' },
   { label: 'Nothing to merge', words: 'A task in its own worktree that changed nothing and left no new files closes by itself, unless its merge waits for you.' },
   { label: 'Open questions', issue: 639,
     words: 'A task’s question to its Assistant stays open until it’s answered or settled. Herdr’s own notices to the task never close it: a notice counts as Herdr’s only in the session of the agent Herdr sent it to, where it first arrived. A copy of one is a message like any other, except where Herdr can’t tell it from that delivery (its record of notices is missing, no longer has it, or a save failed): then the question stays open, never closed by Herdr’s own words. A few notices from before this record still count as messages. If a message to the task, or a newer question, closes it first, the task and its Assistant are both told: the task at its next rest, or at once when it asks the newer question, and its Assistant once one is running to take it, however long that takes, even after the task is archived. When Herdr can’t confirm its Assistant got it (a save failed, and its session doesn’t show it), it is told again rather than lost.' },
