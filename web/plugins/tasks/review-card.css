@@ -24,7 +24,9 @@
 .holdch>li>.s{min-width:0;overflow-wrap:anywhere}
 .holdch>li>.s b{font-weight:600;color:var(--fg)}
 .card.holdcard>.holdre{justify-self:start;margin-top:4px;padding:0;border:0;background:none;font:inherit;font-size:var(--sec);line-height:var(--secl);text-align:left}
-.app.tap .card.holdcard>.holdre{min-height:var(--row);margin-block:calc((var(--secl) - var(--row)) / 2 + 4px) calc((var(--secl) - var(--row)) / 2)}
+/* on touch the link is a finger's row, its words where they were; it starts below the last choice's touch pad (half of
+   --hit over --btn), so that button keeps its whole 44 px */
+.app.tap .card.holdcard>.holdre{min-height:var(--row);margin-block:calc((var(--secl) - var(--row)) / 2 + 4px + (var(--hit) - var(--btn)) / 2) calc((var(--secl) - var(--row)) / 2)}
 .app.phone .holdch{grid-template-columns:minmax(0,1fr);row-gap:12px}
 .app.phone .holdch>li{grid-template-columns:minmax(0,1fr);row-gap:4px}
 .app.phone .holdch>li>.btn{white-space:normal;height:auto;min-height:var(--btn);padding-block:6px}
