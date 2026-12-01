@@ -382,7 +382,8 @@ def settle(j, kind, said, report):
             return  # its check was changed meanwhile: this answer is the old one's, and the next round asks the new one
         if j.get("back") != a.get("space_back"):
             return  # dmalis/shepherdr#563: asked before it came back from a stopped space: an answer for reasons from then
-        if a.get("paused") or a.get("space_paused") or not starts_runs(s, a):
+        from . import provider_stop  # dmalis/shepherdr#754: a check that answers after its provider's stop starts nothing
+        if a.get("paused") or a.get("space_paused") or provider_stop.of(a) or not starts_runs(s, a):
             a.pop("checking")  # paused, or Schedules off (Settings, Plugins): no run, as for a reason heard while off
             s.dirty = True
             return

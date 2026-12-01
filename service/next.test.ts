@@ -40,6 +40,21 @@ test("schedules sit under the space they were made for, else the one in their fo
   expect(out["vm/sp2"]![0]!.once).toBe(true);
 });
 
+// dmalis/shepherdr#754: a provider's stop reaches the app from the list, and an older list's marker alone counts too
+test("a schedule its provider stopped carries the stop, whose agent and since when", () => {
+  const out = schedulesOf([
+    { id: 1, title: "Nightly", folder: "/a", paused: true, provider_stop: { at: 5, by: "limit", why: "Out of allowance", task: "A-1", agent: "claude" },
+      last_error: { at: 5, kind: "provider", message: "Paused after the provider stopped a run. Out of allowance" } },
+    { id: 2, title: "Old", folder: "/a", paused: true, last_error: { at: 7, kind: "provider", message: "Paused after the provider stopped a run. x" } },
+    { id: 3, title: "Hand", folder: "/a", paused: true },
+    { id: 4, title: "Codex", folder: "/a", paused: true, provider_stop: { at: 9, by: "error", why: "Signed out: codex login", agent: "codex" } },
+  ], [], "home", () => undefined).home!;
+  expect(out.map((a) => a.stop)).toEqual([
+    { at: 5, limit: true, agent: "Claude Code", why: "Out of allowance" }, { at: 7, limit: false }, undefined,
+    { at: 9, limit: false, agent: "Codex", why: "Signed out: codex login" },
+  ]);
+});
+
 test("a schedule's tier is read from the settings its runs inherit, and Standard clears a faster tier", () => {
   const [schedule] = schedulesOf([
     { id: 1, folder: "/repo", agent: "claude", set: { agent: "codex", model: "gpt-6.2-sol", effort: "high", speed: "ultrafast" } },

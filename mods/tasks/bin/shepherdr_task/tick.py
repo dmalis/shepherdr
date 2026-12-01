@@ -28,6 +28,7 @@ from .archive import archive_pass
 from . import task_tmp
 from . import after_merge
 from . import queue_stall  # dmalis/shepherdr#706
+from . import provider_stop  # dmalis/shepherdr#754
 from . import checkwait
 from . import cutoff, issue_link, merge_guard, ready_again, wait_record
 from .browsers import browser_pass
@@ -619,10 +620,10 @@ def tick_turn(s, report):
     due_pass(s, report)
     queued = sorted((t for t in s.data["tasks"] if t["state"] == "queued"), key=lambda t: t.get("queued_at") or 0)
     budget = [3]  # other machines asked this pass, at most
-    provider_paused = {a["id"] for a in (s.data.get("automations") or [])
-                       if a.get("paused") and (a.get("last_error") or {}).get("kind") == "provider"}
+    schedules = {a["id"]: a for a in s.data.get("automations") or []}
     for t in queued:
-        if t.get("automation") in provider_paused or t.get("archived"):  # dmalis/shepherdr#54: archived, it waits
+        # dmalis/shepherdr#754: a run of a schedule its provider stopped waits for the person's Resume, whatever its pause
+        if provider_stop.holds(s, schedules.get(t.get("automation")), t) or t.get("archived"):  # dmalis/shepherdr#54: archived, it waits
             continue
         waits = bool(waiting_for(s, t))
         # dmalis/shepherdr#706: another folder's read while one here waits too, so one there that can't start is
@@ -888,7 +889,8 @@ def stopped_now(s, t, mine):
     provider cut off (out of allowance: its plan's limit)."""
     running = [k for k in mine if agent_running(k)]
     if not running:
-        return None if starting(t) else ("error", exited_early(s, t, mine) or GONE)
+        # dmalis/shepherdr#754: one whose log ends on its provider's cut was stopped by it, terminal or not
+        return None if starting(t) else (gone_cut(t) or ("error", exited_early(s, t, mine) or GONE))
     workers = [k for k in running if (k.get("labels") or {}).get("shepherdr.role") != "reviewer"]
     if not workers or any(status_word(k) == "working" for k in workers):
         return None
@@ -903,13 +905,27 @@ def stopped_now(s, t, mine):
             if status_word(k) == "error":
                 return "error", error_words([k])
             continue
-        f = provider_error(cut["text"], cut["code"], cut["status"])
-        words = " ".join(str(cut.get("text") or "").split())
-        why = f["reason"] + (f": {words[:160]}" if words and words.lower() != f["reason"].lower() else "")
-        if status_word(k) == "blocked" and f["passing"]:
+        if status_word(k) == "blocked" and provider_error(cut["text"], cut["code"], cut["status"])["passing"]:
             continue  # it asks the person something: theirs to answer
-        return ("limit" if f["reason"].startswith("Out of allowance") else "error"), why
+        return cut_stop(cut)
     return None
+
+
+def cut_stop(cut):
+    """(by, why) for a provider's cut of a turn: a plan's limit is "limit", anything else "error"."""
+    f = provider_error(cut["text"], cut["code"], cut["status"])
+    words = " ".join(str(cut.get("text") or "").split())
+    why = f["reason"] + (f": {words[:160]}" if words and words.lower() != f["reason"].lower() else "")
+    return ("limit" if f["reason"].startswith("Out of allowance") else "error"), why
+
+
+def gone_cut(t):
+    """dmalis/shepherdr#754: (by, why) when its last worker's log ends on a provider's stop (a plan's limit, a rate limit,
+    a sign-out, a refusal), else None. For a task whose agent is gone before its stop was seen."""
+    log = agent_log(t)
+    cut = provider_cut(log) if log else None
+    stop = cut_stop(cut) if cut else None
+    return stop if stop and provider_stop.restricted(*stop) else None
 
 
 def stopped_pass(report):
@@ -953,6 +969,8 @@ def stopped_pass(report):
                 else:
                     want = stopped_now(s, t, mine)
                     have = (t.get("stopped_by"), t.get("stopped_why")) if t.get("stopped_by") else None
+                    if want and have and provider_stop.restricted(*have) and not provider_stop.restricted(*want):
+                        want = have  # dmalis/shepherdr#754: its provider's stop stays; a later "gone" doesn't hide it
                     if want != have:
                         if want:
                             t["stopped_by"], t["stopped_why"] = want
@@ -966,16 +984,9 @@ def stopped_pass(report):
 
 
 def pause_restricted_schedule(s, task, by, reason):
-    """Avoid starting a fresh scheduled run in response to a provider limit or denial."""
-    automation = task.get("automation")
-    if not automation or not (by == "limit" or reason.startswith(("Rate limited", "Signed out", "Provider refused it"))):
-        return
-    for schedule in s.data.get("automations") or []:
-        if schedule["id"] == automation and not schedule.get("paused"):
-            schedule["paused"] = True
-            schedule["last_error"] = {"at": now(), "message": f"Paused after the provider stopped a run. {reason}", "kind": "provider"}
-            s.dirty = True
-            break
+    """Avoid starting a fresh scheduled run in response to a provider limit or denial. dmalis/shepherdr#754: kept on
+    the schedule whatever its pause, until the person's Resume (provider_stop)."""
+    provider_stop.record(s, task, by, reason, now())
 
 
 def cmd_tick(args):

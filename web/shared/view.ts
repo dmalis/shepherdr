@@ -473,10 +473,26 @@ export function schedulesOf(snap: Snapshot, placeId?: string): Schedule[] {
   return out
 }
 
-/** a schedule row's second line: when it runs and when next, or Paused */
-export function scheduleLine(a: Automation): string {
+/** a schedule row's second line: when it runs and when next, or Paused, or its provider's stop (stopWords) */
+export function scheduleLine(a: Automation, now = Date.now()): string {
+  if (a.stop) return stopWords(a.stop, now)
   if (!a.on) return 'Paused'
   return a.when + (a.nextWords ? ` · next ${a.nextWords}` : '')
+}
+
+/** dmalis/shepherdr#754: "Stopped by Claude Code's plan limit since today 14:02", where Resume and Run now are offered:
+ *  it starts nothing on its own until the person resumes it. An older list's marker keeps its words as before: "Paused after the provider stopped a run". */
+export function stopWords(stop: NonNullable<Automation['stop']>, now = Date.now()): string {
+  const { word, rest } = stopLine(stop, now)
+  return word + rest
+}
+
+/** stopWords in two parts, as checkLine's: the stop (word, said in amber on its row) and its time and kind (rest) */
+export function stopLine(stop: NonNullable<Automation['stop']>, now = Date.now()): { word: string; rest: string } {
+  if (!stop.agent && !stop.limit && !stop.why) return { word: 'Paused after the provider stopped a run', rest: '' }
+  const kind = stop.limit ? '' : (stop.why ?? '').split(':')[0]!.trim().slice(0, 60)
+  const rest = (stop.at ? ` since ${dayClock(stop.at, now)}` : '') + (kind ? ` (${kind})` : '')
+  return { word: `Stopped by ${stop.agent ?? 'its agent'}'s ${stop.limit ? 'plan limit' : 'provider'}`, rest }
 }
 
 const CHECK_WORDS: Record<NonNullable<Automation['lastCheck']>['result'], string> = {

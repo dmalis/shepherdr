@@ -121,8 +121,10 @@ def _queued_elsewhere(s, a, space):
 
 
 def _pause_words(a):
-    if (a.get("last_error") or {}).get("kind") == "provider":
-        return "still paused after the provider stopped a run"
+    from . import provider_stop
+    stop = provider_stop.words(a)  # dmalis/shepherdr#754: whose stop, since when
+    if stop:
+        return f"still {stop[0].lower()}{stop[1:]}"
     return "still paused by hand"
 
 
@@ -184,13 +186,18 @@ def resume(args):
             a["space_back"] = mark()  # a check asked before this comes back with an answer for then (schedule_gate)
             if a.get("paused"):
                 still = _pause_words(a)
+        lifted = None
         if not still:
+            from . import provider_stop
+            lifted = provider_stop.words(a)  # dmalis/shepherdr#754: the person's Resume lifts its provider's stop
+            provider_stop.clear(a)
             a["paused"] = False
         a["next_run"] = au.next_run(a.get("every"), now)
         s.dirty = True
         place = f" in the space {space_words(v, bare(space))}" if stopped and space else ""
         msg = (f"{_quoted(a)} is back{place}, but it is {still}: resume it again to run it." if still
-               else f"{_quoted(a)} resumed{place}: {au.trigger_words(a)}.")
+               else f"{_quoted(a)} resumed{place}: {au.trigger_words(a)}."
+               + (f" {lifted}: that stop is lifted, so it starts runs again." if lifted else ""))
         for x in s.data.get("automations") or []:
             x["trigger"] = au.trigger_words(x)
         view = {**au.auto_view(s, a), "said": msg, **({"still_paused": still} if still else {})}

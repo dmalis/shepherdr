@@ -1,0 +1,101 @@
+"""A provider's stop of a scheduled run is never lost (dmalis/shepherdr#754; AGENTS.md "Nothing that risks a ban").
+
+Upstream pauses a run's schedule when its provider stops the run (tick.pause_restricted_schedule: a plan's limit, a
+rate limit, a sign-out, a refusal), marked by `last_error` of kind "provider". That marker was lost three ways: a
+schedule already paused by hand got none, a Run now's start cleared it, and the queue let a run wait out a hand pause
+with no marker. So the stop is kept apart, in `provider_stop` on the schedule ({at, by, why, agent, task}):
+
+- **Kept whatever the pause:** written when the run stops, paused or not, and kept until the person's own Resume of
+  that schedule. Nothing else clears it: not a Run now, not its space coming back, not a later error of the run.
+- **Starts nothing:** while it holds, the schedule fires nothing and a run of it that waits in the queue doesn't start
+  (one the person started with Run now does: theirs).
+- **Said where Resume and Run now are:** `words()` ("Stopped by Claude Code's plan limit since Tue 14:02"), in the CLI's
+  answers and on the app's schedule row (auto_view's `stop`).
+
+An older list's upstream marker alone (paused, `last_error` of kind "provider") still counts as a stop.
+"""
+
+import datetime
+
+RESTRICTED = ("Rate limited", "Signed out", "Provider refused it")  # provider.provider_error's reasons that bar a retry
+NAMES = {"claude": "Claude Code", "codex": "Codex"}
+
+
+def restricted(by, why):
+    """Whether a run's stop (stopped_by, stopped_why) is its provider's: a plan's limit, or a rate limit, a sign-out or
+    a refusal. Its schedule starts nothing after one until the person resumes it."""
+    return by == "limit" or str(why or "").startswith(RESTRICTED)
+
+
+def record(s, task, by, why, at):
+    """The run's schedule keeps its provider's stop and is paused, whatever its pause was. The first stop's time stays
+    while the stop holds."""
+    aid = task.get("automation")
+    if not aid or not restricted(by, why):
+        return
+    a = next((x for x in s.data.get("automations") or [] if x.get("id") == aid), None)
+    if not a:
+        return
+    if not a.get("provider_stop"):
+        agent = next((x.get("agent") for x in reversed(task.get("agents") or []) if x.get("agent")), None) or task.get("agent")
+        a["provider_stop"] = {"at": at, "by": by, "why": why, **({"task": s.ref(task)} if task.get("id") else {}), **({"agent": agent} if agent else {})}
+    a["paused"] = True
+    a["last_error"] = {"at": at, "message": f"Paused after the provider stopped a run. {why}", "kind": "provider"}
+    s.dirty = True
+
+
+def of(a):
+    """The schedule's provider stop ({at, by, why, agent?}), or None. An older list's marker counts too."""
+    if isinstance(a.get("provider_stop"), dict):
+        return a["provider_stop"]
+    err = a.get("last_error") or {}
+    if a.get("paused") and err.get("kind") == "provider":
+        return {"at": err.get("at"), "by": None, "why": err.get("message")}
+    return None
+
+
+def agent_name(stop):
+    key = (stop or {}).get("agent")
+    return NAMES.get(key, str(key).capitalize()) if key else None
+
+
+def words(a):
+    """"Stopped by Claude Code's plan limit since Tue 14:02" ("...'s provider since Tue 14:02 (Rate limited)" for
+    another of its stops), or None without a stop."""
+    stop = of(a)
+    if not stop:
+        return None
+    at = stop.get("at")
+    since = f" since {datetime.datetime.fromtimestamp(at / 1000):%a %H:%M}" if isinstance(at, (int, float)) and at > 0 else ""
+    who = agent_name(stop)
+    if stop.get("by") is None and not who:
+        return "Paused after the provider stopped a run"  # an older list's marker: its words as before
+    if stop.get("by") == "limit":
+        return f"Stopped by {who or 'its agent'}'s plan limit{since}"
+    kind = str(stop.get("why") or "").split(":")[0].strip()[:60]
+    return f"Stopped by {who or 'its agent'}'s provider{since}" + (f" ({kind})" if kind else "")
+
+
+def view(a):
+    """For auto_view (the app's schedule row): {at, agent, limit, why, words}, or None."""
+    stop = of(a)
+    if not stop:
+        return None
+    return {"at": stop.get("at"), "agent": agent_name(stop), "limit": stop.get("by") == "limit", "why": stop.get("why"),
+            "words": words(a)}
+
+
+def clear(a):
+    """The person's Resume: the stop and its marker go."""
+    a.pop("provider_stop", None)
+    if (a.get("last_error") or {}).get("kind") == "provider":
+        a.pop("last_error")
+
+
+def holds(s, a, t):
+    """Whether queued run t of schedule a waits for the person's Resume: a provider stop holds, and the person didn't
+    start it with Run now."""
+    if not a or not of(a):
+        return False
+    ref = s.ref(t)
+    return not any(r.get("task") == ref and r.get("why") == "run now" for r in a.get("runs") or [])
