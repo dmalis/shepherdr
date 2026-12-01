@@ -95,79 +95,91 @@ Three candidates are new, from a second look with fresh eyes ([the candidates](#
 
 ### Decisions for the person
 
-Only these need the person. Each has the recommendation first. Everything else in this file is technical and
-settled here. Three are asked in communication.md's decisions, so each is answered once: 1 is its decision 7
-(the standalone cutover), 6 is its decision 10 (the lost message), and 4, 5 and 7 are confirmed together with its
-own product defaults in its decision 11.
+The person answered these on 2026-12-01, in the walkthrough recorded on #774 (its comment "The walkthrough: the
+developer's decisions"), numbered there as on the plain-words plan page; each item below names that number. Each
+now says what was decided and when. The options it replaced stay only where they say why. All are decided; 1, when we
+stop merging upstream, was settled later the same evening: stopped. Everything else in this file is technical and
+settled here. Three were asked in
+communication.md's decisions too, and answered once: 1 is its decision 7 (the standalone cutover), 6 its decision
+10 (the lost message); 4, 5 and 7 stood in its decision 11, which the person answered item by item instead.
 
-1. **When do we stop merging upstream?**
-   - **Recommended: one last sync, then stop, before the first rebuild slice that changes a file upstream also
-     changes.** That is the start of the core rebuild. Only new files of ours can run before it: rows 1 and 2 of
-     communication.md's one [build order](communication.md#build-order) (the baseline and the contract) and Needs
-     step 1 (read-only). communication.md asks the same as its decision 7: it is one decision, and its wording
-     there is the one to answer.
+1. **When do we stop merging upstream? Decided 2026-12-01 (walkthrough 1, settled later the same evening;
+   communication.md's decision 7): stopped.** The person's call: stop syncing with upstream now.
+   - **The last sync is upstream's 3.2.31,** the newest release, which this fork already has. "Install each merge"
+     keeps installing our own merges. From now on decision 2's schedule reads upstream's release notes.
+   - **Nothing waits for it:** rows 3 and 4 of communication.md's one [build order](communication.md#build-order)
+     go ahead, though they change files upstream also changes.
    - Why: the rebuild can't be "ours, whole" while upstream's code must stay recognisable for the next merge, and
-     upstream lands about 20 commits a day. [The unfork point](#the-unfork-point) has the numbers and
-     what it costs.
-   - Or: after the rebuild (every slice pays the merge cost, and half-ours modules are the rule until then), or
-     module by module (the two-pieces state the person ruled out, for months).
-2. **What do we still take from upstream after that?**
-   - **Recommended: a schedule reads each upstream release's changelog and files what is worth doing here as issues
-     of ours.** First in line: fixes for a new Claude Code or Codex version, which upstream ships within days and
-     which we would otherwise meet as breakage.
-   - Or: read it by hand when something breaks.
-3. **What is rebuilt first?**
-   - **Recommended: three lanes at once, since their files don't meet.** The Needs read side; the settings
-     declaration, then the Review ledger, then the Merge gate; and the communication core. [The
-     order](#top-recommendation-and-order) says why this differs from the first plan in two places. When each
-     step lands is communication.md's one [build order](communication.md#build-order), which keeps these lanes.
-   - Or: one module at a time, in rank order. Slower, and the Merge gate, with the most repeated fixes, waits last.
-4. **Which settings go?**
-   - **Recommended: the list in [agentic.md](agentic.md#the-settings-lean), about 15 keys out of about 75.** They
-     are retired, duplicated by a plugin switch, ignored since 3.2, or the old way of something the rebuild
-     replaces. Eight landing switches stay, shown as one group that hides what the Merge switch makes moot. Added:
-     brief review before start (#618), presets (#603), and the list of what the person said not to ask again. A
-     task agent's permission mode is not added: it is a setting already, and the plan makes it easier to find.
-   - Or: keep every key and only add the declaration. Nothing gets leaner.
-5. **What does "Don't ask again" mean on a proposal's card?**
-   - **Recommended: "no, and don't propose this setting here again".** It keeps the person's value, and covers that
-     one setting in that one place (a repo, a space, or everywhere), from any agent, for any new value. It shows in
-     Settings beside the row, with Undo.
-   - Or: a narrower one (only the same value, or only the same agent), or a fourth button, "Always allow", which
-     lets an agent change that switch without the person. Not recommended: it turns "an agent proposes, the person
+     upstream lands about 20 commits a day. [The unfork point](#the-unfork-point) has the numbers.
+   - Turned down: after the rebuild (every slice pays the merge cost, and half-ours modules are the rule until
+     then), or module by module (the two-pieces state the person ruled out, for months).
+2. **What do we still take from upstream after that? Decided 2026-12-01 (walkthrough 2), as recommended: a schedule
+   reads each upstream release's changelog and files what is worth doing here as issues of ours,** fixes for a new
+   Claude Code or Codex version first, which upstream ships within days and which we would otherwise meet as
+   breakage.
+   - Turned down: read it by hand when something breaks.
+3. **What is rebuilt first? Technical, so settled here: three lanes at once, since their files don't meet.** The
+   Needs read side; the settings declaration, then the Review ledger, then the Merge gate; and the communication
+   core. [The order](#top-recommendation-and-order) says why this differs from the first plan in two places. When
+   each step lands is communication.md's one [build order](communication.md#build-order), which keeps these lanes.
+   The plain-words page left it out of the walkthrough by the Assistant's mistake; it is the person's to turn back.
+   - Turned down: one module at a time, in rank order. Slower, and the Merge gate, with the most repeated fixes,
+     waits last.
+4. **Which settings go? Decided 2026-12-01 (walkthrough 8): retire about 15, and every effective value shows with
+   where it came from.** The person's words: "keep in mind shep is no blackbox/magic."
+   - The list is [agentic.md's](agentic.md#the-settings-lean), about 15 keys out of about 75: retired, duplicated by
+     a plugin switch, ignored since 3.2, or the old way of something the rebuild replaces. Eight landing switches
+     stay, shown as one group that hides what the Merge switch makes moot. Added: brief review before start (#618),
+     presets (#603), and the list of what the person said not to ask again. A task agent's permission mode is not
+     added: it is a setting already, and the plan makes it easier to find.
+   - **Nothing is hidden:** every setting shows its effective value with its source (a task, its brief, a repo, a
+     space, Everywhere or the default), on the page and in `setting get`; a "Don't ask again" shows beside its
+     setting, with Undo. Built in [7. Effective settings](#7-effective-settings), proven in communication.md's build
+     order rows 3 and 13.
+   - Turned down: keep every key and only add the declaration. Nothing gets leaner.
+5. **What does "Don't ask again" mean on a proposal's card? Decided 2026-12-01 with 4 (walkthrough 8): "no, and
+   don't propose this setting here again", shown beside its setting with Undo.** It keeps the person's value, and
+   covers that one setting in that one place (a repo, a space, or everywhere), from any agent, for any new value.
+   - Turned down: a narrower one (only the same value, or only the same agent), or a fourth button, "Always allow",
+     which lets an agent change that switch without the person. It would turn "an agent proposes, the person
      applies" into a setting.
-6. **Does anything the end-to-end run found get a fix before its module is rebuilt?**
-   - **One finding has two rules that disagree, and only the person can say which holds.** In the run's diagnostic
-     the person's "Is it running?" showed as went while Claude Code's own dialog held the Assistant. It never
-     reached the Assistant, and the task stayed in To do (9b5130b555).
-     - The rebuild's plan on #774 says: "if E2E reproduces a lost or doubled message, a narrow Delivery fix comes
-       first."
-     - The core freeze, written on #774 later the same day, says no task patches the core's areas, messages among
-       them, until each module is rebuilt. Its one exception is "something that stops all work right now". This
-       kept one task from starting. It didn't stop all work.
-     - The tested commit, `c3d83a022`, already had the earlier narrow fix for this (messages held while a dialog is
-       open, #785). The run met it behind another dialog. Nothing since then changes it.
-   - **Recommended (narrowed by the reactivity design's last round, communication.md's decision 10): rerun the
-     existing repro on main first, and take the narrow Delivery fix only if it still shows the message as sent
-     behind an agent's own dialog.** A message shown as went that never arrived is the failure the plan named ahead
-     of time, and the person can't see it happen. The fix: a message isn't shown as went while any dialog of the
-     agent's own is open; it is held, shown as waiting with why, and typed when the dialog closes. Either way the
-     repro is kept by the rebuild as a test of the build order's row 7: communication.md's table of findings names
-     it already (the marks, "Delivered needs evidence").
-   - Or: the freeze as written. It waits for Delivery's slices in lane C. The case for that: #785 was already a
-     narrow fix for this, and missed a dialog.
-   - **For everything else the run found: recommended no.** None stops all work, and the order puts the modules
-     behind most of the run's failures first. Each finding is listed with its module
+6. **Does anything the end-to-end run found get a fix before its module is rebuilt? Decided 2026-12-01 (walkthrough
+   9): rerun the lost message's repro on main, and fix narrowly before the rebuild only if it still fails. The repro
+   stays in Delivery either way.**
+   - The finding: in the run's diagnostic the person's "Is it running?" showed as went while Claude Code's own
+     dialog held the Assistant. It never reached the Assistant, and the task stayed in To do (9b5130b555). The
+     tested commit, `c3d83a022`, already had the earlier narrow fix for this (messages held while a dialog is open,
+     #785); the run met it behind another dialog.
+   - Why it needed the person: the rebuild's plan on #774 said "if E2E reproduces a lost or doubled message, a
+     narrow Delivery fix comes first"; the core freeze, written on #774 later the same day, said no task patches the
+     core's areas until each module is rebuilt, except "something that stops all work right now".
+   - The narrow fix, if the repro still fails: a message isn't shown as went while any dialog of the agent's own is
+     open; it is held, shown as waiting with why, and typed when the dialog closes. Either way the repro is a
+     must-keep test of the build order's row 7 (communication.md's table of findings: the marks, "Delivered needs
+     evidence").
+   - **For everything else the run found: no fix before its module.** None stops all work, and the order puts the
+     modules behind most of the run's failures first. Each finding is listed with its module
      [below](#open-issues-and-feedback-the-module-each-waits-for).
-   - Or: the smallest fix now for the reused branch name (b5ed400be7) and the reviewer's sandbox (e3cd812d49), each
-     with a must-keep test in its module's section.
-7. **Does adding a task start it?**
-   - **Recommended: no, as today.** A plain `add` leaves the task in To do, and nothing starts it. Work is given
-     out by one command that says so (`add --start`), and a To do row says "Not started" and who added it, so a
-     task added and forgotten is plain to see ([6. Start gate](#6-start-gate)). The run met that five times in six.
-   - Or: every `add` starts unless it is told to wait. A forgotten start can't happen at all, but adding becomes
-     permission to start: a task the person or the Assistant notes for later would need a "not yet" each time, and
-     a missed one starts work nobody asked for.
+   - Turned down: the freeze as written, with no fix until Delivery's slices in lane C (#785 was already a narrow
+     fix for this, and missed a dialog); or the smallest fix now for the reused branch name (b5ed400be7) and the
+     reviewer's sandbox (e3cd812d49).
+7. **Does adding a task start it? Decided 2026-12-01 (walkthrough 7): two explicit actions, and no setting.**
+   - **Start** adds the task and starts it in one write (`add --start`).
+   - **Add for later** puts it in To do, shown "Not started" with who added it, and nothing starts it.
+   - Built in [6. Start gate](#6-start-gate), the start intent. The run met a task added and never started five
+     times in six.
+   - Turned down: every `add` starts unless told to wait. A forgotten start can't happen, but adding becomes
+     permission to start: a task noted for later would need a "not yet" each time, and a missed one starts work
+     nobody asked for. A setting for it was turned down too.
+
+**Asked in the same walkthrough, decided outside this file:**
+
+- Splitting big tasks (walkthrough 10) and model and effort by kind of work (walkthrough 12) are not trials. Each is
+  a separate job with its own benchmark plan: #824 (split against unsplit on a throwaway repo: time, findings,
+  rework; about 500 lines is only one input) and #825 (the same briefs across models and efforts: quality, cost,
+  time, rework). This plan proposes no trial of either.
+- Text-only changes (walkthrough 11): proof off for that one task, as a visible per-task choice, with review and
+  checks still running. No new setting or plugin. It sits in [5. Merge gate](#5-merge-gate)'s proof hold.
 
 ### Settled here, without the person
 
@@ -179,8 +191,8 @@ own product defaults in its decision 11.
 - **The run's "start nudge" is the Start gate's.** In five of six setups the Assistant added a task and never
   started it (f073dac835). `add` and `start` are two commands, and a task between them is nobody's. A start
   intent is recorded when work is authorized, giving work out becomes one command (`add --start`), and a To do row
-  says "Not started" and who added it ([6. Start gate](#6-start-gate)). A plain `add` stays inert: whether it
-  should start is decision 7.
+  says "Not started" and who added it ([6. Start gate](#6-start-gate)). A plain `add` stays inert, as decision 7
+  decided: Start and Add for later.
 - **The status rule and "is it merged" are built inside Needs and the Merge gate,** not as modules of their own.
 - **Two names in [agentic.md](agentic.md#the-recheck-2026-12-01):** an ask between projects is `project-ask` in
   every command, since "ask" already means four things; and the settings' write side takes the person's answer to
@@ -203,7 +215,7 @@ milestone "4 · Core rebuild", and that slice's own review is where the answer i
 
 1. **Adding a task was a permission to start it.** Slice: [6. Start gate](#6-start-gate), the start intent.
    Required test: a plain `add` starts nothing and records no intent; `add --start` records one, and a To do row
-   says "Not started" and who added it. Whether a plain `add` should start is decision 7.
+   says "Not started" and who added it. Decision 7 settled that a plain `add` (Add for later) never starts.
 2. **A reviewer its provider refused could land under Merge anyway.** Slices: [3. Review ledger](#3-review-ledger)
    and [5. Merge gate](#5-merge-gate). Required test: a round that was refused, skipped or never run holds for the
    person whatever "When review isn't fully green" says; only a round that ran and wasn't green follows the switch.
@@ -212,14 +224,15 @@ milestone "4 · Core rebuild", and that slice's own review is where the answer i
    merge that nothing recorded.
 4. **A saved setting could miss the agents running on it.** Slice: [7. Effective settings](#7-effective-settings),
    the write side ([agentic.md](agentic.md)). Required tests: a stop after the save and before the send is handed
-   over again on the next read, once, under the same id; and every key says whether a running task keeps its
-   brief's value or follows the live one.
+   over again on the next read, once, under the same id; and a change to any key, the five once kept from the
+   brief included, is enforced for a running task at once and told to its agent on its next turn
+   (communication.md's decision 5, decided 2026-12-01), while a task's own value still wins.
 5. **The Settings and Delivery slices waited on each other.** Slice: the same write side and its card. Required
    test: `change`, `answer` and the card pass on Needs alone, with none of lane C built; communication.md's slice
    13 comes after and changes only how they travel.
 6. **The plan dropped the audit's exception for a lost message.** Slice: [4. Delivery](#4-delivery), or the narrow
-   fix before it if decision 6 says so. Required test: a message isn't shown as went while a dialog of the agent's
-   own is open; it is held, shown as waiting with why, and typed when the dialog closes.
+   fix before it if decision 6's rerun on main still fails. Required test: a message isn't shown as went while a
+   dialog of the agent's own is open; it is held, shown as waiting with why, and typed when the dialog closes.
 
 ## The words
 
@@ -846,9 +859,11 @@ was not rechecked.
   - `record(t, round)` is the only writer. A round is one record from the moment it starts: its slots are fields of
     it, so "one reviewer is done, one is running" is a state of the round, not a second record.
   - `allowed` is the authorized budget only, never brief prose (#617; `brief_rounds.py:36` `apply`). It comes with
-    where each part came from: the effective setting and its layer; a task's own value, set by the person; a legacy
-    `t["brief_rounds"]` on a task that already had one; and each added round as its own grant, for which decision
-    and who added it (`overrides.grants`, `overrides.py:71`).
+    where each part came from: the live effective setting and its layer, read at each decision, never a copy kept
+    from the brief (communication.md's decision 5, decided 2026-12-01, replaces #527's keep-from-brief rule); a
+    task's own value, set by the person, which wins over the repo's, space's or Everywhere's; and each added round
+    as its own grant, for which decision and who added it (`overrides.grants`, `overrides.py:71`). A legacy
+    `t["brief_rounds"]` is no longer read: the live setting applies, unless the task has its own value.
   - `used` is one count with its kinds, so "artifact rounds" and "rounds this run" are fields, not functions.
   - `reviewers` is #796's per-reviewer state, with `refused` and `failed` saying why in the reviewer's own words.
   - The record gains `kind` and `must_fix`. A research round is a kind, not a round with a missing head.
@@ -1011,6 +1026,13 @@ the message. What follows is the first plan's, kept as that spec's starting poin
     gate carries is a new record line, by `shepherdr`, naming the one it came from.
   - A hold whose owner is the person is raised as a need by the caller's one line (Needs, source `hold`). The card
     shows that need, so `mergeHold` and the other TypeScript copies are deleted.
+  - **The light path for a text-only change is one task's Proof, and nothing else** (decided 2026-12-01, walkthrough
+    11 on #774). Proof off for that one task is the task's own value of the existing Proof switch, read through
+    `effective`. It is a visible choice: the task's page and its hand-in say "Proof: off for this task", who chose it
+    and when, as any task's own value shows its source. Only the proof hold reads it: review, its rounds and the
+    checks still run as the switches say. No new setting, plugin or path is added for it. Its test: a task with its
+    own Proof off and no proof lands when review and checks are green, holds like any task when they aren't, and
+    shows the choice on its card.
   - Deleted: the six-step prelude at five call sites, `policy`'s writes and its old-task branch (once no task from
     before #730 is open), `merge_wait.py`'s own checks call, `undecided` and `current`'s copy, `proof_hold.py` and
     `main_red_merges.py` as files (28 and 62 lines, one importer each: each is one entry in the list).
@@ -1082,9 +1104,12 @@ the message. What follows is the first plan's, kept as that spec's starting poin
     - The intent is `{when: now | at a time | after named tasks, by, at}`. What authorizes the work writes it:
       `start`, `add --after` and `add --at` (as today, #54), a schedule's run, the person's Start card.
     - The gate's pass starts only a task that has one. A task with none is never started on Shepherdr's own.
-  - **Giving work out is one command that says so:** `add --start` adds the task and records "now" in the same
-    write. The template's two commands become one, and nothing can be forgotten between them. A plain `add` still
-    means "not yet".
+  - **Adding a task is two explicit actions, and no setting** ([decision 7](#decisions-for-the-person), decided
+    2026-12-01). Both are named the same in the app, the commands and the template:
+    - **Start:** `add --start` adds the task and records "now" in one write. The template's two commands become
+      one, and nothing can be forgotten between them.
+    - **Add for later:** a plain `add`. The task goes to To do, records no intent, and nothing starts it.
+    - There is no setting that makes an add start, or makes Start wait.
   - **A To do task says what it is.** Every task records who added it. Its row says "Not started", who added it and
     when. `add` answers its caller the same in words: added, not started, nothing will start it. In the run the
     Assistant said "its worker will do it" about a task nothing would start; with this it is told otherwise in the
@@ -1106,8 +1131,7 @@ the message. What follows is the first plan's, kept as that spec's starting poin
   - A Hold whose owner is the person raises a need (Needs, row 3). A quiet one is a Level 1 need, so the card can
     say why a queued task isn't starting (#745, #727). A To do task with no intent raises none: it waits for
     nothing.
-  - **Whether `add` should start by default is the person's** ([decision 7](#decisions-for-the-person)). This plan
-    assumes no.
+  - **A plain `add` never starts:** the person decided it on 2026-12-01 ([decision 7](#decisions-for-the-person)).
   - **Not in it:** "did the brief arrive, did the agent start". The brief travels as the agent's last argument
     (`launch.py:1363-1364`), and nothing asks whether it arrived. Agent state answers that from herdr-core's own
     `first_message` and `wait` ([what herdr-core already offers](#what-herdr-core-already-offers)).
@@ -1120,9 +1144,11 @@ the message. What follows is the first plan's, kept as that spec's starting poin
 - **Slices:**
   1. The start intent: `start`, `add --start`, `add --after` and `add --at` record it, the gate's pass starts only
      what has one, and the template's two commands become one. Its tests:
-     - a task added with a plain `add` stays in To do through any number of passes, and its row says "Not started"
-       and who added it;
-     - one added with `add --start` starts with no second command;
+     - a task added with a plain `add` (Add for later) stays in To do through any number of passes, and its row
+       says "Not started" and who added it;
+     - one added with `add --start` (Start) starts with no second command, and its intent and the task are one
+       write: a stop in between leaves neither;
+     - no setting changes either answer;
      - an agent's `start` of a task under a provider's stop is held, and the person's own starts it.
   2. One hold per pull request, in the list's order, each with the paths that asked it on their own deleted in the
      same change.
@@ -1187,8 +1213,21 @@ if something like this happens. And of course I need a way to undo this."
     communication.md's: a change is one `setting` message, a proposal one `proposal` message. The record of the
     change is this module's ([what communication.md settled](#what-communicationmd-settled)).
   - **Leaner:** about 15 keys go, three pairs fold into one switch each, the landing switches show as one group,
-    and two settings and one record are added. The list is the person's to settle
-    ([decision 4](#decisions-for-the-person)).
+    and two settings and one record are added. The person settled it on 2026-12-01
+    ([decision 4](#decisions-for-the-person)): retire about 15.
+  - **Nothing hidden** (the same decision; the person's words: "keep in mind shep is no blackbox/magic"):
+    - every setting shows its effective value with its source, from `effective`'s `source`, on the page and in
+      `setting get`. A value set on the task itself says so, beside what Settings says elsewhere;
+    - no mode hides a setting: while Merge is Wait for my Accept, the rows it makes moot fold under it but still
+      show their effective value, source and any Don't ask again with Undo, marked "not used while Merge waits for
+      you";
+    - a "Don't ask again" shows beside its setting, with Undo, which lifts it there
+      ([decision 5](#decisions-for-the-person));
+    - a change made while tasks run is enforced at once, and each running agent's row says whether it has the new
+      value yet; what a start fixed (agent, model, effort) says it changes at the next start (communication.md's
+      decision 5).
+    - Proven in communication.md's build order rows 3 (the read side, on the page) and 13 (the write side,
+      Wait for my Accept, and `setting get`, which ships there).
   - Deleted: the mirror files, the per-switch row components' own values and words, the second setter, the engine's
     own writes to `settings.json`, and `core/settings.js`'s older words for Merge.
 - **Benefits:** a new switch is one declaration and, when it changes a decision, one line in the module that
@@ -1403,9 +1442,10 @@ base it names ([5. Merge gate](#5-merge-gate)).
 tests are at Needs' interface ("Tests at the interface"): what `needsOf` gives. Its slice 10 has them through the
 page: what the tap does.
 
-**Its decisions are its own:** seven for the person. One is this plan's too, and is asked once: its decision 7
-(when this fork stops taking upstream's releases) is [decision 1](#decisions-for-the-person) here. It proposes "at
-the latest before slice 4" and says an earlier point set here holds there. This plan's point is earlier.
+**Its decisions are its own,** answered with this plan's in the walkthrough of 2026-12-01. One is this plan's too,
+and is asked once: its decision 7 (when this fork stops taking upstream's releases) is [decision
+1](#decisions-for-the-person) here, decided 2026-12-01: syncing stopped, at upstream's 3.2.31, before any
+slice.
 
 **Where the two differ: the record of a setting's change.** One thing can't have two records (FORK.md, "One module
 per shared concern").
@@ -1429,7 +1469,8 @@ per shared concern").
   - its crash test (a stop after the file is saved) is answered by the record's own debt: a change line with no
     `told` line is handed to `deliver` again at the next read, under the same id;
   - its line that what Shepherdr enforces "follows the live value by construction (#527)" is turned round: #527
-    kept the brief's round cap, and five keys are kept from the brief while a task runs;
+    kept the brief's round cap, and five keys are kept from the brief while a task runs. Since the walkthrough
+    (communication.md's decision 5) that keeping is replaced: every key is live, and the agent is told;
   - its slice 13 says "after the Settings module": that is after this plan's settings slice 5, which needs no
     Delivery;
   - Approve becomes `settle` calling Settings' `answer`, applied once per proposal id;
@@ -1444,12 +1485,16 @@ The person's direction (2026-12-01): this fork becomes a standalone product. At 
 upstream and read its changelog for ideas and fixes. Templates and core are ours, whole: never two pieces side by
 side, part upstream's and part ours.
 
-**Where it fits best: at the start of the core rebuild.** One last sync, then no more merges, before the first
-slice that changes a file upstream also changes. Only new files of ours can run before it: Needs step 1
-(read-only), and rows 1 and 2 of communication.md's [build order](communication.md#build-order) (the baseline and
-the contract). Its row 3's split is the first change after it.
+**Decided 2026-12-01 ([decision 1](#decisions-for-the-person)): stopped.** The last sync is upstream's 3.2.31,
+which this fork already has; "Install each merge" keeps installing our own merges, and decision 2's schedule reads
+upstream's release notes from now on. No row of communication.md's [build order](communication.md#build-order)
+waits for it.
 
-**Why there, and not later:**
+**Where it was recommended: at the start of the core rebuild.** One last sync, then no more merges, before the
+first slice that changes a file upstream also changes. The person chose it at once, before any slice, so every
+slice is ours whole. What follows is why.
+
+**Why there, and not later (the case the person accepted):**
 
 - **The first plan's shapes are the two-pieces state.** It kept upstream's code recognisable so the next merge
   stayed cheap: "`at_work` and `merge_held` are upstream's, so they keep their names and call the new one",
@@ -1478,8 +1523,9 @@ the contract). Its row 3's split is the first change after it.
 
 - **Upstream's fixes for new agent versions stop arriving.** When Claude Code or Codex changes a screen, a log
   format or a flag, upstream fixes `service/compat.ts` and `core/screens.js` within days. After the unfork point
-  that is our work. The schedule in [decision 2](#decisions-for-the-person) reads each upstream release's changelog
-  and files what is worth doing here. It is a note for `communication.md`, which owns those files.
+  that is our work. The schedule the person chose in [decision 2](#decisions-for-the-person) reads each upstream
+  release's changelog and files what is worth doing here, Claude Code and Codex compatibility fixes first. It is
+  a note for `communication.md`, which owns those files.
 - **Upstream's new features arrive as ideas, not code.** Each is shaped like any other ask.
 
 **What changes at the unfork point, each in a pull request of its own, on the person's yes:**
@@ -1667,7 +1713,7 @@ up and are folded in:
 | 2 | Moving the question tray to `ask` and `hand-up` records would unpin question cards and typed asks that have no such record | `open-questions.ts:101-120`, `open-questions.test.ts:103` | The tray moves only once every open question has its own record, with its answer target. It stays pinned until its own answer or withdrawal (promise 6) |
 | 3 | The rule table dropped distinctions today's code makes: guidance asks stay with the Assistant under Who decides = you; statements and settled hand-ups never escalate on a deadline; Ready waiting for Accept is pushed under the default device choice | `who_decides.py:14-23`, `attention.ts:275-287`, `reach.ts:13-24` | Rows 2 and 3 name those cases, and the rule's test pins them. Ready waiting for Accept is `merge-accept`, a counted Level 2 need. The device choices keep their meaning |
 | 4 | `hold:<task>:<head>` merges two holds on one head, and live prompts in memory vanish after a restart while a machine is away | `landing.py:778-786`, `service/attention.ts:78-98` | Ids carry the hold's reason and On hold's generation. The ledger keeps last-known needs across a restart, marked stale, and only fresh evidence closes or escalates them. Existing ids are kept, or migrated before push moves |
-| 5 | The review ledger read "the brief's round cap", which #617 retired, and an aggregate count that loses who added each round | `brief_rounds.py:36-41`, `overrides.py:534-562`, `overrides.allowance` | `allowed` is the authorized budget with its sources: the setting, the task's own value, the legacy brief value on old tasks only, and per-decision grants. The capped decision stays one hand-up with a recommendation |
+| 5 | The review ledger read "the brief's round cap", which #617 retired, and an aggregate count that loses who added each round | `brief_rounds.py:36-41`, `overrides.py:534-562`, `overrides.allowance` | `allowed` is the authorized budget with its sources: the live setting, the task's own value (which wins), and per-decision grants; a legacy brief value is no longer read (decision 5 replaced #527's keep-from-brief rule). The capped decision stays one hand-up with a recommendation |
 | 6 | `deliver` returned an id, so a retry after a lost answer couldn't name the first try | `service/send-once.ts:35-52` (`cid`) | `deliver` takes the caller's stable id and writes a pending record first. `state(id)` asks about it without sending again |
 
 **The two follow-ups:**

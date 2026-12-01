@@ -47,84 +47,98 @@ each difference.
 
 ## Decisions for the developer
 
-Only these eleven are the developer's. Each has the recommendation first. Everything else in this file is technical
-and is settled here, the protocol's shape included (the envelope, the eight acts, JSON Schema draft-07 under AsyncAPI
-3.1, roles as data, the harness adapters), and so is how Shepherdr reacts (a change log, SQLite for conversations,
-the WebSocket kept: [How Shepherdr reacts](#how-shepherdr-reacts)). Decisions 7, 10 and 11 are what the reactivity
-design's last round left open; 7 and 10 are also deep-modules.md's 1 and 6, asked once.
+The developer answered these on 2026-12-01, in the walkthrough recorded on #774 (its comment "The walkthrough: the
+developer's decisions"). The walkthrough numbered them as on the plain-words plan page; each item below names that
+number. Each now says what was decided, when, and what settled it. The options it replaced stay only where they say
+why. All are decided; 7, the standalone cutover, was settled later the same evening: syncing with upstream
+stopped. Everything else in this file is technical and is settled
+here, the protocol's shape included (the envelope, the eight acts, JSON Schema draft-07 under AsyncAPI 3.1, roles
+as data, the harness adapters), and so is how Shepherdr reacts (a change log, SQLite for conversations, the
+WebSocket kept: [How Shepherdr reacts](#how-shepherdr-reacts)).
 
-1. **What "Delivered" means.**
-   - **Recommended:** a message shows Delivered only when the agent it is for has taken it into its turn. Typed into
-     its terminal but not yet taken shows as Not yet confirmed.
-   - The other way: Delivered as soon as the text was typed. It turns green sooner, and it is the state that was
-     wrong when "a message shows as went, but never reached it" (an agent's own dialog was open).
-2. **When an answered card goes away.**
-   - **Recommended:** the tap registers at once; the card names each recipient and its mark; it folds into its quiet
-     line when the agent that asked has the answer. Other recipients keep their marks on that line, which stays
-     amber while one of them has not got it.
-   - The other ways: wait for every recipient (a reviewer on a machine that is away would keep the card open for
+The plain-words page left out 3, 6, 8 and 9 by the Assistant's mistake, so the walkthrough didn't ask them. Each of
+the four says what settles it instead.
+
+1. **What "Delivered" means. Decided 2026-12-01 (walkthrough 3): only on a receipt tied to the message and its
+   recipient,** meaning the agent took it into its turn. Until then the mark is Not yet confirmed, per recipient.
+   Getting the receipt costs no extra agent turn ([The marks](#the-marks): the evidence is the send's own answer,
+   the agent's log or its typed command).
+   - The developer's words: "on ack, proper comm protocol pls, ui shows the state."
+   - Turned down: Delivered as soon as the text was typed. It was the state that was wrong when "a message shows as
+     went, but never reached it" (an agent's own dialog was open).
+2. **When an answered card goes away. Decided 2026-12-01 (walkthrough 4): the tap shows Sending at once, the card
+   folds when the asker has the answer, and its line stays amber per recipient while others wait.**
+   - The tap's Sending shows in the button's own place, with no layout shift, and the UI and UX are polished.
+   - The fold keeps the scroll position and focus.
+   - Where each is built: [On screen](#on-screen), and the proof of [build order](#build-order) row 11.
+   - Turned down: wait for every recipient (a reviewer on a machine that is away would keep the card open for
      hours), or fold at the tap (fast, and it hides a send that failed).
-3. **How messages between agents show in the chat.**
-   - **Recommended:** one quiet line per conversation: a question, its answer and their marks are one line, changed
-     in place, closed until opened.
-   - The other way: one line per message, so one question makes three or more lines.
-4. **Clocks.**
-   - **Recommended:** one clock that decides anything, the switch Ask me after. It hands a question the Assistant
-     hasn't settled up to the developer, and its deadline is shown on the item from the first second.
+3. **How messages between agents show in the chat. Settled by the developer's own words of 2026-12-01: one quiet
+   line per conversation.** A question, its answer and their marks are one line, changed in place, closed until
+   opened. Their words ([The developer's words](#the-developers-words-what-the-design-must-meet)): "I see the short
+   inline line ('feedback noted from the task…') in my chat, and when I expand it I see what's going on."
+   - Turned down: one line per message, so one question makes three or more lines.
+4. **Clocks. Decided 2026-12-01 (walkthrough 5): only Ask me after acts.** It hands a question the Assistant hasn't
+   settled up to the developer, and its deadline is shown on the item from the first second.
    - Every other limit only shows. An agent that works with no sign of progress, or a message not yet confirmed,
      for longer than its limit is shown as stalled, with since when and its cause or "cause unknown" (promise 1).
-     Such a limit never drops, moves, closes or sends anything.
-   - The other ways: no clock at all (an Assistant that never settles a question would hold it quietly for good,
+     Such a limit never drops, sends or closes anything.
+   - Turned down: no clock at all (an Assistant that never settles a question would hold it quietly for good,
      against promise 1), or today's several clocks (6, 12 and 24 hour limits that drop a message).
-5. **A setting changed while tasks run.**
-   - **Recommended:** it takes effect at once: Shepherdr enforces the new value from the moment it is saved. Every
-     running agent it applies to gets it as one message with a mark per agent, on that agent's next turn, coalesced
-     (decision 8). What a start fixed (which agent, model and effort) changes at that agent's next start, and the
-     line says so.
-   - The other way: only tasks started later get it (today: a running task keeps its old brief).
-6. **A new word on screen: Starting.**
-   - **Recommended:** an agent that has not yet taken its first message shows Starting, with since when and its
-     cause (launching, or held on its own start screen). It is never Working and never Agent stopped.
-   - The other way: keep two words, which is why a stuck start reads as Working today.
-7. **When this fork stops taking upstream's releases (the standalone cutover).**
-   - **Asked once, as deep-modules.md's decision 1. Recommended: if the date is still open, take one final upstream
-     sync before the first rebuild change to a file upstream also changes, then stop.** In the one
-     [Build order](#build-order) that is before row 3's split: rows 1 and 2, and row 3's read-only Needs adapter,
-     are new files of ours and run before it. It is never later than row 5's outbox, the first that replaces a send
-     path. From then on upstream's changelog is read for ideas and fixes, harness compatibility fixes first (a new
-     Claude Code or Codex version), and deep-modules.md's three lanes stay.
-   - The other ways: later, with merge work at every release until the point is reached, or module by module (the
-     two-pieces state the developer ruled out).
-8. **Facts never start an agent's turn.**
-   - **Recommended:** only the party an act obliges is woken: the one who must answer, fix or decide. Facts (a
-     setting changed, a task merged, a candidate handed in, "taken on") reach an agent on its next turn, coalesced,
-     and are on the developer's screen at once. Today about 330 setting messages a day each started an Assistant turn
-     that replied nothing ([What today's traffic showed](#what-todays-traffic-showed)).
-   - The other way: every message wakes its recipient, as today. An Assistant then reacts to each merge at once,
-     at the cost of a turn per fact.
-9. **The worker's status line goes.**
-   - **Recommended:** what a task is doing is shown from Agent state (working, waiting on what, since when, its
-     last command), and the worker writes words only for what Agent state can't know: an expected time, or what
-     it is blocked on. Today a worker spends about 14 calls per task writing status lines.
-   - The other way: keep asking each worker to write a status line every few minutes.
-10. **The lost message: a narrow fix before the rebuild, or not.**
-    - **Asked once, as deep-modules.md's decision 6. Recommended: rerun the existing repro on main first, and take
-      the narrow fix only if it still shows a message as sent behind an agent's own dialog** (the developer's "Is
-      it running?" shown as went while Claude Code's dialog held the Assistant, feedback 9b5130b555). The fix holds
-      the message while any dialog of the agent's own is open, shows it as waiting with why, and types it when the
-      dialog closes. Either way the repro is carried into Delivery as a must-keep test of row 7
-      ([Build order](#build-order)).
-    - The other ways: the narrow fix first whatever the repro shows (deep-modules.md's first recommendation), or the
-      core freeze as written, with no fix until Delivery's rows.
-11. **The product defaults, confirmed as one.**
-    - **Recommended: confirm them as this file and deep-modules.md recommend.** Delivered means taken (decision 1).
-      The card folds when the asker takes the answer and keeps the other recipients' marks (2). One quiet line per
-      conversation (3). Only Ask me after escalates on a clock (4). Starting is a state of its own (6). A plain
-      `add` starts nothing (deep-modules.md's decision 7). The settings the recheck names are retired
-      (deep-modules.md's 4), and Don't ask again covers that setting in that scope, with Undo (its 5). A changed
-      setting is enforced by the tool from the moment it is saved, and each agent it applies to gets the newest
-      value on its next turn (5 and 8).
-    - The other way: answer each of those decisions on its own.
+5. **A setting changed while tasks run. Decided 2026-12-01 (walkthrough 6): enforced at once.** Shepherdr enforces
+   the new value from the moment it is saved. Every running agent it applies to gets the newest value on its next
+   turn, as one message with a mark per agent, coalesced (decision 8). What a start fixed (which agent, model and
+   effort) changes at that agent's next start, and the screen says so.
+   - It covers every key: the five a running task keeps from its brief today (Review, Review rounds, When review
+     isn't fully green, Ask me first, Ban risk; #527) become live too. A value set on the task itself still wins,
+     as its own scope ([agentic.md](agentic.md#solution-one-command-over-effective-settings), "Which value a
+     running task runs on").
+   - Turned down: only tasks started later get it (today: a running task keeps its old brief).
+6. **A new word on screen: Starting. Not asked: settled as recommended, and the developer can turn it back**
+   (VISION promise 4). An agent that has not yet taken its first message shows Starting, with since when and its
+   cause (launching, or held on its own start screen). It is never Working and never Agent stopped.
+   - Turned down: keep two words, which is why a stuck start reads as Working today.
+7. **When this fork stops taking upstream's releases (the standalone cutover). Decided 2026-12-01 (walkthrough 1,
+   settled later the same evening; deep-modules.md's decision 1, asked once): stopped.** The developer's call: stop
+   syncing with upstream now.
+   - **The last sync is upstream's 3.2.31,** the newest release, which this fork already has (nothing newer came
+     out). The "Upstream sync" schedule merges nothing more; "Install each merge" keeps installing our own merges.
+   - **From now on** a schedule reads upstream's release notes and files what is worth taking as issues of ours
+     (deep-modules.md's decision 2, decided), harness compatibility fixes first (a new Claude Code or Codex version).
+   - **Nothing in the [Build order](#build-order) waits for it:** rows 3 and 4 change files upstream also changes,
+     and go ahead.
+   - Turned down: keep syncing until the rebuild is done (merge work at every release, half-ours modules until
+     then), or module by module (the two-pieces state the developer ruled out).
+8. **Facts never start an agent's turn. Settled by the developer's own words of 2026-12-01:** "if all the agents…
+   are reading every message, this is a waste of tokens."
+   - Only the party an act obliges is woken: the one who must answer, fix or decide. Facts (a setting changed, a
+     task merged, a candidate handed in, "taken on") reach an agent on its next turn, coalesced, and are on the
+     developer's screen at once. Today about 330 setting messages a day each started an Assistant turn that replied
+     nothing ([What today's traffic showed](#what-todays-traffic-showed)).
+   - Turned down: every message wakes its recipient, as today, at the cost of a turn per fact.
+9. **The worker's status line goes. Settled as recommended: it follows from 8 and the same words.** What a task is
+   doing is shown from Agent state (working, waiting on what, since when, its last command), and the worker writes
+   words only for what Agent state can't know: an expected time, or what it is blocked on. Today a worker spends
+   about 14 calls per task writing status lines.
+10. **The lost message. Decided 2026-12-01 (walkthrough 9; deep-modules.md's decision 6): rerun the repro on main,
+    and fix narrowly before the rebuild only if it still fails.** The repro is the developer's "Is it running?"
+    shown as went while Claude Code's dialog held the Assistant (feedback 9b5130b555). The narrow fix holds the
+    message while any dialog of the agent's own is open, shows it as waiting with why, and types it when the dialog
+    closes. **The repro stays in Delivery either way,** as a must-keep test of row 7 ([Build order](#build-order)).
+    - Turned down: the narrow fix first whatever the repro shows, or the core freeze as written, with no fix until
+      Delivery's rows.
+11. **The product defaults, confirmed as one. Not needed: the developer answered each on its own** (1 to 5 above,
+    and deep-modules.md's decisions 4, 5 and 7). What it listed holds as decided there, with the developer's added
+    requirements folded into the parts that build them.
+
+**Asked in the same walkthrough, decided outside this file:**
+
+- Splitting big tasks (walkthrough 10) and model and effort by kind of work (walkthrough 12) are not trials. Each is
+  a separate job with its own benchmark plan: #824 (split against unsplit on a throwaway repo: time, findings,
+  rework, with about 500 lines only one input) and #825 (the same briefs across models and efforts: quality, cost,
+  time, rework). This file proposes no trial of either.
+- Text-only changes (walkthrough 11): proof off for that one task, as a visible choice on the task. It is
+  deep-modules.md's [Merge gate](deep-modules.md#5-merge-gate), the proof hold.
 
 ## The developer's words: what the design must meet
 
@@ -184,8 +198,9 @@ One word per thing. The screen, the code, the tests and this file use the same o
 - **Wants:** what a kind asks of its recipient: `answer`, `act` or `nothing`. A message that wants something is
   **open** until one fact closes it.
 - **Conversation:** a message that wants something, plus everything said about it, up to the message that closes it.
-- **Mark:** one recipient's state for one message. On screen: Sending, Waiting (with its cause), Delivered, Not
-  delivered, Not yet confirmed. These are VISION promise 2's words.
+- **Mark:** one recipient's state for one message. On screen: Sending, Delivered, Not delivered, Not yet
+  confirmed. These are VISION promise 2's words. A recipient that doesn't have it yet, held or typed without
+  evidence, reads Not yet confirmed with its cause and since when; "Waiting" is not a mark (one word, 2026-12-01).
 - **Outbox:** where a message is written before the first try to deliver it.
 - **Send gate:** the check made at the moment text is typed into an agent's terminal.
 - **Role address:** who a message is for, as a role and not as a terminal: the developer, a project's Assistant, a
@@ -572,9 +587,9 @@ Every kind has a delivery class in `kinds.json`, and the class decides what ente
 
 | Class | What it does | Kinds |
 |---|---|---|
-| **wake** | May start a turn: typed when the agent rests, held while it works or while its task is held, sent on the event that ends the hold | `chat`, `question`, `landing`, `task`, `review`, `consult`, `project-ask`, `heads-up`, `stall`, the directs, and a resolve to the party it obliges |
+| **wake** | May start a turn: typed when the agent rests, held while it works or while its task is held, sent on the event that ends the hold | `chat`, `question`, `landing`, `task`, `review`, `consult`, `project-ask`, `heads-up`, a `stall` from a fact (an agent resting with an open conversation it must act on), the directs, and a resolve to the party it obliges |
 | **next-turn** | Never starts a turn: rides, coalesced, on the next message typed to the agent or on the output of its next `shepherdr-task` command | `note`, `news`, `setting`, `prompt` (to the Assistant), `accepted`, `hand-in`, `withdrawal`, and a resolve to everyone else |
-| **screen** | Never enters an agent's context | `reply`, `hand-up`, `proposal` |
+| **screen** | Never enters an agent's context | `reply`, `hand-up`, `proposal`. A stall raised by a limit is no message at all: it is a need shown on screen, and nothing is queued for any agent (decision 4) |
 
 - **A filter before any context.** A message reaches an agent only if it is addressed to it, its role receives that
   kind, and it is in the agent's scope, or the agent's profile subscribes to it. Everything else stays on screen.
@@ -918,7 +933,7 @@ Claude Code, Codex, pi and opencode.
 | Signal | What it feeds | Without it |
 |---|---|---|
 | Startup | Starting, and its limit | Starting until the first evidence of a turn |
-| Safe input | Whether a `wake` may be typed now | The message is `held`, "not safe to type there": shown as Waiting |
+| Safe input | Whether a `wake` may be typed now | The message is `held`, "not safe to type there": shown as Not yet confirmed, with that cause |
 | A prompt opening and clearing | The `prompt` card, and the hold on every send | A targeted screen read on output change may raise a card; it never clears a send |
 | Turn progress | Agent state's `progress`, and the quiet limit | "No progress since …" can't be shown sooner than the session log or output shows it |
 | Exit | gone, with its reason | herdr-core's `finished` and `lost` still give it |
@@ -930,10 +945,10 @@ Claude Code, Codex, pi and opencode.
   the agent's input log holds this envelope's id, or a typed command cites it. An unrelated later turn proves
   nothing.
 - **A harness with only some signals still runs.** It shows its status, and where it can't take a message safely
-  the message stays Waiting, with why, and Delivery types it once the harness reports safe input or the sweep finds
-  it eligible. Nobody is asked to carry it: the Assistant may offer the text to copy as an option on the waiting
-  mark, and a copy marks nothing taken. If eligibility can't be established the mark is Waiting; if a try's result can't be
-  proven, Not yet confirmed, with the marks' rules for a retry.
+  the message stays Not yet confirmed, with why, and Delivery types it once the harness reports safe input or the
+  sweep finds it eligible. Nobody is asked to carry it: the Assistant may offer the text to copy as an option on the
+  mark, and a copy marks nothing taken. If eligibility can't be established the mark is Not yet confirmed, with that
+  cause; if a try's result can't be proven, Not yet confirmed, with the marks' rules for a retry.
 
 ### Targets
 
@@ -1042,7 +1057,7 @@ Each recipient has its own mark. Internally there are seven states; the develope
 | State | Means | On screen | Moves on |
 |---|---|---|---|
 | `pending` | Recorded, not tried yet | Sending | At once |
-| `held` | Its recipient can't take it now. The cause is one of a closed list: working, its own prompt is open, the developer is typing there, starting, its machine is unreachable, its machine hasn't fetched it (pull only), no agent in that role, not safe to type there, that machine's Shepherdr is too old | Waiting: <cause>, since <time> | An event that removes the cause |
+| `held` | Its recipient can't take it now. The cause is one of a closed list: working, its own prompt is open, the developer is typing there, starting, its machine is unreachable, its machine hasn't fetched it (pull only), no agent in that role, not safe to type there, that machine's Shepherdr is too old | Not yet confirmed: <cause>, since <time> | An event that removes the cause |
 | `typed` | The text went into its terminal; herdr-core gave the turn | Not yet confirmed | Evidence that it was taken |
 | `taken` | The agent has it in its turn | Delivered | Final |
 | `failed` | It can't be delivered as things are: the role has no agent and none will start, or the send was refused for a reason that won't pass | Not delivered: <cause>. Send again | Send again, or the cause ending |
@@ -1243,7 +1258,9 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
   developer's answer goes straight to each agent that asked. The Assistant's copy waits, `held` with "no agent in
   that role", for the Assistant that starts next (promise 6).
 - **Where it stays pinned.** An open hand-up's card is at the top of the Assistant's chat and on the page of every
-  task it covers, however much talk comes after. Both read the same need, so both lose it in the same write.
+  task it covers, however much talk comes after. Both read the same need, so both lose it as a need (the red dot
+  and the Needs you row) in the same write. The answered card stays in both places, drawn from the conversation,
+  until each asker has the answer, then folds ([On screen](#on-screen), decision 2).
 
 ### G5 Instant: events wake every send
 
@@ -1297,9 +1314,11 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
 - **Past its limit it shows as stalled,** with since when and its cause where one is known ("its own command has
   run since 14:02"), or "cause unknown" (promise 1). A reviewer that has been silent for an hour reads "Working, no
   progress since 14:02 · cause unknown", never plain Working.
-- **A limit decides nothing.** It never drops, closes, moves or sends a message, and it never stops an agent. It
-  raises one stall, as a need with the agent or the message as its subject. That is how it differs from today's 6,
-  12 and 24 hour limits, which drop a message (decision 4).
+- **A limit decides nothing.** It never drops, closes, moves or sends a message, never starts an agent's turn, and
+  never stops an agent (decision 4: only Ask me after acts). It raises one stall, as a need with the agent or the
+  message as its subject, shown on screen at once. It is display-only: no message is queued for any agent, not even
+  for its next turn. That is how it differs from today's 6, 12 and 24 hour limits, which drop a message
+  (decision 4).
 - **The limits, read from one place:** a `limits` table in the kinds file (slice 1), read by Python and
   TypeScript. Each is counted from the mark's or the state's own since when, so a new cause starts its count again.
   Agent state carries `progress`, when the last sign was seen, so every reader gets the same answer.
@@ -1316,8 +1335,11 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
 
 - The numbers are this spec's defaults, not switches: a limit only decides when something is shown. Whether
   the developer may tune them is the Settings module's call (the architecture recheck).
-- **Who is told first is the Assistant.** A stalled agent in its project is its to fix, within its remit: send
-  again, nudge, or tell the developer why it can't. It reaches the developer by the Needs rule.
+- **A stall from a fact is told; a stall from a limit only shows.** A stall from a fact (an agent resting with an
+  open conversation it must act on) is a `stall` message that wakes the Assistant: a stalled agent in its project
+  is its to fix, within its remit (send again, nudge, or tell the developer why it can't), and it reaches the
+  developer by the Needs rule. A stall from a limit is the Assistant's need on screen, with since when and its
+  cause, and nothing is sent: the Assistant meets it when it reads its project (`needsOf`), as the developer does.
 - **A nudge never goes to a paused or stopped task** (feedback b31508bb21), and one cause makes one nudge (its id is
   the cause).
 - **A project at rest with open work is an event too** (#696): `news` to its Assistant, and a line on the project.
@@ -1400,12 +1422,21 @@ conversation closing).
 
 **The developer's own actions.**
 
-- **A tap is drawn at once.** The picked choice shows as pressed and the card says Sending, before any answer comes
-  back. The page made the id; a reload or a second tab finds the same send by it.
+- **A tap is drawn at once** (decision 2). The picked choice shows as pressed and says Sending in the button's own
+  place, before any answer comes back. Nothing around it moves: the button keeps its size, and the card its height,
+  so no layout shifts. The page made the id; a reload or a second tab finds the same send by it.
 - **Then the card names each recipient with its mark,** for example "Worker: delivered · Reviewer: waiting, it is
-  working".
+  working". A mark is Delivered only on that recipient's receipt (decision 1); until then it says Not yet confirmed.
+- **Between the answer and the asker's receipt the card stays where it was.** The answer's write clears the need,
+  so the red dot goes at once: the developer's part is done. The card itself is drawn from `messagesOf`, not from
+  `needsOf`: it stays pinned in its place, on the chat and the task's page, reads "Answered: <pick> · waiting for
+  <asker>", and keeps its marks. A reload or a second tab draws it the same way, from the conversation's record.
 - **The card folds into its quiet line when the agent that asked has it** (decision 2). The line reads "You answered
-  <task>: <pick>", with the marks behind it.
+  <task>: <pick>", with the marks behind it. The fold keeps the chat's scroll position and the keyboard focus: what
+  the developer was reading stays where it was, and focus that was on the card moves to the line it folded into,
+  never to the top of the page. Focus elsewhere (the message box, a draft) is left alone.
+- **The line keeps a mark per recipient,** and stays amber while any of them hasn't got the answer, with which one
+  and since when.
 - **If the write was refused** (someone answered first), the tap rolls back and the card says what won and who gave
   it. If a recipient is Not delivered, the line turns amber and has Send again.
 - **When the page can't reach Shepherdr** the tap stays Sending and the page says it can't reach Shepherdr (#596). It
@@ -1418,7 +1449,8 @@ conversation closing).
 - Open, it shows every message whole, who sent it, each recipient's mark with since when, and what happened next.
 - A conversation that waits on someone other than the developer has no card and no buttons. A card means "yours to
   answer", and nothing else looks like one (#29, #799).
-- A line that needs a look (Not delivered, or waiting past Ask me after's deadline) is amber. Amber is never red.
+- A line that needs a look (Not delivered, a recipient not yet confirmed while others have it, or waiting past Ask
+  me after's deadline) is amber. Amber is never red.
 
 **The red dot.**
 
@@ -1474,9 +1506,11 @@ recheck's. This part says only how a change, a proposal and an undo travel as me
     newer change".
 - **Every running agent the change applies to gets it, on its next turn** (decisions 5 and 8): the project's
   Assistant, and each running worker and reviewer whose effective value changed, each with its mark. It never
-  starts a turn; it is coalesced, newest per key. A task's page says which value the task runs on, since when, and
-  whether its agent has it. What Shepherdr itself enforces reads Settings' effective value, except the keys a running
-  task keeps from its brief, which Settings names (#527); the message is for what only the agent can follow.
+  starts a turn, and an agent resting is never typed to for it alone: it rides on the agent's next turn that starts
+  for another reason (a message that wakes it, or the output of its next `shepherdr-task` command), coalesced,
+  newest per key. A task's page says which value the task runs on, since when, and
+  whether its agent has it. What Shepherdr itself enforces reads Settings' effective value for every key, from the
+  save (decision 5: #527's keep-from-brief rule is replaced); the message is for what only the agent can follow.
 - **An agent never gets an older value after a newer one.** An agent follows one effective value per key, whichever
   scope it came from (a task's own value over its project's, a project's over everywhere's). So order is kept on
   that effective value, by `seq`, never by a scope's `revision`. A task's first override of a key is revision 1 of
@@ -1492,6 +1526,11 @@ recheck's. This part says only how a change, a proposal and an undo travel as me
     change itself.
   - A change whose `seq` is at or below the one a recipient has for that key is never typed to it.
 - **It says who changed it:** the developer, or the Assistant on an approved proposal (feedback 107a5421c9).
+- **Nothing about a setting is hidden** (deep-modules.md's decision 4, the developer's words: "keep in mind shep is
+  no blackbox/magic"). Every setting shows its effective value with where it came from (the task, the project,
+  everywhere or the default), and a Don't ask again shows beside its setting with Undo. No mode hides one: under
+  Merge's Wait for my Accept the rows it makes moot still show their value, source and Undo. A change that a
+  running agent hasn't taken yet shows so, per agent, with its mark (decision 5).
 - **A proposal is one `proposal` message from the Assistant to the developer,** shown as one card: what would change,
   from what to what, where (everywhere, this project, this task), and why. Its choices are Approve, Deny and Don't
   ask again, each saying what it changes (feedback 58ae1efa8c).
@@ -1766,7 +1805,7 @@ that issue's test through the new interface.
 | K, U: no card unless it is the developer's; the Assistant's waits stay quiet; who asks is named | #29, #114, #217, #416, #476, #495, #551, #639, #799, and Needs you 1 to 6b (#77, #78, #108, #122, #137, #147, #167, #204) |
 | E: turn 0, start screens, a stuck start | #212, #257, #335, #336, #338, #339, #341, #346, #354, #377, #421, #424, #446, #560, #562, #784 |
 | G1, G2: nothing lost, every wait with since when and cause, held lines honest | #59, #80, #381, #474, #535, #536, #591, #592, #597, #671 |
-| G7: a stall found and shown, the Assistant told first; a resting task with owed work is told | #215, #311, #488, #706, #783 |
+| G7: a stall found and shown; one from a fact told to the Assistant first, one from a limit only shown; a resting task with owed work is told | #215, #311, #488, #706, #783 |
 | G3, G4: told once, answered once, in order | #278, #533, #568, #580, #646 |
 | G9: the mark, the draft, the notice that never ends a turn | #7, #12, #55, #653 |
 | K: a review's result recorded then told, and its worker woken for it; a restart doesn't end a round | #4, #434, #544, #725, #775, #787 |
@@ -1832,22 +1871,22 @@ onto this file's tasks A to P and slices 1 to 15.
 |---|---|---|---|---|
 | 1 | **Baseline.** A throwaway timing harness for an answer, a prompt, a task start, a review, a check, a settings change and a reconnect. Test fixtures only. Also the bridge measurement: how the service will read the conversation store ([the rule](#the-conversation-store-sqlite-for-one-aggregate-only)) | — | — | Before numbers, p50 and p95, for each flow, with idle reads and agent turns counted. The bridge path's p95 from commit to render, with the rule's verdict written down: the bridge stays (within 250 ms) or the service reads directly with `bun:sqlite` (over it) |
 | 2 | **The contract.** The eight acts, the schemas, role profiles, transitions and fixtures, read by Python and TypeScript; AsyncAPI describes the interface; the generated enums | A; slice 1 | — | Python and Bun give the same answer on every fixture. A new role uses an existing act and can't grant itself the owner's authority |
-| 3 | **Prepare the modules.** Needs' rule read-only, then its early readers: counts, the task card's visibility, push and Glance. Not the question tray, voice or Radar: they move in row 7, once every open question has a record of its own. After the standalone cutover (decision 7): split the shared engine files, then Effective settings' read declaration. The Start gate's start intent follows the split | Needs step 1, and step 2 up to push and Glance; deep-modules.md's "split first" with the two port files; Effective settings slices 1 to 3; the Start gate's slice 1 | The cutover, for every edit of a shared file | Today's behaviour and saved schedules pass. Each effective value names its source. Needs' counts differ from today's only by named fixes. The tray still pins every unanswered question card and typed ask. A plain `add` starts nothing |
-| 4 | **Agent state.** herdr-core's watch, snapshot and prompt observations, normalized; each harness adapter's declared signals | B and C; slice 2 | The cutover | On Claude Code, Codex, pi and opencode: each one's supported signals recorded. Prompt-to-screen and exit-to-observer latency against row 1. A missed event forced, and recovered from the snapshot |
+| 3 | **Prepare the modules.** Needs' rule read-only, then its early readers: counts, the task card's visibility, push and Glance. Not the question tray, voice or Radar: they move in row 7, once every open question has a record of its own. Then (decision 7: upstream syncing stopped, this row goes ahead): split the shared engine files, then Effective settings' read declaration. The Start gate's start intent follows the split | Needs step 1, and step 2 up to push and Glance; deep-modules.md's "split first" with the two port files; Effective settings slices 1 to 3; the Start gate's slice 1 | — (decision 7: nothing waited for) | Today's behaviour and saved schedules pass. Each effective value names its source on the page (`setting get` is proven in row 13). Needs' counts differ from today's only by named fixes. The tray still pins every unanswered question card and typed ask. Add for later starts nothing, and its row says "Not started" and who added it; Start adds and starts in one write |
+| 4 | **Agent state.** herdr-core's watch, snapshot and prompt observations, normalized; each harness adapter's declared signals | B and C; slice 2 | Row 3's split | On Claude Code, Codex, pi and opencode: each one's supported signals recorded. Prompt-to-screen and exit-to-observer latency against row 1. A missed event forced, and recovered from the snapshot |
 | 5 | **Alerts, then the outbox.** Alerts as durable Needs rows. Then the conversation store: the scoped repository, its schema migrator and change log, proven by one real Delivery write through a reader | D; slices 3 and 4; Delivery's first slice | Row 2, and Needs' rule (row 3) | Two alerts at once both survive. A crash before the commit, and one after the commit before the wake: replay finds the row once. A reuse of an id with other contents is refused. An interrupted import runs again and changes nothing |
 | 6 | **The Review ledger, then the Merge gate's foundations.** Verdicts kept by slot and attempt. Pull request and check observation in one budgeted observer. The final verification and the durable landing intent stay in the gate | Review ledger slices 1 to 5; Merge gate slices 1 to 4, `merged(t)` among them; Needs step 3's holds, as the gates return them | The split, and Effective settings (row 3) | Two slots keep two verdicts. A refused review holds. No stale head or base lands. Check-to-screen latency and GitHub requests per hour against row 1 |
 | 7 | **Safe delivery and settlement.** On one side the send gate and its evidence; on the other the conversations' moves, `settle` and `wait-for` by id. Then, with every open question a record carrying its answer target, the question tray, voice and Radar move to `needsOf` | E and F; slices 5 to 7; Needs step 2's last readers; Needs step 3's waits and hand-ups | Row 4 for E; row 5 for both | A prompt that opens before the send holds it. Ambiguous or rotated evidence stays Not yet confirmed. Two answers at once: one wins, and a reconnect returns that same result. Slice 7's review-result and landing-pair cases pass at Delivery's interface on stub ledger ids and a stub `carries`; rows 9 and 10 run them end to end. A question card and a typed ask stay pinned until answered, and an answer reaches the asker with the Assistant down, before the tray moves. Decision 10's repro is a test here |
-| 8 | **Authority, fan-out and wakeups.** Live policy applied; covered questions settled; durable marks published. Keyed reconciliation, the stall display and repair counts wired. The token rules' filter, coalescing and references, with the budget replay | G, H and I; slices 8 and 9; Needs step 4 | Row 7, the caller check, Needs | With the sweep off, one answer wakes every eligible recipient while an unavailable one stays Waiting. A dropped wake is recovered by the sweep and counted. Silence changes only what is shown. A settle reads Who decides as saved at that moment (slice 8's test). The budget table holds on a recorded day |
+| 8 | **Authority, fan-out and wakeups.** Live policy applied; covered questions settled; durable marks published. Keyed reconciliation, the stall display and repair counts wired. The token rules' filter, coalescing and references, with the budget replay | G, H and I; slices 8 and 9; Needs step 4 | Row 7, the caller check, Needs | With the sweep off, one answer wakes every eligible recipient while an unavailable one stays Not yet confirmed, with its cause. A dropped wake is recovered by the sweep and counted. Silence changes only what is shown. A settle reads Who decides as saved at that moment (slice 8's test). The budget table holds on a recorded day |
 | 9 | **Task and review actions.** Revisioned directives in the Start gate. Review requests and results through the ledger, each result owed by the ledger's record until Delivery has it. Scheduler passes move to owners' commits and Agent state as each path is proven | J and K; the Start gate's holds (its slices 2 and 3) | The split, row 4, rows 6 to 8 as each path needs | A stale directive is refused, the right task resumes, and a review result wakes the right worker with the round's delta. A stop after `reviewed` saved the verdict and before `deliver` committed: the worker is still woken, once, under the result's id. Start and result latency measured, with the web service stopped too |
 | 10 | **Continue the hand-in.** Typed landing decisions connected to the Merge gate: `carries`, an approval per exact pair, each decision owed by the gate's record until Delivery has it | L; the Merge gate's slices 5 and 6 | Rows 6 and 8, and row 9's review path | An approval continues the current pair once, with no second ready. A stale or unauthorized approval is refused. A stop between the gate's record and the store's write, for a carried approval and for an open card: the replay makes the current pair's `landing` once, withdraws the old, and never reopens a superseded pair; two moves (A to B to C) during the stop make only C's. A tap on the old pair in the gap is refused and the card redraws on the current pair |
-| 11 | **The page, then the service's sends.** Quiet lines, pinned cards and marks over the WebSocket's revisioned patches and resume; then the old send paths move | M; slices 10 and 11 | Row 8 | **250 ms** p95 commit to render, locally, and the bridge rule applied again on this flow. Phone and desktop, two tabs, a lost response, a stale cursor and a slow tab |
+| 11 | **The page, then the service's sends.** Quiet lines, pinned cards and marks over the WebSocket's revisioned patches and resume; then the old send paths move | M; slices 10 and 11 | Row 8 | **250 ms** p95 commit to render, locally, and the bridge rule applied again on this flow. Phone and desktop, two tabs, a lost response, a stale cursor and a slow tab. Decisions 1 and 2 as the developer sees them: a tap shows Sending in the button's own place within one frame, with no layout shift (the card's box and its neighbours' positions measured before and after); with the asker's receipt held back, the answered card stays in place after the answer and after a reload, the red dot already gone; when the receipt comes it folds, keeping the scroll position and focus, also with a long chat scrolled up; each recipient's mark reads Not yet confirmed until its receipt, and the line stays amber while one recipient waits and the others have it; a held recipient reads "Not yet confirmed" with its cause and since when ("Not yet confirmed: working, since 14:02"), never "Waiting" |
 | 12 | **Other machines, then asks between projects.** herdr-core's links, with receiver-opened catch-up where only that direction works | N; slices 12 and 14 | Rows 7 and 8 | Two throwaway cores converge after an outage, with one-way reachability and a lost receipt. **1 s** p95 commit to peer receipt on a healthy link. With no other traffic, a pull-only receiver finds a first row and resends a lost final receipt on its 15 s pull timer, not the 5-minute sweep. A project ask respects the receiving switch and makes one task on retry |
-| 13 | **Settings' write side, then its travel.** Settings' journal, proposal and undo on Needs first; then the coalesced Delivery marks | Effective settings slices 4 to 6; O; slice 13 | Effective settings and Needs for the writer; row 8 for the travel, and for the authority keys' boundary | A crash between the save and the notice: the newest effective value survives, and each agent is told once. Who decides revoked while a settle runs: the settle commits before the save, or after it under the new value, or is refused; never after the save under the old one. A crash between the save and its copy in the store: a settle is refused until the copy is written. A passive setting change starts no agent turn |
+| 13 | **Settings' write side, then its travel.** Settings' journal, proposal and undo on Needs first; then the coalesced Delivery marks | Effective settings slices 4 to 6; O; slice 13 | Effective settings and Needs for the writer; row 8 for the travel, and for the authority keys' boundary | A crash between the save and the notice: the newest effective value survives, and each agent is told once. Who decides revoked while a settle runs: the settle commits before the save, or after it under the new value, or is refused; never after the save under the old one. A crash between the save and its copy in the store: a settle is refused until the copy is written. A passive setting change starts no agent turn. What the developer sees (deep-modules.md's decision 4): every setting shows its effective value with where it came from, a value set on the task itself says so, and a change to any key mid-task (the five once kept from the brief included) is enforced at the next gate decision; a Don't ask again shows beside its setting with Undo, and Undo there lifts it; with Merge at Wait for my Accept, every row it makes moot still shows its effective value, source and Undo; a changed setting shows, per running agent, whether it has the new value yet, and a start-fixed one (agent, model, effort) says it changes at the next start. Each retired key is gone from the page and from `setting list` |
 | 14 | **Retire the old paths.** Outstanding records migrated, commands, templates and fixtures taught, each bypass removed in its owning module, the guards on. Peripheral refreshes converted only where row 1 shows a delay that matters | P; slice 15; Needs step 5 | The replacement for each removal | The six end-to-end setups pass. Guard tests catch old sends, a second writer and an ask read off words. Before and after: latency, idle reads, agent turns and sweep repairs |
 
 ### Parallel work
 
-- **Rows 1, 2 and the read-only Needs adapter (row 3's first part) start together,** before the cutover.
+- **Rows 1, 2 and the read-only Needs adapter (row 3's first part) start together.**
 - **After the split,** Agent state (row 4) and the Review ledger (row 6) run beside each other: their files don't
   meet.
 - **In row 7,** the send evidence and the transition checks run beside each other against the agreed repository
@@ -1923,33 +1962,26 @@ deep-modules.md cites this file's slices by number; each slice's task is in brac
 | 5 | **The send gate and the marks.** (E) One adapter on `terminal.send`; Delivered only on evidence; applied once | A send to an agent whose own menu is open is `held` and types nothing. A prompt that opens between the status read and the send: herdr-core refuses, nothing is typed, the mark is `held`. A program not proven to report its prompts: `held`, "not safe to type there", nothing typed. Nothing is typed into a starting agent. A send that herdr-core accepted but the agent never started stays Not yet confirmed. Evidence 1 to 3 each turn it Delivered. A send whose answer was lost, then an unrelated turn: the mark stays Not yet confirmed, and the message goes again once the log shows the agent never had it. A crash after the recipient acted: with the id in its log nothing is sent again; with the log unreadable, the same command with the same `--re` changes nothing the second time. A log rotated, cut, replaced by a new session or read only in part after the try, without the id: nothing is typed again on its own, and the mark stays Not yet confirmed. A `chat` whose send answer was lost, with a complete log that holds no id: never typed again on its own; it shows Not yet confirmed with Send again. Two tries, the first landed and the second's answer lost: a log read only from the second try's position proves nothing, and nothing is typed again. Two `add`s with two titles and one `--re` make two tasks; running both again, in either order, makes none more and returns the first results. After a resend, an `add` with a reworded title is refused with the list of what the message already made, and makes a task only with `--op new`. `start` of one task twice with one `--re` starts it once. Two `add`s with one title in one pass make two only with `--op new` on the second |
 | 6 | **One envelope, whole words.** (E) Every non-developer message carries the envelope; limits refuse before sending | An Assistant's plain reply never closes a question. A body over a limit is refused with the limit and its length; none is cut |
 | 7 | **Conversations and `settle`.** (F) Closing once; the need raised and cleared in the same write; several open at once; `wait-for` by id; the ids other modules own | Two different answers at once: one wins, the other is refused with what won. A crash mid-`settle`: all of it or none. A later wait doesn't hide an open question. "No answer needed" closes and clears the need. A `settle` by someone who may not settle that need now is refused. Two reviewers in one round with different verdicts: two results, both recorded and delivered. An approval for an old head or an old base is refused after either changes. With a stub `carries` saying yes, after an approval: a head change keeps the decision id, asks the developer nothing, and records a carried approval for the new pair that names the old one; the gate lands the new pair on it, and the old approval alone lands nothing. With `carries` yes before any answer: the open card moves to the new pair in one write, a tap on the old pair is refused, a tap on the new one lands it, and nothing is carried. Saying no: a new decision id and `landing`, the old one closed as moved on |
-| 8 | **One answer to everyone.** (H) Hand-ups over several tasks; the reviewer; the Assistant | One answer to a hand-up of three tasks: three marks, the same words, one write. One recipient away: two Delivered, one Waiting with its cause. The developer answers the hand-up while the Assistant answers one of its three: each question closes once, two hold the developer's answer, one holds the Assistant's, and the line says both. On a hand-up the switches reserve for the developer, the Assistant's `settle` of one question and its taking the hand-up back are both refused, and nothing closes. A hand-up made by Ask me after, then Who decides changed to leave that question to the developer: the Assistant's `settle` that was allowed before is now refused, and the card's line for that task changes in the same write. A crash in that write: all of it or none. With no Assistant running, the answer reaches each asker. After 50 later messages the open card is still at the top of the chat and on each covered task's page, and both lose it in one write |
-| 9 | **Held messages go on events.** (I) The tick becomes the sweep; silence has a limit that only shows | A message held for a working agent goes within one event of its rest, with the tick turned off in the test. A send the sweep had to start is counted. A reviewer that stays working, with heartbeats and no sign of progress, shows stalled with "cause unknown" once its limit passes, and its Assistant is told once. A mark Not yet confirmed past its limit shows stalled. On a fake clock, for each row of G7's limits table: one minute under the limit shows no stall, one past shows one, with its cause; an agent starting for longer than its limit shows stalled; a mark held on one cause past that cause's limit does, and a new cause starts its count again. A worker running a silent test for 40 minutes, within its command's own limit, shows "Running <command> since <time>" and no stall; past that limit it shows one. In all of them, nothing is dropped, closed or sent again by the limit |
-| 10 | **The page.** (M) The quiet line per conversation, the marks, the tap drawn at once and rolled back when refused | Demo shots at 390 px and desktop, light and dark, by named click paths: tap, Sending, marks, fold; a refused tap rolls back; an amber line with Send again. A question to the Assistant draws no card and no red dot. An Assistant's `reply` that says "up to you", with no `hand-up`, draws no Needs you row and no red dot. A tap on a Needs you row whose chat is already open scrolls to the asking message and highlights it |
+| 8 | **One answer to everyone.** (H) Hand-ups over several tasks; the reviewer; the Assistant | One answer to a hand-up of three tasks: three marks, the same words, one write. One recipient away: two Delivered, one Not yet confirmed with its cause and since when. The developer answers the hand-up while the Assistant answers one of its three: each question closes once, two hold the developer's answer, one holds the Assistant's, and the line says both. On a hand-up the switches reserve for the developer, the Assistant's `settle` of one question and its taking the hand-up back are both refused, and nothing closes. A hand-up made by Ask me after, then Who decides changed to leave that question to the developer: the Assistant's `settle` that was allowed before is now refused, and the card's line for that task changes in the same write. A crash in that write: all of it or none. With no Assistant running, the answer reaches each asker. After 50 later messages the open card is still at the top of the chat and on each covered task's page, and both lose its need in one write; the answered card then stays in both until each asker has the answer |
+| 9 | **Held messages go on events.** (I) The tick becomes the sweep; silence has a limit that only shows | A message held for a working agent goes within one event of its rest, with the tick turned off in the test. A send the sweep had to start is counted. A reviewer that stays working, with heartbeats and no sign of progress, shows stalled with "cause unknown" once its limit passes; it raises one need for its Assistant, and crossing the limit sends no message to any agent, queues none for a next turn and starts no turn (a resting Assistant stays resting). A mark Not yet confirmed past its limit shows stalled. On a fake clock, for each row of G7's limits table: one minute under the limit shows no stall, one past shows one, with its cause; an agent starting for longer than its limit shows stalled; a mark held on one cause past that cause's limit does, and a new cause starts its count again. A worker running a silent test for 40 minutes, within its command's own limit, shows "Running <command> since <time>" and no stall; past that limit it shows one. In all of them, nothing is dropped, closed or sent again by the limit, and no turn starts |
+| 10 | **The page.** (M) The quiet line per conversation, the marks, the tap drawn at once and rolled back when refused | Demo shots at 390 px and desktop, light and dark, by named click paths: tap, Sending, marks, fold; a refused tap rolls back; an amber line with Send again. Sending is in the button's own place and nothing else on the page moves; after the fold the scroll position is the same and focus is on the folded line; a line with one recipient Not yet confirmed and one Delivered is amber and names which. A question to the Assistant draws no card and no red dot. An Assistant's `reply` that says "up to you", with no `hand-up`, draws no Needs you row and no red dot. A tap on a Needs you row whose chat is already open scrolls to the asking message and highlights it |
 | 11 | **The service's sends move on.** (M) The developer's chat, held and sent lines through the TypeScript twin | #657's reproductions (a reload mid-send, two tabs, a lost answer) pass through `deliver` and `state` |
 | 12 | **Other machines.** (N) The same row pushed or pulled through `_receive`; received and taken apart; a link down shown | Two throwaway cores: an answer made while the link is down arrives once when it is back; with only one direction reachable it is fetched, once. A row received while its agent is working shows received, not Delivered, on the sender's side. A receiver with no `_receive` gets nothing typed. With only the receiver able to reach the sender: the sender's mark goes received, then Delivered, without the sender ever calling the receiver; a report lost on the way comes with the next call, and a report heard twice changes nothing. With no other traffic: a row made while the receiver is idle with nothing open is fetched at its next pull timer (15 s); the call carrying the last `taken` report fails, and the next pull sends it again, its mark already closed on the receiver. A guard test: no send to another machine's terminal |
-| 13 | **Settings travel.** (O) `setting` to running agents with marks, from Settings' committed changes; `proposal` and undo. After the Settings module | A change while a task runs: its agent gets one message, and the page shows which value it runs on. Kill the process after Settings saved the change and before `deliver`: after a restart the value is the new one and each running agent is told once, from Settings' record. Kill it before the save: nothing changed and nobody is told. Two writers on one key: the newer `seq` wins in the file (Settings' rule) and no agent is told the older value. Two changes of one setting while a worker is busy: when it rests it gets one message with the newest value, the older shows Withdrawn, and no older value is typed after a newer one. A project change at revision 5, then the task's own override at revision 1: the task's agent gets the override. A project change under that override sends that agent nothing; removing the override sends it the project's value. Approve, Deny and Don't ask again each close the card once; undo travels as a change |
+| 13 | **Settings travel.** (O) `setting` to running agents with marks, from Settings' committed changes; `proposal` and undo. After the Settings module | A change while a task runs: its agent gets one message, and the page shows which value it runs on. Kill the process after Settings saved the change and before `deliver`: after a restart the value is the new one and each running agent is told once, from Settings' record. Kill it before the save: nothing changed and nobody is told. Two writers on one key: the newer `seq` wins in the file (Settings' rule) and no agent is told the older value. Two changes of one setting while a worker is busy: when it rests with nothing else for it, nothing is typed and no turn starts; when its next turn starts for another reason (a message that wakes it, or the output of its next `shepherdr-task` command), it gets one message with the newest value, the older shows Withdrawn, and no older value is typed after a newer one. A project change at revision 5, then the task's own override at revision 1: the task's agent gets the override. A project change under that override sends that agent nothing; removing the override sends it the project's value. Approve, Deny and Don't ask again each close the card once; undo travels as a change |
 | 14 | **Asks between projects ride on it** (N) (agentic.md, Part 1) | agentic.md's own tests, with Delivery's marks as the ask's delivery. An ask to a project whose switch says None: a `declined` record on both sides and nothing typed there. An ask received while the receiving Assistant is not running: both chats show it received and not taken, with since when, and it is typed once when the Assistant is back |
 | 15 | **Delete what is left.** (P) The five stores, the per-feature marks, the old paths, the word list that reads an ask off a reply | The guard test in `test/test_repo.py`: no `hc send`, `hc keys` or herdr-core status read outside the two modules, and no reader that makes a need from an agent's words |
 
-**Where the unfork point fits** (#774 asks this design to propose it; it is decision 7, and the walkthrough sets
-it).
+**Where the unfork point fits** (#774 asks this design to propose it; it is decision 7, decided 2026-12-01).
 
-- **The architecture recheck sets the point for the whole rebuild** ([deep-modules.md, the unfork
-  point](deep-modules.md#the-unfork-point)): one last sync, then no more merges, before the first rebuild change to
-  a file upstream also changes. That holds here.
-  - Only new files of ours run before it: row 1 (the baseline), row 2 (task A) and row 3's read-only Needs adapter.
-    Row 3's split and row 4's Agent state change upstream's files, so they start after the point.
-  - In no case later than row 5's outbox (slice 4), the first that replaces a send path: Delivery has the highest
-    upstream cost of deep-modules.md's strong candidates (its call swaps are in `actions.ts`, `news.py`,
-    `machines.py` and `send.js`), and every release after it would be merged against a half-replaced send path.
-- **Until then** every release comes in as today.
-- **From then on** upstream's changelog is read for ideas, harness compatibility fixes first, and one that touches
-  messages is built as a kind, a rule or a slice here, never merged as a second path. The table of upstream's ideas
-  above is the first such reading.
-- **If the walkthrough sets it later,** rows 3 to 14 still hold. Each then costs the merge work deep-modules.md
-  counts, at every release, until the point is reached.
-
+- **It is behind us:** syncing with upstream stopped on 2026-12-01, at upstream's 3.2.31, which this fork already
+  has. "Install each merge" keeps installing our own merges.
+- **The rebuild goes on through every row.** Rows 3 and 4 change files upstream also changes, and wait for nothing.
+  Delivery's rows, the highest upstream cost of deep-modules.md's strong candidates (its call swaps are in
+  `actions.ts`, `news.py`, `machines.py` and `send.js`), no longer pay a merge at every release.
+- **From now on** upstream's release notes are read by a schedule (deep-modules.md's decision 2, decided), harness
+  compatibility fixes first, and one that touches messages is built as a kind, a rule or a slice here, never merged
+  as a second path. The table of upstream's ideas above is the first such reading.
+  here, never merged as a second path. The table of upstream's ideas above is the first such reading.
 ## Where this differs from deep-modules.md
 
 These are the differences deep-modules.md takes in. The two that [How Shepherdr reacts](#how-shepherdr-reacts)

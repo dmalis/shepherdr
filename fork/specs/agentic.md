@@ -75,6 +75,10 @@ This plan was written at `a87b8052`. It was read again against main at `cbebd285
   is `shepherdr-task project-ask`, never `asks`, which is one letter from the worker's.
 - **The person's new words on settings** (below) add three things to Part 2: a lean list
   ([The settings, lean](#the-settings-lean)), a card with three answers, and an undo for each answer.
+- **The walkthrough of 2026-12-01 decided Part 2's open questions** (#774, "The walkthrough: the developer's
+  decisions"): the lean list goes ahead, every effective value shows with its source, Don't ask again shows beside
+  its setting with Undo (deep-modules.md's decisions 4 and 5), and a change made while tasks run is enforced at
+  once, reaching each running agent on its next turn (communication.md's decision 5). They are written in below.
 - **The fork becomes a product** ([the unfork point](deep-modules.md#the-unfork-point)). "Upstream cost" no longer
   shapes either part: the schema covers every key from its first slice, and the templates take their lines directly.
   The cost lines stay as history.
@@ -363,8 +367,8 @@ upstream's template stayed as it was.
 
 **Once unforked:** the template is ours, whole, and the commands' lines are written in it. Whether a running
 Assistant still learns a new line through `assistant_settings.rows` is communication.md's to say: there, a changed
-switch reaches every running agent it applies to as one `setting` message (its decision 5). The record and
-its rules stay in one file because that is the module, not because the file is ours alone.
+switch reaches every running agent it applies to as one `setting` message (its decision 5, decided 2026-12-01).
+The record and its rules stay in one file because that is the module, not because the file is ours alone.
 
 ### Strength
 
@@ -493,9 +497,16 @@ The person's ask: "check them, remove what we don't need and add what's missing"
 - **Four ways to change one without the app:** `--set` (only `SET_KEYS`), `triage set`, the voice Assistant's
   `setting` action, and editing the file by hand.
 
-The lists below are the recommendation. The person settles them
-([decision 4](deep-modules.md#decisions-for-the-person)); each removal is its own small slice, with a test that
-nothing reads the key.
+**Decided 2026-12-01** ([decision 4](deep-modules.md#decisions-for-the-person), walkthrough 8 on #774): retire
+about 15, and every effective value shows with where it came from. The lists below are what the person agreed to;
+each removal is its own small slice, with a test that nothing reads the key. The person's words with it: "keep in
+mind shep is no blackbox/magic." So a leaner list never means a hidden one:
+
+- **Every setting shows its effective value and its source** (the task, its brief, a repo, a space, Everywhere or
+  the default), in the app's rows and in `setting get`. `effective`'s `source` and `kept_from` are what they show.
+- **A "Don't ask again" shows beside its setting, with Undo** ([the card](#the-card-approve-deny-or-dont-ask-again)),
+  never only in a history.
+- **A retired key goes from the file, the page and `setting list` together.** None is kept as a hidden default.
 
 **Remove: about 15 keys.**
 
@@ -517,7 +528,7 @@ With them go `core/settings.js`'s older words for Merge, and the second setter (
 | Reviewers (One, Two, Off) writes `tasks.review_rounds` and `reviewer.agents` (`service/next.ts:393-399`), and Review rounds writes `tasks.review_rounds` too: Off is rounds 0 | One key for who reviews and one for how many rounds, each written by one row |
 | `tasks.vision` (the file's name) and the Project vision plugin switch | One switch: the plugin's, with the file's name as its value |
 | `analytics_off` (`T/analytics.py:85`) and the Analytics plugin switch: two switches for one feature | One switch |
-| Eight rows that each answer "may this merge without me": Merge, Who decides, When review isn't fully green, Ask me first for, Ban risk, Changes to the vision file, Proof, When main breaks | The keys stay. They show as one group under Merge, and the rows Merge makes moot are hidden while it is Wait for my Accept. They are the Merge gate's ordered holds, shown in that order |
+| Eight rows that each answer "may this merge without me": Merge, Who decides, When review isn't fully green, Ask me first for, Ban risk, Changes to the vision file, Proof, When main breaks | The keys stay. They show as one group under Merge, and while it is Wait for my Accept the rows Merge makes moot fold under it, marked "not used while Merge waits for you", still showing their effective value, source and any Don't ask again with Undo (decided 2026-12-01: nothing about a setting is hidden). They are the Merge gate's ordered holds, shown in that order |
 | Alerts set in four places: a space's alerts, the device's level, the device's topics, and Needs' own level | `communication.md`'s to fold, with the red dot |
 
 **No row today: each gets one, or goes.** `tasks.worktrees`, `tasks.base`, `tasks.branch`, `tasks.worktree_root`,
@@ -633,25 +644,29 @@ second store has to agree with it:
     agent the change applies to has the message once, and the record has one change line and one `told` line;
   - stop it after `deliver` and before the `told` line: still once.
 
-**Which value a running task runs on.** Each schema row says it, in a field `while_running`: `brief` (the task
-keeps what its brief said until it ends) or `live` (it follows Settings). `effective` answers by it: for a `brief`
-key on a running task the value is the brief's, `source` is its brief, and `kept_from` says where that came from.
+**Which value a running task runs on: the live one.** communication.md's decision 5 (decided 2026-12-01,
+walkthrough 6 on #774) says a setting changed while tasks run is enforced at once. So every key is `live` for a
+running task: from the save, Shepherdr enforces the new value, and every running agent it applies to gets the newest
+value on its next turn. The task's page shows, per agent, whether it has it yet.
 
-- **Five keys are kept today, and stay kept:**
-  - Review and Review rounds (`brief_review`, #750 and #527: a running task's round cap follows its brief, not
-    the live setting; fork/specs/review-risk-final-check.md);
-  - When review isn't fully green, the Ask me first items and Ban risk (`landing.keep`, `landing.py:165-174`:
-    "what its brief said holds while it runs, a later change is for tasks added later").
-- **Why they stay:** the brief is what the agent was told. A gate that enforced another value than the brief
-  says breaks the brief's promise, which is the failure #527 fixed.
-- **Every other key's answer is read from the code when the schema is written** (step 1), never chosen anew. A
-  key the engine reads from Settings on each pass is `live`. What a start fixed (the agent, its model and
-  effort) changes at that agent's next start.
-- **A change to a kept key changes no running task's value.** So it owes those tasks' agents no message. It is
-  told to the project's Assistant, and to the agents of tasks whose value did change. A running task's page
-  says the value it runs on, "kept from its brief", and what Settings says now.
-- **Making a kept key live is the person's,** key by key: it changes what a running task's brief promised.
-  communication.md's decision 5 (a setting changed while tasks run) doesn't do it by itself.
+- **#527's keep-from-brief rule is replaced by decision 6** (the walkthrough's number; communication.md's decision
+  5). Today five keys keep what a running task's brief said until it ends: Review and Review rounds (`brief_review`,
+  #750 and #527; fork/specs/review-risk-final-check.md), and When review isn't fully green, the Ask me first items
+  and Ban risk (`landing.keep`, `landing.py:165-174`). From this module on they follow Settings like every other key.
+  - **#527's reason still holds:** no agent loosens a running task's checks. Only the person changes these
+    switches (an agent can only propose: [the rule](#the-rule-an-agent-proposes-the-person-applies)), so a change
+    the gate enforces mid-task is always the person's own.
+  - **The brief's promise is kept by telling, not by freezing:** the agent gets the new value on its next turn,
+    so what it was told and what the gate enforces never stay apart.
+  - **Ban risk too:** a change to Ban risk while a task runs applies to that task's next landing decision at once,
+    and its agent is told on its next turn. This is the one place it is said.
+- **A task's own value still wins.** A value set on the task itself (`--set`, or a one-off word in chat, VISION.md's
+  "Switches") is the task's scope, and a change to the repo's, space's or Everywhere's value doesn't reach it. That
+  is scope, not a kept brief: `effective`'s `source` says "this task".
+- **What a start fixed (the agent, its model and effort) changes at that agent's next start,** and the task's page
+  says so beside the new value. It is the only exception, because a running agent can't change it.
+- **The schema has no `while_running` field.** `brief_review` and `landing.keep` go with the slice that makes these
+  keys live, with a test that a change of each mid-task is enforced at the next gate decision and told once.
 
 **Undo turns back one change, and only the last one to that key there.**
 
@@ -736,7 +751,13 @@ under "Decided without you".
   key where none was set removes it again.
 - A request is applied only by the person's tap. One message's words apply one change, once, and only one they name.
 - After Don't ask again, an agent's proposal for that setting in that place makes no card and no need, and the agent
-  is told why. One for another setting, or the same setting in another place, still makes a card.
+  is told why. One for another setting, or the same setting in another place, still makes a card. The setting's row
+  shows the standing answer with Undo, and `setting get` names it.
+- Every row and `setting get` give the effective value with its source; no retired key is shown or read.
+- A change to any key while a task runs, the five once kept from its brief included (Review, Review rounds, When
+  review isn't fully green, Ask me first, Ban risk), is what the next gate decision for that task reads. A value
+  set on the task itself still wins over the changed repo, space or Everywhere value, and its source says "this
+  task".
 - An agent's proposal to lift a standing answer is refused. The person's own undo lifts it.
 - Each answer's undo does what [the card](#the-card-approve-deny-or-dont-ask-again)'s table says, and a standing
   answer outlives the record's pruning.
@@ -761,6 +782,9 @@ answers.
     is made and no red dot shows. The agent is told, so it can say so if the person brings it up.
   - **An agent can't propose lifting it.** That would be the question the person turned off. Only the person lifts
     it, in the app or by a message that names it.
+  - **It shows beside its setting, with Undo** ([decision 5](deep-modules.md#decisions-for-the-person), decided
+    2026-12-01 with the lean list): the setting's row says "Not asked again here, since <date>" with Undo, so a
+    question the person turned off is never invisible.
   - **There is no "Always allow".** An answer that lets an agent change a switch without the person would turn "an
     agent proposes, the person applies" into a setting ([decision 5](deep-modules.md#decisions-for-the-person)).
 - **Each answer is a line in the change record,** beside the changes: who asked, their words, the answer, who gave
@@ -818,12 +842,12 @@ again "a setting of its own". Here the record is the Settings module's:
 Nothing the person sees differs: one card, three answers, each undone from Settings. communication.md's next edit
 takes this in ([deep-modules.md](deep-modules.md#what-communicationmd-settled)).
 
-**A second difference: which value a running task runs on.** communication.md says what Shepherdr itself enforces
-"follows the live value by construction (#527)". #527 went the other way: a running task keeps its brief's
-round cap, and four more keys are kept the same way today
-([above](#solution-one-command-over-effective-settings)). Its rule for who is told ("each running worker and
-reviewer whose effective value changed") is right as it stands once `effective` answers per key: a change to a
-kept key changes no running task's value. Its next edit takes this in too.
+**A second difference, now settled: which value a running task runs on.** This plan kept five keys from a
+running task's brief, as #527 and `landing.keep` do today. The walkthrough's decision 6 (communication.md's
+decision 5, 2026-12-01) replaced that: every key is live for a running task, its agent is told on its next turn,
+and only a task's own value and what a start fixed stand apart
+([above](#solution-one-command-over-effective-settings)). communication.md's rule for who is told ("each running
+worker and reviewer whose effective value changed") is right as it stands.
 
 ### Files
 
