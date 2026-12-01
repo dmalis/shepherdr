@@ -366,6 +366,8 @@ export interface TypedAsk {
   deadline: number
   /** a later wait (a conflict, failing checks, a stop) holds the task's wait record meanwhile */
   hidden?: true
+  /** dmalis/shepherdr#799: a landing decision (service/landing-ask.ts): answered through the Assistant, which runs --land */
+  landing?: true
   /** dmalis/shepherdr#592: the person's at its machine's last read (service/typed-kept.ts), kept while it can't be read */
   yours?: true
 }
