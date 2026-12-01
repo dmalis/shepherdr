@@ -2015,7 +2015,10 @@ def cmd_state(args, state):
             for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_by", "landing_accepted", "landing_local", "merge_queued", "closed_unmerged", "kept_why",
                       "quiet", "told", "told_sent", "waits_why", "closed_alone", "left_files"):
                 t.pop(k, None)
-        if state == "done" and (t.get("was_merged") or (t.get("worktree") and (merged_here(s, t) or landed(s, t)))):
+        from . import landing
+        if state == "done" and (t.get("was_merged") or (t.get("worktree") and (merged_here(s, t) or landed(s, t)
+                                                                                or landing.agent_merged(s, t)))):
+            # SD-576: agent_merged, its agent's own merge here after resolving a conflict on its rebase
             # SHEP-423: reopened after it merged (to tag a release, say), then done again: still merged. Squash-merged on
             # GitHub, merged_here can't tell, and it was filed "Done · not merged": a schedule listening for "merged" missed it.
             t["merged"] = True

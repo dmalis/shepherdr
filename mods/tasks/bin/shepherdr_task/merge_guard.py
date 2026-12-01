@@ -169,7 +169,7 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
             v = read(s, t, v)
             note(t, v)
             v = cutoff.read(s, t, v)
-    why = hold(t, head, v) or landing.view_hold(t, v, accept)   # #730: the base GitHub merges into, read now
+    why = hold(t, head, v) or landing.view_hold(t, v, accept, s)   # #730, SD-576: the base GitHub merges into, read now
     if why:
         return False, why, True
     from . import main_breaks
@@ -212,7 +212,7 @@ def local(t, s=None, accept=False):
     if s is None or accept:
         return None
     from . import landing
-    why = landing.persons(s, t) if landing.new(t) else None
+    why = landing.persons(s, t) if landing.new(t) else landing.proof_missing(s, t)   # older tasks: Proof too
     return f"{s.name(t)} isn't merged here. {why.rstrip('.')}.{landing.TOLD}" if why else None
 
 

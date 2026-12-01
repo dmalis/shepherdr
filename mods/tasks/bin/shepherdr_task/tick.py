@@ -156,11 +156,14 @@ def refuse_queue(s, t, v, report):
     # dmalis/shepherdr#327: a check red at its head; #730: a hold that is the person's (Ask me first, On hold)
     why = queue_refusal(t, v) or merge_guard.red_now(t, v) or queued_out(s, t, v)
     head = v.get("headRefOid")
-    # SD-576 (dmalis/shepherdr#750): refused once per commit and reason: queued again after a hold was cleared, a newer
-    # failing check at the same commit still takes it out (an older marker, the bare head, matches no reason)
+    # SD-576 (dmalis/shepherdr#750): refused once per commit, reason and failed run: queued again after a hold was
+    # cleared, or after a check that failed ran again and passed, a newer failing run at the same commit (the same
+    # words) still takes it out (an older marker, the bare head, matches no reason)
+    runs = sorted(str(c.get("detailsUrl") or f"{c.get('name') or c.get('context')}@{c.get('startedAt') or c.get('completedAt')}")
+                  for c in merge_guard.known_red(t, v)[0])
     was = t.get("queue_refused")
-    if not why or (v.get("mergeable") != "CONFLICTING" and isinstance(was, dict)
-                   and was.get("head") == head and was.get("why") == why):
+    if not why or (v.get("mergeable") != "CONFLICTING" and isinstance(was, dict) and was.get("head") == head
+                   and was.get("why") == why and (was.get("runs") or []) == runs):
         return False
     q = queue_entry(t)
     if not q or not (q["in"] or q["auto"]):
@@ -169,10 +172,16 @@ def refuse_queue(s, t, v, report):
     if not ok:
         report.setdefault("github_error", []).append(f"{s.ref(t)}: couldn't take it out of the merge queue: {err}")
         return False
-    t["queue_refused"] = {"head": head, "why": why}
+    t["queue_refused"] = {"head": head, "why": why, **({"runs": runs} if runs else {})}
     s.dirty = True
     report.setdefault("unqueued", []).append(s.ref(t))
     return True
+
+
+def queued_hold(s, t, v):
+    """A hold that is the person's on the commit queued, read now (landing.queued_out)."""
+    from .landing import queued_out
+    return queued_out(s, t, v)
 
 
 def back_in_queue(s, t, report):
@@ -249,9 +258,10 @@ def facts(s, t, report):
         problem = pr_problem(v)
         if t["state"] == "ready" and main_breaks.out_of_queue(s, t, v, report):
             pass  # dmalis/shepherdr#730: its base red or unchecked: out of GitHub's queue, it merges by itself once green
-        elif t.get("merge_queued") and merge_guard.red_now(t, v) and refuse_queue(s, t, v, report):
+        elif t.get("merge_queued") and (merge_guard.red_now(t, v) or queued_hold(s, t, v)) and refuse_queue(s, t, v, report):
             # dmalis/shepherdr#327: Herdr queued it and a check turned red at its head: out of GitHub's queue before
-            # the queue can merge it; its check goes back to its agent as any failed one
+            # the queue can merge it; its check goes back to its agent as any failed one. SD-576 review round 1: and a
+            # hold that is the person's since it was queued (Proof asked for, Merge = Ask me first, On hold)
             t.pop("merge_queued", None)
         elif t.get("merge_queued"):
             queue_pass(s, t, v, report)

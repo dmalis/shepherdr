@@ -328,15 +328,18 @@ def base_at(s, t):
     return (out.strip() or None) if ok else None
 
 
-def base_moved(s, t, was, head):
+def base_moved(s, t, was, head, now_at=None):
     """SD-576 (dmalis/shepherdr#750): the base branch moved since `was` (its commit when a decision was asked or taken)
     in a way that changes what lands with head: it was rewritten, or a commit since touched a file this change touches.
     A move elsewhere in the repo lands the same change, and keeps the decision. False when `was` is unknown (a decision
-    taken before this) or the base can't be read here (the merge guard reads it again at the merge)."""
-    now_at = base_at(s, t)
+    taken before this) or the base can't be read here. now_at: the base's commit as GitHub has it at the merge
+    (view_hold); else the remote-tracking ref here, which may be behind."""
+    now_at = now_at or base_at(s, t)
     if not (was and head and now_at) or now_at == was:
         return False
     wt = t.get("worktree")
+    if not (wt and os.path.isdir(wt)):
+        return False
     if not git(wt, "merge-base", "--is-ancestor", was, now_at)[0]:
         return True   # rewritten, or the old commit isn't here: nothing says it lands the same
     ok_moved, moved, _ = git(wt, "diff", "--name-only", was, now_at)
@@ -411,6 +414,12 @@ def at_ready(s, t, head, carried=None):
         what = (f"its reviewer's must-fix is left on {head[:7]}" if state == "must_fix" else
                 f"its last fix {head[:7]} wasn't reviewed")
         asked = review_decide.wait(s, t, what, choices=ASK_CHOICES, person=True)
+        # SD-576: the person's Merge anyway binds to the base it was asked on too (answer() checks it, keep_decision
+        # keeps it), from the first ask on: a base that moves under it in what it touches asks again
+        asked.setdefault("landing_base", base_of(t))
+        base_now = base_at(s, t)
+        if base_now:
+            asked.setdefault("landing_base_at", base_now)
         return (f"All review rounds are used and {what}, so it waits for the person at ready (When review isn't fully "
                 "green: Ask me)." + review_decide.asked_words(asked))
     a = request(s, t, head, state)
@@ -774,7 +783,7 @@ def answer(s, t, wid, how, words, by):
                    "answered.")
     base, at_point = a.get("landing_base", base_of(t)), a.get("landing_point")
     if base != base_of(t) or (at_point and a.get("landing") and point(s, t, head) not in (None, at_point)) or \
-            (a.get("landing") and base_moved(s, t, a.get("landing_base_at"), head)):
+            base_moved(s, t, a.get("landing_base_at"), head):
         raise Fail(f"Wait {wid} on {s.name(t)} was asked for another base than its pull request's now: its worker's "
                    "next ready asks again, with the change as it merges now. Nothing was answered.")
     # a hold's why keeps its lines: its card's heading is the first, the rest under it (dmalis/shepherdr#730);
@@ -861,8 +870,15 @@ def merge_hold(s, t, head, accept=False):
     held while a hold is the person's or the task is On hold, and at another commit than the one decided for. The
     vision file's hold (vision_hold.merge_hold) is its callers' own next step."""
     if not new(t):
+        # a task started before keeps its old review rules (review_risk); Proof asked for and none yet holds it too
         from .review_risk import merge_hold as risk_hold
-        return risk_hold(t, head, accept)
+        r = risk_hold(t, head, accept)
+        head = head or t.get("head")
+        if r or accept or s is None or accepted(t, head) or not proof_missing(s, t):
+            return r
+        t.pop("auto_merge", None)
+        t["waits_why"] = proof_missing(s, t)
+        return HELD
     head = head or t.get("head")
     if accept or accepted(t, head):
         # the person's Accept of this commit (kept by commands.cmd_accept as landing_accepted, so a merge that first
@@ -886,15 +902,20 @@ def merge_hold(s, t, head, accept=False):
         t.pop("auto_merge", None)
         t["waits_why"] = UNBOUND + "."
         return HELD
-    if s is not None and head:
+    if s is not None and head and proof_missing(s, t):
         # SD-576 (dmalis/shepherdr#750): Proof asked for and none yet holds every merge Herdr makes on its own, read now
         # (not only ready's flag: a merge before ready, or with its proof line changed since)
-        from . import proof_hold
-        if not t.get("proof") and proof_hold.asked(s, t):
-            t.pop("auto_merge", None)
-            t["waits_why"] = proof_hold.WHY
-            return HELD
+        t.pop("auto_merge", None)
+        t["waits_why"] = proof_missing(s, t)
+        return HELD
     return None
+
+
+def proof_missing(s, t):
+    """SD-576 (dmalis/shepherdr#750): Proof asked for (read now) and the task has none yet: the hold's words, or None.
+    Every merge point asks it, for a task started before this policy too."""
+    from . import proof_hold
+    return proof_hold.WHY if not t.get("proof") and proof_hold.asked(s, t) else None
 
 
 def accepted(t, head):
@@ -907,9 +928,14 @@ BASE_MOVED = ("Waits for your Accept: its pull request on GitHub merges into ano
               "decided its landing for")
 
 
-def view_hold(t, v, accept=False):
+BASE_COMMIT_MOVED = ("Waits for your Accept: its base on GitHub changed in a file this change touches, since its landing "
+                     "was decided")
+
+
+def view_hold(t, v, accept=False, s=None):
     """merge_guard.pr_merge, with the view it merges on (read now): a pull request GitHub shows into another base
-    than the one its landing was decided (or the person's Accept given) for is held. -> the wait's words, or None."""
+    than the one its landing was decided (or the person's Accept given) for is held, and (SD-576) one whose base
+    commit on GitHub (baseRefOid) moved under its decision in what it touches. -> the wait's words, or None."""
     if not new(t) or not isinstance(v, dict):
         return None
     into = v.get("baseRefName")
@@ -919,6 +945,25 @@ def view_hold(t, v, accept=False):
         t["waits_why"] = f"{BASE_MOVED} ({base_of(t) or 'main'}, now {into})."
         return HELD
     d = t.get("landing_decision")
+    head, on = v.get("headRefOid") or t.get("head"), v.get("baseRefOid")
+    if (s is not None and not accept and isinstance(d, dict) and d.get("answer") in ("merge", "follow_up")
+            and (d.get("at") or 0) >= (t.get("started") or 0) and d.get("base_at") and on and on != d["base_at"]
+            and not accepted(t, head)):
+        # this clone's remote-tracking ref may be behind: GitHub's own base commit is what this merge lands on. Not
+        # here yet: the tick fetches it (vision_hold.fetch_owed: never at the merge, with the task list held) and the
+        # merge tries again; one still missing after its grace can't be told apart from a move, and waits
+        from . import vision_hold as vh
+        wt = t.get("worktree")
+        if wt and os.path.isdir(wt) and not git(wt, "cat-file", "-e", on + "^{commit}")[0]:
+            owe = t.get("vision_fetch") or {}
+            if owe.get("oid") != on:
+                owe = t["vision_fetch"] = {"name": into or base_of(t) or "main", "oid": on, "since": now()}
+            if now() - (owe.get("since") or 0) < vh.FETCH_GRACE_MS:
+                return vh.fetching(t)
+        if base_moved(s, t, d["base_at"], head, on):
+            t.pop("auto_merge", None)
+            t["waits_why"] = BASE_COMMIT_MOVED + "."
+            return HELD
     # asked once: a decision kept across a tests-or-docs commit never saw that commit's checks either
     unseen = isinstance(d, dict) and (d.get("checks_seen") is False
                                       or bool(v.get("headRefOid")) and d.get("head") != v.get("headRefOid"))
@@ -968,7 +1013,7 @@ def persons(s, t):
         return "Waits for you: its review decision is yours"
     if t.get("state") == "ready" and t.get("mode") == "worktree" and merge_policy(s, t) == "ask":
         return MERGE_ASK
-    return live(s, t) if new(t) else None
+    return live(s, t) if new(t) else proof_missing(s, t)
 
 
 def live(s, t):
@@ -988,9 +1033,8 @@ def current(s, t, head):
     why = person_hold(s, t, head)
     if why:
         return why
-    from . import proof_hold
-    if not t.get("proof") and proof_hold.asked(s, t):
-        return proof_hold.WHY
+    if proof_missing(s, t):
+        return proof_missing(s, t)
     if not_green(s, t)[0] != "merge" and result(s, t, head) not in ("off", "passed"):
         d = decision(s, t, head)
         if not (d and d.get("answer") in ("merge", "follow_up")):
@@ -1053,13 +1097,17 @@ def queued_out(s, t, v=None):
     """tick.refuse_queue: why a merge-queue entry put in from outside (an agent's gh pr merge, GitHub's button) comes
     out again, or None: On hold, or a hold that is the person's on the commit queued (proof asked for and none yet
     included), read now before ready as after it, never from a flag an older commit left (SD-576), and never after
-    the person's own Accept of that commit."""
-    if not new(t) or t.get("state") not in ("running", "ready"):
+    the person's own Accept of that commit. Review round 1: Merge = Ask me first too (live() reads it; current() is
+    only the holds on the commit), and for a task started before this policy, Proof (its old review rules stay)."""
+    if t.get("state") not in ("running", "ready"):
         return None
     head = (v or {}).get("headRefOid") or t.get("head")
     if not head or accepted(t, head):
         return None
-    return on_hold_line(t) or current(s, t, head)
+    if not new(t):
+        return proof_missing(s, t)
+    from .commands import merge_policy
+    return on_hold_line(t) or current(s, t, head) or (MERGE_ASK if merge_policy(s, t) == "ask" else None)
 
 
 # ---- the landing record -----------------------------------------------------------------------------------------
@@ -1216,13 +1264,44 @@ def landed(s, t):
         return
     folder = s.loc["folder"]
     base = f"refs/heads/{rec.get('base') or 'main'}"
-    ok, tip, _ = git(folder, "rev-parse", "--verify", "--quiet", f"refs/heads/{t.get('branch')}")
-    tip = (tip if ok and tip else None) or rebased(folder, rec, base)   # its own commit as merged, never a later one
+    # SD-576 review round 1: what the base's own log says its fast-forward of this branch made it, first: exact after
+    # fixes committed since the rebase or a conflict resolved on the way, which the branch or its rebased copy aren't
+    tip = merged_in(s, t, rec.get("base") or "main")
+    if not tip:
+        ok, tip, _ = git(folder, "rev-parse", "--verify", "--quiet", f"refs/heads/{t.get('branch')}")
+        tip = (tip if ok and tip else None) or rebased(folder, rec, base)   # its own commit as merged, never a later one
     if not tip:
         return   # SD-576: never the commit it was handed in at when that isn't what landed
     if git(folder, "merge-base", "--is-ancestor", tip, base)[0]:
         rec["landed"] = tip
         s.dirty = True
+
+
+def agent_merged(s, t):
+    """`done` after its agent's merge here (its record says it rebases): its base's reflog names that merge, though
+    its own commits aren't on the base as they were (a conflict resolved on the rebase). Counts as merged."""
+    rec = _local(t)
+    return bool(rec and rec.get("rebase") and merged_in(s, t, rec.get("base") or "main"))
+
+
+def merged_in(s, t, base=None):
+    """SD-576 (dmalis/shepherdr#750): the commit its base branch here moved to when its agent merged this task's
+    branch into it (local_merge_msg's step 3: `git merge --ff-only <branch>` or `git fetch . <branch>:<base>`), read
+    from the base's reflog, newest first; None when the reflog names no such merge, or that commit left the base since.
+    Its branch may be deleted by then and its commits rebased: the reflog keeps what the merge made the base."""
+    br, base = t.get("branch"), base or base_of(t) or "main"
+    if not (br and getattr(s, "loc", None)):
+        return None
+    folder = s.loc["folder"]
+    ok, out, _ = git(folder, "reflog", "show", "--max-count=200", "--format=%H%x00%gs", f"refs/heads/{base}", "--")
+    # git writes the fetch's own arguments, its flags too ("fetch -q . task/x:main: fast-forward")
+    said = re.compile(rf"^(merge {re.escape(br)}|fetch( -\S+)* \. \+?(refs/heads/)?{re.escape(br)}:(refs/heads/)?"
+                      rf"{re.escape(base)}): ")
+    for line in (out.split("\n") if ok else []):
+        sha, _, subject = line.partition("\x00")
+        if sha and said.match(subject):
+            return sha if git(folder, "merge-base", "--is-ancestor", sha, f"refs/heads/{base}")[0] else None
+    return None
 
 
 def rebased(folder, rec, base):

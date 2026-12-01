@@ -38,6 +38,7 @@ class Base(unittest.TestCase):
         self.git(self.main, "commit", "-q", "-m", "vision")
         self.git(self.wt, "merge", "-q", "--ff-only", "main")
         self.task["vision"] = {"state": "used", "path": "VISION.md", "at": 1}
+        self.task["proof"] = "its-proof"   # SD-576: Proof (on by default) with none yet holds a merge on its own too
         self.task["pr"] = {"number": 7, "repo": "o/r", "url": "u7"}
         # its pull request's base on GitHub, as ready and the merge guard read it (pr_base: its own test below)
         self.pr_base = self.github_base("main")

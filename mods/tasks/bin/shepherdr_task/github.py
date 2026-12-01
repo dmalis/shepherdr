@@ -845,8 +845,8 @@ BAD = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP
 PENDING = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED"}
 
 
-# updatedAt: #201's comments gate; baseRefName: dmalis/shepherdr#730 (landing.view_hold)
-VIEW = "state,mergeable,headRefOid,baseRefName,mergeCommit,reviewDecision,mergeStateStatus,updatedAt"
+# updatedAt: #201's comments gate; baseRefName: dmalis/shepherdr#730 (landing.view_hold); baseRefOid: SD-576
+VIEW = "state,mergeable,headRefOid,baseRefName,baseRefOid,mergeCommit,reviewDecision,mergeStateStatus,updatedAt"
 # SHEP-179: a token that may read a pull request but not its checks (a fine-grained one without Checks: read, as
 # the exe.dev GitHub integration's) gets GitHub's "Resource not accessible" for them: a permission, never a blip.
 DENIED = ("resource not accessible", "http 403", "must have", "not have permission", "insufficient scope")

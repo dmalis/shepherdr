@@ -597,6 +597,7 @@ class BackToWork(unittest.TestCase):
 
     def ready(self, **more):
         t = {"id": 7, "title": "Web client", "state": "ready", "ready_at": 1, "ready_turns": {"t1": 5}, "agents": [], **more}
+        t.setdefault("set", {}).setdefault("proof", "off")  # SD-576: not about Proof (on, none yet: it holds)
         self.store.data["tasks"] = [t]
         return t
 
@@ -5262,6 +5263,7 @@ class PrLooks(unittest.TestCase):
         """A task its agent just said ready for: its pull request opened (as finalize leaves it)."""
         t = {"id": 9, "title": "Login", "state": "running", "space": "sp1", "agents": [], "mode": "worktree",
              "worktree": self.dir, "branch": "b", "set": {"merge": "ask"}, **more}
+        t.setdefault("set", {}).setdefault("proof", "off")  # SD-576: not about Proof (on, none yet: it holds)
         self.store.data["tasks"] = [t]
         opened = {"number": 41, "url": "https://github.com/o/r/pull/41", "repo": "o/r"}
         with unittest.mock.patch.object(self.commands, "github", lambda s: "o/r"), \
@@ -5582,6 +5584,7 @@ class MergeGuard(PrLooks):
     def on_its_own(self):
         t = self.auto()
         t["auto_merge"] = "auto"
+        t["proof"] = "its-proof"   # SD-576: Proof (on by default) asked for and none yet holds every merge on its own
         self.requires("build")
         return t
 
@@ -5754,6 +5757,39 @@ class MergeGuard(PrLooks):
                 unittest.mock.patch.object(self.tick, "unqueue", lambda q: (out.append(q["id"]), (True, None))[1]):
             self.look(t)
         self.assertEqual((out, t.get("merge_queued"), t["pr"].get("checks_at")), (["PR_1"], None, {"head": "abc", "red": ["/lint"]}))
+
+    def test_a_hold_that_is_the_persons_after_herdr_queued_it_takes_it_out(self):
+        """SD-576 review round 1: Herdr queued it, all green, then a hold that is the person's came (Proof asked for,
+        Merge switched to Ask me first): taken out, as a red check would."""
+        from shepherdr_task import landing
+        t = self.on_its_own()
+        t["merge_queued"] = self.clock[0]
+        self.github_says(checks=[self.BUILD, self.LINT_OK])
+        out = []
+        with unittest.mock.patch.object(self.tick, "queue_entry", lambda t: {"in": True, "auto": False, "id": "PR_1"}), \
+                unittest.mock.patch.object(self.tick, "unqueue", lambda q: (out.append(q["id"]), (True, None))[1]), \
+                unittest.mock.patch.object(landing, "queued_out", lambda s, t, v: landing.MERGE_ASK):
+            self.look(t)
+        self.assertEqual((out, t.get("merge_queued")), (["PR_1"], None))
+
+    def test_a_newer_failing_run_of_the_same_check_comes_out_again(self):
+        """SD-576 review round 1: taken out for a failed optional check, which ran again and passed; queued again, a
+        newer run of the same check fails with the same words: it comes out again (one removal per failed run)."""
+        from shepherdr_task import landing
+        t = self.on_its_own()
+        run = lambda n: {**self.LINT_RED, "detailsUrl": f"https://github.com/o/r/actions/runs/{n}/job/{n + 1}"}
+        red5 = {"state": "OPEN", "headRefOid": "abc", "mergeable": "MERGEABLE", "statusCheckRollup": [self.BUILD, run(5)]}
+        green = {**red5, "statusCheckRollup": [self.BUILD, self.LINT_OK]}
+        red7 = {**red5, "statusCheckRollup": [self.BUILD, run(7)]}
+        out = []
+        with unittest.mock.patch.object(self.tick, "queue_entry", lambda t: {"in": True, "auto": False, "id": "PR_1"}), \
+                unittest.mock.patch.object(self.tick, "unqueue", lambda q: (out.append(q["id"]), (True, None))[1]), \
+                unittest.mock.patch.object(landing, "queued_out", lambda s, t, v: None):
+            self.assertTrue(self.tick.refuse_queue(self.store, t, red5, {}))
+            self.assertFalse(self.tick.refuse_queue(self.store, t, red5, {}), "the same failed run: once")
+            self.assertFalse(self.tick.refuse_queue(self.store, t, green, {}))
+            self.assertTrue(self.tick.refuse_queue(self.store, t, red7, {}), "a newer failed run, the same words")
+        self.assertEqual(out, ["PR_1", "PR_1"])
 
     def test_which_workflows_run_on_edited_inline(self):
         self.assertTrue(self.guard.reruns_on_edit("on: {pull_request: {types: [opened, edited]}}\njobs: {}\n"))
@@ -11693,6 +11729,7 @@ class Systemic(unittest.TestCase):
 
     def setUp(self):
         self.setUp_flow()
+        self.task.setdefault("set", {})["proof"] = "off"  # SD-576: not about Proof (on, none yet: it holds)
         from shepherdr_task import systemic, tick, ghnews, github
         self.systemic, self.tick, self.ghnews = systemic, tick, ghnews
         self.clock = [100_000_000]
@@ -11732,7 +11769,8 @@ class Systemic(unittest.TestCase):
 
     def other(self, i, n):
         t = {"id": i, "title": f"Task {i}", "state": "ready", "mode": "worktree", "worktree": "/nowhere", "branch": f"task/{i}",
-             "base": "main", "space": "sp1", "agents": [], "pr": {"number": n, "url": f"u{n}", "repo": "o/r"}}
+             "base": "main", "space": "sp1", "agents": [], "pr": {"number": n, "url": f"u{n}", "repo": "o/r"},
+             "set": {"proof": "off"}}   # SD-576: not about Proof (on, none yet: it holds)
         self.store.data["tasks"].append(t)
         return t
 
@@ -15082,6 +15120,8 @@ class GitHubLimit(PrLooks):
              "worktree": self.dir, "branch": f"b{i}", "ready_at": self.clock[0], **more,
              "pr": {"number": 100 + i, "url": f"https://github.com/o/r/pull/{100 + i}", "repo": "o/r", "checked": 0}}
             for i in range(1, n + 1)]
+        for t in self.store.data["tasks"]:
+            t.setdefault("set", {}).setdefault("proof", "off")  # SD-576: not about Proof (on, none yet: it holds)
         return self.store.data["tasks"]
 
     def iso(self, ago):
@@ -15631,6 +15671,32 @@ class ReadyAndPrFlow(unittest.TestCase):
                 code, said, args = self.cli_run("ready", "SHEP-1", f"--pr-body-file={name}")
                 self.assertEqual(args.pr_body, self.BODY)
 
+    def test_an_agents_go_ahead_never_goes_to_another_machine_or_a_job(self):
+        """dmalis/shepherdr#750, review round 1: there no caller's terminal can be read, so an agent's go-ahead sent with
+        --on would count as the person's. It is refused here, as with --detach; the person's own goes as typed (a
+        detached reviewed runs here, in the caller's own terminal, where reviewed itself tells them apart)."""
+        from shepherdr_task import cli, vision_hold
+        sent = []
+        self.patch(cli, "remote", lambda machine, argv: sent.append((machine, argv)) or 0)
+        for lead in (["--on", "box"], ["--detach"]):
+            for go in (["--go-ahead", "Try again."], ["--go-ahead=Try again."]):
+                with self.subTest(lead=lead, go=go):
+                    sent.clear()
+                    self.patch(vision_hold, "by_person", lambda args=None: False)
+                    code, said, args = self.cli_run(*lead, "reviewed", "SHEP-1", *go)
+                    self.assertEqual((code, sent, args), (1, [], None), "an agent's go-ahead: nothing sent or run")
+                    self.assertIn("the person's own command", said)
+                    self.patch(vision_hold, "by_person", lambda args=None: True)
+                    code, said, args = self.cli_run(*lead, "reviewed", "SHEP-1", *go)
+                    if lead[0] == "--on":
+                        self.assertEqual((code, len(sent)), (0, 1), "the person's own goes as typed")
+                    else:
+                        self.assertEqual(args.go_ahead, "Try again.", "the person's own runs here")
+        sent.clear()
+        self.patch(vision_hold, "by_person", lambda args=None: False)
+        self.assertEqual(self.cli_run("--on", "box", "reviewed", "SHEP-1")[0], 0)
+        self.assertEqual(len(sent), 1, "a plain reviewed from an agent still goes")
+
     def test_a_hand_in_on_another_machine_is_checked_here_and_sent_as_typed(self):
         """Review rounds 1, 2 and the final check: `--on <machine> ready` goes there as typed, where the caller's file
         isn't: its path was taken as the description. A --pr-body that is a file's path here is refused here; nothing
@@ -15696,6 +15762,7 @@ class ReadyAndPrFlow(unittest.TestCase):
 
     def test_accept_takes_a_draft_out_of_draft_before_merging(self):
         self.task.update(state="ready", pr={"number": 9, "url": "u", "repo": "o/r"}, pr_draft=True)
+        self.task.setdefault("set", {})["proof"] = "off"  # SD-576: not about Proof (on, none yet: it holds)
         views = [{"state": "OPEN", "mergeable": "MERGEABLE", "mergeStateStatus": "DRAFT", "statusCheckRollup": [],
                   "headRefOid": "abc"}, {"state": "MERGED", "mergeCommit": {"oid": "f00"}}]
         asked = []

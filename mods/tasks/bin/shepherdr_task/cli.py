@@ -242,6 +242,14 @@ def main():
         # it goes to another machine or runs as a job, where the terminal that asked can't be read any more
         from .person_ask import AGENT_REFUSED
         return _refused(argparse.Namespace(json="--json" in argv), AGENT_REFUSED)
+    if verb == "reviewed" and lead and any(a == "--go-ahead" or a.startswith("--go-ahead=") for a in rest):
+        # dmalis/shepherdr#750: there no caller's terminal can be read, so it would count as the person's: only the
+        # person's own go-ahead goes, from their own shell; an agent's is refused here, before anything is sent
+        from .vision_hold import by_person
+        if not by_person():
+            print("shepherdr-task: a refused reviewer's go-ahead is the person's own command, in their own terminal: "
+                  "nothing sent.", file=sys.stderr)
+            return 1
     if verb in ("accept", "merge", "done") and lead and in_agent_terminal() and "--by-agent" not in rest:
         # dmalis/shepherdr#616 (#730: its Merge too): an agent's accept sent to another machine or run as a job says so
         # there, where its terminal can't be read: a vision hold is the person's own Accept (vision_hold.refused), and an
