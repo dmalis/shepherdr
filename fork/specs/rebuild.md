@@ -511,7 +511,7 @@ Old row to layer: row 1 → 1, 2 → 2, 3 → 3, 4 → 6, 5 → 7, 6 → 8, 7 �
 |---|---|---|
 | Needs | Step 1, the rule read-only; step 2's readers up to push and Glance | 3a |
 | | Step 3's holds, as the gates return them | 8 (13 for the Start gate's) |
-| | Step 2's last readers (tray, voice, Radar); step 3's waits, hand-ups, the Assistant's own question | 9 |
+| | Step 2's last readers (tray, voice, Radar); step 3's waits, hand-ups, the Assistant's own question | 9 builds and shadows them; 10 switches them over |
 | | Step 4, the two levels and Handled by Shepherdr | 10 |
 | | Step 5, the guard test | 18 |
 | Agent state, harness adapters | Tasks B and C, slice 2 | 6 |
@@ -671,8 +671,9 @@ A task of its own under #850, Sonnet, 3 rounds, in two parts:
 Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 2.
 
 - **3a, Needs read-only (in progress):** Needs' rule and record over today's state, `needsOf(scope)` as an adapter,
-  then its early readers: counts, the task card's visibility, push and Glance. The tray, voice and Radar move in
-  layer 9. Deletes each reader's own decision as it moves (`projectAttention`'s copies).
+  then its early readers: counts, the task card's visibility, push and Glance. The tray, voice and Radar move at
+  settlement's cutover, layer 10 (built and shadowed in 9). Deletes each reader's own decision as it moves
+  (`projectAttention`'s copies).
 - **3b, the split and the two ports:** pure moves (deep-modules.md, "split first"): each command to its owning
   module's file with `commands.py` a table of names; the tick a list of passes; the snapshot's builder one call per
   module; each module's tests in a file of their own. The two ports, herdr-core (terminals, status, labels, events,
@@ -1054,7 +1055,14 @@ yet, and nothing in the foundation waits on it.
 - **Layer 14, checks run for the reviewer (#845).** Goal: Shepherdr runs the checks a reviewer asks for, from the
   repo's declared list, isolated from everything live by the operating system's own sandbox, and returns the
   results into the same round; a check that can't run or can't be isolated is `not-run` with why, never passed.
-  Must add: #845's items, gap 4. Depends on 8 and 13's review packet.
+  Must add: #845's items, gap 4; the sandbox covers every child process the check starts (a browser included), on
+  the round's fresh copy of its commit: on Linux bubblewrap, binding only the toolchains read-only and the copy
+  and a scratch HOME read-write, with a private loopback; on macOS Seatbelt from `(deny default)`, reads only from
+  an explicit list, writes only in scratch, no network or Unix sockets; nothing under the real HOME, no host
+  socket, no secret. Each platform's runner switches on only after its own isolation test passes there. Proof: a
+  permitted check's result reaches the same round; a refused request has no side effects; a check or its child
+  reaching the real HOME, a secret, herdr-core's socket or the live service's port fails there. Depends on 8 and
+  13's review packet.
 - **Layer 15, continue the hand-in (#836).** Goal: landing decisions typed and tied to the Merge gate's exact pair,
   so a hand-in is never asked twice. Must add: 10a to 10g, edge case 2. Depends on 8, 10 and 13's review path.
 - **Layer 16, other machines, then asks between projects (#838).** Goal: one row pushed or pulled between machines,
