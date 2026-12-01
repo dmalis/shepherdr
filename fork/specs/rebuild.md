@@ -135,13 +135,14 @@ token, push subscriptions, media).
   supervisor everywhere. herdr-core keeps it as the `shepherdr-automations` terminal in the channel's own session
   (`hc run --keep`). `shepherdr-task scheduler --ensure` starts it, and from 5b it always does wherever Shepherdr is
   installed: today's "nothing at work here, no scheduler needed" exit goes, since the owner holds state whether or
-  not work runs. `--keep` never re-runs a lost program (it leaves a shell), so `--ensure` is called by: the
-  install step after each install; every thin client that finds no owner, before it would refuse a write; and, so
-  an idle machine with no service and no client recovers, a per-user timer the installer sets on every machine
-  that runs `--ensure` each minute (a systemd user timer on Linux, a launchd agent's `StartInterval` on macOS).
-  The timer only calls `--ensure`; herdr-core stays the one place the owner runs, and itself stays under the
-  channel's own supervision, which channels.md owns. Turned down: running the owner under systemd or launchd,
-  which would give it two supervisors on a serving machine.
+  not work runs. `--keep` never re-runs a lost program (it leaves a shell), so **one rule:** every `shepherdr-task`
+  call runs `--ensure` first (the client path), and so does a per-user timer each minute where a user manager
+  exists (a systemd user timer, a launchd agent's `StartInterval`), set up by every install, a task-only machine's
+  copied tools included. Where no user manager exists, a stopped owner with no call to start it shows as a stall,
+  with its cause, until the next call. `--ensure` starts nothing while a rollback's fence is up
+  ([Which way](#which-way-the-core-is-rebuilt)). herdr-core stays the one place the owner runs, and itself stays
+  under the channel's own supervision, which channels.md owns. Turned down: running the owner under systemd or
+  launchd, which would give it two supervisors on a serving machine.
 - **When the owner is down:** herdr-core starts it again, and install health (layer 4) checks it. Reads fall back to
   the files, read-only (as reads take no lock today); a write is refused with words, never done around the owner.
   A down owner is visible, which two writers racing never were.
@@ -348,9 +349,11 @@ product meanwhile, the second-system trap, a big-bang switch-over, rewriting wit
   tag reads, and the install step's rollback by install tag runs the down steps before it switches the tag (layer
   5, the first to change a layout, wires that call; a rollback across channels is phase 2's). A rollback with down
   steps:
-  1. **Stops every writer, never trusts it to stop:** the install step stops the channel's service and owner (the
-     scheduler before 5b) and waits for their processes to exit. Then a `rollback` mark in the state folder,
-     read under each store's lock by the CLI, refuses any agent command still running with words. The first
+  1. **Fences, then stops every writer, never trusting it to stop:** the `rollback` mark goes into the state folder
+     first, so no `--ensure` (a client's or the timer's) starts the owner again, and it holds through recovery.
+     Then the install step stops the channel's service and owner (the scheduler before 5b) and waits for their
+     processes to exit. The CLI reads the mark under each store's lock and refuses any agent command still
+     running with words. The first
      layout change (layer 5) is installed the same way, every writer of the previous tag stopped first, so no
      writer that never knew the mark is left running.
   2. **Stages:** each down step writes its converted store beside the live one, and the target tag's own reader
@@ -409,10 +412,10 @@ before it (#848's own words).
 - **channels.md is referenced here, not repeated,** and this plan relies on its phase 1 only: Insiders installs
   each merge, and its install step rolls back by install tag, running each store's down step
   ([Which way](#which-way-the-core-is-rebuilt)).
-- **Stable is frozen until the checkpoint** (the Assistant, 2026-12-01): no Stable install carries a rebuild
-  layer before the checkpoint's gates pass. The one exception is a fix the developer asks for: the fix alone,
-  cherry-picked onto Stable's own install tag (never a `main` tag that carries rebuild layers), announced, and
-  installed at night when no Stable task is working.
+- **Stable moves up only at the checkpoint** ([Part 5](#5-the-foundation-checkpoint)), by phase 2's promote, as
+  channels.md says. The one exception is a fix the developer asks for: the fix alone, cherry-picked onto Stable's
+  own install tag (never a `main` tag that carries rebuild layers), announced, and installed with today's install
+  step at night, when no Stable task is working.
 - **Phase 2 comes later:** moving Shepherdr's own project into Insiders, promote and rollback across channels,
   designed after layer 5 and built beside layers 6 to 12. Until it lands, Shepherdr's own work, this rebuild among
   it, runs on Stable, and the checkpoint waits for it ([Part 5](#5-the-foundation-checkpoint)). Its design must
@@ -778,7 +781,9 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   terminal; each task command's permission holds through the owner as it did through the CLI; **the owner killed
   comes back** with no client and no service: on an idle task-only throwaway machine, the owner killed and then
   herdr-core restarted (leaving a shell), the timer brings it back and a scheduled start runs, with no command
-  typed; the same on a serving one; on an empty task-only install with no owner running, the first
+  typed, on a machine with a user manager and on a task-only one that got copied tools; with no user manager, the
+  stopped owner shows as a stall with its cause and the next call starts it; with the rollback's fence up, neither
+  the timer nor a call starts it; the same on a serving one; on an empty task-only install with no owner running, the first
   `shepherdr-task add` starts it and its write succeeds; **the rollback after writes:** with the
   owner having accepted task changes on a populated throwaway copy, the rollback and its down step
   ([Which way](#which-way-the-core-is-rebuilt)) take it back to the previous install tag, that tag's code reads
@@ -874,8 +879,9 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
 - **The exact base is held at the merge, by GitHub:** `land` keeps `--match-head-commit` for the head, and a
   project with landing on has its base branch's "Require branches to be up to date before merging" rule on, so
   GitHub itself refuses a merge whose base moved after the gate's last read. Where the rule is off, `decide`
-  returns a hold naming it ("the base isn't pinned at the merge"), never a merge. Test: the base advanced after
-  the final read is refused by GitHub, held, and read again.
+  returns a hold naming it ("the base isn't pinned at the merge"), never a merge. A base that moved to a commit
+  already in the head's history passes, and is safe by definition: what lands is exactly the reviewed head. Test:
+  the base advanced past the head's history after the final read is refused by GitHub, held, and read again.
 - **Must add (#832):** rounds by facts, not wording; `could-not-run` uses no round and never reads passed or must
   fix; the round cap on the ledger, changed only by a recorded act; a decision lapses only for the changed range,
   keyed by reviewed range; the review packet carries every amendment and refuses a cut; research tasks' rounds
