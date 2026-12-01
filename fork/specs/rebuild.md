@@ -23,7 +23,7 @@ it; when each step is built, and in which layer, is here.
 
 - [1. The aim](#1-the-aim), then [the words](#the-words) and [the stack](#the-stack): who owns state, the web
   app, Bun, storage
-- [2. The layers, in order](#2-the-layers-in-order): the table, why this order, where each module's steps land,
+- [2. The layers, in order](#2-the-layers-in-order): the whole product base to top with a verdict per area, the table, why this order, where each module's steps land,
   then one section per layer
 - [3. Every open issue in "4 · Core rebuild", placed](#3-every-open-issue-placed)
 - [4. The system: one layer's loop](#4-the-system-one-layers-loop)
@@ -200,6 +200,32 @@ How it moves, step by step:
 
 ## 2. The layers, in order
 
+### The whole product, base to top
+
+The rebuild goes through the whole product, not only the communication core (the developer, 2026-12-01). Each
+area gets a verdict: **rebuild**, and in which layer, or **keep**, because it already meets the standard, with the
+proof. Keep is a decision, never a default: each keep names what shows it holds, and a keep whose proof fails turns
+into a rebuild in the layer named. Areas above the foundation stay short here and get their own design note when
+their turn comes ([Part 4](#4-the-system-one-layers-loop)).
+
+| Area, base first | Verdict | Why, and the proof | Layers |
+|---|---|---|---|
+| **Runtime and dependencies** | Keep the runtimes: Python with the standard library only for the engine and installer, Bun for the service ([The stack](#bun-or-node-for-the-service)), React and Vite for the page, herdr-core for terminals and agents. Rebuild the dependency rules | Python runs on every machine with nothing to install; the zipapp ships as one file. herdr-core already reports status, events, prompts and machines (deep-modules.md, "What herdr-core already offers"); layer 6 records each harness's signals on it. The npm dependencies are few and pinned exactly. What is rebuilt: one written rule for adding a dependency (mature, maintained, its security record read, pinned) and the Python floor, both set from the library research | 1 (the rule, the ratchet), Stack |
+| **Storage** | Rebuild | Three writers race on JSON files, archived rows stay live (#821), a rename hides tasks, settings have two writers ([The stack](#where-state-lives-and-who-owns-it)) | 5, 7, 17 |
+| **Processes** | Rebuild | Two long-running programs in two languages write the same state; each CLI call starts cold (0.2 s, `list` 0.9 s). One owner, supervised by systemd or launchd | 5b, 4 |
+| **Harness adapters** | Rebuild | Ten agent predicates in six files, screen reads where herdr-core reports status, reviewer timers | 6 |
+| **The protocol and delivery** | Rebuild | Messages are untyped prose, "Delivered" is not evidence, the tick drives sends | 2, 7, 9, 10, 16 |
+| **Modules:** Needs, tasks, reviews, landing, settings, schedules | Rebuild, one module each | deep-modules.md's twelve candidates: decisions copied across files, the same question answered in several places. Schedules: `automations.py`, `tick.py` and `schedule_gate.py` (about 2,600 lines) and the service's `schedule-tool.ts`; a schedule's run becomes a start through the Start gate, and the tick becomes the sweep | Needs 3a, 9, 10; tasks 3d, 5, 13; reviews 8, 13, 14; landing 8, 15; settings 3c, 17; schedules 10, 13 |
+| **The service's interface** | Rebuild | `service/main.ts` is 1,542 lines with one request handler; its request and response shapes are written by hand on both sides. Routes in groups, typed from the contract's schemas, the page's types generated; the service becomes the owner's web adapter | 19 |
+| **The web app's data handling** | Rebuild | Revisioned patches and resume, quiet lines, marks; the 250 ms target | 12 |
+| **The web app's components** | Rebuild | About 15 hand-built dialogs and menus, each with its own focus and dismiss code; headless primitives under our own tokens ([The stack](#the-web-app)) | 12 |
+| **The web app's screens** | Keep their design; the polish goes on as planned | docs/design.md is the standard (tokens, sizes, colour roles, motion, touch, budgets), held by `test/test_design.py`'s counts, which only go down; ui-polish.md's slices build its Target lines. A screen changes in the layer whose module it shows | ui-polish.md; 12 for what the rebuild changes |
+| **Plugins** | Keep | Every feature is a plugin filling the kernel's places (`web/src/kernel.ts`, `web/plugins.json`, docs/plugins.md), each with its switch: the contribution-point pattern VS Code and Backstage use. What is added: a guard test that no feature reaches past the Registry | 18 (the guard) |
+| **The installer and channels** | Keep the installer; channels are #848 | `bin/shepherdr` (Python, standard library) installs from a checkout, backs up what it replaces, rolls back by install tag, and is tested on throwaway roots (`test/test_install.py`), as self-updating tools such as rustup do. #848 adds Stable and Insiders; layer 4 its health check | precondition, 4 |
+| **Operations: install health** | Rebuild | A single 5-second check after a restart rolled back healthy installs (3 in about 55) | 4 |
+| **Operations: logs** | Rebuild | Each process writes its own log in its own shape, with no common size bound (only the stall history rotates). One log module per language: JSON Lines, the task and the cause on each line, a size bound with rotation; journald and launchd keep their own copies | 4 |
+| **Operations: backups** | Rebuild | Settings keep five copies and the installer backs up what it replaces, but the task store and the conversations have none. The owner backs up its stores daily and keeps a few (SQLite's online backup for the conversation store); a restore is a tested command | 5b, 7 |
+
 **The precondition, not a layer: Stable and Insiders (#848).** Until it is live, no layer that changes behaviour
 merges. Layers 1, 2 and 3a measure, write rules in code or read only, and may merge before it (#848's own words).
 
@@ -208,7 +234,7 @@ merges. Layers 1, 2 and 3a measure, write rules in code or read only, and may me
 | 1 | Baseline, and the ratchet | #827 | Sonnet, 3 | — | 2, 3a, 4 |
 | 2 | The contract | #828 | Opus, 5 | — | 1, 3a, 4 |
 | 3 | Prepare the modules: 3a Needs read-only, 3b the split and the two ports, 3c Effective settings' read side, 3d the start intent | #829 | 3a Sonnet 3; 3b Sonnet 3; 3c Opus 3; 3d Sonnet 3 | 3a: —. 3b: 1's harness and ratchet. 3c, 3d: 3b | 3a with 1, 2. 3c with 3d |
-| 4 | Install health | #846 | Sonnet, 3 | #848's install step | 1, 2, 3 |
+| 4 | Install health, and the logs | #846 | Sonnet, 3 | #848's install step | 1, 2, 3 |
 | 5 | The task store, then the owner (5b) | #844 | Opus, 5 | 3b, 4 (for 5b) | 6, 8 |
 | 6 | Agent state and the harness adapters | #830 | Opus, 5 | 3b | 5, 8 |
 | 7 | Alerts, then the outbox | #831 | Opus, 5 | 2, 3a, 5 | 8 |
@@ -223,7 +249,8 @@ merges. Layers 1, 2 and 3a measure, write rules in code or read only, and may me
 | 15 | Continue the hand-in | #836 | Opus, 3 | 8, 10, 13's review path | 14, 16 |
 | 16 | Other machines, then asks between projects | #838 | Opus, 5 | 9, 10 | 13, 14, 15, 17's writer |
 | 17 | Settings' write side, then its travel | #839 | Opus, 5 | 3c, 10 (writer: 3c and Needs' levels only) | 13, 16 |
-| 18 | Retire the old paths | #840 | Sonnet, 3 | each removal's replacement | — |
+| 19 | The service's interface | to file | Sonnet, 3 | 5b, 12 | 13 to 17 |
+| 18 | Retire the old paths, last of all | #840 | Sonnet, 3 | each removal's replacement, 19 among them | — |
 
 **Models:** Opus where the layer's design leaves real judgment (state that must survive a crash, real agents'
 behaviour, authority, the page's feel); Sonnet where the design note leaves little (measuring, pure moves, a check
@@ -255,6 +282,8 @@ communication.md's 14 rows were the starting point, each now a layer. What moved
 - **Checks run for the reviewer (14, new, #845)** follow layer 13, whose review packet carries their results.
   communication.md's task K ("the worker's checks") moves to it, so one layer owns it.
 - **Numbers 1 to 3 stay as they were,** so the three layers in progress keep their names.
+- **The whole product** ([base to top](#the-whole-product-base-to-top)) adds logs to layer 4, backups to 5b and 7,
+  and layer 19, the service's interface, which is numbered last but lands before 18.
 
 Old row to layer: row 1 → 1, 2 → 2, 3 → 3, 4 → 6, 5 → 7, 6 → 8, 7 → 9, 8 → 10, 9 → 13, 10 → 15, 11 → 12,
 12 → 16, 13 → 17, 14 → 18. communication.md's task and slice tables still say "row": read it through this line.
@@ -388,11 +417,13 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
 - **Libraries:** none needed. c12, convict and pydantic-settings considered for 3c: loaders without a value's
   source, a journal or two languages reading one file.
 
-### Layer 4: Install health (#846)
+### Layer 4: Install health, and the logs (#846)
 
 - **Builds:** the install step's check after a restart waits for the service properly (retries with a deadline,
   not one 5-second try), and its note names the task, not only the commit. One ordered list of named checks, each
-  with its words when it fails. Deletes the single-try check.
+  with its words when it fails. Deletes the single-try check. Then the logs: one small log module per language
+  (JSON Lines, the task and the cause on each line, a size bound with rotation) that every process writes through;
+  deletes each process's own log format.
 - **Interface:** `health(install) -> ok | failed(check, words)`, used by the install step for both channels; the
   rollback by install tag stays the install step's. Adapters: systemd (Linux) and launchd (macOS), which stay the
   supervisors.
@@ -409,7 +440,8 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   the archived rows in the live file, and the direct `fcntl` and `os.replace` calls in about 19 files (one helper).
   Then **5b, the owner** ([The stack](#where-state-lives-and-who-owns-it)): the scheduler serves the local API on a
   Unix socket in the state folder, the store's writer runs only there, `list`, `show` and `status` answer from
-  memory, and the CLI's task commands become its clients. Deletes each command's own load of the task list.
+  memory, and the CLI's task commands become its clients; the owner backs up the task store daily and keeps a
+  few, with a tested restore command. Deletes each command's own load of the task list.
 - **Interface:** `tasks(scope)`, `change(task_id, fn) -> task` (read, change and save under the lock, refused
   rather than lost), `archive(task_id)`, `find(id)` across live and archive. A storage port with two adapters: the
   JSON files and an in-memory one. Reads take no lock and never need the lock file to be writable (AGENTS.md's
@@ -458,7 +490,8 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
 
 - **Builds:** alerts as durable Needs rows; then the conversation store (SQLite): the scoped repository, its schema
   migrator and change log, the outbox and `deliver`, every message an envelope, proven by one real Delivery write
-  through a reader (task D, slices 3 and 4). Deletes the `shepherdr.alert` label and its four writers.
+  through a reader (task D, slices 3 and 4); the conversation store joins the owner's daily backup (SQLite's online
+  backup). Deletes the `shepherdr.alert` label and its four writers.
 - **Interface:** Delivery's `deliver(id, kind, to, body, re)` and `state(id)`; Needs' `raise` and `clear` for
   alerts. A storage port: the SQLite adapter, written only by the owner, and an in-memory one; the service reads
   through the owner's API and change feed, as layer 1's verdict says.
@@ -691,6 +724,21 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   never applied under the old value; a passive change starts no turn; everything decision 4 says the developer sees
   (communication.md's old row 13 proof, in full). Numbers: the settings change flow. Cheap end-to-end run.
 - **Libraries:** none: agentic.md's own small module over one schema and one JSONL record.
+
+### Layer 19: The service's interface (issue to file)
+
+Numbered last because it was added last; it lands before layer 18, which retires what it replaces. Short until its
+turn, when its design note fills it in.
+
+- **Builds:** the service as the owner's web adapter: its routes in groups, one module each (state, actions,
+  files, push, sign-in), request and response shapes taken from the contract's schemas (layer 2), and the page's
+  types generated from them. Deletes `service/main.ts`'s one long handler and the hand-written copies of the same
+  shapes in `web/shared/types.ts`.
+- **Interface:** the HTTP routes and the WebSocket as the AsyncAPI file describes them; a fixture per route.
+- **Proof:** every route's fixture passes in the service and the page's types compile against the generated ones;
+  the page works unchanged on the demo and a throwaway service. Cheap end-to-end run.
+- **Libraries:** proposed until the library research: a router on Bun's own server, or a small framework built on
+  web-standard `Request` and `Response`, chosen by its design note.
 
 ### Layer 18: Retire the old paths (#840)
 
