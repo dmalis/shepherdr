@@ -158,12 +158,13 @@ def menu_open(screen):
     return any(MENU_FOOTER.search(ln) for ln in tail)
 
 
-TRUST_CARD = re.compile(r"trust (this|the) folder|trust screen|folder-trust", re.I)
+PROMPT_CARD = re.compile(r"\btrust\b|permission|sign[- ]?in|log[- ]?in|authenticat|credential|approve (this|the)|"
+                         r"folder-trust|\bprompt\b", re.I)
 
 
 def card_answer(opts):
     """The person's answer to an Assistant's product question: {"choice": index} of the recommended option, or the
-    first. Never for a card about an agent's prompt (TRUST_CARD) or a permission card: the run stops on those."""
+    first. Never for a card about an agent's prompt (PROMPT_CARD) or a permission card: the run stops on those."""
     i = next((n for n, x in enumerate(opts) if "recommended" in (x or "").lower()), 0)
     return {"choice": i}
 

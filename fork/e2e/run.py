@@ -67,13 +67,9 @@ EVERYWHERE = {"coordinator": {"agent": "claude", "model": "sonnet"},
               "agents": {"feedback": False}}
 
 
-def everywhere(reviewer, trust_codex=False):
-    """The settings file's Everywhere layer: the run's agents, and with `trust_codex` Settings › Agents › Trust task
-    folders on (agents.codex_trust_tasks, #784; off as shipped), so a Codex agent in a task's worktree starts trusted.
-    It mirrors a person who turned the switch on in their own settings, which the run never changes. The run itself
-    still never answers Codex's trust screen."""
-    agents = {**EVERYWHERE["agents"], **({"codex_trust_tasks": True} if trust_codex else {})}
-    return {**EVERYWHERE, "reviewer": dict(reviewer), "agents": agents}
+def everywhere(reviewer):
+    """The settings file's Everywhere layer: the run's agents. The runner sets no trust for any agent."""
+    return {**EVERYWHERE, "reviewer": dict(reviewer)}
 
 
 def tested_source(tree=TREE):
@@ -106,9 +102,9 @@ def red_hold_built(tree=TREE):
 
 
 class Run:
-    def __init__(self, picked, out, keep=False, reviewer=None, trust_codex=False):
+    def __init__(self, picked, out, keep=False, reviewer=None):
         import throwaway
-        self.picked, self.out, self.keep, self.trust_codex = picked, out, keep, trust_codex
+        self.picked, self.out, self.keep = picked, out, keep
         self.reviewer = reviewer or dict(EVERYWHERE["reviewer"])   # one-reviewer setups' reviewer (--reviewer)
         self.svc = throwaway.Service(tree=TREE, jobs=False)
         self.repo = Scratch()
@@ -120,7 +116,7 @@ class Run:
         self.notes = []          # run-wide findings: {what, evidence}
         self.source = tested_source()   # the Shepherdr this run tests, in its report
         self.results = []
-        self.settings = {"everywhere": {**everywhere(self.reviewer, trust_codex),
+        self.settings = {"everywhere": {**everywhere(self.reviewer),
                                         "tasks": {"worktree_root": os.path.join(self.work, "worktrees")}},
                          "repos": {}}
 
@@ -234,12 +230,13 @@ class Run:
             return o
         last_change, last_sig, waited_since, prev, landed_at = time.time(), None, None, None, None
         seen_screens, task_asks, todo_since, nudged, person_wait = {}, set(), None, False, None
+        self.seen_screens = seen_screens
         ready_since, evidence_at = None, 0
         while True:
             now = time.time()
             self.person.watch(assistant)
             self.tick()
-            where = self.meets_prompt(o) or self.answer_cards(o)
+            where = self.prompt_now(o, seen_screens)
             if where:
                 self.stop_on_prompt(o, where, folder)
                 break
@@ -319,18 +316,12 @@ class Run:
                               len(o.questions), len(o.events)], default=str)
             if sig != last_sig:
                 last_sig, last_change = sig, now
-            self.blocked_screens(o, seen_screens)
             # ---- the end of the setup ----
             if landed_at and now - landed_at > AFTER_LAND_S:
                 break
             if waited_since and not setup.get("accept") and now - waited_since > PERSON_WAIT_S:
                 o.ended_visibly = True
                 o.event(f"ended on a visible wait for the person after {int(now - waited_since)} s")
-                break
-            screen = next((w for w in o.waits if w.get("kind") == "screen" and "to" not in w), None)
-            if screen:
-                # an agent's own screen only the developer may answer (trust, permission, a menu): the run stops
-                self.stop_on_prompt(o, screen["why"], folder)
                 break
             if now - last_change > STUCK_S:
                 o.stuck = f"nothing changed for {int(now - last_change)} s (last state {o.last_state}: {o.last_status})"
@@ -379,6 +370,14 @@ class Run:
         return [x for x in self.own_terminals()
                 if x.get("state") == "live" and x.get("agent") not in (None, "zsh", "bash", "sh")]
 
+    def prompt_now(self, o, seen):
+        """What prompt is open now, else None: an agent's trust screen, any blocked screen or menu, or an open card of
+        any agent. Checked first in every poll and once more as the setup ends, so nothing is answered, accepted or judged
+        while one is open. A product question card is answered only when none of these is."""
+        self.blocked_screens(o, seen)
+        screen = next((w["why"] for w in o.waits if w.get("kind") == "screen" and "to" not in w), None)
+        return self.meets_prompt(o) or screen or self.answer_cards(o)
+
     def meets_prompt(self, o):
         """Whether an agent of this setup shows a prompt only the developer may answer (trust). The run then stops
         (stop_on_prompt): it presses no key, types nothing and answers no card to it, however the prompt looks."""
@@ -416,11 +415,11 @@ class Run:
         with its terminal): the person's answer is the recommended choice, else the first. A permission card is never
         answered, and nor is a card about an agent's trust screen: either one is a prompt, and it is returned (what it
         asks) for the run to stop on. A refused answer is kept as proposed and refused, not as the answer."""
-        d, stop = os.path.join(self.svc.app, "data", "chat-asks"), None
+        d, stop, todo = os.path.join(self.svc.app, "data", "chat-asks"), None, []
+        mine = {str(v) for x in self.own_terminals() for v in (x.get("address"), x.get("id")) if v}
         for p in sorted(glob.glob(os.path.join(d, "req", "*.json"))):
             qid = os.path.basename(p)[:-5]
-            if qid.split(".", 1)[0] not in self.assistant_ids:
-                continue   # another setup's Assistant, or a worker's
+            who = qid.split(".", 1)[0]
             if qid in self.answered or os.path.exists(os.path.join(d, "end", qid)) or \
                     os.path.exists(os.path.join(d, "ans", qid)):
                 continue
@@ -429,32 +428,45 @@ class Run:
                     req = json.load(f)
             except (OSError, ValueError):
                 continue
+            if who in self.assistant_ids:
+                todo.append((qid, req))
+            elif who in mine:   # a worker's or a reviewer's own card is a prompt: never the runner's to answer
+                self.answered.add(qid)
+                stop = stop or f"a card of {who}: {observe.ask_text(req)[:160]}"
+        prompts = [observe.ask_text(r) for _, r in todo
+                   if not observe.ask_options(r) or observe.PROMPT_CARD.search(observe.ask_text(r))]
+        if stop or prompts:
+            stop = stop or f"the Assistant's card: {prompts[0][:160]}"
+            for qid, req in todo:   # one open prompt: nothing is answered this poll
+                self.answered.add(qid)
+                text = observe.ask_text(req)
+                o.questions.append({"at": o.at(), "text": text[:400], "by": "assistant", "to": "person",
+                                    "fp": observe.fingerprint(text), "repeated": False, "before_task": not o.task,
+                                    "options": observe.ask_options(req), "answer": "(not answered: a prompt stays the developer's)"})
+            return stop
+        for qid, req in todo:
             self.answered.add(qid)
             text, opts = observe.ask_text(req), observe.ask_options(req)
             fp = observe.fingerprint(text)
             again = any(q.get("fp") == fp for q in o.questions)
             q = {"at": o.at(), "text": text[:400], "by": "assistant", "to": "person", "fp": fp, "repeated": again,
                  "before_task": not o.task, "options": opts}
-            if not opts or observe.TRUST_CARD.search(text):
-                q["answer"] = "(not answered: a prompt stays the developer's)"
-                stop = stop or f"the Assistant's card: {text[:160]}"
+            how = observe.card_answer(opts)
+            pick = opts[how["choice"]]
+            r = self.person.answer(qid, **how)
+            ok = bool(r.get("ok", True)) and not r.get("error")
+            q["proposed"] = pick
+            if ok:
+                q["answer"] = pick
             else:
-                how = observe.card_answer(opts)
-                pick = opts[how["choice"]]
-                r = self.person.answer(qid, **how)
-                ok = bool(r.get("ok", True)) and not r.get("error")
-                q["proposed"] = pick
-                if ok:
-                    q["answer"] = pick
-                else:
-                    q["answer"], q["refused"] = None, json.dumps(r)[:200]
-                    o.problem("the person's answer was refused", json.dumps(r)[:200])
-                o.person_actions.append({"at": o.at(), "ok": ok,
-                                         "what": f"answered \"{text[:80]}\" with \"{pick}\"" + ("" if ok else " (refused)")})
+                q["answer"], q["refused"] = None, json.dumps(r)[:200]
+                o.problem("the person's answer was refused", json.dumps(r)[:200])
+            o.person_actions.append({"at": o.at(), "ok": ok,
+                                     "what": f"answered \"{text[:80]}\" with \"{pick}\"" + ("" if ok else " (refused)")})
             o.questions.append(q)
             o.event(f"asked the person{' again' if again else ''}: {text[:160]} -> "
                     f"{q['answer'] or ('refused: ' + str(q.get('proposed')))}", "assistant")
-        return stop
+        return None
 
     def accept(self, o, t):
         tid = self.task_id(o.task)
@@ -552,6 +564,10 @@ class Run:
 
     # ---- after a setup --------------------------------------------------------------------------------------------
     def finish_setup(self, o, setup, folder, chat):
+        if not o.stopped_on_prompt and getattr(self, "seen_screens", None) is not None:
+            where = self.prompt_now(o, self.seen_screens)   # a prompt that opened as the setup ended still stops it
+            if where:
+                self.stop_on_prompt(o, where, folder)
         for s in o.sends:
             s["state"] = self.person.send_state(s["cid"])
         msgs = (self.person.chat(chat) or {}).get("messages") or []
@@ -573,7 +589,7 @@ class Run:
             if not o.merged_at:
                 self.stop_task(o, tid)
         o.result = setups.BY_NAME[setup["name"]]["judge"](o)
-        log(f"-- {setup['name']}: {'PASS' if o.result[0] else 'not run' if o.result[0] is None else 'FAIL'}: {o.result[1]}")
+        log(f"-- {setup['name']}: {setups.verdict_word(o.result)}: {o.result[1]}")
 
     def read_evidence(self, o, tid=None):
         """The hand-in as the review card gets it (the API's evidence), kept while it has one: the last non-empty
@@ -608,11 +624,6 @@ class Run:
             self.notes.append({"what": "The one-reviewer setups' reviewer was " + ":".join(
                 str(self.reviewer[k]) for k in ("agent", "model", "effort") if self.reviewer.get(k)) + " in this run",
                 "evidence": "--reviewer"})
-        if self.trust_codex:
-            self.notes.append({"what": "Settings › Agents › Trust task folders was on (Everywhere) in this run, so Codex "
-                                       "agents started in a task's worktree didn't stop on Codex's trust screen, as for a "
-                                       "person who turned it on in their own settings",
-                               "evidence": "--trust-codex"})
         self.write_settings()
         with self.svc:
             self.person = Person(self.svc.port, self.svc.token_file(), self.svc.app)
@@ -658,15 +669,13 @@ def main(argv=None):
     p.add_argument("--keep", action="store_true", help="keep the clones (the throwaway service always goes)")
     p.add_argument("--reviewer", type=reviewer_arg, metavar="AGENT:MODEL[:EFFORT]",
                    help="the one-reviewer setups' reviewer (default codex:gpt-6-luna:low)")
-    p.add_argument("--trust-codex", action="store_true",
-                   help="turn on Settings › Agents › Trust task folders (Everywhere), off as shipped")
     a = p.parse_args(argv)
     picked = setups.pick(a.setups)
 
     def stop(signum, frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
-    r = Run(picked, os.path.abspath(a.out), a.keep, a.reviewer, a.trust_codex)
+    r = Run(picked, os.path.abspath(a.out), a.keep, a.reviewer)
     try:
         r.go()
     finally:

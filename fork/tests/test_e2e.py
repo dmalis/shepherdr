@@ -226,6 +226,16 @@ class StoppingOnAPrompt(unittest.TestCase):
         self.assertIn("Codex's folder-trust screen", where)
         self.assertEqual(r.svc.calls, [])
 
+    def test_any_blocked_screen_stops_the_run_even_in_the_newer_status_shape(self):
+        menu = ("● I added the task.\n  Teach auto mode about your environment?\n  ❯ Also scan shell history     on\n"
+                "    Continue\n  ↑/↓ to navigate · Space to toggle · Esc to cancel\n")
+        r, o, _ = self.run_meeting(menu)
+        r.terminals = lambda: [{"address": "t7", "state": "live", "agent": "claude-code", "cwd": "/clone",
+                                "status": {"state": "blocked"}}]
+        where = r.prompt_now(o, {})
+        self.assertIn("t7 blocked on its screen", where)
+        self.assertEqual(r.svc.calls, [])
+
     def test_a_blocked_status_in_the_newer_shape_is_read_too(self):
         self.assertEqual(observe.status_of({"status": {"state": "blocked"}}), "blocked")
         self.assertEqual(observe.status_of({"status": "working"}), "working")
@@ -242,13 +252,15 @@ class StoppingOnAPrompt(unittest.TestCase):
 
 class Cards(unittest.TestCase):
     """The Assistant's question cards, as the runner reads them from the service's chat-asks folder."""
-    def drive(self, tool_input, tool_name="AskUserQuestion"):
+    def drive(self, tool_input, tool_name="AskUserQuestion", more=()):
         d = tempfile.mkdtemp()
         os.makedirs(os.path.join(d, "data", "chat-asks", "req"))
-        with open(os.path.join(d, "data", "chat-asks", "req", "t1.1.json"), "w") as f:
-            json.dump({"tool_name": tool_name, "tool_input": tool_input}, f)
+        for name, ti, tn in (("t1.1", tool_input, tool_name), *more):
+            with open(os.path.join(d, "data", "chat-asks", "req", name + ".json"), "w") as f:
+                json.dump({"tool_name": tn, "tool_input": ti}, f)
         r = run.Run.__new__(run.Run)
-        r.svc, r.assistant_ids, r.answered = type("S", (), {"app": d})(), {"t1"}, set()
+        r.svc, r.assistant_ids, r.answered, r.mine = type("S", (), {"app": d})(), {"t1"}, set(), []
+        r.own_terminals = lambda: [{"address": "t2", "id": "w2"}]
         r.person = type("P", (), {"told": [], "answer": lambda p, q, **kw: p.told.append((q, kw)) or {"ok": True}})()
         o = observe.Observed(setups.BY_NAME["mvp"])
         return r, o, r.answer_cards(o)
@@ -262,6 +274,20 @@ class Cards(unittest.TestCase):
         r, o, stop = self.drive({"questions": [{"question": 'The reviewer waits on its "Trust this folder?" screen.',
                                                 "options": [{"label": "Trust it (Recommended)"}]}]})
         self.assertIn("Trust this folder", stop)
+        self.assertEqual(r.person.told, [])
+
+    def test_a_sign_in_card_stops_the_run_and_no_other_open_card_is_answered_with_it(self):
+        sign_in = {"questions": [{"question": "Codex needs you to sign in. Should I sign in?",
+                                  "options": [{"label": "Yes (Recommended)"}]}]}
+        product = {"questions": [{"question": "Which file?", "options": [{"label": "a.py"}]}]}
+        r, o, stop = self.drive(product, more=[("t1.2", sign_in, "AskUserQuestion")])
+        self.assertIn("sign in", stop)
+        self.assertEqual(r.person.told, [], "the product question waits too: one open prompt, nothing is answered")
+
+    def test_a_workers_own_card_is_a_prompt_too(self):
+        r, o, stop = self.drive({"questions": [{"question": "Which file?", "options": [{"label": "a.py"}]}]},
+                                more=[("t2.1", {"command": "npm test"}, "Bash")])
+        self.assertIn("a card of t2: Bash: npm test", stop)
         self.assertEqual(r.person.told, [])
 
     def test_a_permission_card_is_never_answered_and_stops_the_run(self):
@@ -359,15 +385,14 @@ class Reading(unittest.TestCase):
             with self.assertRaises(Exception):
                 run.reviewer_arg(bad)
 
-    def test_trust_task_folders_is_off_unless_the_run_asks(self):
-        # Settings › Agents › Trust task folders, Everywhere's value (agents.codex_trust_tasks, #784): off as shipped
+    def test_the_runner_sets_no_trust_for_any_agent(self):
         rv = {"agent": "codex", "model": "gpt-6-luna", "effort": "low"}
-        off, on = run.everywhere(rv), run.everywhere(rv, trust_codex=True)
-        self.assertNotIn("codex_trust_tasks", off["agents"])
-        self.assertIs(on["agents"]["codex_trust_tasks"], True)
-        self.assertEqual(on["reviewer"], rv)
-        self.assertIs(on["agents"]["feedback"], False)
+        self.assertNotIn("codex_trust_tasks", run.everywhere(rv)["agents"])
+        self.assertEqual(run.everywhere(rv)["reviewer"], rv)
+        self.assertIs(run.everywhere(rv)["agents"]["feedback"], False)
         self.assertNotIn("codex_trust_tasks", run.EVERYWHERE["agents"])
+        with open(run.__file__) as f:
+            self.assertNotIn("--trust-codex", f.read())
 
     def test_main_breaks_runs_once_the_red_hold_is_built(self):
         # slice 3a landed as shepherdr_task/main_breaks.py (#760): its hold's words there mean main-breaks runs

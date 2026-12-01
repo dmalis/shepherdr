@@ -9,16 +9,12 @@ python3 fork/e2e/run.py                 # all six, in order
 python3 fork/e2e/run.py careful mvp     # some, by name
 python3 fork/e2e/run.py all --out <folder> --keep
 python3 fork/e2e/run.py careful --reviewer claude:sonnet   # another reviewer for the one-reviewer setups
-python3 fork/e2e/run.py careful --trust-codex              # with Settings › Agents › Trust task folders on
 ```
 
-Without `--trust-codex`, the throwaway keeps Trust task folders off, as shipped, so a Codex reviewer that meets Codex's
-trust screen stops the run ("stopped on a prompt", below). `--trust-codex` turns Everywhere's switch on, to mirror a person who turned it on in their own settings
-([docs/agents-and-terms.md](../../docs/agents-and-terms.md)). It never changes theirs. The run with the switch off, as
-shipped, gives the verdicts: what a fresh install does. A run with it on is kept beside them as a diagnostic under the
-person's own setting with `--diagnostic` (below). Each part shows the whole record of each setup. The run never answers
-any prompt, either way. Two runs share the scratch repo and reset its main, so only one runs at a time. Each report
-names the Shepherdr commit it tested and the main under it.
+The throwaway keeps Settings › Agents › Trust task folders off, as shipped, and the runner has no option that turns
+trust on: an agent that meets a trust screen stops the run ("stopped on a prompt", below). Two runs share the scratch
+repo and reset its main, so only one runs at a time. Each report names the Shepherdr commit it tested and the main under
+it.
 
 The report goes to `<out>/report.md` and `<out>/report.json`, and a proof page to `<out>/proof/index.html`. The
 default `<out>` is `fork/e2e/out/<time>`, which git ignores. The run exits 0 when no setup failed. A setup that can't
@@ -27,8 +23,8 @@ run yet counts as "not run", not as a failure.
 ```sh
 python3 fork/e2e/report.py <out>                                  # the page again, after writing <out>/findings.json
 python3 fork/e2e/report.py <all> --from <run1> <run2> --note "…"  # one report from two runs (a re-run setup wins)
-python3 fork/e2e/report.py <all> --from <run> --diagnostic <trust-run> --diagnostic-note "…" --source "<sha>"
-    # a run under the other setting kept whole beside the verdicts, never as one
+python3 fork/e2e/report.py <all> --from <run> --diagnostic <other-run> --diagnostic-note "…" --source "<sha>"
+    # a run under another setting kept whole beside the verdicts, never as one
 ```
 
 `<out>/findings.json` is the problems list the page shows: `[{"what", "ref", "setups"}]`, each problem's Feedback key
@@ -65,13 +61,13 @@ clones. Shepherdr and this runner never trust a folder for anyone.
   [projects."/abs/path/to/development/shepherdr-test"]
   trust_level = "trusted"
   ```
-  Codex keys a git repository on its root, so a clone it can't find a trusted ancestor for stops on its trust screen
-  and the run stops, naming it: then add the same two lines for that clone's own path. The runner trusts nothing for
-  Codex or Claude Code. (`--trust-codex` is the developer's own Shepherdr switch, Settings › Agents › Trust task
-  folders, mirrored for a diagnostic run; it is not this step.)
+  **Not verified here:** whether Codex applies that entry to a git clone below it (it keys a repository on its root).
+  If it shows its trust screen in a clone or a worktree, the run stops on it and names the folder; the developer then
+  answers it in that terminal, or adds that folder's own entry. The runner sets no trust for Codex or Claude Code, and
+  it has no option that does.
 
 A run's task worktrees sit under the same folder (`e2e/e2e-clones-*/worktrees`: the throwaway's `tasks.worktree_root`),
-so agents in them start under the trusted folder and the step above covers them.
+so the agents in them start below the trusted folder.
 
 ## What it needs
 
@@ -94,9 +90,10 @@ Ctrl-C or SIGTERM sent to the Python process itself. A SIGKILL, or a tool that k
 then run `XDG_RUNTIME_DIR=<its run folder> HC_SESSION=<the printed session> hc server stop`, and remove its
 `shep-svc-*`, `shep-svr-*` and `e2e-clones-*` folders and `~/.local/state/herdr-core/<session>`.
 
-Each setup clones the scratch repo into a new, uniquely named temp folder and adds it as a space. Its task worktrees
-go under the throwaway service's own data folder (`<its shep-svc-* folder>/shepherdr/data/worktrees/e2e-<stamp>-<setup>`),
-which goes with the service. The run watches only the agents working in a setup's clone or that worktrees folder: an
+Each setup clones the scratch repo into a new, uniquely named folder under the test folder
+(`~/development/shepherdr-test/e2e/e2e-clones-*/`) and adds it as a space. Its task worktrees go beside it, in that
+run's `worktrees/` folder (the throwaway's `tasks.worktree_root`), and are removed with it. The run watches only the
+agents working in a setup's clone or that worktrees folder: an
 earlier setup's agent left on a screen is never the next setup's wait. At the end the run removes exactly the folders it
 made (its clones' folder and that worktrees folder for each clone), never anything matched by a pattern; after a
 `--keep` run, remove them yourself.
@@ -106,8 +103,9 @@ made (its clones' folder and that worktrees folder for each clone), never anythi
 Only through the service's API, the way the web app does:
 - it sends the setup's words to the space chat;
 - it answers the current Assistant's question cards (a card's id starts with its terminal) with the recommended option,
-  or else the first. A card that offers to press keys in an agent's trust screen gets a typed answer instead ("I
-  answered it in its terminal myself"), and is recorded as a problem. An answer the service refuses is recorded as
+  or else the first. Only product questions: a card about a prompt (trust, permission, sign-in), any permission card,
+  and any open card of a worker or reviewer is never answered, and stops the run (every open card is read before any is
+  answered). An answer the service refuses is recorded as
   proposed and refused, and doesn't count as the person's decision. A card the Assistant raises with
   `shepherdr-task alert` isn't answered yet: such a setup ends as stuck;
 - it accepts a task once it is Ready, where the setup says the person would. A Ready card that hasn't merged after 90
