@@ -8,8 +8,10 @@ with no marker. So the stop is kept apart, in `provider_stop` on the schedule ({
 - **Kept whatever the pause:** written when the run stops, paused or not, and kept until the person's own Resume of
   that schedule. Nothing else clears it: not a Run now, not its space coming back, not a later error of the run.
 - **Starts nothing:** while it holds, the schedule fires nothing and a run of it that waits in the queue doesn't start
-  (one the person started with Run now on this very stop does: theirs, bound to the stop's `id`). Every automatic
-  launch reads it again right before it starts (tick.stop_at_start), and a stopped one-off stays in the list.
+  (one the person started with Run now on this very stop does: theirs, bound to the stop's `id`). Each new stop, the
+  same run's again too, gets a new `id`, so a Run now pressed before it waits again. Every automatic launch reads its
+  runs' logs again right before it starts, a stop already open or not (tick.launch_held), and a one-off stays in the
+  list while it is stopped or a run of it waits in the queue.
 - **Said where Resume and Run now are:** `words()` ("Stopped by Claude Code's plan limit since Tue 14:02"), in the CLI's
   answers and on the app's schedule row (auto_view's `stop`).
 
@@ -30,7 +32,8 @@ def restricted(by, why):
 
 def record(s, task, by, why, at):
     """The run's schedule keeps its provider's stop and is paused, whatever its pause was. The first stop's time stays
-    while the stop holds."""
+    while the stop holds; each call is a new stop (a run's stop is recorded once, when it is first seen), so its id is
+    new each time: a Run now pressed on an earlier one waits again."""
     aid = task.get("automation")
     if not aid or not restricted(by, why):
         return
@@ -43,8 +46,12 @@ def record(s, task, by, why, at):
         agent = next((x.get("agent") for x in reversed(task.get("agents") or []) if x.get("agent")), None) or task.get("agent")
         a["provider_stop"] = {"at": at, "by": by, "why": why, "id": f"{ref or 'run'}@{at}", **({"task": ref, "last": ref} if ref else {}),
                               **({"agent": agent} if agent else {})}
-    elif ref and ref != stop.get("last", stop.get("task")):
-        stop["id"], stop["last"] = f"{ref}@{at}", ref  # another run's stop: a Run now from before it waits again (holds)
+    else:
+        # another stop, another run's or the same run's again: a Run now from before it waits again (held)
+        stop["n"] = int(stop.get("n") or 1) + 1  # counted: never an earlier stop's id, in the same millisecond too
+        stop["id"] = f"{ref or 'run'}@{at}#{stop['n']}"
+        if ref:
+            stop["last"] = ref
     a["paused"] = True
     a["last_error"] = {"at": at, "message": f"Paused after the provider stopped a run. {why}", "kind": "provider"}
     s.dirty = True
@@ -119,13 +126,23 @@ def owed(a, t):
         and (t.get("stopped_at") or 0) > (a.get("stop_lifted") or 0)
 
 
-def holds(s, a, t):
-    """Whether queued run t of schedule a waits for the person's Resume: a provider stop holds, and the person didn't
-    start it with Run now on this very stop (by its id, not by time: one queued before it, in the same millisecond too,
-    or before another run's stop since, waits)."""
+def held(a, pressed=None):
+    """Whether an automatic start of schedule a waits for the person's Resume: a provider stop holds, and the start
+    isn't the person's Run now pressed on this very stop (`pressed`, the stop's id when they pressed it: not by time, so
+    one pressed before it, in the same millisecond too, or before any stop since, the same run's again too, waits)."""
     stop = of(a) if a else None
     if not stop:
         return False
-    ref, sid = s.ref(t), stop.get("id")
-    return not (sid and any(r.get("task") == ref and r.get("why") == "run now" and r.get("stop") == sid
-                            for r in a.get("runs") or []))
+    sid = stop.get("id")
+    return not (sid and pressed == sid)
+
+
+def pressed_on(s, a, t):
+    """The stop id the person's Run now for queued run t was pressed on, or None (not a Run now, or none was open)."""
+    ref = s.ref(t)
+    return next((r.get("stop") for r in reversed(a.get("runs") or []) if r.get("task") == ref and r.get("why") == "run now"), None)
+
+
+def holds(s, a, t):
+    """Whether queued run t of schedule a waits for the person's Resume (held, for the Run now it may be)."""
+    return bool(a) and held(a, pressed_on(s, a, t))

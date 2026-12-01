@@ -25183,3 +25183,155 @@ class ProviderStopKept(unittest.TestCase):
             self.assertEqual(len(s.data.get("automations") or []), 1, "a stopped one-off was deleted, letting its queued run go")
         self.tick_at(self.T0 + 2 * self.HOUR + 1)
         self.assertEqual(self.task(2)["state"], "queued")
+
+    # ---- #754's last four: the launch check reads the logs every time, a Run now is bound to the newest stop ----
+
+    def logged(self, n, rows):
+        """Task n's worker's own log, with these rows (its agent kept as begin() made it)."""
+        log = os.path.join(self.tmp, f"APP-{n}.jsonl")
+        with open(log, "w") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows))
+        self.change(n, agents=[{"address": "t9", "agent": "claude", "argv": ["claude"], "at": self.T0, "session": f"S{n}", "log": log}])
+        return log
+
+    def test_a_stop_logged_while_its_reason_is_queued_holds_that_launch(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1 at work, no stop yet
+        log = self.logged(1, [])
+        self.schedule(next_run=self.T0 + 1)
+
+        def asks(s, t, hold=True):  # APP-1's limit lands while the fire asks why it might wait (another machine, slow)
+            with open(log, "w") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in self.cut(self.LIMIT)))
+            return None
+        with self.mock.patch.object(self.au, "queue_reason", asks):
+            self.round(self.T0 + 2)
+        self.assertEqual(self.started, ["APP-1"], "a run launched after a stop logged while its reason was queued")
+        self.assertEqual(self.stored()["provider_stop"]["by"], "limit")
+        self.assertEqual(self.task(2)["state"], "queued", "the held run was lost instead of waiting for Resume")
+        self.assertEqual(self.tick_at(self.T0 + 3), [])
+
+    def test_a_queued_run_now_after_a_newer_unseen_stop_reads_the_logs(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1
+        self.agent("idle")
+        self.clock = self.T0 + 1
+        self.stopped_pass(self.cut(self.LIMIT))  # the first stop
+        self.clock = self.T0 + 2
+        self.auto("run-now", id=a["ref"])  # APP-2 runs, the person's, on that stop
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.auto("run-now", id=a["ref"])  # APP-3 waits in the queue, on that stop too
+        first = self.stored()["provider_stop"]["id"]
+        self.logged(2, self.cut(self.LIMIT))  # APP-2 hits the limit: in its log, no pass has seen it yet
+        self.assertEqual(self.tick_at(self.T0 + self.HOUR), [], "a queued Run now started past a newer stop in its run's log")
+        self.assertEqual(self.task(2).get("stopped_by"), "limit")
+        self.assertNotEqual(self.stored()["provider_stop"]["id"], first)
+
+    def test_a_second_stop_from_the_same_run_holds_a_run_now_pressed_on_the_first(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1
+        self.agent("idle")
+        self.clock = self.T0 + 1
+        self.stopped_pass(self.cut(self.LIMIT))  # the first stop
+        self.clock = self.T0 + 2
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.auto("run-now", id=a["ref"])  # APP-2 waits in the queue, pressed on that stop
+        first = self.stored()["provider_stop"]["id"]
+        self.agent("working")  # the person tells APP-1 to go on: at work again, no longer stopped
+        self.clock = self.T0 + self.HOUR
+        self.stopped_pass([])
+        self.assertIsNone(self.task(1).get("stopped_by"))
+        self.agent("idle")
+        self.clock = self.T0 + 2 * self.HOUR
+        self.stopped_pass(self.cut(self.LIMIT))  # and APP-1 hits the limit again: a second stop, the same run's
+        self.assertEqual(self.task(1).get("stopped_by"), "limit")
+        self.assertNotEqual(self.stored()["provider_stop"]["id"], first, "the same run's second stop kept the first one's id")
+        self.assertEqual(self.tick_at(self.T0 + 2 * self.HOUR + 1), [], "a Run now pressed on the first stop started after the second")
+        self.assertEqual(self.task(2)["state"], "queued")
+
+    def test_a_one_off_stays_while_a_run_of_it_waits_so_a_later_stop_holds_it(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1 at work
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.auto("run-now", id=a["ref"])  # APP-2 waits in the queue: no stop yet
+        at = datetime.datetime.fromtimestamp((self.T0 + self.HOUR) / 1000)
+        self.schedule(every={"text": f"once {at:%Y-%m-%d %H:%M}", "kind": "once", "at": f"{at:%Y-%m-%d %H:%M}"},
+                      next_run=self.T0 + self.HOUR)
+        self.round(self.T0 + 2 * self.HOUR)  # its time: APP-3 runs, an ordinary one-off's run
+        self.assertEqual(self.started, ["APP-1", "APP-3"])
+        self.assertEqual(len(self.au_list()), 1, "a one-off left the list while a run of it waited in the queue")
+        self.agent("idle")
+        self.clock = self.T0 + 3 * self.HOUR
+        self.stopped_pass(self.cut(self.LIMIT))  # then APP-1 hits the limit (APP-3's log ends the same here)
+        self.assertEqual(self.stored()["provider_stop"]["by"], "limit", "the stop had no schedule to land on")
+        self.assertEqual(self.tick_at(self.T0 + 3 * self.HOUR + 1), [], "a removed one-off's queued run started after the stop")
+        self.assertEqual(self.task(2)["state"], "queued")
+        self.round(self.T0 + 3 * self.HOUR + 2)
+        self.assertEqual(len(self.au_list()), 1, "a stopped one-off left the list")
+        # a one-off whose time passed can't be resumed (main's own refusal): the person removes it, and its run goes
+        self.auto("rm", id=a["ref"])
+        self.assertEqual(self.tick_at(self.T0 + 4 * self.HOUR), ["APP-2"])
+
+    def test_a_one_off_kept_for_its_waiting_run_leaves_once_that_run_starts(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.auto("run-now", id=a["ref"])  # APP-1 waits in the queue
+        at = datetime.datetime.fromtimestamp((self.T0 + self.HOUR) / 1000)
+        self.schedule(every={"text": f"once {at:%Y-%m-%d %H:%M}", "kind": "once", "at": f"{at:%Y-%m-%d %H:%M}"},
+                      next_run=self.T0 + self.HOUR)
+        self.round(self.T0 + 2 * self.HOUR)  # its time: APP-2 runs
+        self.assertEqual(len(self.au_list()), 1)
+        self.assertEqual(self.tick_at(self.T0 + 2 * self.HOUR + 1), ["APP-1"])
+        self.round(self.T0 + 2 * self.HOUR + 2)
+        self.assertEqual(self.au_list(), [], "a spent one-off stayed in the list once nothing of it waited")
+
+    def au_list(self):
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            return list(s.data.get("automations") or [])
+
+    def test_a_schedule_never_stopped_fires_as_before(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1 at work, its log a plain turn
+        self.logged(1, [{"type": "user", "message": {"role": "user", "content": "go on"}, "timestamp": "2026-11-22T10:00:00Z"}])
+        self.schedule(next_run=self.T0 + 1)
+        self.assertEqual(len(self.round(self.T0 + 2)), 1)
+        self.assertEqual(self.started, ["APP-1", "APP-2"])
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.round(self.T0 + 2 * self.HOUR + 3)  # APP-3 waits in the queue, no stop anywhere
+        self.assertEqual(self.tick_at(self.T0 + 2 * self.HOUR + 4), ["APP-3"])
+        self.assertNotIn("provider_stop", self.stored())
+
+    def test_resume_after_a_stop_then_a_due_run_starts(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1
+        self.agent("idle")
+        self.clock = self.T0 + 1
+        self.stopped_pass(self.cut(self.LIMIT))
+        self.assertTrue(self.stored()["provider_stop"])
+        self.schedule(space=None)
+        self.auto("resume", id=a["ref"])  # the person's Resume
+        self.schedule(space="sp1", next_run=self.T0 + 2)
+        self.assertEqual(len(self.round(self.T0 + 3)), 1, "a due run didn't start after the person's Resume")
+        self.assertEqual(self.started, ["APP-1", "APP-2"])
+
+    def test_run_now_right_after_a_stop_starts_at_once_and_from_the_queue(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1
+        self.agent("idle")
+        self.clock = self.T0 + 1
+        self.stopped_pass(self.cut(self.LIMIT))
+        self.clock = self.T0 + 2
+        self.auto("run-now", id=a["ref"])  # APP-2: the person's, on the stop, starts at once
+        self.assertEqual(self.started, ["APP-1", "APP-2"], "the person's Run now right after a stop didn't start")
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.auto("run-now", id=a["ref"])  # APP-3 waits in the queue, on the same stop
+        self.assertEqual(self.tick_at(self.T0 + 3), ["APP-3"], "a Run now pressed on the stop never left the queue")
+        self.assertTrue(self.stored()["provider_stop"], "a Run now lifted the stop")

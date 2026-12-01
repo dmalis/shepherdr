@@ -1012,9 +1012,8 @@ def stop_at_start(s, a):
     queued run), not only at the round's first scan: a run of schedule `a` its provider stopped since then (a slow
     round, a check that answered later) holds it now. True while a stop holds. Its runs' logs only, no terminal asked:
     the stop is the line its provider left there. The task is marked as stopped_pass marks it, so a Resume before the
-    next round's pass stays the person's."""
-    if provider_stop.of(a):
-        return True
+    next round's pass stays the person's. Read every time, a stop already open or not: a newer one renews the stop's
+    id, which a Run now pressed on the older one no longer matches."""
     for t in s.data.get("tasks") or []:
         if t.get("automation") != a.get("id") or t.get("state") != "running" or t.get("stopped_by") == "you":
             continue
@@ -1030,11 +1029,17 @@ def stop_at_start(s, a):
     return bool(provider_stop.of(a))
 
 
+def launch_held(s, a, pressed=None):
+    """dmalis/shepherdr#754: the launch check, right before any automatic start of schedule `a` (a fire, a batch's next
+    fire, a queued run's start): its runs' logs read again now, then whether a provider's stop holds it. pressed: the
+    stop id a Run now was pressed on, which lets only that start through, and only while that stop is the newest."""
+    stop_at_start(s, a)
+    return provider_stop.held(a, pressed)
+
+
 def stop_holds(s, a, t):
     """Whether queued run t of schedule `a` waits for the person's Resume, its provider's stops read now."""
-    if a:
-        stop_at_start(s, a)
-    return provider_stop.holds(s, a, t)
+    return bool(a) and launch_held(s, a, provider_stop.pressed_on(s, a, t))
 
 
 def pause_restricted_schedule(s, task, by, reason):

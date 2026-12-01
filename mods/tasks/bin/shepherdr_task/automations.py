@@ -647,6 +647,8 @@ def cmd_auto(args):
                 msg = f"{quoted(a['title'])} added {s.name(t)}" + (f", but: {a['last_error']['message']}" if a.get("last_error") else ".")
                 if provider_stop.of(a):  # dmalis/shepherdr#754
                     msg += f"\n{provider_stop.words(a)}: it starts nothing more on its own until you resume it."
+                    if t.get("state") == "queued" and provider_stop.holds(s, a, t):
+                        msg += f" {s.name(t)} waits for that too."
             elif sub == "show":
                 msg = auto_detail(auto_view(s, a))
 
@@ -713,10 +715,9 @@ def fire(s, a, why, brief=None):
         if no:
             raise Fail(no)
     provider_stop.adopt(a)  # dmalis/shepherdr#754: an older list's stop marker outlives this start's last_error
-    if why != "run now":
-        from .tick import stop_at_start
-        if stop_at_start(s, a):  # dmalis/shepherdr#754: the launch's own read; one batch's next fire after a stop too
-            return None
+    from .tick import launch_held
+    if why != "run now" and launch_held(s, a):  # dmalis/shepherdr#754: one batch's next fire after a stop too
+        return None
     prompt = a.get("prompt") or ""
     if brief:
         prompt = f"{prompt.rstrip()}\n\n{brief}" if prompt.strip() else brief
@@ -748,6 +749,10 @@ def fire(s, a, why, brief=None):
         check_automatic_agent(argv)
         parent = a.get("parent")
         reason = queue_reason(s, t)
+        if not reason and launch_held(s, a, run_rec.get("stop")):
+            # dmalis/shepherdr#754: the launch's own read, right before it starts: a stop logged meanwhile (while its
+            # reason was asked, another machine slow to answer) holds it in the queue until the person's Resume
+            reason = f"{provider_stop.words(a)}: it waits for your Resume"
         if reason:
             t["state"], t["queued_at"] = "queued", now()
             t["queue"] = {"argv": argv, "space": space, "parent": parent}
@@ -1045,10 +1050,16 @@ def automations_pass(s, seen, report, feeds=None):
         # dmalis/shepherdr#229: through its check and its one-run-at-a-time first (without either, each fires as before)
         schedule_gate.gate(s, a, whys, report)
         # A one-off leaves the list after its run (3.2): its task carries on by itself.
-        # dmalis/shepherdr#754: a stopped one stays, so a run of it that waits in the queue stays held
-        if any(w == "time" for w, _ in whys) and a["every"]["kind"] == "once" and not a.get("next_run") and not a.get("on") \
-                and not provider_stop.of(a):
-            gone.append(a)
+        # dmalis/shepherdr#754: one stays while it is stopped or a run of it waits in the queue (`spent`), so a stop that
+        # comes later has a record to land on and holds that run; it leaves once neither is left (after a Resume too)
+        if (a.get("spent") or any(w == "time" for w, _ in whys)) and (a.get("every") or {}).get("kind") == "once" \
+                and not a.get("next_run") and not a.get("on"):
+            if provider_stop.of(a) or any(t.get("automation") == a["id"] and t.get("state") == "queued" for t in s.data["tasks"]):
+                if not a.get("spent"):
+                    a["spent"] = True
+                    s.dirty = True
+            else:
+                gone.append(a)
     if gone:
         s.data["automations"] = [a for a in s.data["automations"] if a not in gone]
         s.dirty = True
