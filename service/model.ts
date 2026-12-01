@@ -8,7 +8,7 @@ import { CoreClient } from "./hc/client.ts";
 import { type Hub, newsOf } from "./hub.ts";
 import { readDue, type Live } from "./live.ts";
 import { where } from "./paths.ts";
-import { READ_CHANGES, changesArgs, changedLists } from "../core/tasklists.js";
+import { listCut, readTaskLists } from "../core/tasklists.js";
 import { carryOver, IMPORTED } from "./carry-over.ts";
 import { HOME } from "./paths.ts";
 import * as T from "../core/tasks.js";
@@ -55,16 +55,20 @@ export function onMachine(address: unknown, machine?: string | null) {
   return machine && !address.includes("/") ? `${machine}/${address}` : address;
 }
 
-/** Runs a command on a machine through herdr-core (null: here). Output comes back base64. */
-export async function exec(hub: Hub, argv: string[], on: string | null = null, timeout = 60) {
-  const r = await hub.call<{ code: number; stdout: string; stderr: string }>("machine.exec", { argv, ...(on ? { on } : {}), timeout }, (timeout + 5) * 1000);
+/** Runs a command on a machine through herdr-core (null: here). Output comes back base64; truncated: herdr-core cut
+ *  the output at its cap (8 MiB). */
+export async function exec(hub: Hub, argv: string[], on: string | null = null, timeout = 60, input?: string) {
+  const r = await hub.call<{ code: number; stdout: string; stderr: string; truncated?: boolean }>("machine.exec",
+    { argv, ...(on ? { on } : {}), timeout, ...(input !== undefined ? { input: Buffer.from(input, "utf8").toString("base64") } : {}) }, (timeout + 5) * 1000);
   const text = (b: string) => Buffer.from(b ?? "", "base64").toString("utf8");
-  return { code: r.code, stdout: text(r.stdout), stderr: text(r.stderr) };
+  return { code: r.code, stdout: text(r.stdout), stderr: text(r.stderr), ...(r.truncated ? { truncated: true } : {}) };
 }
 
-export const sh = (hub: Hub, script: string, args: string[], on: string | null) => exec(hub, ["sh", "-c", script, ...args], on);
+export const sh = (hub: Hub, script: string, args: string[], on: string | null, input?: string) => exec(hub, ["sh", "-c", script, ...args], on, 60, input);
 
 type List = any;
+/** a warnings-line entry (Snapshot["warnings"]) */
+export type ListWarning = { id: string; kind: "machine"; text: string };
 const missingDoc = (e: unknown) => ["not_found", "document_not_found", "doc_not_found"].includes(String((e as any)?.kind ?? ""));
 /** set once the main machine's own ~ space was made (3.2.8): a removed one stays removed */
 const TILDE_MADE = "spaces.tilde.made";
@@ -83,7 +87,7 @@ export class Model {
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** Told each build: what the screen's snapshot is made from (compat.ts). */
-  onBuild: ((b: { spaces: any[]; sections: any[]; rows: any[]; machines: string[]; known: { name: string; state: string; why?: string }[]; automations: any[]; personAsks?: PersonAsk[] }) => void) | null = null;
+  onBuild: ((b: { spaces: any[]; sections: any[]; rows: any[]; machines: string[]; known: { name: string; state: string; why?: string }[]; automations: any[]; personAsks?: PersonAsk[]; listWarnings?: ListWarning[] }) => void) | null = null;
 
   /** The service's shared document (the spaces, the person's pins and the sidebar's groups and order). */
   doc: () => Record<string, any> = () => ({});
@@ -310,8 +314,10 @@ export class Model {
     } catch {} finally { this.carrying = false; }
   }
 
-  /** each machine's list files as last read (core/tasklists.js changedLists): the next read sends only what changed */
+  /** each machine's list files as last read (core/tasklists.js readTaskLists): the next read sends only what changed */
   private files = new Map<string | null, Map<string, any>>();
+  /** dmalis/shepherdr#820: each machine's lists its last read couldn't read whole (readTaskLists' cut): the warnings line */
+  private cut = new Map<string | null, { name: string | null; folder: string | null; why: string }[]>();
   /** each machine's read now running, and whether another was asked for meanwhile: reads never overlap (#1468: on a
    *  slow link they piled up, each sending every list whole) */
   private reading = new Map<string | null, { done: Promise<void>; again: boolean }>();
@@ -328,16 +334,12 @@ export class Model {
     this.reading.set(m, run);
     return run.done;
   }
-  private async readOnce(m: string | null, retry = true): Promise<void> {
+  private async readOnce(m: string | null): Promise<void> {
     try {
-      const r = await sh(this.hub, READ_CHANGES, changesArgs(this.files.get(m)), m);
-      if (r.code !== 0) { if (m) this.unread.add(m); return; }
-      const got = changedLists(r.stdout, this.files.get(m));
-      if (got.stale) {
-        // it named a task this side doesn't have: read it all again, once
-        this.files.delete(m);
-        if (retry) return this.readOnce(m, false);
-      } else this.files.set(m, got.files);
+      const got = await readTaskLists((script: string, args: string[], input: string) => sh(this.hub, script, args, m, input), this.files.get(m));
+      if (!got) { if (m) this.unread.add(m); return; }
+      this.files.set(m, got.files);
+      this.cut.set(m, got.cut);
       this.lists.set(m, got.lists.map((d: any) => ({ ...d, machine: m, prefix: d.prefix || autoPrefix(d.folder), tasks: Array.isArray(d.tasks) ? d.tasks : [] })));
       if (m) this.unread.delete(m);
     } catch { if (m) this.unread.add(m); }
@@ -521,6 +523,9 @@ export class Model {
     const known = this.unread.size ? this.known.map((k) => (k.state === "connected" && this.unread.has(k.name) ? { ...k, state: "connecting" } : k)) : this.known;
     // dmalis/shepherdr#756: the Assistants' own open questions (service/person-asks.ts)
     const personAsks = readAsks(lists);
-    this.onBuild?.({ spaces, sections: bar.sections, rows, machines: this.machines, known, automations, personAsks });
+    // dmalis/shepherdr#820: a list that couldn't be read whole is named on the warnings line, never just missing
+    const listWarnings: ListWarning[] = [null, ...this.machines].flatMap((m) => (this.cut.get(m) ?? []).map((c) => ({
+      id: `lists:${m ?? ""}:${c.name ?? ""}:${c.why}`, kind: "machine" as const, text: `${m ? `${m}: ` : ""}${listCut(c)}` })));
+    this.onBuild?.({ spaces, sections: bar.sections, rows, machines: this.machines, known, automations, personAsks, listWarnings });
   }
 }

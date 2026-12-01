@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PANEL_WARN, READ_CHANGES, READ_LISTS, READ_PANEL, SLIM_CUT, changedLists, changesArgs, panelArgs, panelLists } from "./tasklists.js";
+import { CHANGES_BUDGET, PANEL_WARN, READS_MAX, READ_CHANGES, READ_LISTS, READ_PANEL, SLIM_CUT, changedLists, changesArgs, changesInput, listCut, panelArgs, panelLists, readTaskLists } from "./tasklists.js";
 
 // #1175: the panels read every list through one exec, which Herdr cuts at 8 MiB (and the window's runtime gave up on
 // a 6 MiB string): a busy list of archived tasks with their whole prompts left the Tasks panel empty, saying nothing.
@@ -83,15 +83,23 @@ test("a read near what Herdr passes back says so", () => {
 
 // #1468: the service read every list whole every 10 s, megabytes over a home connection. It reads only what changed.
 const readChanges = (h, files, path = process.env.PATH) =>
-  Bun.spawnSync(["sh", "-c", READ_CHANGES, ...changesArgs(files)], { env: { HOME: h, PATH: path } }).stdout.toString();
+  Bun.spawnSync(["sh", "-c", READ_CHANGES, ...changesArgs()], { env: { HOME: h, PATH: path }, stdin: Buffer.from(changesInput(files)) }).stdout.toString();
 
-test("the service's read: an unchanged list is one line, a changed one sends only its changed tasks", () => {
+// readTaskLists() as the service runs it: each read through herdr-core, which cuts its output at 8 MiB
+const CAP = 8 * 1024 * 1024;
+const sizes = [];
+const run = (h, path = process.env.PATH) => async (script, args, input) => {
+  const out = Buffer.from(Bun.spawnSync(["sh", "-c", script, ...args], { env: { HOME: h, PATH: path }, stdin: Buffer.from(input ?? "") }).stdout);
+  sizes.push(out.length);
+  return { code: 0, stdout: out.subarray(0, CAP).toString("utf8"), ...(out.length > CAP ? { truncated: true } : {}) };
+};
+
+test("the service's read: an unchanged list is one line, a changed one sends only its changed tasks", async () => {
   const { h, dir } = home();
   writeFileSync(join(dir, "busy.json"), JSON.stringify(busy));
   writeFileSync(join(dir, ".news.json"), JSON.stringify([1, 2]));
-  const out1 = readChanges(h);
-  const first = changedLists(out1);
-  expect(first.stale).toBe(false);
+  const first = await readTaskLists(run(h));
+  expect(first.cut).toEqual([]);
   expect(first.lists.map((l) => [l.slug, l.tasks.length])).toEqual([["busy", 300]]);
   // what the service never uses stays out; what it shows stays whole (the brief's first message)
   expect(first.lists[0].tasks[0].agents_md).toBeUndefined();
@@ -105,7 +113,7 @@ test("the service's read: an unchanged list is one line, a changed one sends onl
   writeFileSync(join(dir, "busy.json"), JSON.stringify(next));
   utimesSync(join(dir, "busy.json"), new Date(), new Date(Date.now() + 5000));
   const out3 = readChanges(h, first.files);
-  expect(out3.length).toBeLessThan(out1.length / 20);
+  expect(out3.length).toBeLessThan(JSON.stringify(busy).length / 20);
   const third = changedLists(out3, first.files);
   const { agents_md: _, ...want } = next.tasks[290];
   expect(third.lists[0].tasks[290]).toEqual(want);
@@ -146,4 +154,72 @@ test("the service's read keeps a brief's review, first and after a change", () =
   expect(next.stale).toBe(false);
   expect(next.lists[0].tasks[0].brief_review).toEqual(now);
   expect(next.lists[0].tasks[1]).toBe(first.lists[0].tasks[1]);
+});
+
+// dmalis/shepherdr#820: a busy repo's list passed herdr-core's 8 MiB on a whole read, was cut there and dropped
+// without a word. A list of any size comes whole over several reads, or is named with why.
+test("the service's read: a list of any size comes whole over several reads, each well under herdr-core's cap", async () => {
+  const { h, dir } = home();
+  const big = { folder: "/x/big", tasks: Array.from({ length: 1500 }, (_, i) => ({ id: i + 1, title: `T${i + 1}`, prompt: "Сделай. ".repeat(1500) })) };
+  writeFileSync(join(dir, "big.json"), JSON.stringify(big));
+  expect(Buffer.byteLength(JSON.stringify(big))).toBeGreaterThan(2 * CAP);
+  sizes.length = 0;
+  const first = await readTaskLists(run(h));
+  expect(first.cut).toEqual([]);
+  expect(first.lists[0].tasks.map((t) => t.id)).toEqual(big.tasks.map((t) => t.id));
+  expect(first.lists[0].tasks[1499].prompt).toBe(big.tasks[1499].prompt);
+  expect(sizes.length).toBeGreaterThan(2);
+  expect(Math.max(...sizes)).toBeLessThan(CHANGES_BUDGET + 64 * 1024);
+  // read again, nothing changed: one short read
+  sizes.length = 0;
+  const again = await readTaskLists(run(h), first.files);
+  expect(again.lists).toEqual(first.lists);
+  expect(sizes).toHaveLength(1);
+  expect(sizes[0]).toBeLessThan(100);
+});
+
+test("a list that can't be read whole is named with why; one read before keeps its tasks; shepherdr-task's own files stay quiet", async () => {
+  const { h, dir } = home();
+  writeFileSync(join(dir, "x-good.json"), JSON.stringify({ folder: "/x/good", tasks: [{ id: 1, title: "one" }] }));
+  writeFileSync(join(dir, "x-later.json"), JSON.stringify({ folder: "/x/later", tasks: [{ id: 1, title: "kept" }] }));
+  writeFileSync(join(dir, "x-damaged.json"), '{"folder": "/x/damaged", "tasks": [{"id": 1');
+  writeFileSync(join(dir, ".news.json"), "[1, 2");
+  const first = await readTaskLists(run(h));
+  expect(first.lists.map((l) => l.slug).sort()).toEqual(["x-good", "x-later"]);
+  expect(first.cut).toEqual([{ name: "x-damaged.json", folder: "/x/damaged", why: "json" }]);
+  expect(first.cut.map(listCut)).toEqual(["damaged's task list can't be read: its file isn't valid JSON"]);
+  // a list read before that gets damaged: its tasks stay, and it is named
+  writeFileSync(join(dir, "x-later.json"), "{");
+  utimesSync(join(dir, "x-later.json"), new Date(), new Date(Date.now() + 5000));
+  const next = await readTaskLists(run(h), first.files);
+  expect(next.lists.find((l) => l.slug === "x-later")?.tasks.map((t) => t.title)).toEqual(["kept"]);
+  expect(next.cut.map((c) => [c.name, c.folder, c.why])).toEqual([["x-damaged.json", "/x/damaged", "json"], ["x-later.json", "/x/later", "json"]]);
+});
+
+test("without python3 there, a read herdr-core cuts names the list it cut, and keeps the lists after it as they were", async () => {
+  const { h, dir } = home();
+  const bin = mkdtempSync(join(tmpdir(), "shep-bin-"));
+  for (const t of ["sh", "cat"]) symlinkSync(Bun.which(t), join(bin, t));
+  writeFileSync(join(dir, "a-busy.json"), JSON.stringify({ folder: "/x/busy-repo", tasks: Array.from({ length: 700 }, (_, i) => ({ id: i + 1, prompt: "p".repeat(14000) })) }));
+  writeFileSync(join(dir, "b-small.json"), JSON.stringify({ folder: "/x/small", tasks: [{ id: 1, title: "small" }] }));
+  const known = (await readTaskLists(run(h))).files;   // with python3: both whole
+  const cut = await readTaskLists(run(h, bin), known);
+  expect(cut.cut.map(listCut)).toEqual(["busy-repo's task list can't be read: too big to read whole"]);
+  expect(cut.lists.map((l) => [l.slug, l.tasks.length]).sort()).toEqual([["a-busy", 700], ["b-small", 1]]);
+  // nothing read before, nothing to name it by: still said
+  expect(changedLists("a.json\n{\"fol", new Map(), { truncated: true }).cut.map(listCut)).toEqual(["a's task list can't be read: too big to read whole"]);
+  expect(changedLists("", new Map(), { truncated: true }).cut.map(listCut)).toEqual(["Some task lists can't be read: too big to read whole"]);
+});
+
+test("a list still coming in parts after the most reads one call makes is named, with what came of it", async () => {
+  let calls = 0;
+  const endless = async () => {
+    calls++;
+    return { code: 0, stdout: `a.json\t1:1\n${JSON.stringify({ folder: "/x/endless", tasks: [{ id: calls, "#": `h${calls}` }, { ">": "later" }] })}\n@@shepherdr-task-list@@\n` };
+  };
+  const got = await readTaskLists(endless);
+  expect(calls).toBe(READS_MAX);
+  expect(got.cut).toEqual([{ name: "a.json", folder: "/x/endless", why: "cut" }]);
+  expect(got.lists[0].tasks.length).toBeGreaterThan(0);
+  expect(await readTaskLists(async () => ({ code: 1, stdout: "" }))).toBe(null);
 });
