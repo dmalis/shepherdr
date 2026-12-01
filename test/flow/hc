@@ -54,9 +54,7 @@ def read_state():
 
 
 def log(path, entry):
-    with open(path, "a") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
-        f.write(json.dumps(entry, sort_keys=True) + "\n")
+    whole.append(path, entry, sort_keys=True)  # one line in one write: a reader never parses half of it
 
 
 def out(obj):

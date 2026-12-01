@@ -2,7 +2,13 @@
 (test/flow/hc, test/flow/gh), shepherdr-task and the test read and write the same files at once from different processes:
 a file written in place can be read half done, and a fake that took that for an empty file answered wrong (no
 terminals, one passing check) or the test's setup failed on it. write() puts a whole file in place at once, from a
-temporary file of the writer's own; read() reads it again until it is whole, and never takes half a file for none."""
+temporary file of the writer's own; read() reads it again until it is whole, and never takes half a file for none.
+
+The logs (calls.jsonl, sends.jsonl, gh-calls.jsonl) grow a line at a time instead: append() writes each line in one
+call, and lines()/rows() take only the lines that end in a newline. A line still being written isn't whole yet: it is
+read on the next pass, never parsed half done (a JSONDecodeError failed a pull request's check). A whole line that
+doesn't parse still fails."""
+import fcntl
 import json
 import os
 import threading
@@ -35,3 +41,26 @@ def read(path, default=_NONE):
             if time.monotonic() >= until:
                 raise
             time.sleep(0.02)
+
+
+def append(path, entry, **dump):
+    """entry as one line at the log's end (json.dumps's options in dump), in one write under the file's lock."""
+    data = (json.dumps(entry, **dump) + "\n").encode()
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.write(fd, data)
+    finally:
+        os.close(fd)  # closing drops the lock
+
+
+def lines(path):
+    """The log's whole lines, as text with their newline; a last line without one is still being written and left
+    out. FileNotFoundError when there is no log."""
+    with open(path) as f:
+        return [x for x in f if x.endswith("\n")]
+
+
+def rows(path):
+    """Each whole, non-blank line of the log, parsed."""
+    return [json.loads(x) for x in lines(path) if x.strip()]
