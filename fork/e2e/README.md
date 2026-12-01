@@ -12,12 +12,12 @@ python3 fork/e2e/run.py careful --reviewer claude:sonnet   # another reviewer fo
 python3 fork/e2e/run.py careful --trust-codex              # with Settings › Agents › Trust task folders on
 ```
 
-Without `--trust-codex`, the throwaway keeps Trust task folders off, as shipped, so a Codex reviewer stops on Codex's
-trust screen. `--trust-codex` turns Everywhere's switch on, to mirror a person who turned it on in their own settings
+Without `--trust-codex`, the throwaway keeps Trust task folders off, as shipped, so a Codex reviewer that meets Codex's
+trust screen stops the run ("stopped on a prompt", below). `--trust-codex` turns Everywhere's switch on, to mirror a person who turned it on in their own settings
 ([docs/agents-and-terms.md](../../docs/agents-and-terms.md)). It never changes theirs. The run with the switch off, as
 shipped, gives the verdicts: what a fresh install does. A run with it on is kept beside them as a diagnostic under the
 person's own setting with `--diagnostic` (below). Each part shows the whole record of each setup. The run never answers
-Codex's screen either way. Two runs share the scratch repo and reset its main, so only one runs at a time. Each report
+any prompt, either way. Two runs share the scratch repo and reset its main, so only one runs at a time. Each report
 names the Shepherdr commit it tested and the main under it.
 
 The report goes to `<out>/report.md` and `<out>/report.json`, and a proof page to `<out>/proof/index.html`. The
@@ -35,6 +35,39 @@ python3 fork/e2e/report.py <all> --from <run> --diagnostic <trust-run> --diagnos
 or issue, written by whoever recorded them. `<out>/since.json` compares with an earlier run:
 `{"for_you": ["…"], "setups": [{"setup", "before", "before_why", "moved"}], "not_proven": ["…"]}`; the page opens with the "For you" lines
 and puts each setup's earlier verdict beside this run's, under "Since the first run", and ends with the "Not proven" list.
+
+## No prompt is ever answered
+
+The runner presses no key, types nothing and answers no card to an agent's prompt: trust (Claude Code's or Codex's),
+permission, sign-in, a model's, an agent's own menu. A run that meets one **stops there** with the verdict **"stopped on
+a prompt"**: never a pass, whatever else happened. It reports the prompt (which agent, what it shows) for the developer,
+and reads the task's card for up to 30 seconds to check that it sits under Needs you and says where to answer it. The
+developer answers it in that agent's own terminal; the runner never does. **No answer to a prompt, by anyone, counts
+toward a green task:** every setup's judge, the MVP judge included, fails a run that stopped on a prompt, and a saved run
+from before this rule that answered one is judged red when the report judges it again.
+
+The test projects avoid prompts by configuration instead, under one folder the developer trusts once.
+
+### The test folder, and the developer's step
+
+Test projects live under one folder on the Linux dev machine: `~/development/shepherdr-test/` (the `SHEPHERDR_TEST_FOLDER`
+environment variable moves it; `TEST_FOLDER` in `run.py` is the one constant that reads it). It holds the notes app's
+two clones (`notes-app`, `notes-api`, private repos on the developer's GitHub account) and, under `e2e/`, each run's
+clones. Shepherdr and this runner never trust a folder for anyone.
+
+**The developer's step, once, in each agent's own configuration:**
+
+- **Claude Code:** run `claude` in `~/development/shepherdr-test` and answer "Yes, I trust this folder". Claude Code
+  keeps it in `~/.claude.json` and applies it to the folders below it ([permissions: workspace
+  trust](https://code.claude.com/docs/en/permissions)).
+- **Codex:** in `~/.codex/config.toml` add, with the real absolute path:
+  ```toml
+  [projects."/abs/path/to/development/shepherdr-test"]
+  trust_level = "trusted"
+  ```
+  Codex keys a git repository on its root, so a clone it can't find a trusted ancestor for stops on its trust screen
+  and the run stops, naming it. Add the same two lines for `notes-app` and `notes-api`, and for a run's clones use
+  `--trust-codex` (Settings › Agents › Trust task folders, the developer's own switch, above).
 
 ## What it needs
 
@@ -83,14 +116,10 @@ Only through the service's API, the way the web app does:
 A wait's reason is what the task's card shows (its status, and a Ready task's hold, `waits_why`). An agent whose own
 menu holds its screen (a Claude Code dialog, which hc can still call done) counts as a wait on the person too.
 
-It never answers a permission card and never types into an agent's screen. The one exception is Claude Code's
-folder-trust prompt on its own throwaway session (AGENTS.md documents `hc keys <t> down enter` for it), which it answers
-and records under "By hand". Outside the Assistant's first start (adding a space trusts its folder once), each such
-answer also counts as a person action. Codex's own trust screen is never answered: it is a wait on the person, from an
-agent's screen, and the setup ends visibly on it after 3 minutes. While it is open, the run reads what the task's card
-shows. The right behaviour is the card putting it under Needs you as the person's own prompt and saying where to
-answer it, with nothing answering it; a silent stall, a card that doesn't say where, or a screen that goes away
-unanswered is recorded as a problem. The terms table in
+It never answers a permission card and never types into an agent's screen, trust screens included (see "No prompt is
+ever answered"). A prompt on an agent's screen ends the setup at once as "stopped on a prompt". The right behaviour,
+read from the task's card meanwhile, is the card putting it under Needs you as the developer's own prompt and saying
+where to answer it; a silent stall or a card that doesn't say where is recorded as a problem. The terms table in
 [docs/agents-and-terms.md](../../docs/agents-and-terms.md) has this run's row.
 
 ## How it judges
@@ -100,8 +129,9 @@ unanswered is recorded as a problem. The terms table in
 - **A wait the card shows** comes from the task's own words (its status, needs, or a Ready task's hold). The run's
   90-second guess and an agent's screen are kept apart, and only the card's words pass careful and ask-first.
 - **Order counts:** careful and ask-first need the card's wait, then the Accept, then the merge.
-- **A person action** is an answer that took, an Accept, the "Is it running?" nudge, or a Claude trust prompt answered
-  outside the Assistant's first start. mvp fails on any of them.
+- **A person action** is an answer that took, an Accept, or the "Is it running?" nudge. mvp fails on any of them.
+  An answer to an agent's prompt is none of these: there is none (a run stops on a prompt instead).
+- **Stopped on a prompt** is a verdict of its own, never a pass, in every setup, MVP's included.
 - **The hand-in** is the task's evidence summary, details, proof and checks, read every 30 seconds while the task is
   live (after the merge the API has none). Unproven lines come only from it, never from the task's prompt or diff.
 - **A red main** (main-breaks) is a marker file that fails main's own check on the push event only, so the task's pull

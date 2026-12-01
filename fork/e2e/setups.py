@@ -36,8 +36,8 @@ def _not_landed(o):
 
 
 def _person_acts(o):
-    """What the person did that took effect (answers to cards, Accepts, a nudge, a trust prompt the run answered
-    outside the Assistant's first start); a refused answer is kept with ok False and doesn't count."""
+    """What the person did that took effect (answers to cards, Accepts, a nudge); a refused answer is kept with ok False
+    and doesn't count. An answer to an agent's prompt is never among them: the run stops on a prompt instead."""
     return [a for a in o.person_actions if a.get("ok", True)]
 
 
@@ -101,6 +101,7 @@ def judge_careful(o):
 
 
 def judge_mvp(o):
+    """MVP: started and landed with no one acting. No answer to a prompt, by anyone, counts toward a green task."""
     if not o.task:
         return False, "no task was started from the ask"
     asked = [q for q in o.questions if q.get("before_task")]
@@ -221,6 +222,20 @@ SETUPS = [
      "judge": judge_main_breaks},
 ]
 
+def stops_on_a_prompt(judge):
+    """No setup passes after the run met a prompt: it stopped there and nothing answered it (no key, no typed answer,
+    by the run or an agent). The verdict is "stopped on a prompt", for the developer to answer in the agent's terminal."""
+    def judged(o):
+        if o.stopped_on_prompt:
+            return False, f"stopped on a prompt, which only the developer may answer: {o.stopped_on_prompt['where'][:160]}"
+        if any("trust prompt" in b.get("what", "") for b in o.by_hand):   # a saved run from before the runner stopped
+            return False, "an agent's prompt was answered by the run: no answer to a prompt counts toward a green task"
+        return judge(o)
+    return judged
+
+
+for _s in SETUPS:
+    _s["judge"] = stops_on_a_prompt(_s["judge"])
 BY_NAME = {s["name"]: s for s in SETUPS}
 
 

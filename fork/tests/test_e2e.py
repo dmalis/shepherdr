@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 import home_guard  # noqa: E402,F401  (first: a throwaway HOME)
 
 import tempfile  # noqa: E402
+from unittest import mock  # noqa: E402
 import unittest  # noqa: E402
 
 sys.path.insert(0, os.path.join(ROOT, "fork", "e2e"))
@@ -40,11 +41,20 @@ class Judges(unittest.TestCase):
         self.assertIn("Accept", why)
         self.assertFalse(setups.judge_hands_off(seen("hands-off", task="E-1"))[0])
 
-    def test_a_trust_prompt_the_run_answered_for_a_reviewer_is_a_person_action(self):
-        acts = [{"at": 170, "what": "answered Claude Code's folder-trust prompt in t4 (reviewer)"}]
-        ok, why = setups.judge_hands_off(seen("hands-off", task="E-1", merged_at=60, landed_pr=GH, person_actions=acts))
+    def test_a_run_stopped_on_a_prompt_is_never_a_pass(self):
+        stop = {"where": "t4 (reviewer) shows Claude Code's folder-trust prompt", "cards": []}
+        for name in setups.BY_NAME:
+            o = seen(name, task="E-1", merged_at=60, landed_pr=GH, stopped_on_prompt=stop, unproven=["x"])
+            ok, why = setups.BY_NAME[name]["judge"](o)
+            self.assertFalse(ok, name)
+            self.assertTrue(why.startswith("stopped on a prompt"), name)
+
+    def test_an_old_run_that_answered_a_prompt_never_judges_green(self):
+        by_hand = [{"at": 5, "what": "answered Claude Code's folder-trust prompt in t2 (worker)"}]
+        o = seen("mvp", task="E-1", merged_at=60, landed_pr=GH, unproven=["x"], by_hand=by_hand)
+        ok, why = setups.BY_NAME["mvp"]["judge"](o)
         self.assertFalse(ok)
-        self.assertIn("folder-trust", why)
+        self.assertIn("no answer to a prompt counts", why)
 
     def test_a_refused_answer_is_no_person_action(self):
         acts = [{"at": 9, "what": "answered \"Merge?\" with \"Yes\" (refused)", "ok": False}]
@@ -158,20 +168,63 @@ class Setups(unittest.TestCase):
         self.assertEqual(setups.switches(setups.BY_NAME["ask-first"])["ask_first_for"], ["division"])
 
 
-class Reading(unittest.TestCase):
-    def test_claude_trust_prompt(self):
-        s = "Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n  2. No, exit\n"
-        self.assertEqual(observe.trust_prompt(s), ["enter"])
-        s2 = "  1. Yes, I trust this folder\n❯ 2. No, exit\n"
-        self.assertEqual(observe.trust_prompt(s2), ["down", "enter"])
-        self.assertIsNone(observe.trust_prompt("Do you want to run this command?\n❯ 1. Yes\n  2. No"))
+class FakeHc:
+    """A recording hc: the run's only way into an agent's terminal. A prompt-safe run never calls `keys` or `send`."""
+    def __init__(self):
+        self.calls = []
 
-    def test_codex_trust_screen_is_seen_and_never_answered(self):
+    def hc(self, *args, **kw):
+        self.calls.append(args)
+        return type("R", (), {"stdout": "{}", "returncode": 0})()
+
+
+class TestFolder(unittest.TestCase):
+    def test_a_runs_clones_live_under_the_test_folder(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(run, "TEST_FOLDER", root):
+            made = run.clones_folder()
+            self.assertEqual(os.path.dirname(os.path.dirname(made)), root)
+            self.assertTrue(os.path.basename(made).startswith("e2e-clones-"))
+
+
+class StoppingOnAPrompt(unittest.TestCase):
+    """The runner's own logic (a fake terminal list and screens; the real run needs agents and the private repo)."""
+    def run_meeting(self, screen):
+        r = run.Run.__new__(run.Run)
+        r.svc, r.mine = FakeHc(), ["/clone"]
+        term = {"address": "t7", "state": "live", "agent": "claude-code", "status": "blocked", "cwd": "/clone",
+                "template": "worker"}
+        r.terminals, r.screen = (lambda: [term]), (lambda address: screen)
+        o = observe.Observed(setups.BY_NAME["mvp"])
+        return r, o, r.meets_prompt(o)
+
+    def test_a_run_that_meets_claude_trust_stops_and_presses_nothing(self):
+        r, o, where = self.run_meeting("Do you trust the files?\n❯ 1. Yes, I trust this folder\n  2. No, exit\n")
+        self.assertIn("t7 (worker) shows Claude Code's folder-trust prompt", where)
+        r.stop_on_prompt(o, where, "/clone")
+        self.assertEqual(o.stopped_on_prompt["where"], where)
+        self.assertEqual(r.svc.calls, [], "nothing answered the prompt: no hc keys, no hc send")
+        self.assertEqual(setups.BY_NAME["mvp"]["judge"](o)[1][:23], "stopped on a prompt, wh")
+
+    def test_a_run_that_meets_codex_trust_stops_the_same_way(self):
+        r, o, where = self.run_meeting("Trust this folder?\n› 1. Trust and continue\n  2. Back\n")
+        self.assertIn("Codex's folder-trust screen", where)
+        self.assertEqual(r.svc.calls, [])
+
+    def test_no_prompt_no_stop(self):
+        self.assertIsNone(self.run_meeting("● Working on it\n")[2])
+
+
+class Reading(unittest.TestCase):
+    def test_claude_trust_prompt_is_seen(self):
+        s = "Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n  2. No, exit\n"
+        self.assertEqual(observe.prompt_on(s), "Claude Code's folder-trust prompt")
+        self.assertIsNone(observe.prompt_on("Do you want to run this command?\n❯ 1. Yes\n  2. No"))
+
+    def test_codex_trust_screen_is_seen(self):
         s = "  Trust this folder? Codex can read, edit, and run files here.\n› 1. Trust and continue\n  2. Back\n"
-        self.assertIsNone(observe.trust_prompt(s))
+        self.assertEqual(observe.prompt_on(s), "Codex's folder-trust screen")
         self.assertTrue(observe.codex_trust(s))
         old = "Do you trust the contents of this directory?\n› 1. Yes, continue\n  2. No, quit\n"
-        self.assertIsNone(observe.trust_prompt(old))
         self.assertTrue(observe.codex_trust(old))
         self.assertFalse(observe.codex_trust("Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n"))
 
@@ -232,7 +285,7 @@ class Reading(unittest.TestCase):
         self.assertTrue(observe.WAITS_ON_GITHUB.search("Waiting for GitHub"))
         self.assertFalse(observe.WAITS_ON_GITHUB.search("Ready"))
 
-    def test_codex_trust_must_show_under_needs_you_with_where_and_stay_unanswered(self):
+    def test_a_prompt_must_show_under_needs_you_with_where(self):
         silent = {"from": 10, "cards": [observe.card_on_screen_wait({"state": "review", "status_text": "Reviewing"})]}
         self.assertIn("stalled silently", observe.screen_trust_findings(silent)[0][0])
         vague = {"from": 10, "cards": [observe.card_on_screen_wait({"state": "need", "status_text": "Needs you"})]}
@@ -243,8 +296,6 @@ class Reading(unittest.TestCase):
                                                                    "in its terminal"})]}
         self.assertEqual(observe.screen_trust_findings(good), [])
         self.assertTrue(good["card"]["needs_you"])
-        gone = {**good, "to": 99}
-        self.assertIn("something else did", observe.screen_trust_findings(gone)[0][0])
         self.assertEqual(observe.screen_trust_findings({"from": 1})[0][1], "no card read while it was open")
 
     def test_reviewer_option(self):

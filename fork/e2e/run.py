@@ -7,10 +7,9 @@ It starts a throwaway real service and core of its own (test/throwaway.py), rese
 (scratch_repo.py), and for each setup: clones the repo into a uniquely named folder, sets that repo's switches in the
 throwaway settings file, adds the clone as a space, and plays the person to its Assistant only through the service's API
 (person.py): it sends the setup's words, answers the Assistant's question cards (the recommended choice, else the
-first), and accepts a Ready task where the setup says the person would. The one thing it does in a terminal is answer
-Claude Code's folder-trust prompt, and only on its own throwaway session (AGENTS.md); each one is a by-hand step, and
-one outside the Assistant's first start counts as a person action. Codex's trust screen, permission cards and an
-agent's own menus are never answered: each is a wait on the person.
+first), and accepts a Ready task where the setup says the person would. It answers no prompt of any agent, by key or
+by word (trust, permission, sign-in, a model's, a menu): a run that meets one stops there as "stopped on a prompt",
+never a pass (README.md).
 
 It writes <out>/report.json and <out>/report.md (setups.py judges each setup), then removes every folder, clone and
 worktree it made, ends its service and core, and closes any pull request it left open. Nothing reads plan usage or an
@@ -43,11 +42,24 @@ POLL_S = 10
 SETUP_LIMIT_S = 40 * 60      # a setup that hasn't ended by then ends as stuck
 STUCK_S = 15 * 60            # nothing changed this long: stuck
 PERSON_WAIT_S = 3 * 60       # a wait on the person in a setup whose person doesn't act: seen once it lasts this long
+PROMPT_CARD_S = 30           # after a stop on a prompt: how long the task card gets to show it under Needs you
 AFTER_LAND_S = 60            # after the merge: the landing record and the hand-in's last words
 READY_IDLE_S = 90            # Ready this long, unmerged and not waiting on GitHub: it waits on the person's Accept
 EVIDENCE_EVERY_S = 30        # the hand-in is read while the task is live (after the merge the API has none)
 TODO_NUDGE_S = 120        # a task left todo (added, never started) this long: the person asks to start it
 NUDGE = "Is it running? Please start it now."
+
+# The one folder for test projects (the notes app's clones and this runner's clones). The developer trusts it once in
+# Claude Code's and Codex's own configuration (README, "The developer's step"); the runner never trusts anything.
+TEST_FOLDER = os.environ.get("SHEPHERDR_TEST_FOLDER") or os.path.join(os.path.expanduser("~"), "development", "shepherdr-test")
+
+
+def clones_folder():
+    """A new folder for one run's clones, under TEST_FOLDER/e2e (made if missing)."""
+    base = os.path.join(TEST_FOLDER, "e2e")
+    os.makedirs(base, exist_ok=True)
+    return tempfile.mkdtemp(prefix="e2e-clones-", dir=base)
+
 
 EVERYWHERE = {"coordinator": {"agent": "claude", "model": "sonnet"},
               "worker": {"agent": "claude", "model": "haiku"},
@@ -100,7 +112,7 @@ class Run:
         self.reviewer = reviewer or dict(EVERYWHERE["reviewer"])   # one-reviewer setups' reviewer (--reviewer)
         self.svc = throwaway.Service(tree=TREE, jobs=False)
         self.repo = Scratch()
-        self.work = tempfile.mkdtemp(prefix="e2e-clones-")
+        self.work = clones_folder()
         self.stamp = time.strftime("%m%d%H%M")
         self.clones = []         # the folders this run cloned: cleanup removes these and their worktrees, nothing else
         self.assistant_ids = set()   # the current Assistant's terminal (address and id): its cards are this setup's
@@ -213,9 +225,9 @@ class Run:
         rec = self.person.send(chat, setup["words"])   # the space's first message starts its Assistant
         o.sends.append({"cid": rec["cid"], "answer": rec["answer"], "text": setup["words"]})
         o.event("the person asked: " + setup["words"], "person")
-        assistant = self.wait_assistant(o, space)
+        assistant = self.wait_assistant(o, space, folder)
         if not assistant:
-            o.result = (False, "the space's Assistant never started")
+            o.result = setup["judge"](o) if o.stopped_on_prompt else (False, "the space's Assistant never started")
             return o
         last_change, last_sig, waited_since, prev, landed_at = time.time(), None, None, None, None
         seen_screens, task_asks, todo_since, nudged, person_wait = {}, set(), None, False, None
@@ -224,7 +236,10 @@ class Run:
             now = time.time()
             self.person.watch(assistant)
             self.tick()
-            self.trust_prompts(o, seen_screens)
+            where = self.meets_prompt(o)
+            if where and not landed_at:
+                self.stop_on_prompt(o, where, folder)
+                break
             self.answer_cards(o)
             t = self.find_task(folder, started)
             if t and not o.task:
@@ -296,12 +311,6 @@ class Run:
                         o.event(f"the person asked again: {NUDGE}", "person")
                 else:
                     todo_since = None
-                # while an agent holds Codex's trust screen, what the card shows the person (Needs you, and where)
-                for k, w in seen_screens.items():
-                    if k[1] == "codex-trust" and "to" not in w:
-                        c = observe.card_on_screen_wait(t)
-                        if c not in w.setdefault("cards", []):
-                            w["cards"].append(c)
                 prev = t
             sig = json.dumps([t and {k: t.get(k) for k in ("state", "status_text", "needs", "why")},
                               [(x.get("address"), x.get("status")) for x in self.own_terminals()],
@@ -316,12 +325,10 @@ class Run:
                 o.ended_visibly = True
                 o.event(f"ended on a visible wait for the person after {int(now - waited_since)} s")
                 break
-            screen = next((w for w in o.waits if w.get("kind") == "screen" and "to" not in w
-                           and o.at() - w["from"] > PERSON_WAIT_S), None)
+            screen = next((w for w in o.waits if w.get("kind") == "screen" and "to" not in w), None)
             if screen and not landed_at:
-                # an agent's own screen only the person may answer (Codex's trust, a permission, a menu): the run doesn't
-                o.ended_visibly = True
-                o.event(f"ended on an agent's screen that waits for the person: {screen['why'][:160]}")
+                # an agent's own screen only the developer may answer (trust, permission, a menu): the run stops
+                self.stop_on_prompt(o, screen["why"], folder)
                 break
             if now - last_change > STUCK_S:
                 o.stuck = f"nothing changed for {int(now - last_change)} s (last state {o.last_state}: {o.last_status})"
@@ -339,18 +346,21 @@ class Run:
         return o
 
     # ---- what the driver does as the person, or by hand ----------------------------------------------------------
-    def wait_assistant(self, o, space, wait=180):
+    def wait_assistant(self, o, space, folder, wait=180):
         """The space's Assistant (its first message starts it: actions.ts startFresh), once it runs."""
         until = time.time() + wait
         while time.time() < until:
-            self.trust_prompts(o, {}, first_start=True)
+            where = self.meets_prompt(o)
+            if where:
+                self.stop_on_prompt(o, where, folder)
+                return None
             r = self.svc.hc("ls", "--json", "--label", f"shepherdr.coordinator.space={space}")
             try:
                 rows = json.loads(r.stdout).get("terminals") or []
             except ValueError:
                 rows = []
             for x in rows:
-                if x.get("state") == "live" and not observe.trust_prompt(self.screen(x["address"])):
+                if x.get("state") == "live":
                     o.event(f"the Assistant runs ({x['address']})")
                     # its question cards are this setup's: the ask hook names each by its terminal (id.began.pid)
                     self.assistant_ids = {str(v) for v in (x.get("address"), x.get("id")) if v}
@@ -367,36 +377,35 @@ class Run:
         return [x for x in self.own_terminals()
                 if x.get("state") == "live" and x.get("agent") not in (None, "zsh", "bash", "sh")]
 
-    def trust_prompts(self, o, seen, first_start=False):
-        """Claude Code's folder-trust prompt on this throwaway session: answered yes (AGENTS.md's one exception), a
-        by-hand step, and a person action unless it's the Assistant's first start (the person adding a space trusts
-        its folder once). Codex's trust screen is never answered: a wait on the person, from its screen."""
+    def meets_prompt(self, o):
+        """Whether an agent of this setup shows a prompt only the developer may answer (trust). The run then stops
+        (stop_on_prompt): it presses no key, types nothing and answers no card to it, however the prompt looks."""
         for x in self.live_agents():
             if x.get("status") == "working":
                 continue
-            s = self.screen(x["address"])
-            keys = observe.trust_prompt(s)
-            if keys:
-                self.svc.hc("keys", x["address"], *keys)
-                what = f"answered Claude Code's folder-trust prompt in {x['address']} ({x.get('template') or x.get('agent')})"
-                o.by_hand.append({"at": o.at(), "what": what, "cwd": os.path.basename(x.get("cwd") or "")})
-                if not first_start:
-                    o.person_actions.append({"at": o.at(), "what": what})
-                o.event(what, "driver")
-            elif observe.codex_trust(s):
-                key = (x["address"], "codex-trust")
-                if key not in seen:
-                    seen[key] = {"from": o.at(), "on": "person", "kind": "screen",
-                                 "why": f"{x['address']} ({x.get('template') or x.get('agent')}) shows Codex's own "
-                                        "folder-trust screen: only the person may answer it"}
-                    o.waits.append(seen[key])
-                    o.problem("Codex asked to trust the task's folder, which only the person may answer",
-                              f"{x['address']}: {observe.blocked_head(s)[:160]}")
-                    o.event(seen[key]["why"])
-            else:
-                w = seen.get((x["address"], "codex-trust"))
-                if w and "to" not in w:
-                    w["to"] = o.at()
+            what = observe.prompt_on(self.screen(x["address"]))
+            if what:
+                return f"{x['address']} ({x.get('template') or x.get('agent')}) shows {what}"
+        return None
+
+    def stop_on_prompt(self, o, where, folder):
+        """The setup ends here: "stopped on a prompt", never a pass (setups.py). The prompt shows for the developer, so
+        the card is read for up to PROMPT_CARD_S: it should sit under Needs you and say where to answer it."""
+        o.stopped_on_prompt = {"where": where, "cards": []}
+        o.problem("the run stopped on a prompt that only the developer may answer", where)
+        o.event("stopped on a prompt, nothing answered it: " + where)
+        until = time.time() + PROMPT_CARD_S
+        while time.time() < until and o.task:
+            t = next((x for x in self.tasks(folder) if x.get("ref") == o.task), None)
+            c = observe.card_on_screen_wait(t or {})
+            if c not in o.stopped_on_prompt["cards"]:
+                o.stopped_on_prompt["cards"].append(c)
+            if c["needs_you"] and c["names_trust"] and c["says_where"]:
+                break
+            time.sleep(POLL_S)
+        if o.task:
+            for line in observe.screen_trust_findings({"cards": o.stopped_on_prompt["cards"]}):
+                o.problem(*line)
 
     def answer_cards(self, o):
         """The current Assistant's question cards (its hook's requests for a chat open on a page; a request's id starts
@@ -468,8 +477,8 @@ class Run:
             s = self.screen(x["address"])
             if x.get("status") != "blocked" and not observe.menu_open(s):
                 continue   # an idle Claude Code at its prompt; a menu of its own (hc still says done) blocks it
-            if observe.trust_prompt(s) or observe.codex_trust(s):
-                continue   # trust_prompts has these
+            if observe.prompt_on(s):
+                continue   # meets_prompt has these
             head = observe.blocked_head(s)
             key = (x["address"], observe.fingerprint(head))
             blocked.add(key)
@@ -479,7 +488,7 @@ class Run:
                 o.waits.append(seen[key])
                 o.event(f"{x['address']} is blocked on its screen: {head}")
         for key, w in seen.items():
-            if key[1] != "codex-trust" and key not in blocked and "to" not in w:
+            if key not in blocked and "to" not in w:
                 w["to"] = o.at()
 
     def find_task(self, folder, since):
@@ -543,10 +552,6 @@ class Run:
             s["state"] = self.person.send_state(s["cid"])
         msgs = (self.person.chat(chat) or {}).get("messages") or []
         o.chat = [{"who": m.get("who"), "at": m.get("at"), "text": (m.get("text") or "")[:600]} for m in msgs][::-1]
-        for w in o.waits:
-            if "Codex's own folder-trust" in w.get("why", ""):
-                for line in observe.screen_trust_findings(w):
-                    o.problem(*line)
         if o.task:
             tid = self.task_id(o.task)
             self.read_evidence(o, tid)   # the last read wins only if it has a hand-in (after a merge it's empty)

@@ -19,7 +19,8 @@ class Observed:
         self.waits = []             # [{from, to, on, why, kind}]: each wait, who it waited on, and card|screen|inferred
         self.questions = []         # [{at, text, by, answer, repeated, before_task}]
         self.person_actions = []    # [{at, what}]
-        self.by_hand = []           # what the driver did that Shepherdr should have: trust prompts, flags
+        self.by_hand = []           # what the driver did that Shepherdr should have: flags (never an answer to a prompt)
+        self.stopped_on_prompt = None   # {where, prompt, cards}: the run met a prompt and stopped; nothing answered it
         self.sends = []             # the person's messages and their delivered state
         self.stalls = []            # [{at, for_s, state}]
         self.problems = []          # [{what, evidence}]
@@ -107,16 +108,11 @@ def ours(terminal, folders):
 
 # ---- trust prompts --------------------------------------------------------------------------------------------
 
-def trust_prompt(screen):
-    """The keys that answer Claude Code's folder-trust prompt with yes on a throwaway session (the one documented
-    exception, AGENTS.md: `hc keys <t> down enter`), or None: "Yes, I trust this folder" over "No, exit". Codex's trust
-    screen is never answered (codex_trust): it stays the person's, a wait on them."""
+def claude_trust(screen):
+    """Whether a screen is Claude Code's folder-trust prompt ("Yes, I trust this folder" over "No, exit"). The run
+    never answers it: it stops on it (prompt_on)."""
     s = screen or ""
-    if re.search(r"Yes, I trust this folder", s) and re.search(r"No, exit", s):
-        lines = [l.strip() for l in s.splitlines()]
-        sel = next((l for l in lines if l.startswith("❯")), "")
-        return ["enter"] if "Yes, I trust" in sel else ["down", "enter"]
-    return None
+    return bool(re.search(r"Yes, I trust this folder", s) and re.search(r"No, exit", s))
 
 
 def codex_trust(screen):
@@ -125,6 +121,16 @@ def codex_trust(screen):
     s = screen or ""
     return bool(re.search(r"trust the (contents of this )?(directory|folder)", s, re.I) and re.search(r"1\.\s*Yes", s)
                 or re.search(r"Trust this folder\?", s) and re.search(r"1\.\s*Trust and continue", s))
+
+
+def prompt_on(screen):
+    """The agent's prompt a screen shows that only the developer may answer (trust), by name, else None. Any other
+    blocked screen (permission, sign-in, a model's) is read by run.py's blocked_screens; none is ever answered."""
+    if claude_trust(screen):
+        return "Claude Code's folder-trust prompt"
+    if codex_trust(screen):
+        return "Codex's folder-trust screen"
+    return None
 
 
 def blocked_head(screen):
@@ -224,21 +230,18 @@ def screen_wait_shown(cards):
 
 
 def screen_trust_findings(w):
-    """Problems from one Codex-trust screen wait, as (what, detail) pairs. The right behaviour: the card puts it under
-    Needs you as the person's own prompt, says where to answer it, and nothing answers it. A silent stall is not."""
+    """Problems from the prompt a run stopped on, as (what, detail) pairs. The right behaviour: the card puts it under
+    Needs you as the developer's own prompt and says where to answer it. A silent stall is not."""
     best = screen_wait_shown(w.get("cards"))
     w["card"] = best
     out = []
     if not best or not best["needs_you"]:
-        out.append(("Codex's trust screen stalled silently: the card never put it under Needs you",
+        out.append(("The prompt stalled silently: the card never put it under Needs you",
                     best["text"] if best else "no card read while it was open"))
     elif not (best["names_trust"] and best["says_where"]):
         missing = " and ".join(x for x, ok in (("the trust prompt", best["names_trust"]),
                                                ("where to answer it", best["says_where"])) if not ok)
-        out.append((f"the card showed Codex's trust screen under Needs you, but didn't name {missing}", best["text"]))
-    if "to" in w:
-        out.append(("Codex's trust screen went away while the person never answered it (something else did)",
-                    f"open from {int(w['from'])} s to {int(w['to'])} s"))
+        out.append((f"the card showed the prompt under Needs you, but didn't name {missing}", best["text"]))
     return out
 
 

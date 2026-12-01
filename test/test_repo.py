@@ -1101,3 +1101,18 @@ class ClosedSets(unittest.TestCase):
                 f.write("\n")
             allowed = now
         self.assertEqual(now, allowed, "fewer raw compares now: write the file again (see ClosedSets)")
+
+
+class E2ERunnerAnswersNoPrompt(unittest.TestCase):
+    """The end-to-end runner never presses a key in, or types into, an agent's terminal (a prompt stops the run:
+    fork/e2e/README.md, "No prompt is ever answered")."""
+
+    def test_no_hc_keys_or_send_in_the_runner(self):
+        found = []
+        d = os.path.join(ROOT, "fork", "e2e")
+        for name in sorted(os.listdir(d)):
+            if name.endswith(".py"):
+                with open(os.path.join(d, name), encoding="utf-8") as f:
+                    found += [f"{name}:{n}" for n, line in enumerate(f, 1)
+                              if re.search(r"""hc\(\s*["'](keys|send|type)["']""", line)]
+        self.assertEqual(found, [], "the runner answers a prompt: it must stop on it instead")
