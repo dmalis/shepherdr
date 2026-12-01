@@ -1,0 +1,7 @@
+{
+  "reviewed.tasks.0.review": "Review results told as recorded (#775): the worker's own `reviewed --report \"No findings\"` gives no verdict, so the task list no longer calls it passed (review_slots.reviewers: \"No findings\" only for a recorded pass)",
+  "told-ready.tasks.0.review": "Review results told as recorded (#775): the same report with no verdict, still no pass once ready",
+  "ready.tasks.0.review": "Review results told as recorded (#775): the same report with no verdict, still no pass once ready",
+  "checks.tasks.0.review": "Review results told as recorded (#775): the same report with no verdict, still no pass while its checks run",
+  "accept.tasks.0.review": "Review results told as recorded (#775): the same report with no verdict, still no pass at its Accept"
+}

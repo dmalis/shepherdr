@@ -1774,7 +1774,8 @@ class FlowCheck(unittest.TestCase):
     def test_one_review_round(self):
         e = self.said("reviewed", '"Fix the login": review round 1 of 1 recorded for commit <sha> (task/fix-the-login in ')
         self.assertEqual(e["sends"], [])
-        self.assertEqual(self.row("reviewed").get("review"), "passed")
+        # dmalis/shepherdr#775: the worker's own "No findings" is no verdict, so the list never calls it passed
+        self.assertIsNone(self.row("reviewed").get("review"))
 
     def test_ready_opens_the_pull_request(self):
         e = self.said("ready", '"Fix the login" is ready: pull request #1, https://github.com/flow/shop/pull/1.')
