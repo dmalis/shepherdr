@@ -527,18 +527,24 @@ each a row under Advanced,
 so each can be read, changed and undone by talking like any other. A default that lives only in the app moves to the
 schema: Ask me after's 5 is in `web/shared/ask-after.ts:10` alone.
 
-**Add: three settings, one record and two fields.**
+**Add: two settings, one record and two fields.**
 
 | What | Why |
 |---|---|
 | Brief review before start (#618) | One key and one hold in the Start gate, not a new path |
 | Presets (#603) | A named set of values, applied as one change with one undo |
-| A task agent's permission mode (Feedback c5baf01346) | The person can't choose it today |
 | The standing answers: what the person said not to ask again | A record beside the changes, not a key ([the card](#the-card-approve-deny-or-dont-ask-again)) |
 | Where a value comes from (#602), and enforced or advice (#588) | Two fields of every schema row, not settings |
 
-**Looked at and not added:** a merge method switch and snooze lengths. Nothing the person said or the run found
-asks for either.
+**Looked at and not added:**
+
+- **A merge method switch and snooze lengths.** Nothing the person said or the run found asks for either.
+- **A task agent's permission mode** (Feedback c5baf01346, "isn't a setting"). It is one already: Settings ›
+  Agents, the Tasks row's picker, has Permissions, and one task takes `add|edit|start --permission`
+  (docs/settings.md, "Permissions"). What the Feedback met is that it is hard to find: it sits inside a picker,
+  and no agent can read or propose it. The schema gives that existing key its row, so `setting get` answers it,
+  What applies here shows where its value comes from, and it changes by talking like any other. Nothing new is
+  stored.
 
 ### Solution: one command over Effective settings
 
@@ -600,6 +606,48 @@ on its own. So:
   difference is recorded as "changed outside Shepherdr", so the history has no gap.
 - **A sync is a change too.** `merge3`'s result is written through the same path, as one change per key it took from
   the other machine, `by: sync:<machine>`. Each line has its own id, so two machines' records never double one.
+
+**A change owed to running agents can't be lost between the save and the send.** The record is the debt, so no
+second store has to agree with it:
+
+- **A change line owes one `deliver`,** under the id `setting:<subject>:<key>:<rev>`. It says so itself, with
+  `owes: "tell"`. The message's body is rebuilt from the line alone: the old and the new value, where, and who.
+- **When `deliver` has returned, a second line says so:** `{"told": "<change id>", "at": …}`. `deliver` writes
+  its own row before its first try (communication.md's slice 4), so from then on Delivery finishes it alone.
+- **The reconciliation on read hands over what is still owed.** Every line that owes and has no `told` line is
+  given to `deliver` again, under the same id. The tick reads settings on every pass, so this happens within one
+  pass of a restart. The same id twice sends once (communication.md's rule for every id), so a stop after
+  `deliver` and before the `told` line costs nothing.
+- **Who gets it is worked out at the hand-over,** not at the change: the agents running then whose value changed.
+  One started after the change read the new value in its brief, and Delivery never types a revision an agent
+  already has.
+- **A line that failed owes nothing,** and neither does a line from before Delivery carries settings
+  (communication.md's slice 13): `change` writes `owes` only from then on, so that slice's first run replays no
+  history.
+- **Its tests,** at `change`'s interface, with Delivery's in-memory adapter:
+  - stop the process after the file is saved and before `deliver`. After a restart and one read, each running
+    agent the change applies to has the message once, and the record has one change line and one `told` line;
+  - stop it after `deliver` and before the `told` line: still once.
+
+**Which value a running task runs on.** Each schema row says it, in a field `while_running`: `brief` (the task
+keeps what its brief said until it ends) or `live` (it follows Settings). `effective` answers by it: for a `brief`
+key on a running task the value is the brief's, `source` is its brief, and `kept_from` says where that came from.
+
+- **Five keys are kept today, and stay kept:**
+  - Review and Review rounds (`brief_review`, #750 and #527: a running task's round cap follows its brief, not
+    the live setting; fork/specs/review-risk-final-check.md);
+  - When review isn't fully green, the Ask me first items and Ban risk (`landing.keep`, `landing.py:165-174`:
+    "what its brief said holds while it runs, a later change is for tasks added later").
+- **Why they stay:** the brief is what the agent was told. A gate that enforced another value than the brief
+  says breaks the brief's promise, which is the failure #527 fixed.
+- **Every other key's answer is read from the code when the schema is written** (step 1), never chosen anew. A
+  key the engine reads from Settings on each pass is `live`. What a start fixed (the agent, its model and
+  effort) changes at that agent's next start.
+- **A change to a kept key changes no running task's value.** So it owes those tasks' agents no message. It is
+  told to the project's Assistant, and to the agents of tasks whose value did change. A running task's page
+  says the value it runs on, "kept from its brief", and what Settings says now.
+- **Making a kept key live is the person's,** key by key: it changes what a running task's brief promised.
+  communication.md's decision 5 (a setting changed while tasks run) doesn't do it by itself.
 
 **Undo turns back one change, and only the last one to that key there.**
 
@@ -737,7 +785,7 @@ and an undo travel as messages. It landed while this plan was being rechecked. T
 | Thing | Whose | How |
 |---|---|---|
 | The change's record | This plan's: `settings-changes.jsonl`, written by `change` with the file, under the file's lock | One record per change. communication.md's `setting` row is the message about it, not a second journal |
-| Telling running agents | communication.md's: one `setting` message, with a mark per agent | `change` calls `deliver` once its record and the file are written. The message's id is `setting:<subject>:<key>:<rev>`, from the record |
+| Telling running agents | communication.md's: one `setting` message, with a mark per agent | `change` calls `deliver` once its record and the file are written. The message's id is `setting:<subject>:<key>:<rev>`, from the record. The record line is the debt: one with no `told` line is handed over again at the next read, under the same id |
 | The proposal | Both: one line in the record, and one `proposal` message with the same id | The message is what Needs raises and the card shows. The line is what `answer` applies |
 | The card's tap | communication.md's `settle`, which calls `answer` | `answer` is applied once per proposal id, then the message closes. A crash between the two is finished at the next read: a proposal the record says is answered gets settled |
 | Don't ask again | This plan's standing answer | A line in the record, shown at the setting's row and lifted there. Not a key of the settings file |
@@ -759,6 +807,13 @@ again "a setting of its own". Here the record is the Settings module's:
 
 Nothing the person sees differs: one card, three answers, each undone from Settings. communication.md's next edit
 takes this in ([deep-modules.md](deep-modules.md#what-communicationmd-settled)).
+
+**A second difference: which value a running task runs on.** communication.md says what Shepherdr itself enforces
+"follows the live value by construction (#527)". #527 went the other way: a running task keeps its brief's
+round cap, and four more keys are kept the same way today
+([above](#solution-one-command-over-effective-settings)). Its rule for who is told ("each running worker and
+reviewer whose effective value changed") is right as it stands once `effective` answers per key: a change to a
+kept key changes no running task's value. Its next edit takes this in too.
 
 ### Files
 
@@ -809,14 +864,26 @@ The same work as deep-modules.md's candidate 7's six slices, as this plan's six 
 2. `effective` in the engine, then `config --json` and the app's rows from it. The mirror files go.
 3. The revision, the lock and the record, with one writer of the settings file, and `setting get|list|history`,
    read-only.
-4. `change`, `answer` and the one rule. The proposal card and its three answers ride on Needs' `override` source
-   (Needs steps 4 and 5) and on communication.md's slice 13.
+4. `change`, `answer` and the one rule, with the card. A proposal is a line in the record that `change` raises as
+   a need (Needs, source `override`). The card and its three answers are drawn from that need (Needs steps 4
+   and 5), and `answer` clears it. This step waits on nothing in lane C: until slice 13 a change reaches the
+   Assistants as today (`settings_pass`), and no running task.
 5. `setting set|undo|do` for agents, with the person's command record.
 6. [The lean list](#the-settings-lean), key by key. A key that nothing reads can go as soon as slice 1's test
    exists.
 
 Steps 1 and 2 are candidate 7's slices 1 to 3, step 3 its slice 4, steps 4 and 5 its slice 5, and step 6 its
 slice 6.
+
+**Then communication.md's slice 13, and only it, changes how these travel.** It is the communication lane's, and
+comes after step 4 and after its own slice 7 (`settle`):
+
+- the change's debt is paid through `deliver`, to running agents too;
+- the proposal becomes a `proposal` message with the record line's id, and Needs raises the card from it;
+- the card's tap goes through `settle`, which calls `answer`.
+
+Nothing the person sees changes in it. Step 4 never waits for slice 13, and slice 13 waits only for step 4, so
+neither lane holds the other.
 
 ### Nothing that risks a ban
 
@@ -842,7 +909,8 @@ upstream cost.
 | Lane B (the engine's decisions), first | **Part 2 steps 1 and 2:** the schema for every key, `effective`, `config --json`, the app's rows | Needs' rule, the Review ledger and both gates read settings. Read-only first changes nothing anyone sees |
 | Lane B, after the Merge gate | **Part 2 step 3:** the revision, the record, one writer, `setting get|list|history` | The gate's holds read `effective` by then, so the writers can move without a decision moving |
 | Lane C (the communication core), after Delivery | **Part 1 step 1:** the Working together switch, checked on the receiving side | #593's first slice: the switch exists before any ask can start work. Its row comes from the schema |
-| Where the lanes meet, with Needs steps 4 and 5 | **Part 2 step 4:** `change`, `answer`, the one rule, the card and its three answers | Needs' Level 2 must exist for the card, and `communication.md` says how it and its undo travel |
+| Where the lanes meet, after Needs steps 4 and 5 | **Part 2 step 4:** `change`, `answer`, the one rule, the card and its three answers | Needs' Level 2 must exist for the card. It waits on nothing in lane C |
+| Lane C, after Part 2 step 4 | **communication.md's slice 13,** not this plan's: the `setting` message to running agents, the proposal as a message, the tap through `settle` | The one slice that changes how a change and a proposal travel. It needs `change`, `answer` and the record first |
 | After that | **Part 1 steps 2 to 4:** the project ask's record, its needs, another machine | After the switch, Delivery and Needs' levels. The vision's first line |
 | After that | **Part 2 step 5:** `setting set|undo|do` for agents, the person's command bound to one change | After `change` and the card exist |
 | After that | **Part 1 step 5:** pushback and the one question | The question needs Needs' Level 2 |

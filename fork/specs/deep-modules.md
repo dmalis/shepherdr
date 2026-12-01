@@ -70,6 +70,11 @@ switch (#800, #809), messages held while a dialog is open, and On hold and the A
 Needs you (#756). The end-to-end run was done twice ([#813](https://github.com/dmalis/shepherdr/pull/813)): four of
 its six setups still fail. This section says what that changes. The rest of the file is corrected in place.
 
+**Two commits, not one.** The run tested main at `c3d83a022`. This plan was read against main at `ef09bd4af`, five
+commits later: Ban risk's Off value (#809), the iPhone app's screen (#812), the milestone rule (#811), the run's own
+report (#813) and communication.md (#814). None of the five was run end to end, and none changes how a message is
+delivered.
+
 ### What changed in the plan
 
 | Module | Still true | What the recheck changed |
@@ -115,8 +120,8 @@ settled here.
    - **Recommended: the list in [agentic.md](agentic.md#the-settings-lean), about 15 keys out of about 75.** They
      are retired, duplicated by a plugin switch, ignored since 3.2, or the old way of something the rebuild
      replaces. Eight landing switches stay, shown as one group that hides what the Merge switch makes moot. Added:
-     brief review before start (#618), presets (#603), a task agent's permission mode, and the list of what the
-     person said not to ask again.
+     brief review before start (#618), presets (#603), and the list of what the person said not to ask again. A
+     task agent's permission mode is not added: it is a setting already, and the plan makes it easier to find.
    - Or: keep every key and only add the declaration. Nothing gets leaner.
 5. **What does "Don't ask again" mean on a proposal's card?**
    - **Recommended: "no, and don't propose this setting here again".** It keeps the person's value, and covers that
@@ -126,10 +131,35 @@ settled here.
      lets an agent change that switch without the person. Not recommended: it turns "an agent proposes, the person
      applies" into a setting.
 6. **Does anything the end-to-end run found get a fix before its module is rebuilt?**
-   - **Recommended: no.** None stops all work, and the order puts the modules behind most of the run's failures
-     first. Each finding is listed with its module [below](#open-issues-and-feedback-the-module-each-waits-for).
+   - **One finding has two rules that disagree, and only the person can say which holds.** In the run's diagnostic
+     the person's "Is it running?" showed as went while Claude Code's own dialog held the Assistant. It never
+     reached the Assistant, and the task stayed in To do (9b5130b555).
+     - The rebuild's plan on #774 says: "if E2E reproduces a lost or doubled message, a narrow Delivery fix comes
+       first."
+     - The core freeze, written on #774 later the same day, says no task patches the core's areas, messages among
+       them, until each module is rebuilt. Its one exception is "something that stops all work right now". This
+       kept one task from starting. It didn't stop all work.
+     - The tested commit, `c3d83a022`, already had the earlier narrow fix for this (messages held while a dialog is
+       open, #785). The run met it behind another dialog. Nothing since then changes it.
+   - **Recommended: the narrow Delivery fix first, for this one finding, as #774's plan says.** A message shown as
+     went that never arrived is the failure the plan named ahead of time, and the person can't see it happen. The
+     fix: a message isn't shown as went while any dialog of the agent's own is open; it is held, shown as waiting
+     with why, and typed when the dialog closes. Its test is kept by the rebuild: communication.md's table of
+     findings names it already (the marks, "Delivered needs evidence").
+   - Or: the freeze as written. It waits for Delivery's slices in lane C. The case for that: #785 was already a
+     narrow fix for this, and missed a dialog.
+   - **For everything else the run found: recommended no.** None stops all work, and the order puts the modules
+     behind most of the run's failures first. Each finding is listed with its module
+     [below](#open-issues-and-feedback-the-module-each-waits-for).
    - Or: the smallest fix now for the reused branch name (b5ed400be7) and the reviewer's sandbox (e3cd812d49), each
      with a must-keep test in its module's section.
+7. **Does adding a task start it?**
+   - **Recommended: no, as today.** A plain `add` leaves the task in To do, and nothing starts it. Work is given
+     out by one command that says so (`add --start`), and a To do row says "Not started" and who added it, so a
+     task added and forgotten is plain to see ([6. Start gate](#6-start-gate)). The run met that five times in six.
+   - Or: every `add` starts unless it is told to wait. A forgotten start can't happen at all, but adding becomes
+     permission to start: a task the person or the Assistant notes for later would need a "not yet" each time, and
+     a missed one starts work nobody asked for.
 
 ### Settled here, without the person
 
@@ -139,8 +169,10 @@ settled here.
 - **The Review ledger starts from `landing.result`** (`landing.py:257`), which already answers passed, must fix,
   unreviewed or off for a commit. The other copies fold into it.
 - **The run's "start nudge" is the Start gate's.** In five of six setups the Assistant added a task and never
-  started it (f073dac835). `add` and `start` are two commands, and a task between them is nobody's. The gate gets a
-  start intent on every task ([6. Start gate](#6-start-gate)).
+  started it (f073dac835). `add` and `start` are two commands, and a task between them is nobody's. A start
+  intent is recorded when work is authorized, giving work out becomes one command (`add --start`), and a To do row
+  says "Not started" and who added it ([6. Start gate](#6-start-gate)). A plain `add` stays inert: whether it
+  should start is decision 7.
 - **The status rule and "is it merged" are built inside Needs and the Merge gate,** not as modules of their own.
 - **Two names in [agentic.md](agentic.md#the-recheck-2026-12-01):** an ask between projects is `project-ask` in
   every command, since "ask" already means four things; and the settings' write side takes the person's answer to
@@ -364,7 +396,7 @@ Readers never decide Needs you again from task status, raw labels or settings.
 | Field | What it holds |
 |---|---|
 | `id` | The source's own key, stable for one round of one thing: `prompt:<chat>:<prompt>`, `wait:<wait id>`, `hold:<reason>:<task>:<head>[:<generation>]`, `override:<request id>`. For a message that wants something (a question, a hand-up, a proposal), the id is its message's id (communication.md). Each hold has its own reason in the id: `landing.policy` (`landing.py:1015-1048`) can put a vision hold and a proof hold on one head, and they are two needs. On hold adds its own generation. A new round (a new head, a new wait generation) gets a new id, so it is new to the person. This is PagerDuty's `dedup_key` and Opsgenie's alias. Where `projectAttention` already has an id for the same thing (`wait:<id>`, a prompt's id), the record keeps it, so the `sent` records in `alerted.json`, phone tags and links stay valid. Any id that does change is migrated in the ledger before push moves to it |
-| `source` | One of a closed list: `prompt`, `hands`, `ask`, `wait`, `hand-up`, `review`, `hold`, `override`, `alert`, `triage`, `schedule`, `machine`, `chat`, and from communication.md `message` (a message Not delivered, or Not yet confirmed with no safe way to send it again) and `stall` (an agent or a mark past a limit that only shows). A `hold` names its reason: `vision`, `ask-first`, `ban-risk`, `proof`, `merge-accept`, `on-hold`, and since the recheck `review` (no review speaks for this commit: none ran, the reviewer was refused or skipped, or the commit moved; `landing.py:271-281`), `base-moved` (`landing.py:1140-1144`), `main-red` (`main_breaks.hold`) and `launch` (`launch_gate.py`). A quiet hold is still a need: it is Level 1, so "what does this task wait for" has one answer. A test fails on a source the rule doesn't name |
+| `source` | One of a closed list: `prompt`, `hands`, `ask`, `wait`, `hand-up`, `review`, `hold`, `override`, `alert`, `triage`, `schedule`, `machine`, `chat`, and from communication.md `message` (a message Not delivered, or Not yet confirmed with no safe way to send it again) and `stall` (an agent or a mark past a limit that only shows). A `hold` names its reason: `vision`, `ask-first`, `ban-risk`, `proof`, `merge-accept`, `on-hold`, and since the recheck four for review, never one: `review-refused` (a reviewer was refused by its provider and nobody waived it), `review-skipped` (a reviewer was skipped on the person's word), `review-without` (handed in without review on the person's word; all three from `landing.person_hold`, `landing.py:299-311`) and `review-not-green` (the rounds are used, and a must-fix is left or the last fix is unreviewed). `ask-first` covers a named item, a reviewer that gave no Ask me first line, and no verdict for this commit (`landing.py:312-319`). Then `base-moved` (`landing.py:1140-1144`), `main-red` (`main_breaks.hold`) and `launch` (`launch_gate.py`). A quiet hold is still a need: it is Level 1, so "what does this task wait for" has one answer. A test fails on a source the rule doesn't name |
 | `subject` | What it is about: a task, a space, a chat, a schedule or a machine. A hand-up over several tasks keeps them all in one record, and `needsOf` gives it back for each of them |
 | `owner` | Worked out by the rule, never written by a source: the Assistant (Level 1) or the person (Level 2) |
 | `level` | Worked out by the rule: 1 or 2 |
@@ -440,7 +472,7 @@ file, the same way `layout.py`'s paths are shared today, so there is no mirror t
 
 | In order | When | Level | Owner |
 |---|---|---|---|
-| 1 | `source` is one of the person's four: `prompt` (trust, permission, sign-in); `hold` for the person's own Accept (`vision`, `ask-first`, `merge-accept`, `proof`, `on-hold`, and `ban-risk` and `review` when their switch leaves them to the person); `override` that only the person may approve; `hands` | 2 Needs you | The person |
+| 1 | `source` is one of the person's four: `prompt` (trust, permission, sign-in); `hold` for the person's own Accept (`vision`, `ask-first`, `merge-accept`, `proof`, `on-hold`, `review-refused`, `review-skipped`, `review-without`, and `ban-risk` and `review-not-green` when their switch leaves them to the person); `override` that only the person may approve; `hands` | 2 Needs you | The person |
 | 2 | The Assistant handed it up (`up: asked`) and hasn't taken it back (`settled`); its `deadline` (Ask me after) passed on a record of an action, never a statement; or no Assistant is running in its space (`up: no-shepherdr`) | 2 Needs you | The person |
 | 3 | It is a decision, and the repo's settings don't let the Assistant settle it: Who decides is you (`tasks.decides`, `who_decides.py`). A guidance ask (`shepherdr-task ask` under Who decides = you) is not a decision: it stays the Assistant's (`who_decides.py:14-23`) | 2 Needs you | The person |
 | 4 | Anything else | 1 With Shepherdr | The Assistant |
@@ -455,8 +487,12 @@ on its own raises nothing.
   person's. My Assistant decides: row 4, the Assistant's, unless the Assistant answered hold, another of the
   person's items is named with it, or the decision is still open (`landing.ban_flags`, `:351`). Off: no need is
   raised. The first plan had it always the person's.
-- **`review` follows When review isn't fully green** (`tasks.review_not_green`). Ask me: row 1. Decides: the
-  Assistant's, or the person's by Who decides (row 3). Merge anyway: no need is raised.
+- **`review-not-green` follows When review isn't fully green** (`tasks.review_not_green`). Ask me: row 1.
+  Decides: the Assistant's, or the person's by Who decides (row 3). Merge anyway: no need is raised.
+- **The three other review holds follow no switch.** `review-refused`, `review-skipped` and `review-without`
+  are row 1, the person's, whatever that switch says, Merge anyway too. `landing.person_hold` asks them apart
+  from it today (`landing.py:299-311`): nobody judged all of the change, so only the person may merge it. An
+  earlier draft of this recheck had one `review` reason for all four, which Merge anyway would have silenced.
 - **`base-moved`, `main-red` and `launch` are never the person's by themselves.** They are row 4, quiet, and reach
   the person only through row 2.
 
@@ -561,6 +597,9 @@ reaches both.
   - a question card and a typed ask stay pinned until answered;
   - a guidance ask under Who decides = you stays the Assistant's;
   - a statement never escalates on its deadline.
+- **A case from Codex's review of the recheck:** with When review isn't fully green set to Merge anyway, a
+  reviewer refused by its provider, a skipped reviewer and a hand-in without review each still give one
+  Level 2 need, the person's, with its own reason. Only `review-not-green` gives none.
 - **Must-fix cases the person hit on 2026-12-01, one test each, at the interface:**
   - **A reply's words raise nothing** (Feedback d712b176f6). A snapshot whose Assistant ended its turn with "when
     something goes up to you, I'll say so" and no question card gives no need, no red dot and no "asks you" row.
@@ -906,8 +945,16 @@ the message. What follows is the first plan's, kept as that spec's starting poin
     (the pull request, its checks and the base, read once by the caller's port). It writes nothing.
   - `hold` is `{reason, owner, words, until}`. The holds are one ordered list inside the module, each a small
     function. A new hold is one entry. The order is the list's.
-  - `land(s, t, view, by)` is the only thing that merges: it calls `decide`, merges through the GitHub port, and
-    writes the landing record. Every path (ready, the tick, the queue, Merge, Accept, a folder merge) calls it.
+  - `land(s, t, view, by)` is the only thing that merges. Every path (ready, the tick, the queue, Merge, Accept, a
+    folder merge) calls it. Its order is fixed, and it is today's (#730, `merge_guard.py:172-201`):
+    1. `decide`. Anything but go ends here.
+    2. The landing record is written, on the task and in the pull request's description.
+    3. The task list is saved, so the record is on disk.
+    4. Only then the merge, through the GitHub port, bound to the commit `decide` read.
+    - A record that can't be written, in either place, or a list that can't be saved, is a hold: nothing merges,
+      and the hold says which write failed. A merge is never on GitHub without its record.
+    - A stop between step 3 and step 4 leaves a record and no merge. The next `land` decides again and merges
+      under the same record.
   - It asks the Review ledger for `covers_head`, and never reads `t["reviews"]`.
   - It owns `merged(t)` (candidate 9).
   - A hold whose owner is the person is raised as a need by the caller's one line (Needs, source `hold`). The card
@@ -919,6 +966,9 @@ the message. What follows is the first plan's, kept as that spec's starting poin
   - Locality: a hold is added, reordered or switched off in one list.
   - Leverage: ready, the tick, the queue, the card and the Assistant's "merge them for me" get one answer.
   - Tests: a verdict table over (settings, task, view), with no `patch(`. `test_landing.py` has 70 today.
+  - **Gate tests for the record's order,** on the in-memory GitHub adapter: a description that can't be written
+    gives a hold and no merge; so does a task list that can't be saved; and a stop after the save and before the
+    merge leaves one record, which the next `land` merges under without writing a second.
 - **Dependencies:** GitHub is a true external: one port, with `gh` and an in-memory adapter (candidate 10).
   `decide` itself is in-process.
 - **Slices:**
@@ -966,19 +1016,46 @@ the message. What follows is the first plan's, kept as that spec's starting poin
     never started it, and told the person its worker would do it (f073dac835). The run's stand-in for the person had
     to ask "Is it running?". `add` and `start` are two commands (`commands.py:117`, `:666`), and the template tells
     the Assistant to run both. A task left between them is `todo`: the same state as one the person said not to
-    start yet. Nothing owes it a start, and nothing says so.
+    start yet. Nothing on the task says which of the two it is, who added it, or that nothing will start it.
 - **Solution:** `launch_gate.py` grows into the Start gate, keeping its shape:
-  - `may_start(s, subject, at) -> None | Hold(why, owner, until)`, where `subject` is a task, a schedule or a
-    reviewer slot. It is asked right before every automatic start or fire, and by the person's own Start too, which
-    gets the hold as words and may go on.
-  - It owns one ordered list: the plugin and the switch being on, pause, the provider stop, Triage's refusal,
-    predecessors, room on the machine, a taken branch, archived.
-  - **Every task has a start intent, recorded when it is added:** now, after named tasks, at a time, or held, with
-    who holds it and why. `add` records "now" unless told otherwise, and the gate's pass starts whatever may start.
-    "Add it, don't start it yet" is a hold with an owner. A `todo` with no intent can't exist, so a forgotten second
-    command can't strand a task.
+  - `may_start(s, subject, at, by) -> None | Hold(why, owner, until)`, where `subject` is a task, a schedule or a
+    reviewer slot. It is asked right before every start or fire. `by` is the person only when the call is their
+    own (their shell or the app, as `launch_gate.person()` tells today), never an agent's, the Assistant's too.
+  - It owns one ordered list: a start intent, the plugin and the switch being on, pause, the provider stop,
+    Triage's refusal, predecessors, room on the machine, a taken branch, archived.
+  - **A start intent is recorded when work is authorized, never when a task is added.** An ordinary `add` leaves
+    the task in To do, inert, as today (`commands.py:152`). To do is where work is kept for later, and adding to
+    it permits nothing. VISION.md's "From talk to work" says when work starts: on the Start card, on "Go", or at
+    once with Understand first off. None of them is an add.
+    - The intent is `{when: now | at a time | after named tasks, by, at}`. What authorizes the work writes it:
+      `start`, `add --after` and `add --at` (as today, #54), a schedule's run, the person's Start card.
+    - The gate's pass starts only a task that has one. A task with none is never started on Shepherdr's own.
+  - **Giving work out is one command that says so:** `add --start` adds the task and records "now" in the same
+    write. The template's two commands become one, and nothing can be forgotten between them. A plain `add` still
+    means "not yet".
+  - **A To do task says what it is.** Every task records who added it. Its row says "Not started", who added it and
+    when. `add` answers its caller the same in words: added, not started, nothing will start it. In the run the
+    Assistant said "its worker will do it" about a task nothing would start; with this it is told otherwise in the
+    command's own answer.
+  - **What lifts a hold, and what the person's own Start may go past.** It keeps today's releases and adds none:
+
+    | Hold | Lifted by |
+    |---|---|
+    | No start intent | What authorizes the work, as above. Never the gate's own pass |
+    | The provider's stop | Only the person's own Start, Resume, Restart or message, for exactly that launch. A newer stop holds again. Never an agent's call (`launch_gate.py:13-15`, #754) |
+    | Its time | The time, or `start --now` |
+    | The tasks it comes after | Their merge. A new `start` goes past one that ended without merging (#745). `--now` goes past all of them, only when the person asked (`templates/assistant.md:133`) |
+    | Room on the machine | Room, or a second `start` of the queued task (`commands.py:721-724`) |
+    | Archived | A `start` puts it back in its list (#706) |
+    | The Schedules switch, a plugin that is off, a paused schedule | The person turns it on or resumes it. No Start goes past it |
+    | Brief review before start (#618), once built | The brief's review being answered. Only the person's own Start goes past it |
+    | A taken branch, a done task, an agent already running, Triage's refusal | Nothing: the start fails with its words, and the task stays as it was |
+
   - A Hold whose owner is the person raises a need (Needs, row 3). A quiet one is a Level 1 need, so the card can
-    say why a queued task isn't starting (#745, #727).
+    say why a queued task isn't starting (#745, #727). A To do task with no intent raises none: it waits for
+    nothing.
+  - **Whether `add` should start by default is the person's** ([decision 7](#decisions-for-the-person)). This plan
+    assumes no.
   - **Not in it:** "did the brief arrive, did the agent start". The brief travels as the agent's last argument
     (`launch.py:1363-1364`), and nothing asks whether it arrived. Agent state answers that from herdr-core's own
     `first_message` and `wait` ([what herdr-core already offers](#what-herdr-core-already-offers)).
@@ -986,12 +1063,15 @@ the message. What follows is the first plan's, kept as that spec's starting poin
     `queues.queue_reason` as a second reading of the queue.
 - **Benefits:** a new reason to hold is one entry. The #757 shape (one fix, three paths, then a fourth) can't
   happen. Brief review before start (#618) becomes one entry and one setting, not a new path. And the Assistant
-  runs one command to give work out, not two.
+  can give work out with one command, not two, while a plain `add` stays what it is today.
 - **Dependencies:** in-process, plus herdr-core for "room on the machine" (the port, candidate 10).
 - **Slices:**
-  1. The start intent: `add` records it, the gate's pass starts what may start, and the template's two commands
-     become one. Its test: a task added with no second command starts; one added as held doesn't, and says who holds
-     it.
+  1. The start intent: `start`, `add --start`, `add --after` and `add --at` record it, the gate's pass starts only
+     what has one, and the template's two commands become one. Its tests:
+     - a task added with a plain `add` stays in To do through any number of passes, and its row says "Not started"
+       and who added it;
+     - one added with `add --start` starts with no second command;
+     - an agent's `start` of a task under a provider's stop is held, and the person's own starts it.
   2. One hold per pull request, in the list's order, each with the paths that asked it on their own deleted in the
      same change.
   3. The guard test grows from the provider stop to every hold.
@@ -1055,7 +1135,8 @@ if something like this happens. And of course I need a way to undo this."
     communication.md's: a change is one `setting` message, a proposal one `proposal` message. The record of the
     change is this module's ([what communication.md settled](#what-communicationmd-settled)).
   - **Leaner:** about 15 keys go, three pairs fold into one switch each, the landing switches show as one group,
-    and three settings are added. The list is the person's to settle ([decision 4](#decisions-for-the-person)).
+    and two settings and one record are added. The list is the person's to settle
+    ([decision 4](#decisions-for-the-person)).
   - Deleted: the mirror files, the per-switch row components' own values and words, the second setter, the engine's
     own writes to `settings.json`, and `core/settings.js`'s older words for Merge.
 - **Benefits:** a new switch is one declaration and, when it changes a decision, one line in the module that
@@ -1068,9 +1149,12 @@ if something like this happens. And of course I need a way to undo this."
   2. `effective` in the engine. Each module's rebuild swaps its own reads, so this slice is the ledger's, the
      gates' and Needs' first step too.
   3. `config --json`, and the app's rows from it. The mirrors go.
-  4. One writer of `settings.json`, with the change record.
-  5. `setting get|list|set|history|undo`, the proposal card and Don't ask again, after Delivery, with
-     communication.md's slice 13 (settings travel).
+  4. One writer of `settings.json`, with the change record, and `setting get|list|history`.
+  5. `change`, `answer`, the proposal card and Don't ask again, on Needs alone (after Needs steps 4 and 5); then
+     `setting set|undo|do` for agents. It waits on nothing in lane C.
+     - communication.md's slice 13 (settings travel) follows this slice, and is the only one that changes how a
+       change and a proposal travel: through `deliver` and `settle`. It is the communication lane's.
+     - Neither waits on the other in a loop: this slice needs no Delivery, and slice 13 needs this slice.
   6. The lean list, key by key, each removal with the test that nothing read it.
 - **Upstream cost (history):** high: settings.py 43, service/settings.ts 26, next.ts 21, assistant_settings.py 14,
   and the call sites spread through upstream files. It was why this module came last.
@@ -1192,7 +1276,7 @@ moves. And everything else reads one of them.
 | **A. What the person sees** | Needs step 1 (the rule, the record, `needsOf` as an adapter), then step 2 (readers) | `web/shared/needs.ts` and the readers, all TypeScript | The person's ask; the run's wrong cards are its readers |
 | **B. The engine's decisions** | Split first; the settings declaration and `effective`; the Review ledger; the Merge gate with `merged(t)` | `settings.py`, the review files, `landing.py`, `merge_guard.py` and the holds' files | Each reads the one before: the ledger's `allowed`, the gate's `covers_head` |
 | **C. The communication core** | communication.md's [fifteen slices](communication.md#build-order): the kinds file, Agent state from events, alerts as rows; then Delivery (the outbox, the send gate, conversations and `settle`, the page, other machines). Then the Start gate's holds | communication.md names them | The Start gate needs "did it start" and "is the machine busy". Its first slice, the start intent, needs neither and follows the split in lane B |
-| **Then, where the lanes meet** | Needs step 3 (the sources raise and clear); the settings' write side and its card; Needs steps 4 and 5 with the status rule | `needs.py`, one line in each source | Each source's module is rebuilt by then, and a question has one way to travel |
+| **Then, where the lanes meet** | Needs step 3 (the sources raise and clear); Needs steps 4 and 5 with the status rule; the settings' write side and its card; then communication.md's slice 13 (settings travel) | `needs.py`, one line in each source | Each source's module is rebuilt by then, and a question has one way to travel |
 
 **Does Codex's earlier order still hold?** It was: Needs first, read-only; then Agent state and the Review ledger;
 then the communication core. Mostly yes.
@@ -1265,6 +1349,12 @@ per shared concern").
   - The `setting` message's row then holds who was told and each mark, never the value's history.
 - **What communication.md's next edit takes in:**
   - its three-step order becomes "Settings' `change` writes its record and the file, then calls `deliver`";
+  - its crash test (a stop after the file is saved) is answered by the record's own debt: a change line with no
+    `told` line is handed to `deliver` again at the next read, under the same id;
+  - its line that what Shepherdr enforces "follows the live value by construction (#527)" is turned round: #527
+    kept the brief's round cap, and five keys are kept from the brief while a task runs;
+  - its slice 13 says "after the Settings module": that is after this plan's settings slice 5, which needs no
+    Delivery;
   - Approve becomes `settle` calling Settings' `answer`, applied once per proposal id;
   - Don't ask again is a standing answer in Settings' record, shown at the setting's row and lifted there, not a
     key.
@@ -1438,7 +1528,7 @@ labels and the rows' own details.
 | **Review ledger** | f103e3023c (an old wait's answer read as a new round); 332620aef9 (more rounds on a Ready task start nothing); 55827a4047, 6301d655a2 (the wake when a reviewer finishes); ca50445618 (a tests-only commit re-asks the review decision); 1d6d0967e6 (`reviewed` and a body file); 55156c029f (review results as recorded, leftovers); af32945ac3 (a brief against the review rules) |
 | **Merge gate** | feecd36181, b3535275c9 (the person's yes that couldn't merge); 7f15f549fb, c88f9221af (a ban-risk landing asked again); 9f4d8116cb (no checks counts as passed); 48a74a6a95, e72be575f1, 7afd5e2b0a (a red main, leftovers); d9b74a3530 (merge points); 3b59f642a2 (the Ban risk switch's fixes not reviewed again); 8c7837d51a (a second pull request on one head) |
 | **Start gate** | f073dac835 (the run's: a task added and never started); fa28acf5fd (four races after the launch check); 84c91b1f39 (started before the run it follows had merged); 2980437cff (asks that touch the same core start side by side); 5d4bfc70dd (Codex trusts task folders, leftovers); 59716b61f4 (idle for an hour behind a hung test run) |
-| **Effective settings** | b0927c19df, 75d872badf (settings reset to defaults); 98fb34576b (a Base branch for a project without git); c5baf01346 (the permission mode isn't a setting); 032d45878b (Build to last, leftover); 58ae1efa8c (no card for an Assistant to propose a switch); 30f8cda57e (a Backup agent row nothing acts on); cd986bab0b (the app's yes can't be told from an agent with the service's token) |
+| **Effective settings** | b0927c19df, 75d872badf (settings reset to defaults); 98fb34576b (a Base branch for a project without git); c5baf01346 (the permission mode is a setting, and hard to find); 032d45878b (Build to last, leftover); 58ae1efa8c (no card for an Assistant to propose a switch); 30f8cda57e (a Backup agent row nothing acts on); cd986bab0b (the app's yes can't be told from an agent with the service's token) |
 | **The communication core** | d2f18a23ab, 9b5a2eead7, dab79b0ab5, 35ab48e91f, 8915de1c15, 04165f33bc, b02cd0b2a5, and the run's 6782222e63 and 9b5130b555 |
 
 **Outside the core, so not held by the freeze:** the 64 open issues in "5 · Roadmap". Eleven of them touch a
