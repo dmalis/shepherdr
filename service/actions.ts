@@ -820,7 +820,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     if (!r || !b.job.startsWith("b:") || !(await r.stopJob(b.job.slice(2)))) throw new Error("It isn't running any more.");
     return { ok: true };
   }
-  else if ((b?.type === "close" || b?.type === "delete" || b?.type === "archive" || b?.type === "reopen" || b?.type === "follow-up" || b?.type === "task-resume" || b?.type === "schedule" || b?.type === "task-start" || b?.type === "task-move" || b?.type === "task-rename" || b?.type === "task-urgent" || b?.type === "task-handup-settled" || b?.type === "task-queue-checked" || b?.type === "task-decide" || b?.type === "task-override") && typeof b.chat === "string") {
+  else if ((b?.type === "close" || b?.type === "delete" || b?.type === "archive" || b?.type === "reopen" || b?.type === "follow-up" || b?.type === "task-resume" || b?.type === "schedule" || b?.type === "task-start" || b?.type === "task-move" || b?.type === "task-rename" || b?.type === "task-urgent" || b?.type === "task-handup-settled" || b?.type === "task-queue-checked" || b?.type === "task-decide" || b?.type === "task-review-more" || b?.type === "task-override") && typeof b.chat === "string") {
     // a task's row menu: its chat key is "<task>/worker" (or 2.1's "/Agent")
     const t = compat.taskOf(b.chat.split("/")[0]);
     if (!t) throw new Error("That task isn't here any more.");
@@ -984,6 +984,17 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       let out: any = null;
       try { out = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't go through." };
+      return { ok: true };
+    }
+    // dmalis/shepherdr#730: an On hold task's card, One more review round: the person's own round (review-more), as
+    // their Accept would merge it. shepherdr-task runs with no terminal here, so it is the person's; from an agent's
+    // terminal review-more refuses (overrides.kind: "agent")
+    case "task-review-more": {
+      const { ref, folder, machine } = taskOf(b);
+      const r = await task(["review-more", ref], folder, machine);
+      let out: any = null;
+      try { out = JSON.parse(r.stdout); } catch {}
+      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "No round was added." };
       return { ok: true };
     }
     // dmalis/shepherdr#617: the person's yes or no to a change an agent asked for on a task (shepherdr-task override)

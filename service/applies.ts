@@ -165,6 +165,14 @@ export function taskFacts(task: any): Omit<TaskSettingFacts, "repo"> {
   if (wait) out.mergeWait = wait;
   // dmalis/shepherdr#730: On hold, out of Ready: its card stays, for the person's Accept or close
   const held = t.state === "ready" && !t.merged ? word(onHoldLine(t), 200) : undefined;
-  if (held) { out.onHold = held; out.onHoldNext = ON_HOLD_NEXT; }
+  if (held) {
+    out.onHold = held; out.onHoldNext = ON_HOLD_NEXT;
+    // its card leads with the hold: its why whole, its lines kept (the heading is the first, the rest under it)
+    const h = obj(t.on_hold);
+    const why = typeof h.why === "string" ? h.why.trim().slice(0, 600) : "";
+    if (why) out.onHoldWhy = why;
+    // a review round the person added since it went On hold (review-more from its card): the card says so
+    if (num(h.at) && (Array.isArray(t.round_grants) ? t.round_grants : []).some((g: any) => obj(g).by === "person" && (num(obj(g).at) ?? 0) >= h.at)) out.onHoldRound = true;
+  }
   return out;
 }

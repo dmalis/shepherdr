@@ -9,7 +9,7 @@ import { definePlugin, getState, go, has, type Command, maximize, sideHidden, mi
 import { confirm, openDialog, openForm, openMenu } from '@client/overlay.tsx'
 import { AgentField, pickFor, PickSummary, reportedPick, useCatalog, type Pick } from '@client/picker.tsx'
 import { edge } from '@client/resize.ts'
-import { ActBtn, ActError, Btn, Cnt, cx, Empty, Hd, useSayOnChange, I, IB, MenuGroup, Row, useCardActs } from '@client/ui.tsx'
+import { ActBtn, ActError, Btn, type CardActs, Cnt, cx, Empty, Hd, useSayOnChange, I, IB, MenuGroup, Row, useCardActs } from '@client/ui.tsx'
 import { waiting } from '@client/pending.ts'
 import { filterCountWords, LAST_KNOWN, lastKnownSaid, withoutLeft } from '@client/states.ts'
 import { copyText } from '@client/copy.ts'
@@ -42,7 +42,7 @@ import { ReviewerHeldCard } from './reviewer-held.tsx'
 import { UrgentMark, UrgentTag, UrgentWord, urgentRows } from './urgent.tsx'
 import { explainAt, explainHeld, HeadRing } from './marks.tsx'
 import { urgentFirst } from '@shared/urgent.ts'
-import { readyWords } from '@shared/ready-words.ts'
+import { holdWords, readyWords, type HoldChoice, type HoldWords } from '@shared/ready-words.ts'
 import { needsCount } from '@shared/view.ts'
 import { moreActions, needsWords } from '@shared/needs-open.ts'
 import { cantCheck, tierLabel } from '@shared/needs-words.ts'
@@ -368,7 +368,8 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
   const [, bump] = useState(0)
   const Tile = registry.views.tile
   // its buttons answer at once and wait together (pending.ts): Mark as done holds until the server's state moves on
-  const acts = useCardActs(`review:${t.id}`, `${tstate(t)}|${t.status ?? ''}|${t.mergeFailed ?? ''}|${t.visionHeld?.head ?? ''}${t.visionHeld?.base ?? ''}`)
+  // (an On hold card's One more review round settles when its round shows on the task: onHoldRound)
+  const acts = useCardActs(`review:${t.id}`, `${tstate(t)}|${t.status ?? ''}|${t.mergeFailed ?? ''}|${t.visionHeld?.head ?? ''}${t.visionHeld?.base ?? ''}|${t.settings?.onHoldRound ? 'r' : ''}`)
   // fork #596: a merge seen going before the link went may be over by now: said as last known, nothing turning
   const past = useLastKnown()
   if (!snap) return null
@@ -409,14 +410,24 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
   // what its agent said with ready: the short summary up top, its details folded under it (an older, too long summary
   // keeps its first sentence and folds the rest)
   const said = saidWords({ summary: t.summary ?? ev?.summary, details: t.details ?? ev?.details }) as { summary: string; details: string }
+  // dmalis/shepherdr#730: On hold: the hold leads, then its choices (HoldChoices); what its agent said stays the evidence
+  const hw = holdWords(t)
   return (
-    <div className="card rvcard" data-card={`review:${t.id}`}>
+    <div className={cx('card rvcard', hw && 'holdcard')} data-card={`review:${t.id}`}>
       {ctx === 'chat' && <span className="t tw"><StatusIcon t={t} time="none" /><KindName t={t} name={t.name} /></span>}
       {/* the decision first, then why it waits for you (dmalis/shepherdr#29); what its agent said follows as evidence */}
-      <span className={ctx === 'chat' ? undefined : 't'}>{rw.ask}</span>
-      {t.waitsWhy && <span className="s">{t.waitsWhy}</span>}
-      {/* fork #730: On hold is Working, so no waitsWhy: its why and next step from its facts */}
-      {!t.waitsWhy && t.settings?.onHold && <span className="s">{t.settings.onHold.replace(/[.\s]+$/, '')}. {t.settings.onHoldNext}</span>}
+      {hw ? (
+        <>
+          {/* the hold's first line is the question; the rest of its why under it, its own lines kept */}
+          <span className={cx(ctx === 'chat' ? undefined : 't', 'holdh')}>{hw.heading}</span>
+          {hw.rest && <span className="s holdr">{hw.rest}</span>}
+        </>
+      ) : (
+        <>
+          <span className={ctx === 'chat' ? undefined : 't'}>{rw.ask}</span>
+          {t.waitsWhy && <span className="s">{t.waitsWhy}</span>}
+        </>
+      )}
       {/* dmalis/shepherdr#616: the exact pair a vision hold is for; its Accept below sends it */}
       {t.visionHeld && <span className="s">{visionPairWords(t.visionHeld)}</span>}
       <span className="s">{ctx === 'chat' && t.work && <><WorkTag snap={snap} t={t} /> · </>}{where}</span>
@@ -447,9 +458,11 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
         </div>
       )}
       {t.mergeFailed && <span className="s c-red">{t.mergeFailed}</span>}
-      {later.has(t.id) && <span className="s">It stays under Needs you until you answer. Say what to change in the box below.</span>}
+      {!hw && later.has(t.id) && <span className="s">It stays under Needs you until you answer. Say what to change in the box below.</span>}
       {down ? (
         <span className="s">Can't reach {down.name}: this waits until the link is back</span>
+      ) : hw ? (
+        <HoldChoices t={t} hw={hw} acts={acts} merging={merging} past={!!past} />
       ) : (
         <>
           <div className="acts">
@@ -468,6 +481,44 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
         </>
       )}
     </div>
+  )
+}
+
+/** dmalis/shepherdr#730: an On hold card's choices, as a blocked merge offers them on GitHub and Linear: the safe one
+ *  first and primary (the one its why recommends, else One more review round), Merge anyway secondary with its risk
+ *  beside it, Close it, then the person's own words to Shepherdr. Each button says what it changes in a quiet line
+ *  beside it (under it in a narrow card). Every one is the person's own tap through the service, which runs
+ *  shepherdr-task as the person: from an agent's terminal review-more, accept and done are refused (overrides.kind). */
+export function HoldChoices({ t, hw, acts, merging, past }: { t: Task; hw: HoldWords; acts: CardActs; merging: boolean; past: boolean }) {
+  const run: Record<HoldChoice, () => Promise<string | null>> = {
+    review: () => attempt({ type: 'task-review-more', chat: taskChat(t) }),
+    merge: () => attempt({ type: 'accept', task: t.id, ...acceptPair(t) }),
+    close: () => attempt({ type: 'close', chat: taskChat(t) }),
+  }
+  const added = !!t.settings?.onHoldRound
+  return (
+    <>
+      <ul className="holdch" aria-label="What to do with it">
+        {hw.choices.map((c) => {
+          const line = `hold-${t.id}-${c.id}`
+          return (
+            <li key={c.id}>
+              {c.id === 'merge' && merging ? (
+                past ? <Btn aria-disabled data-past="" aria-describedby={line}>{LAST_KNOWN} · Merging</Btn>
+                  : <Btn className="busy" aria-disabled aria-busy aria-describedby={line}><I n="working" c="s16" />Merging…</Btn>
+              ) : (
+                <ActBtn acts={acts} id={c.id === 'merge' ? 'accept' : c.id} kind={c.primary ? 'pri' : undefined} busy={c.busy} disabled={merging || (c.id === 'review' && added)} run={run[c.id]} aria-describedby={line}>
+                  {c.label}
+                </ActBtn>
+              )}
+              <span className="s" id={line}>{c.recommended && <b>Recommended. </b>}{c.line}</span>
+            </li>
+          )
+        })}
+      </ul>
+      <ActError acts={acts} />
+      <button type="button" className="lk holdre" onClick={() => { go(t.place); replyToTask(t) }}>Or tell Shepherdr what to do, in your own words</button>
+    </>
   )
 }
 

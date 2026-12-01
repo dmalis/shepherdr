@@ -2173,6 +2173,10 @@ export interface TaskSettingFacts {
   onHold?: string
   /** fork #730: its next step, said under onHold on its card */
   onHoldNext?: string
+  /** dmalis/shepherdr#730: the hold's why, whole, as its Assistant wrote it: its card's heading is the first line */
+  onHoldWhy?: string
+  /** dmalis/shepherdr#730: the person added a review round since it went On hold (its card's One more review round) */
+  onHoldRound?: boolean
   /** its project's rows where its own space's older settings differ from the folder's first (settings.py repo_own) */
   applies?: AppliesRow[]
   /** its checkout when added; its base, set for it or its project's then */

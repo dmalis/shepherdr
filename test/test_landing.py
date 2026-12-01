@@ -342,6 +342,49 @@ class AnAgentCantAccept(Base):
             self.assertIn(landing.MERGE_ASK, landing.refused(self.store, self.task, argparse.Namespace(by_agent=True)))
 
 
+class OnHoldCardIsThePersons(Base):
+    """dmalis/shepherdr#730: an On hold task's card offers One more review round (the service runs review-more as the
+    person, from no terminal), Merge anyway (accept) and Close it. Only the person's own tap counts: from an agent's
+    terminal each is refused, here or sent on to another machine or a job."""
+
+    must_fix_used = ShepherdrDecides.must_fix_used
+
+    def setUp(self):
+        super().setUp()
+        self.must_fix_used()
+        self.decide("hold", "the fix changes what the login page promises")
+        self.assertIsNone(self.ready())
+        self.assertEqual(self.policy("auto"), "ask")
+        self.assertIn("at", self.task.get("on_hold", {}), "On hold, and when")
+
+    def add(self, labels, terminal):
+        env = {"HC_TERMINAL_ID": "w1"} if terminal else {}
+        with mock.patch.dict(os.environ, env, clear=False), \
+                mock.patch("shepherdr_task.feedback_page.in_agent_terminal", lambda env=None: terminal):
+            return commands.add_round(self.store, self.task, labels)
+
+    def test_an_agents_terminal_cant_add_the_cards_round(self):
+        for labels, terminal in (({}, True), ({"shepherdr.task": self.store.key(self.task)}, True),
+                                 ({"shepherdr.role": "reviewer"}, True), ({"shepherdr.role": "helper"}, True)):
+            with self.assertRaises(Fail, msg=f"{labels} {terminal}"):
+                self.add(labels, terminal)
+        self.assertNotIn("review_rounds_added", self.task, "no round was added")
+        # nor sent on to another machine or run as a job from there, where it would pass for the person's
+        with mock.patch("shepherdr_task.feedback_page.in_agent_terminal", lambda env=None: True):
+            for argv in (["--detach", "review-more", "T-1"], ["--on", "mini", "review-more", "T-1"]):
+                self.assertIsNotNone(overrides.refusal(argv), argv)
+
+    def test_an_agents_merge_anyway_or_close_is_refused_too(self):
+        self.assertIn("On hold", landing.refused(self.store, self.task, argparse.Namespace(by_agent=True)))
+
+    def test_the_persons_tap_adds_it_after_the_hold(self):
+        self.add({}, False)
+        self.assertEqual(self.task["review_rounds_added"], 1)
+        g = self.task["round_grants"][-1]
+        self.assertEqual(g["by"], "person")
+        self.assertGreaterEqual(g["at"], self.task["on_hold"]["at"], "its card says the round was added")
+
+
 class OldTasksAndRetiredKeys(Base):
 
     def test_a_task_briefed_before_keeps_its_old_path(self):
