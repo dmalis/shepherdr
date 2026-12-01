@@ -135,11 +135,13 @@ token, push subscriptions, media).
   supervisor everywhere. herdr-core keeps it as the `shepherdr-automations` terminal in the channel's own session
   (`hc run --keep`). `shepherdr-task scheduler --ensure` starts it, and from 5b it always does wherever Shepherdr is
   installed: today's "nothing at work here, no scheduler needed" exit goes, since the owner holds state whether or
-  not work runs. Three triggers call it, independent of the service: the install step after each install, every
-  thin client that finds no owner (before it would refuse a write), and the service's own round where one serves.
-  herdr-core itself stays under the channel's own supervision, which channels.md owns. Turned down: moving the
-  owner under systemd or launchd, which would give it two supervisors on a serving machine and none where no user
-  bus exists.
+  not work runs. `--keep` never re-runs a lost program (it leaves a shell), so `--ensure` is called by: the
+  install step after each install; every thin client that finds no owner, before it would refuse a write; and, so
+  an idle machine with no service and no client recovers, a per-user timer the installer sets on every machine
+  that runs `--ensure` each minute (a systemd user timer on Linux, a launchd agent's `StartInterval` on macOS).
+  The timer only calls `--ensure`; herdr-core stays the one place the owner runs, and itself stays under the
+  channel's own supervision, which channels.md owns. Turned down: running the owner under systemd or launchd,
+  which would give it two supervisors on a serving machine.
 - **When the owner is down:** herdr-core starts it again, and install health (layer 4) checks it. Reads fall back to
   the files, read-only (as reads take no lock today); a write is refused with words, never done around the owner.
   A down owner is visible, which two writers racing never were.
@@ -407,6 +409,10 @@ before it (#848's own words).
 - **channels.md is referenced here, not repeated,** and this plan relies on its phase 1 only: Insiders installs
   each merge, and its install step rolls back by install tag, running each store's down step
   ([Which way](#which-way-the-core-is-rebuilt)).
+- **Stable is frozen until the checkpoint** (the Assistant, 2026-12-01): no Stable install carries a rebuild
+  layer before the checkpoint's gates pass. The one exception is a fix the developer asks for: the fix alone,
+  cherry-picked onto Stable's own install tag (never a `main` tag that carries rebuild layers), announced, and
+  installed at night when no Stable task is working.
 - **Phase 2 comes later:** moving Shepherdr's own project into Insiders, promote and rollback across channels,
   designed after layer 5 and built beside layers 6 to 12. Until it lands, Shepherdr's own work, this rebuild among
   it, runs on Stable, and the checkpoint waits for it ([Part 5](#5-the-foundation-checkpoint)). Its design must
@@ -427,7 +433,7 @@ names six skills #853 adds to the repo. #853 merges before the first design note
 | # | Layer | Issue | Model, rounds | Needs first | Beside (no shared files) |
 |---|---|---|---|---|---|
 | 1 | Baseline, and the ratchet | #827 | Sonnet, 3 | — | 2, 3a |
-| R | [The runner](#the-runner-r) and the notes app | #850 (a task of its own) | Sonnet, 3 | #848 phase 1, 1 (its prompt-safe change: nothing) | 2, 3, 4 |
+| R | [The runner](#the-runner-r) and the notes app | #850 (a task of its own) | Sonnet, 3 | Its first part: nothing, before #848's switch-over. Its second: #848 phase 1, 1 | 2, 3, 4 |
 | 2 | The contract | #828 | Opus, 5 | — | 1, 3a, R, 4 |
 | 3 | Prepare the modules: 3a Needs read-only, 3b the split and the two ports, 3c Effective settings' read side, 3d the start intent | #829 | 3a Sonnet 3; 3b Sonnet 3; 3c Opus 3; 3d Sonnet 3 | 3a: —. 3b: 1's harness and ratchet. 3c, 3d: 3b | 3a with 1, 2. 3c with 3d |
 | 4 | Install health, and the logs | #846 | Sonnet, 3 | #848 phase 1's install step, 1 | 2, 3, R |
@@ -589,22 +595,23 @@ Each layer section below lists only what is its own. Every layer also:
 
 ### The runner (R)
 
-The first piece built once #848's phase 1 is live and layer 1 has merged, and before any layer switches anything
-over: a task of its own under #850, Sonnet, 3 rounds. **Its first pull request comes before that,** needing
-nothing: `fork/e2e`'s prompt-safe change (below), merged before anything runs the end-to-end setups
-automatically, #848's own rehearsal included.
+A task of its own under #850, Sonnet, 3 rounds, in two parts:
+- **R's first part needs nothing and comes before #848's switch-over,** which needs the notes app to exist (its
+  step 2): `fork/e2e`'s prompt-safe change (below), the notes app's two repos
+  ([Proving it in Insiders](#proving-it-in-insiders)) in the trusted test folder, and the developer's one trust
+  step. Nothing runs the end-to-end setups automatically, #848's own proof included, before it merges.
+- **R's second part** comes once phase 1 is live and layer 1 has merged, and before any layer switches anything
+  over: the use-case runner that works the notes app through Shepherdr's own commands and API, its daily schedule,
+  its cap and its watchdog (run outside the process under test); then the baseline assertions measured on the
+  baseline tag, with layer 1's flows as their numbers.
 
-- **Builds:** the notes app's two repos ([Proving it in Insiders](#proving-it-in-insiders)), the use-case runner
-  that works them through Shepherdr's own commands and API, its daily schedule, its cap and its watchdog (run
-  outside the process under test); then the baseline assertions measured on the baseline tag, with layer 1's flows
-  as their numbers.
 - **No prompt is ever answered by an agent or the runner** (the developer, 2026-12-01):
   - **The test projects avoid prompts by configuration.** The notes app's folders and `fork/e2e`'s test folders sit
     under one test folder that the agents' own configuration trusts. The developer sets that trust once, as R's one
     step for them. Shepherdr never trusts a folder for anyone (#285's road, layer 11).
   - **A prompt that appears anyway stops that run** (trust, permission, sign-in, a model's). The run's verdict is
     "stopped on a prompt", never a pass, and the prompt shows under Needs you as the developer's.
-  - **`fork/e2e`'s runner loses its key press on Claude Code's trust prompt** (R's first pull request), and its
+  - **`fork/e2e`'s runner loses its key press on Claude Code's trust prompt** (R's first part), and its
     README and its MVP judge say so: a run counts no answer to a prompt, by anyone, as part of a green task.
 - **The developer's own acts in a run** (U6's accept, U7's Resume, a setup's Accept) go only through the way the
   developer's own tools reach Shepherdr: a request from a process outside every agent's terminal, by
@@ -726,8 +733,10 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   - **A local process:** the socket is mode 0600 in the user's state folder. The owner reads the connecting
     process's id from the kernel (`SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS) and asks herdr-core which
     terminal runs it. That terminal's agent names the caller: `worker:<task>`, `reviewer:<task>` or
-    `assistant:<project>`. A process herdr-core places in no agent's terminal is `unplaced`: it may read, and may
-    write only what no rule reserves.
+    `assistant:<project>`. Then, by the approved slice 1 rule (#695's `caller.py`, below), the process's ancestry
+    from the kernel: one outside herdr-core's family, the developer's own shell, is `developer`, so their
+    person-only commands keep their authority; one in herdr-core's family but no agent's terminal, or whose
+    ancestry can't be read, is `unplaced`: it may read, and may write only what no rule reserves.
   - **The web adapter, with no new step for the developer** (the developer turned down a passkey and any extra
     sign-in, #274; slice 1 of the open #695's `app-yes-gap.md` is the approved boundary, moved into the owner):
     - **The owner knows its web adapter** by the same kernel evidence: the connecting process is the pid in the
@@ -758,9 +767,11 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   only the owner writes (a CLI write with the owner down is refused, never done around it); a caller of another Unix
   user is refused; a process in a worker's terminal is that worker whatever it passes; a request with the data
   folder's token is never the developer, a request through the page is, and a process posing as the service is
-  `unplaced`; each task command's permission holds through the owner as it did through the CLI; **the owner killed
-  comes back** through herdr-core and serves writes within its design note's deadline, on a task-only throwaway
-  machine (no service) and on a serving one; on an empty task-only install with no owner running, the first
+  `unplaced`; the same person-only command is accepted from the developer's own shell and refused from an agent's
+  terminal; each task command's permission holds through the owner as it did through the CLI; **the owner killed
+  comes back** with no client and no service: on an idle task-only throwaway machine, the owner killed and then
+  herdr-core restarted (leaving a shell), the timer brings it back and a scheduled start runs, with no command
+  typed; the same on a serving one; on an empty task-only install with no owner running, the first
   `shepherdr-task add` starts it and its write succeeds; **the rollback after writes:** with the
   owner having accepted task changes on a populated throwaway copy, the rollback and its down step
   ([Which way](#which-way-the-core-is-rebuilt)) take it back to the previous install tag, that tag's code reads
@@ -807,6 +818,14 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   migrator and change log, the outbox and `deliver`, every message an envelope, proven by one real Delivery write
   through a reader (task D, slices 3 and 4); the conversation store joins the owner's daily backup (SQLite's online
   backup). Deletes the `shepherdr.alert` label and its four writers.
+- **In this order, by two rules:**
+  - **The reader ships before the writer** (expand, then contract): the first pull request reads and shows alert
+    rows (two pending at once, one with no terminal) beside the old label, and is installed in Insiders before the
+    new writer is switched on. That install is the rollback target, so a downgrade after writes still shows both
+    alerts and their Clear works.
+  - **Layer 7's live proof stops at the durable write and a reader.** Typing a message into an agent's terminal
+    needs layer 6's adapter and layer 9's send gate, so slice 4's "reaches the agent after recovery" is proven in
+    layer 9; until then, today's send path types.
 - **Interface:** Delivery's `deliver(id, kind, to, body, re)` and `state(id)`; Needs' `raise` and `clear` for
   alerts. A storage port: the SQLite adapter, written only by the owner, and an in-memory one; the service reads
   through the owner, or read-only with `bun:sqlite`, as [the bridge rule](#the-bridge-rule) decides on this flow.
@@ -820,8 +839,9 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
 - **Proof:** two alerts at once both survive; a crash before the commit and one after it before the wake, replayed
   once; an id reused with other contents refused; an interrupted import runs again and changes nothing; an overflow
   past its age limit leaves every delivery and authority as it was and shows its count and cause; **the rollback
-  after writes:** after the store has accepted messages, the switch turned off and then the rollback with its down step
-  to the previous install tag both lose none (the store's down step tested from a populated copy); a backup made
+  after writes:** after the store has accepted messages and two pending alerts (one with no terminal), the switch
+  turned off and then the rollback with its down step to the reader's install tag both lose none, and both alerts
+  still show and clear (the store's down step tested from a populated copy); a backup made
   with `Connection.backup()` restores and readers reset. Numbers: the answer flow's commit time. Cheap end-to-end run.
 - **Libraries:** the standard library's `sqlite3`, rollback journal first (WAL only if layer 1 or 12 measures
   reader waits), migrations by `PRAGMA user_version` and numbered steps. dbmate and sqlite-migrate considered (a
@@ -844,6 +864,11 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
 - **Two parts, two starts:** the ledger and the gate's decisions start once 3b and 3c land, beside layer 5. The
   holds only the developer may clear (#750, #747, the vision hold) switch over only after 5b's `caller()`, and
   their proof (an agent's clear refused, the developer's accepted) runs then; until that, today's clearing holds.
+- **The exact base is held at the merge, by GitHub:** `land` keeps `--match-head-commit` for the head, and a
+  project with landing on has its base branch's "Require branches to be up to date before merging" rule on, so
+  GitHub itself refuses a merge whose base moved after the gate's last read. Where the rule is off, `decide`
+  returns a hold naming it ("the base isn't pinned at the merge"), never a merge. Test: the base advanced after
+  the final read is refused by GitHub, held, and read again.
 - **Must add (#832):** rounds by facts, not wording; `could-not-run` uses no round and never reads passed or must
   fix; the round cap on the ledger, changed only by a recorded act; a decision lapses only for the changed range,
   keyed by reviewed range; the review packet carries every amendment and refuses a cut; research tasks' rounds
@@ -894,7 +919,9 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   stays Not yet confirmed. For settlement, its interface and its shadow only, since nothing moves to it here: two
   answers at once through `settle`, one wins, a reconnect returns the same; slice 7's review-result and
   landing-pair cases on stub ledger ids and a stub `carries`; the shadows' differences each explained. A live
-  answer's delivery is layer 10's proof, with the cutover. Numbers: the send flow. Cheap end-to-end run.
+  answer's delivery is layer 10's proof, with the cutover. Layer 7's slice 4, behind this gate: a message the
+  outbox held through a crash reaches its agent once after recovery, or stays Not yet confirmed with no resend
+  where its outcome can't be read. Numbers: the send flow. Cheap end-to-end run.
 - **Libraries:** none: herdr-core's `terminal.send --if idle` is the gate, and one own backoff helper per language
   (p-retry, tenacity considered: a dependency for ten lines).
 
@@ -913,8 +940,12 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   receiving machine fences both temporary paths, as `service/settings-keeper.ts` fences `.host-tmp` today, so a raw
   write fails before it touches the file (a peer on this layer sends its whole sync, not only the authority keys,
   to the receiving machine's service, which applies it there, so it needs neither path), and the warnings line names the peer as too old to sync settings with;
-  settlement stays off on a machine with such a peer linked until the fence is live there. The other keys' writer
-  stays for layer 17. Then `may_settle` against live authority, and **settlement's cutover, as layer 9 pins it:**
+  settlement stays off on a machine with such a peer linked until the fence is live there. **The settings file's
+  revision comes here, not in layer 17,** at its smallest: a counter in the file, raised by every save, and the
+  store's copy of the authority keys records the counter it was written with. Recovery after a crash compares the
+  two and refuses settles until the copy matches the file. **Every whole-file writer** left until layer 17
+  (`service/settings-keeper.ts` among them) takes the same lock and writes the authority keys as the file holds
+  them under that lock, never from its own earlier copy. The other keys' writer stays for layer 17. Then `may_settle` against live authority, and **settlement's cutover, as layer 9 pins it:**
   every answer path to `settle`, the wait record's open waits migrated, the tray, voice and Radar to `needsOf`,
   all in one switch. Then live policy applied, covered questions settled, durable marks published; keyed reconciliation, the stall display and repair
   counts; the token rules' filter, coalescing and references with the budget replay (tasks G, H, I; slices 8 and
@@ -934,7 +965,7 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   before the save, or after it under the new value, or is refused, never after the save under the old value; the
   same holds when the revocation arrives by the settings sync from another machine (a synced revocation, run on two
   throwaway cores); a Stable peer's whole-file write against an Insiders receiver (two throwaway cores, one on each channel's tag) fails at the fence and leaves the
-  file and the store's copy as they were; a crash between the save and its copy refuses settles until the copy is written; a guard test
+  file and the store's copy as they were; a crash between the save and its copy refuses settles until the revisions match; the settings keeper saving a stale whole file while Who decides changes keeps the new value; a guard test
   in `test/test_repo.py` fails on any authority-key write outside the boundary; settlement's cutover: every open
   wait of a populated copy migrated and answerable once, no answer path left writing the old record, the three
   readers' shadows clean before the switch, and then, live through the new path, a card and a typed ask stay
@@ -1243,8 +1274,8 @@ tests, that grows task by task.
 - **Where it lives:** its own private GitHub repo on the developer's account, never this one, worked only in
   Insiders, which runs only on the Linux dev machine.
 - **It is a real project:** it keeps its history. The daily tasks work its real repo, and only they move its main.
-- **Who creates it:** the runner (R), the first piece of the rebuild that needs it, as a step of its own. R comes
-  after #848 and layer 1, and before any layer switches anything over.
+- **Who creates it:** the runner's first part ([R](#the-runner-r)), before #848's switch-over, which needs it;
+  R's second part runs it once phase 1 is live and layer 1 has merged.
 - **Its second project,** for the cross-project ask (U5): R adds it with the first, as the lightest way the use
   case stays real (the API as a project of its own, say).
 - **Its models:** workers and its Assistant on the lightest model that completes the use cases (R's design note
@@ -1285,9 +1316,13 @@ on a throwaway core:
 - the scratch store's disk is filled;
 - the link between two throwaway cores is dropped.
 
-**The verdict:** one durable record, and exactly one effect for every action that was committed and eligible,
-even after a retry: never lost, never applied twice. An action that was never committed has no effect, and its
-caller is told so.
+**The verdict:** one durable record for every committed action, even after a retry, and then, by what can be
+known:
+- **Where the outcome can be recovered** (a receipt, the session log, the store): exactly one effect, never lost,
+  never applied twice.
+- **Where it can't** (a lost receipt with an unreadable transcript, communication.md's retry rule): a durable Not
+  yet confirmed, shown with its cause, and no automatic resend.
+- An action never committed has no effect, and its caller is told so.
 
 **Shadow mode**, GitHub's Scientist pattern ([Scientist](https://github.com/github/scientist)):
 - **How it runs.** A layer's new code reads a real install's state read-only and computes its decisions beside the
