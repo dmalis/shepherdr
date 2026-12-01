@@ -1,7 +1,7 @@
 // A fictional day for the demo (bun web/demo/serve.ts): Sam, the machines mac-mini, vm, studio and pi, the spaces
 // shop, blog, notes and garden-app. Nothing here is real; it fills the same shapes the service sends, so every screen can be
 // looked at, and compared with the design, without a single agent running.
-import type { Automation, Catalog, Chat, Config, MachineLimits, Message, Place, Question, SettingRow, Snapshot, StallWait, Task, InboxItem, FeedbackList, TriageBatchItem, TriageView } from '../shared/types.ts'
+import type { Automation, Catalog, Chat, Config, MachineLimits, Message, PersonAsk, Place, Question, SettingRow, Snapshot, StallWait, Task, InboxItem, FeedbackList, TriageBatchItem, TriageView } from '../shared/types.ts'
 import { demoFacts, outOfFileSlots } from './machine-facts.ts'
 import { RADAR_SHEPHERDR, radarDay, radarTriage } from './radar.ts'
 import * as CW from '../../core/checks-wait.js'
@@ -598,7 +598,20 @@ const pinsDay = (s: Snapshot, stopped: boolean): Snapshot => ({
     ...['SHOP-21', 'SHOP-25', 'SHOP-24'].map((id) => ({ id: 'attention', chat: `${id}/worker`, place: P.shop, task: id, at: NOW - 6 * min, text: PINS[id]!.report!.msg, assistantFirst: true as const }))],
 })
 
-export function snapshot(mode: 'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' = 'normal'): Snapshot {
+// dmalis/shepherdr#756, ?case=personask: #shop's Assistant asked two things with shepherdr-task alert --ask and kept
+// answering its tasks: which way to take the checkout (its recommendation first), and one to answer in its own words
+export const PERSON_ASKS: PersonAsk[] = [
+  { id: 'pa-ship', q: 'Ship the new checkout today, or wait for the payment review?', place: P.shop, at: NOW - 34 * min,
+    why: 'Its checks pass. The review of the card form is still open, and Friday’s sale starts tomorrow.',
+    choices: ['Ship today, the review follows', 'Wait for the review', 'Ship it behind a switch'] },
+  { id: 'pa-sku', q: 'Should product search also match SKUs?', place: P.shop, at: NOW - 12 * min, why: 'Search results show in about 80 ms now, down from 400. Matching SKUs adds about 10.' },
+  // answered while the space's Assistant wasn't running: kept for it, a quiet card (review of #756)
+  { id: 'pa-kept', q: 'Publish the spring post on Monday or Tuesday?', place: P.blog, at: NOW - 50 * min, sent: { at: NOW - 6 * min, text: 'Tuesday, after the newsletter' } },
+]
+const personAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: PERSON_ASKS })
+
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' = 'normal'): Snapshot {
+  if (mode === 'personask') return personAskDay(snapshot('normal'))  // dmalis/shepherdr#756
   if (mode === 'pins' || mode === 'pinstop') return pinsDay(snapshot('normal'), mode === 'pinstop')
   if (mode === 'asks') return asksDay(snapshot('normal'))
   if (mode === 'stalls') return stallsDay(snapshot('normal'))

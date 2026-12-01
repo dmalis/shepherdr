@@ -69,6 +69,24 @@ def delivered(items):
         _change(GOING, GOING_MS, drop=marks)
 
 
+def drop_sent(held):
+    """dmalis/shepherdr#756: held_pass, first: a held message whose mark is already recorded as sent went to its agent,
+    and only the held list's save after that failed. It goes from the held list, so it is never sent twice."""
+    sent = _read(SENT)
+    if not sent:
+        return
+    for addr, items in list(held.items()):
+        if not isinstance(items, list):
+            continue
+        keep = [x for x in items if not (isinstance(x, dict) and x.get("mark") in sent)]
+        if len(keep) == len(items):
+            continue
+        if keep:
+            held[addr] = keep
+        else:
+            held.pop(addr)
+
+
 def state(marks):
     """{mark: "held" | "sent" | "lost"}. Read without a lock (each file is replaced whole): the held list and the ones
     going first, since held_pass writes a mark as sent before the held list it took it from is saved, take_kept writes

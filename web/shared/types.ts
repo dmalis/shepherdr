@@ -1680,6 +1680,32 @@ export interface Snapshot {
   triage?: TriageView
   /** the quiet stall view (plugin stalls, dmalis/shepherdr#488): installs recorded as held. None while it is off */
   stalls?: { held: StallHeld[]; waits?: StallWait[] }
+  /** dmalis/shepherdr#756: the Assistants' own open questions to the person (shepherdr-task alert --ask), each a card
+   *  under Needs you that never holds its Assistant's turn (web/shared/person-asks.ts) */
+  personAsks?: PersonAsk[]
+}
+
+/** dmalis/shepherdr#756: one open question of a space's Assistant's (shepherdr_task/person_ask.py), as the service
+ *  reads it from its task list. Its answer goes back to that Assistant as one news line. */
+export interface PersonAsk {
+  /** its id, with its machine before it (machine:id) for another machine's: a re-ask keeps it */
+  id: string
+  /** the question, one line */
+  q: string
+  /** why, a line or two */
+  why?: string
+  /** up to four answers, the Assistant's recommendation first */
+  choices?: string[]
+  /** the space it was asked in (a place id) */
+  place: string
+  /** asked at (ms) */
+  at: number
+  /** asked again with new words at (ms) */
+  again?: number
+  /** answered, its delivery not confirmed yet: on its way to a busy Assistant (`waiting`), its hand-over failing and
+   *  retried (`retrying`, never said as the Assistant stopped), or kept until one runs
+   *  there again. Not counted: nothing is the person's to do */
+  sent?: { at: number; text: string; waiting?: true; retrying?: true }
 }
 
 /** One of Triage's yes cards: a draft it holds until you say (another machine's or space's words, or a privacy
@@ -1866,6 +1892,8 @@ export interface FeedbackList {
 
 export type Action =
   | { type: 'plugin'; plugin: string; method: string; input?: unknown; cid: string }
+  /** dmalis/shepherdr#756: the answer to an Assistant's own question card: its words, bound to the card's revision */
+  | { type: 'person-ask'; ask: string; rev?: number; text: string }
   /** read every machine's plan limits again, unless they were read a moment ago */
   | { type: 'limits-check' }
   | { type: 'voice-check' }

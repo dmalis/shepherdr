@@ -16,6 +16,8 @@ import { checksWait } from "../core/checks-wait.js";
 import { isUrgent } from "../web/shared/urgent.ts";
 import { taskFacts } from "./applies.ts";
 import { reviewerHeld } from "./reviewer-held.ts";
+import { readAsks } from "./person-asks.ts"; // dmalis/shepherdr#756
+import type { PersonAsk } from "../web/shared/types.ts";
 // dmalis/shepherdr#42: checks' words without the time left (" · about 8 min", " · almost done")
 const sansLeft = (w: unknown) => (typeof w === "string" ? w.replace(/ · (about \d+ min|almost done)$/, "") : w);
 import { FIND } from "../core/chat-log.js";
@@ -81,7 +83,7 @@ export class Model {
   private settleTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** Told each build: what the screen's snapshot is made from (compat.ts). */
-  onBuild: ((b: { spaces: any[]; sections: any[]; rows: any[]; machines: string[]; known: { name: string; state: string; why?: string }[]; automations: any[] }) => void) | null = null;
+  onBuild: ((b: { spaces: any[]; sections: any[]; rows: any[]; machines: string[]; known: { name: string; state: string; why?: string }[]; automations: any[]; personAsks?: PersonAsk[] }) => void) | null = null;
 
   /** The service's shared document (the spaces, the person's pins and the sidebar's groups and order). */
   doc: () => Record<string, any> = () => ({});
@@ -508,6 +510,8 @@ export class Model {
     // each list's schedules (shepherdr-task auto), with the folder and machine they belong to
     const automations = lists.flatMap((l: any) => (Array.isArray(l.automations) ? l.automations : []).map((a: any) => ({ ...a, folder: l.folder, machine: l.machine ?? null, list: l.name })));
     const known = this.unread.size ? this.known.map((k) => (k.state === "connected" && this.unread.has(k.name) ? { ...k, state: "connecting" } : k)) : this.known;
-    this.onBuild?.({ spaces, sections: bar.sections, rows, machines: this.machines, known, automations });
+    // dmalis/shepherdr#756: the Assistants' own open questions (service/person-asks.ts)
+    const personAsks = readAsks(lists);
+    this.onBuild?.({ spaces, sections: bar.sections, rows, machines: this.machines, known, automations, personAsks });
   }
 }

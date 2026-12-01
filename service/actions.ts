@@ -29,6 +29,7 @@ import { exec } from "./model.ts";
 import { FIND } from "../core/chat-log.js";
 import { spawn } from "./spawn.ts";
 import { askRecap } from "./recap.ts";
+import { answerAsk } from "./person-asks.ts"; // dmalis/shepherdr#756
 import { tipCopied } from "./trust-tip.ts";
 import { visionPairArgs } from "../web/shared/vision-changes.ts";
 import { feedback } from "./feedback.ts";
@@ -895,6 +896,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       if (r.code !== 0 || out?.error) throw new Error(out?.error || r.stderr.trim() || "shepherdr-task accept failed");
       return out ?? { ok: true };
     }
+    case "person-ask": return answerAsk(b, task);
     case "task-resume": {
       // an ended task's Resume: shepherdr-task starts its agent again on its session
       const { ref, folder, machine } = taskOf(b);

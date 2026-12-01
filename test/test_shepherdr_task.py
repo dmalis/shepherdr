@@ -23375,13 +23375,24 @@ class AskingThePerson(unittest.TestCase):
         for words in ("question tool", "AskUserQuestion", "shows under Needs you", "never only in plain chat words",
                       "reply bubbles don't replace it", "optional choices too", "once everything is done"):
             self.assertIn(words, asking.TEXT)
+        # dmalis/shepherdr#756: the card that never holds the Assistant's turn, whenever any task is open; the question
+        # tool only when nothing else runs; a Codex Assistant always the card
+        for words in ('shepherdr-task alert "<the question>" --ask --choice "<your recommendation>"', "While any task is open",
+                      "It returns at once", "one news line (event \"answer\")", "only when nothing else runs",
+                      "A Codex Assistant always uses Shepherdr's card", "a Ready task's Accept stays on its own card"):
+            self.assertIn(words, asking.TEXT)
+        self.assertNotIn("end your message with one full question", asking.TEXT)
+        self.assertNotIn("--accept", asking.TEXT)   # Shepherdr's hold on #756: the card never accepts a task
+        # a settings message never carries a news tag of its own: read as one, it was counted as task news (flow check)
+        self.assertNotIn("<shepherdr-news", asking.TEXT)
         # upstream's template is left as it is: the words come from our own module
         with open(os.path.join(BIN, "..", "..", "..", "templates", "assistant.md")) as f:
             self.assertNotIn("Asking the person", f.read())
 
-    def test_never_a_message_of_its_own_and_a_shell_in_front_never(self):
-        # a chat the app marks stopped can still have its CLI in front, or lose it just before the send: the row alone
-        # sends nothing (its next start's note has it), so it can never reach or start one again
+    def test_alone_to_a_running_chat_and_a_shell_in_front_never(self):
+        # dmalis/shepherdr#756: a running Assistant learns the new words at once, the row alone too (before, it waited
+        # for another setting to change or its next start, so a running one kept the question tool that holds its
+        # turn). A chat whose agent ended (a plain shell in front) is never sent it: its next start's note has it
         self.assistant()
         self.aset.session_note("t5")
         told = self.aset.parse(self.terminals["t5"]["labels"]["shepherdr.settings"])
@@ -23389,12 +23400,14 @@ class AskingThePerson(unittest.TestCase):
         self.terminals["t5"]["labels"]["shepherdr.settings"] = before
         self.assistant("t6", "sp2", **{"shepherdr.settings": before})
         self.terminals["t6"]["foreground"] = {"name": "zsh"}  # its agent ended: a plain shell in front
-        report = {}
-        self.aset.settings_pass(report, {})
-        self.assertEqual(self.sent, [])
-        self.assertNotIn("settings", report)
-        # noted as told, so no pass sends it later
-        self.assertIn("asking", self.aset.parse(self.terminals["t5"]["labels"]["shepherdr.settings"]))
+        self.aset.settings_pass({}, {})
+        self.assertEqual([k for k, _ in self.sent], ["t5"])
+        self.assertIn('name="asking"', self.sent[0][1])
+        self.assertIn("--ask", self.sent[0][1])
+        # noted as told on both, so no pass sends it again, and never to the shell
+        for k in ("t5", "t6"):
+            self.assertIn("asking", self.aset.parse(self.terminals[k]["labels"]["shepherdr.settings"]))
+        self.sent.clear()
         self.aset.settings_pass({}, {})
         self.assertEqual(self.sent, [])
         # another setting changed: it rides along to the running chat, never to the shell
@@ -23407,6 +23420,30 @@ class AskingThePerson(unittest.TestCase):
         self.assertIn('name="merge"', sent["t5"])
         self.assertNotIn('name="asking"', sent["t6"])
         self.assertIn('name="merge"', sent["t6"])
+
+    def test_every_running_assistant_gets_the_new_words_once(self):
+        # Shepherdr's targeted fix for dmalis/shepherdr#756: the row's digest moved with its new words, so an Assistant
+        # told the question-tool words before is sent the card's words once, and never again
+        import hashlib
+        import shepherdr_task.asking as asking
+        before = ("when you wait on the person for a decision or an answer, ask with your question tool (Claude Code: "
+                  "AskUserQuestion), a card that shows under Needs you and can be answered from anywhere, never only in "
+                  "plain chat words: reply bubbles don't replace it. This holds for optional choices too, such as what to "
+                  "work on next once everything is done: name the choice on the card, your recommendation first. Only if "
+                  "your CLI has no such tool, end your message with one full question.")
+        old = hashlib.sha1(before.encode()).hexdigest()[:6]
+        self.assertNotEqual(self.aset.digest([{"key": "asking", "text": asking.TEXT}]), f"asking:{old}")
+        self.assistant()
+        self.aset.session_note("t5")
+        told = self.aset.parse(self.terminals["t5"]["labels"]["shepherdr.settings"])
+        told["asking"] = old   # as an Assistant running since the words before
+        self.terminals["t5"]["labels"]["shepherdr.settings"] = ",".join(f"{k}:{v}" for k, v in told.items())
+        self.aset.settings_pass({}, {})
+        self.assertEqual([k for k, _ in self.sent], ["t5"])
+        self.assertIn("--ask", self.sent[0][1])
+        self.sent.clear()
+        self.aset.settings_pass({}, {})
+        self.assertEqual(self.sent, [])
 
     def test_the_whole_block_to_a_shell_in_front_leaves_it_out(self):
         self.assistant("t5", "sp1")

@@ -13,10 +13,11 @@
 //   waiting for a reply, checks failed, a conflict, review rounds out, an error stop). It shows only on that task.
 // A task stopped by the person (Paused), a working one and one waiting for its checks have no action at all.
 // The source facts are the snapshot's own: no model, no guess (docs/develop.md Rules).
-import type { HandUp, Need, Snapshot, Task, TriageCard } from './types.ts'
+import type { HandUp, Need, PersonAsk, Snapshot, Task, TriageCard } from './types.ts'
 import { urgentWaitsFirst } from './urgent.ts'
 import { GROUP_OVER } from './card-group.ts'
 import { asksYou } from './plain-ask.ts'
+import { askKey, askingPlaces, asksShown } from './person-asks.ts'
 
 export type Alert = NonNullable<Snapshot['alerts']>[number]
 
@@ -26,8 +27,9 @@ export type Owner = 'you' | 'shepherdr'
 /** prompt: a card or wait of an agent's own; question: a question asked from a card while its chat carries on (its
  *  task stays Working); review: Ready for your review; alert: a hand-up; wait: a wait Shepherdr handles first (or, with
  *  no Shepherdr running, yours); chat: a space's own Shepherdr asking with no record of its own; triage: one of
- *  Triage's yes cards (fork #235) */
-export type ActionKind = 'prompt' | 'question' | 'review' | 'alert' | 'wait' | 'chat' | 'triage'
+ *  Triage's yes cards (fork #235); ask: a space's Assistant's own question card (shepherdr-task alert --ask,
+ *  dmalis/shepherdr#756), which never holds its turn */
+export type ActionKind = 'prompt' | 'question' | 'review' | 'alert' | 'wait' | 'chat' | 'triage' | 'ask'
 
 export interface Action {
   /** stable while it lasts, and new for a new question: need:<chat>:<prompt id>, review:<task>:<since>,
@@ -69,6 +71,8 @@ export interface Action {
   /** fork "Shepherdr's asks in Needs you": a chat's ask read off its plain words (web/shared/plain-ask.ts): what is
    *  its question */
   plain?: true
+  /** dmalis/shepherdr#756: the Assistant's own question it is */
+  personAsk?: PersonAsk
   /** the name of the machine it is on while that machine can't be read: its last known row stays, saying so, and it
    *  sends no new alert until it is read again */
   stale?: string
@@ -92,7 +96,7 @@ export const ALERT_FRESH_MS = 15 * 60_000
 /** a memory guard's alert is over once its machine's memory is back under this (shepherdr-task tick GUARD_BACK_UNDER) */
 export const MEMORY_BACK_UNDER = 75
 
-type AttentionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last'>>
+type AttentionSnap = Pick<Snapshot, 'places' | 'tasks' | 'needs'> & Partial<Pick<Snapshot, 'alerts' | 'machines' | 'attention' | 'everything' | 'host' | 'screens' | 'triage' | 'last' | 'personAsks'>>
 
 /** the task a chat belongs to (a task's chats are <task id>/<agent>) */
 const taskOfChat = (snap: Pick<Snapshot, 'tasks'>, chat?: string) =>
@@ -230,10 +234,12 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
   }
   // a space's own Shepherdr asking, with no record of its own (its card read off its screen)
   const asking = new Set(needs.filter((n) => !n.task && !n.question?.queued).map((n) => n.chat))
+  // dmalis/shepherdr#756: a space whose Assistant asked on its own card: that card says it (below), not its plain words
+  const carded = askingPlaces(snap)
   for (const p of snap.places) {
     if (asking.has(p.chat)) continue
     // fork "Shepherdr's asks in Needs you": or it ended its turn asking in plain words, its question unanswered
-    const plain = p.needs ? null : asksYou(p, snap.last)
+    const plain = p.needs || carded.has(p.id) ? null : asksYou(p, snap.last)
     if (p.needs || plain)
       add({ id: `chat:${p.id}`, owner: 'you', kind: 'chat', what: plain?.what ?? 'Waits for you', since: 0, place: p.id, chat: p.chat, card: null, ...(plain ? { plain: true } : {}), ...((s) => (s ? { stale: s } : {}))(staleOf(snap, p.machine)) })
   }
@@ -308,6 +314,12 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     if (n)
       add({ id: `${TRIAGE_DRAFTS}:${p.id}`, owner: 'you', kind: 'triage', what: triageDraftsWords(n), since: Math.min(...drafts.map((c) => c.at)), place: p.id, chat: p.chat, card: TRIAGE_DRAFTS, drafts: n, ...(batch ? { batch } : {}) })
     for (const c of single) add({ id: `triage:${c.id}:${c.hash.slice(0, 12)}`, owner: 'you', kind: 'triage', what: triageAsk(c), since: c.at, place: p.id, chat: p.chat, card: `triage:${c.id}`, triage: c })
+  }
+  // dmalis/shepherdr#756: each open question a space's Assistant asked on its own card, the person's, in its chat
+  for (const a of asksShown(snap)) {
+    const p = snap.places.find((x) => x.id === a.place)!
+    add({ id: askKey(a), owner: 'you', kind: 'ask', what: a.q, since: a.at, place: p.id, chat: p.chat, card: askKey(a), personAsk: a,
+      ...((s) => (s ? { stale: s } : {}))(staleOf(snap, p.machine)) })
   }
   return { at: now, actions: inOrder([...out.values()], snap.tasks) }
 }

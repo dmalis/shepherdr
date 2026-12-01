@@ -1586,6 +1586,9 @@ def cmd_alert(args):
     client sees at once, here or on another machine; Herdr shows each new one once (inbox.js).
     --task hands the task's open wait up to the person (hand_up.py): written on its wait record,
     so its card, its count and its one alert last as long as the wait does."""
+    if getattr(args, "ask", None) is not None:
+        from .person_ask import cmd_ask_person  # dmalis/shepherdr#756: the Assistant's own question card
+        return cmd_ask_person(args)
     refs = [str(r).strip() for r in (args.task or []) if str(r or "").strip()]
     choices = getattr(args, "choice", None) or []
     if (getattr(args, "wait", None) or choices or getattr(args, "settled", False)) and not refs:

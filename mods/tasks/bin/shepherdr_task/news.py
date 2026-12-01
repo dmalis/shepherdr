@@ -26,6 +26,7 @@ from . import wait_record
 from . import stall_history
 from . import queue_owed
 from . import queue_stall  # dmalis/shepherdr#745
+from . import person_ask  # dmalis/shepherdr#756: answers to the Assistant still to hand over
 
 
 # ---- news -----------------------------------------------------------------------------------
@@ -237,7 +238,7 @@ def news_pass(report, folder=None):
                      or wait_record.open_wait(t)
                      or t.get("ask_closed")  # dmalis/shepherdr#639: a closed question still to tell
                      or (t.get("state") == "queued" and t.get("attention"))  # dmalis/shepherdr#706: can't start
-                     for t in d.get("tasks") or [])
+                     for t in d.get("tasks") or []) or person_ask.any_untold(d)  # dmalis/shepherdr#756
         with Store(locate(d["folder"]), write=active) as s:
             mine = seen.setdefault(s.slug, {})
             read.add(s.slug)
@@ -248,6 +249,8 @@ def news_pass(report, folder=None):
             if s.write and s.data.get("wait_records") != 1:
                 s.data["wait_records"] = 1
                 s.dirty = True
+            if s.write:
+                person_ask.tell_pass(s)  # dmalis/shepherdr#756: held_pass at this pass's end sends them
             for t in s.data["tasks"]:
                 key = f"{s.slug}#{t['id']}"
                 overdue.seen(s, t)
@@ -1069,6 +1072,8 @@ def held_pass(report, only=None):
         rehome(held, tasks)  # dmalis/shepherdr#580: what waits on a wait goes to the task's worker now
         from .ask_closed import drop_told
         drop_told(held)  # dmalis/shepherdr#646: a closed question's line its Assistant took already, never twice
+        from .held_marks import drop_sent
+        drop_sent(held)  # dmalis/shepherdr#756: one sent before the held list's save failed, never sent twice
         for addr, items in list(held.items()):
             if only is not None and addr not in only:
                 continue

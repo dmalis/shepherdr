@@ -1,0 +1,192 @@
+// Asking the person never stops the Assistant answering its tasks (dmalis/shepherdr#756): an Assistant's own question
+// (shepherdr-task alert --ask) is one card under Needs you, on every surface, until it is answered or withdrawn; its
+// plain words then add no second one; its answer goes back by shepherdr-task ask-answer. Made-up data.
+import { expect, test } from "bun:test";
+import { attend } from "./attention.ts";
+import { alertsOf } from "./push.ts";
+import { glanceOf } from "./glance.ts";
+import { answerAsk, askWhere, NO_REV, personAsksOf, readAsks } from "./person-asks.ts";
+import { PLUGINS, pluginOn } from "./next.ts";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { attentionOf } from "../web/shared/attention.ts";
+import { waiting } from "../web/shared/alerts.ts";
+import { needsChats, needsItems } from "../web/shared/needs-open.ts";
+import { askingPlaces, asksSent, asksShown } from "../web/shared/person-asks.ts";
+import { needsCount } from "../web/shared/view.ts";
+
+const NOW = 1_800_000_000_000;
+const min = 60_000;
+const place = (id: string, x: any = {}) => ({ id, name: id.split(":").pop(), machine: "box", level: 0, status: "idle", mode: "regular", chat: id, shepherdr: "running", ...x });
+const snapOf = (x: any = {}) => ({ name: "", host: "box", user: "", demo: false, everything: "p:box:root", machines: [{ id: "m:box", machine: "box", name: "box", status: "idle", here: true }],
+  places: [place("p:box:root", { home: true }), place("p:box:shop")], tasks: [], needs: [], automations: {}, artifacts: [], asks: {}, settings: [], last: { "p:box:root": 4, "p:box:shop": 7 }, read: {}, ...x });
+
+/** a task list as the service reads it, with its asks */
+const listOf = (asks: any[], x: any = {}) => ({ folder: "/w/shop", name: "shop", tasks: [], person_asks: asks, ...x });
+const ask = (x: any = {}) => ({ id: "a1b2c3", q: "Ship the new checkout today, or wait for the review?", space: "p:box:shop", at: NOW - 20 * min, ...x });
+
+function surfaces(s: any) {
+  const snap = attend(structuredClone(s), NOW, new Map());
+  const alerts = alertsOf(snap);
+  return {
+    snap, alerts,
+    count: needsCount(snap),
+    space: needsCount(snap, "p:box:shop"),
+    items: needsItems(snap),
+    rows: needsChats(snap, [""]).length,
+    badge: waiting(snap, NOW).count,
+    glance: glanceOf(snap, alerts, NOW).counts.needs,
+    pushes: [...alerts.values()].filter((a: any) => !a.muted && a.waits),
+  };
+}
+
+test("the service reads the open asks of each list: the answered and withdrawn ones are gone, another machine's carry its name", () => {
+  const { asks, where } = personAsksOf([
+    listOf([ask({ why: "The review found nothing yet.", choices: ["Ship today", "Wait", "", "a", "b", "c"] }), ask({ id: "old", answered: { at: NOW, text: "Yes" } }), ask({ id: "gone", withdrawn: NOW })]),
+    // a card saved before Accept left it keeps no Accept
+    listOf([ask({ id: "far", space: "p:shop", accept: { task: "k#1", ref: "SD-1", name: "Fix the total" }, asked_again: NOW - min })], { machine: "vm", folder: "/w/far" }),
+    listOf([{ id: "x" }, null, ask({ id: "nowords", q: " " })]),
+  ]);
+  expect(asks.map((a) => a.id)).toEqual(["a1b2c3", "vm:far"]);
+  expect(asks[0]).toEqual({ id: "a1b2c3", q: "Ship the new checkout today, or wait for the review?", why: "The review found nothing yet.", place: "p:box:shop", at: NOW - 20 * min,
+    choices: ["Ship today", "Wait", "a", "b"] });
+  expect(asks[1]).toEqual({ id: "vm:far", q: ask().q, place: "vm/p:shop", at: NOW - 20 * min, again: NOW - min });
+  expect(where.get("vm:far")).toEqual({ folder: "/w/far", machine: "vm", ask: "far" });
+});
+
+test("an open ask is one action of the person's on every surface, its card in its space's chat, and it pushes", () => {
+  const s = surfaces(snapOf({ personAsks: personAsksOf([listOf([ask()])]).asks }));
+  expect([s.count, s.space, s.items.length, s.rows, s.badge, s.glance]).toEqual([1, 1, 1, 1, 1, 1]);
+  expect(s.items[0]).toEqual({ place: "p:box:shop", card: "ask:a1b2c3", title: "Ship the new checkout today, or wait for the review?", sub: "Shepherdr asks" });
+  const a = attentionOf(s.snap).actions.find((x) => x.kind === "ask")!;
+  expect(a).toMatchObject({ id: "ask:a1b2c3", owner: "you", chat: "p:box:shop", card: "ask:a1b2c3" });
+  expect(s.pushes.map((p: any) => [p.title, p.body, p.topic])).toEqual([["#shop · Needs you", "Ship the new checkout today, or wait for the review?", "needs"]]);
+});
+
+test("its space's Notify Off keeps its push in the bell, quiet", () => {
+  const settings = [{ name: "Notifications", level: "p:box:shop", rows: [{ key: "notify", value: "Off" }] }];
+  const s = surfaces(snapOf({ settings, personAsks: personAsksOf([listOf([ask()])]).asks }));
+  expect(s.count).toBe(1);
+  expect([...s.alerts.values()].filter((a: any) => a.action === "ask:a1b2c3").map((a: any) => !!a.muted)).toEqual([true]);
+});
+
+test("a re-ask keeps one card: the same id, the new words", () => {
+  const s = surfaces(snapOf({ personAsks: personAsksOf([listOf([ask({ q: "Ship it today?", asked_again: NOW - min })])]).asks }));
+  expect(s.count).toBe(1);
+  expect(s.items[0]!.card).toBe("ask:a1b2c3");
+  expect(s.items[0]!.title).toBe("Ship it today?");
+});
+
+test("answered or withdrawn, or from a space this machine doesn't list: no card, nothing counts", () => {
+  for (const x of [{ answered: { at: NOW, text: "Ship today", how: "text" } }, { withdrawn: NOW }, { space: "p:box:gone" }]) {
+    const s = surfaces(snapOf({ personAsks: personAsksOf([listOf([ask(x)])]).asks }));
+    expect([s.count, s.items.length, s.pushes.length]).toEqual([0, 0, 0]);
+  }
+});
+
+test("its plain words add no second action: the card says it", () => {
+  // the Assistant also ended its turn on a question in plain words, as before the card
+  const asked = { what: "Ship the new checkout today?", turn: 7 };
+  const plain = snapOf({ places: [place("p:box:root", { home: true }), place("p:box:shop", { asks: asked })] });
+  expect(surfaces(plain).count).toBe(1);
+  const both = { ...plain, personAsks: personAsksOf([listOf([ask()])]).asks };
+  expect(askingPlaces(both).has("p:box:shop")).toBe(true);
+  const s = surfaces(both);
+  expect(s.count).toBe(1);
+  expect(s.items[0]!.card).toBe("ask:a1b2c3");
+  // Shepherdr's targeted fix for #756: answered, its reply still on its way to the Assistant (whose last words are
+  // still that question): its plain words never come back under Needs you meanwhile
+  const pending = { ...plain, personAsks: personAsksOf([listOf([ask({ answered: { at: NOW, text: "Yes", how: "words", told: false } })])]).asks };
+  expect(askingPlaces(pending).has("p:box:shop")).toBe(true);
+  expect(surfaces(pending).count).toBe(0);
+});
+
+test("switched off in Settings › Plugins, a question already asked stays a card and takes its answer", async () => {
+  // review of #756: Question cards off stops only new asks (shepherdr-task alert --ask refuses them); one already asked
+  // stays under Needs you, answerable, until it is answered or withdrawn, and its chat's plain question adds nothing
+  const p = PLUGINS.find((x) => x.id === "person-asks");
+  expect(p && !p.always && !p.offByDefault && !p.demo).toBe(true);
+  const dir = mkdtempSync(join(tmpdir(), "shep-asks-off-")), file = join(dir, "shepherdr.json");
+  writeFileSync(file, JSON.stringify({ everywhere: { plugins_off: ["person-asks"] } }));
+  const was = process.env.SHEPHERDR_TASK_SETTINGS;
+  process.env.SHEPHERDR_TASK_SETTINGS = file;
+  try {
+    expect(pluginOn("person-asks")).toBe(false);
+    const asked = { what: "Ship the new checkout today?", turn: 7 };
+    const plain = snapOf({ places: [place("p:box:root", { home: true }), place("p:box:shop", { asks: asked })] });
+    const s = surfaces({ ...plain, personAsks: readAsks([listOf([ask()])]) });
+    expect([s.count, s.items[0]!.card]).toEqual([1, "ask:a1b2c3"]);
+    const ran: string[][] = [];
+    expect(await answerAsk({ ask: "a1b2c3", text: "Yes", rev: NOW - 20 * min }, async (a) => (ran.push(a), { code: 0, stdout: "{}", stderr: "" })))
+      .toEqual({ ok: true });
+    expect(ran).toEqual([["ask-answer", "a1b2c3", "--rev", String(NOW - 20 * min), "--text=Yes"]]);
+  } finally {
+    if (was === undefined) delete process.env.SHEPHERDR_TASK_SETTINGS;
+    else process.env.SHEPHERDR_TASK_SETTINGS = was;
+  }
+});
+
+test("the cards' page part has no switch of its own, so the page never leaves an open one out", () => {
+  // the page leaves out each plugin named in Settings › Plugins' off list (web/src/boot.ts): the cards' part is named
+  // apart from the person-asks switch
+  const listed = JSON.parse(readFileSync(join(import.meta.dir, "../web/plugins.json"), "utf8")).plugins as string[];
+  expect(listed).toContain("open-asks");
+  expect(listed).not.toContain("person-asks");
+  expect(PLUGINS.map((x) => x.id)).not.toContain("open-asks");
+  expect(readFileSync(join(import.meta.dir, "../web/plugins/open-asks/client.tsx"), "utf8")).toContain("name: 'open-asks',");
+});
+
+test("the answer goes back by shepherdr-task ask-answer, where the ask's list lives", async () => {
+  readAsks([listOf([ask()]), listOf([ask({ id: "far", space: "p:shop" })], { machine: "vm", folder: "/w/far" })]);
+  const calls: any[] = [];
+  const ok = async (args: string[], folder: string, machine: string | null) => { calls.push([args, folder, machine]); return { code: 0, stdout: '{"ask":"a1b2c3","answered":true}\n', stderr: "" }; };
+  expect(await answerAsk({ ask: "a1b2c3", text: " Ship today ", rev: NOW }, ok)).toEqual({ ok: true });
+  expect(await answerAsk({ ask: "vm:far", text: "Wait", rev: NOW }, ok)).toEqual({ ok: true });
+  expect(calls).toEqual([[["ask-answer", "a1b2c3", "--rev", String(NOW), "--text=Ship today"], "/w/shop", null], [["ask-answer", "far", "--rev", String(NOW), "--text=Wait"], "/w/far", "vm"]]);
+  // refused: a closed one, no words, too many words, and shepherdr-task's own no
+  expect(await answerAsk({ ask: "nope", text: "x" }, ok)).toEqual({ ok: false, error: "That question isn't open any more." });
+  expect(await answerAsk({ ask: "a1b2c3", text: "  " }, ok)).toMatchObject({ ok: false, error: "Nothing to send." });
+  expect((await answerAsk({ ask: "a1b2c3", text: "x".repeat(2001) }, ok) as any).ok).toBe(false);
+  const no = async () => ({ code: 1, stdout: '{"error":"That card changed since you saw it."}\n', stderr: "" });
+  expect(await answerAsk({ ask: "a1b2c3", text: "Yes", rev: NOW }, no)).toEqual({ ok: false, error: "That card changed since you saw it." });
+  // an Accept is never sent from a card: it stays on the task's own card
+  expect(await answerAsk({ ask: "a1b2c3", accept: true }, ok)).toEqual({ ok: false, error: "Nothing to send." });
+  expect(calls.length).toBe(2);
+  expect(askWhere("a1b2c3")).toEqual({ folder: "/w/shop", machine: null, ask: "a1b2c3" });
+});
+
+test("the answer is bound to the card as it showed, and words stay words", async () => {
+  // review of #756: its revision goes with it; the words go as one --text= option, so a reply "--accept" is never a
+  // flag. Shepherdr's hold on #756: an Accept, a task or a vision pair sent with it is never passed on, and its review:
+  // an answer without a revision is refused, never sent unbound
+  readAsks([listOf([ask()]), listOf([ask({ id: "far", space: "p:shop" })], { machine: "vm", folder: "/w/far" })]);
+  const calls: string[][] = [];
+  const ok = async (args: string[]) => { calls.push(args); return { code: 0, stdout: "{}\n", stderr: "" }; };
+  const head = "a".repeat(40), base = "b".repeat(40);
+  await answerAsk({ ask: "a1b2c3", text: "--accept", rev: NOW - 20 * min }, ok);
+  await answerAsk({ ask: "vm:far", text: "Yes", accept: true, rev: NOW, task: "vm:SD-1", head, base }, ok);
+  for (const rev of ["1; rm", undefined, 0, -5, 1.5]) expect(await answerAsk({ ask: "a1b2c3", text: "No", rev }, ok)).toEqual({ ok: false, error: NO_REV });
+  expect(calls).toEqual([
+    ["ask-answer", "a1b2c3", "--rev", String(NOW - 20 * min), "--text=--accept"],
+    ["ask-answer", "far", "--rev", String(NOW), "--text=Yes"],
+  ]);
+});
+
+test("an answer its Assistant hasn't got yet: a quiet card in its space, never counted or pushed", () => {
+  // review of #756: no Assistant ran in the space when it was answered, so shepherdr-task keeps it until one does
+  const kept = ask({ answered: { at: NOW - min, text: "Ship today", how: "words", told: false } });
+  const { asks } = personAsksOf([listOf([kept, ask({ id: "told", answered: { at: NOW, text: "x", how: "words", told: NOW } })])]);
+  expect(asks).toEqual([expect.objectContaining({ id: "a1b2c3", sent: { at: NOW - min, text: "Ship today" } })]);
+  const snap = snapOf({ personAsks: asks });
+  expect(asksSent(snap).map((a) => a.id)).toEqual(["a1b2c3"]);
+  expect(asksShown(snap)).toEqual([]);
+  const s = surfaces(snap);
+  expect([s.count, s.items.length, s.pushes.length, s.badge]).toEqual([0, 0, 0, 0]);
+  // held for a busy Assistant (queued), its delivery not confirmed yet: still shown, as on its way
+  const going = ask({ answered: { at: NOW - min, text: "Ship today", how: "words", told: false, queued: { to: "t5", at: NOW } } });
+  expect(personAsksOf([listOf([going])]).asks[0]!.sent).toEqual({ at: NOW - min, text: "Ship today", waiting: true });
+  // its hold failing: said as retried
+  const failing = ask({ answered: { at: NOW - min, text: "Ship today", how: "words", told: false, retrying: NOW } });
+  expect(personAsksOf([listOf([failing])]).asks[0]!.sent).toEqual({ at: NOW - min, text: "Ship today", retrying: true });
+});

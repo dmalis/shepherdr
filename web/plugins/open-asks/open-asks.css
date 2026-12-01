@@ -1,0 +1,9 @@
+/* An Assistant's own question card (plugin person-asks, dmalis/shepherdr#756): the shared card and chips (ds.css), with
+   two things of its own. Its why reads as the body (--sub), not a hint. Its choices may be a short sentence each, so a
+   chip grows to two lines instead of cutting the words off; the Assistant's recommendation (the first choice) has a
+   firmer ring and says "Recommended" after its words: its words and ring, never colour alone. Nothing here moves. */
+.pa-why{color:var(--sub);overflow-wrap:anywhere}
+.pa-card .t{overflow-wrap:anywhere}
+.pa-card .chip{display:inline-flex;align-items:center;max-width:100%;height:auto;min-height:var(--chip);padding-block:4px;text-align:start;overflow-wrap:anywhere}
+.pa-card .chip.pa-rec{box-shadow:inset 0 0 0 1px var(--sub)}
+.pa-tag{margin-inline-start:8px;color:var(--muted);font-size:var(--sec);line-height:var(--secl);font-weight:400;white-space:nowrap}

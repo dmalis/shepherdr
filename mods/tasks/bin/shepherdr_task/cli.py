@@ -29,6 +29,7 @@ from .sandbox import cmd_sandbox
 from .after_merge import cmd_follow_up
 from .queue_owed import cmd_queue_checked
 from .asks import cmd_answer, cmd_ask
+from .person_ask import cmd_ask_answer
 
 # SHEP-370: a title a phone's task row shows uncut (only asked, never refused)
 TITLE_HELP = (f"at most {ROW_MAX} characters, so a phone's task row shows it uncut: the thing and the change in a few plain "
@@ -236,6 +237,11 @@ def main():
         print(f"shepherdr-task: {verb} runs on the machine that has the task, from its own agent's terminal: nothing sent.",
               file=sys.stderr)
         return 1
+    if verb == "ask-answer" and in_agent_terminal():
+        # dmalis/shepherdr#756: only the person answers an Assistant's card: refused here, before
+        # it goes to another machine or runs as a job, where the terminal that asked can't be read any more
+        from .person_ask import AGENT_REFUSED
+        return _refused(argparse.Namespace(json="--json" in argv), AGENT_REFUSED)
     if verb in ("accept", "merge", "done") and lead and in_agent_terminal() and "--by-agent" not in rest:
         # dmalis/shepherdr#616 (#730: its Merge too): an agent's accept sent to another machine or run as a job says so
         # there, where its terminal can't be read: a vision hold is the person's own Accept (vision_hold.refused), and an
@@ -541,8 +547,22 @@ def main():
     # dmalis/shepherdr "Needs you 6b: hand-up" (shepherdr_task/hand_up.py)
     c.add_argument("--wait", action="append", help="with --task: the wait it is about, as its news line gave it (wait=\"…\"; "
                                   "one per task); a wait over by now sends nothing")
-    c.add_argument("--choice", action="append", help="with --task: an answer its card offers as a button (up to 4, 40 characters each)")
-    c.add_argument("--settled", action="store_true", help="with --task: take the hand-up back (you have the answer)")
+    c.add_argument("--choice", action="append", help="with --task or --ask: an answer its card offers as a button (up to 4, 40 "
+                                                     "characters each; with --ask, your recommendation first)")
+    c.add_argument("--settled", action="store_true", help="with --task: take the hand-up back (you have the answer); with "
+                                                          "--ask <id>: withdraw that question")
+    # dmalis/shepherdr#756 (shepherdr_task/person_ask.py): the Assistant's own question, a card that never holds its turn
+    c.add_argument("--ask", nargs="?", const="", metavar="ID",
+                   help="Assistant: ask the person your own question as a card under Needs you; returns at once, their answer "
+                        "comes as a <shepherdr-news event=\"answer\"> line. With its id: ask that one again (same card)")
+    c = cmd("ask-answer", cmd_ask_answer, "the person: answer an Assistant's question card (alert --ask): ask-answer <id> "
+            "\"<the answer>\" (a Ready task's Accept stays on its own card). Never from an agent's terminal", id=False)
+    c.add_argument("ask_id", help="the question's id")
+    c.add_argument("text", nargs="?", default="", help="the answer, sent to the space's Assistant")
+    c.add_argument("--text", dest="text_opt", metavar="WORDS",
+                   help="the answer as one option (--text=<words>: words that start with - are never read as a flag)")
+    c.add_argument("--rev", type=int, help="the card's revision as it showed (asked again at, else asked at): a "
+                                          "question asked again since is refused, to be read again")
     # Stalls 2d (fork/specs/typed-asks.md): a worker's typed question and its Assistant's typed answer
     c = cmd("ask", cmd_ask, "worker: ask your Assistant, typed: ask <task> \"Rename the flag or keep it?\" [--choice Rename "
             "--choice Keep], then end your turn; the answer comes as a <shepherdr-answer> line with the same wait id")
