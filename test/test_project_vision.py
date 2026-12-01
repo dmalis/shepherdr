@@ -451,9 +451,45 @@ class Ready(Base):
     def handed_back(self):
         """Handed back after a merge conflict or a failing check: Working again, with a fix committed."""
         from shepherdr_task.commands import back_to_work
-        back_to_work(self.store, self.task, "its branch conflicts with main", "Fixing: a conflict")
-        self.task["state"] = "running"
+        self.task["state"] = "ready"   # what finalize() leaves; the fake here keeps it as it was
+        self.assertTrue(back_to_work(self.store, self.task, "its branch conflicts with main", "Fixing: a conflict"))
+        self.assertEqual(self.task["state"], "running")
         self.commit(self.wt, "fix", "b.txt")
+
+    def cut_off(self, answers, summary):
+        """A ready killed after its save, before its pull request was told (finalize never returned)."""
+        def killed(s, t):
+            raise KeyboardInterrupt
+        self.patch(self.commands, "finalize", killed)
+        with self.assertRaises(KeyboardInterrupt):
+            self.again(vision=answers, summary=summary)
+        self.patch(self.commands, "finalize", lambda s, t: "ready")
+
+    def test_a_ready_again_after_a_cut_off_one_reuses_the_last_answers_that_went_through(self):
+        # review round 1: a hand-in cut off after its save never counts as the last one
+        self.put(self.wt, "VISION.md", TEXT)
+        self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        self.task["state"] = "running"
+        self.commit(self.wt, "work", "a.txt")
+        self.ready("Old one.\nOld two.")
+        card = self.task["details"]
+        self.handed_back()
+        self.cut_off("Cut one.\nCut two.", "Cut short")
+        self.assertEqual(self.task["vision_answers"], ["Cut one.", "Cut two."])   # saved before it was cut off
+        said = self.again()
+        self.assertEqual(self.task["vision_answers"], ["Old one.", "Old two."])
+        self.assertEqual((self.task["summary"], self.task["details"]), ("Done", card))
+        self.assertIn("reused the vision answers, summary and details", said)
+
+    def test_a_first_hand_in_cut_off_leaves_nothing_to_reuse(self):
+        self.put(self.wt, "VISION.md", TEXT)
+        self.launch.brief(self.store, self.task, None, "sp1", ["claude"])
+        self.task["state"] = "running"
+        self.commit(self.wt, "work", "a.txt")
+        self.cut_off("Cut one.\nCut two.", "Cut short")
+        with self.assertRaises(Fail) as e:
+            self.again(summary="Done")
+        self.assertIn('its 2 "Before ready" questions', str(e.exception))
 
     def test_a_ready_again_after_a_hand_back_reuses_the_last_answers_summary_and_details(self):
         # feedback c4ed833616, 7b24601953: the hand-back's ready command, as it is, goes through on the answers given
