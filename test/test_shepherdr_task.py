@@ -23200,6 +23200,21 @@ class TypedAsks(unittest.TestCase):
         for w in words:
             self.assertIn(w, str(e.exception))
 
+    def test_the_assistants_typed_words_never_decide_the_landing(self):
+        """dmalis/shepherdr#730, asked once: only an explicit --land answer decides how a task lands. The Assistant's
+        typed reply to its worker's own "hand in?", "Fix X, then hand it in as is" too, is passed on as it is and keeps
+        no landing decision."""
+        for words in ("Hand it in as is.", "Fix the error page, then hand it in as is."):
+            self.me = {}
+            wid = self.ask("Hand in?")["wait"]
+            self.me = {"shepherdr.role": "coordinator"}
+            self.answer(wid, words)
+            self.assertIn(f">{words}</shepherdr-answer>", self.held[-1][1], "passed on as it is")
+            self.assertNotIn("landing decision", self.held[-1][1])
+            t = self.task(self.ref)
+            self.assertNotIn("landing_decision", t, words)
+            self.assertNotIn("landing_fixes", t, words)
+
     def test_an_ask_opens_its_typed_wait_at_once(self):
         out = self.ask(choice=["Rename", "Keep"])
         t = self.task(self.ref)

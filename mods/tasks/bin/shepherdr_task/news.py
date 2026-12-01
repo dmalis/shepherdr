@@ -131,6 +131,9 @@ def typed_words(s, t, text):
         text = f"{s.name(t)} is waiting: {q}"
     picks = [str(c) for c in ((t.get("ask") or {}).get("choices") or []) if str(c).strip()]
     text = text + (f" · Choices: {' / '.join(picks)}" if picks else "")
+    if not (t.get("ask") or {}).get("landing"):
+        from .landing import review_left   # dmalis/shepherdr#730: what review it has left, from its own settings
+        text += review_left(s, t)
     from .who_decides import ask_words  # dmalis/shepherdr#551: what its brief said, whatever this Assistant's setting
     return text + ask_words(s, t)
 

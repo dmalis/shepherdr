@@ -202,7 +202,7 @@ wait. `who_decides.py` stays: it says who gets a question, landing.py says what 
     the commit and the pull request's base, with the brief, the diff since the last reviewed commit, its findings and
     its checks. Its answers (`answer --land`): merge; merge and a follow-up; one targeted fix (once per task: the
     fixed commit gets a new decision, with no review round, and "Put it on hold" in place of another fix); hold. A
-    new push or a new base asks again. An Assistant that can't decide holds it: On hold.
+    new push that changes product code, or a new base, asks again ("Asked once"). An Assistant that can't decide holds it: On hold.
   - `ask`: the person's card, as before, with Review again and Merge anyway (`land_merge`).
   - `merge`: waives the review result only.
 - **Ask me first for** (`tasks.ask_first_for`: up to 12 phrases of up to 120 characters, none by default; ban risk is
@@ -229,5 +229,27 @@ wait. `who_decides.py` stays: it says who gets a question, landing.py says what 
 - **Removed for new tasks.** Final check (`tasks.final_check`) and Rounds the Assistant may add
   (`tasks.assistant_rounds`): never read for a new task, gone from the settings UI and What applies here, and a tasks
   write at a level drops both keys there. An old task's What applies here keeps its Final check row.
+
+## Asked once
+
+Each landing decision is asked once (`landing.py`, section "asked once").
+
+- **Only an explicit `--land` answer decides.** A typed reply to a worker's question ("hand it in as is", "fix X,
+  then hand it in as is") is passed on as it is and authorizes nothing: ready still asks for the landing decision.
+- **An answer binds to what it answered.** A decision keeps its product files' exact blob hashes at its commit
+  (`landing.product_blobs`: one sha256 over every mode, blob and path that isn't tests or docs; `side_file`: test
+  folders and names, docs folders, root documents and specs documents). A merge, follow-up or hold answer carries to a
+  later commit only when those hashes are the same there (`same_product`), so a tests-only or docs-only commit asks
+  nothing again; an open request carries the same way. Any product blob that changed asks again: the same edit moved
+  elsewhere, or a newer base with product code. A carried merge still waits for the new commit's checks
+  (`view_hold`). A commit that changes product code always gets its decision, and its request shows only what changed
+  since the last one (`since_words`), never the findings already answered.
+- **A commit ordered comes back once.** One targeted fix, by `--land fix`, is made by the next commit, a test or docs
+  too; that commit gets one request, with hold in place of a second fix.
+- **The next step up front.** `ready` refuses an unreviewed commit before its fetch and GitHub reads (`ready_first`),
+  and says a landing decision ahead before them too (the checks still come first); `status` adds a `Next:` line
+  (`next_words`): a review round due, the fix asked for, a decision ahead or open.
+- **What review is left** rides on each of a worker's questions (`review_left`): rounds left, the final check, and what
+  happens after the last round.
 
 Not built here: main-red work (slice 3) and the settings regrouping (slice 4).

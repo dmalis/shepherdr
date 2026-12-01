@@ -32,7 +32,9 @@ Tasks started before this (no `landing_v`) finish under their old path: the risk
 and the Assistant's extra rounds, as their briefs said. Nothing here starts, reads or types into an agent: it writes the
 task list and asks GitHub what the merge path already asks (AGENTS.md "Nothing that risks a ban")."""
 
+import hashlib
 import os
+import re
 import secrets
 
 from .base import Fail, git, now
@@ -306,7 +308,13 @@ def decision(s, t, head, carried=None):
         now_at = point(s, t, head)
         if now_at and now_at != d["point"]:
             return None   # the base's history under it changed: what was decided isn't what merges
-    return d if _speaks(s, t, t.get("worktree"), d.get("head"), head, carried) else None
+    if _speaks(s, t, t.get("worktree"), d.get("head"), head, carried):
+        return d
+    # dmalis/shepherdr#730, asked once: an answer binds to the findings it answered, so commits since that add or change
+    # only tests or docs keep it; one that changes product code asks again. A fix asked for always gets its own decision.
+    if d.get("answer") in CARRIES and same_product(s, t, d.get("head"), head, d.get("product")):
+        return d
+    return None
 
 
 def base_ref(s, t):
@@ -361,7 +369,8 @@ def at_ready(s, t, head, carried=None):
     d = decision(s, t, head, carried)
     if d and d.get("answer") != "fix":
         return None
-    if d:   # its fix was asked on this very commit: nothing changed yet
+    d = d or pending_fix(s, t, head)
+    if d:   # its fix was asked on this very commit (or only tests or docs since): nothing changed yet
         return (f"Your Assistant asked for one targeted fix on {head[:7]}: {d.get('words') or '(see its answer)'}. Fix it "
                 "and commit, run your checks, then say ready: no review round runs for it, and Shepherdr decides again "
                 "on the new commit.")
@@ -386,16 +395,21 @@ def request(s, t, head, state):
     by commit, the findings, the fixes since and the checks. Opened once per commit; the same one while unanswered."""
     from . import wait_record
     base, at = base_of(t), point(s, t, head)
-    a = open_request(t, head, base, at)
+    a = open_request(t, head, base, at) or open_carried(s, t, head, base)
     if a:
         return a
     from .review_records import records
     recs = records(t)
     last = recs[-1] if recs else {}
-    findings = " ".join(str(last.get("text") or "").split())
-    if len(findings) > FINDINGS_MAX:
-        findings = findings[:FINDINGS_MAX] + f" (cut; all of them: shepherdr-task show {s.ref(t)})"
-    diff = diff_words(s, t, head, last.get("head"))
+    prev = decided_before(t, head)
+    if prev:
+        # asked once: what its last answer settled isn't asked again; only what changed since, never the old findings
+        findings, diff = "", since_words(s, t, prev, head)
+    else:
+        findings = " ".join(str(last.get("text") or "").split())
+        if len(findings) > FINDINGS_MAX:
+            findings = findings[:FINDINGS_MAX] + f" (cut; all of them: shepherdr-task show {s.ref(t)})"
+        diff = diff_words(s, t, head, last.get("head"))
     checks = checks_words(t, head)
     one_fix = not fixes(t)
     choices = ["merge", "follow_up", "fix" if one_fix else "hold"]
@@ -403,8 +417,13 @@ def request(s, t, head, state):
     brief = " ".join(str(t.get("prompt") or t.get("title") or "").split())
     if len(brief) > BRIEF_MAX:
         brief = brief[:BRIEF_MAX] + f" (cut; all of it: shepherdr-task show {s.ref(t)})"
-    q = (f"{s.name(t)}: review isn't fully green on {head[:7]} "
-         f"({'a must-fix is left after the last round' if state == 'must_fix' else 'its last fix after the rounds was never reviewed'}). "
+    why = (f"the one targeted fix asked for on {str(prev.get('head'))[:7]}: {prev.get('words') or '(see its answer)'}"
+           if prev and prev.get("answer") == "fix" else
+           f"a commit since its last decision ({ANSWERS.get(prev.get('answer'), prev.get('answer'))} on "
+           f"{str(prev.get('head'))[:7]}) changes product code" if prev else
+           'a must-fix is left after the last round' if state == 'must_fix' else
+           'its last fix after the rounds was never reviewed')
+    q = (f"{s.name(t)}: review isn't fully green on {head[:7]} ({why}). "
          f"Decide its landing: --land merge (merges as it is), --land follow-up \"<the finding to file>\" (merges, and "
          f"the finding is filed through Feedback), " +
          ("--land fix \"<the one fix>\" (its worker fixes it; fresh checks and a new decision, no review round)" if one_fix
@@ -414,7 +433,7 @@ def request(s, t, head, state):
          + (f" Findings: {findings}" if findings else ""))
     ask = {"id": wid, "q": q, "choices": [ANSWERS[c] for c in choices], "at": now(), "by": "herdr", "landing": head,
            "landing_base": base, **({"landing_point": at} if at else {}), "landing_checks": checks_read(t, head),
-           "review": "landing"}
+           "landing_product": product_blobs(t, head), "review": "landing"}
     had = wait_record.open_ask(t)
     if had:
         had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
@@ -449,6 +468,195 @@ def diff_words(s, t, head, reviewed):
     if reviewed and reviewed != head:
         out += f"; since its last review: git diff {reviewed[:12]}..{head[:12]}{stat(f'{reviewed}..{head}')}"
     return out
+
+
+# ---- asked once (dmalis/shepherdr#730, fork/specs/last-mile.md "Asked once") ------------------------------------
+
+CARRIES = ("merge", "follow_up", "hold")   # the answers a tests-or-docs commit keeps; a fix asked for gets its own
+TEST_DIRS = {"test", "tests", "__tests__", "testing", "spec"}
+DOC_DIRS = {"docs", "doc"}
+SPEC_DIRS = {"specs"}   # a specs folder's documents (this repo's fork/specs/*.md); its other files are code
+DOC_EXT = (".md", ".mdx", ".rst", ".adoc")
+
+
+def side_file(path):
+    """A path that is tests or docs, never product code: in a test or docs folder, a test file by its name, a
+    document in a specs folder, or a document at the repo's root. Anything else counts as product code (asked
+    again)."""
+    parts = [p for p in str(path or "").split("/") if p]
+    if not parts:
+        return False
+    name, dirs = parts[-1], parts[:-1]
+    if any(p in TEST_DIRS for p in dirs) or any(p in DOC_DIRS for p in dirs):
+        return True
+    if re.match(r"test_.+\.py$", name) or re.search(r"_test\.\w+$", name) or re.search(r"\.(test|spec)\.\w+$", name):
+        return True
+    return name.lower().endswith(DOC_EXT) and (not dirs or any(p in SPEC_DIRS for p in dirs))
+
+
+def product_blobs(t, commit):
+    """The product files' exact blob hashes at commit, as one sha256 over every (mode, blob, path) that isn't tests or
+    docs (side_file): a decision is bound to it. None when unknown."""
+    wt = t.get("worktree")
+    if not (commit and wt and os.path.isdir(wt)):
+        return None
+    ok, out, _ = git(wt, "ls-tree", "-r", "-z", "--full-tree", commit)
+    if not ok:
+        return None
+    rows = sorted(r for r in out.split("\0") if r and "\t" in r and not side_file(r.split("\t", 1)[1]))
+    return hashlib.sha256("\0".join(rows).encode()).hexdigest()
+
+
+def same_product(s, t, a, b, a_blobs=None):
+    """Commit b's product files are, blob for blob, the ones decided for at a (a_blobs: as kept then, else read at a):
+    only tests or docs differ. Any product blob that changed asks again: the same edit moved elsewhere, or a newer base
+    that brings product code of its own."""
+    if not (a and b and a != b):
+        return False
+    want = a_blobs or product_blobs(t, a)
+    return bool(want) and want == product_blobs(t, b)
+
+
+def this_run(t):
+    """The landing decision made in this run, whatever commit it was for, or None."""
+    d = t.get("landing_decision")
+    return d if isinstance(d, dict) and (d.get("at") or 0) >= (t.get("started") or 0) else None
+
+
+def pending_fix(s, t, head):
+    """The one targeted fix asked for, not made yet at head (no commit since it was asked), or None. Any commit after
+    it is the fix, tests or docs only too (a fix can be a test): ready then asks for its decision, once."""
+    d = this_run(t)
+    if not d or d.get("answer") != "fix" or d.get("base", "") != base_of(t):
+        return None
+    return d if d.get("head") == head else None
+
+
+def open_carried(s, t, head, base):
+    """The decision request still open for an earlier commit that head only adds tests or docs to: the same request,
+    never a second one."""
+    from . import wait_record
+    a = wait_record.open_ask(t)
+    if not a or not a.get("landing") or a["landing"] == head or a.get("landing_base", base) != base:
+        return None
+    return a if same_product(s, t, a["landing"], head, a.get("landing_product")) else None
+
+
+def decided_before(t, head):
+    """This run's decision for an earlier commit on this base: a new request shows only what changed since it."""
+    d = this_run(t)
+    return d if d and d.get("head") and d["head"] != head and d.get("base", "") == base_of(t) else None
+
+
+def since_words(s, t, d, head):
+    """A request after an earlier decision: what changed since that decision's commit, and which product files."""
+    wt = t.get("worktree")
+    a = str(d.get("head") or "")
+    out = f"What changed since that decision: git diff {a[:12]}..{head[:12]}"
+    if wt and os.path.isdir(wt):
+        ok, stat, _ = git(wt, "diff", "--shortstat", f"{a}..{head}")
+        if ok and stat.strip():
+            out += f" ({' '.join(stat.split())})"
+        ok, names, _ = git(wt, "diff", "--name-only", f"{a}..{head}")
+        mine = [n for n in names.splitlines() if n.strip() and not side_file(n)] if ok else []
+        if mine:
+            out += "; its product files: " + ", ".join(mine[:8]) + (f" and {len(mine) - 8} more" if len(mine) > 8 else "")
+    return out
+
+
+MODE_LEFT = {"decides": "if it isn't fully green then, its landing is yours to decide at ready",
+             "ask": "if it isn't fully green then, the person decides at ready",
+             "merge": "it then merges as Merge says, green or not"}
+
+
+def review_left(s, t):
+    """news.typed_words: what review the task has left, from its own settings, so its Assistant never asks for a round
+    or a final check it can't have. "" when it has no review gate. Reads no git."""
+    from . import commands as c
+    from . import review_records
+    if not (t.get("review_gate") or review_records.on(t)):
+        return ""
+    on, rounds = c.review_limits(s, t)
+    if not on:
+        return " · Review: off"
+    used = c.rounds_used(t)
+    left = max(rounds - used, 0)
+    words = (f"all {rounds} round{'s' if rounds != 1 else ''} used" if not left else
+             f"{left} of {rounds} round{'s' if rounds != 1 else ''} left")
+    if new(t) or not review_records.final_check(s, t)[0]:
+        words += "; no final check"
+    else:
+        from .review_decide import FINAL_MAX, finals_used
+        words += f"; final checks: {max(FINAL_MAX - finals_used(t), 0)} of {FINAL_MAX} left"
+    if new(t):
+        words += f"; {MODE_LEFT[not_green(s, t)[0]]}" if not left else ""
+    return f" · Review: {words}"
+
+
+def next_words(s, t, head=None, at_ready=False):
+    """`status` and `ready`, before any check: the next step when it is a review round or a landing decision, in a
+    line, or None. at_ready: said by ready itself, before its slower checks. Reads git, never GitHub; writes
+    nothing."""
+    from . import commands as c
+    from . import review_records
+    wt = t.get("worktree") if t.get("mode") == "worktree" else None
+    if not (wt and os.path.isdir(wt) and t.get("review_gate")):
+        return None
+    on, rounds = c.review_limits(s, t)
+    if not on:
+        return None
+    if not head:
+        ok, out, _ = git(wt, "rev-parse", "HEAD")
+        head = out.strip() if ok else ""
+    if not head or (t.get("start") and c.in_base(s, t)):
+        return None
+    used = c.rounds_used(t)
+    if used < rounds:
+        if at_ready or review_records.running(t):   # ready: ready_first says a round due, in ready's own words
+            return None   # its reviewer runs: reviewed's own wait says the rest
+        if c.review_refusal(s, {**t, "head": head}, wt):
+            return (f"Next: a review round for {head[:7]} ({rounds - used} of {rounds} left): run reviewed, not ready; "
+                    "ready refuses it until then.")
+        return None
+    if not new(t) or result(s, t, head) in ("off", "passed"):
+        return None
+    mode = not_green(s, t)[0]
+    if mode == "merge":
+        return None
+    fix = pending_fix(s, t, head)
+    if fix:
+        return f"Next: the one targeted fix your Assistant asked for: {fix.get('words') or '(see its answer)'}. Then ready."
+    if decision(s, t, head):
+        return None
+    a = open_request(t, head, base_of(t)) or open_carried(s, t, head, base_of(t))
+    if a:
+        return f"Next: your Assistant's landing decision (wait {a['id']}): end your turn until it answers."
+    who = "your Assistant decides" if mode == "decides" else "the person decides"
+    why = (f"{'its review round is' if rounds == 1 else f'all {rounds} review rounds are'} used and review isn't fully "
+           f"green on {head[:7]}")
+    if at_ready:
+        return f"Next: {who} its landing ({why}): ready runs its checks first, then asks. Don't ask for a round."
+    return f"Next: say ready, and {who} its landing first: {why}. Don't ask for a round."
+
+
+def ready_first(s, t, wt, head):
+    """cmd_ready, right after it reads HEAD and before its slower checks (fetch, GitHub): a review round still due on
+    head refuses it at once, in the same words ready's own check would end with. -> the words, or None."""
+    from . import commands as c
+    from . import review_records
+    from .review_slots import waived_on
+    from .review_without import holds
+    if not (review_records.on(t) and t.get("review_gate") and wt and os.path.isdir(wt) and head):
+        return None
+    if holds(t) or waived_on(s, t, wt, head, c.carried_over) or review_records.running(t):
+        return None
+    on, rounds = c.review_limits(s, t)
+    if not on or c.rounds_used(t) >= rounds:
+        return None
+    from .review_decide import covers as decided
+    if decided(s, t, wt, head, c.carried_over):
+        return None
+    return review_records.refusal(s, t, wt, c.review_refusal, c.carried_over) if c.review_refusal(s, t, wt) else None
 
 
 def checks_read(t, head):
@@ -487,6 +695,25 @@ def answer_refused(s, t, a, args, other):
     return None
 
 
+def keep_decision(s, t, head, base, at_point, how, words, by, wid, checks_seen):
+    """The decision kept on the task (answer(): only an explicit --land), bound to its commit, base, the point it parts
+    from and its product files' exact blob hashes (product_blobs)."""
+    at = now()
+    blobs = product_blobs(t, head)
+    t["landing_decision"] = {"head": head, "base": base, "answer": how, "words": words, "by": by, "at": at,
+                             "wait": wid, **({"point": at_point} if at_point else {}),
+                             **({"product": blobs} if blobs else {}), "checks_seen": bool(checks_seen)}
+    if how == "fix":
+        t.setdefault("landing_fixes", []).append({"head": head, "at": at, "words": words})
+    if how == "follow_up":
+        # saved first: the intent, before anything is filed (follow_ups_pass files it, and says "#n" only once GitHub
+        # confirms it)
+        t.setdefault("follow_ups", []).append({"id": secrets.token_hex(4), "finding": words, "state": "intent",
+                                               "head": head, "at": at})
+    t.pop("review_out", None)
+    s.dirty = True
+
+
 def answer(s, t, wid, how, words, by):
     """`answer --wait <id> --land <how>`: the decision, kept on the task bound to its commit and base. -> the words for
     its worker. Fail (nothing answered) when the wait isn't the decision request, or the answer isn't offered."""
@@ -519,19 +746,7 @@ def answer(s, t, wid, how, words, by):
     if how in ("fix", "follow_up", "hold") and not words:
         raise Fail(f"--land {how.replace('_', '-')} takes its words: " +
                    {"fix": "the one fix", "follow_up": "the finding to file", "hold": "why"}[how] + ". Nothing was answered.")
-    at = now()
-    t["landing_decision"] = {"head": head, "base": base, "answer": how, "words": words, "by": by, "at": at,
-                             "wait": wid, **({"point": at_point} if at_point else {}),
-                             "checks_seen": bool(a.get("landing_checks"))}
-    if how == "fix":
-        t.setdefault("landing_fixes", []).append({"head": head, "at": at, "words": words})
-    if how == "follow_up":
-        # saved first: the intent, before anything is filed (follow_ups_pass files it, and says "#n" only once GitHub
-        # confirms it)
-        t.setdefault("follow_ups", []).append({"id": secrets.token_hex(4), "finding": words, "state": "intent",
-                                               "head": head, "at": at})
-    t.pop("review_out", None)
-    s.dirty = True
+    keep_decision(s, t, head, base, at_point, how, words, by, wid, bool(a.get("landing_checks")))
     return {"merge": f"(Shepherdr decided: {s.name(t)} merges as it is, its last fix not reviewed again. Say ready again.)",
             "follow_up": f"(Shepherdr decided: {s.name(t)} merges as it is, and this is filed as a follow-up: {words}. Say "
                          "ready again; don't file it yourself.)",
@@ -655,8 +870,10 @@ def view_hold(t, v, accept=False):
         t["waits_why"] = f"{BASE_MOVED} ({base_of(t) or 'main'}, now {into})."
         return HELD
     d = t.get("landing_decision")
-    if (not accept and isinstance(d, dict) and d.get("checks_seen") is False
-            and d.get("answer") in ("merge", "follow_up") and not accepted(t, v.get("headRefOid"))):
+    # asked once: a decision kept across a tests-or-docs commit never saw that commit's checks either
+    unseen = isinstance(d, dict) and (d.get("checks_seen") is False
+                                      or bool(v.get("headRefOid")) and d.get("head") != v.get("headRefOid"))
+    if (not accept and unseen and d.get("answer") in ("merge", "follow_up") and not accepted(t, v.get("headRefOid"))):
         # decided before its checks were read: its merge waits for every check at its commit to finish (a red one
         # holds it: merge_guard.hold), the optional ones github.merge_checks() leaves out included
         from .github import pr_pending

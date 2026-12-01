@@ -313,7 +313,8 @@ class Seams(unittest.TestCase):
         self.assertIn("return HANDIN + (\" \" + decides if decides else \"\")", self.read(*bin_, "reply_note.py"))
         # a typed ask's words (news.typed_words): its waiting line, and its line told on its own (feedback 5e26511521)
         news = self.read(*bin_, "news.py")
-        self.assertRegex(news, r"Choices: .*\n.*import ask_words.*\n\s+return text \+ ask_words\(s, t\)\n")
+        self.assertRegex(news, r"Choices: .*\n(\s+if .*\n\s+from \.landing import review_left.*\n\s+text \+= "
+                               r"review_left\(s, t\)\n)?.*import ask_words.*\n\s+return text \+ ask_words\(s, t\)\n")
         self.assertRegex(news, r"kind \+= ' ask=\"typed\"'\n\s+text = typed_words\(s, t, text\)\n"
                                r"\s+if event == \"waiting\" and w and w.get\(\"kind\"\) == \"reply\"")
         self.assertIn("text = typed_words(s, t, f\"{s.name(t)} is waiting: {a.get('q') or ''}\")", news)
