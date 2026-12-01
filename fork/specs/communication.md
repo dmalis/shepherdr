@@ -731,15 +731,24 @@ technology. It is one rule and one small store.
   it at its next read and at the sweep, and hands it to `deliver` again under the same id and print, so it is
   delivered once (G3). Delivery keeps no copy of the owner's record and recovers nothing from its own rows. Settings
   already works this way ([Settings](#settings-a-change-a-proposal-and-its-undo)); rows 9, 10 and 13 prove it for
-  each owner.
-- **An authority switch is ordered against a settle by the conversation store.** `may_settle` reads Who decides
-  and the landing switches, which are Settings', and `settle` commits in the conversation store: two stores, no
-  shared lock. So Settings' `change` of a key `may_settle` reads also writes that key's new value and `seq` into
-  the store, in a transaction of its own, before it returns (the same debt as above if it stops between). `settle`
-  runs `may_settle` inside its own write transaction, on that copy, and first checks it against Settings' record:
-  a copy older than the record is refused, "a setting is being applied", and the debt is redone. SQLite runs one
-  writer at a time, so a settle either commits before the switch's copy, while the change hadn't yet taken effect,
-  or after it, and sees the new value. A settle never commits under a switch value that a returned change replaced.
+  each owner. A landing's replay is toward the gate's current pair only, never step by step
+  ([Ids that another module owns](#ids-that-another-module-owns)).
+- **An authority switch and a settle share one boundary: the conversation store's write lock.** `may_settle`
+  reads Who decides and the landing switches, which are Settings', and `settle` commits in the conversation store.
+  So for those keys only (the authority keys), Settings' `change` takes the conversation store's write lock first
+  (`BEGIN IMMEDIATE`), then saves its record line and the settings file under the file's own lock, writes the key's
+  new value and revision into the store as its copy, and commits. The lock order is always the store's, then the
+  file's; `settle` never takes the file's lock.
+  - `settle` runs `may_settle` inside its own write transaction, on the store's copy, and first compares the copy's
+    revision with the one in Settings' record (read without its lock: the file is replaced whole). A record newer
+    than the copy means a change was saved and its copy never committed (a crash between the two): the settle is
+    refused, "a setting is being applied", and Settings' next read writes the copy.
+  - SQLite runs one writer at a time, so a revocation's save waits for a settle that holds the lock, and a settle
+    waits for a save in progress. A settle commits either wholly before the revocation is saved, or after it under
+    the new value, or is refused. **From the moment the revocation is saved, no settle goes through under the old
+    switch:** "enforced at save" holds for the authority keys as for every other.
+  - Until row 13 builds Settings' `change`, today's settings writer saves these keys outside the boundary, and a
+    settle racing a save may still pass under the old value. Row 13 closes that and proves the race.
 
 - **Not event sourcing.** The records are the truth, and the log beside them is only for waking and catching up.
   Throw the log away and the product still works: that is the test that it is a hint. Event sourcing as the system
@@ -999,12 +1008,24 @@ with that record.
   - **When the head or the base changes, the gate judges whether the review carries over,** by its own rule (a merge
     of the base that changes no reviewed code, or a commit that leaves the reviewed change as it was). Delivery only
     takes its verdict. The gate's call is `carries(old pair, new pair) -> yes or no, with why`.
-  - **It carries, and the old pair was approved:** the decision id stays, and the developer is not asked again. In
-    one write the gate records a new approval for the new pair, by `shepherdr`, carried from the approval of the
-    old one and naming it and why, and the new pair's `landing` is made already closed by it. The line says
+  - **Two writes, in this order, for every case below.** The gate's own record comes first: its current pair, and
+    for that pair an approval carried, an approval to ask for, or a new decision. That record is the truth of which
+    pair is current. Then one transaction of the conversation store moves the conversation to match: it closes or
+    withdraws every open `landing` of that decision whose pair is not the current one, makes the current pair's
+    (closed by a carried approval, or open), and moves its need. Where the cases below say "in one write", it is
+    this store transaction, after the gate's.
+  - **A stop between the two is replayed toward the gate's current pair,** by the gate at its next read and at the
+    sweep, under the current pair's id, so it is made once (G3). The replay never walks the steps it missed: after
+    A to B to C it makes C's `landing` and withdraws A's, and B's is never made. It never reopens a pair the gate
+    has moved past. Meanwhile the card still shows the old pair: a tap on it is refused against the gate's record,
+    "this was for an older commit", the refusal runs the replay at once, and the page redraws the card on the
+    current pair.
+  - **It carries, and the old pair was approved:** the decision id stays, and the developer is not asked again. The
+    gate records a new approval for the new pair, by `shepherdr`, carried from the approval of the old one and
+    naming it and why; then in one write the new pair's `landing` is made already closed by it. The line says
     "carried to <new head>: the reviewed change is the same". The old approval still holds only for its own pair.
-  - **It carries, and nothing was approved yet** (the card is still open): there is no approval to carry. In one
-    write the old pair's `landing` is withdrawn, "moved to <new head>", and the new pair's is made, open, with the
+  - **It carries, and nothing was approved yet** (the card is still open): there is no approval to carry. The gate
+    records the new pair as current; then in one write the old pair's `landing` is withdrawn, "moved to <new head>", and the new pair's is made, open, with the
     same choices. Its need takes the old one's place in that write, so the card and the red dot stay and only its
     pair changes. A tap on the old pair is refused as above, and the page redraws the card on the new pair.
   - **It doesn't carry:** a new decision id and a new `landing`. The old one closes as moved on in the write that
@@ -1438,7 +1459,10 @@ recheck's. This part says only how a change, a proposal and an undo travel as me
 - **The change's record is the Settings module's; Delivery only carries it** ([deep-modules.md, what
   communication.md settled](deep-modules.md#what-communicationmd-settled)). One thing has one record:
   1. Settings' `change` writes its record line and the settings file together, under the file's own lock, one
-     revision per write. That is when the change takes effect: from then on Shepherdr enforces the new value.
+     revision per write. That is when the change takes effect: from then on Shepherdr enforces the new value. For
+     an authority key (Who decides, the landing switches) the save is made inside the conversation store's write
+     lock, with the key's copy for `may_settle`, so no settle commits under the old value once it is saved
+     ([How Shepherdr reacts](#the-rule-state-is-the-truth-a-change-wakes-whoever-can-act-on-it)).
   2. It then calls `deliver` with the change's own id (`setting:<scope>:<key>:<revision>`) and `seq`.
   3. The `setting` message's row holds who was told and each mark, never the value or its history.
   - A crash between 1 and 2: Settings' record has a change line with no `told` line. At its next read it hands
@@ -1813,12 +1837,12 @@ onto this file's tasks A to P and slices 1 to 15.
 | 5 | **Alerts, then the outbox.** Alerts as durable Needs rows. Then the conversation store: the scoped repository, its schema migrator and change log, proven by one real Delivery write through a reader | D; slices 3 and 4; Delivery's first slice | Row 2, and Needs' rule (row 3) | Two alerts at once both survive. A crash before the commit, and one after the commit before the wake: replay finds the row once. A reuse of an id with other contents is refused. An interrupted import runs again and changes nothing |
 | 6 | **The Review ledger, then the Merge gate's foundations.** Verdicts kept by slot and attempt. Pull request and check observation in one budgeted observer. The final verification and the durable landing intent stay in the gate | Review ledger slices 1 to 5; Merge gate slices 1 to 4, `merged(t)` among them; Needs step 3's holds, as the gates return them | The split, and Effective settings (row 3) | Two slots keep two verdicts. A refused review holds. No stale head or base lands. Check-to-screen latency and GitHub requests per hour against row 1 |
 | 7 | **Safe delivery and settlement.** On one side the send gate and its evidence; on the other the conversations' moves, `settle` and `wait-for` by id. Then, with every open question a record carrying its answer target, the question tray, voice and Radar move to `needsOf` | E and F; slices 5 to 7; Needs step 2's last readers; Needs step 3's waits and hand-ups | Row 4 for E; row 5 for both | A prompt that opens before the send holds it. Ambiguous or rotated evidence stays Not yet confirmed. Two answers at once: one wins, and a reconnect returns that same result. Slice 7's review-result and landing-pair cases pass at Delivery's interface on stub ledger ids and a stub `carries`; rows 9 and 10 run them end to end. A question card and a typed ask stay pinned until answered, and an answer reaches the asker with the Assistant down, before the tray moves. Decision 10's repro is a test here |
-| 8 | **Authority, fan-out and wakeups.** Live policy applied; covered questions settled; durable marks published. Keyed reconciliation, the stall display and repair counts wired. The token rules' filter, coalescing and references, with the budget replay | G, H and I; slices 8 and 9; Needs step 4 | Row 7, the caller check, Needs | With the sweep off, one answer wakes every eligible recipient while an unavailable one stays Waiting. A dropped wake is recovered by the sweep and counted. Silence changes only what is shown. Who decides changed between `may_settle`'s read and the settle's commit: the settle is refused, or it committed before the change returned, never after it under the old value. The budget table holds on a recorded day |
+| 8 | **Authority, fan-out and wakeups.** Live policy applied; covered questions settled; durable marks published. Keyed reconciliation, the stall display and repair counts wired. The token rules' filter, coalescing and references, with the budget replay | G, H and I; slices 8 and 9; Needs step 4 | Row 7, the caller check, Needs | With the sweep off, one answer wakes every eligible recipient while an unavailable one stays Waiting. A dropped wake is recovered by the sweep and counted. Silence changes only what is shown. A settle reads Who decides as saved at that moment (slice 8's test). The budget table holds on a recorded day |
 | 9 | **Task and review actions.** Revisioned directives in the Start gate. Review requests and results through the ledger, each result owed by the ledger's record until Delivery has it. Scheduler passes move to owners' commits and Agent state as each path is proven | J and K; the Start gate's holds (its slices 2 and 3) | The split, row 4, rows 6 to 8 as each path needs | A stale directive is refused, the right task resumes, and a review result wakes the right worker with the round's delta. A stop after `reviewed` saved the verdict and before `deliver` committed: the worker is still woken, once, under the result's id. Start and result latency measured, with the web service stopped too |
-| 10 | **Continue the hand-in.** Typed landing decisions connected to the Merge gate: `carries`, an approval per exact pair, each decision owed by the gate's record until Delivery has it | L; the Merge gate's slices 5 and 6 | Rows 6 and 8, and row 9's review path | An approval continues the current pair once, with no second ready. A stale or unauthorized approval is refused. A stop between the gate's record and `deliver`: the landing is asked once |
+| 10 | **Continue the hand-in.** Typed landing decisions connected to the Merge gate: `carries`, an approval per exact pair, each decision owed by the gate's record until Delivery has it | L; the Merge gate's slices 5 and 6 | Rows 6 and 8, and row 9's review path | An approval continues the current pair once, with no second ready. A stale or unauthorized approval is refused. A stop between the gate's record and the store's write, for a carried approval and for an open card: the replay makes the current pair's `landing` once, withdraws the old, and never reopens a superseded pair; two moves (A to B to C) during the stop make only C's. A tap on the old pair in the gap is refused and the card redraws on the current pair |
 | 11 | **The page, then the service's sends.** Quiet lines, pinned cards and marks over the WebSocket's revisioned patches and resume; then the old send paths move | M; slices 10 and 11 | Row 8 | **250 ms** p95 commit to render, locally, and the bridge rule applied again on this flow. Phone and desktop, two tabs, a lost response, a stale cursor and a slow tab |
 | 12 | **Other machines, then asks between projects.** herdr-core's links, with receiver-opened catch-up where only that direction works | N; slices 12 and 14 | Rows 7 and 8 | Two throwaway cores converge after an outage, with one-way reachability and a lost receipt. **1 s** p95 commit to peer receipt on a healthy link. With no other traffic, a pull-only receiver finds a first row and resends a lost final receipt on its 15 s pull timer, not the 5-minute sweep. A project ask respects the receiving switch and makes one task on retry |
-| 13 | **Settings' write side, then its travel.** Settings' journal, proposal and undo on Needs first; then the coalesced Delivery marks | Effective settings slices 4 to 6; O; slice 13 | Effective settings and Needs for the writer; row 8 for the travel | A crash between the save and the notice: the newest effective value survives, and each agent is told once. A passive setting change starts no agent turn |
+| 13 | **Settings' write side, then its travel.** Settings' journal, proposal and undo on Needs first; then the coalesced Delivery marks | Effective settings slices 4 to 6; O; slice 13 | Effective settings and Needs for the writer; row 8 for the travel, and for the authority keys' boundary | A crash between the save and the notice: the newest effective value survives, and each agent is told once. Who decides revoked while a settle runs: the settle commits before the save, or after it under the new value, or is refused; never after the save under the old one. A crash between the save and its copy in the store: a settle is refused until the copy is written. A passive setting change starts no agent turn |
 | 14 | **Retire the old paths.** Outstanding records migrated, commands, templates and fixtures taught, each bypass removed in its owning module, the guards on. Peripheral refreshes converted only where row 1 shows a delay that matters | P; slice 15; Needs step 5 | The replacement for each removal | The six end-to-end setups pass. Guard tests catch old sends, a second writer and an ask read off words. Before and after: latency, idle reads, agent turns and sweep repairs |
 
 ### Parallel work
