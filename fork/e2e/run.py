@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
-"""The e2e run (dmalis/shepherdr#730): the whole task life, Assistant -> worker -> reviewer -> merge, in six setups.
+"""The e2e run (dmalis/shepherdr#730): the whole task life, Assistant -> worker -> reviewer -> merge, in five setups.
 
     python3 fork/e2e/run.py [all | <setup> ...] [--out <folder>] [--keep]
 
 It starts a throwaway real service and core of its own (test/throwaway.py), resets the private scratch repo
 (scratch_repo.py), and for each setup: clones the repo into a uniquely named folder, sets that repo's switches in the
 throwaway settings file, adds the clone as a space, and plays the person to its Assistant only through the service's API
-(person.py): it sends the setup's words, answers the Assistant's question cards (the recommended choice, else the
-first), and accepts a Ready task where the setup says the person would. It answers no prompt of any agent, by key or
-by word (trust, permission, sign-in, a model's, a menu): a run that meets one stops there as "stopped on a prompt",
-never a pass (README.md).
+(person.py): it sends the setup's words and accepts a Ready task where the setup says the person would. It answers
+nothing an agent asks, by key or by word: an open question card, a trust, permission, sign-in or model screen, or an
+agent held on a screen with no progress, stops the run there as "stopped on a prompt", never a pass (README.md).
 
 It writes <out>/report.json and <out>/report.md (setups.py judges each setup), then removes every folder, clone and
 worktree it made, ends its service and core, and closes any pull request it left open. Nothing reads plan usage or an
-agent's sign-in; a setup's unavailable Codex is a stand-in on the throwaway's PATH only (wrappers.py)."""
+agent's sign-in."""
 import argparse
 import glob
 import json
@@ -34,7 +33,6 @@ sys.path[:0] = [HERE, os.path.join(TREE, "test")]
 import observe  # noqa: E402
 import report  # noqa: E402
 import setups  # noqa: E402
-import wrappers  # noqa: E402
 from person import Person  # noqa: E402
 from scratch_repo import Scratch  # noqa: E402
 
@@ -42,6 +40,7 @@ POLL_S = 10
 SETUP_LIMIT_S = 40 * 60      # a setup that hasn't ended by then ends as stuck
 STUCK_S = 15 * 60            # nothing changed this long: stuck
 PERSON_WAIT_S = 3 * 60       # a wait on the person in a setup whose person doesn't act: seen once it lasts this long
+HELD_S = 90                  # an agent blocked, or with no status, or on a menu this long is held on a prompt
 PROMPT_CARD_S = 30           # after a stop on a prompt: how long the task card gets to show it under Needs you
 AFTER_LAND_S = 60            # after the merge: the landing record and the hand-in's last words
 READY_IDLE_S = 90            # Ready this long, unmerged and not waiting on GitHub: it waits on the person's Accept
@@ -113,6 +112,7 @@ class Run:
         self.clones = []         # the folders this run cloned: cleanup removes these and their worktrees, nothing else
         self.assistant_ids = set()   # the current Assistant's terminal (address and id): its cards are this setup's
         self.mine = []           # the current setup's folders (its clone, its tasks' worktrees): only its agents count
+        self.held_since = {}     # {terminal address: when it was first seen held}, for HELD_S
         self.notes = []          # run-wide findings: {what, evidence}
         self.source = tested_source()   # the Shepherdr this run tests, in its report
         self.results = []
@@ -194,17 +194,11 @@ class Run:
                                                    os.path.join(self.svc.shep, "data", "worktrees"),
                                                    os.path.join(os.path.expanduser("~"), ".local", "share", "shepherdr", "worktrees")])
         rv = dict(self.reviewer)
-        if setup.get("reviewers"):
-            rv = {"agent": "claude", "model": "haiku", "agents": list(setup["reviewers"])}
         self.reviewer_agent = rv.get("agent")
         self.settings["repos"][folder] = {"tasks": setups.switches(setup), "reviewer": rv}
         self.write_settings()
-        if setup.get("missing") == "codex":
-            wrappers.codex_missing(self.svc.bin, True)
-        try:
-            return self._drive(setup, o, folder)
-        finally:
-            wrappers.codex_missing(self.svc.bin, False)
+        self.assistant_ids, self.held_since = set(), {}
+        return self._drive(setup, o, folder)
 
     def _drive(self, setup, o, folder):
         added = self.person.add_space(folder)
@@ -229,14 +223,13 @@ class Run:
             o.result = setup["judge"](o) if o.stopped_on_prompt else (False, "the space's Assistant never started")
             return o
         last_change, last_sig, waited_since, prev, landed_at = time.time(), None, None, None, None
-        seen_screens, task_asks, todo_since, nudged, person_wait = {}, set(), None, False, None
-        self.seen_screens = seen_screens
+        task_asks, todo_since, nudged, person_wait = set(), None, False, None
         ready_since, evidence_at = None, 0
         while True:
             now = time.time()
             self.person.watch(assistant)
             self.tick()
-            where = self.prompt_now(o, seen_screens)
+            where = self.prompt_now(o)
             if where:
                 self.stop_on_prompt(o, where, folder)
                 break
@@ -343,7 +336,7 @@ class Run:
         """The space's Assistant (its first message starts it: actions.ts startFresh), once it runs."""
         until = time.time() + wait
         while time.time() < until:
-            where = self.meets_prompt(o)
+            where = self.prompt_now(o)
             if where:
                 self.stop_on_prompt(o, where, folder)
                 return None
@@ -370,36 +363,40 @@ class Run:
         return [x for x in self.own_terminals()
                 if x.get("state") == "live" and x.get("agent") not in (None, "zsh", "bash", "sh")]
 
-    def prompt_now(self, o, seen):
-        """What prompt is open now, else None: an agent's trust screen, any blocked screen or menu, or an open card of
-        any agent. Checked first in every poll and once more as the setup ends, so nothing is answered, accepted or judged
-        while one is open. A product question card is answered only when none of these is."""
-        self.blocked_screens(o, seen)
-        screen = next((w["why"] for w in o.waits if w.get("kind") == "screen" and "to" not in w), None)
-        return self.meets_prompt(o) or screen or self.answer_cards(o)
-
-    def meets_prompt(self, o):
-        """Whether an agent of this setup shows a prompt only the developer may answer (trust). The run then stops
-        (stop_on_prompt): it presses no key, types nothing and answers no card to it, however the prompt looks."""
-        for x in self.live_agents():   # whatever status hc reports: a waiting hook can show as working or idle
-            what = observe.prompt_on(self.screen(x["address"]))
+    def prompt_now(self, o):
+        """The prompt open now, else None: {where, address, cwd, text}. An agent of this setup on a trust, permission,
+        sign-in or model screen, or held on a screen with no progress, or any open question card. The run answers none of
+        them, however they look: no key, no typed word, no card answer. Checked first in every poll and as a setup ends."""
+        for x in self.live_agents():
+            screen = self.screen(x["address"])
+            what = observe.prompt_on(screen) or self.held(x, screen)
             if what:
-                return (f"{x['address']} ({x.get('template') or x.get('agent')}) shows {what}"
-                        f" in {x.get('cwd') or 'an unknown folder'}")
-        return None
+                cwd = x.get("cwd") or "an unknown folder"
+                return {"where": f"{x['address']} ({x.get('template') or x.get('agent')}) shows {what} in {cwd}",
+                        "address": x["address"], "cwd": x.get("cwd"), "text": f"{what} {observe.blocked_head(screen)}"}
+        return self.open_card(o)
 
-    def stop_on_prompt(self, o, where, folder):
+    def held(self, x, screen):
+        """What holds an agent that is blocked, has reported no status (null too) or has a menu open for longer than
+        HELD_S, else None. A moment on one is normal (an agent starting up), so a first sighting is not yet a prompt."""
+        if observe.status_of(x) not in ("blocked", None) and not observe.menu_open(screen):
+            self.held_since.pop(x["address"], None)
+            return None
+        for_s = time.time() - self.held_since.setdefault(x["address"], time.time())
+        return f"a screen it is held on for {int(for_s)} s" if for_s > HELD_S else None
+
+    def stop_on_prompt(self, o, prompt, folder):
         """The setup ends here: "stopped on a prompt", never a pass (setups.py). The prompt shows for the developer, so
-        the card is read for up to PROMPT_CARD_S: it should sit under Needs you and say where to answer it."""
-        o.stopped_on_prompt = {"where": where, "cards": []}
-        o.problem("the run stopped on a prompt that only the developer may answer", where)
-        o.event("stopped on a prompt, nothing answered it: " + where)
+        the card is read for up to PROMPT_CARD_S: it should sit under Needs you, name this prompt and say where it is."""
+        o.stopped_on_prompt = {**prompt, "cards": []}
+        o.problem("the run stopped on a prompt that only the developer may answer", prompt["where"])
+        o.event("stopped on a prompt, nothing answered it: " + prompt["where"])
         until, seen_task = time.time() + PROMPT_CARD_S, False
         while time.time() < until:
             t = self.find_task(folder, o.t0 - 5)
             if t:
                 seen_task = True
-                c = observe.card_on_screen_wait(t)
+                c = observe.card_on_screen_wait(t, prompt)
                 if c not in o.stopped_on_prompt["cards"]:
                     o.stopped_on_prompt["cards"].append(c)
                 if c["needs_you"] and c["names_prompt"] and c["says_where"]:
@@ -409,62 +406,27 @@ class Run:
             for line in observe.screen_prompt_findings({"cards": o.stopped_on_prompt["cards"]}):
                 o.problem(*line)
 
-    def answer_cards(self, o):
-        """The current Assistant's question cards (its hook's requests for a chat open on a page; a request's id starts
-        with its terminal): the person's answer is the recommended choice, else the first. A permission card is never
-        answered, and nor is a card about an agent's trust screen: either one is a prompt, and it is returned (what it
-        asks) for the run to stop on. A refused answer is kept as proposed and refused, not as the answer."""
-        d, stop, todo = os.path.join(self.svc.app, "data", "chat-asks"), None, []
-        mine = {str(v) for x in self.own_terminals() for v in (x.get("address"), x.get("id")) if v}
+    def open_card(self, o):
+        """Any open question or permission card of an agent of this setup (the Assistant's, a worker's, a reviewer's: a
+        request's id starts with its terminal), else None. The runner answers none: an open card is a prompt."""
+        d = os.path.join(self.svc.app, "data", "chat-asks")
+        ours = {str(v) for x in self.own_terminals() for v in (x.get("address"), x.get("id")) if v} | self.assistant_ids
         for p in sorted(glob.glob(os.path.join(d, "req", "*.json"))):
             qid = os.path.basename(p)[:-5]
             who = qid.split(".", 1)[0]
-            if qid in self.answered or os.path.exists(os.path.join(d, "end", qid)) or \
-                    os.path.exists(os.path.join(d, "ans", qid)):
+            if who not in ours or os.path.exists(os.path.join(d, "end", qid)) or os.path.exists(os.path.join(d, "ans", qid)):
                 continue
             try:
                 with open(p) as f:
                     req = json.load(f)
             except (OSError, ValueError):
                 continue
-            if who in self.assistant_ids:
-                todo.append((qid, req))
-            elif who in mine:   # a worker's or a reviewer's own card is a prompt: never the runner's to answer
-                self.answered.add(qid)
-                stop = stop or f"a card of {who}: {observe.ask_text(req)[:160]}"
-        prompts = [observe.ask_text(r) for _, r in todo
-                   if not observe.ask_options(r) or observe.PROMPT_CARD.search(observe.ask_all_text(r))]
-        if stop or prompts:
-            stop = stop or f"the Assistant's card: {prompts[0][:160]}"
-            for qid, req in todo:   # one open prompt: nothing is answered this poll
-                self.answered.add(qid)
-                text = observe.ask_text(req)
-                o.questions.append({"at": o.at(), "text": text[:400], "by": "assistant", "to": "person",
-                                    "fp": observe.fingerprint(text), "repeated": False, "before_task": not o.task,
-                                    "options": observe.ask_options(req), "answer": "(not answered: a prompt stays the developer's)"})
-            return stop
-        for qid, req in todo:
-            self.answered.add(qid)
-            text, opts = observe.ask_text(req), observe.ask_options(req)
-            fp = observe.fingerprint(text)
-            again = any(q.get("fp") == fp for q in o.questions)
-            q = {"at": o.at(), "text": text[:400], "by": "assistant", "to": "person", "fp": fp, "repeated": again,
-                 "before_task": not o.task, "options": opts}
-            how = observe.card_answer(opts)
-            pick = opts[how["choice"]]
-            r = self.person.answer(qid, **how)
-            ok = bool(r.get("ok", True)) and not r.get("error")
-            q["proposed"] = pick
-            if ok:
-                q["answer"] = pick
-            else:
-                q["answer"], q["refused"] = None, json.dumps(r)[:200]
-                o.problem("the person's answer was refused", json.dumps(r)[:200])
-            o.person_actions.append({"at": o.at(), "ok": ok,
-                                     "what": f"answered \"{text[:80]}\" with \"{pick}\"" + ("" if ok else " (refused)")})
-            o.questions.append(q)
-            o.event(f"asked the person{' again' if again else ''}: {text[:160]} -> "
-                    f"{q['answer'] or ('refused: ' + str(q.get('proposed')))}", "assistant")
+            text = observe.ask_text(req)
+            o.questions.append({"at": o.at(), "text": text[:400], "by": "an agent", "to": "person", "options": observe.ask_options(req),
+                                "fp": observe.fingerprint(text), "repeated": False, "before_task": not o.task, "answer": None})
+            term = next((x for x in self.own_terminals() if who in (x.get("address"), x.get("id"))), {})
+            return {"where": f"a card of {who}: {text[:160]}", "address": term.get("address") or who, "cwd": term.get("cwd"),
+                    "text": text}
         return None
 
     def accept(self, o, t):
@@ -480,31 +442,6 @@ class Run:
 
     def task_id(self, ref):
         return observe.task_row_id(self.snapshot().get("tasks"), ref)
-
-    def blocked_screens(self, o, seen):
-        """A terminal blocked on anything but a trust prompt: a wait on the person, in the timeline once, closed when
-        it's no longer blocked. seen: {(address, fingerprint): its wait}."""
-        blocked = set()
-        for x in self.own_terminals():
-            status = observe.status_of(x)
-            if status != "blocked" and not (x.get("agent") == "claude-code" and status == "done"):
-                continue
-            s = self.screen(x["address"])
-            if status != "blocked" and not observe.menu_open(s):
-                continue   # an idle Claude Code at its prompt; a menu of its own (hc still says done) blocks it
-            if observe.prompt_on(s):
-                continue   # meets_prompt has these
-            head = observe.blocked_head(s)
-            key = (x["address"], observe.fingerprint(head))
-            blocked.add(key)
-            if key not in seen:
-                seen[key] = {"from": o.at(), "on": "person", "kind": "screen",
-                             "why": f"{x['address']} blocked on its screen: {head}"}
-                o.waits.append(seen[key])
-                o.event(f"{x['address']} is blocked on its screen: {head}")
-        for key, w in seen.items():
-            if key not in blocked and "to" not in w:
-                w["to"] = o.at()
 
     def find_task(self, folder, since):
         for t in self.tasks(folder):
@@ -563,10 +500,9 @@ class Run:
 
     # ---- after a setup --------------------------------------------------------------------------------------------
     def finish_setup(self, o, setup, folder, chat):
-        if not o.stopped_on_prompt and getattr(self, "seen_screens", None) is not None:
-            where = self.prompt_now(o, self.seen_screens)   # a prompt that opened as the setup ended still stops it
-            if where:
-                self.stop_on_prompt(o, where, folder)
+        where = None if o.stopped_on_prompt else self.prompt_now(o)   # one that opened as the setup ended still stops it
+        if where:
+            self.stop_on_prompt(o, where, folder)
         for s in o.sends:
             s["state"] = self.person.send_state(s["cid"])
         msgs = (self.person.chat(chat) or {}).get("messages") or []
@@ -626,7 +562,6 @@ class Run:
         self.write_settings()
         with self.svc:
             self.person = Person(self.svc.port, self.svc.token_file(), self.svc.app)
-            self.answered = set()
             log(f"throwaway service on 127.0.0.1:{self.svc.port}, session {self.svc.session}")
             for setup in self.picked:
                 try:

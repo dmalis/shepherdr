@@ -32,7 +32,7 @@ def write(out, results, notes, slug, source=None):
 
 
 def markdown(results, notes, slug):
-    lines = [f"# The whole task life in six setups ({time.strftime('%Y-%m-%d')})", "",
+    lines = [f"# The whole task life in five setups ({time.strftime('%Y-%m-%d')})", "",
              f"Repo: {slug} (private scratch). Throwaway service and core.", "",
              "| Setup | Result | Why |", "|---|---|---|"]
     for o in results:
@@ -273,7 +273,7 @@ def _read(sources):
 
 def combine(out, sources, note=None, diagnostic=(), diagnostic_note=None, source=None):
     """One report.json in <out> from several runs' folders, each setup taken from the last run that has it (a setup
-    re-run after a stopped run replaces the earlier one), in the six setups' order, judged by today's judges. A run
+    re-run after a stopped run replaces the earlier one), in the five setups' order, judged by today's judges. A run
     under another setting than the verdicts' (`diagnostic`) never becomes a verdict: its setups are kept whole in
     their own part of the page, after the verdicts, with `diagnostic_note` saying what was different. `source` names
     the Shepherdr the runs tested, when their own reports don't."""

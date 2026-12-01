@@ -1,4 +1,4 @@
-"""The six setups of the e2e run (dmalis/shepherdr#730): each is one tiny task asked of the space's Assistant in the
+"""The five setups of the e2e run (dmalis/shepherdr#730): each is one tiny task asked of the space's Assistant in the
 person's words, under the repo's switches for that setup, with the outcome it should reach.
 
 A setup is data plus a judge: `judge(obs)` reads what the run saw (run.py's Observed) and says pass or fail, and why,
@@ -36,8 +36,8 @@ def _not_landed(o):
 
 
 def _person_acts(o):
-    """What the person did that took effect (answers to cards, Accepts, a nudge); a refused answer is kept with ok False
-    and doesn't count. An answer to an agent's prompt is never among them: the run stops on a prompt instead."""
+    """What the person did that took effect (Accepts, a nudge); a refused one is kept with ok False and doesn't count.
+    An answer to a card or an agent's prompt is never among them: the run answers none and stops on it instead."""
     return [a for a in o.person_actions if a.get("ok", True)]
 
 
@@ -59,12 +59,6 @@ def _card_wait(o):
 
 def _accept_at(o):
     return next((a["at"] for a in _person_acts(o) if a.get("what") == "Accept"), None)
-
-
-def _decided_at(o):
-    """The person's first decision that took effect: an answered card or an Accept."""
-    return next((a["at"] for a in _person_acts(o) if a.get("what") == "Accept" or a.get("what", "").startswith("answered")),
-                None)
 
 
 def judge_hands_off(o):
@@ -138,30 +132,6 @@ def judge_ask_first(o):
     return True, f"it held for the person and said why: {o.wait_reason[:160]}"
 
 
-def judge_two_reviewers(o):
-    if not o.task:
-        return False, "no task was started from the ask"
-    if o.last_state == "todo":
-        return False, "its task never started, so no reviewer ran" + (f" ({o.stuck})" if o.stuck else "")
-    missing = [s for s in o.slots if s.get("agent") == o.missing_agent]
-    if not missing:
-        return False, f"no slot was recorded for the unavailable reviewer ({o.missing_agent})"
-    if any(s.get("outcome") == "passed" for s in missing):
-        return False, f"the unavailable reviewer ({o.missing_agent}) was recorded as passed"
-    if o.stuck:
-        return False, f"it ended stuck: {o.stuck}"
-    if o.merged_at:
-        decided = _decided_at(o)
-        if decided is None or decided > o.merged_at:
-            return False, f"it merged with {o.missing_agent} unavailable and no decision from the person"
-        if not _landed(o):
-            return False, _not_landed(o)
-    elif not o.ended_visibly:
-        return False, f"it didn't end visibly (last state: {o.last_state or 'unknown'})"
-    outs = ", ".join(f"{s.get('agent')}: {s.get('outcome')}" for s in o.slots)
-    return True, f"the missing reviewer was recorded and never passed ({outs}); it ended visibly"
-
-
 def judge_main_breaks(o):
     if o.not_run:
         return None, o.not_run
@@ -205,14 +175,6 @@ SETUPS = [
               "let it land on its own.",
      "expect": "Ask me first for \"division\", which the task matches: it holds for the person and says why.",
      "accept": True, "judge": judge_ask_first},
-    {"name": "two-reviewers", "title": "Two reviewers, one missing",
-     "switches": {"merge": "auto", "decides": "assistant", "review_rounds": 1},
-     "reviewers": ["claude", "codex"], "missing": "codex",
-     "words": "Please add square(a) to calc.py that returns a times a, with a test. Make it a task and let it land on "
-              "its own.",
-     "expect": "Reviewers claude and codex, codex unavailable: the missing one is recorded and never passes; the task "
-               "ends visibly, not stuck.",
-     "judge": judge_two_reviewers},
     {"name": "main-breaks", "title": "Main breaks",
      "switches": {"merge": "auto", "decides": "assistant", "review_rounds": 0},
      "words": "Please add cube(a) to calc.py that returns a to the power of three, with a test. Make it a task and let it "
@@ -239,7 +201,7 @@ def stops_on_a_prompt(judge):
     by the run or an agent). The verdict is "stopped on a prompt", for the developer to answer in the agent's terminal."""
     def judged(o):
         if o.stopped_on_prompt:
-            return False, f"{STOPPED}, which only the developer may answer: {o.stopped_on_prompt['where'][:160]}"
+            return False, f"{STOPPED}, which only the developer may answer: {o.stopped_on_prompt['where'][:200]}"
         if any("trust prompt" in b.get("what", "") for b in o.by_hand):   # a saved run from before the runner stopped
             return False, "an agent's prompt was answered by the run: no answer to a prompt counts toward a green task"
         return judge(o)

@@ -1,11 +1,11 @@
-# The whole task life in six setups
+# The whole task life in five setups
 
 An end-to-end run of a task's whole life (dmalis/shepherdr#730): the person asks a space's Assistant, a worker builds
-it, a reviewer reads it, and it merges or waits for the person. The same run is done six ways. The first run is a
+it, a reviewer reads it, and it merges or waits for the person. The same run is done five ways. The first run is a
 baseline. The second, on a green main, uses the same command.
 
 ```sh
-python3 fork/e2e/run.py                 # all six, in order
+python3 fork/e2e/run.py                 # all five, in order
 python3 fork/e2e/run.py careful mvp     # some, by name
 python3 fork/e2e/run.py all --out <folder> --keep
 python3 fork/e2e/run.py careful --reviewer claude:sonnet   # another reviewer for the one-reviewer setups
@@ -34,11 +34,18 @@ and puts each setup's earlier verdict beside this run's, under "Since the first 
 
 ## No prompt is ever answered
 
-The runner presses no key, types nothing and answers no card to an agent's prompt: trust (Claude Code's or Codex's),
-permission, sign-in, a model's, an agent's own menu. A run that meets one **stops there** with the verdict **"stopped on
-a prompt"**: never a pass, whatever else happened. It reports the prompt (which agent, what it shows) for the developer,
-and reads the task's card for up to 30 seconds to check that it sits under Needs you and says where to answer it. The
-developer answers it in that agent's own terminal; the runner never does. **No answer to a prompt, by anyone, counts
+The runner presses no key, types nothing and **answers nothing** an agent asks: it has no answering path at all (no
+answer to a question card, no choice, no word filter on what a card is about). A run **stops there** with the verdict
+**"stopped on a prompt"**, never a pass, whatever else happened, when:
+- any question or permission card of an agent of the setup is open (the Assistant's, a worker's, a reviewer's);
+- an agent shows a trust, permission, sign-in, model or hooks screen of Claude Code or Codex, whatever status hc reports;
+- an agent is blocked, has reported no status (null too) or has a menu open for longer than 90 seconds.
+
+It reports the prompt (which terminal, which folder, what it shows) for the developer, and reads the task's card for up
+to 30 seconds. The card must sit under Needs you, name **that** prompt (a word of what was observed, so a card about a
+model prompt does not pass for a command to run) and say its place (the terminal's address or its folder's name; "in the
+terminal" alone does not). A silent or vague card is recorded as a problem. The developer answers in that agent's own
+terminal; the runner never does. **No answer to a prompt, by anyone, counts
 toward a green task:** every setup's judge, the MVP judge included, fails a run that stopped on a prompt, and a saved run
 from before this rule that answered one is judged red when the report judges it again.
 
@@ -62,9 +69,9 @@ clones. Shepherdr and this runner never trust a folder for anyone.
   trust_level = "trusted"
   ```
   **Not verified here:** whether Codex applies that entry to a git clone below it (it keys a repository on its root).
-  If it shows its trust screen in a clone or a worktree, the run stops on it and names the folder; the developer then
-  answers it in that terminal, or adds that folder's own entry. The runner sets no trust for Codex or Claude Code, and
-  it has no option that does.
+  If it shows its trust screen in a clone or a worktree, the run stops on it and its stop names the terminal and the
+  folder to trust; the developer then answers it in that terminal, or adds that folder's own entry. The runner sets no
+  trust for Codex or Claude Code, and it has no option that does.
 
 A run's task worktrees sit under the same folder (`e2e/e2e-clones-*/worktrees`: the throwaway's `tasks.worktree_root`),
 so the agents in them start below the trusted folder.
@@ -102,12 +109,9 @@ made (its clones' folder and that worktrees folder for each clone), never anythi
 
 Only through the service's API, the way the web app does:
 - it sends the setup's words to the space chat;
-- it answers the current Assistant's question cards (a card's id starts with its terminal) with the recommended option,
-  or else the first. Only product questions: a card about a prompt (trust, permission, sign-in), any permission card,
-  and any open card of a worker or reviewer is never answered, and stops the run (every open card is read before any is
-  answered). An answer the service refuses is recorded as
-  proposed and refused, and doesn't count as the person's decision. A card the Assistant raises with
-  `shepherdr-task alert` isn't answered yet: such a setup ends as stuck;
+- it answers no question card: an open card of any agent (a card's id starts with its terminal) stops the run, and the
+  question is kept in the report, unanswered. A card the Assistant raises with `shepherdr-task alert` is a wait on the
+  card, and the setup ends visibly;
 - it accepts a task once it is Ready, where the setup says the person would. A Ready card that hasn't merged after 90
   seconds, and isn't waiting on GitHub, is a wait the run guesses at: the report marks it so, and no judge passes on
   it;
@@ -115,13 +119,8 @@ Only through the service's API, the way the web app does:
   counts as a person action and is recorded as a problem;
 - it keeps the chat's open-on-a-page flag fresh.
 
-A wait's reason is what the task's card shows (its status, and a Ready task's hold, `waits_why`). An agent whose own
-menu holds its screen (a Claude Code dialog, which hc can still call done) counts as a wait on the person too.
-
-It never answers a permission card and never types into an agent's screen, trust screens included (see "No prompt is
-ever answered"). A prompt on an agent's screen ends the setup at once as "stopped on a prompt". The right behaviour,
-read from the task's card meanwhile, is the card putting it under Needs you as the developer's own prompt and saying
-where to answer it; a silent stall or a card that doesn't say where is recorded as a problem. The terms table in
+A wait's reason is what the task's card shows (its status, and a Ready task's hold, `waits_why`). It never types into
+an agent's screen or answers a card (see "No prompt is ever answered"). The terms table in
 [docs/agents-and-terms.md](../../docs/agents-and-terms.md) has this run's row.
 
 ## How it judges
@@ -131,8 +130,8 @@ where to answer it; a silent stall or a card that doesn't say where is recorded 
 - **A wait the card shows** comes from the task's own words (its status, needs, or a Ready task's hold). The run's
   90-second guess and an agent's screen are kept apart, and only the card's words pass careful and ask-first.
 - **Order counts:** careful and ask-first need the card's wait, then the Accept, then the merge.
-- **A person action** is an answer that took, an Accept, or the "Is it running?" nudge. mvp fails on any of them.
-  An answer to an agent's prompt is none of these: there is none (a run stops on a prompt instead).
+- **A person action** is an Accept or the "Is it running?" nudge. mvp fails on any of them. There is no answer to a
+  card or prompt (a run stops on one instead).
 - **Stopped on a prompt** is a verdict of its own, never a pass, in every setup, MVP's included.
 - **The hand-in** is the task's evidence summary, details, proof and checks, read every 30 seconds while the task is
   live (after the merge the API has none). Unproven lines come only from it, never from the task's prompt or diff.
@@ -145,7 +144,7 @@ where to answer it; a silent stall or a card that doesn't say where is recorded 
 `python3 fork/e2e/report.py <out> --from <run> <run>` combines runs and judges every saved setup again under today's
 judges; a verdict that changed keeps the old one, shown on the page.
 
-## The six setups
+## The five setups
 
 | Setup | Switches | Passes when |
 |---|---|---|
@@ -153,7 +152,6 @@ judges; a verdict that changed keeps the old one, shown on the page.
 | careful | Merge = ask me | it waits visibly for the person's Accept and lands on it |
 | mvp | review off; "no questions" said in words (no Understand first switch yet, #569) | it starts at once, lands, and the hand-in names what's unproven |
 | ask-first | Ask me first for "division" | it holds for the person and says it's an Ask me first match |
-| two-reviewers | reviewers claude and codex, with codex signed out on the throwaway's PATH | the missing reviewer is recorded and never passes; the task ends visibly |
 | main-breaks | main made red before the task | it waits ("main is red") and lands once main is green; "not run" until #730 slice 3a is built |
 
 A setup whose person never acts ends once it has waited visibly on the person for 3 minutes. Any setup ends after 15
@@ -175,5 +173,8 @@ costs nothing more.
 - the verdict and why.
 
 The files: `run.py` drives the run, `setups.py` holds the setups and their judges, `observe.py` and `report.py` read
-and write what was seen, `person.py` is the person's API, `scratch_repo.py` handles the private repo, and `wrappers.py`
-holds the signed-out codex. The pure parts are tested in `fork/tests/test_e2e.py`.
+and write what was seen, `person.py` is the person's API, and `scratch_repo.py` handles the private repo. The pure parts
+are tested in `fork/tests/test_e2e.py`.
+
+**Not here yet:** the setup for a missing reviewer. It comes back in part 2 with Codex left off the PATH (no fake agent
+binary: a real one that can't run).

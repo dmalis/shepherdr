@@ -13,14 +13,13 @@ class Observed:
     def __init__(self, setup):
         self.setup = setup["name"]
         self.phrase = setup.get("phrase") or ""
-        self.missing_agent = setup.get("missing") or ""
         self.t0 = time.time()
         self.events = []            # [{at, what, who}]: the timeline
         self.waits = []             # [{from, to, on, why, kind}]: each wait, who it waited on, and card|screen|inferred
         self.questions = []         # [{at, text, by, answer, repeated, before_task}]
         self.person_actions = []    # [{at, what}]
         self.by_hand = []           # what the driver did that Shepherdr should have: flags (never an answer to a prompt)
-        self.stopped_on_prompt = None   # {where, prompt, cards}: the run met a prompt and stopped; nothing answered it
+        self.stopped_on_prompt = None   # {where, address, cwd, text, cards}: the run met a prompt and stopped; nothing answered it
         self.sends = []             # the person's messages and their delivered state
         self.stalls = []            # [{at, for_s, state}]
         self.problems = []          # [{what, evidence}]
@@ -135,8 +134,8 @@ SCREEN_PROMPTS = [
 
 
 def prompt_on(screen):
-    """The agent's prompt a screen shows that only the developer may answer (trust), by name, else None. Any other
-    blocked screen (permission, sign-in, a model's) is read by run.py's blocked_screens; none is ever answered."""
+    """The prompt a screen shows that only the developer may answer (trust, permission, sign-in, a model's, hooks), by
+    name, else None. None is ever answered. An agent held on any other screen is run.py's `held`."""
     if claude_trust(screen):
         return "Claude Code's folder-trust prompt"
     if codex_trust(screen):
@@ -172,18 +171,6 @@ def menu_open(screen):
     return any(MENU_FOOTER.search(ln) for ln in tail)
 
 
-PROMPT_CARD = re.compile(r"\btrust\b|permission|sign[- ]?in|log[- ]?in|authenticat|credential|approve (this|the)|"
-                         r"folder-trust|\bprompt\b|\bmodel\b|\beffort\b|\bhooks?\b|\bcodex\b|claude code|"
-                         r"\bselect\b|waiting (at|on) |\bscreen\b|\bmenu\b|dialog", re.I)
-
-
-def card_answer(opts):
-    """The person's answer to an Assistant's product question: {"choice": index} of the recommended option, or the
-    first. Never for a card about an agent's prompt (PROMPT_CARD) or a permission card: the run stops on those."""
-    i = next((n for n, x in enumerate(opts) if "recommended" in (x or "").lower()), 0)
-    return {"choice": i}
-
-
 # ---- questions ------------------------------------------------------------------------------------------------
 
 def fingerprint(text):
@@ -198,16 +185,6 @@ def ask_text(req):
     if qs:
         return qs[0].get("question") or ""
     return f"{req.get('tool_name')}: {ti.get('command') or ti.get('description') or ''}".strip()
-
-
-def ask_all_text(req):
-    """Every question, header and option of a card, as one text: a prompt can hide in any of them."""
-    ti = req.get("tool_input") or {}
-    parts = [ask_text(req)]
-    for q in ti.get("questions") or []:
-        parts += [q.get("question") or "", q.get("header") or ""] + [str(o.get("label") or "") + " " + str(o.get("description") or "")
-                                                                  for o in q.get("options") or []]
-    return " ".join(parts)
 
 
 def ask_options(req):
@@ -240,17 +217,32 @@ def waits_on_person(t):
     return False, None
 
 
-PROMPT_WORDS = re.compile(r"\b(trust|permission|sign-?in|log ?in|model|approv|prompt|menu|screen)", re.I)
-WHERE_WORDS = re.compile(r"\b(terminal|open it|its screen|answer it there|in t\d+)\b", re.I)
+# Words that every prompt card has and so tell one prompt from another no better than none.
+COMMON = {"the", "and", "for", "with", "its", "this", "that", "your", "you", "can", "has", "are", "was", "not", "only",
+          "prompt", "screen", "terminal", "agent", "answer", "waits", "waiting", "needs", "need", "open", "there", "folder",
+          "developer", "run", "stopped"}
 
 
-def card_on_screen_wait(t):
-    """What a task's card says while one of its agents holds a screen only the person may answer (Codex's trust): whether
-    it sits under Needs you, names the trust prompt, and says where to answer it."""
+def words(text):
+    return {w for w in re.findall(r"[a-z0-9]{3,}", (text or "").lower())} - COMMON
+
+
+def names(card_text, what):
+    """Whether `card_text` holds a word of `what`: a card for another prompt (a model's, when the open one is a command
+    to run) shares none."""
+    return bool(words(card_text) & words(what))
+
+
+def card_on_screen_wait(t, prompt):
+    """What a task's card says while one of its agents holds a prompt only the developer may answer: whether it sits
+    under Needs you, names THIS prompt (a word of the observed one: {where, address, cwd, text}), and says its place (that
+    terminal's address, or its folder's name). A card for another prompt or "in the terminal" alone names neither."""
     text = " · ".join(str(x) for x in (t.get("status_text"), t.get("why"), t.get("needs")) if x)
+    place = [p for p in (prompt.get("address"), os.path.basename((prompt.get("cwd") or "").rstrip("/"))) if p]
     return {"state": t.get("state"), "text": text[:300],
             "needs_you": t.get("state") in ("need", "needs") or bool(t.get("needs")),
-            "names_prompt": bool(PROMPT_WORDS.search(text)), "says_where": bool(WHERE_WORDS.search(text))}
+            "names_prompt": names(text, prompt.get("text")),
+            "says_where": any(re.search(rf"(?<![\w-]){re.escape(p)}(?![\w-])", text, re.I) for p in place)}
 
 
 def screen_wait_shown(cards):
