@@ -86,6 +86,11 @@ test('the same script sends the same size whatever the later files’ hashes; on
   expect(save.exitCode).toBe(1)
   expect(save.stderr.toString()).toContain('not saved')
   expect(existsSync(join(c, 'base.json'))).toBe(false)
+  // named without a path too (new URL("x.js", import.meta.url)), but not as the end of a longer name
+  const bare = await build('Hx6KnXkX', `const u=new URL("changelog-Hx6KnXkX.js",import.meta.url);export const y=1;`)
+  expect(stray(bare)).toEqual([{ file: 'assets/index-a1b2c3d4.js', names: ['changelog-Hx6KnXkX.js'] }])
+  const longer = await build('Hx6KnXkX', `const u="mychangelog-Hx6KnXkX.js";export const y=1;`)
+  expect(stray(longer)).toEqual([])
 })
 
 test('pinned: the build names later files through an import map', () => {

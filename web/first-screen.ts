@@ -67,10 +67,16 @@ export function stray(dist: string): { file: string; names: string[] }[] {
   return firstScripts(dist)
     .map((file) => {
       const js = readFileSync(join(dist, file), 'utf8')
-      // as a path ("./x-1a2b3c4d.js"): a plain search, as a pattern over a long script is slow
-      return { file, names: built.filter((n) => n !== basename(file) && js.includes('/' + n)) }
+      return { file, names: built.filter((n) => n !== basename(file) && names(js, n)) }
     })
     .filter((s) => s.names.length)
+}
+
+/** whether a script holds a file's name whole ("./x-1a2b3c4d.js", "x-1a2b3c4d.js", not "ax-1a2b3c4d.js"): a plain
+ *  search, as a pattern over a long script is slow */
+function names(js: string, name: string): boolean {
+  for (let i = js.indexOf(name); i >= 0; i = js.indexOf(name, i + 1)) if (i === 0 || !/[\w.-]/.test(js[i - 1]!)) return true
+  return false
 }
 
 const clean = (src: string) => src.replace(/^\.?\//, '')
