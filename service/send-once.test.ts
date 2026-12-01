@@ -68,3 +68,21 @@ test("Retry of one that came back late: not sent again, the log's message takes 
   // the first never went in: it goes
   expect(arrived({ was: "never", cid: "n-3", addr: "t1", text: "hello" }, compat)).toBeNull();
 });
+
+// dmalis/shepherdr#731: a hand-up's answer keeps its Retry until it is confirmed: its receipt is kept as long, past a
+// restart, so a Retry hours later still never sends it twice (a chat message's receipt goes after an hour)
+test("a hand-up answer's receipt outlives a chat message's, past a restart", async () => {
+  let went = 0;
+  const go = async () => { went++; return { ok: true, at: 1 }; };
+  await once("hu-aaaa01-1", go);
+  await once("c-late", go);
+  const real = Date.now;
+  Date.now = () => real() + 3 * 60 * 60_000;
+  try {
+    forgetAll();
+    await once("hu-aaaa01-1", go);
+    expect(went).toBe(2);
+    await once("c-late", go);
+    expect(went).toBe(3);
+  } finally { Date.now = real; }
+});

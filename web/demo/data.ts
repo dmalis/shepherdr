@@ -571,6 +571,14 @@ const HANDUP: Record<string, Partial<Task>> = {
     wait: { id: 'w-shop21', gen: 1, kind: 'attention', first: NOW - 9 * min, deadline: NOW - 4 * min } },
 }
 
+// dmalis/shepherdr#731: ?case=handupsent, ?case=handup's day with answers that aren't confirmed: EV-13's hand-up (holding
+// EV-14 too) was answered Hide them and that didn't go through, and SHOP-21's hand-up was taken back while its answer
+// was going (a restart came between: not known if it went)
+const handUpSentDay = (s: Snapshot): Snapshot => ({ ...s, handUpAnswers: [
+  { lead: LEVELS_UP.lead, what: LEVELS_UP.what, choice: 'Hide them', tasks: ['EV-13', 'EV-14'], state: 'failed', error: 'Shepherdr didn’t start in this space.', at: NOW - 2 * min },
+  { lead: 'w-shop21', what: 'Rerun the image test, or skip it for now?', choice: 'Skip it for now', tasks: ['SHOP-21'], state: 'unknown', at: NOW - 5 * min },
+] })
+
 // dmalis/shepherdr#592: ?case=pins, four questions wait on you in #shop at once, each from another source: #shop's
 // Shepherdr's own card, SHOP-14's question card, SHOP-21's typed ask (shepherdr-task ask) past its Ask me after time, and a
 // hand-up holding SHOP-24 and SHOP-25. ?case=pinstop: the same, with #shop's Shepherdr stopped
@@ -610,7 +618,7 @@ export const PERSON_ASKS: PersonAsk[] = [
 ]
 const personAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: PERSON_ASKS })
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' = 'normal'): Snapshot {
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' = 'normal'): Snapshot {
   if (mode === 'personask') return personAskDay(snapshot('normal'))  // dmalis/shepherdr#756
   if (mode === 'pins' || mode === 'pinstop') return pinsDay(snapshot('normal'), mode === 'pinstop')
   if (mode === 'asks') return asksDay(snapshot('normal'))
@@ -620,6 +628,7 @@ export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'o
   if (mode === 'triage') return triageDay(snapshot('normal'))
   if (mode === 'drafts') return draftsDay(snapshot('triage'))
   if (mode === 'cards') return cardsDay(snapshot('drafts'))
+  if (mode === 'handupsent') return handUpSentDay(snapshot('handup'))   // dmalis/shepherdr#731
   if (mode === 'long') return longDay(snapshot('normal'))
   if (mode === 'one') return oneMachine(snapshot('normal'))
   if (mode === 'five') return fiveMachines(snapshot('normal'))

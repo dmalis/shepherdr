@@ -38,6 +38,9 @@ NO_WEB_CALLER = {
     "call": "a no-op: a call's audio goes over /api/voice",
     "space-commit": "3.1's Commit in a space's menu",
     "reopen": "reopen a Done task (3.1's voice and window)",
+    # run by the service itself (dmalis/shepherdr#731): a hand-up card sends handup-answer, and its record does these
+    "task-decide": "the service's hand-up record: a choice on each task's wait (service/hand-up-answer.ts)",
+    "task-handup-settled": "the service's hand-up record: the hand-up taken back on each task (service/hand-up-answer.ts)",
     # called from outside this repo
     "/api/voice/wake": "Shepherdr Wake, the Android app",
     "/api/voice/handoff": "Shepherdr Wake, the Android app",

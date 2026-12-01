@@ -194,7 +194,7 @@ export function forgetHeld(wipe = false) {
 }
 /** a page asking about its send by its id (dmalis/shepherdr#59): waiting here, on its way in now (sending), went in,
  *  failed, or unknown (a restart that lost it). Never sends anything itself, so no Enter goes for a stuck one. */
-function sendState(cid: string) {
+export function sendState(cid: string) {
   const h = held.find((x) => x.cid === cid);
   if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn" };
   // dmalis/shepherdr#671: out of the held line, not yet noted as went in: it is going in now
@@ -867,6 +867,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       // still waiting here (its first answer long gone): the same one, never a second
       const w = held.find((x) => x.cid === cid);
       if (w) return { ok: true, waiting: true, waitsFor: w.answer ? WAITS_ANSWER : "turn" };
+      // dmalis/shepherdr#731: out of the held line and going in right now (a Retry meanwhile): that one, never a second
+      if (onItsWay.has(cid)) return { ok: true, waiting: true, waitsFor: "turn" };
       return await once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || said(await sendNow(hub, b, compat, again)));
     }
     case "stop": {

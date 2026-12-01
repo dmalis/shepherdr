@@ -8,6 +8,10 @@ import { DATA } from "./paths.ts";
 import { save as keep } from "./saves.ts";
 
 const KEEP = 60 * 60_000;
+/** dmalis/shepherdr#731: a hand-up's answer (its ids start hu-) keeps its Retry until it is confirmed or dropped, a month
+ *  at most (service/hand-up-answer.ts): what went in under its id is known as long, so a late Retry never sends it twice */
+export const ANSWER_KEEP = 30 * 24 * 60 * 60_000;
+const keepOf = (cid: string) => (cid.startsWith("hu-") ? ANSWER_KEEP : KEEP);
 const FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "sent.json");
 
 type Done = { at: number; result: unknown };
@@ -17,7 +21,7 @@ function load(): Map<string, Done> {
   if (done) return done;
   done = new Map();
   try {
-    if (existsSync(FILE())) for (const [k, v] of Object.entries(JSON.parse(readFileSync(FILE(), "utf8")) as Record<string, Done>)) if (Date.now() - v.at < KEEP) done.set(k, v);
+    if (existsSync(FILE())) for (const [k, v] of Object.entries(JSON.parse(readFileSync(FILE(), "utf8")) as Record<string, Done>)) if (Date.now() - v.at < keepOf(k)) done.set(k, v);
   } catch {}
   return done;
 }
@@ -36,7 +40,7 @@ const stuck = new Set<string>();
  *  a restart); one that failed may go again. go(again): its last try stayed in the box */
 export function once(cid: string, go: (again: boolean) => Promise<unknown>): Promise<unknown> {
   const d = load();
-  for (const [k, v] of d) if (Date.now() - v.at > KEEP) d.delete(k);
+  for (const [k, v] of d) if (Date.now() - v.at > keepOf(k)) d.delete(k);
   const was = d.get(cid);
   if (was) return Promise.resolve(was.result);
   const on = going.get(cid);
