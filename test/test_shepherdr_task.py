@@ -2607,7 +2607,7 @@ class NewWorktrees(unittest.TestCase):
                                             "space": "sp1", "mode": "worktree"}]
         a = self.store.data["automations"][0]
 
-        def begin(s, t, argv, space, parent=None):
+        def begin(s, t, argv, space, parent=None, hold=None):
             self.launch.folder_for(s, t)  # what the real begin does before its agent starts
             t["state"] = "running"
         for name, value in (("worker_argv", lambda s, t, space: ["claude"]), ("queue_reason", lambda s, t: None),
@@ -3550,7 +3550,7 @@ class WorkAfterTheMerge(unittest.TestCase):
                 mock.patch.object(settings, "worker_argv", lambda *a, **k: ["claude"]), \
                 mock.patch.object(settings, "check_automatic_agent", lambda argv: None), \
                 mock.patch.object(queues, "queue_reason", lambda s, t: None), \
-                mock.patch.object(self.commands, "begin", lambda s, t, argv, space, parent=None: started.append(t["id"]) or {"address": "t9"}):
+                mock.patch.object(self.commands, "begin", lambda s, t, argv, space, parent=None, hold=None: started.append(t["id"]) or {"address": "t9"}):
             self.after_merge.cmd_follow_up(argparse.Namespace(id="SHEP-1", json=True, folder=None))
         return self.store.data["tasks"][-1], started
 
@@ -6323,7 +6323,7 @@ class Scheduled(unittest.TestCase):
                         "--allow-empty", "-m", "base"], check=True)
         self.started, self.clock = [], None
 
-        def begin(s, t, argv, space, parent=None):
+        def begin(s, t, argv, space, parent=None, hold=None):
             t["state"], t["started"] = "running", 1
             for k in ("queue", "queued_at", "held", "scheduled_for"):
                 t.pop(k, None)
@@ -7556,7 +7556,7 @@ class AutomationFromAnotherMachine(unittest.TestCase):
                 return real_run([sys.executable, "-c", b, BIN, os.path.join(BIN, "shepherdr-task"), *rest], env=self.b_env, **kw)
             return real_run(argv, **kw)
 
-        def begin(s, t, argv, space, parent=None):
+        def begin(s, t, argv, space, parent=None, hold=None):
             t["state"], t["started"] = "running", 1
             self.started.append({"ref": s.ref(t), "prompt": t["prompt"]})
 
@@ -10495,7 +10495,7 @@ class DoubleStart(unittest.TestCase):
         import time
         from unittest import mock
 
-        def begin(s, t, argv, space, parent=None):
+        def begin(s, t, argv, space, parent=None, hold=None):
             t["state"], t["started"] = "running", 1
             for k in ("queue", "queued_at", "held", "scheduled_for"):
                 t.pop(k, None)
@@ -16761,7 +16761,7 @@ class Schedules32(unittest.TestCase):
         import shepherdr_task.automations as au
         self.mock, self.au = mock, au
 
-        def begin(s, t, argv, space, parent=None):
+        def begin(s, t, argv, space, parent=None, hold=None):
             t["state"], t["started"] = "running", 1
             s.dirty = True
             self.started.append((s.ref(t), argv, space, parent))
@@ -19812,7 +19812,7 @@ class StartAfter(unittest.TestCase):
     def test_one_launch_across_the_wake_ticks_and_a_start(self):
         from unittest import mock
 
-        def begin(s, t, argv, space, parent=None):  # as DoubleStart's: its agent recorded, as the real launch does
+        def begin(s, t, argv, space, parent=None, hold=None):  # as DoubleStart's: its agent recorded, as the real launch does
             t["state"], t["started"] = "running", 1
             for k in ("queue", "queued_at", "held", "scheduled_for"):
                 t.pop(k, None)
@@ -20218,8 +20218,8 @@ class StartAfter(unittest.TestCase):
         self.assertIn("hold", inspect.signature(self.queues.queue_reason).parameters)
         turn = inspect.getsource(self.tick.tick_turn)
         self.assertIn('t["state"] == "queued"', turn)
-        self.assertIn("begin(s, t, argv, sp, q.get(\"parent\"))", turn)
-        self.assertIn("def begin(s, t, argv, space, parent=None):", self.source("commands.py"))
+        self.assertIn("begin(s, t, argv, sp, q.get(\"parent\"), hold=", turn)
+        self.assertIn("def begin(s, t, argv, space, parent=None, hold=None):", self.source("commands.py"))
 
 
 class QueueStall(unittest.TestCase):
@@ -24838,11 +24838,14 @@ class ProviderStopKept(unittest.TestCase):
     T0 = 1796000000000
 
     def setUp(self):
+        sys.path.insert(0, BIN)
+        import shepherdr_task.commands as commands
+        self.real = commands.begin  # as shipped, before Scheduled's fake replaces it (real_begin)
         Next32.setUp(self)
         import shepherdr_task.automations as au
         self.au = au
 
-        def begin(s, t, argv, space, parent=None):
+        def begin(s, t, argv, space, parent=None, hold=None):
             t["state"], t["started"] = "running", 1
             t["agents"] = [{"address": "t9", "agent": "claude", "argv": argv, "at": 1, "session": "S1"}]
             for k in ("queue", "queued_at", "held", "scheduled_for"):
@@ -25137,9 +25140,9 @@ class ProviderStopKept(unittest.TestCase):
         self.change(1, agents=[{"address": "t9", "agent": "claude", "argv": ["claude"], "at": self.T0, "session": "S1", "log": log}])
         begun = self.au.begin
 
-        def begin(s, t, *rest):  # APP-1's limit lands while the batch's first run starts
+        def begin(s, t, *rest, **kw):  # APP-1's limit lands while the batch's first run starts
             self.write_log(self.cut(self.LIMIT))
-            return begun(s, t, *rest)
+            return begun(s, t, *rest, **kw)
         report = {"fired": []}
         with self.mock.patch.object(self.au, "begin", begin), self.mock.patch.object(tick, "agent_log", lambda t, address=None: log), \
                 self.mock.patch.object(tick, "log_by_session", lambda kind, sid: None, create=True), \
@@ -25272,9 +25275,99 @@ class ProviderStopKept(unittest.TestCase):
         self.assertEqual(self.task(2)["state"], "queued")
         self.round(self.T0 + 3 * self.HOUR + 2)
         self.assertEqual(len(self.au_list()), 1, "a stopped one-off left the list")
-        # a one-off whose time passed can't be resumed (main's own refusal): the person removes it, and its run goes
-        self.auto("rm", id=a["ref"])
+        # its time passed, but a run of it waits: the person's Resume lets that run go, and nothing more is scheduled
+        self.schedule(space=None)
+        self.auto("resume", id=a["ref"])
         self.assertEqual(self.tick_at(self.T0 + 4 * self.HOUR), ["APP-2"])
+        self.round(self.T0 + 4 * self.HOUR + 1)
+        self.assertEqual(self.au_list(), [], "a spent one-off stayed in the list once nothing of it waited")
+
+    def test_removing_a_stopped_schedule_keeps_its_waiting_run_held_until_the_person_starts_it(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.auto("run-now", id=a["ref"])  # APP-2 waits in the queue
+        self.agent("idle")
+        self.clock = self.T0 + 1
+        self.stopped_pass(self.cut(self.LIMIT))  # APP-1's limit
+        self.auto("rm", id=a["ref"])  # the person removes the schedule instead of resuming it
+        self.assertEqual(self.au_list(), [])
+        self.assertEqual(self.tick_at(self.T0 + self.HOUR), [], "removing a stopped schedule let its waiting run start")
+        self.assertIn("plan limit", self.task(2)["attention"])
+        # the person's own start of that run lets it go
+        with self.mock.patch.object(self.commands, "queue_reason", lambda s, t, hold=False: None), \
+                self.mock.patch.object(self.commands, "live_agents", lambda key: []):  # APP-1's fake agent answers for every task
+            self.run_cmd(self.commands.cmd_start, id="APP-2")
+        t = self.task(2)
+        self.assertEqual(t["state"], "running", "the person's own start of a held run didn't start it")
+        self.assertIsNone(t.get("stop_hold"))
+        self.assertNotIn("plan limit", t.get("attention") or "")
+
+    def limit_into(self, log):
+        with open(log, "w") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in self.cut(self.LIMIT)))
+
+    def test_a_later_limit_line_from_the_same_worker_holds_a_run_now_pressed_on_the_first(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1
+        log = self.logged(1, self.cut(self.LIMIT))
+        self.agent("idle")
+        self.clock = self.T0 + 1
+        self.stopped_pass(self.cut(self.LIMIT))  # the first stop, from APP-1's line u1
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.auto("run-now", id=a["ref"])  # APP-2 waits, pressed on that stop
+        first = self.stored()["provider_stop"]["id"]
+        again = dict(self.cut(self.LIMIT)[1], uuid="u2", timestamp="2026-11-22T11:01:00Z")
+        with open(log, "a") as f:  # APP-1 is cut again: a new line, the same words, never cleared between
+            f.write(json.dumps(again) + "\n")
+        self.assertEqual(self.tick_at(self.T0 + self.HOUR), [], "a Run now pressed on the first stop started after a second")
+        self.assertNotEqual(self.stored()["provider_stop"]["id"], first)
+        self.assertEqual(self.task(2)["state"], "queued")
+
+    def real_begin(self, prep):
+        """The real begin(), its folder made by `prep` (what a stop logged meanwhile does), its agent's launch recorded."""
+        cmds = self.commands
+        launched = lambda s, t, argv, space, b, parent=None, setup=None: self.started.append(s.ref(t)) or {"address": "t9"}
+        patches = [self.mock.patch.object(self.au, "begin", self.real), self.mock.patch.object(self.tick, "begin", self.real),
+                   self.mock.patch.object(cmds, "folder_for", lambda s, t: prep()),
+                   self.mock.patch.object(cmds, "setup_for", lambda *a: None),
+                   self.mock.patch.object(cmds, "reviewer_pick", lambda *a: None),
+                   self.mock.patch.object(cmds, "parent_for", lambda parent, space: parent),
+                   self.mock.patch.object(cmds, "brief", lambda *a: "brief"),
+                   self.mock.patch.object(cmds, "git", lambda *a: (False, "", "")),
+                   self.mock.patch.object(cmds, "launch", launched)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_a_stop_logged_while_a_fire_makes_its_worktree_holds_its_agent(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1 at work
+        log = self.logged(1, [])
+        self.schedule(next_run=self.T0 + 1)
+        self.real_begin(lambda: self.limit_into(log))
+        self.round(self.T0 + 2)  # APP-2's worktree is made, and APP-1's limit lands meanwhile
+        self.assertEqual(self.started, ["APP-1"], "an agent started after a stop logged while its worktree was made")
+        self.assertEqual(self.stored()["provider_stop"]["by"], "limit")
+        self.assertEqual(self.task(2)["state"], "queued")
+        self.assertTrue(self.task(2).get("queue"))
+
+    def test_a_stop_logged_while_a_queued_run_makes_its_worktree_holds_its_agent(self):
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        self.clock = self.T0
+        self.auto("run-now", id=a["ref"])  # APP-1 at work
+        with self.mock.patch.object(self.au, "queue_reason", lambda s, t: "Another task runs in its folder."):
+            self.schedule(next_run=self.T0 + 1)
+            self.round(self.T0 + 2)  # APP-2 waits in the queue, no stop yet
+        log = self.logged(1, [])
+        self.real_begin(lambda: self.limit_into(log))
+        self.assertEqual(self.tick_at(self.T0 + self.HOUR), [], "a queued run's agent started after a stop logged while its worktree was made")
+        self.assertEqual(self.stored()["provider_stop"]["by"], "limit")
+        self.assertEqual(self.task(2)["state"], "queued")
+        self.assertNotIn("Couldn't start", self.task(2).get("attention") or "")
 
     def test_a_one_off_kept_for_its_waiting_run_leaves_once_that_run_starts(self):
         a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")

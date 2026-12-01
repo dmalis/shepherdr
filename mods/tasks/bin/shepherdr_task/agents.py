@@ -315,7 +315,7 @@ def stopped_facts(task, status, needs, why):
 
 def clear_stopped(task):
     """A message to it, a resume or a restart: no longer stopped. Returns whether it was."""
-    had = [task.pop(k, None) for k in ("stopped_by", "stopped_why", "stopped_at", "stopped_turns", "retry")]
+    had = [task.pop(k, None) for k in ("stopped_by", "stopped_why", "stopped_at", "stopped_turns", "stopped_cut", "retry")]
     return any(x is not None for x in had)
 
 

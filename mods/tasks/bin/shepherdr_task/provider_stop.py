@@ -143,6 +143,23 @@ def pressed_on(s, a, t):
     return next((r.get("stop") for r in reversed(a.get("runs") or []) if r.get("task") == ref and r.get("why") == "run now"), None)
 
 
+def waiting(s, a):
+    """The runs of schedule a that wait in the queue."""
+    return [t for t in s.data.get("tasks") or [] if a and t.get("automation") == a.get("id") and t.get("state") == "queued"]
+
+
+def carry(s, a, at):
+    """The schedule is removed while its provider's stop holds: each run of it that waits keeps the stop (`stop_hold`),
+    so none starts on its own; the person's own start of one lets it go (cmd_start). Returns how many."""
+    runs = waiting(s, a) if of(a) else []
+    for t in runs:
+        t["stop_hold"] = {"words": words(a), "schedule": a.get("title"), "at": (of(a) or {}).get("at")}
+        t["attention"] = f"{words(a)}, and its schedule was removed: it waits for you to start it."
+        t["attention_at"] = at
+        s.dirty = True
+    return len(runs)
+
+
 def holds(s, a, t):
     """Whether queued run t of schedule a waits for the person's Resume (held, for the Run now it may be)."""
     return bool(a) and held(a, pressed_on(s, a, t))

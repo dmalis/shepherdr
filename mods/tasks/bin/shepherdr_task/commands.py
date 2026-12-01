@@ -542,12 +542,20 @@ def cmd_show(args):
     say(args, v, "\n".join(text))
 
 
-def begin(s, t, argv, space, parent=None):
-    """Starts the task's first agent. Returns its record."""
+class Held(Fail):
+    """begin()'s `hold` said no right before its agent's launch: the task waits in the queue again, as it was."""
+
+
+def begin(s, t, argv, space, parent=None, hold=None):
+    """Starts the task's first agent. Returns its record. hold: for an automatic start, read right before the agent is
+    launched, after its folder and worktree are made (dmalis/shepherdr#754: a provider's stop logged meanwhile): words
+    put the task back in the queue, its plan kept, and raise Held with them."""
     from .triage import start_refusal
     no = start_refusal(s, t)  # a queued run of Triage's schedule: its Pause and plugin hold when it starts (#235)
     if no:
         raise Fail(no)
+    from .queue_stall import before_start, put_back
+    before, plan = (before_start(t), {"argv": argv, "space": space, "parent": parent}) if hold else (None, None)
     reviewer_pick(s, t, space)
     t["state"], t["started"] = "running", now()
     # Its brief teaches `reviewed`: ready waits for a review of its final commit (review_refusal).
@@ -569,6 +577,14 @@ def begin(s, t, argv, space, parent=None):
         # dmalis/shepherdr (Needs you only when it's yours): and its branch (unchanged_folder())
         t["folder_branch"] = git(s.loc["folder"], "rev-parse", "--abbrev-ref", "HEAD")[1] or None
     parent = parent_for(parent, space)
+    why = hold() if hold else None
+    if why:
+        plan = before.get("queue") or plan
+        put_back(t, before)
+        t["state"], t["queue"] = "queued", plan
+        t["queued_at"] = t.get("queued_at") or now()
+        s.dirty = True
+        raise Held(why)
     return launch(s, t, argv, space, brief(s, t, parent, space, argv), parent=parent, setup=setup)
 
 
@@ -631,6 +647,10 @@ def cmd_start(args):
         if t["state"] == "done":
             raise Fail(f"{s.name(t)} is done. Reopen it first.")
         unarchive(s, t)  # dmalis/shepherdr#706: a start puts it back to work, so back in its list (archived, it never starts)
+        if t.pop("stop_hold", None):  # dmalis/shepherdr#754: the person's own start lifts its removed schedule's stop
+            t.pop("attention", None)
+            t.pop("attention_at", None)
+            s.dirty = True
         if args.here:
             t["mode"] = "here"
         elif args.worktree and worktrees_on(s):

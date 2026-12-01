@@ -28,7 +28,7 @@ from .launch import own_path
 from .archive import archive_pass
 from .output import say
 from .scheduler import ensure_scheduler, script_hash
-from .commands import begin
+from .commands import begin, Held
 from .start_after import nap
 from .news import news_pass
 from .tick import end_done_pass, lost_logs_pass, memory_guard, stopped_pass, tick_store
@@ -640,8 +640,12 @@ def cmd_auto(args):
                 a["paused"] = True
                 msg = f"{quoted(a['title'])} paused."
             elif sub == "rm":
+                kept = provider_stop.carry(s, a, now())  # dmalis/shepherdr#754: its waiting runs stay held
                 autos.remove(a)
-                msg = f"{quoted(a['title'])} removed."
+                msg = f"{quoted(a['title'])} removed." + (
+                    f" {provider_stop.words(a)}, so " + ("its run that waits starts" if kept == 1 else f"its {kept} runs that wait start")
+                    + " only when you start them yourself."
+                    if kept else "")
             elif sub == "run-now":
                 t = fire(s, a, "run now")
                 msg = f"{quoted(a['title'])} added {s.name(t)}" + (f", but: {a['last_error']['message']}" if a.get("last_error") else ".")
@@ -749,17 +753,21 @@ def fire(s, a, why, brief=None):
         check_automatic_agent(argv)
         parent = a.get("parent")
         reason = queue_reason(s, t)
-        if not reason and launch_held(s, a, run_rec.get("stop")):
+
+        def hold():
             # dmalis/shepherdr#754: the launch's own read, right before it starts: a stop logged meanwhile (while its
-            # reason was asked, another machine slow to answer) holds it in the queue until the person's Resume
-            reason = f"{provider_stop.words(a)}: it waits for your Resume"
+            # reason was asked, its worktree made) holds it in the queue until the person's Resume
+            return f"{provider_stop.words(a)}: it waits for your Resume" if launch_held(s, a, run_rec.get("stop")) else None
+        reason = reason or hold()
         if reason:
             t["state"], t["queued_at"] = "queued", now()
             t["queue"] = {"argv": argv, "space": space, "parent": parent}
             run_rec["queued"] = reason
         else:
-            begin(s, t, argv, space, parent)
+            begin(s, t, argv, space, parent, hold=hold)
         a.pop("last_error", None)
+    except Held as e:
+        run_rec["queued"] = str(e)  # begin() put it in the queue; the stop's own marker stays
     except Fail as e:
         run_rec["error"] = str(e)
         a["last_error"] = {"at": now(), "message": str(e), "kind": "start"}
