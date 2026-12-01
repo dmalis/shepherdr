@@ -228,6 +228,16 @@ class Reading(unittest.TestCase):
             with self.assertRaises(Exception):
                 run.reviewer_arg(bad)
 
+    def test_main_breaks_runs_once_the_red_hold_is_built(self):
+        # slice 3a landed as shepherdr_task/main_breaks.py (#760): its hold's words there mean main-breaks runs
+        with tempfile.TemporaryDirectory() as tree:
+            self.assertFalse(run.red_hold_built(tree))
+            pkg = os.path.join(tree, "mods", "tasks", "bin", "shepherdr_task")
+            os.makedirs(pkg)
+            with open(os.path.join(pkg, "main_breaks.py"), "w") as f:
+                f.write('WAIT = "Waits: main is red since 14:05 (check)"\n')
+            self.assertTrue(run.red_hold_built(tree))
+
     def test_unproven_lines_come_from_the_hand_in_only(self):
         ev = {"evidence": {"unproven": ["The phone layout"],
                            "details": "Tests pass\n- Not reviewed: review was off",

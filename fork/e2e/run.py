@@ -59,11 +59,11 @@ def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
-def red_hold_built():
+def red_hold_built(tree=TREE):
     """Whether slice 3a (a ready task waits while its base is red) is in this tree: its words in the merge holds
-    (Triage's own "starts nothing while main is red" is another thing)."""
-    for name in ("merge_guard.py", "landing.py", "merge_wait.py"):
-        p = os.path.join(TREE, "mods", "tasks", "bin", "shepherdr_task", name)
+    (Triage's own "starts nothing while main is red" is another thing). Slice 3a landed as main_breaks.py (#760)."""
+    for name in ("main_breaks.py", "merge_guard.py", "landing.py", "merge_wait.py"):
+        p = os.path.join(tree, "mods", "tasks", "bin", "shepherdr_task", name)
         if os.path.exists(p):
             with open(p) as f:
                 if re.search(r"main is red|base is red|red_base|base_red", f.read()):
