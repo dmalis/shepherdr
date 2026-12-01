@@ -271,8 +271,8 @@ def gone(t):
 
 
 def task_state(run, folder):
-    """'open', 'gone' (open, its worker gone: gone(), its schedule not held by a provider stop: provider_held()),
-    'done', 'missing' or 'unknown', from `shepherdr-task show <run> --folder <folder> --json`."""
+    """'open', 'gone' (open, its worker gone: gone(), its schedule not paused: provider_held()), UNSURE (gone, its
+    schedule unreadable), 'done', 'missing' or 'unknown', from `shepherdr-task show <run> --folder <folder> --json`."""
     try:
         r = subprocess.run([names.task(), "show", run, "--folder", folder, "--json"],
                            capture_output=True, text=True, timeout=60)
@@ -292,11 +292,12 @@ def task_state(run, folder):
 
 
 def provider_held(t, folder):
-    """A gone run (gone()) as a lease owner: 'gone', or 'open' while its provider's stop still holds, or 'unknown'.
-    #739 review: a run its plan's limit stopped reads `stopped_by: error` once its terminal goes too (the tick keeps
-    one reason), so the stop is read from what outlasts it: the provider pause on its schedule (the tick's
-    pause_restricted_schedule; the person's resume lifts it). Never one without a schedule: nothing records its
-    provider stops, so it stays the person's."""
+    """A gone run (gone()) as a lease owner: 'gone', or 'open' while its schedule is paused, or UNSURE when its
+    schedule can't be read. #739 review: a run its plan's limit stopped reads `stopped_by: error` once its terminal
+    goes too (the tick keeps one reason), so the stop is read from what outlasts it: the pause on its schedule (the
+    tick's pause_restricted_schedule; the person's resume lifts it). Any pause holds, not only one marked as the
+    provider's: the tick leaves the mark off a schedule that was paused already (final check). Never one without a
+    schedule: nothing records its provider stops, so it stays the person's."""
     ref = t.get("automation_ref") or t.get("automation")
     if not ref:
         return "open"
@@ -305,14 +306,16 @@ def provider_held(t, folder):
                            capture_output=True, text=True, timeout=60)
         a = json.loads(r.stdout) if r.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        return "unknown"
+        return UNSURE
     if not isinstance(a, dict) or "paused" not in a:
-        return "unknown"
-    held = a.get("paused") and ((a.get("last_error") or {}).get("kind") == "provider")
-    return "open" if held else "gone"
+        return UNSURE
+    return "open" if a.get("paused") else "gone"
 
 
 OVER = ("done", "missing", "gone")      # a lease owner a run takes over from: nothing of it runs any more
+# gone, its schedule unreadable: never taken over (take_lease refuses it), but the install check starts a run that
+# reads it again, so a merge folded behind it never waits on one failed read (final check)
+UNSURE = "unsure"
 
 
 def take_lease(st, run, folder, owner=task_state, now=None):

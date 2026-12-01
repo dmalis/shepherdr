@@ -139,6 +139,37 @@ class InstallCheck(syncworld.World):
         self.assertEqual(out["path"], "install-merged")
         self.assertFalse(self.st().get("pending"), "main held it when settle pinned the tip")
 
+    def test_a_gone_owner_whose_schedule_read_fails_once_still_gets_a_run(self):
+        """Final check: the fold reaches this check for a dead run, and its schedule read (`auto show`) fails once.
+        "Nothing" would drop the folded trigger for good; so the merge is recorded and the check is work. The run
+        it starts reads again: a paused schedule (the person's pause, no provider mark) holds; resumed, the run
+        takes the lease over and settle installs main's tip."""
+        fakes = mock.patch.dict(os.environ, self.env())
+        fakes.start()
+        self.addCleanup(fakes.stop)
+        self.edit(lease={"run": "SYNC-7", "folder": self.space, "at": state.stamp()}, phase="healthy",
+                  baseline={"sha": self.main0})
+        self.our_merge("web/src/app.tsx", "app\n")
+        dead = {"state": "running", "alive": False, "status": "needs", "needs": "stopped", "stopped_by": "error",
+                "stopped_why": "Its agent is no longer running.", "automation_ref": "SD-A2"}
+        self.set_ht({"SYNC-7": dead, "autos": {}})                              # `auto show` fails
+        code, lines = self.check(owner=state.task_state)
+        self.assertEqual(code, 0, lines)
+        self.assertIn("can't be read just now: this run reads it again", lines[0])
+        self.assertEqual(self.st()["pending"]["titles"], ["another patch"], "recorded all the same")
+        with state.locked(self.p) as st, self.assertRaises(state.Refused):
+            state.take_lease(st, self.RUN, self.space)                          # still unreadable: never taken
+        self.set_ht({"SYNC-7": dead, "autos": {"SD-A2": {"paused": True, "last_error": None}}})
+        self.assertEqual(self.check(owner=state.task_state)[0], 1, "paused, even with no provider mark: it holds")
+        with state.locked(self.p) as st, self.assertRaises(state.Refused):
+            state.take_lease(st, self.RUN, self.space)
+        self.set_ht({"SYNC-7": dead, "autos": {"SD-A2": {"paused": False, "last_error": None}}})
+        with state.locked(self.p) as st:
+            self.assertEqual(state.take_lease(st, self.RUN, self.space), {"run": "SYNC-7", "was": "gone"})
+        out = merged.settle(self.p, self.RUN, self.space, self.wt)
+        self.assertEqual(out["path"], "install-merged")
+        self.assertFalse(self.st().get("pending"), "main held it when settle pinned the tip")
+
     def test_an_unreadable_owner_counts_as_open(self):
         self.edit(lease={"run": "SYNC-7", "folder": self.space, "at": state.stamp()})
         self.assertEqual(self.check(owner=lambda run, folder: "unknown")[0], 1)

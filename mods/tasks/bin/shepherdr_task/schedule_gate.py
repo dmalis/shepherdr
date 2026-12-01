@@ -158,7 +158,7 @@ def run_open(s, a):
 def run_gone(s, a, r):
     """dmalis/shepherdr#739: the run's task when its worker is gone, so --fold stops waiting behind it; else None.
     Working, no agent of its own running (`alive`) and stopped for STALL_MS (automations' stall limit) by something
-    other than the person or its plan's limit, its schedule not paused by a provider's stop (pause_restricted_schedule).
+    other than the person or its plan's limit, its schedule not paused (pause_restricted_schedule, or the person's).
     Never while its agent runs or waits on someone. Its task stays as it is, shown stalled with its cause; the next
     run's brief names it (took_over)."""
     from . import automations
@@ -171,8 +171,8 @@ def run_gone(s, a, r):
         return None
     if not t.get("stopped_by") or t["stopped_by"] in ("you", "limit"):
         return None
-    if a.get("paused") and (a.get("last_error") or {}).get("kind") == "provider":
-        return None
+    if a.get("paused"):
+        return None     # any pause: the tick leaves the provider's mark off a schedule paused already
     at = t.get("stopped_at")
     if not isinstance(at, (int, float)) or automations.now() - at < automations.STALL_MS:
         return None

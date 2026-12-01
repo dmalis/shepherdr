@@ -146,9 +146,11 @@ calls `fire`). The serial point is ours:
   (dmalis/shepherdr#739): Working, no agent of its own running (`alive`, which the scheduler's tick keeps) and Needs
   you, stopped. Never a run the person stopped (theirs to restart), one its plan's limit stopped (no other run carries
   on after a quota refusal) or one still starting. A limit's stop reads `stopped_by: error` once its terminal goes too,
-  so a gone run's schedule is read as well (`shepherdr-task auto show <its schedule> --json`): paused after a
-  provider stopped a run, it stays open until the person resumes the schedule; a schedule that can't be read is no
-  guess, and a run with no schedule stays the person's. A done, missing or gone owner is taken over: with an unfinished
+  so a gone run's schedule is read as well (`shepherdr-task auto show <its schedule> --json`): paused for any reason
+  (the tick leaves the provider's mark off a schedule paused already), it stays open until the person resumes the
+  schedule; a run with no schedule stays the person's. A schedule that can't be read is no guess (`unsure`): never
+  taken over, but the install check records the merge and starts a run that reads it again, so one failed read never
+  drops a folded merge. A done, missing or gone owner is taken over: with an unfinished
   phase this run resumes it, and merges recorded for the owner (`pending`) stay recorded until this run's `settle`
   pins a tip that holds them. So a merge queued behind a run whose worker died is installed by the next schedule
   run, the "Install each merge" check starting one for it. Its `--fold` holds merges while the dead run's task still
