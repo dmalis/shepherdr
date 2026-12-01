@@ -26179,6 +26179,57 @@ class ProviderStopKept(unittest.TestCase):
         self.assertIn("plan limit", t["launch_refused"]["why"])
         self.assertEqual(self.tick_at(self.T0 + self.HOUR), [], "a run started again after its held setup")
 
+    def test_gate_a_run_nows_permission_is_used_once_by_its_launch(self):
+        """The person's Run now on a stop lets exactly one launch past it: that launch, and its own setup check once.
+        A later launch of the same run (a retry, a queued start again, a replay of its setup's command) is held while that
+        stop stands, and says so; the person's next press, a new run, starts one again."""
+        import shepherdr_task.launch_gate as gate
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        rows = self.cut(self.LIMIT)
+        self.stopped(a, rows)
+        self.live[:] = []
+        self.gated()
+        self.clock = self.T0 + 2
+        self.auto("run-now", id=a["ref"])  # APP-2: the person's, on the stop
+        self.assertEqual(self.started, ["APP-1", "APP-2"])
+        pressed = self.stored()["runs"][-1].get("stop")
+        check = lambda by, p=None: gate.cmd_launch_check(self.argparse.Namespace(id="APP-2", folder=self.folder, by=by, pressed=p or ""))
+        self.assertEqual(check("run now", pressed), 0, "its own setup's check, once")
+        for by, p in (("run now", pressed), ("", None)):
+            with self.subTest(replay=by):
+                with self.assertRaises(gate.Refused, msg="a replay of its setup's check used the Run now again"):
+                    check(by, p)
+        for p in (None, pressed):
+            with self.subTest(later=p):
+                with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+                    t = s.find("APP-2")
+                    with self.assertRaises(gate.Refused, msg="a later launch of the run used its Run now again"):
+                        gate.check_task(s, t, None, p)
+        self.assertIn("plan limit", self.task(2)["launch_refused"]["why"])
+        self.auto("run-now", id=a["ref"])  # the person's next press: a new run, its own one launch
+        self.assertEqual(self.started, ["APP-1", "APP-2", "APP-3"])
+
+    def test_gate_a_resume_reads_the_logs_again_after_its_last_space_check(self):
+        """A newer limit lands in a run's log during the Resume's last check of its space (space_check.still, inside the
+        list's lock): the logs are read again after it, right before the stop is lifted, so the Resume is refused and
+        the newer stop holds; no run starts."""
+        a = self.auto("add", title="Nightly sweep", prompt="x", when="every 2 hours")
+        rows = self.cut(self.LIMIT)
+        log = self.stopped(a, rows)
+        self.live[:] = []
+        import shepherdr_task.space_resume as space_resume
+
+        def still(seen):  # the newer line lands, in the log only
+            with open(log, "w") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in self.again(rows)))
+        self.gated()
+        with self.mock.patch.object(space_resume, "_checked", lambda *a, **k: {"state": "live", "seen": {}}), \
+                self.mock.patch.object(space_resume.space_check, "still", still):
+            with self.assertRaises(self.Fail):
+                self.auto("resume", id=a["ref"])
+        self.assertTrue(self.stored().get("provider_stop"), "a Resume lifted a stop logged during its last space check")
+        self.assertEqual(self.tick_at(self.T0 + self.HOUR), [], "a run started after a stop the Resume never read")
+
     def test_gate_a_resume_never_lifts_a_newer_line_it_never_read(self):
         """A newer limit lands in a run's log (no round has read it) while the person's Resume checks its space: the
         Resume reads the logs before it lifts the stop, so it is refused and the newer stop holds; no run starts."""

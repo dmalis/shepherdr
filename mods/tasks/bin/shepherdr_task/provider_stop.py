@@ -140,7 +140,14 @@ def held(a, pressed=None):
 def pressed_on(s, a, t):
     """The stop id the person's Run now for queued run t was pressed on, or None (not a Run now, or none was open)."""
     ref = s.ref(t)
-    return next((r.get("stop") for r in reversed(a.get("runs") or []) if r.get("task") == ref and r.get("why") == "run now"), None)
+    return unused(t, next((r.get("stop") for r in reversed(a.get("runs") or [])
+                           if r.get("task") == ref and r.get("why") == "run now"), None))
+
+
+def unused(t, sid):
+    """A Run now's stop id while it's still unused, else None. It lets one launch of run t past that stop: once one went
+    past it (`run_now`, launch_gate.check_task), no later launch of t can use it again."""
+    return None if sid and (t.get("run_now") or {}).get("stop") == sid else sid
 
 
 def waiting(s, a):

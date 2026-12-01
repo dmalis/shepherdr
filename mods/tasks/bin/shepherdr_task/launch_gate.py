@@ -56,15 +56,18 @@ def schedule_of(s, t):
     return next((a for a in (getattr(s, "data", None) or {}).get("automations") or [] if aid and a.get("id") == aid), None)
 
 
-def task_stop(s, t, pressed=None):
+def task_stop(s, t, pressed=None, own=False):
     """The open provider stop that holds an automatic start of task t's agent, read now: its words, or None.
-    pressed: the stop id a Run now was pressed on (else the one its run's record keeps)."""
+    pressed: the stop id a Run now was pressed on (else the one its run's record keeps), counted only while no launch
+    used it (provider_stop.unused); own: it is this very launch's, already spent on it (recheck)."""
     from . import provider_stop
     from .tick import last_cut, launch_held
     hold = t.get("stop_hold")
     if isinstance(hold, dict):
         return f"{hold.get('words') or 'Stopped by its provider'}, and its schedule was removed or left it: it waits for you to start it"
     a = schedule_of(s, t)
+    if pressed is not None and not own:
+        pressed = provider_stop.unused(t, pressed)
     if a and launch_held(s, a, pressed if pressed is not None else provider_stop.pressed_on(s, a, t)):
         return f"{provider_stop.words(a)}: it waits for your Resume"
     if t.get("stop_source"):
@@ -162,11 +165,25 @@ def check_task(s, t, by=None, pressed=None):
         why = task_stop(s, t, pressed)
         if why:
             refuse(s, t, why)
+        spend(s, t, pressed)
         if by:
             released(s, t, by)
     if t.pop("launch_refused", None) is not None:
         t.pop("attention", None)
         t.pop("attention_at", None)
+        s.dirty = True
+
+
+def spend(s, t, pressed=None):
+    """A launch that went past an open stop on the person's Run now uses it up (`run_now` on the task): no later launch
+    of this run passes on it again (provider_stop.unused), only this launch's own setup check once (recheck)."""
+    from . import provider_stop
+    a = schedule_of(s, t)
+    if not (a and provider_stop.of(a)):
+        return
+    sid = pressed if pressed is not None else provider_stop.pressed_on(s, a, t)
+    if sid and sid == provider_stop.acted_on(a):
+        t["run_now"] = {"stop": sid, "at": now()}
         s.dirty = True
 
 
@@ -213,6 +230,13 @@ def recheck(s, t, by=None, pressed=None):
     from . import provider_stop
     from .tick import launch_held
     if not (by and by != "run now"):
+        spent = t.get("run_now") or {}
+        if spent.get("stop") and not spent.get("checked"):
+            # the Run now this launch used, read once more for its own setup (and never again: a replay of its command
+            # finds it checked, so only an unused press, i.e. none, lets it through)
+            spent["checked"] = now()
+            s.dirty = True
+            return task_stop(s, t, spent["stop"], own=True)
         return task_stop(s, t, pressed)
     if isinstance(t.get("stop_hold"), dict):
         return task_stop(s, t)

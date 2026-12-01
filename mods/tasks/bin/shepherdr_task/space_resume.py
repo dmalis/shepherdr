@@ -186,12 +186,6 @@ def resume(args):
         v = _checked(s, a, bare(space), "resume", closes or {"open": 0}, stopped_at=at)
     with space_close.held(), au.open_store(args) as s:
         a = _find(s, aid)
-        from .tick import stop_at_start
-        stop_at_start(s, a)  # dmalis/shepherdr#754: read again before the stop is lifted: a line newer than the press holds
-        if provider_stop.acted_on(a) not in (None, pressed):
-            from .launch_gate import Refused  # kept (save_store), as above
-            raise Refused(f"{_quoted(a)} was stopped again while its space was checked ({provider_stop.words(a)}), so "
-                          "nothing was changed: look at it again, then resume it.")
         if snapshot(a) != before or (closes is not None and space_close.of(bare(space)) != closes):
             raise Fail(f"{_quoted(a)} changed while its space was checked (an edit, a pause, or its space archived, removed "
                        "or stopped again), so nothing was changed: look at it again, then resume it.")
@@ -201,6 +195,14 @@ def resume(args):
         why = _expired(s, a, now)
         if why:
             raise Fail(why)
+        from .tick import stop_at_start
+        # dmalis/shepherdr#754: its runs' logs read again after every check of its space, right before the stop is lifted:
+        # a line newer than the press, logged at any point while it was checked, holds everything (fail closed)
+        stop_at_start(s, a)
+        if provider_stop.acted_on(a) not in (None, pressed):
+            from .launch_gate import Refused  # kept (save_store), as above
+            raise Refused(f"{_quoted(a)} was stopped again while its space was checked ({provider_stop.words(a)}), so "
+                          "nothing was changed: look at it again, then resume it.")
         still = None
         if stopped:
             for k in ("space_paused", "space_pause_mark", "space_pause_at", *HELD):
