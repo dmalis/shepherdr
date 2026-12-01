@@ -122,6 +122,9 @@ export function retryLine(r, now = Date.now()) {
 // Its next step, as the card says it (landing.ON_HOLD_NEXT in the agents' words)
 export const ON_HOLD_NEXT = "Next: read why, then Accept merges it as it is, or close it.";
 
+// dmalis/shepherdr#730: shepherdr-task's main_breaks.UNQUEUE_FAILED
+export const UNQUEUE_FAILED = "Still in GitHub's merge queue: Shepherdr couldn't take it out";
+
 export function onHoldLine(task) {
   const h = task.on_hold;
   if (!h || typeof h !== "object" || (h.head && task.head && h.head !== task.head)) return null;
@@ -135,6 +138,9 @@ export function onHoldLine(task) {
 // then it is Working, with what it waits for in a few words. Null when it's the person's.
 export function readyWait(task, live = []) {
   if (task.merge_requested && live.length) return "Merging";
+  // dmalis/shepherdr#730: its base is red and GitHub refused to take it out of its merge queue: said until it's out
+  // (shepherdr-task's main_breaks.queue_line)
+  if (task.unqueue_failed && task.base_wait?.line) return `${task.base_wait.line}. ${UNQUEUE_FAILED}`;
   if (task.merge_queued && task.pr) return "In GitHub's merge queue";
   // dmalis/shepherdr#730: On hold leaves Ready, its why on its row
   const held = onHoldLine(task);

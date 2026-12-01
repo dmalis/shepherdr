@@ -1,0 +1,285 @@
+"""dmalis/shepherdr#730, slice 3a: merges wait while their base branch is red.
+
+- **The hold** (hold(), from merge_guard.pr_merge, the one merge guard every merge goes through: the tick's own merge,
+  shepherdr-task merge and accept): while the base branch's newest commit on GitHub has a required check that failed,
+  still runs, or isn't reported at all, no task merges. Its row says why (wait_line(): the tick keeps it as the pull
+  request's wait; "Waits: main is red since 14:05 (check)"), its card links to the failing run, and it lands by
+  itself once the base is green.
+- **Missing is never green.** On a base where CI runs (it requires checks, or a recent commit there has any), a newest
+  commit with no check reported, or none at all, holds. A previous commit's green never stands in for it, and no time
+  turns "no answer" into a yes. Only GitHub skipping a commit's checks on purpose (its message says [skip ci] or the
+  like, GitHub's own rule) lets the commit before it decide; a check GitHub ran and marked skipped or neutral passes.
+- **Fresh reads.** Each merge decision reads the base on GitHub then: one GraphQL read of its newest commits and their
+  checks, plus its rules. A read is shared only within one pass of the scheduler (one task list opened: _seen on the
+  Store object, never saved), and a merge Herdr makes into the base forgets it (forget()).
+- **Out of GitHub's merge queue** (out_of_queue(), from the tick): a pull request Herdr queued is taken out while its
+  base holds, and stays merging by itself; a refusal from GitHub shows on its row (unqueue_failed) until GitHub takes it
+  out, or says it's out.
+- **The setting** "When main breaks" (`tasks.main_breaks`: hold, the default, or off), its repo's, then Everywhere's.
+  Nothing here reverts, opens an incident or starts a task.
+"""
+
+import calendar
+import re
+import time
+
+from .base import now
+
+KEY = "main_breaks"
+VALUES = ("hold", "off")
+DEFAULT = "hold"
+DEPTH = 6   # the newest commits read: a CI base is one where any of them has checks (or that requires some)
+# GitHub's own ways to skip a push's checks ("Skipping workflow runs"): the only proof a commit has none on purpose
+SKIP_CI = re.compile(r"\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|^skip-checks: ?true\s*$", re.I | re.M)
+GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+RED = {"FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE", "ERROR"}
+# every reason this hold gives starts so (waits()): "Waits: main is red since …", "Waits: main's newest commit …"
+WAIT = re.compile(r"^Waits: \S+(?: is red since |'s (?:newest commit |checks couldn't))")
+
+QUERY = """query($owner: String!, $name: String!, $ref: String!, $n: Int!) { repository(owner: $owner, name: $name) {
+  ref(qualifiedName: $ref) { target { ... on Commit { history(first: $n) { nodes { oid message
+    statusCheckRollup { contexts(first: 100) { nodes { __typename
+      ... on CheckRun { name status conclusion detailsUrl url startedAt completedAt }
+      ... on StatusContext { context state targetUrl createdAt } } } } } } } } } } }"""
+
+
+# ---- the setting ---------------------------------------------------------------------------------------------------
+
+def value_of(v):
+    v = v.strip().lower() if isinstance(v, str) else ""
+    return v if v in VALUES else None
+
+
+def mode(s, t=None):
+    """tasks.main_breaks for this task's folder (its repo's, then Everywhere's), else DEFAULT."""
+    try:
+        from .settings import settings_for
+        return value_of((settings_for(s, (t or {}).get("space")).get("tasks") or {}).get(KEY)) or DEFAULT
+    except Exception:  # noqa: BLE001: a settings file that can't be read keeps the default: the hold
+        return DEFAULT
+
+
+# ---- the base on GitHub --------------------------------------------------------------------------------------------
+
+def place(s, base):
+    data = getattr(s, "data", None)
+    return data.setdefault(KEY, {}).setdefault(base, {}) if isinstance(data, dict) else {}
+
+
+def ms_of(iso):
+    try:
+        return calendar.timegm(time.strptime(iso[:19], "%Y-%m-%dT%H:%M:%S")) * 1000 if iso else None
+    except (TypeError, ValueError):
+        return None
+
+
+def rows_of(commit):
+    """A commit's checks, one per name (its newest): [{name, state: green / red / running / other, url, at}]."""
+    nodes = ((((commit or {}).get("statusCheckRollup") or {}).get("contexts") or {}).get("nodes")) or []
+    out = {}
+    for n in nodes:
+        if not isinstance(n, dict):
+            continue
+        if n.get("__typename") == "StatusContext":
+            name, said = n.get("context"), (n.get("state") or "").upper()
+            state = "green" if said == "SUCCESS" else "red" if said in RED else "running"
+            row = {"name": name, "state": state, "url": n.get("targetUrl"), "at": ms_of(n.get("createdAt")), "from": ms_of(n.get("createdAt"))}
+        else:
+            name, status, said = n.get("name"), (n.get("status") or "").upper(), (n.get("conclusion") or "").upper()
+            state = ("running" if status != "COMPLETED" else "green" if said in GREEN else "red" if said in RED else "other")
+            row = {"name": name, "state": state, "url": n.get("detailsUrl") or n.get("url"),
+                   "at": ms_of(n.get("completedAt")), "from": ms_of(n.get("startedAt"))}
+        if name and (name not in out or (row["from"] or 0) >= (out[name]["from"] or 0)):
+            out[name] = row
+    return list(out.values())
+
+
+def judge(commits, required, ci_before=False):
+    """The base's state from its newest commits (newest first, as GitHub's GraphQL gives them) and the checks it
+    requires (a set, maybe empty): {"state": green / red / running / missing / none, "sha", "ci", "failed": [{name,
+    url, at}]}. The commit that decides is the newest one GitHub didn't skip checks on by its message. On a CI base its
+    required checks must all be reported and green (with none required: every check it has, and at least one). With
+    no CI (nothing required, no check on any commit read, none seen here before): none, nothing holds."""
+    ci = bool(required) or ci_before or any(rows_of(c) for c in commits)
+    head = next((c for c in commits if not SKIP_CI.search(c.get("message") or "")), None)
+    if not ci:
+        return {"state": "none", "ci": False, "sha": (commits[0] if commits else {}).get("oid")}
+    if not head:
+        return {"state": "missing", "ci": True, "sha": (commits[0] if commits else {}).get("oid")}
+    rows = rows_of(head)
+    if required:
+        rows = [r for r in rows if r["name"] in required]
+        missing = sorted(required - {r["name"] for r in rows})
+    else:
+        missing = [] if rows else ["any"]
+    failed = [r for r in rows if r["state"] == "red"]
+    out = {"ci": True, "sha": head.get("oid")}
+    if failed:
+        return {**out, "state": "red", "failed": [{k: r[k] for k in ("name", "url", "at")} for r in failed]}
+    if any(r["state"] == "running" for r in rows):
+        return {**out, "state": "running"}
+    if missing or any(r["state"] != "green" for r in rows):
+        return {**out, "state": "missing"}
+    return {**out, "state": "green"}
+
+
+def read(repo, base):
+    """(commits, required) as GitHub says them now, or None when it didn't answer (never green)."""
+    import json
+    from .github import gh
+    from .merge_wait import required_names
+    owner, _, name = (repo or "").partition("/")
+    if not owner or not name:
+        return None
+    ok, out, _ = gh("api", "graphql", "-f", f"query={QUERY}", "-f", f"owner={owner}", "-f", f"name={name}",
+                    "-f", f"ref=refs/heads/{base}", "-F", f"n={DEPTH}")
+    try:
+        target = (json.loads(out)["data"]["repository"]["ref"] or {}).get("target") if ok else None
+        commits = (target or {})["history"]["nodes"]
+    except (ValueError, TypeError, KeyError):
+        return None
+    if not isinstance(commits, list) or not commits:
+        return None
+    required = required_names(repo, base)
+    if required is None:
+        return None
+    return commits, set(required)
+
+
+def look(s, repo, base):
+    """The base now: judge()'s answer, or {"state": "unknown"}. Read once per pass of the scheduler (this Store), and
+    again after a merge into it (forget()); never kept across passes, so a red change is never missed."""
+    seen = getattr(s, "_main_breaks_seen", None)
+    if seen is None:
+        seen = {}
+        setattr(s, "_main_breaks_seen", seen)
+    if (repo, base) in seen:
+        return seen[(repo, base)]
+    p = place(s, base)
+    try:
+        got = read(repo, base)
+    except Exception:  # noqa: BLE001: an answer Herdr can't read is no answer: never a crash in the middle of a merge
+        got = None
+    lk = {"state": "unknown"} if not got else judge(*got, ci_before=bool(p.get("ci")))
+    if lk.get("ci") and not p.get("ci"):
+        p["ci"] = True   # this base runs CI: from now on a commit with no check at all is no answer, never "no CI"
+        s.dirty = True
+    if lk["state"] == "red":
+        # since when: the earliest failure GitHub reported, else when Herdr first saw it; kept while it stays not green
+        at = min([f["at"] for f in lk["failed"] if f.get("at")] or [now()])
+        if not p.get("red_since"):
+            p["red_since"], s.dirty = at, True
+        lk["since"] = p["red_since"]
+    elif lk["state"] in ("green", "none") and p.pop("red_since", None) is not None:
+        s.dirty = True
+    seen[(repo, base)] = lk
+    return lk
+
+
+def forget(s, base):
+    """Herdr just merged into base: the next merge decision reads it again (its newest commit is a new one)."""
+    seen = getattr(s, "_main_breaks_seen", None) or {}
+    for k in [k for k in seen if k[1] == base]:
+        del seen[k]
+
+
+# ---- the hold ------------------------------------------------------------------------------------------------------
+
+def when(ms):
+    """A time for the person, in this machine's local time: 14:05 today, "Nov 30 14:05" before."""
+    t = time.localtime(ms / 1000)
+    today = time.localtime(now() / 1000)
+    return time.strftime("%H:%M", t) if t[:3] == today[:3] else f"{time.strftime('%b', t)} {t.tm_mday} {time.strftime('%H:%M', t)}"
+
+
+def words(base, lk):
+    st = (lk or {}).get("state")
+    if st == "red":
+        names = sorted({f["name"] for f in lk.get("failed") or []})
+        shown = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+        return f"Waits: {base} is red since {when(lk.get('since') or now())} ({shown or 'a check'})"
+    if st == "running":
+        return f"Waits: {base}'s newest commit is still being checked"
+    if st == "missing":
+        return f"Waits: {base}'s newest commit has no checks on GitHub yet"
+    if st == "unknown":
+        return f"Waits: {base}'s checks couldn't be read on GitHub"
+    return None
+
+
+def waits(err):
+    """Whether a merge's answer is this hold's: it only waits, and merges by itself once the base is green."""
+    return bool(WAIT.match(str(err or "")))
+
+
+def hold(s, t, base=None):
+    """Why task t's merge waits for its base now, or None. Read fresh (once per pass); kept on the task as base_wait
+    ({line, base, state, check, url}) for its row and card. Nothing without a task list, a pull request or with the
+    setting off."""
+    pr = t.get("pr") or {}
+    base = base or t.get("base") or "main"
+    if s is None or not pr.get("repo") or mode(s, t) == "off":
+        if s is not None and t.pop("base_wait", None) is not None:
+            s.dirty = True
+        return None
+    lk = look(s, pr["repo"], base)
+    why = words(base, lk)
+    if not why:
+        if t.pop("base_wait", None) is not None:
+            s.dirty = True
+        return None
+    first = (lk.get("failed") or [{}])[0]
+    kept = {"line": why, "base": base, "state": lk["state"],
+            **({"check": first.get("name"), "url": first.get("url")} if first.get("url") or first.get("name") else {}),
+            **({"since": lk["since"]} if lk.get("since") else {})}
+    if t.get("base_wait") != kept:
+        t["base_wait"], s.dirty = kept, True
+    return why
+
+
+def wait_line(t):
+    """The row's words while its merge waits for its base (the tick keeps them as its pull request's wait)."""
+    return (t.get("base_wait") or {}).get("line") if t.get("auto_merge") or t.get("merge_queued") else None
+
+
+def out_of_queue(s, t, v, report):
+    """A pull request Herdr put in GitHub's merge queue while its base holds: out of the queue, so the queue can't land
+    it there. It stays merging by itself (its Accept kept), and its next merge, through the one merge guard, waits until
+    the base is green. A refusal shows on its row (unqueue_failed) until GitHub takes it out, or says it's out. True
+    when it took it out."""
+    if not (t.get("merge_queued") or t.get("unqueue_failed")) or v.get("state") != "OPEN" or not (t.get("pr") or {}).get("repo"):
+        return False
+    if not hold(s, t, v.get("baseRefName")):
+        if t.pop("unqueue_failed", None) is not None:
+            s.dirty = True
+        return False
+    from .github import queue_entry, unqueue
+    q = queue_entry(t)
+    if q and not (q["in"] or q["auto"]):
+        # GitHub says it's out of the queue (taken out from elsewhere): merging by itself, held as any merge
+        t.pop("unqueue_failed", None)
+        t.pop("merge_queued", None)
+        t["auto_merge"] = t.get("auto_merge") or "checks"
+        s.dirty = True
+        return True
+    ok, err = unqueue(q) if q else (False, "GitHub didn't say whether it's in the queue")
+    if not ok:
+        t["unqueue_failed"] = {"at": now(), "why": str(err or "GitHub refused")[:300]}
+        s.dirty = True
+        report.setdefault("github_error", []).append(f"{s.ref(t)}: couldn't take it out of the merge queue: {err}")
+        return False
+    t.pop("unqueue_failed", None)
+    t.pop("merge_queued", None)
+    t["auto_merge"] = t.get("auto_merge") or "checks"
+    s.dirty = True
+    report.setdefault("unqueued", []).append(s.ref(t))
+    return True
+
+
+UNQUEUE_FAILED = "Still in GitHub's merge queue: Shepherdr couldn't take it out"
+
+
+def queue_line(t):
+    """The row's words while a withdrawal GitHub refused stands: the hold, then that it's still in the queue."""
+    bw = (t.get("base_wait") or {}).get("line")
+    return f"{bw}. {UNQUEUE_FAILED}" if bw and t.get("unqueue_failed") else None

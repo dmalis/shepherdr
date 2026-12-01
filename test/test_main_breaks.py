@@ -1,0 +1,286 @@
+"""When main breaks (dmalis/shepherdr#730, slice 3a; shepherdr_task/main_breaks.py): merges wait while their base is red.
+
+Run in test_shepherdr_task.TaskFlow's throwaway git repo and store (its setUp reused, never subclassed): the base's
+commits are the repo's real ones, and a fake gh answers GitHub's reads of them (their checks, the base's rules, the merge
+queue) from what each test says, logging every call. hc is never run, nor the real gh."""
+
+import home_guard  # noqa: F401  (first: a throwaway HOME)
+
+import json
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+sys.path.insert(0, os.path.join(ROOT, "test"))
+
+from shepherdr_task import agents, github, main_breaks, merge_guard, settings as settings_mod  # noqa: E402
+import shepherdr_task.commands as commands  # noqa: E402
+import test_shepherdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
+
+MIN = 60_000
+RUN = "https://github.com/o/r/actions/runs/{}/job/1"
+
+
+def run(name, conclusion, n=7, status="COMPLETED", at="2026-12-01T10:00:00Z"):
+    """One check run as GitHub's GraphQL gives it on a commit."""
+    return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion if status == "COMPLETED" else None,
+            "detailsUrl": RUN.format(n), "url": RUN.format(n), "startedAt": at, "completedAt": at if status == "COMPLETED" else None}
+
+
+class FakeGH:
+    """GitHub as gh answers it. checks: {sha: [check nodes] or None (no rollup at all)}; required: the check names the
+    base's rules require; queue: {pr number: {"in", "auto"}}; refuse: the mutations it refuses; down: every read fails.
+    calls: what was asked."""
+
+    def __init__(self, test):
+        self.test, self.checks, self.required, self.queue, self.refuse, self.down, self.calls = test, {}, ["check"], {}, set(), False, []
+
+    def __call__(self, *a, cwd=None):
+        self.calls.append(a)
+        if self.down:
+            return False, "", "HTTP 502"
+        if a[:2] == ("pr", "merge"):
+            return True, "", ""
+        if a[0] == "api" and a[1] == "repos/o/r/rules/branches/main":
+            return True, json.dumps([{"type": "required_status_checks", "parameters": {"required_status_checks": [
+                {"context": n} for n in self.required]}}]), ""
+        if a[0] == "api" and a[1] == "repos/o/r/branches/main":
+            return True, json.dumps({"name": "main", "protected": False}), ""
+        query = next((x for x in a if x.startswith("query=")), "")
+        if "statusCheckRollup" in query and "history" in query:
+            n = int(next(x for x in a if x.startswith("n="))[2:])
+            shas = self.test.git(self.test.main, "rev-list", f"--max-count={n}", "main").split()
+            nodes = [{"oid": sha, "message": self.test.git(self.test.main, "log", "-1", "--format=%B", sha),
+                      "statusCheckRollup": None if self.checks.get(sha) is None else {"contexts": {"nodes": self.checks[sha]}}}
+                     for sha in shas]
+            return True, json.dumps({"data": {"repository": {"ref": {"target": {"history": {"nodes": nodes}}}}}}), ""
+        if "isInMergeQueue" in query:
+            n = int(next(x for x in a if x.startswith("n="))[2:])
+            q = self.queue[n]
+            return True, json.dumps({"data": {"repository": {"pullRequest": {
+                "id": f"PR_{n}", "state": "OPEN", "isInMergeQueue": q["in"],
+                "autoMergeRequest": {"enabledAt": "x"} if q["auto"] else None}}}}), ""
+        if "dequeuePullRequest" in query or "disablePullRequestAutoMerge" in query:
+            n = int(next(x for x in a if x.startswith("id=PR_"))[6:])
+            what = "dequeue" if "dequeuePullRequest" in query else "no-auto"
+            if what in self.refuse:
+                return False, "", "HTTP 502: Bad Gateway"
+            self.queue[n]["in" if what == "dequeue" else "auto"] = False
+            return True, "{}", ""
+        return False, "", f"unexpected: {a}"
+
+    def merges(self):
+        return [c for c in self.calls if c[:2] == ("pr", "merge")]
+
+    def taken_out(self):
+        return [int(next(x for x in c if x.startswith("id=PR_"))[6:]) for c in self.calls
+                if any("dequeuePullRequest" in x for x in c)]
+
+
+class Base(unittest.TestCase):
+    _f = test_shepherdr_task.TaskFlow
+    setUp_flow, patch, git, commit, settings = _f.setUp, _f.patch, _f.git, _f.commit, _f.settings
+
+    def setUp(self):
+        self.setUp_flow()
+        self.clock = [main_breaks.ms_of("2026-12-01T10:20:00Z")]  # the same day as the runs below
+        self.gh = FakeGH(self)
+        self.patch(github, "gh", self.gh)
+        self.patch(main_breaks, "now", lambda: self.clock[0])
+        self.settings({})
+        self.task.update(state="ready", pr={"number": 7, "repo": "o/r", "url": "u7"}, auto_merge="checks")
+        self.head = self.commit(self.task["worktree"], "the task's work", "work.txt")
+        self.task["head"] = self.head
+
+    def main_commit(self, words, *checks):
+        """A new newest commit on main, with these checks on GitHub (none given: no checks reported at all)."""
+        sha = self.commit(self.main, words)
+        self.gh.checks[sha] = list(checks) if checks else None
+        return sha
+
+    def next_pass(self):
+        """The scheduler's next pass: a new task list opened, so no read of this one is kept."""
+        if hasattr(self.store, "_main_breaks_seen"):
+            delattr(self.store, "_main_breaks_seen")
+        self.clock[0] += MIN
+
+    def merge(self, t=None, base="main"):
+        """The one merge guard, as every merge reaches it (the tick's, Merge's, Accept's)."""
+        t = t or self.task
+        v = {"headRefOid": t["head"], "statusCheckRollup": [], "baseRefName": base, "state": "OPEN"}
+        return merge_guard.pr_merge(t, t["head"], "--squash", v, self.store, call=self.gh)
+
+
+class TheHold(Base):
+    def test_a_red_base_holds_a_ready_task_and_it_lands_on_green(self):
+        self.main_commit("an earlier change", run("check", "SUCCESS", 5))
+        self.main_commit("the change that broke it", run("check", "FAILURE", 7), run("lint", "SUCCESS", 7))
+        ok, err, held = self.merge()
+        self.assertTrue(held)
+        self.assertFalse(ok)
+        self.assertEqual(self.gh.merges(), [], "GitHub is never asked to merge")
+        self.assertRegex(err, r"^Waits: main is red since \d\d:\d\d \(check\)$")
+        self.assertTrue(commands.merge_waits(err), "a wait: never sent back to its agent as a failed merge")
+        self.assertTrue(merge_guard.checks_wait(err))
+        bw = self.task["base_wait"]
+        self.assertEqual((bw["state"], bw["check"], bw["url"]), ("red", "check", RUN.format(7)), "its card links the failing run")
+        self.assertEqual(main_breaks.wait_line(self.task), err, "its row says why")
+        self.assertEqual(self.task["auto_merge"], "checks", "still merging by itself")
+        # still red at the next pass: the same since, nothing merges
+        self.next_pass()
+        self.assertEqual(self.merge()[1], err)
+        # a fix lands on main and its checks pass: it lands by itself, on the next merge decision
+        self.next_pass()
+        self.main_commit("the fix", run("check", "SUCCESS", 9))
+        ok, err, held = self.merge()
+        self.assertTrue(ok, err)
+        self.assertFalse(held)
+        self.assertEqual(len(self.gh.merges()), 1)
+        self.assertNotIn("base_wait", self.task)
+        self.assertNotIn("red_since", main_breaks.place(self.store, "main"))
+
+    def test_main_s_newest_commit_decides_never_an_earlier_green(self):
+        self.main_commit("green", run("check", "SUCCESS", 5))
+        self.main_commit("still running", run("check", None, 6, status="IN_PROGRESS"))
+        ok, err, held = self.merge()
+        self.assertEqual((held, err), (True, "Waits: main's newest commit is still being checked"))
+        self.assertEqual(self.gh.merges(), [])
+
+    def test_a_ci_base_with_no_runs_yet_holds_even_past_20_minutes(self):
+        self.main_commit("green", run("check", "SUCCESS", 5))
+        self.main_commit("pushed, nothing reported yet")   # no rollup at all
+        for _ in range(3):
+            ok, err, held = self.merge()
+            self.assertEqual((held, err), (True, "Waits: main's newest commit has no checks on GitHub yet"))
+            self.next_pass()
+            self.clock[0] += 15 * MIN
+        self.assertEqual(self.gh.merges(), [], "no time turns no answer into a yes")
+
+    def test_an_empty_run_list_holds_too(self):
+        """Nothing required by its rules, but CI runs there: an empty check list on its newest commit is no answer"""
+        self.gh.required = []
+        self.main_commit("green", run("check", "SUCCESS", 5))
+        sha = self.main_commit("pushed")
+        self.gh.checks[sha] = []
+        ok, err, held = self.merge()
+        self.assertEqual((held, err), (True, "Waits: main's newest commit has no checks on GitHub yet"))
+        self.clock[0] += 25 * MIN
+        self.next_pass()
+        self.assertTrue(self.merge()[2])
+        # a base once seen with CI stays one, even with no check on any commit GitHub shows now
+        for i in range(main_breaks.DEPTH):
+            self.gh.checks[self.main_commit(f"pushed {i}")] = []
+        self.next_pass()
+        self.assertTrue(self.merge()[2])
+        self.assertEqual(self.gh.merges(), [])
+
+    def test_a_required_check_not_reported_holds_whatever_else_passed(self):
+        self.main_commit("only lint ran", run("lint", "SUCCESS", 5))
+        self.assertTrue(self.merge()[2])
+
+    def test_only_github_skipping_checks_lets_the_commit_before_decide(self):
+        self.main_commit("green", run("check", "SUCCESS", 5))
+        self.main_commit("docs only [skip ci]")
+        ok, err, held = self.merge()
+        self.assertTrue(ok, err)
+        # a check GitHub ran and marked skipped passes too
+        self.next_pass()
+        self.main_commit("skipped by its paths filter", run("check", "SKIPPED", 8))
+        self.assertTrue(self.merge()[0])
+
+    def test_a_repo_without_ci_never_holds(self):
+        self.gh.required = []
+        ok, err, held = self.merge()
+        self.assertTrue(ok, err)
+
+    def test_github_not_answering_holds(self):
+        self.main_commit("green", run("check", "SUCCESS", 5))
+        self.gh.down = True
+        ok, err, held = self.merge()
+        self.assertEqual((held, err), (True, "Waits: main's checks couldn't be read on GitHub"))
+
+    def test_off_merges_as_before(self):
+        self.main_commit("broken", run("check", "FAILURE", 7))
+        self.settings({"everywhere": {"tasks": {"main_breaks": "off"}}})
+        ok, err, held = self.merge()
+        self.assertTrue(ok, err)
+        self.assertNotIn("base_wait", self.task)
+        self.assertEqual(settings_mod.DEFAULTS["tasks"][main_breaks.KEY], main_breaks.DEFAULT)
+        self.assertEqual(main_breaks.DEFAULT, "hold")
+
+    def test_one_read_per_pass_and_a_merge_into_main_reads_again(self):
+        self.main_commit("green", run("check", "SUCCESS", 5))
+        reads = lambda: len([c for c in self.gh.calls if any("statusCheckRollup" in x for x in c)])  # noqa: E731
+        other = dict(self.task, id=2, pr={"number": 8, "repo": "o/r"})
+        self.store.data["tasks"].append(other)
+        self.merge()
+        self.merge(other)
+        self.assertEqual(reads(), 1, "one read in one pass")
+        main_breaks.forget(self.store, "main")   # Herdr merged into main (github.watch_main)
+        self.merge(other)
+        self.assertEqual(reads(), 2)
+        self.next_pass()
+        self.merge(other)
+        self.assertEqual(reads(), 3, "never kept across passes")
+
+
+class TheQueue(Base):
+    def setUp(self):
+        super().setUp()
+        self.second = dict(self.task, id=2, title="Second", pr={"number": 8, "repo": "o/r", "url": "u8"})
+        self.store.data["tasks"].append(self.second)
+        for t in (self.task, self.second):
+            t.pop("auto_merge")
+            t["merge_queued"] = 1
+            self.gh.queue[t["pr"]["number"]] = {"in": True, "auto": False}
+        self.v = {"state": "OPEN", "baseRefName": "main"}
+
+    def pass_(self):
+        report = {}
+        took = [main_breaks.out_of_queue(self.store, t, self.v, report) for t in (self.task, self.second)]
+        return took, report
+
+    def test_two_queued_prs_across_a_green_to_red_change_are_both_taken_out(self):
+        self.main_commit("green", run("check", "SUCCESS", 5))
+        self.assertEqual(self.pass_()[0], [False, False])
+        self.assertEqual(self.gh.taken_out(), [], "green: both stay queued")
+        self.next_pass()
+        self.main_commit("broken", run("check", "FAILURE", 7))
+        took, report = self.pass_()
+        self.assertEqual(took, [True, True])
+        self.assertEqual(self.gh.taken_out(), [7, 8])
+        self.assertEqual(report["unqueued"], ["SHEP-1", "SHEP-2"])
+        for t in (self.task, self.second):
+            self.assertNotIn("merge_queued", t)
+            self.assertEqual(t["auto_merge"], "checks", "still merging by itself once main is green")
+            self.assertTrue(main_breaks.wait_line(t).startswith("Waits: main is red since "))
+
+    def test_a_refused_withdrawal_shows_on_the_row_until_github_takes_it_out(self):
+        self.main_commit("broken", run("check", "FAILURE", 7))
+        self.gh.refuse = {"dequeue"}
+        took, report = self.pass_()
+        self.assertEqual(took, [False, False])
+        self.assertIn("couldn't take it out of the merge queue", report["github_error"][0])
+        line = agents.ready_wait(self.task, [])
+        self.assertRegex(line, r"^Waits: main is red since \d\d:\d\d \(check\)\. Still in GitHub's merge queue: Shepherdr "
+                               r"couldn't take it out$")
+        self.assertTrue(self.task["merge_queued"])
+        # GitHub takes it out at the next pass: the row says only the hold
+        self.gh.refuse = set()
+        self.next_pass()
+        self.assertEqual(self.pass_()[0], [True, True])
+        self.assertNotIn("unqueue_failed", self.task)
+        self.assertNotEqual(agents.ready_wait(self.task, []), line)
+
+    def test_out_of_the_queue_from_elsewhere_counts_as_out(self):
+        self.main_commit("broken", run("check", "FAILURE", 7))
+        self.gh.queue[7] = {"in": False, "auto": False}
+        self.gh.refuse = {"dequeue"}
+        self.assertTrue(main_breaks.out_of_queue(self.store, self.task, self.v, {}))
+        self.assertNotIn("merge_queued", self.task)
+
+
+if __name__ == "__main__":
+    unittest.main()

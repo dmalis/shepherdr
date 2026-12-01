@@ -416,6 +416,10 @@ export class Model {
           queue_held: queueHeld(task),
           // dmalis/shepherdr#576: an older record's earlier merge queue entry, never acted on (shepherdr_task/queue_owed.py)
           queue_unsure: task.queue_unsure ? true : null,
+          // dmalis/shepherdr#730: why its merge waits for its base branch (shepherdr_task/main_breaks.py), and a withdrawal
+          // from GitHub's merge queue GitHub refused
+          base_wait: (task.auto_merge || task.merge_queued || task.unqueue_failed) && !task.merged ? task.base_wait ?? null : null,
+          unqueue_failed: task.unqueue_failed ? true : null,
           // fork "Needs you 6a": its inferred wait as shepherdr-task keeps it (service/wait-record.ts)
           wait: task.wait ?? null, keeps_waits: list.wait_records === 1,
           // dmalis/shepherdr#592: its worker's typed ask (service/typed-ask.ts)

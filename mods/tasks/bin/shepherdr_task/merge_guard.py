@@ -139,7 +139,8 @@ def red_words(t, v):
 def checks_wait(err):
     """A hold that only waits on GitHub's checks (they run, or GitHub hasn't shown the commit yet): try again later."""
     from .merge_wait import WAITING
-    return err in (RUNNING, WAITING) or str(err or "").startswith("Couldn't reach")
+    from .main_breaks import waits   # dmalis/shepherdr#730: its base red or unchecked: it merges once that is green
+    return err in (RUNNING, WAITING) or str(err or "").startswith("Couldn't reach") or waits(err)
 
 
 def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False):
@@ -169,6 +170,12 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
             note(t, v)
             v = cutoff.read(s, t, v)
     why = hold(t, head, v) or landing.view_hold(t, v, accept)   # #730: the base GitHub merges into, read now
+    if why:
+        return False, why, True
+    from . import main_breaks
+    # dmalis/shepherdr#730 (slice 3a), When main breaks: no merge while its base's newest commit is red, still checked,
+    # or has no checks reported on a base that runs them; read on GitHub now
+    why = main_breaks.hold(s, t, (v or {}).get("baseRefName"))
     if why:
         return False, why, True
     from .issue_link import merge_hold, required

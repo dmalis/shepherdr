@@ -30,7 +30,7 @@ from . import after_merge
 from . import queue_stall  # dmalis/shepherdr#706
 from . import provider_stop  # dmalis/shepherdr#754
 from . import checkwait
-from . import cutoff, issue_link, merge_guard, ready_again, wait_record
+from . import cutoff, issue_link, main_breaks, merge_guard, ready_again, wait_record
 from .browsers import browser_pass
 from .output import progress_clock, say
 from .commands import back_to_work, begin, Held, merge_failed, merge_now, merge_waits, MERGE_FAILED, restack, workers
@@ -243,7 +243,9 @@ def facts(s, t, report):
             v = merge_checks(t, v, now_=t["auto_merge"] == "auto")
         v = cutoff.read(s, t, v, rerun=True, report=report)  # a run cut off at its time limit runs again, once
         problem = pr_problem(v)
-        if t.get("merge_queued") and merge_guard.red_now(t, v) and refuse_queue(s, t, v, report):
+        if t["state"] == "ready" and main_breaks.out_of_queue(s, t, v, report):
+            pass  # dmalis/shepherdr#730: its base red or unchecked: out of GitHub's queue, it merges by itself once green
+        elif t.get("merge_queued") and merge_guard.red_now(t, v) and refuse_queue(s, t, v, report):
             # dmalis/shepherdr#327: Herdr queued it and a check turned red at its head: out of GitHub's queue before
             # the queue can merge it; its check goes back to its agent as any failed one
             t.pop("merge_queued", None)
@@ -272,7 +274,8 @@ def facts(s, t, report):
         if (v.get("mergeable") or "").upper() == "MERGEABLE" and v.get("headRefOid"):
             pr["mergeable_head"] = v["headRefOid"]  # #1151: its later brief UNKNOWNs are no wait
         if t["state"] == "ready":
-            wait = pr_wait(v, since, expect, pr.get("mergeable_head"), on_its_own)
+            # dmalis/shepherdr#730: else what its last merge decision found on its base (red, unchecked), kept by the guard
+            wait = pr_wait(v, since, expect, pr.get("mergeable_head"), on_its_own) or main_breaks.wait_line(t)
             if wait != pr.get("wait"):
                 if wait:
                     pr["wait"] = wait

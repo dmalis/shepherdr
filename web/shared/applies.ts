@@ -12,6 +12,7 @@ import { addedWords, type Field, whoSet } from './overrides.ts'
 import { ASK_FIRST_KEY, itemsOf, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf, type NotGreen } from './landing.ts'
 import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
 import { VISION_DEFAULT, VISION_KEY, VISION_PLUGIN, visionIsOff, visionPathProblem } from './vision.ts'
+import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, MAIN_BREAKS_LABEL, mainBreaksOf } from './main-breaks.ts'
 
 /** a settings file's three layers for one repo, least specific first: Everywhere's, this machine's older one (set
  *  before machine scope went, SHEP-335: shepherdr-task still reads it), the repo's own (its "repos" entry, else the space
@@ -25,6 +26,7 @@ export const WHEN_WORDS: Record<AppliesWhen, string> = {
   added: 'When a task is added', brief: 'From its brief, when it starts', round: 'At each review round', ready: 'When it says ready',
   'brief-ready': 'From its brief, and again when it says ready', wait: 'When a wait opens', launch: 'At its agent’s next start',
   queued: 'When it is queued', worktree: 'When its worktree is made', moved: 'When it is moved onto another base', unrecorded: 'When it was set isn’t recorded',
+  merge: 'At each merge',
 }
 /** the task page's words for a value its brief, its adding, its launch, its wait or its ready kept */
 export const KEPT_WORDS: Partial<Record<AppliesWhen, string>> = {
@@ -161,6 +163,10 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   row({ id: 'reviewer', label: 'Reviewer', value: rv.from === 'default' ? 'The other CLI, else the task’s own' : pickWords(rv.pick), from: rv.from, when: 'brief', pick: rv.plain ?? rv.pick, ...(pickNote(rv) ? { note: pickNote(rv) } : {}) })
   const m = valueOf(l, 'tasks', 'merge')
   row({ id: 'merge', label: 'Merge', value: MERGE_WORDS[String(m.v)] ?? MERGE_WORDS.ask!, from: MERGE_WORDS[String(m.v)] ? m.from : 'default', when: 'ready' })
+  // fork #730: read at each merge itself (main_breaks.py), never kept on the task
+  const mb = valueOf(l, 'tasks', MAIN_BREAKS_KEY)
+  const mbv = mainBreaksOf(mb.v)
+  row({ id: MAIN_BREAKS_KEY, label: MAIN_BREAKS_LABEL, value: MAIN_BREAKS.find(([v]) => v === (mbv ?? MAIN_BREAKS_DEFAULT))![1], from: mbv ? mb.from : 'default', when: 'merge' })
   const p = valueOf(l, 'tasks', 'proof')
   row({ id: 'proof', label: 'Proof', value: onOff(p.v !== false), from: p.from, when: 'brief-ready' })
   const d = valueOf(l, 'tasks', 'decides')

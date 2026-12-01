@@ -334,6 +334,9 @@ def ready_wait(task, live):
     """What a Ready task waits on that needs nobody, in a few words; None when it's the person's."""
     if task.get("merge_requested") and live:
         return MERGING
+    from .main_breaks import queue_line  # dmalis/shepherdr#730: a withdrawal GitHub refused, until it's out
+    if queue_line(task):
+        return queue_line(task)
     if task.get("merge_queued") and task.get("pr"):
         return IN_QUEUE_LINE
     from .landing import on_hold_line  # dmalis/shepherdr#730: On hold leaves Ready, its why on its row

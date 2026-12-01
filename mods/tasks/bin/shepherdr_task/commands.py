@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from . import after_merge, brief_rounds, cutoff, ghbudget, issue_link, merge_guard, pr_body_file, proof_hold, review_rebase, sandbox, stack, triage_fix, urgent
+from . import after_merge, brief_rounds, cutoff, ghbudget, issue_link, main_breaks, merge_guard, pr_body_file, proof_hold, review_rebase, sandbox, stack, triage_fix, urgent
 from .base import Fail, git, guard, now, own_core_check, run, STORE, stop_note, VERSION
 from .settings import (
     agent_argv, agent_key, bare, check_automatic_agent, merge_policy, review_limits, set_opts, set_task, settings_block, settings_for, space_base,
@@ -2607,7 +2607,9 @@ def merge_waits(err):
                    landing.HELD) \
         or str(err).startswith("Couldn't reach") or str(err).startswith(landing.RECORD_WAITS) \
         or ghbudget.limited(err) \
-        or issue_link.waits(err)  # dmalis/shepherdr#201: GitHub's request limit; #298: its issue lines (it merges once there)
+        or issue_link.waits(err) \
+        or main_breaks.waits(err)  # dmalis/shepherdr#201: GitHub's request limit; #298: its issue lines (it merges once
+    # there); #730: its base red or unchecked (it merges once that is green)
 
 
 def note_merge_failed(t, why):
@@ -2879,6 +2881,11 @@ def cmd_merge(args):
                 # dmalis/shepherdr#201: asked to merge, it merges by itself once GitHub's limit resets
                 t["auto_merge"] = t.get("auto_merge") or "checks"
                 how, error = "limit", None
+            elif main_breaks.waits(error) and t["state"] == "ready":
+                # dmalis/shepherdr#730: asked to merge while its base is red: it merges by itself once that is green
+                t["auto_merge"] = t.get("auto_merge") or "checks"
+                how, held, error = "base", error, None
+                s.dirty = True
             elif error and not merge_waits(error):
                 sent = merge_failed(s, t, error, args)
                 error += f" Its agent ({sent}) was asked to fix it and hand it in again." if sent else ""
@@ -2895,6 +2902,9 @@ def cmd_merge(args):
     if how == "limit":
         say(args, {**v, "merged": False, "waits": t["pr"].get("wait")},
             f"{s.name(t)}: {t['pr'].get('wait')}. It merges by itself then.")
+        return
+    if how == "base":
+        say(args, {**v, "merged": False, "waits": held}, f"{s.name(t)}: {held}. It merges by itself once that is green.")
         return
     if error:
         say(args, {**v, "error": error}, None) if args.json else print(f"shepherdr-task: {error}", file=sys.stderr)
@@ -2999,6 +3009,9 @@ def cmd_accept(args):
                 # dmalis/shepherdr#298: accepted; it merges once GitHub shows its issue lines (its agent's ready adds them);
                 # #576: or once a failed ready's old queue entry is out
                 t["auto_merge"], how, held, error = "checks", "link", error, None
+            elif main_breaks.waits(error):
+                # dmalis/shepherdr#730: accepted while its base is red or unchecked: it merges by itself once that is green
+                t["auto_merge"], how, held, error = "checks", "base", error, None
             elif error == triage_fix.PAUSED:
                 # dmalis/shepherdr#235: accepted while Triage is paused: it merges on Resume if its checks still pass
                 t["auto_merge"], how, error = "checks", "paused", None
@@ -3051,6 +3064,7 @@ def cmd_accept(args):
                                                  "it merges once its pull request names its issue on GitHub (Part of #n; "
                                                  "its agent's ready adds it)."),
             "limit": f"{s.name(t)} accepted: {(t.get('pr') or {}).get('wait')}, by itself.",
+            "base": f"{s.name(t)} accepted. {held}; it merges by itself once that is green.",
             "queue": f"{s.name(t)} accepted: pull request #{(t.get('pr') or {}).get('number')} is in GitHub's merge queue; done once GitHub merges it.",
             "agent": f"{s.name(t)} accepted: merge asked of {sent}" + (" (a new agent)" if started else "")}[how]
     say(args, {**v, "accepted": how, "terminal": sent, "new_agent": started}, text)
