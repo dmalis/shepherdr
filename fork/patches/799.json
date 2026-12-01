@@ -15,6 +15,7 @@
     "service/typed-ask.ts",
     "web/shared/types.ts",
     "web/demo/data.ts",
+    "web/demo/serve.ts",
     "mods/tasks/bin/shepherdr_task/assistant_wait.py",
     "mods/tasks/bin/shepherdr_task/commands.py",
     "test/test_shepherdr_task.py"
