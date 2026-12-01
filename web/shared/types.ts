@@ -2136,7 +2136,7 @@ export interface LevelConfig {
   /** fork #730: Ask me first for (tasks.ask_first_for): the person's phrases; a change a reviewer says touches one waits for them */
   askFirstFor?: string[]
   /** fork #730: Ban risk (tasks.ban_risk): a reviewer's ban-risk flag waits for the person's Accept (the default), or the Assistant decides its landing */
-  banRisk?: 'ask' | 'decides'
+  banRisk?: 'ask' | 'decides' | 'off'
   /** fork #730: set by hand at this level, its default value too */
   banRiskSet?: boolean
   /** fork #616: Changes to the vision file (tasks.vision_changes): wait for your Accept (the default) or merge as Merge says */
@@ -2210,7 +2210,7 @@ export interface TaskSettingFacts {
   /** what its brief said of Who decides */
   decidesKept?: { value: string; by?: string | null }
   /** fork #730: its brief's landing switches (shepherdr-task landing.keep): When review isn't fully green and Ask me first for */
-  landingKept?: { notGreen: 'decides' | 'ask' | 'merge'; notGreenBy?: string | null; askFirst: string[]; askFirstBy?: string | null; banRisk?: 'ask' | 'decides'; banRiskBy?: string | null }
+  landingKept?: { notGreen: 'decides' | 'ask' | 'merge'; notGreenBy?: string | null; askFirst: string[]; askFirstBy?: string | null; banRisk?: 'ask' | 'decides' | 'off'; banRiskBy?: string | null }
   /** dmalis/shepherdr#643: the vision file it started with (shepherdr-task vision.take): its path, who set that path then
    *  (null: Herdr's default) and the file's state then. None: started before the setting, or with it off */
   visionKept?: { path: string; by: string | null; state: string }

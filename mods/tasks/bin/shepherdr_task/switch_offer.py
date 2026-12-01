@@ -31,7 +31,7 @@ ASK = ("Offer the person {name}'s task switches once, on one question card (your
 
 def offer_rows(space, d, folder):
     """The settings note's rows (assistant_settings.rows), plus Landing's rows the note leaves out for room (its vision
-    part says the vision's): Ban risk (unless the Assistant decides it), When main breaks (#760) and Changes to the vision
+    part says the vision's): Ban risk (when the note leaves it out: Ask me), When main breaks (#760) and Changes to the vision
     file. Build to last (#794) says only its value here: its row's words are for the Assistant, not the person's card."""
     from . import build_to_last, landing, main_breaks, vision_hold
     from .assistant_settings import BAN_SHORT, layers, resolve, rows
@@ -42,7 +42,7 @@ def offer_rows(space, d, folder):
     got = [{**r, "text": short[r["key"]][r["value"]]} if r["key"] in short else r for r in rows(space, d, folder)]
     ban = landing.ban_of(t.get(landing.BAN_KEY)) or landing.BAN_DEFAULT
     return [*got,
-            # Ban risk: the note says it only when the Assistant decides it; the offer always names it
+            # Ban risk: the note says it only when it isn't Ask me; the offer always names it
             *([] if any(r["key"] == "ban_risk" for r in got) else
               [{"key": "ban_risk", "label": landing.BAN_LABEL, "text": BAN_SHORT[ban]}]),
             {"key": "main_breaks", "label": "When main breaks",

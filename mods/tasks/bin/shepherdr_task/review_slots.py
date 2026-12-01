@@ -46,9 +46,9 @@ def _themselves():
     return THEMSELVES
 
 
-def rr_line_asked(t):
+def rr_line_asked(s, t):
     from .review_records import line_asked   # #266 / dmalis/shepherdr#730: the line its prompt asks for
-    return line_asked(t)
+    return line_asked(s, t)
 
 CLI = {"codex": "Codex", "claude": "Claude Code"}
 SLOT_MAX = 40000   # a slot's own words, kept whole up to this (its log has the rest): a record stays readable
@@ -420,7 +420,7 @@ def pending(s, t, rnd, sl):
     row = {"id": sl["launch"], "sha": rnd["sha"], "round": rnd["round"], "agent": sl.get("agent"), "name": sl.get("name"),
            "address": (k or {}).get("address"), "at": sl.get("at") or now(), "state": "running",
            "command": sl.get("command"), "prompt": prompt if prompt and os.path.isfile(prompt) else None,
-           "cwd": t.get("worktree"), **rr_line_asked(t), "slot": sl["slot"], "round_id": rnd["id"], "adopted": True,
+           "cwd": t.get("worktree"), **rr_line_asked(s, t), "slot": sl["slot"], "round_id": rnd["id"], "adopted": True,
            **({"final": True} if rnd.get("final") else {})}
     if not k:
         from .review_records import answer_of

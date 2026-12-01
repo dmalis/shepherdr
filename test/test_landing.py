@@ -572,6 +572,142 @@ class BanRiskSwitch(Base):
             self.assertEqual(landing.ban_risk(self.store, self.task), ("decides", "everywhere"), "no brief: the setting")
 
 
+class BanRiskOff(Base):
+    """dmalis/shepherdr#801: Ban risk Off: no reviewer is asked about ban risk, a ban line holds nothing, nothing is
+    decided for it; the person's own Ask me first items still hold."""
+
+    def off(self, items=()):
+        self.use("decides", items)
+        self.task["brief_landing"]["ban_risk"] = "off"
+
+    def prompt(self):
+        self.commit("fixed")
+        self.reviewed()
+        return self.hc.calls[-1][-1]
+
+    def test_the_reviewer_is_asked_nothing_about_ban_risk(self):
+        self.off()
+        prompt = self.prompt()
+        self.assertNotIn(landing.BUILT_IN, prompt)
+        self.assertNotIn("Ask me first", prompt, "nothing to ask: no line asked for")
+        self.assertIn("the verdict line", prompt)
+        self.assertNotIn("ask_first_line", self.task["review_launches"][-1])
+
+    def test_with_items_of_the_persons_only_those_are_asked(self):
+        self.off(["billing"])
+        prompt = self.prompt()
+        self.assertIn("- billing", prompt)
+        self.assertNotIn(landing.BUILT_IN, prompt)
+        self.assertTrue(self.task["review_launches"][-1].get("ask_first_line"))
+
+    def test_no_line_holds_nothing_when_none_was_asked(self):
+        self.off()
+        self.round(NO_LINE)
+        self.assertIsNone(self.ready())
+        self.assertEqual(self.policy("auto"), "auto")
+        self.assertNotIn("landing_held", self.task)
+
+    def test_a_ban_line_holds_nothing_and_asks_no_one(self):
+        self.off()
+        a = self.round(BAN)
+        self.assertIsNone(self.ready(), "no decision request: it hands in")
+        self.assertNotIn("landing", self.task.get("ask") or {})
+        self.assertEqual(self.policy("auto"), "auto", "Merge's own: no Accept waited for")
+        self.assertNotIn("landing_held", self.task)
+        self.assertIsNone(landing.merge_hold(self.store, self.task, a))
+        self.assertEqual(landing.ban_words(self.store, self.task), "", "the hand-in says nothing of it")
+        self.assertNotIn("Ban risk flagged", landing.text(landing.record(self.store, self.task, a)))
+
+    def test_the_persons_item_named_beside_it_still_holds(self):
+        self.off(["billing"])
+        self.round("Nothing at or above major.\nAsk me first: billing; " + BAN_ITEM + "\nVerdict: nothing to fix")
+        self.assertIsNone(self.ready())
+        self.assertEqual(self.policy("auto"), "ask")
+        self.assertIn("billing", self.task["landing_held"]["why"])
+        self.assertNotIn(BAN_ITEM, self.task["landing_held"]["why"])
+
+    def test_the_workers_brief_promises_no_line_when_none_is_asked(self):
+        """the worker's brief says a missing Ask me first line holds only while its reviewer is asked for one"""
+        said = "keeps it from merging on its own"
+        with mock.patch.object(review_records, "setting_on", lambda s, t: True):
+            self.off()
+            self.assertNotIn(said, review_records.brief_words(self.store, self.task, "ht", "/f"))
+            self.off(["billing"])
+            self.assertIn(said, review_records.brief_words(self.store, self.task, "ht", "/f"))
+            self.use("decides")
+            self.assertIn(said, review_records.brief_words(self.store, self.task, "ht", "/f"), "Ask me: as before")
+
+    def test_the_persons_own_phrase_that_says_ban_risk_still_holds(self):
+        """a phrase of the person's that names ban risk and ends in punctuation is theirs, not the built-in item"""
+        own = "ban risk (provider accounts)"
+        self.off([own])
+        self.round("Nothing at or above major.\nAsk me first: " + own + "\nVerdict: nothing to fix")
+        self.assertIsNone(self.ready())
+        self.assertEqual(self.policy("auto"), "ask")
+        self.assertIn(own, self.task["landing_held"]["why"])
+
+    def test_the_brief_says_ban_risk_off_and_asks_no_check(self):
+        from shepherdr_task import assistant_settings
+        self.off()
+        rows = {r[0]: r for r in landing.lines(self.store, self.task)}
+        self.assertEqual(rows[landing.BAN_LABEL][1:3], (landing.BAN_WORDS["off"], "off"))
+        self.assertTrue(rows[landing.BAN_LABEL][1].startswith("off"), "the block reads: Ban risk: off")
+        self.assertNotIn(landing.ASK_FIRST_LABEL, rows, "no Ask me first line: none is asked")
+        self.assertNotIn(landing.BUILT_IN, " ".join(r[1] for r in rows.values()))
+        self.off(["billing"])
+        rows = {r[0]: r for r in landing.lines(self.store, self.task)}
+        self.assertTrue(rows[landing.ASK_FIRST_LABEL][1].startswith("billing: "))
+        # the Assistant's note names Off, and Ask me first for leaves ban risk out
+        got = {r[0]: r for r in assistant_settings.landing_rows({"tasks": {"ban_risk": "off", "ask_first_for": ["billing"]}})}
+        self.assertTrue(got["ban_risk"][2].startswith("off"))
+        self.assertNotIn("ban risk", got["ask_first"][2])
+
+    def test_a_repos_value_wins_over_everywheres(self):
+        from shepherdr_task import settings
+        self.task.pop("brief_landing")
+        path = os.path.join(self.root, "settings.json")
+        repo = self.store.loc["folder"]
+        for every, own, want in (("off", "ask", ("ask", "repo")), ("ask", "off", ("off", "repo")),
+                                 ("off", None, ("off", "all"))):
+            with open(path, "w") as f:
+                json.dump({"everywhere": {"tasks": {"ban_risk": every}},
+                           "repos": {repo: {"tasks": {"ban_risk": own}}} if own else {}}, f)
+            with mock.patch.object(settings, "SETTINGS", path):
+                self.assertEqual(landing.ban_risk(self.store, self.task), want, (every, own))
+
+    def test_no_template_says_ban_risk_is_always_on_the_list(self):
+        """Whether ban risk is asked is the switch's (the brief's Settings block, the reviewer's prompt): the worker's
+        and reviewer's templates, built-in, shipped, an earlier one or one the person edited, never say it always is."""
+        from shepherdr_task import templates
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        said = {"worker": "(and ban risk)", "reviewer": "ban risk is always on it"}
+        d = os.path.join(self.root, "tpl")
+        os.makedirs(d)
+        for role, words in said.items():
+            with open(os.path.join(root, "templates", f"{role}.md")) as f:
+                shipped = f.read()
+            self.assertNotIn(words, shipped)
+            self.assertNotIn(words, templates.WORKER_MD if role == "worker" else templates.REVIEWER_MD)
+            old = shipped.replace(templates.WORKER_BAN_RULE, templates.WORKER_BAN_OLD) if role == "worker" else \
+                shipped.replace("person wants to see first, end with", "person wants to see first" + templates.REVIEWER_BAN_OLD
+                                + ", end with")
+            self.assertIn(words, old, "an earlier template said it")
+            with mock.patch.object(templates, "TEMPLATES", d):
+                for body in (old, old.replace("\n", "\nMy own words.\n", 1)):
+                    with open(os.path.join(d, f"{role}.md"), "w") as f:
+                        f.write(body)
+                    got = templates.instructions(role)
+                    self.assertNotIn(words, got, role)
+                    self.assertIn("Ask me first:", got, "the rest kept")
+
+    def test_ask_me_and_my_assistant_decides_still_ask_the_reviewer(self):
+        for v in ("ask", "decides"):
+            self.use("decides")
+            self.task["brief_landing"]["ban_risk"] = v
+            self.assertIn(landing.BUILT_IN, landing.prompt_words(self.store, self.task), v)
+            self.assertIn(landing.BUILT_IN, " ".join(r[1] for r in landing.lines(self.store, self.task)), v)
+
+
 class OnHoldCardIsThePersons(Base):
     """dmalis/shepherdr#730: an On hold task's card offers One more review round (the service runs review-more as the
     person, from no terminal), Merge anyway (accept) and Close it. Only the person's own tap counts: from an agent's
