@@ -112,7 +112,7 @@ Each step names its `fork/bin/sync` call. A step that fails ends the run in the 
 | **Installed** | Health passed on the candidate | Baseline := candidate. Tag `ours-<v>-<n>` pushed. A "Live since" comment on each issue whose fix it brought; never a body rewrite. | `ready --told "<what's new>"` |
 | **Held** | A gate, a trial or a patch stopped it; or no update permission yet | Held record ([Held runs](#held-runs-codex-point-15)); `sync-blocked` issue | Draft pushed or merge aborted, own branch reset, then `ready --told "Held: …"` |
 | **Rolled back** | Health failed; rollback verified on the baseline | Candidate quarantined; `pipeline` issue with sanitized outcomes | `ready --told "Rolled back: …"` |
-| **Unknown: update** | The update's state can't be read, or still says running 40 minutes after it began | Phase stays `installing`; lease kept | `shepherdr-task alert`, then `ready --told "Update outcome unknown: …"`. The next run resumes. |
+| **Unknown: update** | The update's state still can't be read, or still says running, 40 minutes after it began (one failed read is no outcome) | Phase stays `installing`; lease kept | `shepherdr-task alert`, then `ready --told "Update outcome unknown: …"`. The next run resumes. |
 | **Unknown: rollback failed** | The rollback's update failed, or health fails on the baseline too | Phase `broken`; both SHAs quarantined; lease kept | `shepherdr-task alert`, then `ready --told`. No later run installs anything until the person clears the phase. |
 
 The 24-hour question is the one outcome that waits: the run asks with its question tool and stays open
@@ -263,6 +263,11 @@ Exit codes say little: `--status` always exits 0, and the installer can print `N
 2. Still `running` 40 minutes after its `at` (the runner stops an update after 30): **unknown: update**.
 3. `failed`: health still runs (the install may have half-landed), then rollback.
 4. `ok`: health.
+5. A read that fails (dmalis/shepherdr#739) is no outcome: the call waits as for `running` (outcome `wait`, the phase
+   and the watchdog's timer as they were, saying the state can't be read just now) and the next call or look reads
+   again. A step that already read the update's state (a rollback or recover checking its ask was made) takes its
+   outcome from that read, never asking twice. Only a state still unread 40 minutes after the update began (its `at`
+   when a read saw it, else the ask) is **unknown**, and a rollback's or recover's then `broken`, saying why.
 
 ### Health (Codex point 3)
 
