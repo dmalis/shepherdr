@@ -27,6 +27,8 @@ files first, and names the function, not only the line. landing.py has grown sin
   and L6 To the person. The delivery module is its L2 Delivery.
 - [last-mile.md](last-mile.md): the landing switches.
 
+**Next:** [agentic.md](agentic.md) adds Assistants that work together and every setting by talking, and their order.
+
 **Contents**
 
 1. [The words](#the-words)
