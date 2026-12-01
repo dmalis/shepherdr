@@ -508,7 +508,7 @@ export interface Task {
   baseWait?: import('./main-breaks.ts').BaseWait
   /** dmalis/shepherdr#730: with baseWait: GitHub refused to take it out of its merge queue, until it's out */
   unqueueFailed?: boolean
-  /** dmalis/shepherdr#730: merged while its base branch held, on the person's Accept or as main's fix-forward */
+  /** dmalis/shepherdr#730: merged while its base branch held, only on the person's own Accept */
   redMerge?: import('./main-breaks.ts').RedMerge
   /** it is in a git repository, on its own branch or worktree ("branch"), or changed the folder itself ("folder") */
   repo?: 'branch' | 'folder'

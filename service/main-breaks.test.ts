@@ -49,10 +49,10 @@ test("#730: a task's base wait reaches the app only as shepherdr-task keeps it, 
   expect(baseWaitOf(null)).toBeNull();
 });
 
-test("#730: a merge the hold let through reaches the app as kept, by the person or as main's fix, its link only to GitHub", () => {
+test("#730: a merge the hold let through reaches the app as kept, only by the person's Accept, its link only to GitHub", () => {
   const r = { by: "person", base: "main", state: "red", check: "check", url: "https://github.com/o/r/actions/runs/1", since: 5 };
   expect(redMergeOf(r)).toEqual(r as any);
-  expect(redMergeOf({ ...r, by: "fix" })).toMatchObject({ by: "fix" });
+  expect(redMergeOf({ ...r, by: "fix" })).toBeNull();   // only the person's own Accept passes the hold
   expect(redMergeOf({ ...r, url: "javascript:alert(1)" })).toEqual({ by: "person", base: "main", state: "red", check: "check", since: 5 });
   expect(redMergeOf({ ...r, by: "agent" })).toBeNull();
   expect(redMergeOf({ ...r, state: "fine" })).toBeNull();

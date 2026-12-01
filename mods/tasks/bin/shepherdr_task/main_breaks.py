@@ -8,9 +8,12 @@
 - **Missing is never green.** On a base where CI runs (it requires checks, any of its last SEEN commits has any, or it
   was seen with some before), a newest commit with no check reported, or none at all, holds. A previous commit's green
   never stands in for it, and no time turns "no answer" into a yes. Only GitHub skipping a commit's checks on purpose
-  (its message says [skip ci] or the like, GitHub's own rule) lets the commit before it decide, and even then what
-  that commit did report counts (a run started by hand can fail on it); a check GitHub ran and marked skipped or
-  neutral passes. A name is green only when every check of that name is (a check run and a commit status alike).
+  lets the commit before it decide: its message says [skip ci] or the like (GitHub's own rule), or every file it
+  changes is in a push trigger's paths-ignore, read from the workflow at that commit (skipped_push.py: a docs-only
+  merge). That walk goes at most WALK commits back, else it holds, and even then what a skipped commit did report red
+  or running counts (a run started by hand, another workflow); its green never decides. A check GitHub ran and marked
+  skipped or neutral passes. A name is green only when every check of that name is (a check run and a commit status
+  alike).
 - **Fresh reads.** Each merge decision reads the base on GitHub then: one GraphQL read of its newest commits and their
   checks, plus its rules. Only an answer that holds is shared, within one pass of the scheduler (_main_breaks_seen on
   the Store object, never saved): a green one is read again at the next decision, so a red change between two
@@ -20,10 +23,10 @@
   out, or says it's out. It happens at the scheduler's next look at that pull request, not at the moment the base
   turns red: GitHub's queue merges on its own checks of the merge group, so it can land an entry before then (only a
   rule on GitHub itself could stop that).
-- **The hold never blocks the fix** (bypass(), GitHub's admin bypass): the person's own Accept or Merge lets the task
-  merge whatever the base's state, and a fix-forward task (`shepherdr-task add --fix-forward`, as Shepherdr's main-red
-  news asks) merges while the base is red. Either is kept on the task (red_merge) and shows on its card once merged:
-  "Merged while main was red, on your Accept".
+- **Only the person's own Accept passes it** (bypass(), GitHub's admin bypass): their Accept of the very commit being
+  merged (commands.cmd_accept's landing_accepted, never set from an agent's terminal) lets the fix land whatever the
+  base's state. Nothing else does: not their Merge, not an agent's or reviewer's Accept, not a task Shepherdr added. It
+  is kept on the task (red_merge) and shows on its card once merged: "Merged while main was red, on your Accept".
 - **The setting** "When main breaks" (`tasks.main_breaks`: hold, the default, or off), its repo's, then Everywhere's.
   Nothing here reverts, opens an incident or starts a task.
 """
@@ -37,7 +40,8 @@ from .base import now
 KEY = "main_breaks"
 VALUES = ("hold", "off")
 DEFAULT = "hold"
-DEPTH = 6   # the newest commits read with their checks: the newest decides, those before it only past a [skip ci]
+WALK = 20   # how far past commits GitHub skipped checks on ([skip ci], a paths-ignore) the hold looks, else it holds
+DEPTH = WALK + 1   # the newest commits read with their checks: the newest decides, those before it only past a skip
 SEEN = 50   # the newest commits asked only whether they have any check: a CI base is one where any of them has
 # GitHub's own ways to skip a push's checks ("Skipping workflow runs"): the only proof a commit has none on purpose
 SKIP_CI = re.compile(r"\[(skip ci|ci skip|no ci|skip actions|actions skip)\]|^skip-checks: ?true\s*$", re.I | re.M)
@@ -129,13 +133,14 @@ def verdict(rows, sha, missing=False):
     return {**out, "state": "green"}
 
 
-def judge(commits, required, ci_before=False, seen_ci=False):
+def judge(commits, required, ci_before=False, seen_ci=False, skipped=None):
     """The base's state from its newest commits (newest first, as GitHub's GraphQL gives them) and the checks it
     requires (a set, maybe empty): {"state": green / red / running / missing / none, "sha", "ci", "failed": [{name,
     url, at}]}. The commit that decides is the newest one GitHub didn't skip checks on by its message; a newer one it
     skipped still holds with what it did report red or running. On a CI base its required checks must all be reported
     and green (with none required: every check it has, and at least one). With no CI (nothing required, no check on
-    any of its last SEEN commits, none seen here before): none, nothing holds."""
+    any of its last SEEN commits, none seen here before): none, nothing holds. skipped(oid): whether GitHub ran no
+    check on that commit by the repo's own push paths-ignore (skipped_push.skipped): passed over like [skip ci]."""
     ci = bool(required) or ci_before or seen_ci or any(rows_of(c) for c in commits)
     if not ci:
         return {"state": "none", "ci": False, "sha": (commits[0] if commits else {}).get("oid")}
@@ -144,10 +149,11 @@ def judge(commits, required, ci_before=False, seen_ci=False):
         rows = rows_of(c)
         if required:
             rows = [r for r in rows if r["name"] in required]
-        if not SKIP_CI.search(c.get("message") or ""):
+        if not SKIP_CI.search(c.get("message") or "") and not (skipped and skipped(c.get("oid"))):
             head = c
             break
-        # GitHub skipped this commit's checks on purpose: what it reported anyway (a run started by hand) still counts
+        # GitHub skipped (some of) this commit's checks on purpose ([skip ci], a paths-ignore): what it reported anyway
+        # (a run started by hand, another workflow) still counts red or running; its green never decides
         said = verdict(rows, c.get("oid"))
         if said["state"] in ("red", "running"):
             return said
@@ -202,7 +208,12 @@ def look(s, repo, base):
         got = read(repo, base)
     except Exception:  # noqa: BLE001: an answer Herdr can't read is no answer: never a crash in the middle of a merge
         got = None
-    lk = {"state": "unknown"} if not got else judge(*got[:2], ci_before=bool(p.get("ci")), seen_ci=got[2])
+    if got:
+        from .skipped_push import skipped
+        folder, fetched = (getattr(s, "loc", None) or {}).get("folder"), []
+        got = judge(*got[:2], ci_before=bool(p.get("ci")), seen_ci=got[2],
+                    skipped=lambda oid: skipped(folder, base, oid, fetched))
+    lk = got or {"state": "unknown"}
     if lk.get("ci") and not p.get("ci"):
         p["ci"] = True   # this base runs CI: from now on a commit with no check at all is no answer, never "no CI"
         s.dirty = True
@@ -255,15 +266,12 @@ def waits(err):
     return bool(WAIT.match(str(err or "")))
 
 
-def bypass(t, lk):
-    """Who lets task t merge while its base holds (GitHub's admin bypass): "person" (their own Accept or Merge of it:
-    commands.cmd_accept/cmd_merge keep merge_by, cleared when it's handed in again), "fix" (a fix-forward task, added
-    with `add --fix-forward`, while the base is red: it is the fix), else None."""
-    if t.get("merge_by") == "person":
-        return "person"
-    if t.get("fix_forward") and lk.get("state") == "red":
-        return "fix"
-    return None
+def bypass(t, head):
+    """Whether task t merges while its base holds (GitHub's admin bypass): only on the person's own Accept of head, the
+    commit being merged (landing.accepted: commands.cmd_accept keeps landing_accepted only for an Accept from the
+    person, never from an agent's terminal, and drops it when the task is handed in again). Their Merge is no Accept."""
+    from .landing import accepted
+    return t.get("merge_by") == "person" and accepted(t, head)
 
 
 def _drop(s, t, *keys):
@@ -272,7 +280,7 @@ def _drop(s, t, *keys):
             s.dirty = True
 
 
-def hold(s, t, base=None):
+def hold(s, t, base=None, head=None):
     """Why task t's merge waits for its base now, or None. Read fresh (once per pass); kept on the task as base_wait
     ({line, base, state, check, url}) for its row and card. Nothing without a task list, a pull request or with the
     setting off. A merge bypass() lets through is kept as red_merge ({by, base, state, check, url, since}): the state
@@ -292,9 +300,8 @@ def hold(s, t, base=None):
     kept = {"line": why, "base": base, "state": lk["state"],
             **({"check": first.get("name"), "url": first.get("url")} if first.get("url") or first.get("name") else {}),
             **({"since": lk["since"]} if lk.get("since") else {})}
-    by = bypass(t, lk)
-    if by:
-        rec = {"by": by, **{k: v for k, v in kept.items() if k != "line"}}
+    if bypass(t, head):
+        rec = {"by": "person", **{k: v for k, v in kept.items() if k != "line"}}
         if t.get("red_merge") != rec:
             t["red_merge"], s.dirty = rec, True
         _drop(s, t, "base_wait")
@@ -317,7 +324,7 @@ def out_of_queue(s, t, v, report):
     when it took it out."""
     if not (t.get("merge_queued") or t.get("unqueue_failed")) or v.get("state") != "OPEN" or not (t.get("pr") or {}).get("repo"):
         return False
-    if not hold(s, t, v.get("baseRefName")):
+    if not hold(s, t, v.get("baseRefName"), v.get("headRefOid")):
         if t.pop("unqueue_failed", None) is not None:
             s.dirty = True
         return False

@@ -15,7 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
-from shepherdr_task import agents, github, main_breaks, merge_guard, settings as settings_mod  # noqa: E402
+from shepherdr_task import agents, github, landing, main_breaks, merge_guard, settings as settings_mod  # noqa: E402
 import shepherdr_task.commands as commands  # noqa: E402
 import test_shepherdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
 
@@ -286,13 +286,166 @@ class TheHold(Base):
         self.assertEqual(self.task["base_wait"]["url"], "https://github.com/o/r/runs/77")
 
 
-class TheFixGoesThrough(Base):
-    """The hold never blocks the fix (GitHub's admin bypass): the person's own Accept merges while main is red, and so
-    does a fix-forward task; each is kept on the task for its card. An agent's Accept still waits."""
+CHECK_YML = """name: Check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+  workflow_dispatch:
+"""
+
+
+class DocsOnlyMerges(Base):
+    """A docs-only merge leaves main's newest commit with no Check (check.yml's push paths-ignore): only when every file
+    it changes is in a push trigger's paths-ignore, read from the workflow at that very commit, does the commit before
+    decide, exactly as it says (red stays red, running waits, none holds), at most WALK commits back."""
+
+    def code(self, words, *checks, yml=CHECK_YML):
+        """A code commit on main that also writes check.yml as given."""
+        os.makedirs(os.path.join(self.main, ".github", "workflows"), exist_ok=True)
+        with open(os.path.join(self.main, ".github", "workflows", "check.yml"), "w") as f:
+            f.write(yml)
+        self.git(self.main, "add", ".github")
+        return self._commit(words, "app.py", checks)
+
+    def _commit(self, words, file, checks):
+        if file:
+            self.commit_file(file, words)
+        sha = self.commit(self.main, words)
+        self.gh.checks[sha] = list(checks) if checks else None
+        return sha
+
+    def commit_file(self, file, words):
+        path = os.path.join(self.main, file)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a") as f:
+            f.write(words + "\n")
+        self.git(self.main, "add", file)
+
+    def docs(self, words="docs", *checks, file="docs/guide.md"):
+        return self._commit(words, file, checks)
+
+    def test_a_docs_only_merge_after_a_red_one_still_holds_red(self):
+        self.code("broken", run("check", "FAILURE", 7))
+        self.docs()
+        self.docs("readme", file="README.md")
+        ok, err, held = self.merge()
+        self.assertTrue(held)
+        self.assertRegex(err, r"^Waits: main is red since \d\d:\d\d \(check\)$")
+        self.assertEqual(self.task["base_wait"]["url"], RUN.format(7), "the code commit's failing run")
+
+    def test_a_docs_only_merge_after_a_green_one_never_stalls(self):
+        self.code("green", run("check", "SUCCESS", 5))
+        self.docs()
+        ok, err, held = self.merge()
+        self.assertTrue(ok, err)
+        self.assertEqual(len(self.gh.merges()), 1)
+
+    def test_the_commit_before_decides_exactly(self):
+        self.code("checking", run("check", None, 5, status="IN_PROGRESS"))
+        self.docs()
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit is still being checked", True))
+        self.next_pass()
+        self.code("pushed, nothing reported yet")
+        self.docs("more docs")
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+
+    def test_another_workflow_s_green_on_the_docs_commit_never_decides_and_its_red_holds(self):
+        self.code("broken", run("check", "FAILURE", 7))
+        self.docs("docs", run("fork-check", "SUCCESS", 8))
+        self.gh.required = []
+        self.assertRegex(self.merge()[1], r"^Waits: main is red since .*\(check\)$")
+        self.next_pass()
+        self.code("fixed", run("check", "SUCCESS", 9))
+        self.docs("docs again", run("fork-check", "FAILURE", 10))
+        self.assertRegex(self.merge()[1], r"^Waits: main is red since .*\(fork-check\)$")
+
+    def test_a_change_outside_paths_ignore_decides_itself(self):
+        self.code("green", run("check", "SUCCESS", 5))
+        self.commit_file("docs/guide.md", "words")
+        self._commit("docs and code", "app.py", ())
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+
+    def test_only_the_workflow_at_that_commit_counts(self):
+        self.code("green", run("check", "SUCCESS", 5), yml=CHECK_YML.replace("    paths-ignore:\n      - '**/*.md'\n"
+                                                                                "      - 'docs/**'\n", ""))
+        self.docs()
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True),
+                         "no paths-ignore at that commit: the Check it lacks is no answer")
+
+    def test_an_empty_commit_is_never_docs_only(self):
+        self.code("green", run("check", "SUCCESS", 5))
+        self.main_commit("empty")
+        self.assertTrue(self.merge()[2])
+
+    def test_never_more_than_walk_commits_back(self):
+        self.code("green", run("check", "SUCCESS", 5))
+        for i in range(main_breaks.WALK):
+            self.docs(f"docs {i}")
+        self.assertTrue(self.merge()[0], "WALK docs-only commits: the green one is still reached")
+        self.next_pass()
+        self.docs("one more")
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+
+    def test_left_out_a_push_of_code_then_docs_holds_until_the_next_push(self):
+        """GitHub checks only a push's newest commit: a docs-only one on top of code in the same push has the Check, its
+        code commit none. Its green never decides, so it holds (the safe side) until the next push is checked."""
+        self.code("green", run("check", "SUCCESS", 5))
+        self.code("code, pushed with the docs")
+        self.docs("docs", run("check", "SUCCESS", 6))
+        self.assertEqual(self.merge()[1:], ("Waits: main's newest commit has no checks on GitHub yet", True))
+
+    def test_a_commit_not_here_even_after_a_fetch_is_never_passed_over(self):
+        from shepherdr_task import skipped_push
+        self.code("green", run("check", "SUCCESS", 5))
+        docs = self.docs()
+        self.assertTrue(skipped_push.skipped(self.main, "main", docs, []))
+        fetched = []
+        self.assertFalse(skipped_push.skipped(self.main, "main", "1" * 40, fetched))
+        self.assertEqual(fetched, [True], "one fetch tried (this repo has no origin)")
+        self.assertFalse(skipped_push.skipped(None, "main", docs, []))
+
+    def test_the_push_trigger_is_read_strictly(self):
+        from shepherdr_task import skipped_push
+        p = skipped_push.push_paths_ignore
+        self.assertEqual(p(CHECK_YML, "main"), ["**/*.md", "docs/**"])
+        self.assertIsNone(p(CHECK_YML, "release"), "a push trigger for other branches")
+        self.assertEqual(p(CHECK_YML.replace("    branches: [main]\n    paths", "    paths"), "dev"),
+                         ["**/*.md", "docs/**"], "no branches filter: every branch")
+        self.assertIsNone(p(CHECK_YML.replace("    branches: [main]\n    paths", "    branches-ignore: [x]\n    paths"),
+                            "main"))
+        self.assertIsNone(p(CHECK_YML.replace("paths-ignore", "paths"), "main"))
+        self.assertIsNone(skipped_push.ignored("docs/a.md", p(CHECK_YML.replace("'docs/**'", "'!docs/keep.md'"), "main")),
+                          "a negation is not read: never passed over")
+        self.assertIsNone(p("on: [push]\n", "main"))
+        self.assertIsNone(p("on:\n  pull_request:\n", "main"))
+
+
+
+class OnlyTheAccept(Base):
+    """Only the person's own Accept of the commit being merged passes the hold (GitHub's admin bypass), kept on the task
+    for its card. Nothing else does: not their Merge, not an agent's or reviewer's Accept, not a task Shepherdr added."""
+
+    def accept(self, head=None):
+        """As commands.cmd_accept keeps the person's own Accept (vision_hold.by_person): who, and the commit accepted."""
+        self.task.update(merge_by="person", landing_accepted={"head": head or self.task["head"], "base": landing.base_of(self.task)})
+
+    def held(self, accept=False):
+        ok, err, held = self.merge(accept=accept)
+        self.assertTrue(held, err)
+        self.assertRegex(err, r"^Waits: main is red since ")
+        self.assertEqual(self.gh.merges(), [])
+        self.assertNotIn("red_merge", self.task)
+        return err
 
     def test_the_person_s_own_accept_merges_while_main_is_red_and_its_card_says_so(self):
         self.main_commit("broken", run("check", "FAILURE", 7))
-        self.task["merge_by"] = "person"   # as commands.cmd_accept keeps the person's own Accept (vision_hold.by_person)
+        self.accept()
         ok, err, held = self.merge(accept=True)
         self.assertTrue(ok, err)
         self.assertFalse(held)
@@ -307,49 +460,56 @@ class TheFixGoesThrough(Base):
         self.assertTrue(self.merge(accept=True)[0])
         self.assertNotIn("red_merge", self.task)
 
-    def test_an_agent_s_accept_still_waits(self):
+    def test_an_agent_s_or_a_reviewer_s_accept_waits(self):
         self.main_commit("broken", run("check", "FAILURE", 7))
-        self.task["merge_by"] = "agent"   # cmd_accept from an agent's terminal
-        ok, err, held = self.merge(accept=True)
-        self.assertTrue(held)
-        self.assertRegex(err, r"^Waits: main is red since ")
-        self.assertEqual(self.gh.merges(), [])
-        self.assertNotIn("red_merge", self.task)
+        self.task["merge_by"] = "agent"   # cmd_accept from an agent's terminal: no landing_accepted
+        self.held(accept=True)
 
-    def test_a_fix_forward_task_merges_while_main_is_red_only(self):
-        self.task["fix_forward"] = True
-        self.main_commit("green", run("check", "SUCCESS", 5))
-        self.main_commit("pushed, nothing reported yet")
-        self.assertTrue(self.merge()[2], "main unchecked: the fix waits like any task (nothing red to fix yet)")
-        self.next_pass()
+    def test_the_person_s_merge_is_no_accept_and_waits(self):
+        """Their Merge (cmd_merge keeps merge_by "person", never landing_accepted) waits like any merge, and nothing
+        records it as an Accept"""
         self.main_commit("broken", run("check", "FAILURE", 7))
-        ok, err, held = self.merge()
-        self.assertTrue(ok, err)
-        self.assertEqual(len(self.gh.merges()), 1)
-        self.assertEqual((self.task["red_merge"]["by"], self.task["red_merge"]["state"]), ("fix", "red"))
+        self.task["merge_by"] = "person"
+        err = self.held()
+        self.assertNotIn("Accept", err)
 
-    def test_a_queued_task_the_person_accepted_stays_in_the_queue(self):
-        self.task.pop("auto_merge")
-        self.task.update(merge_queued=1, merge_by="person")
-        self.gh.queue[7] = {"in": True, "auto": False}
+    def test_an_accept_of_another_commit_waits(self):
         self.main_commit("broken", run("check", "FAILURE", 7))
-        self.assertFalse(main_breaks.out_of_queue(self.store, self.task, {"state": "OPEN", "baseRefName": "main"}, {}))
-        self.assertEqual(self.gh.taken_out(), [])
+        self.accept(head="0" * 40)   # accepted at an older commit: the one being merged isn't the person's
+        self.held(accept=True)
 
-    def test_add_fix_forward_marks_the_task(self):
-        """`shepherdr-task add --fix-forward`, as Shepherdr's main-red news asks the Assistant to add the fix"""
+    def test_no_task_grants_it_itself(self):
+        """The fix-forward mark of the earlier draft is gone: a task's own fields grant nothing, and add refuses the flag"""
         import contextlib
         import io
         from unittest import mock
         from shepherdr_task import cli, ghnews
-        got = []
-        with mock.patch.object(cli, "cmd_add", lambda a: got.append(a) or 0), \
+        self.main_commit("broken", run("check", "FAILURE", 7))
+        self.task.update(fix_forward=True, merge_by="agent")
+        self.held(accept=True)
+        with mock.patch.object(cli, "cmd_add", lambda a: 0), \
                 mock.patch.object(sys, "argv", ["shepherdr-task", "add", "Fix main", "--fix-forward", "--prompt", "x"]), \
-                contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(cli.main(), 0)
-        self.assertTrue(got[0].fix_forward)
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            cli.main()
         with open(ghnews.__file__) as f:
-            self.assertIn("add --fix-forward", f.read(), "the main-red news names the flag")
+            text = f.read()
+        self.assertNotIn("--fix-forward", text)
+        self.assertIn("only on the person's own Accept", text, "the main-red news says how its fix lands")
+
+    def test_a_queued_task_the_person_accepted_stays_in_the_queue_and_another_comes_out(self):
+        self.task.pop("auto_merge")
+        self.task["merge_queued"] = 1
+        self.accept()
+        self.gh.queue[7] = {"in": True, "auto": False}
+        self.main_commit("broken", run("check", "FAILURE", 7))
+        v = {"state": "OPEN", "baseRefName": "main", "headRefOid": self.task["head"]}
+        self.assertFalse(main_breaks.out_of_queue(self.store, self.task, v, {}))
+        self.assertEqual(self.gh.taken_out(), [])
+        # their Merge put it in the queue, not an Accept: out it comes
+        self.task.pop("landing_accepted")
+        self.next_pass()
+        self.assertTrue(main_breaks.out_of_queue(self.store, self.task, v, {}))
+        self.assertEqual(self.gh.taken_out(), [7])
 
 
 class LeftOut(Base):
@@ -383,17 +543,6 @@ class LeftOut(Base):
             self.main_commit(f"pushed {i}")
         ok, err, held = self.merge()
         self.assertTrue(ok, err)
-
-
-class FixForwardAdded(unittest.TestCase):
-    """add --fix-forward keeps the mark main_breaks.bypass reads, on a real task list on disk (Scheduled's)."""
-    _s = test_shepherdr_task.Scheduled
-    setUp, run_cmd, add, task = _s.setUp, _s.run_cmd, _s.add, _s.task
-
-    def test_add_fix_forward_marks_only_that_task(self):
-        fix, other = self.add("Fix main", here=True, fix_forward=True), self.add("Other", here=True)
-        self.assertIs(self.task(fix["ref"]).get("fix_forward"), True)
-        self.assertNotIn("fix_forward", self.task(other["ref"]))
 
 
 class TheQueue(Base):

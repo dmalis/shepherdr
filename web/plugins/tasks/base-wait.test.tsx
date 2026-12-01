@@ -35,15 +35,13 @@ test('no wait, no card', () => {
   expect(renderToStaticMarkup(<RedMergeCard t={task()} />)).toBe('')
 })
 
-test('merged while main was red: on the person’s Accept, or as main’s fix, with the run that was failing', () => {
+test('merged while main was red, on the person’s Accept, with the run that was failing', () => {
   const { line: _, ...was } = red
   const html = renderToStaticMarkup(<RedMergeCard t={task({ status: 'done', redMerge: { ...was, by: 'person' } })} />)
   expect(html).toContain('Merged while main was red, on your Accept')
   expect(html).toContain('href="https://github.com/o/r/actions/runs/9"')
   expect(html).toContain('See the run that was failing (check)')
   expect(html).toContain('data-card="red-merge:SHOP-25"')
-  const fix = renderToStaticMarkup(<RedMergeCard t={task({ status: 'done', redMerge: { ...was, by: 'fix' } })} />)
-  expect(fix).toContain('Merged while main was red: it’s the fix for main')
   const early = renderToStaticMarkup(<RedMergeCard t={task({ status: 'done', redMerge: { base: 'main', state: 'running', by: 'person' } })} />)
   expect(early).toContain('Merged before main’s newest commit passed its checks, on your Accept')
   expect(early).not.toContain('href=')

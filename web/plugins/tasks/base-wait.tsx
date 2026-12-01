@@ -38,7 +38,7 @@ export function BaseWaitCard({ t }: { t: Task }) {
   )
 }
 
-/** merged while its base held (the person's own Accept, GitHub's admin bypass, or main's fix-forward): the record, as
+/** merged while its base held (only on the person's own Accept: GitHub's admin bypass): the record, as
  *  GitHub's "merged by bypassing rules" line in its timeline, with the run that was failing */
 export function RedMergeCard({ t }: { t: Task }) {
   const r = t.redMerge

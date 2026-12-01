@@ -44,22 +44,22 @@ export function baseWaitOf(v: unknown): BaseWait | null {
   }
 }
 
-/** a merge the hold let through (main_breaks.bypass, GitHub's admin bypass): the person's own Accept or Merge, or a
- *  fix-forward task while its base was red; kept on the task as red_merge, the base's state at the merge */
-export type RedMerge = Omit<BaseWait, 'line'> & { by: 'person' | 'fix' }
+/** a merge the hold let through (main_breaks.bypass, GitHub's admin bypass): only the person's own Accept of that
+ *  commit; kept on the task as red_merge, the base's state at the merge */
+export type RedMerge = Omit<BaseWait, 'line'> & { by: 'person' }
 
 /** a red_merge as shepherdr-task keeps it, or null; a link only to GitHub */
 export function redMergeOf(v: unknown): RedMerge | null {
   const r = v as Record<string, unknown> | null
-  if (!r || typeof r !== 'object' || (r.by !== 'person' && r.by !== 'fix')) return null
+  if (!r || typeof r !== 'object' || r.by !== 'person') return null
   const b = baseWaitOf({ ...r, line: '-' })
   if (!b) return null
   const { line: _, ...rest } = b
-  return { ...rest, by: r.by }
+  return { ...rest, by: 'person' }
 }
 
-/** its card's head once merged: what its base was at the merge, and who let it through */
+/** its card's head once merged: what its base was at the merge, on the person's Accept */
 export function redMergeHead(r: RedMerge) {
   const was = r.state === 'red' ? `while ${r.base} was red` : `before ${r.base}’s newest commit passed its checks`
-  return r.by === 'person' ? `Merged ${was}, on your Accept` : `Merged ${was}: it’s the fix for ${r.base}`
+  return `Merged ${was}, on your Accept`
 }

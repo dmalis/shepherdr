@@ -404,8 +404,6 @@ def main():
                                    "(or a release): with worktrees, tasks on the same files still run in parallel")
     c.add_argument("--space", help="the space it's for, whose settings it takes (default: yours)")
     urgent.flag(c)
-    c.add_argument("--fix-forward", action="store_true", help="it fixes its red base branch (Shepherdr's main-red news): its "
-                   "merge goes through while that branch is red, as the person's own Accept does (dmalis/shepherdr#730)")
     when_opts(c)
     c = cmd("show", cmd_show, "one task")
     c.add_argument("--evidence", action="store_true", help="with what its Accept card shows: commits, changed files, checks and its proof")

@@ -147,34 +147,7 @@ def base_ref():
     ref = os.environ.get("FLOW_BASE") or git("merge-base", "HEAD", "origin/main") or git("rev-parse", "-q", "--verify", "main")
     if ref and git("rev-parse", "-q", "--verify", ref + "^{commit}") == git("rev-parse", "HEAD"):
         ref = git("rev-parse", "-q", "--verify", "HEAD^")
-    if ref and os.environ.get("FLOW_EVENT") == "push":
-        ref = code_base(ref)
     return ref or None
-
-
-CODE_WALK = 50   # how far back a docs-only push looks for the code commit before it
-
-
-def docs_only(paths):
-    """The paths the push trigger skipped before dmalis/shepherdr#730 ('**/*.md', 'docs/**'), or none at all."""
-    return all(p.endswith(".md") or p.startswith("docs/") for p in paths)
-
-
-def code_base(ref, cwd=ROOT, head="HEAD"):
-    """A push to main of docs-only commits (dmalis/shepherdr#730): the base of the newest code commit before them, so the
-    run compares that code with main before it and its verdict stands (red stays red). Compared with ref itself, the
-    code just shipped would agree with itself and pass, and fork/sync/merged.py's install verdict, which takes a later
-    commit's pass as covering earlier ones, would turn green. Any other push: ref."""
-    git = lambda *a: subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True).stdout  # noqa: E731
-    if not docs_only(git("diff", "--name-only", ref, head).split()):
-        return ref
-    for c in git("rev-list", "--first-parent", f"--max-count={CODE_WALK}", ref).split():
-        parent = git("rev-parse", "-q", "--verify", f"{c}^1").strip()
-        if not parent:
-            break   # the first commit: nothing before it
-        if not docs_only(git("diff", "--name-only", parent, c).split()):
-            return parent
-    return ref
 
 
 with open(os.path.join(ROOT, "test", "agent-menu-screens.json")) as _f:
@@ -2790,40 +2763,6 @@ class TheComparison(unittest.TestCase):
 
     def test_a_missing_fact_is_not_null(self):
         self.assertNotEqual(fact({}, "k"), fact({"k": None}, "k"))
-
-    def test_a_docs_only_push_never_masks_the_code_commit_before_it(self):
-        """dmalis/shepherdr#730: on a push to main of only docs, the base is the newest code commit's own base, so its
-        flow verdict stands (red stays red); a push with code compares with the commit before it, as before"""
-        with tempfile.TemporaryDirectory() as d:
-            git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *a], cwd=d,  # noqa: E731
-                                            capture_output=True, text=True, check=True).stdout.strip()
-
-            def commit(path, words):
-                os.makedirs(os.path.dirname(os.path.join(d, path)) or d, exist_ok=True)
-                with open(os.path.join(d, path), "a") as f:
-                    f.write(words + "\n")
-                git("add", "-A")
-                git("commit", "-q", "-m", words)
-                return git("rev-parse", "HEAD")
-
-            git("init", "-q", "-b", "main")
-            first = commit("a.py", "first")
-            code = commit("mods/b.py", "the code that turns the flow red")
-            readme = commit("README.md", "docs")
-            more = commit("docs/x.md", "more docs")
-            empty = (git("commit", "-q", "--allow-empty", "-m", "empty"), git("rev-parse", "HEAD"))[1]
-            # one docs push after the code's own run, then another after that, then one empty
-            self.assertEqual(code_base(code, d, readme), first, "the code commit's own base: its verdict stands")
-            self.assertEqual(code_base(readme, d, more), first)
-            self.assertEqual(code_base(more, d, empty), first)
-            # a push with code in it, or a docs-only one with code in the same push: compared with the commit before
-            later = commit("a.py", "a fix")
-            self.assertEqual(code_base(empty, d, later), empty)
-            self.assertEqual(code_base(first, d, more), first, "the push itself has code")
-            # a pull request's run (no FLOW_EVENT=push) is never moved
-            with unittest.mock.patch.dict(os.environ, {"FLOW_BASE": first}):
-                os.environ.pop("FLOW_EVENT", None)
-                self.assertEqual(base_ref(), first)
 
     def test_the_base_is_never_the_commit_itself(self):
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()

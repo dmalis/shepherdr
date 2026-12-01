@@ -175,7 +175,7 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     from . import main_breaks
     # dmalis/shepherdr#730 (slice 3a), When main breaks: no merge while its base's newest commit is red, still checked,
     # or has no checks reported on a base that runs them; read on GitHub now
-    why = main_breaks.hold(s, t, (v or {}).get("baseRefName"))
+    why = main_breaks.hold(s, t, (v or {}).get("baseRefName"), (v or {}).get("headRefOid") or head)
     if why:
         return False, why, True
     from .issue_link import merge_hold, required

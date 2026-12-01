@@ -420,7 +420,7 @@ export class Model {
           // from GitHub's merge queue GitHub refused
           base_wait: (task.auto_merge || task.merge_queued || task.unqueue_failed) && !task.merged ? task.base_wait ?? null : null,
           unqueue_failed: task.unqueue_failed ? true : null,
-          // and a merge the hold let through (the person's Accept, a fix-forward), once it merged
+          // and a merge the hold let through (the person's own Accept), once it merged
           red_merge: task.merged ? task.red_merge ?? null : null,
           // fork "Needs you 6a": its inferred wait as shepherdr-task keeps it (service/wait-record.ts)
           wait: task.wait ?? null, keeps_waits: list.wait_records === 1,

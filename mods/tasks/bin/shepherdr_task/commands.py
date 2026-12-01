@@ -131,8 +131,6 @@ def cmd_add(args):
         if triage_fix.adding():
             # dmalis/shepherdr#235: a fix Triage adds, linked in this same write (before its brief is read for settings)
             t["triage_fix"] = dict(triage_fix.adding())
-        if getattr(args, "fix_forward", False):
-            t["fix_forward"] = True  # dmalis/shepherdr#730: the fix for its red base merges while it is red (main_breaks)
         space = bare(args.space) if args.space else (space_for_folder(s.loc["folder"], caller_space()) or caller_space())
         if space:
             # the space it is for, from the start (3.2: a task not started yet shows there, and `edit --space` moves it)

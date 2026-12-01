@@ -324,6 +324,19 @@ class CiVerdict(syncworld.World):
         running = [{"name": "check", "status": "in_progress"}, {"name": "fork-check", "status": "queued"}]
         self.assertEqual(self.verdict(a, {b: running, a: GREEN})[0], "green")
 
+    def test_a_docs_only_merge_after_a_red_one_never_turns_the_verdict_green(self):
+        """dmalis/shepherdr#730: main's Check skips a docs-only push (check.yml's push paths-ignore, pinned by
+        test_gate), so the code commit's red stands, for itself and for the docs commit installed on top of it"""
+        with open(os.path.join(ROOT, ".github", "workflows", "check.yml")) as f:
+            a = self.our_merge(".github/workflows/check.yml", f.read())   # the repo's own trigger, with the code
+        b = self.our_merge("docs/why.md", "why\n")
+        syncworld.git(self.wt, "fetch", "-q", "origin")
+        fork_check_only = [r for r in GREEN if r["name"] == "fork-check"]
+        self.assertEqual(self.verdict(a, {a: RED, b: fork_check_only})[0], "red")
+        self.assertEqual(self.verdict(b, {a: RED, b: fork_check_only})[0], "red")
+        # why the paths-ignore stays: a Check run on the docs push would decide for the code commit before it
+        self.assertEqual(self.verdict(a, {a: RED, b: GREEN})[0], "green")
+
     def test_unreadable_is_pending(self):
         a, _ = self.line()
         tip = syncworld.git(self.wt, "rev-parse", "origin/main")
