@@ -8,6 +8,7 @@
 //   Right away) keeps working as it did and shows as that choice; "Ask me" is "ask".
 // - Daily note (tasks.daily_note, on unless set off): once a day, one message in the repo's Assistant chat of what
 //   landed (shepherdr-task's daily_note.py).
+// - Build to last (tasks.build_to_last, on unless set off; dmalis/shepherdr#794): Working's advice row.
 
 import type { AppliesRow, LevelConfig } from './types.ts'
 
@@ -19,7 +20,7 @@ export const groupTitle = (g: TaskGroup) => GROUPS.find(([x]) => x === g)![1]
  *  for a task started before slice 2 that still keeps it (taskApplies) */
 export const GROUP_ROWS: [TaskGroup, AppliesRow['id'][]][] = [
   ['starting', ['agent', 'checkout', 'base', 'vision']],
-  ['working', ['decides', 'proof']],
+  ['working', ['decides', 'proof', 'build_to_last']],
   ['review', ['review', 'reviewer', 'rounds', 'must_fix', 'final_check', 'not_green']],
   ['landing', ['merge', 'main_breaks', 'ask_first', 'vision_changes']],
   ['telling', ['ask_after', 'daily_note']],
@@ -66,6 +67,17 @@ export const DAILY_NOTE_DEFAULT = true
 export const DAILY_NOTE_LABEL = 'Daily note'
 export const DAILY_NOTE_HINT = 'Once a day, one message in this repo’s Assistant chat: what merged and how, what was moved to a follow-up, and how long merges waited on a broken main. Nothing on a quiet day.'
 export const dailyNoteOf = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
+
+// ---- Build to last -------------------------------------------------------------------------------------------------
+
+/** dmalis/shepherdr#794: tasks.build_to_last, on unless set off. Its words reach the agents' prompts only
+ *  (shepherdr-task's build_to_last.py), so the row says it is advice, as the start notes' do */
+export const BUILD_TO_LAST_KEY = 'build_to_last'
+export const BUILD_TO_LAST_DEFAULT = true
+export const BUILD_TO_LAST_LABEL = 'Build to last'
+export const BUILD_TO_LAST_HINT = 'Tasks change the code that already does a thing instead of adding a second way, in the project’s own names. Reviewers look for it, and your Assistant plans tasks around it.'
+export const BUILD_TO_LAST_ADVICE = 'Advice: agents read it in their prompts; Shepherdr doesn’t check it was followed.'
+export const buildToLastOf = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null)
 
 // ---- Starting ------------------------------------------------------------------------------------------------------
 

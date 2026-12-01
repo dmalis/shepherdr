@@ -8318,7 +8318,7 @@ class AssistantSettings(unittest.TestCase):
         # nothing differs from Herdr's default: no line says who set it
         self.assertNotIn("; set for", note)
         self.assertNotIn("; your setting", note)
-        self.assertEqual(len(note.split("\n")), 25)  # head, 21 lines (When review isn't fully green, Ask me first for, Daily note, Repo switches: #730 slice 4, Who decides: dmalis/shepherdr#551, Rounds the Assistant may add: #617, Suggested replies, Urgent tasks: dmalis/shepherdr#119, Asking the person, Answering a task's wait, Repo settings), briefs that work as written (dmalis/shepherdr#442), how to use a project vision (dmalis/shepherdr#581), the Reactions guide
+        self.assertEqual(len(note.split("\n")), 26)  # head, 22 lines (Build to last: dmalis/shepherdr#794, When review isn't fully green, Ask me first for, Daily note, Repo switches: #730 slice 4, Who decides: dmalis/shepherdr#551, Rounds the Assistant may add: #617, Suggested replies, Urgent tasks: dmalis/shepherdr#119, Asking the person, Answering a task's wait, Repo settings), briefs that work as written (dmalis/shepherdr#442), how to use a project vision (dmalis/shepherdr#581), the Reactions guide
         self.assertIn("- Repo settings: none (every repo has the task lines above)", note)
         self.assertIn("the task lines below are Everywhere's", note)
         from shepherdr_task.reply_note import SETTINGS_ON  # dmalis/shepherdr#499: the brief's line, one rule
@@ -8375,7 +8375,7 @@ class AssistantSettings(unittest.TestCase):
         labels = self.terminals["t5"]["labels"]
         self.assertEqual(labels["shepherdr.reactions"], "off")
         self.assertEqual(sorted(self.aset.parse(labels["shepherdr.settings"])),
-                         sorted(["review", "merge", "decides", "extra_rounds", "proof", "agent", "base", "worktrees", "notes", "setup", "reactions", "suggestions", "feedback", "urgent", "asking", "answers", "repos", "not_green", "ask_first", "daily_note", "switch_offer"]))
+                         sorted(["review", "merge", "decides", "extra_rounds", "proof", "agent", "base", "worktrees", "notes", "setup", "reactions", "suggestions", "feedback", "urgent", "asking", "answers", "repos", "not_green", "ask_first", "daily_note", "switch_offer", "build_to_last"]))
         # a space on / (root), its file not moved yet: its task values are the / folder's, not the shop repo's
         self.assistant("t6", "sp2")
         other = self.aset.session_note("t6")

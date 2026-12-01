@@ -13,7 +13,7 @@ import { ASK_FIRST_KEY, itemsOf, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, no
 import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
 import { VISION_DEFAULT, VISION_KEY, VISION_PLUGIN, visionIsOff, visionPathProblem } from './vision.ts'
 import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, MAIN_BREAKS_LABEL, mainBreaksOf } from './main-breaks.ts'
-import { DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, dailyNoteOf, REVIEWERS_LABEL, reviewersOf, reviewersWords } from './task-groups.ts'
+import { BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, dailyNoteOf, REVIEWERS_LABEL, reviewersOf, reviewersWords } from './task-groups.ts'
 
 /** a settings file's three layers for one repo, least specific first: Everywhere's, this machine's older one (set
  *  before machine scope went, SHEP-335: shepherdr-task still reads it), the repo's own (its "repos" entry, else the space
@@ -204,6 +204,10 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   const dn = valueOf(l, 'tasks', DAILY_NOTE_KEY)
   const dnv = dailyNoteOf(dn.v)
   row({ id: 'daily_note', label: DAILY_NOTE_LABEL, value: onOff(dnv ?? DAILY_NOTE_DEFAULT), from: dnv === null ? 'default' : dn.from, when: 'daily' })
+  // fork #794: advice in the brief's Settings block (and each review round's prompt, the Assistant's note)
+  const bl = valueOf(l, 'tasks', BUILD_TO_LAST_KEY)
+  const blv = buildToLastOf(bl.v)
+  row({ id: 'build_to_last', label: BUILD_TO_LAST_LABEL, value: onOff(blv ?? BUILD_TO_LAST_DEFAULT), from: blv === null ? 'default' : bl.from, when: 'brief' })
   const w = pickOf(l, 'worker')
   // with no CLI set and no start command, Claude Code (settings.py worker_pick)
   row({ id: 'agent', label: 'Task agent', value: pickWords(w.from === 'default' ? { agent: 'claude' } : w.pick) || 'Claude Code', from: w.from, when: 'launch',

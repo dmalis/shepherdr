@@ -15,7 +15,7 @@ import sys
 from .base import hc_json, now, run, STORE
 from .settings import DEFAULTS, LOCAL_MACHINE, MUST_WORDS, REPO_SECTIONS, SETTINGS, TEMPLATES, agent_key, bare, read_settings, repo_own
 from .launch import coordinators, is_coordinator
-from . import asking, asks, overrides, reactions, urgent, who_decides
+from . import asking, asks, build_to_last, overrides, reactions, urgent, who_decides
 from .reply_note import SETTINGS_ON
 
 # What an Assistant was last told, on its terminal: "review:1a2b3c,merge:…", a short hash of each line.
@@ -110,7 +110,10 @@ def repo_lines(d):
             said.append(f"Base branch {t['base']}")
         if who_decides.repo_words(t):
             said.append(who_decides.repo_words(t))  # dmalis/shepherdr#551
-        rest = [k for k in t if k not in ("merge", "review_rounds", "proof", "base", who_decides.KEY) and t[k] not in (None, "", [])]
+        if build_to_last.repo_words(t):
+            said.append(build_to_last.repo_words(t))  # dmalis/shepherdr#794
+        rest = [k for k in t if k not in ("merge", "review_rounds", "proof", "base", who_decides.KEY, build_to_last.KEY)
+                and t[k] not in (None, "", [])]
         if rest:
             said.append("also " + ", ".join(k.replace("_", " ") for k in rest))
         if said:
@@ -204,6 +207,7 @@ def rows(space, d=None, folder=None):
             overrides.row(cfg),  # dmalis/shepherdr#617: the rounds it may add itself, and that overrides are the person's
             ("proof", "Proof", "on" if t.get("proof") is not False else "off (tasks show no proof artifact)",
              "off" if t.get("proof") is False else "on", [("tasks", "proof")]),
+            build_to_last.row(cfg),  # dmalis/shepherdr#794: how to split an ask, and the code-shape follow-ups kept
             ("agent", "Task agent", pick_words(cfg.get("worker"), "claude, its own default model and effort"),
              pick_words(cfg.get("worker"), "claude").replace(", model ", "/").replace(", effort ", "/"), [("worker", None)]),
             ("base", "Base branch", f"{t['base']} (new tasks branch from it and merge into it)" if str(t.get("base") or "").strip()

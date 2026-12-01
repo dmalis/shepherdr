@@ -1,0 +1,23 @@
+{
+  "issue": 794,
+  "name": "Build to last: advice to build for the next change, in the brief, the reviewer's prompt and the Assistant's note",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/build_to_last.py",
+    "mods/tasks/bin/shepherdr_task/settings.py",
+    "mods/tasks/bin/shepherdr_task/review_records.py",
+    "mods/tasks/bin/shepherdr_task/assistant_settings.py",
+    "mods/tasks/bin/shepherdr_task/switch_offer.py",
+    "web/shared/task-groups.ts",
+    "web/shared/types.ts",
+    "web/shared/applies.ts",
+    "web/src/settings.tsx",
+    "service/next.ts",
+    "docs/settings.md",
+    "test/test_build_to_last.py",
+    "service/build-to-last.test.ts"
+  ],
+  "tests": [
+    "test/test_build_to_last.py",
+    "service/build-to-last.test.ts"
+  ]
+}

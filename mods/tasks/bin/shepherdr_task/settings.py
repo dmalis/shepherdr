@@ -40,7 +40,8 @@ DEFAULTS = {"tasks": {"merge": "ask", "review_rounds": 0, "must_fix": "major", "
                       # dmalis/shepherdr#730: what lands when review isn't fully green, and what the person sees first
                       "review_not_green": "decides", "ask_first_for": [],  # (landing.py)
                       "main_breaks": "hold",  # dmalis/shepherdr#730: merges wait while main is red (main_breaks.py)
-                      "daily_note": True},  # dmalis/shepherdr#730: one note a day of what landed (daily_note.py)
+                      "daily_note": True,  # dmalis/shepherdr#730: one note a day of what landed (daily_note.py)
+                      "build_to_last": True},  # dmalis/shepherdr#794: advice to build for the next change (build_to_last.py)
             "automations": {"enabled": True}, "worker": {}, "reviewer": {}, "coordinator": {},
             "agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr"}}
 LEVELS = ["blocker", "major", "minor"]
@@ -1121,6 +1122,10 @@ def task_settings(s, t, space=None, argv=None, live=False):
             add(*changes)
             if changes[3] == "task":   # nothing records who set a task's own, so show doesn't guess
                 lines[-1]["said"] = "set for this task; who set it isn't recorded"
+    from . import build_to_last, review_records  # dmalis/shepherdr#794: advice to build for the next change
+    # a reviewer its worker starts itself (Herdr doesn't write its prompt) gets the reviewer's words from this line
+    self_review = any(x["label"] == "Review" and x["value"] for x in lines) and not review_records.on(t)
+    add(*build_to_last.line(s, t, space, self_review))
     model, effort = argv_model(argv)
     speed = argv_speed(agent, argv)
     # The launch command always spells out Standard. Say it in the brief when it was chosen in the task or Settings.
