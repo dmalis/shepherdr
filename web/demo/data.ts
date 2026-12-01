@@ -599,13 +599,12 @@ const pinsDay = (s: Snapshot, stopped: boolean): Snapshot => ({
 })
 
 // dmalis/shepherdr#756, ?case=personask: #shop's Assistant asked two things with shepherdr-task alert --ask and kept
-// answering its tasks: which way to take the checkout (its recommendation first), and SHOP-12's Accept
+// answering its tasks: which way to take the checkout (its recommendation first), and one to answer in its own words
 export const PERSON_ASKS: PersonAsk[] = [
   { id: 'pa-ship', q: 'Ship the new checkout today, or wait for the payment review?', place: P.shop, at: NOW - 34 * min,
     why: 'Its checks pass. The review of the card form is still open, and Friday’s sale starts tomorrow.',
     choices: ['Ship today, the review follows', 'Wait for the review', 'Ship it behind a switch'] },
-  { id: 'pa-accept', q: 'Merge Faster product search?', place: P.shop, at: NOW - 12 * min, why: 'Search results show in about 80 ms, down from 400.',
-    accept: { task: 'SHOP-12', name: 'Faster product search' } },
+  { id: 'pa-sku', q: 'Should product search also match SKUs?', place: P.shop, at: NOW - 12 * min, why: 'Search results show in about 80 ms now, down from 400. Matching SKUs adds about 10.' },
   // answered while the space's Assistant wasn't running: kept for it, a quiet card (review of #756)
   { id: 'pa-kept', q: 'Publish the spring post on Monday or Tuesday?', place: P.blog, at: NOW - 50 * min, sent: { at: NOW - 6 * min, text: 'Tuesday, after the newsletter' } },
 ]

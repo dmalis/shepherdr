@@ -8,7 +8,6 @@ import * as T from "../core/toasts.js";
 import { notifies } from "../web/shared/alerts.ts";
 import { actionUrl } from "../web/shared/action-link.ts";
 import type { Action } from "../web/shared/attention.ts";
-import { visionPairArgs } from "../web/shared/vision-changes.ts";
 
 const MAX_CHOICES = 4;
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -33,16 +32,13 @@ export function personAsksOf(lists: any[]): { asks: PersonAsk[]; where: Map<stri
       if (!own || !q || !space || !at) continue;
       const id = machine ? `${machine}:${own}` : own;
       const choices = (Array.isArray(x.choices) ? x.choices : []).map(str).filter(Boolean).slice(0, MAX_CHOICES);
-      const task = str(x.accept?.ref);
       asks.push({ id, q, place: machine ? `${machine}/${space}` : space, at,
         ...(str(x.why) ? { why: str(x.why) } : {}),
         ...(choices.length ? { choices } : {}),
         ...(ms(x.asked_again) ? { again: ms(x.asked_again) } : {}),
         ...(untold ? { sent: { at: ms(x.answered.at) || at, text: str(x.answered.text).slice(0, 2000),
           ...(x.answered.queued && typeof x.answered.queued === "object" ? { waiting: true as const } : {}),
-          ...(ms(x.answered.retrying) ? { retrying: true as const } : {}) } } : {}),
-        // its task as the snapshot names it (compat.ts taskId: machine:ref for another machine's)
-        ...(task ? { accept: { task: machine ? `${machine}:${task}` : task, name: str(x.accept?.name) || task } } : {}) });
+          ...(ms(x.answered.retrying) ? { retrying: true as const } : {}) } } : {}) });
       where.set(id, { folder, machine, ask: own });
     }
   }
@@ -61,6 +57,12 @@ export function readAsks(lists: any[]): PersonAsk[] {
 
 /** where an open ask's answer goes, or null when it is not open any more (answered, withdrawn, or its list gone) */
 export const askWhere = (id: string): AskWhere | null => last.get(id) ?? null;
+
+/** the asks the snapshot carries (service/main.ts): all of them, or with the plugin off (Settings › Plugins) only the
+ *  answers still on their way to their Assistant: no card shows or counts, but the plain-words read of their chat
+ *  (web/shared/person-asks.ts askingPlaces) doesn't bring the question back as an action meanwhile */
+export const asksCarried = (asks: PersonAsk[] | undefined, on: boolean): PersonAsk[] =>
+  (asks ?? []).filter((a) => on || !!a.sent);
 
 /** each open ask's push alert (service/push.ts alertsOf), "#space · Needs you" with the question, waiting until it is
  *  answered: an Assistant's, so its space's Notify decides whether a device gets it (Off keeps it in the bell, quiet),
@@ -83,24 +85,21 @@ const ANSWER_MAX = 2000;
 export const answering = { on: (): boolean => true };
 export const OFF = "Question cards are switched off in Settings › Plugins: nothing was sent.";
 
-/** the card's answer (service/actions.ts "person-ask"): its words, or its Accept, sent by shepherdr-task ask-answer
- *  where the ask's list lives. The service runs it, never an agent's terminal, so the Accept is the person's own. */
+/** the card's answer (service/actions.ts "person-ask"): a choice or its own words, sent by shepherdr-task ask-answer
+ *  where the ask's list lives, never from an agent's terminal. A Ready task's Accept is never here: it stays on the
+ *  task's own card, so a card read before a change can never merge another task. */
 export async function answerAsk(b: any, run: Run): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!answering.on()) return { ok: false, error: OFF };
   const id = typeof b?.ask === "string" ? b.ask.slice(0, 200) : "";
   const w = id ? askWhere(id) : null;
   if (!w) return { ok: false, error: "That question isn't open any more." };
-  const accept = b.accept === true;
   const text = typeof b.text === "string" ? b.text.trim() : "";
-  if (!accept && !text) return { ok: false, error: "Nothing to send." };
+  if (!text) return { ok: false, error: "Nothing to send." };
   if (text.length > ANSWER_MAX) return { ok: false, error: `That's too long for an answer: keep it under ${ANSWER_MAX} characters.` };
-  // bound to the card as it showed: its revision, and for an Accept its task (here, without another machine's name)
-  // and the vision pair it showed. The words go as one --text= option, so words that start with - are never a flag
+  // bound to the card as it showed by its revision; the words go as one --text= option, so words that start with -
+  // are never a flag
   const rev = typeof b.rev === "number" && Number.isSafeInteger(b.rev) && b.rev > 0 ? ["--rev", String(b.rev)] : [];
-  const own = typeof b.task === "string" ? b.task.slice(0, 200) : "";
-  const task = own && w.machine && own.startsWith(`${w.machine}:`) ? own.slice(w.machine.length + 1) : own;
-  const args = accept ? ["--accept", ...(task ? ["--task", task] : []), ...visionPairArgs(b)] : [`--text=${text}`];
-  const r = await run(["ask-answer", w.ask, ...rev, ...args], w.folder, w.machine);
+  const r = await run(["ask-answer", w.ask, ...rev, `--text=${text}`], w.folder, w.machine);
   let out: any = null;
   try { out = JSON.parse(r.stdout.trim().split("\n").pop() || ""); } catch {}
   if (r.code !== 0 || out?.error) return { ok: false, error: String(out?.error || r.stderr.trim().split("\n").pop() || "It wasn't sent.") };

@@ -1,6 +1,7 @@
 """Asking the person never stops the Assistant answering its tasks (dmalis/shepherdr#756; shepherdr_task/person_ask.py):
 the Assistant's own question, `shepherdr-task alert "<q>" --ask`, a card under Needs you that returns at once; the
-person's answer, `ask-answer`, as one news line to that Assistant; an Accept card's tap as the person's own Accept.
+person's answer, `ask-answer`, as one news line to that Assistant, held once and never recorded as delivered before it
+went. A Ready task's Accept stays on the task's own card, never here.
 
 On Scheduled's real task list on disk (test_shepherdr_task.py); hc, the caller's labels and delivery are faked. The
 card itself: web/shared/person-asks.test.ts."""
@@ -59,14 +60,10 @@ class PersonAsks(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t5"}):
             return self.run_cmd(self.commands.cmd_alert, title=q, ask=kw.pop("ask", ""), body=kw.pop("body", None),
                                 task=kw.pop("task", None), wait=None, choice=kw.pop("choice", None),
-                                settled=kw.pop("settled", False), accept=kw.pop("accept", None), **kw)
+                                settled=kw.pop("settled", False), **kw)
 
-    def answered(self, ask, text="", accept=False, **kw):
-        if accept:   # as the card sends it: the revision and task it shows
-            x = next((x for x in self.asks() if x["id"] == ask), None) or {}
-            kw.setdefault("rev", self.pa.rev_of(x) if x else 1)
-            kw.setdefault("accept_task", (x.get("accept") or {}).get("ref") or "SD-1")
-        return self.run_cmd(self.pa.cmd_ask_answer, ask_id=ask, text=text, accept=accept, **kw)
+    def answered(self, ask, text="", **kw):
+        return self.run_cmd(self.pa.cmd_ask_answer, ask_id=ask, text=text, **kw)
 
     def asks(self):
         with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
@@ -92,7 +89,7 @@ class PersonAsks(unittest.TestCase):
         text = self.io.StringIO()
         with self.redirect(text), mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t5"}):
             self.commands.cmd_alert(self.argparse.Namespace(title="Another one?", ask="", body=None, task=None, wait=None,
-                                                            choice=None, settled=False, accept=None, folder=self.folder,
+                                                            choice=None, settled=False, folder=self.folder,
                                                             json=False))
         self.assertIn("This returns now: carry on with your tasks.", text.getvalue())
         self.assertIn('<shepherdr-news event="answer" ask="', text.getvalue())
@@ -154,8 +151,51 @@ class PersonAsks(unittest.TestCase):
         self.assertEqual(len(self.held), 1)
         self.refused(self.answered, "isn't here any more", ask="0" * 12, text="Yes")
         b = self.asked("Rename it?")["ask"]
-        self.refused(self.answered, "not both", ask=b)
-        self.refused(self.answered, "has no Accept", ask=b, accept=True)
+        self.refused(self.answered, "Give the answer's words", ask=b)
+
+    def ready(self, title):
+        ref = self.add(title, here=True)["ref"]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(ref).update(state="ready")
+            s.dirty = True
+        return ref
+
+    def test_the_card_never_accepts_a_task(self):
+        # Shepherdr's hold on #756: a stale card accepted another Ready task. The card takes only words now: neither
+        # the Assistant's alert nor the person's answer has an Accept, and a card saved before still merges nothing
+        ref = self.ready("Dark theme")
+        for argv in (["alert", "Merge Dark theme?", "--ask", "--accept", ref], ["ask-answer", "0" * 12, "--accept"]):
+            code, _, err = self.cli(*argv, "--folder", self.folder)
+            self.assertEqual(code, 2, argv)
+            self.assertIn("unrecognized arguments: --accept", err)
+        a = self.asked("Merge Dark theme?")["ask"]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:   # as a card from before kept it
+            s.data["person_asks"][0]["accept"] = {"task": s.key(s.find(ref)), "ref": ref, "name": "Dark theme"}
+            s.dirty = True
+        out = self.answered(a, "Yes, merge it")
+        self.assertEqual((out["how"], self.task(ref)["state"]), ("words", "ready"))
+        self.assertIn("The person answered your question", self.held[0][1])
+        # asked again, a card from before loses its Accept
+        b = self.asked("Merge Light theme?")["ask"]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            next(x for x in s.data["person_asks"] if x["id"] == b)["accept"] = {"ref": ref}
+            s.dirty = True
+        self.asked("Merge Light theme?", ask=b)
+        self.assertNotIn("accept", next(x for x in self.asks() if x["id"] == b))
+
+    def test_a_card_asked_again_since_is_read_again(self):
+        # review of #756: a tap binds to the card's revision as it showed; asked again since, it is refused
+        a = self.asked("Ship today?")["ask"]
+        shown = self.pa.rev_of(self.asks()[0])
+        # Shepherdr's hold on #756: asked again in the same millisecond is still a new revision
+        with mock.patch.object(self.pa, "now", lambda: shown):
+            self.asked("Ship today? The fix is in.", ask=a)
+        self.assertGreater(self.pa.rev_of(self.asks()[0]), shown)
+        self.refused(self.answered, "card changed", "Read it again", ask=a, text="Yes", rev=shown)
+        self.assertTrue(self.pa.is_open(self.asks()[0]))
+        self.assertEqual(self.held, [])
+        self.answered(a, "Yes", rev=self.pa.rev_of(self.asks()[0]))
+        self.assertEqual(self.asks()[0]["answered"]["text"], "Yes")
 
     def test_an_answer_never_comes_from_an_agents_terminal(self):
         a = self.asked()["ask"]
@@ -164,42 +204,6 @@ class PersonAsks(unittest.TestCase):
                 self.refused(self.answered, "never from an agent's terminal", ask=a, text="Yes")
         self.assertEqual(self.held, [])
         self.assertTrue(self.pa.is_open(self.asks()[0]))
-
-    def test_an_accept_card_merges_only_as_the_persons_own_accept(self):
-        ref = self.add("Dark theme", here=True)["ref"]
-        self.refused(self.asked, "isn't Ready", q="Accept Dark theme?", accept=ref)
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            s.find(ref).update(state="ready")
-            s.dirty = True
-        a = self.asked("Accept Dark theme?", accept=ref)
-        self.assertEqual(a["accept"], ref)
-        self.assertEqual(self.asks()[0]["accept"]["name"], "Dark theme")
-        # from an agent's terminal: refused before anything is accepted
-        with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t5"}):
-            self.refused(self.answered, "never from an agent's terminal", ask=a["ask"], accept=True)
-        self.assertEqual(self.task(ref)["state"], "ready")
-        # the person's tap: the task's own Accept, theirs
-        out = self.answered(a["ask"], accept=True)
-        t = self.task(ref)
-        self.assertEqual((t["state"], t["merge_by"]), ("done", "person"))
-        self.assertEqual(out["how"], "accept")
-        [(to, line, how)] = self.held
-        self.assertEqual(to, "t5")
-        self.assertIn("The person tapped Accept on your question “Accept Dark theme?”", line)
-        self.assertEqual(self.asks()[0]["answered"]["how"], "accept")
-
-    def test_a_failed_accept_leaves_the_question_open(self):
-        ref = self.add("Dark theme", here=True)["ref"]
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            s.find(ref).update(state="ready")
-            s.dirty = True
-        a = self.asked("Accept Dark theme?", accept=ref)["ask"]
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            s.find(ref).update(state="running")
-            s.dirty = True
-        self.refused(self.answered, "Not accepted", "isn't ready", ask=a, accept=True)
-        self.assertTrue(self.pa.is_open(self.asks()[0]))
-        self.assertEqual(self.held, [])
 
     def test_closed_asks_go_after_a_day(self):
         a = self.asked()["ask"]
@@ -220,22 +224,20 @@ class PersonAsks(unittest.TestCase):
                 mock.patch.object(cli, "remote", lambda *a, **k: ran.append(("on", a)) or 0), \
                 mock.patch.object(cli, "remote_run", lambda *a, **k: ran.append(("on", a))), \
                 mock.patch.object(sys, "stderr", err), self.redirect(self.io.StringIO()):
-            code = cli.main()
+            try:
+                code = cli.main()
+            except SystemExit as e:   # argparse refuses an option it doesn't have
+                code = e.code
         return code, ran, err.getvalue()
 
     def test_an_agent_cant_answer_by_a_job_or_another_machine(self):
         # review of #756: the command's own check can't see the terminal once it runs as a job (--detach) or on
         # another machine (--on): refused before it goes anywhere, whichever way it is sent
-        ref = self.add("Dark theme", here=True)["ref"]
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            s.find(ref).update(state="ready")
-            s.dirty = True
-        a = self.asked("Accept Dark theme?", accept=ref)["ask"]
+        a = self.asked("Ship today?")["ask"]
         for lead in (["--detach"], ["--on", "mini"], []):
-            code, ran, err = self.cli(*lead, "ask-answer", a, "--accept", "--folder", self.folder, env={"HC_TERMINAL_ID": "t5"})
+            code, ran, err = self.cli(*lead, "ask-answer", a, "--text=Yes", "--folder", self.folder, env={"HC_TERMINAL_ID": "t5"})
             self.assertEqual((code, ran), (1, []), lead)
             self.assertIn("never from an agent's terminal", err)
-        self.assertEqual(self.task(ref)["state"], "ready")
         self.assertTrue(self.pa.is_open(self.asks()[0]))
         # the person's own shell: answered
         code, ran, _ = self.cli("ask-answer", a, "--text=Later", "--folder", self.folder)
@@ -243,55 +245,14 @@ class PersonAsks(unittest.TestCase):
         self.assertEqual(self.asks()[0]["answered"]["text"], "Later")
 
     def test_words_that_look_like_a_flag_stay_words(self):
-        # review of #756: the app sends the words as --text=<words>, so a reply "--accept" is never an Accept
-        ref = self.add("Dark theme", here=True)["ref"]
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            s.find(ref).update(state="ready")
-            s.dirty = True
-        a = self.asked("Accept Dark theme?", accept=ref)["ask"]
+        # review of #756: the app sends the words as --text=<words>, so a reply "--accept" is never read as a flag
+        ref = self.ready("Dark theme")
+        a = self.asked("Merge Dark theme?")["ask"]
         code, _, _ = self.cli("ask-answer", a, "--text=--accept", "--folder", self.folder)
         self.assertEqual(code, 0)
         self.assertEqual(self.task(ref)["state"], "ready")
         x = self.asks()[0]["answered"]
         self.assertEqual((x["how"], x["text"]), ("words", "--accept"))
-
-    def test_a_card_asked_again_since_is_read_again(self):
-        # review of #756: a tap on the card as it showed binds to its revision, and an Accept to its task
-        one = self.add("Dark theme", here=True)["ref"]
-        two = self.add("Light theme", here=True)["ref"]
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            for r in (one, two):
-                s.find(r).update(state="ready")
-            s.dirty = True
-        a = self.asked("Accept this one?", accept=one)["ask"]
-        shown = self.pa.rev_of(self.asks()[0])
-        with mock.patch.object(self.pa, "now", lambda: shown + 5):
-            self.asked("Accept this one?", ask=a, accept=two)   # asked again: now for the other task
-        self.refused(lambda **kw: self.run_cmd(self.pa.cmd_ask_answer, ask_id=a, text="", accept=True, rev=shown,
-                                               accept_task=one, **kw), "card changed", "asked again", "Read it again")
-        self.refused(lambda **kw: self.run_cmd(self.pa.cmd_ask_answer, ask_id=a, text="", accept=True,
-                                               rev=self.pa.rev_of(self.asks()[0]), accept_task=one, **kw),
-                     "card changed", "not the task it showed")
-        self.assertEqual((self.task(one)["state"], self.task(two)["state"]), ("ready", "ready"))
-        self.assertTrue(self.pa.is_open(self.asks()[0]))
-        # the card as it shows now: accepted
-        self.run_cmd(self.pa.cmd_ask_answer, ask_id=a, text="", accept=True, rev=self.pa.rev_of(self.asks()[0]),
-                     accept_task=two)
-        self.assertEqual((self.task(one)["state"], self.task(two)["state"]), ("ready", "done"))
-
-    def test_an_accept_carries_the_vision_pair_the_card_showed(self):
-        # review of #756: a vision-held task accepts only with the pair its card shows, as its own card sends it
-        ref = self.add("Dark theme", here=True)["ref"]
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            s.find(ref).update(state="ready")
-            s.dirty = True
-        a = self.asked("Accept Dark theme?", accept=ref)["ask"]
-        got = []
-        import shepherdr_task.commands as commands
-        real = commands.cmd_accept
-        with mock.patch.object(commands, "cmd_accept", lambda args: got.append((args.head, args.base, args.by_agent)) or real(args)):
-            self.answered(a, accept=True, head="a" * 40, base="b" * 40)
-        self.assertEqual(got, [("a" * 40, "b" * 40, False)])
 
     def test_an_answer_is_kept_until_an_assistant_runs(self):
         # review of #756: with no Assistant running in the space (or the hold failing), the answer is kept untold and
@@ -336,76 +297,6 @@ class PersonAsks(unittest.TestCase):
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             self.pa.tell_pass(s)
         news.held_pass({})
-
-    def ready_accept(self, q="Accept Dark theme?"):
-        ref = self.add("Dark theme", here=True)["ref"]
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            s.find(ref).update(state="ready")
-            s.dirty = True
-        return ref, self.asked(q, accept=ref)["ask"]
-
-    def test_an_accept_needs_the_cards_revision_and_task(self):
-        # Shepherdr's targeted fix for #756: no longer optional; without either nothing runs
-        ref, a = self.ready_accept()
-        rev = self.pa.rev_of(self.asks()[0])
-        for kw in ({"accept_task": ref}, {"rev": rev}, {}):
-            self.refused(lambda **k: self.run_cmd(self.pa.cmd_ask_answer, ask_id=a, text="", accept=True, **kw, **k),
-                         "--rev, --task", "Nothing was accepted")
-        self.assertEqual(self.task(ref)["state"], "ready")
-        self.assertTrue(self.pa.is_open(self.asks()[0]))
-
-    def test_an_accept_is_claimed_before_it_runs(self):
-        # Shepherdr's targeted fix for #756: checked and claimed under one lock; a re-ask, a withdraw or a second tap
-        # while it runs is refused, and a re-ask before the tap makes the old tap say the card changed
-        ref, a = self.ready_accept()
-        shown = self.pa.rev_of(self.asks()[0])
-        with mock.patch.object(self.pa, "now", lambda: shown + 5):
-            self.asked("Accept Dark theme? It has the fix now.", ask=a, accept=ref)
-        ran = []
-        with mock.patch.object(self.pa, "accept_now", lambda args, r: ran.append(r) or {}):
-            self.refused(self.answered, "card changed", "Read it again", ask=a, accept=True, rev=shown)
-        self.assertEqual(ran, [])
-        # mid-Accept: the card is held still
-        seen = {}
-
-        def accept_now(args, r):
-            [x] = self.asks()
-            seen["claim"] = x.get("accepting")
-            for fn, kw in ((self.asked, {"q": "Accept it now?", "ask": a, "accept": ref}),
-                           (self.asked, {"q": "", "ask": a, "settled": True}),
-                           (self.answered, {"ask": a, "accept": True})):
-                with self.assertRaises(self.Fail) as e:
-                    fn(**kw)
-                seen.setdefault("refusals", []).append(str(e.exception))
-            return {"accepted": "abc1234"}
-        with mock.patch.object(self.pa, "accept_now", accept_now):
-            out = self.answered(a, accept=True)
-        self.assertEqual((seen["claim"]["rev"], seen["claim"]["task"]), (self.pa.rev_of(self.asks()[0]), ref))
-        self.assertEqual(len(seen["refusals"]), 3)
-        self.assertIn("Nothing was asked", seen["refusals"][0])
-        self.assertIn("Nothing was withdrawn", seen["refusals"][1])
-        self.assertIn("Accept is running already", seen["refusals"][2])
-        [x] = self.asks()
-        self.assertNotIn("accepting", x)
-        self.assertEqual((out["how"], x["answered"]["how"]), ("accept", "accept"))
-        self.assertEqual(x["q"], "Accept Dark theme? It has the fix now.")
-
-    def test_a_failed_accept_gives_its_claim_back(self):
-        ref, a = self.ready_accept()
-
-        def boom(args, r):
-            raise self.Fail("Not accepted: its checks failed. The question stays open.")
-        with mock.patch.object(self.pa, "accept_now", boom):
-            self.refused(self.answered, "Not accepted", ask=a, accept=True)
-        [x] = self.asks()
-        self.assertNotIn("accepting", x)
-        self.assertTrue(self.pa.is_open(x))
-        self.asked("Accept Dark theme? Fixed.", ask=a, accept=ref)   # asked again: allowed
-        # a claim left by a crash lapses
-        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
-            s.data["person_asks"][0]["accepting"] = {"at": self.pa.now() - self.pa.CLAIM_MS - 1}
-            s.dirty = True
-        self.asked("Accept Dark theme? Fixed again.", ask=a, accept=ref)
 
     def test_an_answer_stays_pending_until_its_delivery_is_confirmed(self):
         # Shepherdr's targeted fix for #756: held for a busy Assistant is not delivered; the card keeps it pending
@@ -502,6 +393,68 @@ class PersonAsks(unittest.TestCase):
         self.news_pass()
         self.assertEqual(len(self.held), 1)
 
+    def failing_saves(self, *which):
+        """The list's saves numbered from 1 from here on: those in `which` fail (as a full disk would), after their
+        work in the lock is done."""
+        import shepherdr_task.durable as durable
+        Store, real, n = self.store_mod.Store, self.store_mod.Store.save, [0]
+
+        def save(s):
+            n[0] += 1
+            if n[0] in which:
+                raise durable.NotSaved("disk full")
+            return real(s)
+        p = mock.patch.object(Store, "save", save)
+        p.start()
+        self.addCleanup(p.stop)
+        return p
+
+    def test_a_reply_is_queued_once_when_a_list_save_fails(self):
+        # Shepherdr's hold on #756: an answer held before its save, the save failing, then held again by the retry
+        a = self.asked()["ask"]
+        self.resting = False
+        import shepherdr_task.durable as durable
+        p = self.failing_saves(1)   # the answer's own save: nothing held, nothing answered; the person sends it again
+        with self.assertRaises(durable.SaveError):
+            self.answered(a, "Ship it")
+        self.assertEqual((self.held, self.pa.is_open(self.asks()[0])), ([], True))
+        p.stop()
+        p = self.failing_saves(2, 3)   # saved; its hold's saves fail: the hold is known by its mark, never held twice
+        out = self.answered(a, "Ship it")
+        p.stop()
+        self.assertEqual(out["to"], "t5")
+        self.assertEqual(len(self.held), 1)
+        self.assertNotIn("queued", self.asks()[0]["answered"])
+        self.news_pass()
+        self.news_pass()
+        self.assertEqual(len(self.held), 1)
+        self.assertIn("queued", self.asks()[0]["answered"])
+        self.resting = True
+        self.news_pass()
+        self.news_pass()
+        self.assertFalse(self.pa.untold(self.asks()[0]))
+        self.assertEqual(len(self.held), 1)
+
+    def test_a_new_try_whose_save_failed_is_never_held_again(self):
+        # Shepherdr's hold on #756: a lost answer's new try is held, its list save fails; the next pass finds that try
+        # by its mark, held already
+        a = self.asked()["ask"]
+        self.resting = False
+        self.answered(a, "Ship it")
+        [m] = list(self.marks)
+        self.marks[m] = ("lost", "t5")
+        import shepherdr_task.durable as durable
+        p = self.failing_saves(1)
+        with self.assertRaises(durable.SaveError), self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            self.pa.tell_pass(s)
+        p.stop()
+        self.assertEqual(len(self.held), 2)
+        self.news_pass()
+        self.news_pass()
+        self.assertEqual(len(self.held), 2)
+        x = self.asks()[0]["answered"]
+        self.assertEqual((x["tries"], "queued" in x), (1, True))
+
     def test_switched_off_nothing_is_asked(self):
         # review of #756: with the plugin off no card shows, so the Assistant is told to use its question tool
         path = os.path.join(self.folder, "settings-off.json")
@@ -521,21 +474,71 @@ class PersonAsks(unittest.TestCase):
         self.assertIn("held_pass(report)", src)
 
     def test_the_seams_it_relies_on(self):
-        """dmalis/shepherdr#756 pins upstream's names it calls: an alert hook, the person's Accept, the news hold."""
+        """dmalis/shepherdr#756 pins upstream's names it calls: an alert hook, the news hold and its send."""
         import inspect
         import shepherdr_task.cli as cli
         import shepherdr_task.link as link
         import shepherdr_task.news as news
-        import shepherdr_task.vision_hold as vision_hold
         self.assertIn("cmd_ask_person", inspect.getsource(self.commands.cmd_alert))
-        self.assertIn("vision_hold.by_person(args)", inspect.getsource(self.commands.cmd_accept))
-        self.assertIn('getattr(args, "by_agent", False)', inspect.getsource(vision_hold.by_person))
         self.assertIn('\ndef hold(address, text, how="send"', inspect.getsource(news))
         self.assertIn("\ndef held_pass(report, only=None", inspect.getsource(news))
+        self.assertIn("\ndef news_send(address, text, check=True", inspect.getsource(news))
+        self.assertIn('if ok in ("held", "kept"):', inspect.getsource(news))  # dmalis/shepherdr#741 keeps them held
         self.assertIn("ask-answer", link.ACTIONS)  # the person's tap on another machine's card runs there whole
         src = inspect.getsource(cli.main)
-        for words in ('"--ask", nargs="?", const=""', '"--accept", metavar="TASK"', 'cmd("ask-answer", cmd_ask_answer'):
+        for words in ('"--ask", nargs="?", const=""', 'cmd("ask-answer", cmd_ask_answer'):
             self.assertIn(words, src)
+
+
+class AHeldSendIsNoDelivery(unittest.TestCase):
+    """Shepherdr's hold on #756: the held queue's send found the Assistant's agent gone from the front just then
+    (news_send "held"): its marked lines stay held as they are, never recorded as sent, and nothing is held twice.
+    A throwaway held queue; hc is never run."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        import shepherdr_task.news as news
+        import shepherdr_task.held_marks as marks
+        self.news, self.marks = news, marks
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.state = {"state": "live", "status": {"app": "claude", "state": "idle"}, "labels": {}}
+        for obj, name, value in ((news, "HELD", os.path.join(tmp, "held.json")), (news, "STORE", tmp),
+                                 (marks, "SENT", os.path.join(tmp, "sent.json")), (marks, "STORE", tmp),
+                                 (marks, "GOING", os.path.join(tmp, "going.json")),
+                                 (news, "hc_json", lambda *a: self.state), (news, "typing", lambda *a, **k: None)):
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def held(self):
+        with open(self.news.HELD) as f:
+            return json.load(f)
+
+    def test_a_held_send_keeps_its_marked_lines(self):
+        line = '<shepherdr-news event="answer" ask="a1b2c3">The person answered your question “Ship?”: Yes</shepherdr-news>'
+        self.news.hold("t5", line, how="news", mark="person-ask:a1b2c3:1:0")
+        sent, got = [], ["held"]
+
+        def news_send(address, text, check=True, unheld=()):
+            # as the real one: a send that finds its agent gone holds one markless copy of what it was given
+            sent.append((address, text))
+            if got[0] == "held":
+                self.news.hold(address, text, how="news")
+            return got[0]
+        with mock.patch.object(self.news, "news_send", news_send):
+            self.news.held_pass({})
+            # held once, with its mark: the send's own copy comes off (dmalis/shepherdr#741)
+            self.assertEqual(sent, [("t5", line)])
+            self.assertEqual(self.marks.state(["person-ask:a1b2c3:1:0"]), {"person-ask:a1b2c3:1:0": "held"})
+            self.assertEqual([(x["text"], x["mark"]) for x in self.held()["t5"]], [(line, "person-ask:a1b2c3:1:0")])
+            got[0] = True   # its agent takes it now: sent, once
+            self.news.held_pass({})
+            self.news.held_pass({})
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(self.marks.state(["person-ask:a1b2c3:1:0"]), {"person-ask:a1b2c3:1:0": "sent"})
+        self.assertNotIn("t5", self.held())
 
 
 if __name__ == "__main__":

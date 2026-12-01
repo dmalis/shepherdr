@@ -3,7 +3,7 @@
 // once, instead of its CLI's question tool, which holds its turn. Its question is kept on the space's task list
 // (shepherdr_task/person_ask.py); the service reads the open ones (service/person-asks.ts) into the snapshot, and each
 // is one action of the person's under Needs you, in that space's chat, until it is answered or withdrawn.
-import type { PersonAsk, Snapshot, Task } from './types.ts'
+import type { PersonAsk, Snapshot } from './types.ts'
 
 /** its action's id and its card's data-card: a re-ask keeps both (shepherdr-task keeps the id) */
 export const askKey = (a: Pick<PersonAsk, 'id'>) => `ask:${a.id}`
@@ -28,11 +28,3 @@ export const askRev = (a: Pick<PersonAsk, 'at' | 'again'>) => a.again ?? a.at
  *  the answer), so the plain-words read of the same chat (web/shared/plain-ask.ts) adds no second action, nor brings
  *  its question back while the answer waits for its Assistant */
 export const askingPlaces = (snap: Snap) => new Set(listed(snap).map((a) => a.place))
-
-/** an Accept card's task, while its Accept is still the person's to give: Ready, not being accepted, not done. Else the
- *  card shows it moved on (its words stay answerable) */
-export function acceptable(a: PersonAsk, tasks: Pick<Task, 'id' | 'status' | 'accepting' | 'archived'>[] | undefined): boolean {
-  if (!a.accept) return false
-  const t = (tasks ?? []).find((x) => x.id === a.accept!.task)
-  return !!t && t.status === 'ready' && !t.accepting && !t.archived
-}

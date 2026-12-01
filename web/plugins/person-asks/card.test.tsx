@@ -1,32 +1,32 @@
 import { expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
-import type { PersonAsk, Snapshot, Task } from '@shared/types.ts'
+import type { PersonAsk, Snapshot } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
 import { mockModule } from '@client/mock-module.ts'
 
-// dmalis/shepherdr#756 (its review): an Assistant's question card answers the card as it showed: its revision, and for
-// an Accept its task and a vision hold's pair, as the task's own card sends them. An answer its Assistant hasn't got
-// yet shows as a quiet card, with nothing to press.
+// dmalis/shepherdr#756 (its review): an Assistant's question card answers the card as it showed, by its revision, and
+// never carries an Accept: that stays on the task's own card. An answer its Assistant hasn't got yet shows as a quiet
+// card, with nothing to press.
 
 const snap: Snapshot = snapshot()
 await mockModule(import.meta, '@client/kernel.ts', () => ({ useSnap: () => snap, attempt: () => {}, openTask: () => {}, definePlugin: (p: unknown) => p }))
 const { answerOf, PersonAskCard, personAskCards } = await import('./client.tsx')
 
 const place = snap.places[0]!.id
-const head = 'a'.repeat(40), base = 'b'.repeat(40)
-const held = { id: 'SHOP-9', name: 'Change the vision', place, status: 'ready', state: 'ready', created: '', age: '', repo: 'branch', base: 'main', visionHeld: { head, base } } as Task
-const ask: PersonAsk = { id: 'q1', q: 'Merge the vision change?', place, at: 1000, again: 2000, accept: { task: 'SHOP-9', name: 'Change the vision' } }
+const ask: PersonAsk = { id: 'q1', q: 'Merge Dark theme?', place, at: 1000, again: 2000, choices: ['Yes, merge it', 'Not yet'] }
 const text = (node: React.ReactElement) => renderToStaticMarkup(node).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 
-test('its answer carries the revision it showed; an Accept its task and the vision pair', () => {
+test('its answer carries the revision it showed, and only words', () => {
   expect(answerOf({ id: 'q1', at: 1000 }, { text: '--accept' })).toEqual({ type: 'person-ask', ask: 'q1', rev: 1000, text: '--accept' })
-  expect(answerOf(ask, { accept: true }, held)).toEqual({ type: 'person-ask', ask: 'q1', rev: 2000, accept: true, task: 'SHOP-9', head, base })
-  expect(answerOf(ask, { accept: true }, { ...held, visionHeld: undefined })).toEqual({ type: 'person-ask', ask: 'q1', rev: 2000, accept: true, task: 'SHOP-9' })
+  expect(answerOf(ask, { text: 'Yes, merge it' })).toEqual({ type: 'person-ask', ask: 'q1', rev: 2000, text: 'Yes, merge it' })
 })
 
-test('a vision-held Accept card says the pair its button merges', () => {
-  const s = text(<PersonAskCard a={ask} snap={{ ...snap, tasks: [held] }} />)
-  expect(s).toContain(`Accept merges commit ${head.slice(0, 7)} against base ${base.slice(0, 7)}`)
+test('a card that asks about a Ready task has no Accept of its own: its answers are words', () => {
+  // Shepherdr's hold on #756: a card read before a change could accept another task. Accept stays on the task's card
+  const html = renderToStaticMarkup(<PersonAskCard a={ask} />)
+  const buttons = [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ''))
+  expect(buttons).toEqual(['Yes, merge itRecommended', 'Not yet', 'Other…'])
+  expect(text(<PersonAskCard a={{ ...ask, choices: undefined }} />)).not.toContain('Accept')
 })
 
 test('an answer kept for its Assistant is a quiet card in its space, with nothing to press', () => {

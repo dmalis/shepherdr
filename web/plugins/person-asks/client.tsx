@@ -1,71 +1,40 @@
 // Asking the person never stops the Assistant answering its tasks (plugin person-asks, dmalis/shepherdr#756): a space's
 // Assistant asks with `shepherdr-task alert "<q>" --ask`, which returns at once, so it keeps answering its tasks
 // meanwhile. Its question is a card in its own chat, under Needs you (web/shared/person-asks.ts): the question, why, its
-// choices as chips (its recommendation first, marked), Other… for your own words, and for a Ready task's Accept that
-// task's own button. The answer goes back to that Assistant as one news line (the service's person-ask action runs
-// shepherdr-task ask-answer, never from an agent's terminal, so an Accept is the person's own). One card per question
-// until it is answered or withdrawn: a re-ask keeps the same card. As GitHub's and Linear's inbox items: what it is,
-// why, and the actions right on it. Switched off in Settings › Plugins, the service sends none and nothing here shows.
+// choices as chips (its recommendation first, marked) and Other… for your own words. The answer goes back to that
+// Assistant as one news line (the service's person-ask action runs shepherdr-task ask-answer, never from an agent's
+// terminal). A Ready task's Accept is never on it: it stays on the task's own card, so a card read before a change can
+// never merge another task. One card per question until it is answered or withdrawn: a re-ask keeps the same card. As
+// GitHub's and Linear's inbox items: what it is, why, and the actions right on it. Switched off in Settings › Plugins,
+// nothing here shows (the service keeps only answers on their way, so their chat's question doesn't come back).
 import { useState } from 'react'
-import { attempt, definePlugin, openTask } from '@client/kernel.ts'
+import { attempt, definePlugin } from '@client/kernel.ts'
 import { ActBtn, ActError, Btn, useCardActs } from '@client/ui.tsx'
 import { press, waiting } from '@client/pending.ts'
 import { tierLabel } from '@shared/needs-words.ts'
-import { acceptable, askKey, askRev, asksSent, asksShown } from '@shared/person-asks.ts'
-import { readyWords } from '@shared/ready-words.ts'
-import type { PersonAsk, Snapshot, Task } from '@shared/types.ts'
-import { acceptPair, visionPairWords } from '@shared/vision-changes.ts'
+import { askKey, askRev, asksSent, asksShown } from '@shared/person-asks.ts'
+import type { PersonAsk, Snapshot } from '@shared/types.ts'
 import './person-asks.css'
 
-/** the action a card's answer sends: a choice or your own words, or its Accept (its task, and a vision hold's pair as
- *  the card shows it, as the task's own Accept sends), bound to the card's revision: a question asked again since, or
- *  an Accept now for another task, is refused, to be read again */
-export const answerOf = (a: Pick<PersonAsk, 'id' | 'at' | 'again' | 'accept'>, answer: { text: string } | { accept: true },
-  t?: Pick<Task, 'visionHeld'>) =>
-  ({ type: 'person-ask' as const, ask: a.id, rev: askRev(a), ...answer,
-    ...('accept' in answer && a.accept ? { task: a.accept.task, ...(t ? acceptPair(t) : {}) } : {}) })
+/** the action a card's answer sends: a choice or your own words, bound to the card's revision: a question asked again
+ *  since is refused, to be read again */
+export const answerOf = (a: Pick<PersonAsk, 'id' | 'at' | 'again'>, answer: { text: string }) =>
+  ({ type: 'person-ask' as const, ask: a.id, rev: askRev(a), text: answer.text })
 
-export function PersonAskCard({ a, snap }: { a: PersonAsk; snap: Snapshot }) {
-  const t = a.accept ? snap.tasks.find((x) => x.id === a.accept!.task) : undefined
-  // a re-ask with new words, or a new vision pair to accept, is a new state of the same card: a press on the old settles
-  const acts = useCardActs(askKey(a), `${askRev(a)}|${t?.visionHeld?.head ?? ''}${t?.visionHeld?.base ?? ''}`)
+export function PersonAskCard({ a }: { a: PersonAsk }) {
+  // a re-ask with new words is a new state of the same card: a press on the old one settles
+  const acts = useCardActs(askKey(a), String(askRev(a)))
   const busy = waiting(acts.now)
   const [other, setOther] = useState<string | null>(null)
   const id = `pa-${a.id.replace(/[^\w-]/g, '-')}`
   const say = (text: string) => () => attempt(answerOf(a, { text }))
-  const canAccept = acceptable(a, snap.tasks)
   const choices = a.choices ?? []
   return (
     <section className="card pa-card" data-card={askKey(a)} data-ask="" aria-labelledby={`${id}-q`} aria-describedby={a.why ? `${id}-why` : undefined}>
       <span className="t" id={`${id}-q`}>{tierLabel('person', a.q)}</span>
       {a.why && <span id={`${id}-why`} className="pa-why">{a.why}</span>}
-      {a.accept && (
-        <span className="s">
-          {canAccept ? `${a.accept.name} is Ready. Accept merges it as yours, as its own card in Tasks does.`
-            : `${a.accept.name} isn’t waiting for your Accept any more. You can still answer in words.`}
-        </span>
-      )}
-      {/* a vision hold's Accept merges only the pair shown, as the task's own card says it */}
-      {canAccept && t?.visionHeld && <span className="s">{visionPairWords(t.visionHeld)}</span>}
-      {other === null && a.accept && !choices.length ? (
-        // an Accept with nothing else to pick: one row, as an inbox item's actions (Reply, Open, the main one last)
-        <div className="acts">
-          <Btn disabled={busy} onClick={() => setOther('')}>Reply</Btn>
-          {t && <Btn disabled={busy} aria-label={`Open ${a.accept!.name}`} onClick={() => openTask(t.id)}>Open</Btn>}
-          {canAccept && t && (
-            <ActBtn acts={acts} id="accept" kind="pri" busy={readyWords(t).busy} run={() => attempt(answerOf(a, { accept: true }, t))}>{readyWords(t).go}</ActBtn>
-          )}
-        </div>
-      ) : other === null ? (
+      {other === null ? (
         <>
-          {a.accept && (
-            <div className="acts">
-              {t && <Btn disabled={busy} aria-label={`Open ${a.accept!.name}`} onClick={() => openTask(t.id)}>Open</Btn>}
-              {canAccept && t && (
-                <ActBtn acts={acts} id="accept" kind="pri" busy={readyWords(t).busy} run={() => attempt(answerOf(a, { accept: true }, t))}>{readyWords(t).go}</ActBtn>
-              )}
-            </div>
-          )}
           <div className="chips">
             {choices.map((c, i) => (
               <ActBtn key={c} acts={acts} id={`c${i}`} chip className={i === 0 && choices.length > 1 ? 'pa-rec' : undefined} busy="Sending…" run={say(c)}
@@ -128,7 +97,7 @@ export function SentAskCard({ a }: { a: PersonAsk & { sent: NonNullable<PersonAs
 export function personAskCards(snap: Snapshot, thread: { place: string; task?: unknown }) {
   if (thread.task) return []
   const open = asksShown(snap).filter((a) => a.place === thread.place)
-    .map((a) => ({ key: askKey(a), at: a.at, after: () => true, node: <PersonAskCard a={a} snap={snap} /> }))
+    .map((a) => ({ key: askKey(a), at: a.at, after: () => true, node: <PersonAskCard a={a} /> }))
   const sent = asksSent(snap).filter((a) => a.place === thread.place)
     .map((a) => ({ key: askKey(a), at: a.sent!.at, after: () => true, node: <SentAskCard a={a as PersonAsk & { sent: NonNullable<PersonAsk['sent']> }} /> }))
   return [...open, ...sent]

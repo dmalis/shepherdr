@@ -27,8 +27,8 @@ function itemOf(snap: Snapshot, a: Action): NeedItem {
     ...(a.kind === 'triage' && a.triage ? { title: a.what, sub: a.triage.title } : {}),
     // fork "Shepherdr's asks in Needs you": a space's Shepherdr asking in plain words: its row says the question
     ...(a.kind === 'chat' && a.plain ? { sub: a.what } : {}),
-    // dmalis/shepherdr#756: an Assistant's own question card: its row says the question, then why (or its Accept)
-    ...(a.kind === 'ask' && a.personAsk ? { title: a.what, sub: a.personAsk.accept ? `Accept ${a.personAsk.accept.name}` : a.personAsk.why || 'Shepherdr asks' } : {}),
+    // dmalis/shepherdr#756: an Assistant's own question card: its row says the question, then why
+    ...(a.kind === 'ask' && a.personAsk ? { title: a.what, sub: a.personAsk.why || 'Shepherdr asks' } : {}),
     // a space's grouped drafts: one row, which opens their one card
     ...(a.kind === 'triage' && a.drafts ? { title: a.what, sub: a.batch ? `One Yes posts ${a.batch === a.drafts ? 'the ones you tick' : `${a.batch} of them`}` : 'Each waits for your yes or no' } : {}) }
 }

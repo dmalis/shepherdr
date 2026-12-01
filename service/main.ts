@@ -42,7 +42,7 @@ import { act, findMachines, hc as hcRun } from "./actions.ts";
 import { feedback } from "./feedback.ts";
 import { answerBatch, answerCard, followLevel, TriageView, triageRun, triageWhy } from "./triage.ts";
 import { Stalls } from "./stalls.ts";
-import { answering, askWhere } from "./person-asks.ts"; // dmalis/shepherdr#756
+import { answering, askWhere, asksCarried } from "./person-asks.ts"; // dmalis/shepherdr#756
 import { analyticsAction, howOf, noteVersion, record as note } from "./analytics.ts";
 import { AgentWatch } from "./watch.ts";
 import { Compat, activity, newsKey, placeKey } from "./compat.ts";
@@ -598,9 +598,11 @@ const withTriage = (snap: Snapshot): Snapshot => {
   return pluginOn("triage") && triageView.last ? { ...snap, triage: triageView.last } : snap;
 };
 // dmalis/shepherdr#756: the Assistants' own open questions (service/person-asks.ts), each a Needs you card, joined before
-// the open actions are worked out (alertNewAnd), so they count and push as any other
-const withAsks = (snap: Snapshot, b: { personAsks?: Snapshot["personAsks"] }): Snapshot =>
-  pluginOn("person-asks") && b.personAsks?.length ? { ...snap, personAsks: b.personAsks } : snap;
+// the open actions are worked out (alertNewAnd), so they count and push as any other; off, only the answers on their way
+const withAsks = (snap: Snapshot, b: { personAsks?: Snapshot["personAsks"] }): Snapshot => {
+  const personAsks = asksCarried(b.personAsks, pluginOn("person-asks"));
+  return personAsks.length ? { ...snap, personAsks } : snap;
+};
 answering.on = () => pluginOn("person-asks");
 setInterval(() => void triageView.read(), 120_000);
 const triageOn = (folder: string) => triageWhy(folder, JSON.parse(triageFolders), triageView.last);

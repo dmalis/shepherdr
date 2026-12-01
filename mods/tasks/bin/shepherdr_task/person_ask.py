@@ -4,31 +4,28 @@
 A CLI's question tool (Claude Code's AskUserQuestion) holds the Assistant's turn until the person answers: meanwhile its
 tasks' questions wait unseen. This is Shepherdr's own card instead, which holds nothing:
 
-- `shepherdr-task alert "<question>" --ask [--choice "<recommended>" --choice ...] [--body "<why>"] [--accept <task>]`:
-  the space's Assistant asks. The question is kept on its space's task list (`person_asks`), its card shows under Needs
-  you (web/shared/attention.ts, `ask:<id>`), and the command returns at once. Asked again with the same words (or
-  `--ask <id>`), it is the same card with the new words. `--accept <task>` makes the card's button that Ready task's own
-  Accept. `alert --ask <id> --settled` withdraws it.
-- `shepherdr-task ask-answer <id> --text=<the answer>` | `--accept`: the person's answer, from Shepherdr's app or their
-  own shell, never from an agent's terminal (cli.main refuses one before it goes anywhere). `--rev` (and `--task` for an
-  Accept) bind it to the card as it showed: a question asked again since is refused, to be read again. It is kept on
-  the ask, untold, and goes to the space's running Assistant as one typed news line, `<shepherdr-news event="answer"
-  ask="<id>">`, through classic's hold (sent while the Assistant rests, held while it works). With none running, or
-  the hold failing, it stays untold and the scheduler's news pass sends it once one runs (tell_pass); meanwhile its
-  card says so. `--accept` runs the task's own Accept first, as the person's (commands.cmd_accept), with the vision
-  pair the card showed (--head, --base).
+- `shepherdr-task alert "<question>" --ask [--choice "<recommended>" --choice ...] [--body "<why>"]`: the space's
+  Assistant asks. The question is kept on its space's task list (`person_asks`), its card shows under Needs you
+  (web/shared/attention.ts, `ask:<id>`), and the command returns at once. Asked again with the same words (or
+  `--ask <id>`), it is the same card with the new words. `alert --ask <id> --settled` withdraws it. A Ready task's
+  Accept stays on that task's own card: this card only takes words, so a card read before a change can never merge
+  another task.
+- `shepherdr-task ask-answer <id> --text=<the answer>`: the person's answer, from Shepherdr's app or their own shell,
+  never from an agent's terminal (cli.main refuses one before it goes anywhere). `--rev` binds it to the card as it
+  showed: a question asked again since is refused, to be read again. It is saved on the ask first, untold, and only
+  then goes to the space's running Assistant as one typed news line, `<shepherdr-news event="answer" ask="<id>">`,
+  through classic's hold (sent while the Assistant rests, held while it works). With none running, or the hold
+  failing, it stays untold and the scheduler's news pass sends it once one runs (tell_pass); meanwhile its card says
+  so.
 - Switched off (plugin `person-asks` in plugins_off) nothing is asked: the Assistant is told to use its question tool.
 
 Nothing here reads a screen, answers an agent's own prompt or types into an agent: the answer goes by herdr-core's own
 send to an Assistant that rests (AGENTS.md "Nothing that risks a ban")."""
 
-import argparse
-import contextlib
-import io
-import json
 import os
 import secrets
 
+from .durable import SaveError
 from .base import Fail, now, plugin_off
 from .output import say
 from .store import Busy, open_store
@@ -39,14 +36,11 @@ AGENT_REFUSED = ("Only the person answers their questions, from Shepherdr's app 
                  "agent's terminal. Nothing was answered.")
 OFF = ("Shepherdr's question cards are off (Settings › Plugins), so nothing was asked: ask with your question tool "
        "instead (Claude Code: AskUserQuestion), or end your message with one full question.")
-BEING_ACCEPTED = ("The person tapped this card's Accept and it is running now: its answer line comes when it is done, "
-                  "then ask again if you still need to.")
 Q_MAX = 300
 WHY_MAX = 600
 ANSWER_MAX = 2000
 KEEP_MS = 24 * 3600 * 1000   # an answered or withdrawn ask stays this long (a page that still shows it reads why it went)
 LOCK_WAIT = 5   # as asks.py: a busy list fails loudly, never hangs the agent
-CLAIM_MS = 15 * 60000   # a task's Accept (its checks, its merge) takes far less: a claim left past this was a crash
 
 
 def words(x):
@@ -82,13 +76,6 @@ def untold(x):
     return isinstance(a, dict) and a.get("told") is False
 
 
-def accepting(x, at=None):
-    """An Accept a tap claimed and is running now (cmd_ask_answer): the card can't change or be tapped again meanwhile.
-    One left past CLAIM_MS was never finished (a crash): no claim."""
-    c = x.get("accepting") if isinstance(x, dict) else None
-    return isinstance(c, dict) and (at or now()) - (c.get("at") or 0) < CLAIM_MS
-
-
 def rev_of(x):
     """The card's revision: asked again at, else asked at (what the page shows and sends back with --rev)."""
     return x.get("asked_again") or x.get("at") or 0
@@ -121,21 +108,32 @@ def deliver(x):
     """The one claim on an untold answer's delivery, by ask-answer and the news pass alike, each under the list's write
     lock: confirmed (its held message went to an Assistant): told now. On its way (held): nothing, never twice. Lost
     (its Assistant ended before it went, or it waited too long) or never held: held for the space's Assistant running
-    now, as a new try. -> (changed, the address it was held for now or None)."""
+    now, as a new try. A try is known by its mark, never by the list's word alone: one held by a pass whose list save
+    failed after it is found on its way (or sent) by its mark, so it is never held twice. -> (changed, the address it
+    was held for now or None)."""
     if not untold(x):
         return False, None
     a = x["answered"]
+    changed = False
     try:
         from .held_marks import state
-        st = state([mark_of(x)]).get(mark_of(x))
-        if st == "sent":
-            a["told"] = now()
-            a.pop("queued", None)
-            return True, None
-        if st == "held":
-            return False, None
-        changed = False
-        if a.get("queued"):   # held once and lost: a new try, for whichever Assistant runs there now
+        while True:
+            st = state([mark_of(x)]).get(mark_of(x))
+            if st == "sent":
+                a["told"] = now()
+                a.pop("queued", None)
+                a.pop("retrying", None)
+                return True, None
+            if st == "held":
+                if not isinstance(a.get("queued"), dict):   # held by a try whose save was lost: on its way, as it is
+                    a["queued"] = {"at": now()}
+                    a.pop("retrying", None)
+                    changed = True
+                return changed, None
+            if not a.get("queued"):
+                break
+            # held once and lost: a new try, for whichever Assistant runs there now (its mark looked at first: a try
+            # whose save was lost may hold it already)
             a["tries"] = (a.get("tries") or 0) + 1
             a.pop("queued")
             changed = True
@@ -150,7 +148,7 @@ def deliver(x):
         a.pop("retrying", None)
         return True, to
     except Exception:  # noqa: BLE001: kept untold, the next pass tries again; its card says so, never "stopped"
-        changed = not a.get("retrying")
+        changed = changed or not a.get("retrying")
         a["retrying"] = a.get("retrying") or now()
         return changed, None
 
@@ -174,13 +172,8 @@ def esc(text):
     return e(text)
 
 
-def answer_line(x, text, how):
-    q = esc(x.get("q") or "")
-    said = esc(text)
-    if how == "accept":
-        body = f"The person tapped Accept on your question “{q}”: {said}"
-    else:
-        body = f"The person answered your question “{q}”: {said}"
+def answer_line(x, text, how="words"):
+    body = f"The person answered your question “{esc(x.get('q') or '')}”: {esc(text)}"
     return f'<shepherdr-news event="answer" ask="{esc(x["id"])}">{body}</shepherdr-news>'
 
 
@@ -211,17 +204,9 @@ def cmd_ask_person(args):
         raise Fail(f"Keep --body to a line or two, at most {WHY_MAX} characters.")
     from .hand_up import choices_of
     choices = choices_of(getattr(args, "choice", None))
-    accept_ref = words(getattr(args, "accept", None) or "")
     at = now()
     try:
         with open_store(args, wait=LOCK_WAIT) as s:
-            accept = None
-            if accept_ref:
-                t = s.find(accept_ref)
-                if t.get("state") != "ready":
-                    raise Fail(f"{s.name(t)} isn't Ready ({t.get('state')}): only a Ready task waits on the person's "
-                               "Accept. Nothing was asked.")
-                accept = {"task": s.key(t), "ref": s.ref(t), "name": t.get("title") or s.ref(t)}
             prune(s, at)
             xs = asks_of(s)
             mine = [x for x in xs if isinstance(x, dict) and is_open(x) and x.get("space") == space]
@@ -233,25 +218,24 @@ def cmd_ask_person(args):
             else:
                 x = next((x for x in mine if words(x.get("q")).casefold() == q.casefold()), None)
             again = x is not None
-            if again and accepting(x, at):
-                raise Fail(BEING_ACCEPTED + " Nothing was asked.")
             if not x:
                 x = {"id": secrets.token_hex(6), "at": at}
                 xs.append(x)
                 s.data[KEY] = xs
             x.update({"q": q, "space": space, "by": os.environ.get("HC_TERMINAL_ID") or x.get("by")})
-            for k, v in (("why", why), ("choices", choices), ("accept", accept)):
+            x.pop("accept", None)   # a card from before: its Accept is the task's own card's now
+            for k, v in (("why", why), ("choices", choices)):
                 if v:
                     x[k] = v
                 else:
                     x.pop(k, None)
             if again:
-                x["asked_again"] = at
+                # a new revision, always later than the one a page shows (two asks in one millisecond stay two)
+                x["asked_again"] = max(at, rev_of(x) + 1)
             s.dirty = True
     except Busy:
         raise Fail("Not saved: busy, try again. The task list was busy, so nothing was asked. Run the same command again.")
-    say(args, {"ask": x["id"], "again": again, "q": q, **({"choices": choices} if choices else {}),
-               **({"accept": accept["ref"]} if accept else {})},
+    say(args, {"ask": x["id"], "again": again, "q": q, **({"choices": choices} if choices else {})},
         (f'Asked again (ask {x["id"]}): the same card under Needs you has the new words.' if again else
          f'Asked the person (ask {x["id"]}): its card shows under Needs you.') +
         f' This returns now: carry on with your tasks. Their answer comes as a <shepherdr-news event="answer" '
@@ -269,8 +253,6 @@ def withdraw(args, ask_id, space):
             if not is_open(x):
                 say(args, {"ask": ask_id, "withdrawn": False}, f"Ask {ask_id} is closed already: its card is gone.")
                 return
-            if accepting(x):
-                raise Fail(BEING_ACCEPTED + " Nothing was withdrawn.")
             x["withdrawn"] = now()
             prune(s, x["withdrawn"])
             s.dirty = True
@@ -279,117 +261,53 @@ def withdraw(args, ask_id, space):
     say(args, {"ask": ask_id, "withdrawn": True}, f"Ask {ask_id} withdrawn: its card is gone from Needs you.")
 
 
-def accept_now(args, ref):
-    """The task's own Accept, as the person's (their app or shell: cmd_accept tells it by the caller, vision_hold.
-    by_person), with the vision pair the card showed (--head, --base, as the task's own card sends them), its output
-    read here so this command says one thing. Its refusal raises as it would."""
-    from .commands import cmd_accept
-    a = argparse.Namespace(folder=getattr(args, "folder", None), id=ref, json=True, head=getattr(args, "head", None),
-                           base=getattr(args, "base", None), by_agent=False, space=None)
-    out = io.StringIO()
-    code = 0
-    with contextlib.redirect_stdout(out):
-        try:
-            cmd_accept(a)
-        except SystemExit as e:
-            code = e.code or 0
-        except Fail as e:
-            raise Fail(f"Not accepted: {e} The question stays open.")
-    data = {}
-    for raw in reversed(out.getvalue().strip().splitlines()):
-        try:
-            data = json.loads(raw)
-            break
-        except ValueError:
-            continue
-    if code or data.get("error"):
-        raise Fail(f"Not accepted: {data.get('error') or 'shepherdr-task accept failed'}. The question stays open.")
-    return data
-
-
 def cmd_ask_answer(args):
-    """The person answers one of the Assistant's asks: their words, or (--accept) the task's own Accept."""
+    """The person answers one of the Assistant's asks, in words. A Ready task's Accept is never here: it stays on the
+    task's own card, so a card read before a change can never merge another task."""
     from .feedback_page import in_agent_terminal
     if in_agent_terminal():   # cli.main refuses one first, before --detach or --on: this is the command's own check
         raise Fail(AGENT_REFUSED)
     ask_id = words(args.ask_id)
     given = getattr(args, "text_opt", None)
     text = words(given if given is not None else getattr(args, "text", None))
-    is_accept = bool(getattr(args, "accept", False))
-    if is_accept == bool(text):
-        raise Fail("Give the answer's words, or --accept on an Accept card (not both). Nothing was answered.")
+    if not text:
+        raise Fail("Give the answer's words. Nothing was answered.")
     if len(text) > ANSWER_MAX:
         raise Fail(f"Keep the answer under {ANSWER_MAX} characters. Nothing was answered.")
-    rev, task = getattr(args, "rev", None), words(getattr(args, "accept_task", None) or "")
-    if is_accept and (rev is None or not task):
-        # an Accept merges a task: only for the card exactly as it showed (its revision) and the task it named
-        raise Fail("An Accept goes with the card's revision and task as it showed (--rev, --task): open the card again "
-                   "and tap it there. Nothing was accepted.")
-
-    def check(x):
-        """The ask as the card showed it: still open, not asked again since, no Accept running on it, and an Accept
-        still for that task."""
-        if not x:
-            raise Fail("That question isn't here any more: nothing was answered.")
-        if not is_open(x):
-            raise Fail("That question was " + ("answered" if x.get("answered") else "withdrawn") + " already: nothing "
-                       "was sent again.")
-        if accepting(x):
-            raise Fail("That card's Accept is running already: nothing was sent twice.")
-        if rev is not None and rev != rev_of(x):
-            raise Fail("That card changed since you saw it: it was asked again with new words. Read it again. Nothing "
-                       "was answered.")
-        if is_accept:
-            acc = x.get("accept")
-            if not acc:
-                raise Fail("That question has no Accept: answer it in words. Nothing was answered.")
-            if task not in (acc.get("ref"), acc.get("task")):
-                raise Fail(f"That card changed since you saw it: its Accept is for {acc.get('name') or acc.get('ref')} "
-                           "now, not the task it showed. Read it again. Nothing was accepted.")
-        return x
+    rev = getattr(args, "rev", None)
 
     def find(s):
         return next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
 
-    how, claim = "words", None
-    if is_accept:
-        # checked and claimed under one write lock, before the Accept runs: a re-ask, a withdraw or a second tap
-        # meanwhile is refused (cmd_ask_person, withdraw, check), so the Accept is always for the card as it showed
-        claim = {"at": now(), "rev": rev, "task": task}
-        try:
-            with open_store(args, wait=LOCK_WAIT) as s:
-                x = check(find(s))
-                x["accepting"] = claim
-                s.dirty = True
-        except Busy:
-            raise Fail("Not saved: busy, try again. The task list was busy, so nothing was accepted. Tap it again.")
-        try:
-            done = accept_now(args, x["accept"]["ref"])
-        except BaseException:
-            release(args, find, claim)
-            raise
-        how = "accept"
-        text = done.get("accepted") and f"{x['accept']['name']} accepted ({done['accepted']})" or f"{x['accept']['name']} accepted"
     at = now()
     try:
         with open_store(args, wait=LOCK_WAIT) as s:
             x = find(s)
-            if claim and x and (x.get("accepting") or {}).get("at") == claim["at"]:
-                x.pop("accepting")   # ours: its Accept ran, its answer is saved now
-            else:
-                check(x)
-            # saved pending, keyed to its space, before any hold: a crash or a failed hold after this leaves it for
-            # the news pass, never lost; it stays pending until its delivery is confirmed (deliver)
-            x["answered"] = {"at": at, "text": text, "how": how, "told": False}
+            if not x:
+                raise Fail("That question isn't here any more: nothing was answered.")
+            if not is_open(x):
+                raise Fail("That question was " + ("answered" if x.get("answered") else "withdrawn") + " already: "
+                           "nothing was sent again.")
+            if rev is not None and rev != rev_of(x):
+                raise Fail("That card changed since you saw it: it was asked again with new words. Read it again. "
+                           "Nothing was answered.")
+            # saved pending, keyed to its space, before anything is held: a list that fails to save leaves nothing
+            # held, so the same answer again is never held twice; a crash after this leaves it for the news pass
+            x["answered"] = {"at": at, "text": text, "how": "words", "told": False}
             prune(s, at)
-            _, to = deliver(x)
-            retrying = bool(x["answered"].get("retrying"))
             s.dirty = True
     except Busy:
-        if claim:
-            raise Fail(f"Accepted, but the task list was busy, so the answer isn't saved: tell its Assistant yourself. "
-                       f"{text}.")
         raise Fail("Not saved: busy, try again. The task list was busy, so nothing was answered. Run the same command again.")
+    to, retrying = None, False
+    try:
+        with open_store(args, wait=LOCK_WAIT) as s:
+            y = find(s)
+            if y:
+                changed, to = deliver(y)
+                retrying = untold(y) and bool(y["answered"].get("retrying"))
+                s.dirty = s.dirty or changed
+    except (Exception, SaveError):  # noqa: BLE001: saved already; a try held here is known by its mark, so the news
+        retrying = True    # pass never holds it twice (deliver), and it hands over one not held yet
     told = False
     if to:
         from .news import held_pass
@@ -400,22 +318,10 @@ def cmd_ask_answer(args):
                 if y and deliver(y)[0]:
                     s.dirty = True
                 told = bool(y) and not untold(y)
-        except Busy:
-            pass   # the news pass confirms it
-    say(args, {"ask": ask_id, "how": how, "answer": text, "to": to, "told": told, "retrying": retrying},
+        except (Exception, SaveError):  # noqa: BLE001: the news pass confirms it
+            pass
+    say(args, {"ask": ask_id, "how": "words", "answer": text, "to": to, "told": told, "retrying": retrying},
         "Answered: its Assistant has it." if told else
         "Answered: Shepherdr gives it to its Assistant as soon as its turn ends." if to else
         "Answered: not delivered yet, Shepherdr is retrying. It stays on the question meanwhile." if retrying else
         "Answered: kept on the question, and sent to that space's Assistant when it runs again.")
-
-
-def release(args, find, claim):
-    """An Accept that failed: its claim taken back (if it is still ours), so the card can be tapped or asked again."""
-    try:
-        with open_store(args, wait=LOCK_WAIT) as s:
-            x = find(s)
-            if x and (x.get("accepting") or {}).get("at") == claim["at"]:
-                x.pop("accepting")
-                s.dirty = True
-    except Busy:
-        pass   # it lapses after CLAIM_MS

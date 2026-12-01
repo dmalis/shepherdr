@@ -5,12 +5,12 @@ import { expect, test } from "bun:test";
 import { attend } from "./attention.ts";
 import { alertsOf } from "./push.ts";
 import { glanceOf } from "./glance.ts";
-import { answerAsk, answering, askWhere, OFF, personAsksOf, readAsks } from "./person-asks.ts";
+import { answerAsk, answering, askWhere, asksCarried, OFF, personAsksOf, readAsks } from "./person-asks.ts";
 import { PLUGINS } from "./next.ts";
 import { attentionOf } from "../web/shared/attention.ts";
 import { waiting } from "../web/shared/alerts.ts";
 import { needsChats, needsItems } from "../web/shared/needs-open.ts";
-import { acceptable, askingPlaces, asksSent, asksShown } from "../web/shared/person-asks.ts";
+import { askingPlaces, asksSent, asksShown } from "../web/shared/person-asks.ts";
 import { needsCount } from "../web/shared/view.ts";
 
 const NOW = 1_800_000_000_000;
@@ -41,13 +41,14 @@ function surfaces(s: any) {
 test("the service reads the open asks of each list: the answered and withdrawn ones are gone, another machine's carry its name", () => {
   const { asks, where } = personAsksOf([
     listOf([ask({ why: "The review found nothing yet.", choices: ["Ship today", "Wait", "", "a", "b", "c"] }), ask({ id: "old", answered: { at: NOW, text: "Yes" } }), ask({ id: "gone", withdrawn: NOW })]),
+    // a card saved before Accept left it keeps no Accept
     listOf([ask({ id: "far", space: "p:shop", accept: { task: "k#1", ref: "SD-1", name: "Fix the total" }, asked_again: NOW - min })], { machine: "vm", folder: "/w/far" }),
     listOf([{ id: "x" }, null, ask({ id: "nowords", q: " " })]),
   ]);
   expect(asks.map((a) => a.id)).toEqual(["a1b2c3", "vm:far"]);
   expect(asks[0]).toEqual({ id: "a1b2c3", q: "Ship the new checkout today, or wait for the review?", why: "The review found nothing yet.", place: "p:box:shop", at: NOW - 20 * min,
     choices: ["Ship today", "Wait", "a", "b"] });
-  expect(asks[1]).toMatchObject({ place: "vm/p:shop", again: NOW - min, accept: { task: "vm:SD-1", name: "Fix the total" } });
+  expect(asks[1]).toEqual({ id: "vm:far", q: ask().q, place: "vm/p:shop", at: NOW - 20 * min, again: NOW - min });
   expect(where.get("vm:far")).toEqual({ folder: "/w/far", machine: "vm", ask: "far" });
 });
 
@@ -98,6 +99,23 @@ test("its plain words add no second action: the card says it", () => {
   expect(surfaces(pending).count).toBe(0);
 });
 
+test("switched off while an answer is on its way, its chat's question doesn't come back", () => {
+  // Shepherdr's hold on #756: off, the service still carries the answers on their way (never a card, never counted),
+  // so the Assistant's last words, still that question, add no action meanwhile; the open ones go
+  const asked = { what: "Ship the new checkout today?", turn: 7 };
+  const plain = snapOf({ places: [place("p:box:root", { home: true }), place("p:box:shop", { asks: asked }), place("p:box:blog", { asks: asked })] });
+  const all = personAsksOf([listOf([ask({ answered: { at: NOW, text: "Yes", how: "words", told: false } }),
+    ask({ id: "open", space: "p:box:blog" })])]).asks;
+  expect(asksCarried(all, true).map((a) => a.id)).toEqual(["a1b2c3", "open"]);
+  const off = asksCarried(all, false);
+  expect(off.map((a) => a.id)).toEqual(["a1b2c3"]);
+  expect(asksCarried(undefined, false)).toEqual([]);
+  const s = surfaces({ ...plain, personAsks: off });
+  // the blog's plain question stays an action (its card is off); the shop's, whose answer is on its way, doesn't
+  expect([s.count, s.space]).toEqual([1, 0]);
+  expect(s.items.map((i) => i.place)).toEqual(["p:box:blog"]);
+});
+
 test("switched off in Settings › Plugins, the service shows no card and takes no answer", async () => {
   // Shepherdr's targeted fix for #756: the switch is registered, so Off is honoured by the service too
   const p = PLUGINS.find((x) => x.id === "person-asks");
@@ -111,48 +129,39 @@ test("switched off in Settings › Plugins, the service shows no card and takes 
   expect(ran).toEqual([]);
 });
 
-test("an Accept card's button shows only while the task is Ready and not being accepted", () => {
-  const a = personAsksOf([listOf([ask({ accept: { task: "k#1", ref: "SD-1", name: "Fix the total" } })])]).asks[0]!;
-  const t = (x: any) => [{ id: "SD-1", status: "ready", ...x }];
-  expect(acceptable(a, t({}) as any)).toBe(true);
-  expect(acceptable(a, t({ accepting: true }) as any)).toBe(false);
-  expect(acceptable(a, t({ status: "done" }) as any)).toBe(false);
-  expect(acceptable(a, [])).toBe(false);
-  const s = surfaces(snapOf({ personAsks: [a] }));
-  expect(s.items[0]!.sub).toBe("Accept Fix the total");
-});
-
 test("the answer goes back by shepherdr-task ask-answer, where the ask's list lives", async () => {
   readAsks([listOf([ask()]), listOf([ask({ id: "far", space: "p:shop" })], { machine: "vm", folder: "/w/far" })]);
   const calls: any[] = [];
   const ok = async (args: string[], folder: string, machine: string | null) => { calls.push([args, folder, machine]); return { code: 0, stdout: '{"ask":"a1b2c3","answered":true}\n', stderr: "" }; };
   expect(await answerAsk({ ask: "a1b2c3", text: " Ship today " }, ok)).toEqual({ ok: true });
-  expect(await answerAsk({ ask: "vm:far", accept: true }, ok)).toEqual({ ok: true });
-  expect(calls).toEqual([[["ask-answer", "a1b2c3", "--text=Ship today"], "/w/shop", null], [["ask-answer", "far", "--accept"], "/w/far", "vm"]]);
+  expect(await answerAsk({ ask: "vm:far", text: "Wait" }, ok)).toEqual({ ok: true });
+  expect(calls).toEqual([[["ask-answer", "a1b2c3", "--text=Ship today"], "/w/shop", null], [["ask-answer", "far", "--text=Wait"], "/w/far", "vm"]]);
   // refused: a closed one, no words, too many words, and shepherdr-task's own no
   expect(await answerAsk({ ask: "nope", text: "x" }, ok)).toEqual({ ok: false, error: "That question isn't open any more." });
   expect(await answerAsk({ ask: "a1b2c3", text: "  " }, ok)).toMatchObject({ ok: false, error: "Nothing to send." });
   expect((await answerAsk({ ask: "a1b2c3", text: "x".repeat(2001) }, ok) as any).ok).toBe(false);
-  const no = async () => ({ code: 1, stdout: '{"error":"Not accepted: its checks failed. The question stays open."}\n', stderr: "" });
-  expect(await answerAsk({ ask: "a1b2c3", accept: true }, no)).toEqual({ ok: false, error: "Not accepted: its checks failed. The question stays open." });
+  const no = async () => ({ code: 1, stdout: '{"error":"That card changed since you saw it."}\n', stderr: "" });
+  expect(await answerAsk({ ask: "a1b2c3", text: "Yes" }, no)).toEqual({ ok: false, error: "That card changed since you saw it." });
+  // an Accept is never sent from a card: it stays on the task's own card
+  expect(await answerAsk({ ask: "a1b2c3", accept: true }, ok)).toEqual({ ok: false, error: "Nothing to send." });
   expect(calls.length).toBe(2);
   expect(askWhere("a1b2c3")).toEqual({ folder: "/w/shop", machine: null, ask: "a1b2c3" });
 });
 
 test("the answer is bound to the card as it showed, and words stay words", async () => {
-  // review of #756: its revision, an Accept's task (here, without another machine's name) and a vision hold's pair go
-  // with it; the words go as one --text= option, so a reply "--accept" is never an Accept
+  // review of #756: its revision goes with it; the words go as one --text= option, so a reply "--accept" is never a
+  // flag. Shepherdr's hold on #756: an Accept, a task or a vision pair sent with it is never passed on
   readAsks([listOf([ask()]), listOf([ask({ id: "far", space: "p:shop" })], { machine: "vm", folder: "/w/far" })]);
   const calls: string[][] = [];
   const ok = async (args: string[]) => { calls.push(args); return { code: 0, stdout: "{}\n", stderr: "" }; };
   const head = "a".repeat(40), base = "b".repeat(40);
   await answerAsk({ ask: "a1b2c3", text: "--accept", rev: NOW - 20 * min }, ok);
-  await answerAsk({ ask: "vm:far", accept: true, rev: NOW, task: "vm:SD-1", head, base }, ok);
-  await answerAsk({ ask: "a1b2c3", accept: true, rev: "1; rm", task: "SD-2", head: "short", base }, ok);
+  await answerAsk({ ask: "vm:far", text: "Yes", accept: true, rev: NOW, task: "vm:SD-1", head, base }, ok);
+  await answerAsk({ ask: "a1b2c3", text: "No", rev: "1; rm" }, ok);
   expect(calls).toEqual([
     ["ask-answer", "a1b2c3", "--rev", String(NOW - 20 * min), "--text=--accept"],
-    ["ask-answer", "far", "--rev", String(NOW), "--accept", "--task", "SD-1", "--head", head, "--base", base],
-    ["ask-answer", "a1b2c3", "--accept", "--task", "SD-2"],
+    ["ask-answer", "far", "--rev", String(NOW), "--text=Yes"],
+    ["ask-answer", "a1b2c3", "--text=No"],
   ]);
 });
 

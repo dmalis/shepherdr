@@ -1702,8 +1702,6 @@ export interface PersonAsk {
   at: number
   /** asked again with new words at (ms) */
   again?: number
-  /** an Accept card: the Ready task (its id) whose own Accept is its button */
-  accept?: { task: string; name: string }
   /** answered, its delivery not confirmed yet: on its way to a busy Assistant (`waiting`), its hand-over failing and
    *  retried (`retrying`, never said as the Assistant stopped), or kept until one runs
    *  there again. Not counted: nothing is the person's to do */
@@ -1894,8 +1892,8 @@ export interface FeedbackList {
 
 export type Action =
   | { type: 'plugin'; plugin: string; method: string; input?: unknown; cid: string }
-  /** dmalis/shepherdr#756: the answer to an Assistant's own question card: its words, or its task's Accept as the person's */
-  | { type: 'person-ask'; ask: string; rev?: number; text?: string; accept?: true; task?: string; head?: string; base?: string }
+  /** dmalis/shepherdr#756: the answer to an Assistant's own question card: its words, bound to the card's revision */
+  | { type: 'person-ask'; ask: string; rev?: number; text: string }
   /** read every machine's plan limits again, unless they were read a moment ago */
   | { type: 'limits-check' }
   | { type: 'voice-check' }

@@ -23379,9 +23379,10 @@ class AskingThePerson(unittest.TestCase):
         # tool only when nothing else runs; a Codex Assistant always the card
         for words in ('shepherdr-task alert "<the question>" --ask --choice "<your recommendation>"', "While any task is open",
                       "It returns at once", "<shepherdr-news event=\"answer\">", "only when nothing else runs",
-                      "A Codex Assistant always uses Shepherdr's card", "--accept <task>"):
+                      "A Codex Assistant always uses Shepherdr's card", "a Ready task's Accept stays on its own card"):
             self.assertIn(words, asking.TEXT)
         self.assertNotIn("end your message with one full question", asking.TEXT)
+        self.assertNotIn("--accept", asking.TEXT)   # Shepherdr's hold on #756: the card never accepts a task
         # upstream's template is left as it is: the words come from our own module
         with open(os.path.join(BIN, "..", "..", "..", "templates", "assistant.md")) as f:
             self.assertNotIn("Asking the person", f.read())

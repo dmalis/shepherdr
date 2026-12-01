@@ -403,12 +403,11 @@ function action(a: Record<string, any>): unknown {
     if (a.byVoice && a.question === 'q-pay') setTimeout(() => say('SHOP-14/worker', { text: "Going with Stripe. I'll tell you when it's ready." }), 500)
     return { ok: true }
   }
-  // dmalis/shepherdr#756: an Assistant's own question answered: its card goes, and an Accept merges its task
+  // dmalis/shepherdr#756: an Assistant's own question answered: its card goes
   if (a.type === 'person-ask') {
     const ask = Object.values(state).flatMap((s) => s.personAsks ?? []).find((x) => x.id === a.ask)
     if (!ask) return { ok: false, error: "That question isn't open any more." }
     each((snap) => { snap.personAsks = snap.personAsks?.filter((x) => x.id !== a.ask) })
-    if (a.accept && ask.accept) { patchTask(ask.accept.task, { status: 'merging' }); setTimeout(() => patchTask(ask.accept!.task, { status: 'done', merged: true, doneAt: Date.now() }), 1200) }
     return { ok: true }
   }
   if (a.type === 'accept') {
