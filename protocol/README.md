@@ -83,6 +83,15 @@ kind gives.
 A new **act** needs a conversation move none of the eight makes, and a change to the spec first. Removing a kind:
 move it to `retired`, saying where its traffic went.
 
+## Closed sets are enums
+
+Every set of values code matches is an enum here, never a free string: acts, kinds, a card's actions, verdicts,
+outcomes, recipient marks, agent states, conversation states, hold causes, delivery classes (most in
+`schemas/common.schema.json`). A card's option carries an `action` from that enum beside its `label`; the label is
+only what is shown, and code matches the action. A new value goes into the schema first; task A generates the
+TypeScript (`as const` unions) and Python (`Enum`) types from these files, and a repo rule refuses the same value as
+a raw string anywhere else.
+
 ## Checking it
 
 Every fixture must validate against `schemas/fixture.schema.json`, every message in it against

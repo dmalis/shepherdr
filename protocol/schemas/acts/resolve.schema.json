@@ -33,7 +33,7 @@
       "required": ["outcome", "round", "head", "findings"],
       "additionalProperties": false,
       "properties": {
-        "outcome": {"description": "The verdict. no-result is Shepherdr's when a reviewer ended without one, never a pass.", "type": "string", "enum": ["pass", "must-fix", "no-result"]},
+        "outcome": {"description": "The verdict. no-result is Shepherdr's when a reviewer ended without one, never a pass.", "$ref": "../common.schema.json#/definitions/verdict"},
         "round": {"type": "integer", "minimum": 1},
         "slot": {"type": "integer", "minimum": 1},
         "attempt": {"type": "integer", "minimum": 1},

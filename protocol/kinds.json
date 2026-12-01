@@ -38,7 +38,7 @@
     "wrong-sender": "The sender's position may not send this kind, or its role profile does not list it.",
     "wrong-recipient": "A recipient's position may not receive this kind, or staff wrote to staff outside its own task.",
     "unknown-conversation": "re names no conversation this machine knows.",
-    "wrong-target": "re names a conversation this act or kind cannot act on, or the outcome is not one its kind allows.",
+    "wrong-target": "re names a conversation this act or kind cannot act on, or the outcome is not one its kind allows, or the pick is not one of its options.",
     "not-allowed": "The sender may not close, accept, withdraw or direct this conversation (the kind's rule, or may_settle now).",
     "closed": "The conversation is already closed, withdrawn or superseded; the result names what closed it.",
     "same-id-other-print": "A message with this id and different contents exists.",

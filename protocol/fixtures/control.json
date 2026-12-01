@@ -11,7 +11,7 @@
     {
       "note": "Held until another task merges: Shepherdr ends it on that event, nobody remembers to.",
       "message": {"v": 1, "id": "hold:SHOP-11:1", "act": "direct", "kind": "hold", "from": "assistant:shop", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T15:10:00Z",
-        "payload": {"reason": "Wait for the prices table to land", "until": {"event": "merged:SHOP-10"}}},
+        "payload": {"cause": "waits-on-task", "reason": "Wait for the prices table to land", "until": {"event": "merged", "subject": "SHOP-10"}}},
       "expect": "accepted", "state": {"task:SHOP-11": "open"}, "reaches": {"worker:SHOP-11": "wake"}
     },
     {
@@ -29,7 +29,7 @@
     {
       "note": "Staff can't hold anyone.",
       "message": {"v": 1, "id": "hold:SHOP-11:worker", "act": "direct", "kind": "hold", "from": "worker:SHOP-11", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T15:41:00Z",
-        "payload": {"reason": "I'd rather wait"}},
+        "payload": {"cause": "other", "reason": "I'd rather wait"}},
       "expect": {"refused": "wrong-sender"}
     },
     {
@@ -47,7 +47,7 @@
     {
       "note": "The other task merged: Shepherdr resumes it on that event. The held amend and the newest heads-up ride with it.",
       "message": {"v": 1, "id": "resume:SHOP-11:1", "act": "direct", "kind": "resume", "from": "shepherdr", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:05:00Z",
-        "payload": {"reason": "merged:SHOP-10", "hold": "hold:SHOP-11:1"}},
+        "payload": {"reason": "SHOP-10 merged", "hold": "hold:SHOP-11:1"}},
       "expect": "accepted", "reaches": {"worker:SHOP-11": "wake"}
     },
     {

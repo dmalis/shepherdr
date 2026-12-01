@@ -48,7 +48,7 @@
         "decision": {"description": "The Merge gate's decision id: what is decided.", "type": "string", "minLength": 1},
         "head": {"$ref": "../common.schema.json#/definitions/commit"},
         "base": {"$ref": "../common.schema.json#/definitions/commit"},
-        "options": {"$ref": "../common.schema.json#/definitions/options"},
+        "options": {"$ref": "../common.schema.json#/definitions/action_options"},
         "recommended": {"$ref": "#/definitions/recommended"},
         "review": {
           "type": "object",
@@ -57,7 +57,7 @@
           "properties": {
             "rounds_used": {"type": "integer", "minimum": 0},
             "rounds_max": {"type": "integer", "minimum": 0},
-            "last_verdict": {"type": "string", "enum": ["pass", "must-fix", "no-result"]},
+            "last_verdict": {"$ref": "../common.schema.json#/definitions/verdict"},
             "last_fix_reviewed": {"type": "boolean"}
           }
         }
@@ -73,7 +73,7 @@
         "from": {},
         "to": {},
         "why": {"type": "string", "minLength": 1},
-        "options": {"$ref": "../common.schema.json#/definitions/options"},
+        "options": {"$ref": "../common.schema.json#/definitions/action_options"},
         "recommended": {"$ref": "#/definitions/recommended"}
       }
     },

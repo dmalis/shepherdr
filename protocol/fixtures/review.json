@@ -74,9 +74,9 @@
       "note": "The gate asks about this exact head and base.",
       "message": {"v": 1, "id": "landing:SHOP-8-land:5d6e7f8:9f8e7d6", "act": "ask", "kind": "landing", "from": "shepherdr", "to": ["assistant:shop"], "re": "hand-in:SHOP-8:5d6e7f8", "made": "2026-12-01T12:10:00Z",
         "payload": {"decision": "SHOP-8-land", "head": "5d6e7f8", "base": "9f8e7d6", "recommended": "merge",
-          "options": [{"id": "merge", "label": "Merge", "changes": "It lands now"},
-                      {"id": "fix", "label": "One more fix", "changes": "The worker gets the fix; no review round"},
-                      {"id": "hold", "label": "Hold for the developer", "changes": "A card for the developer"}],
+          "options": [{"id": "merge", "label": "Merge", "changes": "It lands now", "action": "merge"},
+                      {"id": "fix", "label": "One more fix", "changes": "The worker gets the fix; no review round", "action": "fix"},
+                      {"id": "hold", "label": "Hold for the developer", "changes": "A card for the developer", "action": "hold"}],
           "review": {"rounds_used": 2, "rounds_max": 2, "last_verdict": "pass", "last_fix_reviewed": true}}},
       "expect": "accepted", "state": {"landing:SHOP-8-land:5d6e7f8:9f8e7d6": "open"}, "reaches": {"assistant:shop": "wake"}
     },

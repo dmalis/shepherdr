@@ -25,7 +25,7 @@ each difference.
 6. [Kinds of message](#kinds-of-message)
 7. [What today's traffic showed](#what-todays-traffic-showed)
 8. [The protocol](#the-protocol): the envelope, acts, conversations, role profiles, authority, events, token rules,
-   harness adapters
+   harness adapters, closed sets as enums
 9. [Events: what an agent or a machine is doing](#events-what-an-agent-or-a-machine-is-doing)
 10. [A message's life](#a-messages-life)
 11. [The guarantees, and how each is kept](#the-guarantees-and-how-each-is-kept)
@@ -175,6 +175,8 @@ One word per thing. The screen, the code, the tests and this file use the same o
 - **Subscription:** a kind a profile takes in beyond what is addressed to it, within its scope.
 - **Harness adapter:** how one agent program is started, typed into, seen to take a message, and how long its
   commands may wait.
+- **Action:** what a card's option does, an id from a closed enum that code matches (merge, approve, hold and the
+  rest). Its label is only the words shown.
 - **Developer, Assistant, worker, reviewer, hand-in, switch:** as in VISION.md's Words.
 
 ## The company: who talks to whom
@@ -408,6 +410,42 @@ else is an act: a receipt is a mark, progress is Agent state.
 **The set is closed.** A new kind is a row in `kinds.json` and its payload in `schemas/acts/<act>.schema.json`; a new
 act needs a move none of these makes, and a change to this section first. A kind is dropped when it has no reader or
 moves no conversation; `kinds.json`'s `retired` names what went and where it went.
+
+### Closed sets: enums from one source
+
+The developer's rule (2026-12-01): a set of values code matches is an enum, never a free string anywhere in the
+app. Today a card's choices are words, and code matches the words.
+
+- **Each closed set is one enum in the schemas** (`schemas/common.schema.json`, or the kind's act schema):
+
+  | Set | Enum |
+  |---|---|
+  | Acts | `act` |
+  | Kinds | each act schema's `kind`, and `kinds.json` |
+  | A card's actions | `action`: approve, deny, dont-ask-again, merge, fix, follow-up, hold, close, send-again, undo |
+  | Verdicts | `verdict`: pass, must-fix, no-result |
+  | Outcomes | each resolve kind's `outcome` |
+  | Recipient marks | `mark` |
+  | Agent states | `agent_state` |
+  | Conversation states | `conversation_state` |
+  | Hold causes, and a hold's until event | `hold_cause`; `until.event` (merged, done, answered) with its subject |
+  | Delivery classes | `delivery`: wake, next-turn, screen |
+  | Finding levels, dispositions, check results | `level`, `disposition.state`, `check.result` |
+  | Refusals, positions | `kinds.json`'s `refusals` and `positions` |
+
+- **A card's option is an action id plus words.** An option carries `id`, `label` (display text only), `changes`
+  (its effect) and `action` from the enum. A card the code acts on (a landing, a proposal) must carry an action on
+  every option, so a card can carry several commands and code matches the action, never the label. A question's
+  own choice ids are the asker's data: code never branches on them, and a pick must be one of them.
+- **Code gets them from one source.** The JSON Schemas generate the types in both languages: TypeScript `as const`
+  arrays with their unions, Python `Enum`s (and `Literal`s where a type checker wants them), into one generated
+  module per language, checked in. CI regenerates and fails on any difference.
+- **A rule in `test/test_repo.py` holds it:** a raw string literal compared against one of these sets (an `==`, a
+  `switch` case, an `in` list) outside the generated module fails the check. A new value is added to the schema,
+  then regenerated, never typed in place.
+
+Turned down: one hand-written constants file per language, which would drift from the schemas the receiver checks;
+and labels as ids, which break the moment a card's wording changes.
 
 ### Today's kinds, mapped to acts
 
@@ -1432,7 +1470,7 @@ Needs first, Agent state second, Delivery after. Each task deletes the path it r
 
 | Task | What it builds | Proof | Needs first | Runs beside |
 |---|---|---|---|---|
-| **A** | **Publish the contract.** `protocol/` read by Python and TypeScript: the registry, the schemas, the profiles; both give the fixtures' answers. A check that keeps the set small: every kind has a reader and a move, every opener a closer, every act a kind, every field a reader (slice 1) | Both languages play every fixture and give the same answer per step; a kind with no reader, an opener with no closer, or a staff kind to the developer fails the check | none | B, C, Needs |
+| **A** | **Publish the contract.** `protocol/` read by Python and TypeScript: the registry, the schemas, the profiles; both give the fixtures' answers. A check that keeps the set small: every kind has a reader and a move, every opener a closer, every act a kind, every field a reader (slice 1). Every closed set's enum generated from the schemas into one TypeScript module (`as const` unions) and one Python module (`Enum`/`Literal`), checked in, and a `test_repo.py` rule against raw strings for them ([Closed sets](#closed-sets-enums-from-one-source)) | Both languages play every fixture and give the same answer per step; a kind with no reader, an opener with no closer, or a staff kind to the developer fails the check; CI fails when the generated modules differ from a fresh generation; a raw `"merge"` compared outside them fails `test_repo` | none | B, C, Needs |
 | **B** | **Agent state from events.** One subscription per machine; five states; one list of a task's agents; the prompts table filled from real agents (slice 2) | Slice 2's tests; on throwaway cores with real Claude Code and Codex, each prompt's report recorded | none | A, C |
 | **C** | **Harness adapters.** One interface: start, type in, taken, prompts, wait limit. Claude Code and Codex built; pi and opencode named, held until proven | On throwaway cores: a message typed to each harness is seen taken by evidence 2; a harness with no proven log only reaches evidence 1 and 3; a wait returns before the harness's limit | none | A, B |
 | **D** | **Record before sending, alerts as rows** (slices 3, 4): the outbox and `deliver`, every message an envelope | Slices 3 and 4's tests; a message that fails its schema or the registry is refused before a row is written | A, Needs | — |

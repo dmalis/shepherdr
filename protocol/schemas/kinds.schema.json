@@ -28,10 +28,10 @@
       "required": ["act", "from", "to", "delivery", "earns"],
       "additionalProperties": false,
       "properties": {
-        "act": {"type": "string", "enum": ["inform", "ask", "request", "accept", "submit", "resolve", "direct", "withdraw"]},
+        "act": {"$ref": "common.schema.json#/definitions/act"},
         "from": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/position"}},
         "to": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/position"}},
-        "delivery": {"type": "string", "enum": ["wake", "next-turn", "screen"]},
+        "delivery": {"$ref": "common.schema.json#/definitions/delivery"},
         "coalesce": {"type": "array", "items": {"type": "string"}},
         "resolved_with": {"type": "array", "items": {"type": "string"}},
         "outcomes": {"type": "array", "items": {"type": "string"}},

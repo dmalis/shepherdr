@@ -58,6 +58,24 @@
       "expect": {"refused": "wrong-sender"}
     },
     {
+      "note": "A card the code acts on: every option carries its action, from the enum. A label alone is refused.",
+      "message": {"v": 1, "id": "landing:SHOP-20-land:abc1234:def5678", "act": "ask", "kind": "landing", "from": "shepherdr", "to": ["assistant:shop"], "made": "2026-12-01T19:08:30Z",
+        "payload": {"decision": "SHOP-20-land", "head": "abc1234", "base": "def5678",
+          "options": [{"id": "ship", "label": "Ship it", "changes": "It lands now"}, {"id": "wait", "label": "Wait", "changes": "Nothing lands"}]}},
+      "expect": "invalid"
+    },
+    {
+      "message": {"v": 1, "id": "question:SHOP-20:3", "act": "ask", "kind": "question", "from": "worker:SHOP-20", "to": ["assistant:shop"], "re": "task:SHOP-20", "made": "2026-12-01T19:08:40Z",
+        "payload": {"title": "Keep the old links?", "options": [{"id": "keep", "label": "Keep them", "changes": "Nothing moves"}, {"id": "drop", "label": "Drop them", "changes": "Three links go"}]}},
+      "expect": "accepted"
+    },
+    {
+      "note": "A pick must be one of the question's options.",
+      "message": {"v": 1, "id": "answer:question:SHOP-20:3", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-20"], "re": "question:SHOP-20:3", "made": "2026-12-01T19:08:50Z",
+        "payload": {"outcome": "answered", "pick": "maybe"}},
+      "expect": {"refused": "wrong-target"}
+    },
+    {
       "note": "Only a task's sender takes it back.",
       "message": {"v": 1, "id": "withdrawal:task:SHOP-20", "act": "withdraw", "kind": "withdrawal", "from": "worker:SHOP-20", "to": ["assistant:shop"], "re": "task:SHOP-20", "made": "2026-12-01T19:09:00Z",
         "payload": {"reason": "Not needed"}},

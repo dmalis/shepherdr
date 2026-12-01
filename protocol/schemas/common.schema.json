@@ -28,18 +28,36 @@
         "summary": {"type": "string", "maxLength": 300}
       }
     },
+    "act": {"description": "The eight acts.", "type": "string", "enum": ["inform", "ask", "request", "accept", "submit", "resolve", "direct", "withdraw"]},
+    "delivery": {"description": "How a kind reaches an agent's context.", "type": "string", "enum": ["wake", "next-turn", "screen"]},
+    "conversation_state": {"type": "string", "enum": ["open", "accepted", "closed", "withdrawn", "superseded"]},
+    "mark": {"description": "One recipient's state for one message (the record's, never in the envelope).", "type": "string", "enum": ["pending", "held", "typed", "taken", "failed", "unknown", "withdrawn"]},
+    "agent_state": {"description": "Agent state's word for one agent (never in the envelope).", "type": "string", "enum": ["starting", "working", "asking", "resting", "gone"]},
+    "verdict": {"type": "string", "enum": ["pass", "must-fix", "no-result"]},
+    "action": {
+      "description": "What a card's option does, the id code matches. The label is only display text. Every card option the code acts on carries one.",
+      "type": "string",
+      "enum": ["approve", "deny", "dont-ask-again", "merge", "fix", "follow-up", "hold", "close", "send-again", "undo"]
+    },
+    "hold_cause": {"description": "Why work is held, as code matches it; the reason is its words.", "type": "string", "enum": ["waits-on-task", "waits-on-answer", "developer-asked", "base-moving", "other"]},
     "option": {
-      "description": "One choice of a question, hand-up, landing or proposal: a stable id, its words, and what it changes (#571).",
+      "description": "One choice of a question, hand-up, landing or proposal: a stable id, its words, what it changes (#571), and, on a card the code acts on, its action. A question's own choice ids are the asker's data: code never branches on them, only on an action.",
       "type": "object",
       "required": ["id", "label", "changes"],
       "additionalProperties": false,
       "properties": {
         "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"},
         "label": {"type": "string", "minLength": 1, "maxLength": 80},
-        "changes": {"type": "string", "minLength": 1}
+        "changes": {"type": "string", "minLength": 1},
+        "action": {"$ref": "#/definitions/action"}
       }
     },
     "options": {"type": "array", "items": {"$ref": "#/definitions/option"}, "minItems": 2, "maxItems": 8},
+    "action_options": {
+      "description": "Options of a card the code acts on (a landing, a proposal): each carries its action.",
+      "type": "array", "minItems": 2, "maxItems": 8,
+      "items": {"allOf": [{"$ref": "#/definitions/option"}, {"required": ["action"]}]}
+    },
     "level": {"type": "string", "enum": ["blocker", "major", "minor"]},
     "finding": {
       "type": "object",

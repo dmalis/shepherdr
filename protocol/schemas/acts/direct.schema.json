@@ -15,19 +15,22 @@
   "definitions": {
     "hold": {
       "type": "object",
-      "required": ["reason"],
+      "required": ["cause", "reason"],
       "additionalProperties": false,
       "properties": {
-        "reason": {"type": "string", "minLength": 1},
+        "cause": {"$ref": "../common.schema.json#/definitions/hold_cause"},
+        "reason": {"description": "The cause in words, for the screen.", "type": "string", "minLength": 1},
         "until": {
-          "description": "What ends it on its own: an event (a pull request merged, a task done) or a time. Without it, only a resume.",
+          "description": "What ends it on its own: an event about a subject (a task merged, a question answered) or a time. Without it, only a resume.",
           "type": "object",
           "additionalProperties": false,
           "minProperties": 1,
           "properties": {
-            "event": {"type": "string", "minLength": 1},
+            "event": {"type": "string", "enum": ["merged", "done", "answered"]},
+            "subject": {"description": "The task or conversation the event is about.", "type": "string", "minLength": 1},
             "time": {"$ref": "../common.schema.json#/definitions/time"}
-          }
+          },
+          "dependencies": {"event": ["subject"]}
         }
       }
     },
