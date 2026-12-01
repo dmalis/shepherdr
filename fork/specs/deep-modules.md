@@ -40,9 +40,10 @@ files first, and names the function, not only the line.
   and L6 To the person. The delivery module is its L2 Delivery.
 - [last-mile.md](last-mile.md): the landing switches.
 
-**Beside it:** `communication.md`, written by its own task ("The communication core: research and design") and not
-on main yet. It owns every message and event, Delivery, Agent state, setting changes as events, and how a card and
-its undo travel. This plan leaves those two candidates as they were and points there.
+**Beside it:** [communication.md](communication.md), on main since 2026-12-01. It owns every message and event,
+Delivery, Agent state, and how a setting's change, a proposal's card and an undo travel. This plan leaves those
+two candidates as they were and points there. What this plan takes from it, and the one place the two differ:
+[what communication.md settled](#what-communicationmd-settled).
 
 **Next:** [agentic.md](agentic.md) adds Assistants that work together and every setting by talking, and their order.
 
@@ -74,9 +75,9 @@ its six setups still fail. This section says what that changes. The rest of the 
 | Module | Still true | What the recheck changed |
 |---|---|---|
 | 1. Needs | The centre, and 7 of its 9 bypasses | 2 bypasses and 1 double decision are fixed (#756). 3 new quiet sources bypass it. Its rule must follow the Ban risk switch |
-| 2. Agent state | Not rechecked here | `communication.md` owns it |
+| 2. Agent state | Not rechecked here | [communication.md](communication.md) owns it: five states, with `starting`, fed by events |
 | 3. Review ledger | All of it | Worse: about 12 copies of "does a round cover HEAD". The card and the record now disagree in a real run |
-| 4. Delivery | Not rechecked here | `communication.md` owns it |
+| 4. Delivery | Not rechecked here | [communication.md](communication.md) owns it: four calls, and a mark per recipient |
 | 5. Merge gate | All four problems | Up from Worth exploring to **Strong**: four more fixes of the same shape landed, and no single "may this merge now?" exists |
 | 6. Start gate | The spread | Up to **Strong**. One part is built (`launch_gate.py`, the provider stop only). The run's "start nudge" is a start nobody owned: a task added and never started |
 | 7. Effective settings | The six merges and the mirror pairs | Up to **Strong**. One claim was false and is removed. It grows the person's new asks: fewer settings, a card, an undo |
@@ -92,7 +93,9 @@ settled here.
 
 1. **When do we stop merging upstream?**
    - **Recommended: one last sync, then stop, before the first rebuild slice that changes a file upstream also
-     changes.** That is the start of the core rebuild. Only Needs step 1 (new files, read-only) can run before it.
+     changes.** That is the start of the core rebuild. Only new files of ours can run before it: Needs step 1
+     (read-only), and communication.md's slices 1 and 3. communication.md asks the same as its decision 7: it is
+     one decision.
    - Why: the rebuild can't be "ours, whole" while upstream's code must stay recognisable for the next merge, and
      upstream lands about 20 commits a day. [The unfork point](#the-unfork-point) has the numbers and
      what it costs.
@@ -142,6 +145,9 @@ settled here.
 - **Two names in [agentic.md](agentic.md#the-recheck-2026-12-01):** an ask between projects is `project-ask` in
   every command, since "ask" already means four things; and the settings' write side takes the person's answer to
   a proposal with one call, `answer`, for Approve, Deny and Don't ask again.
+- **The record of a setting's change is the Settings module's, and Delivery carries it.** communication.md keeps
+  a journal of its own for the same change; one thing gets one record
+  ([what communication.md settled](#what-communicationmd-settled)).
 - **Shared files get a "split first" slice** before two rebuild tasks run beside each other ([where a slice can't
   stay in one module's files](#where-a-slice-cant-stay-in-one-modules-files)).
 - **Modules use herdr-core's own status, events and documents** where it has them ([what herdr-core already
@@ -357,9 +363,9 @@ Readers never decide Needs you again from task status, raw labels or settings.
 
 | Field | What it holds |
 |---|---|
-| `id` | The source's own key, stable for one round of one thing: `prompt:<chat>:<prompt>`, `wait:<wait id>`, `hold:<reason>:<task>:<head>[:<generation>]`, `override:<request id>`. Each hold has its own reason in the id: `landing.policy` (`landing.py:1015-1048`) can put a vision hold and a proof hold on one head, and they are two needs. On hold adds its own generation. A new round (a new head, a new wait generation) gets a new id, so it is new to the person. This is PagerDuty's `dedup_key` and Opsgenie's alias. Where `projectAttention` already has an id for the same thing (`wait:<id>`, a prompt's id), the record keeps it, so the `sent` records in `alerted.json`, phone tags and links stay valid. Any id that does change is migrated in the ledger before push moves to it |
-| `source` | One of a closed list: `prompt`, `hands`, `ask`, `wait`, `hand-up`, `review`, `hold`, `override`, `alert`, `triage`, `schedule`, `machine`, `chat`. A `hold` names its reason: `vision`, `ask-first`, `ban-risk`, `proof`, `merge-accept`, `on-hold`, and since the recheck `review` (no review speaks for this commit: none ran, the reviewer was refused or skipped, or the commit moved; `landing.py:271-281`), `base-moved` (`landing.py:1140-1144`), `main-red` (`main_breaks.hold`) and `launch` (`launch_gate.py`). A quiet hold is still a need: it is Level 1, so "what does this task wait for" has one answer. A test fails on a source the rule doesn't name |
-| `subject` | What it is about: a task, a space, a chat, a schedule or a machine. A hand-up over several tasks keeps them all in one record |
+| `id` | The source's own key, stable for one round of one thing: `prompt:<chat>:<prompt>`, `wait:<wait id>`, `hold:<reason>:<task>:<head>[:<generation>]`, `override:<request id>`. For a message that wants something (a question, a hand-up, a proposal), the id is its message's id (communication.md). Each hold has its own reason in the id: `landing.policy` (`landing.py:1015-1048`) can put a vision hold and a proof hold on one head, and they are two needs. On hold adds its own generation. A new round (a new head, a new wait generation) gets a new id, so it is new to the person. This is PagerDuty's `dedup_key` and Opsgenie's alias. Where `projectAttention` already has an id for the same thing (`wait:<id>`, a prompt's id), the record keeps it, so the `sent` records in `alerted.json`, phone tags and links stay valid. Any id that does change is migrated in the ledger before push moves to it |
+| `source` | One of a closed list: `prompt`, `hands`, `ask`, `wait`, `hand-up`, `review`, `hold`, `override`, `alert`, `triage`, `schedule`, `machine`, `chat`, and from communication.md `message` (a message Not delivered, or Not yet confirmed with no safe way to send it again) and `stall` (an agent or a mark past a limit that only shows). A `hold` names its reason: `vision`, `ask-first`, `ban-risk`, `proof`, `merge-accept`, `on-hold`, and since the recheck `review` (no review speaks for this commit: none ran, the reviewer was refused or skipped, or the commit moved; `landing.py:271-281`), `base-moved` (`landing.py:1140-1144`), `main-red` (`main_breaks.hold`) and `launch` (`launch_gate.py`). A quiet hold is still a need: it is Level 1, so "what does this task wait for" has one answer. A test fails on a source the rule doesn't name |
+| `subject` | What it is about: a task, a space, a chat, a schedule or a machine. A hand-up over several tasks keeps them all in one record, and `needsOf` gives it back for each of them |
 | `owner` | Worked out by the rule, never written by a source: the Assistant (Level 1) or the person (Level 2) |
 | `level` | Worked out by the rule: 1 or 2 |
 | `why` | One line in the person's words, written by the source |
@@ -587,8 +593,9 @@ Each step is one pull request. Each keeps today's behaviour except where it name
 3. **`needs.py` and the Python sources** move to `raise_need` and `clear_need`, one source at a time.
    - Holds come first: On hold, overrides, the queue entry, and the quiet ones (a red main, the launch gate, a held
      reviewer). The Merge gate and the Start gate return their hold as a value; raising it is one call here.
-   - Waits, hand-ups and the Assistant's own question card come next, once `communication.md` has settled how a
-     question travels. This is the part of Needs that waits for that spec.
+   - Waits, hand-ups and the Assistant's own question card come next, with communication.md's slice 7
+     (conversations and `settle`): a need is raised and cleared in the same write as its message. This is the
+     part of Needs that waits for Delivery.
    - The reconciler comes with the first source.
 4. **The two levels in the person's words, and the Handled by Shepherdr list.**
 5. **The guard test** turns on once no bypass is left. The old forced-status writes and `alertStands`'s status read
@@ -646,7 +653,8 @@ its old numbers as history. Strengths changed by the recheck are marked.
     branches to `projectAttention`;
   - three wrong cards in the end-to-end run (d171be5298, 09c962e817, 1f2583b6ff);
   - a red dot guessed from an ordinary reply's words, and a row whose tap did nothing (Feedback d712b176f6,
-    fa175e12ea): both must-fix, each with its test in "Tests at the interface".
+    fa175e12ea): both must-fix, each with its test in "Tests at the interface", and again through the page in
+    communication.md's slice 10.
 - **Solution:** the **Needs** module above.
   - Interface: `raise`, `clear`, `needsOf`.
   - Behind it: the level rule, dedupe, the deadline, grouping, notify, closing and the Handled list.
@@ -667,12 +675,14 @@ its old numbers as history. Strengths changed by the recheck are marked.
   (candidate 8).
 - **Strength:** Strong.
 - **Order:** first. Steps 1 and 2 are TypeScript only and run beside the engine lanes. Step 3 waits for the gates'
-  records and for `communication.md`. See "Top recommendation".
+  records and for Delivery's `settle` (communication.md's slice 7). See "Top recommendation".
 
 ### 2. Agent state
 
-**Since the recheck, `fork/specs/communication.md` designs this module** and settles its interface and its order.
-What follows is the first plan's, kept as that spec's starting point, and was not rechecked.
+**[communication.md](communication.md) designs this module** and settles its interface and its order: five states
+(`starting` is new); `since`, `cause` and `progress` in the answer; and a second call, `watch`, the one
+subscription to herdr-core's events. What follows is the first plan's, kept as that spec's starting point, and
+was not rechecked.
 
 - **Files:**
   - `tick.py:59` `at_work`, `:72-74` `holds_open`, `:89-90` `merge_held`, `:711` `at_rest_reviewer`.
@@ -789,8 +799,9 @@ What follows is the first plan's, kept as that spec's starting point, and was no
 
 ### 4. Delivery
 
-**Since the recheck, `fork/specs/communication.md` designs this module** and settles its interface and its order.
-What follows is the first plan's, kept as that spec's starting point, and was not rechecked.
+**[communication.md](communication.md) designs this module** and settles its interface and its order: four calls
+(`deliver`, `settle`, `state`, `messagesOf`), a mark per recipient, and Delivered only once the agent has taken
+the message. What follows is the first plan's, kept as that spec's starting point, and was not rechecked.
 
 - **Files:**
   - `service/actions.ts:58-301` (`asking`, `sendNow`, `drain`, `startFresh`, `firstWhenIdle`), `core/send.js:186-281`,
@@ -1041,7 +1052,8 @@ if something like this happens. And of course I need a way to undo this."
   - **The write side: one writer.** `change`, `answer`, `undo` and `changes` over one change record. Every setting
     can be changed by talking to the Assistant, the Assistant can propose one, and a proposal is one card: Approve,
     Deny, or Don't ask again, each undone later from the same place. How the card and its undo travel is
-    `communication.md`'s.
+    communication.md's: a change is one `setting` message, a proposal one `proposal` message. The record of the
+    change is this module's ([what communication.md settled](#what-communicationmd-settled)).
   - **Leaner:** about 15 keys go, three pairs fold into one switch each, the landing switches show as one group,
     and three settings are added. The list is the person's to settle ([decision 4](#decisions-for-the-person)).
   - Deleted: the mirror files, the per-switch row components' own values and words, the second setter, the engine's
@@ -1057,7 +1069,8 @@ if something like this happens. And of course I need a way to undo this."
      gates' and Needs' first step too.
   3. `config --json`, and the app's rows from it. The mirrors go.
   4. One writer of `settings.json`, with the change record.
-  5. `setting get|list|set|history|undo`, the proposal card and Don't ask again, after `communication.md`.
+  5. `setting get|list|set|history|undo`, the proposal card and Don't ask again, after Delivery, with
+     communication.md's slice 13 (settings travel).
   6. The lean list, key by key, each removal with the test that nothing read it.
 - **Upstream cost (history):** high: settings.py 43, service/settings.ts 26, next.ts 21, assistant_settings.py 14,
   and the call sites spread through upstream files. It was why this module came last.
@@ -1066,7 +1079,7 @@ if something like this happens. And of course I need a way to undo this."
   of the work.
 - **Strength:** Strong, up from Worth exploring. Its lateness was upstream cost and nothing else.
 - **Order:** first in the engine lane for the read side: Needs' rule, the ledger's `allowed` and both gates read
-  it. The write side follows `communication.md`.
+  it. The write side follows Delivery (communication.md's slices 4 to 9).
 
 ### 8. One status rule
 
@@ -1145,7 +1158,8 @@ if something like this happens. And of course I need a way to undo this."
   - **A task has no record of what happened to it in order.** Its fields are written from many files:
     `auto_merge`, `attention` and `attention_at` from 8 each, `review_out` and `merge_queued` from 6. Two fixes on
     2026-12-01 were for a reader that met a half-written record (#755, #758).
-- **Solution:** `communication.md`'s. They are named here so the walkthrough sees them beside the rest: an ask
+- **Solution:** [communication.md](communication.md)'s: kinds of message, conversations closed once by `settle`,
+  and `messagesOf` as the one read. They are named here so the walkthrough sees them beside the rest: an ask
   with one life, and events with an order, are what Needs step 3 and the settings' write side stand on.
 - **Strength:** Worth exploring.
 - **Order:** that spec's.
@@ -1177,7 +1191,7 @@ moves. And everything else reads one of them.
 |---|---|---|---|
 | **A. What the person sees** | Needs step 1 (the rule, the record, `needsOf` as an adapter), then step 2 (readers) | `web/shared/needs.ts` and the readers, all TypeScript | The person's ask; the run's wrong cards are its readers |
 | **B. The engine's decisions** | Split first; the settings declaration and `effective`; the Review ledger; the Merge gate with `merged(t)` | `settings.py`, the review files, `landing.py`, `merge_guard.py` and the holds' files | Each reads the one before: the ledger's `allowed`, the gate's `covers_head` |
-| **C. The communication core** | Events, Agent state, Delivery, then the Start gate's holds | `communication.md` names them | The Start gate needs "did it start" and "is the machine busy". Its first slice, the start intent, needs neither and follows the split in lane B |
+| **C. The communication core** | communication.md's [fifteen slices](communication.md#build-order): the kinds file, Agent state from events, alerts as rows; then Delivery (the outbox, the send gate, conversations and `settle`, the page, other machines). Then the Start gate's holds | communication.md names them | The Start gate needs "did it start" and "is the machine busy". Its first slice, the start intent, needs neither and follows the split in lane B |
 | **Then, where the lanes meet** | Needs step 3 (the sources raise and clear); the settings' write side and its card; Needs steps 4 and 5 with the status rule | `needs.py`, one line in each source | Each source's module is rebuilt by then, and a question has one way to travel |
 
 **Does Codex's earlier order still hold?** It was: Needs first, read-only; then Agent state and the Review ledger;
@@ -1193,18 +1207,69 @@ then the communication core. Mostly yes.
     the end.
   - **The Merge gate moves up to follow the ledger directly,** ahead of Delivery's later slices. It has the most
     repeated fixes of any module since the first plan, and it holds the person's own holds.
-- **What waits on `communication.md`, to settle in the walkthrough:**
-  - whether Agent state or the events come first inside lane C;
-  - Needs step 3's waits, hand-ups and asks (how a question travels);
-  - the Start gate's later holds ("is the machine busy", "did it start"). Its start intent waits on nothing;
-  - the settings' write side (a setting change as an event, the card and its undo);
-  - the ledger's link from a reviewer slot to its terminal.
-  - Nothing in lane A or in lane B before the Merge gate's last slice waits on it.
+- **What waited on communication.md is settled there** ([what communication.md settled](#what-communicationmd-settled)):
+  the order inside lane C, how a question travels, the Start gate's later holds, the settings' write side and
+  the ledger's link to a reviewer's terminal.
+  - Nothing in lane A, or in lane B before the Merge gate's last slice, waits on lane C.
 
 **Every module comes with a guard test** in `test/test_repo.py`, like the one merge guard's (#411) and
 `OneLaunchGate`: it fails on a second writer, a second rule or a reader that re-derives the answer.
 
 **After each module, the end-to-end run is repeated** (#730's six setups), and its result is the module's proof.
+
+## What communication.md settled
+
+[communication.md](communication.md) landed on main while this recheck was being written, and was read against
+this plan on 2026-12-01. It designs lane C. What this plan had left open for it:
+
+| This plan left open | communication.md's answer |
+|---|---|
+| Whether Agent state or the events come first in lane C | Together: its slice 2 is "Agent state from events", one subscription per machine. Its slices 1 (the kinds file) and 3 (alerts as rows) are new files of ours |
+| How a question travels (Needs step 3's waits, hand-ups and asks) | A message of a kind that wants something, closed once by `settle`, which raises and clears its need in the same write (its slice 7) |
+| The Start gate's "did it start" and "is the machine busy" | Agent state's fifth state, `starting`, and its `watch` |
+| The settings' write side: a change as an event, the card, the undo | A change is one `setting` message to every running agent it applies to. A proposal is one `proposal` message, shown as the card. An undo is a new change (its slice 13, after this plan's settings slices) |
+| The ledger's link from a reviewer slot to its terminal | The ledger gives Delivery a result's id (round, slot and attempt). Agent state keeps the one list of a task's agents |
+
+**Needs takes four additions from it** (its "Where this differs from deep-modules.md"):
+
+- two sources, `message` and `stall` ([the record](#the-record));
+- a need's id is its message's id, for the kinds that want something;
+- a hand-up's one need names every task it covers, and `needsOf` gives it back for each;
+- `settle` reads a need's owner from Needs, to refuse a caller who doesn't own it. That is one more reader of
+  `needsOf`, not a fourth call.
+
+**The person's two of 2026-12-01 are tested twice, on purpose** (Feedback d712b176f6, fa175e12ea). This plan's
+tests are at Needs' interface ("Tests at the interface"): what `needsOf` gives. Its slice 10 has them through the
+page: what the tap does.
+
+**Its decisions are its own:** seven for the person. One is this plan's too, and is asked once: its decision 7
+(when this fork stops taking upstream's releases) is [decision 1](#decisions-for-the-person) here. It proposes "at
+the latest before slice 4" and says an earlier point set here holds there. This plan's point is earlier.
+
+**Where the two differ: the record of a setting's change.** One thing can't have two records (FORK.md, "One module
+per shared concern").
+
+- **communication.md** keeps the change's journal as the `setting` message's row in the task store: written
+  `applying`, then the file saved, then `applied`. Approve is `settle` plus that row in one write, and Don't ask
+  again is "a setting of its own".
+- **This plan** keeps it in the Settings module's own record beside the settings file
+  ([agentic.md](agentic.md#solution-one-command-over-effective-settings)): the record line, then the file, under the
+  file's lock, with one revision per write.
+- **Settled here: the change's record is the Settings module's, and Delivery carries it.**
+  - communication.md's own rule says so ("Ids that another module owns"): Delivery takes a setting change's id
+    "from the change's own record", as it takes a review result's from the ledger and a landing decision's from
+    the Merge gate.
+  - The record must never disagree with the settings file, so the two are written together, under the file's own
+    lock. The task store is another file under another lock.
+  - The record and `setting history` land in lane B, before Delivery exists.
+  - The `setting` message's row then holds who was told and each mark, never the value's history.
+- **What communication.md's next edit takes in:**
+  - its three-step order becomes "Settings' `change` writes its record and the file, then calls `deliver`";
+  - Approve becomes `settle` calling Settings' `answer`, applied once per proposal id;
+  - Don't ask again is a standing answer in Settings' record, shown at the setting's row and lifted there, not a
+    key.
+  - [agentic.md](agentic.md#with-communicationmd) has the table.
+- **Nothing the person sees differs between the two:** one card, three answers, each undone from Settings.
 
 ## The unfork point
 
@@ -1213,7 +1278,8 @@ upstream and read its changelog for ideas and fixes. Templates and core are ours
 side, part upstream's and part ours.
 
 **Where it fits best: at the start of the core rebuild.** One last sync, then no more merges, before the first
-slice that changes a file upstream also changes. Only Needs step 1 can run before it (new files, read-only).
+slice that changes a file upstream also changes. Only new files of ours can run before it: Needs step 1
+(read-only), and communication.md's slices 1 and 3.
 
 **Why there, and not later:**
 

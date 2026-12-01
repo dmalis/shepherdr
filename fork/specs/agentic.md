@@ -80,9 +80,10 @@ This plan was written at `a87b8052`. It was read again against main at `cbebd285
   The cost lines stay as history.
 - **The order is deep-modules.md's three lanes** ([the order](#the-order-with-the-first-plan)). The settings' read
   side moves from last to first.
-- **`fork/specs/communication.md` now designs Delivery,** how a question travels, and how the proposal's card and
-  its undo travel. Where this plan says Delivery, it needs three things from it: an id per message, `state(id)`, and
-  the at-rest gate. That spec settles the rest.
+- **[communication.md](communication.md) designs Delivery,** how a question travels, and how the proposal's card
+  and its undo travel. It is on main since 2026-12-01 and was read against this plan. Where this plan says
+  Delivery, it needs three things from it: an id per message, `state(id)`, and the at-rest gate (its send gate).
+  What Part 2 takes from it, and the one place the two differ: [With communication.md](#with-communicationmd).
 
 The person's words for Part 2, from 2026-12-01:
 
@@ -213,8 +214,9 @@ messages and Needs carries its waits and its one question. It never types, never
 | `done` | the receiver | Its task merged, or the need was met without a task. `words` is the result. It ends here |
 | `withdrawn` | the asker | No longer needed. The receiver's task, if any, is told, never stopped by the asker |
 
-**How it rides on Delivery** (deep-modules.md candidate 4, now designed in `fork/specs/communication.md`; the
-calls below are the first plan's, and that spec's interface replaces them):
+**How it rides on Delivery** (deep-modules.md candidate 4, now designed in [communication.md](communication.md);
+the calls below are the first plan's, and that spec's replace them: `deliver(id, kind, to, body, re)` with the
+kind `project-ask`, in its slice 14):
 
 - Every move is one envelope through `deliver(id, to, envelope, when)`, with the ask's `id:gen` as Delivery's id, so a
   retry after a lost answer is never acted on twice (promise 2, #598).
@@ -359,7 +361,8 @@ overdue.py 0, project_asks.py 0 (new). It kept the change in upstream files to c
 upstream's template stayed as it was.
 
 **Once unforked:** the template is ours, whole, and the commands' lines are written in it. Whether a running
-Assistant still learns a new line through `assistant_settings.rows` is `communication.md`'s to say. The record and
+Assistant still learns a new line through `assistant_settings.rows` is communication.md's to say: there, a changed
+switch reaches every running agent it applies to as one `setting` message (its decision 5). The record and
 its rules stay in one file because that is the module, not because the file is ours alone.
 
 ### Strength
@@ -369,7 +372,7 @@ file. It needs Delivery's `id` and `state(id)` to keep promise 2, so it comes af
 
 ### Order
 
-After Delivery's outbox and send gate, in the communication lane (`communication.md` sets where). The switch comes
+After Delivery's outbox and send gate, in the communication lane (communication.md's slice 14). The switch comes
 first, as #593 says. Its own slices:
 
 1. **The Working together switch,** checked on the receiving side: its schema row (Part 2 step 1, so the app shows
@@ -722,8 +725,40 @@ answers.
   | Deny | Shows the proposal again with today's value. The person's tap applies it at today's revision |
   | Don't ask again | Lifts the standing answer. The denied proposal stays denied |
 
-- **How the card reaches the person, and how its undo travels, is `communication.md`'s.** This plan owns what the
-  card says, its three answers, and the record behind them.
+- **How the card reaches the person, and how its undo travels, is communication.md's**
+  ([With communication.md](#with-communicationmd)). This plan owns what the card says, its three answers, and
+  the record behind them.
+
+### With communication.md
+
+[communication.md](communication.md) ("Settings: a change, a proposal and its undo") says how a change, a proposal
+and an undo travel as messages. It landed while this plan was being rechecked. The two fit like this:
+
+| Thing | Whose | How |
+|---|---|---|
+| The change's record | This plan's: `settings-changes.jsonl`, written by `change` with the file, under the file's lock | One record per change. communication.md's `setting` row is the message about it, not a second journal |
+| Telling running agents | communication.md's: one `setting` message, with a mark per agent | `change` calls `deliver` once its record and the file are written. The message's id is `setting:<subject>:<key>:<rev>`, from the record |
+| The proposal | Both: one line in the record, and one `proposal` message with the same id | The message is what Needs raises and the card shows. The line is what `answer` applies |
+| The card's tap | communication.md's `settle`, which calls `answer` | `answer` is applied once per proposal id, then the message closes. A crash between the two is finished at the next read: a proposal the record says is answered gets settled |
+| Don't ask again | This plan's standing answer | A line in the record, shown at the setting's row and lifted there. Not a key of the settings file |
+| Undo | Both | `undo` writes a new change with `undo_of`, which travels as a new `setting` message. Neither edits an old line |
+
+**The one difference, settled here.** communication.md keeps the change's journal as its `setting` row in the task
+store (`applying`, the file saved, `applied`), makes Approve one write of `settle` and that row, and calls Don't ask
+again "a setting of its own". Here the record is the Settings module's:
+
+- **The record must never disagree with the settings file.** So the two are written together, under the file's own
+  lock. The task store is another file under another lock.
+- **communication.md's own rule says so** ("Ids that another module owns"): Delivery takes a setting change's id
+  "from the change's own record", as it takes a review result's from the Review ledger.
+- **The record and `setting history` land in lane B,** before Delivery exists.
+- **A standing answer as a key** would add one key per setting and place, to a list this plan makes shorter.
+- **`rev` is the file's one revision,** not a count per key. It only grows, so for one key in one place a later
+  change always has the higher number. That is what communication.md needs to never tell an agent an older value
+  after a newer one.
+
+Nothing the person sees differs: one card, three answers, each undone from Settings. communication.md's next edit
+takes this in ([deep-modules.md](deep-modules.md#what-communicationmd-settled)).
 
 ### Files
 
@@ -775,7 +810,7 @@ The same work as deep-modules.md's candidate 7's six slices, as this plan's six 
 3. The revision, the lock and the record, with one writer of the settings file, and `setting get|list|history`,
    read-only.
 4. `change`, `answer` and the one rule. The proposal card and its three answers ride on Needs' `override` source
-   (Needs steps 4 and 5) and on `communication.md`.
+   (Needs steps 4 and 5) and on communication.md's slice 13.
 5. `setting set|undo|do` for agents, with the person's command record.
 6. [The lean list](#the-settings-lean), key by key. A key that nothing reads can go as soon as slice 1's test
    exists.
