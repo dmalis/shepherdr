@@ -468,7 +468,10 @@ Each layer section below lists only what is its own. Every layer also:
 - **Proves:** tests through its interface, with expected values that don't come from the code; its numbers
   against layer 1's baseline (the flows named in its section), p50 and p95; the cheap end-to-end run when it changes
   what runs ([Part 4](#4-the-system-one-layers-loop)); the ratchet not up, and down by the old path's deletion;
-  each promise's failure state its module touches (#595, #834's 8i).
+  each promise's failure state its module touches (#595, #834's 8i); and its use cases in Insiders by their
+  gates ([Proving it in Insiders](#proving-it-in-insiders)).
+- **Is built with the repo's skills** ([Part 4](#4-the-system-one-layers-loop), "The skills each kind of work
+  uses").
 - **Lands behind its own switch, off,** when it changes what the developer sees or how agents are reached (safe
   rebuilding, #774). A plugin switch until 3c, then a row in the settings declaration. Its last pull request
   deletes the old path and the switch.
@@ -578,8 +581,8 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   (JSON Lines, the task and the cause on each line, a size bound with rotation) that every process writes through;
   deletes each process's own log format. And the operations clean-up ([Dependencies](#dependencies)): the
   screenshot retry that turns off Chrome's sandbox goes, the unused PipeWire probes go, `emojibase-data` moves to a
-  refresh command, and the Python floor rises to 3.11 once the fleet is checked. Then the synthetic workload
-  ([Proving it in Insiders](#proving-it-in-insiders)): the fake product repos, the schedule and its daily cap.
+  refresh command, and the Python floor rises to 3.11 once the fleet is checked. Then the use-case runner
+  ([Proving it in Insiders](#proving-it-in-insiders)): the simple project's two repos, the nightly schedule, its daily cap and its watchdog.
 - **Interface:** `health(install) -> ok | failed(check, words)`, used by the install step for both channels; the
   rollback by install tag stays the install step's. Adapters: systemd (Linux) and launchd (macOS), which stay the
   supervisors.
@@ -741,8 +744,14 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   the page's and the CLI's changes, and the settings sync (`service/sync.ts`), which today writes the whole file
   locally and on other machines outside any lock. The sync hands the authority keys to the boundary on the machine
   that receives them (a received change is applied through `change`, never by a whole-file write), and a whole-file
-  write that would change an authority key is refused with a test that says so. The other keys' writer stays for
-  layer 17. Then live policy applied, covered questions settled, durable marks published; keyed reconciliation, the stall display and repair
+  write that would change an authority key is refused with a test that says so. **An older peer too:** a Stable
+  or older Shepherdr on a linked machine still writes the whole file over the machine link (`machine.exec`, through
+  `<file>.sync-tmp`, or `.host-tmp` before #539), past the receiving service. Before settlement is switched on, the
+  receiving machine fences both temporary paths, as `service/settings-keeper.ts` fences `.host-tmp` today, so a raw
+  write fails before it touches the file (a peer on this layer sends its whole sync, not only the authority keys,
+  to the receiving machine's service, which applies it there, so it needs neither path), and the warnings line names the peer as too old to sync settings with;
+  settlement stays off on a machine with such a peer linked until the fence is live there. The other keys' writer
+  stays for layer 17. Then live policy applied, covered questions settled, durable marks published; keyed reconciliation, the stall display and repair
   counts; the token rules' filter, coalescing and references with the budget replay (tasks G, H, I; slices 8 and
   9; Needs step 4, the two levels). Deletes the tick as the driver (it becomes the sweep), the per-feature repeats
   of news, and every clock that drops, sends or closes (decision 4: only Ask me after acts).
@@ -760,7 +769,8 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   a settle reads Who decides at that moment; Who decides revoked while a settle runs: the settle commits wholly
   before the save, or after it under the new value, or is refused, never after the save under the old value; the
   same holds when the revocation arrives by the settings sync from another machine (a synced revocation, run on two
-  throwaway cores); a crash between the save and its copy refuses settles until the copy is written; a guard test
+  throwaway cores); a Stable peer's whole-file write against an Insiders receiver fails at the fence and leaves the
+  file and the store's copy as they were; a crash between the save and its copy refuses settles until the copy is written; a guard test
   in `test/test_repo.py` fails on any authority-key write outside the boundary; the budget table holds on a
   recorded day. Numbers: agent turns and
   tokens per task, idle reads, "pause everything". Cheap end-to-end run.
@@ -853,8 +863,13 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
     loopback and nothing more, so the host's 127.0.0.1 (the live service, herdr-core) cannot be reached. The
     environment has no secrets and a throwaway `HC_SESSION` (AGENTS.md's Tests rules); a time limit and a process
     limit end it, and the namespace's end kills what is left.
-  - **macOS:** Seatbelt (`sandbox-exec`) with a profile that denies the network and allows writes only in the
-    scratch folders; a check that needs a loopback server is `not-run` there ("needs a private network").
+  - **macOS:** Seatbelt (`sandbox-exec`) with a profile that starts from `(deny default)`: reads allowed only from
+    an explicit list (the system's own folders, the toolchains, the round's fresh copy and the scratch folders),
+    writes only in the scratch folders, no network, no Unix sockets, no Mach services beyond those the toolchain
+    needs to run. Nothing under the real HOME is on the list. A check that needs a loopback server is `not-run`
+    there ("needs a private network").
+  - **Each platform's runner is switched on only after its own isolation proof passes on it** (the proof below, run
+    on Linux and on macOS); until then that platform's checks are `not-run`.
   - **Page checks:** the browser runs inside the same sandbox, with its own profile, against that copy's demo or
     throwaway service on the sandbox's own loopback; never the developer's browser, sign-ins or the live service.
   - **A check that can't be isolated** (no bubblewrap, user namespaces turned off) is `not-run` with why, never run
@@ -1068,6 +1083,21 @@ Shepherdr's own project into Insiders and moves Stable at the checkpoint, and an
 - **Plan usage has no cap.** The developer hears one line per finished layer, plus the daily note; otherwise only
   what is theirs.
 
+**The skills each kind of work uses** (the developer, 2026-12-01). Every layer is built with them; its brief names
+the ones that fit, and its design note says which it used:
+
+| Work | Skills |
+|---|---|
+| Every layer's design note (step 3) | **codebase-design** for its modules, interfaces, ports and adapters; **domain-modeling** for one word per thing, writing new words and decisions where this repo keeps them: the person's words in `templates/assistant.md` ("The person's words") and docs/develop.md's Rules, the destination's in VISION.md's Words (on the developer's yes), a hard-to-undo choice in the area's spec under `fork/specs/` or a comment at the code (AGENTS.md, "Built to last") |
+| Its code (step 5) | **tdd**: tests first, through the interface |
+| A bug met on the way | **diagnosing-bugs**, its feedback loop first |
+| A design question words can't settle | **prototype**, thrown away after |
+| The web app's layers (12, 19, and any that touch the page) | FORK.md's UI skills: **frontend-design**, **better-ui**, **better-layout**, **better-typography**, **better-colors**, **better-accessibility**, the motion skills (**design-motion-principles**, **emil-design-eng**, **fixing-motion-performance** where it could jank), the phone ones (**mobile-responsiveness**, **mobile-ios-design**), and **web-design-guidelines** as the review pass before ready |
+| Templates and skills (layers 11, 18, and any that change what agents are told) | **writing-for-agents** |
+| Every library's API (Bun, React, Base UI, Ajv, SQLite, Playwright, and any other) | **Context7**'s current docs, read before the API is used; the design note names the version read |
+
+New skills found later join the repo by a pull request of their own, and this table then names them.
+
 For each layer:
 
 1. **Start.** When every layer in a layer's "Needs first" has merged and switched over in Insiders, the Assistant
@@ -1094,12 +1124,18 @@ For each layer:
 8. **An unreviewed last fix** (the rounds ran out): the Assistant has Codex read that fix alone before merge, as
    #850 asks, and merges on its pass. A blocker it finds is fixed and read again the same way.
 9. **Merge** when the checks pass. **Installed in Insiders** by the install step, which every merge triggers.
-10. **Switch over,** when the layer has a switch. The Assistant turns it on in Insiders, reruns the cheap end-to-end
-    run there, and watches one day of real use. A rollback or a broken promise turns the switch off and opens a fix
-    in the same layer; nothing above it starts meanwhile. A layer with no switch (one that changes nothing the
-    developer sees or how agents are reached, such as layer 1) goes straight to step 12 after its merge.
-11. **Delete the old path,** when the layer replaced one. The layer's last pull request removes the old path and the
-    switch, adds the module's guard test, and brings the ratchet down. Same loop from step 6.
+10. **Prove it in Insiders, then switch over.** Two questions, asked apart:
+    - **Did the layer change what runs** (a switch, a route, a process, a store, a prompt; anything but tests,
+      measures and specs)? Then, switch or not, the cheap end-to-end run goes against the exact Insiders install,
+      and the layer's use cases pass there by its gates ([Proving it in Insiders](#proving-it-in-insiders)). Only a
+      layer that changed nothing that runs (layer 1's measures, a spec) skips this.
+    - **Does it have a switch?** Then the Assistant turns it on in Insiders only after its shadow is clean (where it
+      has one), runs the above with the switch on, and watches real use as the gates say.
+    A failed gate turns the switch off (or the install back) and opens a fix in the same layer; nothing above it
+    starts meanwhile.
+11. **Delete the old path,** whenever the layer replaced one, switch or not (layer 19's old handler is one). The
+    layer's last pull request removes the old path and the switch if there is one, adds the module's guard test,
+    and brings the ratchet down. Same loop from step 6.
 12. **Update #850.** The Assistant adds one line to the epic's Status: the date, the layer, its pull requests, the
     Insiders install tag, the cheap end-to-end verdict and token cost, its numbers against the baseline, the
     ratchet's counts before and after, and which layers can start now. It renames the layer's issue to "Core
@@ -1113,60 +1149,140 @@ For each layer:
 
 ### Proving it in Insiders
 
-The developer's ask (2026-12-01): test the new version automatically, on real-looking work, before Stable gets it.
-Three standard ways, each running on its own, with no one starting them:
+**The developer's direction (2026-12-01):** Shepherdr is proven by **real use of real models on a simple real
+project**, driven through Shepherdr's use cases. There are **no fake agents**. Deterministic fakes (an in-memory
+adapter, a fake clock, a recorded log fragment) appear only inside unit tests of a module's own logic. They are
+never the proof that Shepherdr works. Cheap real models are fine for this workload.
 
-1. **Dogfooding.** Shepherdr's own work, this repo's tasks and the rebuild's own layers among them, runs on
-   Insiders: the way Chrome, VS Code and GitHub ship to their own people first. Real, but uneven: cross-project asks
-   and plan-limit stops are rare in it.
-2. **A synthetic workload.** A throwaway "fake product" repo, fictional, with a second fake project beside it,
-   runs in Insiders. A schedule adds a steady stream of small realistic tasks: a feature, a bug, a question to the
-   Assistant, a cross-project ask, a review with findings, and a plan-limit stop (staged through the harness
-   adapter's test switch, since a real limit can't be ordered). Cheap models do the work (the cheap end-to-end
-   run's models). Each run is measured against layer 1's flows (p50 and p95, agent turns, tokens, idle reads), its
-   numbers go into the layer's design note, and every failure is filed as Feedback (`shepherdr-task feedback`,
-   kind bug) on its own. Its pull requests go to its own throwaway repo, never this one.
-3. **Shadow mode,** GitHub's Scientist pattern
-   ([Scientist](https://github.blog/developer-skills/application-development/scientist/)): a layer's new code reads
-   Stable's real state, read-only, and computes its decisions beside the old ones, logging every difference without
-   acting, before the layer switches over. It runs as a process of its own with the read-only fallback for the
-   stores and a read-only herdr-core and GitHub adapter; it writes only its difference log (layer 4's logs), never
-   a store, so one writer per record holds. The Needs comparison adapter from layer 3a is the first.
+This section takes Codex's proving research (2026-12-01): one promotion gate, kept per install tag and switch state,
+and required before Stable moves. It overrides the research where the research would prove Shepherdr with scripted
+agents or model-free runs.
 
-**Which layers use which:**
+#### The test plan: the use cases
 
-| Layer | Dogfooding | Synthetic workload | Shadow mode |
+Each use case runs end to end in Insiders on the simple project, with real Claude Code and Codex on cheap models.
+
+| # | Use case | Passes when |
+|---|---|---|
+| U1 | **A task added and started** | The task starts once, on the right machine. Its agent works, and its status reaches the page. |
+| U2 | **Questions to the Assistant** | Two questions are asked: one by the developer, one a worker's ask. Each shows under Needs you with one red dot, is answered once, and reaches its asker. The card folds only after the asker has the answer. |
+| U3 | **A review with findings and fixes** | The reviewer finds the planted defect. The worker fixes it, and the next round clears it. A check the reviewer asks for returns into its own round. |
+| U4 | **Landing and merge** | The exact head and base are approved and checked, then merged once. A stale approval is refused. |
+| U5 | **A cross-project ask** | Project A asks project B. It makes one task in B, even on a retry, and the answer reaches A. |
+| U6 | **Settings changed by talking** | The Assistant proposes the change, and the developer accepts it. The new value shows with its source. Each agent it concerns is told once, and Undo works. |
+| U7 | **A plan-limit stop and resume** | A real limit is reached on purpose: an account or key kept for this, with a small spend cap. The stop shows as such, nothing acts around it, and work resumes once the limit lifts. Where a real limit can't be reached on demand, the use case waits for one in dogfooding. Its verdict stays pending, never passed by a staged limit. |
+| U8 | **A restart mid-work** | While an agent works, Insiders' service and then its owner restart. Nothing is lost or doubled, and the work goes on. |
+
+**The simple project:** two small real repos (a tiny app with its own tests), each in a throwaway repo of its own,
+never this one, reset to a starting commit before each run.
+- **Each use case has its brief and its grade:** code is graded by a test that starts red and tests that must stay
+  green; Shepherdr's part is graded from the service's API, the receipts, and GitHub's actual pull request and
+  check state.
+- **Each run is paired** with the baseline tag on the same brief, commit, settings and CLI and model versions.
+- **A failure becomes a named case** with its own assertion, and is filed as Feedback (`shepherdr-task feedback`,
+  kind bug).
+
+#### What runs, and when (all automatic)
+
+| When | What runs | Model calls |
+|---|---|---|
+| Every layer pull request | The interface tests, fault tests on throwaway real cores, and the repo's guards, with both switch positions where there is a switch; about five minutes. Fakes appear only in a module's own unit tests | Only where a fault test needs a live agent: cheap models |
+| Every Insiders install | Install health, then U1, U3 and U4 against that exact build | A few cheap sessions |
+| Nightly | All eight use cases on the simple project, paired with the baseline tag. A soak follows: the same work repeated with idle periods and reconnects for some hours, with process, socket and memory use watched. The schedule and its watchdog run outside the process under test, so a broken scheduler shows as a failure | Cheap sessions, within the daily cap |
+| Every 15 minutes while a layer has a shadow | Shadow mode (below) | None |
+| All the time | **Dogfooding:** Shepherdr's own work, this rebuild among it, runs on Insiders | None extra |
+| Before Stable moves (the checkpoint, and each move after it) | The six `fork/e2e` setups on the exact tag, every use case the changed layers name, and the rollback after writes for every writer that moved. A setup reported as skipped is not a pass | The checkpoint day's budget |
+
+**Fault tests** use real processes, never a mock of one:
+- the service or herdr-core of a throwaway core is killed before a commit, after a commit and before the wake, and
+  after a send and before its receipt;
+- the scratch store's disk is filled;
+- the link between two throwaway cores is dropped.
+
+The verdict asks for one durable record and at most one applied action, even after a retry.
+
+**Shadow mode**, GitHub's Scientist pattern ([Scientist](https://github.com/github/scientist)):
+- **How it runs.** A layer's new code reads Stable's real state read-only and computes its decisions beside the old
+  ones, on the same inputs and clock. It logs every difference and never acts. It runs outside Stable's processes,
+  with the read-only fallback for the stores, no network, and no credentials that can act. It writes only its own
+  difference log, never a store, so one writer per record holds.
+- **The first shadow is 3a's.** It uses today's tooling: the existing Needs comparator (`web/shared/needs-compare.ts`)
+  run over Stable's state, with its differences in a local file. Layer 4's logs take that file over later. The old
+  Needs decisions are deleted only after the comparison is clean.
+
+#### The gates
+
+**Every layer fails at once on:**
+- a lost or double-applied action;
+- an unauthorized send or settle;
+- a stale merge;
+- a silent stall;
+- a rollback after writes that loses a write;
+- an unexplained shadow difference;
+- a failed use case.
+
+**Incomplete evidence holds and never passes:**
+- a shadow's exception;
+- a use case not run, or still pending;
+- a provider outage;
+- the daily cap reached.
+
+**Shadows** run two working days, with each decision type covered.
+
+**Numbers:**
+- Hard limits: 250 ms p95 from commit to local render, and 1 s p95 to a peer's receipt on a healthy link.
+- Budget limits: the recorded day's turn and prompt budgets.
+- Everything else measured holds the layer if it regresses by more than 20% in two matched windows of at least 100
+  events: p50 and p95, idle reads, GitHub requests, sweep repairs, the developer's interventions, tokens.
+
+**On a failed gate in Insiders:**
+1. The install step turns the layer's switch off at once.
+2. If health still fails, it rolls back to the last healthy tag, but only where the rollback after writes is proven.
+3. Otherwise progress pauses and the fix goes forward.
+
+**Stable** moves only after 48 healthy hours on the exact Insiders tag (the channels spec, #848). A new merge starts
+the 48 hours again, so the checkpoint may hold a quiet merge window.
+
+#### Each layer's use cases and gates
+
+A layer passes its use cases in Insiders, by the gates above, before it switches over (step 10). The use cases are
+listed in the order of the table above. Each layer adds its own gates:
+
+| Layer | Must pass in Insiders | Its other proof | Fails also on |
 |---|---|---|---|
-| 1, 2 | Yes (Stable until #848) | — (not built yet) | — (nothing decides yet) |
-| 3 | Yes | — | **3a**: Needs' counts and visibility beside `projectAttention`; 3c: each effective value beside today's read |
-| 4 | Yes | **Built here** (it needs Insiders and the logs) | — |
-| 5 | Yes | Yes | — (it moves a writer: proven by the rollback after writes) |
-| 6 | Yes | Yes | The five agent states beside the ten predicates |
-| 7 | Yes | Yes | — (it moves a writer) |
-| 8 | Yes | Yes (the review with findings) | The ledger's verdicts and the gate's "would land" beside what landed |
-| 9 | Yes | Yes | The send gate's hold or send beside today's sends |
-| 10 | Yes | Yes | `may_settle` and who would be woken, beside what happened |
-| 11 | Yes | Yes | The guard's verdict on each command beside the prompt it got |
-| 12 | Yes | Yes | — (the page: its proofs are the demo's and Playwright's) |
-| 13, 15 | Yes | Yes | The Start gate's directives; the landing decisions |
-| 14 | Yes | Yes (the review asks a check) | — |
-| 16 | Yes | Yes (the cross-project ask) | — (it needs two machines' writes) |
-| 17 | Yes | Yes | Effective values and who is told, beside today's |
-| 19, 18 | Yes | Yes | — |
+| 1 | All eight, run once on the baseline tag as a measure, not a gate: the numbers every later layer is measured against | The timing flows | A use case with no baseline numbers |
+| 2 | U1, U2 | Each language reads the same fixtures | A fixture that the two languages answer differently |
+| 3 | U1, U2, U6 | Shadows: 3a (Needs), 3c (each effective value and its source) | A Needs count, owner or visibility that differs from today's without a named fix |
+| 4 | U4, U8 | Install health; the use-case runner, the simple project, the cap and the watchdog are built here | A slow restart that rolls back; a real failure that doesn't |
+| 5 | U1, U5, U8 | Faults: a kill mid-save, a full disk; the rollback after writes | A task lost or hidden; a write by anything but the owner |
+| 6 | U1, U2, U7, U8 | Real CLIs on each adapter or version change; recorded log fragments in unit tests only; shadow of the five states | A wrong state shown; a missed event not recovered from the snapshot |
+| 7 | U2, U8 | Faults around the commit and the wake; the rollback after writes | An alert lost or doubled |
+| 8 | U3, U4 | Shadows of the verdicts and "would land" | Two slots' verdicts merged; a refused review not held; a stale head landing |
+| 9 | U2, U3, U8 | Faults around the send and the receipt; shadow of the send gate | A send into an open prompt; ambiguous evidence shown as confirmed; one answer applied twice |
+| 10 | U2, U5, U6 | The authority race and the synced revocation; shadows of `may_settle` and the wakes | A settle under revoked authority; a missed wake not recovered; the recorded day over budget |
+| 11 | U1, U7 | Shadow of the guards' verdicts | An allowed command blocked; a developer-only prompt answered by an agent |
+| 12 | U2, U3, U6 on phone and desktop, two tabs | Browser cases: a lost response, a stale cursor, a slow tab | 250 ms p95 missed; a stuck "not delivered"; a stale snapshot shown as live |
+| 13 | U1, U3, U7 | Shadow of the Start gate's directives | A stale directive applied; the wrong task resumed |
+| 14 | U3, with a check asked | The isolation proofs on each platform | A check reaches anything live; the share of "not run" not down |
+| 15 | U4 | Shadow of the landing decisions | A stale approval landing; a second ready |
+| 16 | U5 across two machines | A dropped link and a lost final receipt between two throwaway cores | Two tasks from one ask; 1 s p95 missed |
+| 17 | U6 | A crash between the save and the notice; shadow of effective values and who is told | An agent told twice or never; the authority race |
+| 19 | All eight, through the page | Route and WebSocket fixtures | A route that differs from its schema |
+| 18 | All eight, and the six end-to-end setups | Guards against a second writer or a bypass | Any gate above |
 
-**The rule:** a layer with a shadow switches over (step 10) only after its difference log is empty, or each
-difference is a fix named in its design note, over some days of Stable's real state. Every layer's switch-over day
-(step 10) reads the synthetic workload's numbers and dogfooding's, beside the cheap end-to-end run. The checkpoint
-asks the same of the foundation as a whole.
+#### What it costs
 
-**What each costs:**
-- **Dogfooding:** no extra tokens or machines; its risk falls on the rebuild's own work, which the switch and the
-  install tag roll back.
-- **The synthetic workload:** cheap-model tokens every day, capped by a daily budget its design note sets (the
-  schedule stops at the cap and says so), plus one machine's time and about two to four agent hours to build in
-  layer 4.
-- **Shadow mode:** read-only CPU and disk reads on Stable's machines at the sweep's pace, a difference log, and
-  about one agent hour per layer for its comparison; nothing it computes can act.
+- **Model calls:** about 6 to 12 cheap sessions a day, or half an agent-hour to an hour. The cap starts at 16
+  sessions or 80 agent-minutes a day. Checkpoint days may use up to 30 sessions or three agent-hours. Turns and
+  tokens are recorded where the CLI shows them. Shadows, fault tests and dogfooding add none.
+- **Agent hours to build:**
+  - about 4 to 7 for the runner, the baseline, the simple project, the cap and the watchdog (layers 1 and 4);
+  - about 5 to 8 more for the fault and promotion tooling, each piece built before the layer that first needs it:
+    restart, full disk and rollback before 5; real CLI cases before 6; send and receipt faults before 9; the
+    recorded day before 10; browser cases before 12; two-core cases before 16; route fixtures before 19;
+  - about one per shadow comparison.
+- **Machines:** one machine's time for the nightly run, and read-only CPU and disk reads on Stable's machines for
+  the shadows.
 
 ## 5. The foundation checkpoint
 
@@ -1181,7 +1297,7 @@ deleted, after:
 - the full six-setup end-to-end run, green (the foundation may be the rebuild's end, so its full run is here);
 - the finish line's numbers measured against the baseline: 250 ms p95 to screen, no message lost or doubled, a red
   dot only when needed, fewer agent turns and tokens per task;
-- some days on Insiders with no rollback, the synthetic workload's failures fixed or filed, and every foundation
+- 48 healthy hours on the exact Insiders tag, every use case passed by its gates, and every foundation
   layer's shadow clean ([Proving it in Insiders](#proving-it-in-insiders)).
 
 The Assistant makes the move when all three hold, and announces it to the developer with the numbers (#850: "Stable's
@@ -1311,6 +1427,10 @@ Where specs or issues disagreed, the developer's decisions won. Each settled her
     through the foundation, way B by its conditions at the checkpoint).
 16. **The headless primitives.** An earlier draft of this plan picked React Aria Components; the web research
     picks Base UI. Base UI wins ([The web app](#the-web-app)).
+17. **How Shepherdr is proven.** The proving research proposed scripted agents, a model-free soak and a staged plan
+    limit; the developer decided real use of real (cheap) models on a simple real project, through the use cases,
+    with fakes only in a module's own unit tests. The developer's direction wins
+    ([Proving it in Insiders](#proving-it-in-insiders)).
 
 ## Not proven here
 

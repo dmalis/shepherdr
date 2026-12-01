@@ -1373,12 +1373,12 @@ read-only: Needs step 1 (rebuild.md's layer 3a) and the settings declaration (la
 changes anything anyone sees. Each can be checked against today's answers before any reader or caller
 moves. And everything else reads one of them.
 
-| Lane | In order | Its files | Why this order |
+| Lane | Its modules and steps | Its files | What its steps depend on |
 |---|---|---|---|
-| **A. What the person sees** | Needs step 1 (the rule, the record, `needsOf` as an adapter), then step 2 (readers) | `web/shared/needs.ts` and the readers, all TypeScript | The person's ask; the run's wrong cards are its readers |
-| **B. The engine's decisions** | Split first; the settings declaration and `effective`; the Review ledger; the Merge gate with `merged(t)` | `settings.py`, the review files, `landing.py`, `merge_guard.py` and the holds' files | Each reads the one before: the ledger's `allowed`, the gate's `covers_head` |
-| **C. The communication core** | communication.md's [slices, in its build order's rows](communication.md#build-order): the kinds file, Agent state from events, alerts as rows; then Delivery (the outbox, the send gate, conversations and `settle`, the page, other machines). Then the Start gate's holds | communication.md names them | The Start gate needs "did it start" and "is the machine busy". Its first slice, the start intent, needs neither and follows the split in lane B |
-| **Then, where the lanes meet** | Needs step 3 (the sources raise and clear); Needs steps 4 and 5 with the status rule; the settings' write side and its card; then communication.md's slice 13 (settings travel) | `needs.py`, one line in each source | Each source's module is rebuilt by then, and a question has one way to travel |
+| **A. What the person sees** | Needs step 1 (the rule, the record, `needsOf` as an adapter) and step 2 (readers) | `web/shared/needs.ts` and the readers, all TypeScript | Readers need the rule first. The person's ask; the run's wrong cards are its readers |
+| **B. The engine's decisions** | The split; the settings declaration and `effective`; the Review ledger; the Merge gate with `merged(t)` | `settings.py`, the review files, `landing.py`, `merge_guard.py` and the holds' files | The ledger reads the declaration (`allowed`); the gate reads the ledger (`covers_head`) |
+| **C. The communication core** | communication.md's [slices](communication.md#build-order): the kinds file, Agent state from events, alerts as rows, Delivery (the outbox, the send gate, conversations and `settle`, the page, other machines), and the Start gate's holds | communication.md names them | The Start gate's holds need "did it start" and "is the machine busy" (Agent state); its first slice, the start intent, needs neither, only the split in lane B |
+| **Where the lanes meet** | Needs step 3 (the sources raise and clear); Needs steps 4 and 5 with the status rule; the settings' write side and its card; communication.md's slice 13 (settings travel) | `needs.py`, one line in each source | Each needs its source's module rebuilt, and one way for a question to travel |
 
 **Why the lanes' steps depend on each other** (when each is built is rebuild.md's; this keeps only the reasons,
 which rebuild.md's order follows):

@@ -784,8 +784,9 @@ technology. It is one rule and one small store.
     waits for a save in progress. A settle commits either wholly before the revocation is saved, or after it under
     the new value, or is refused. **From the moment the revocation is saved, no settle goes through under the old
     switch:** "enforced at save" holds for the authority keys as for every other.
-  - Until row 13 builds Settings' `change`, today's settings writer saves these keys outside the boundary, and a
-    settle racing a save may still pass under the old value. Row 13 closes that and proves the race.
+  - **The boundary for these keys comes before settlement is switched on** (rebuild.md, layer 10): every writer of
+    the authority keys goes through it, the settings sync included, and the receiving machine fences an older
+    peer's raw whole-file write. Row 13 (layer 17) extends the same `change` to every other key.
 
 - **Not event sourcing.** The records are the truth, and the log beside them is only for waking and catching up.
   Throw the log away and the product still works: that is the test that it is a hint. Event sourcing as the system
