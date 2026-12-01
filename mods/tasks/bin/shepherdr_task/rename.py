@@ -1030,8 +1030,9 @@ def agents_pass(home=None):
             _try(c, tried, k["address"])
             # an Assistant: started again beside itself on its own conversation, NOTE its first message, as the app's
             # own restart does (service/restart.sh: same tab and chat, the old one ends)
-            ok = restart_assistant_resumed(c, k)
-            out.append(f"Assistant {k['address']}: {'restarted on its conversation' if ok else 'not restarted (not tried again)'}")
+            why = []
+            ok = restart_assistant_resumed(c, k, why=why)
+            out.append(f"Assistant {k['address']}: {'restarted on its conversation' if ok else 'not restarted (not tried again)' + (': ' + why[-1] if why else '')}")
     if out:
         with open(os.path.join(c.state, "rename.log"), "a") as f:
             for line in out:
@@ -1063,25 +1064,35 @@ def _try(c, tried, who):
     _write(path, json.dumps(j, indent=2) + "\n")
 
 
-def restart_assistant_resumed(c, k):
+def restart_assistant_resumed(c, k, why=None):
     """An idle Assistant restarted on its own conversation (its shepherdr.resume record) with NOTE first, through
-    service/restart.sh beside the installed service. -> whether it did."""
+    service/restart.sh beside the installed service. -> whether it did. why: a list the reason it didn't goes on.
+    dmalis/shepherdr#754: its provider's stop holds it, read here and again by restart.sh right before its start
+    (SHEPHERDR_RESTART_GATE: shepherdr-task _log-stop there; one that can't be read holds it too)."""
     from .revive import read_record, resume_argv
     rec = read_record(k) or {}
     labels = k.get("labels") or {}
     if not rec.get("session") or rec.get("kind") not in ("claude", "codex") or not isinstance(rec.get("argv"), list):
         return False
+    from .launch_gate import log_stop
+    held = log_stop(rec["kind"], rec.get("log"))
+    if held:
+        (why if why is not None else []).append(held)
+        return False  # only the person starts it again
     script = c.p(".local", "share", NEW, "service", "restart.sh")
     if not os.path.isfile(script):
         return False
     argv = resume_argv(rec["kind"], [modern(str(a)) for a in rec["argv"]], rec["session"], NOTE)
     env = {**c.env, "HC_SESSION": c.session, f"{NEW.upper()}_RESTART_RESUME": "1", f"{NEW.upper()}_RESTART_WHEN_IDLE": "1",
-           f"{NEW.upper()}_RESTART_CHAT": labels.get(f"{NEW}.chat") or ""}
+           f"{NEW.upper()}_RESTART_CHAT": labels.get(f"{NEW}.chat") or "", f"{NEW.upper()}_RESTART_GATE": "1",
+           f"{NEW.upper()}_RESTART_GATE_KIND": rec["kind"], f"{NEW.upper()}_RESTART_GATE_LOG": rec.get("log") or ""}
     try:
         r = subprocess.run(["bash", script, k["address"], json.dumps(argv)], env=env, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, universal_newlines=True, timeout=120, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return False
+    if r.returncode != 0 and why is not None and (r.stderr or "").strip():
+        why.append(r.stderr.strip().splitlines()[-1][:200])
     return r.returncode == 0 and bool(r.stdout.strip())
 
 

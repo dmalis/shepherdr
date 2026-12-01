@@ -31,7 +31,7 @@ class Fixing(Triaged):
         self.base.setdefault("everywhere", {}).setdefault("tasks", {})["mode"] = "here"
         self.settings(self.base)
         self.launched = []
-        launched = lambda s, t, argv, space, message=None, parent=None, resume=None, role=None, setup=None: \
+        launched = lambda s, t, argv, space, message=None, parent=None, resume=None, role=None, setup=None, **kw: \
             self.launched.append(t["id"]) or {"address": f"t{t['id']}", "name": s.name(t)}
         for name, value in [("launch", launched), ("setup_for", lambda *a, **k: None),
                             ("reviewer_pick", lambda *a, **k: None), ("brief", lambda *a, **k: "brief"),

@@ -30,6 +30,7 @@ if [[ "$old" == */* ]]; then
   [ -n "${SHEPHERDR_RESTART_RESUME:-}" ] && envs+=(--env "SHEPHERDR_RESTART_RESUME=1")
   [ -n "${SHEPHERDR_RESTART_WHEN_IDLE:-}" ] && envs+=(--env "SHEPHERDR_RESTART_WHEN_IDLE=1")
   [ -n "${SHEPHERDR_RESTART_FRESH:-}" ] && envs+=(--env "SHEPHERDR_RESTART_FRESH=1")
+  [ -n "${SHEPHERDR_RESTART_GATE:-}" ] && envs+=(--env "SHEPHERDR_RESTART_GATE=1" --env "SHEPHERDR_RESTART_GATE_KIND=${SHEPHERDR_RESTART_GATE_KIND:-}" --env "SHEPHERDR_RESTART_GATE_LOG=${SHEPHERDR_RESTART_GATE_LOG:-}")
   # its own say on why it didn't (#980: a silent exit there read only as "It didn't restart"), kept apart from hc's
   errf=$(mktemp "${TMPDIR:-/tmp}/shepherdr-restart.XXXXXX")
   out=$(hc exec --on "$on" --stdin --timeout 300 ${envs[@]+"${envs[@]}"} -- bash -s "$here" "$argv" <"$0" 2>"$errf")
@@ -154,6 +155,15 @@ own=""
 [ -z "$argv" ] && [ "$role" = coordinator ] && own=$(awk '/^---[[:space:]]*$/ {f++; next} f == 1 && sub(/^command:[ \t]*/, "") {print; exit}' "$tpl" 2>/dev/null)
 # argv's words into cmd. A read loop, not mapfile: macOS's /bin/bash is 3.2, which has no mapfile (#736).
 argv_cmd() { local a; cmd=(); while IFS= read -r a; do cmd+=("$a"); done < <(jq -r '.[]' <<<"$argv"); }
+# dmalis/shepherdr#754: a gated restart (SHEPHERDR_RESTART_GATE, rename's: not the person's own) reads its agent's
+# provider stop again right here, before its start; one there, or no way to read it, and nothing starts (fail
+# closed): the old one runs on, and the words say why
+if [ -n "${SHEPHERDR_RESTART_GATE:-}" ]; then
+  st=$(command -v shepherdr-task 2>/dev/null) || st="$HOME/.local/bin/shepherdr-task"
+  gate=$([ -x "$st" ] && "$st" _log-stop --kind "${SHEPHERDR_RESTART_GATE_KIND:-}" --log "${SHEPHERDR_RESTART_GATE_LOG:-}" 2>&1) || {
+    [ -n "$gate" ] || gate="The stop of its provider could not be read, so it was not started."
+    echo "$gate" | tail -n 1 | sed "s/^shepherdr-task: //" >&2; exit 1; }
+fi
 if [ -n "${SHEPHERDR_RESTART_RESUME:-}" ] && [ -n "$argv" ]; then
   argv_cmd
   [ ${#cmd[@]} -gt 0 ] || exit 1

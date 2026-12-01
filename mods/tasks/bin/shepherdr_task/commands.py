@@ -547,16 +547,18 @@ class Held(Fail):
     """begin()'s `hold` said no right before its agent's launch: the task waits in the queue again, as it was."""
 
 
-def begin(s, t, argv, space, parent=None, hold=None):
+def begin(s, t, argv, space, parent=None, hold=None, by=None, pressed=None):
     """Starts the task's first agent. Returns its record. hold: for an automatic start, read right before the agent is
     launched, after its folder and worktree are made (dmalis/shepherdr#754: a provider's stop logged meanwhile): words
-    put the task back in the queue, its plan kept, and raise Held with them."""
+    put the task back in the queue, its plan kept, and raise Held with them. by, pressed: the person's own action that
+    releases a provider's stop for this launch (launch_gate); the gate reads the stop again after the brief too, and a
+    refusal there puts the task back the same way."""
     from .triage import start_refusal
     no = start_refusal(s, t)  # a queued run of Triage's schedule: its Pause and plugin hold when it starts (#235)
     if no:
         raise Fail(no)
     from .queue_stall import before_start, put_back
-    before, plan = (before_start(t), {"argv": argv, "space": space, "parent": parent}) if hold else (None, None)
+    before, plan = before_start(t), ({"argv": argv, "space": space, "parent": parent} if t.get("state") == "queued" or hold else None)
     reviewer_pick(s, t, space)
     t["state"], t["started"] = "running", now()
     # Its brief teaches `reviewed`: ready waits for a review of its final commit (review_refusal).
@@ -586,7 +588,21 @@ def begin(s, t, argv, space, parent=None, hold=None):
         t["queued_at"] = t.get("queued_at") or now()
         s.dirty = True
         raise Held(why)
-    return launch(s, t, argv, space, brief(s, t, parent, space, argv), parent=parent, setup=setup)
+    from .launch_gate import Refused
+    try:
+        # dmalis/shepherdr#754: the gate reads the stop again inside launch(), after the brief is written
+        return launch(s, t, argv, space, brief(s, t, parent, space, argv), parent=parent, setup=setup, by=by, pressed=pressed)
+    except Refused as e:
+        said = {k: t[k] for k in ("attention", "attention_at") if k in t}
+        put_back(t, before)
+        if plan:
+            t["state"], t["queue"] = "queued", before.get("queue") or plan
+            t["queued_at"] = t.get("queued_at") or now()
+        t.update(said)  # its row says why, and since when (launch_gate.refuse)
+        s.dirty = True
+        held = Held(str(e))
+        held.save_store = True  # a command's store keeps the refusal on its row (Store.__exit__)
+        raise held
 
 
 def tilde(p):
@@ -648,7 +664,9 @@ def cmd_start(args):
         if t["state"] == "done":
             raise Fail(f"{s.name(t)} is done. Reopen it first.")
         unarchive(s, t)  # dmalis/shepherdr#706: a start puts it back to work, so back in its list (archived, it never starts)
-        if t.pop("stop_hold", None):  # dmalis/shepherdr#754: the person's own start lifts its removed schedule's stop
+        from . import launch_gate  # dmalis/shepherdr#754: only the person's own start lifts a provider's stop
+        by = launch_gate.by_person("start", args)
+        if by and t.pop("stop_hold", None):
             t.pop("attention", None)
             t.pop("attention_at", None)
             s.dirty = True
@@ -703,7 +721,7 @@ def cmd_start(args):
             s.dirty = True
             v = view(s, t)
         else:
-            a = begin(s, t, argv, space, parent)
+            a = begin(s, t, argv, space, parent, by=by)
             v = view(s, t)
     # The scheduler starts queued tasks and tells the Assistant its tasks' news.
     try:
@@ -2094,6 +2112,7 @@ def move_task(args):
         if os.path.realpath(loc["folder"]) == os.path.realpath(s.loc["folder"]):
             raise Fail(f"{s.name(t)} is already in {s.loc['folder']}.")
         old_ref, old_prefix, old_id = s.ref(t), s.prefix, t["id"]
+        held_by_stop(s, t)  # dmalis/shepherdr#754: its schedule stays here; a stop that holds it goes with it
         # dmalis/shepherdr#54: this list stays held while it moves, and it leaves only once its copy is saved there, so
         # what waits for it never finds it gone (a queued task would take that as removed and start), and nothing
         # here starts it meanwhile.
@@ -2112,6 +2131,19 @@ def move_task(args):
                 s.loc["folder"], loc["folder"])
     args.folder, args.id, args.move_to = loc["folder"], str(new_id), None
     return old_ref
+
+
+def held_by_stop(s, t):
+    """A run of a schedule whose provider's stop holds it, read now, about to leave its schedule's list: the stop goes
+    with it (`stop_hold`, as provider_stop.carry keeps one), so it starts there only when the person starts it."""
+    from . import provider_stop
+    from .launch_gate import schedule_of
+    from .tick import launch_held
+    a = schedule_of(s, t)
+    if a and not t.get("stop_hold") and launch_held(s, a, provider_stop.pressed_on(s, a, t)):
+        t["stop_hold"] = {"words": provider_stop.words(a), "schedule": a.get("title"), "at": (provider_stop.of(a) or {}).get("at")}
+        t["attention"], t["attention_at"] = f"{provider_stop.words(a)}, and it moved away from its schedule: it waits for you to start it.", now()
+        s.dirty = True
 
 
 def move_into(t, loc, old_ref, old_prefix):
@@ -2289,10 +2321,15 @@ def last_agent(t):
     return t["agents"][-1] if t["agents"] else None
 
 
-def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None, nudge=None, hold_first=False):
+def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None, nudge=None, hold_first=False, by=None):
     """Starts an agent for the task: the last agent's own session when it's the same kind of agent
     and the session is known; else a fresh one with a handoff. `message` goes after either; `nudge`
-    is a resumed session's first message when no `message` is given (a handoff needs none)."""
+    is a resumed session's first message when no `message` is given (a handoff needs none). by: the person's own
+    action (launch_gate.by_person): without it, a provider's stop of its last agent refuses the start (Refused),
+    nothing changed, read here and again right before its process starts."""
+    if not by:
+        from .launch_gate import check_task
+        check_task(s, t)  # dmalis/shepherdr#754: before its stopped marks go and its kept messages are taken
     unarchive(s, t)
     if clear_stopped(t):  # a restart: no longer stopped
         s.dirty = True
@@ -2307,7 +2344,8 @@ def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None
     try:
         first = message or (nudge if kept else None)
         out = _start_again(s, t, space, key, argv_json, "\n\n".join(x for x in (first, kept) if x) or None, parent, nudge,
-                           **({"hold_first": True} if hold_first else {}))  # only when set: callers and fakes of the 8-argument shape keep working
+                           **({"hold_first": True} if hold_first else {}),  # only when set: callers and fakes of the 8-argument shape keep working
+                           **({"by": by} if by else {}))
     except BaseException:
         put_back(s.key(t), taken)  # kept again, as they were, for the next start
         raise
@@ -2343,7 +2381,7 @@ def restart_argv(s, t, space, key, argv_json):
     return argv
 
 
-def _start_again(s, t, space, key, argv_json, message, parent, nudge, hold_first=False):
+def _start_again(s, t, space, key, argv_json, message, parent, nudge, hold_first=False, by=None):
     prev = last_agent(t)
     parent = parent_for(parent or (prev or {}).get("parent"), space)
     argv = restart_argv(s, t, space, key, argv_json)
@@ -2355,14 +2393,14 @@ def _start_again(s, t, space, key, argv_json, message, parent, nudge, hold_first
     if res:
         first = "\n\n".join(x for x in (message or nudge, held) if x) or None
         if hold_first:
-            return _first_held(s, t, launch(s, t, argv, space, None, parent=parent, resume=res), first), True
-        return launch(s, t, argv, space, first, parent=parent, resume=res), True
+            return _first_held(s, t, launch(s, t, argv, space, None, parent=parent, resume=res, by=by), first), True
+        return launch(s, t, argv, space, first, parent=parent, resume=res, by=by), True
     message = "\n\n".join(x for x in (message, held) if x) or None
     text = handoff(s, t, prev, parent, argv) + (("\n\n" + message) if message else "")
     t["review_gate"] = True
     if hold_first:
-        return _first_held(s, t, launch(s, t, argv, space, None, parent=parent), text), False
-    return launch(s, t, argv, space, text, parent=parent), False
+        return _first_held(s, t, launch(s, t, argv, space, None, parent=parent, by=by), text), False
+    return launch(s, t, argv, space, text, parent=parent, by=by), False
 
 
 def _first_held(s, t, a, text):
@@ -2389,6 +2427,9 @@ def cmd_resume(args):
             raise Fail(f"{s.name(t)} still has an agent ({live[0]['address']}). Use switch to replace it.")
         if t["state"] in ("todo", "scheduled", "queued"):
             raise Fail(f"{s.name(t)} hasn't started. Use start.")
+        from . import launch_gate  # dmalis/shepherdr#754: an agent's resume never lifts a provider's stop
+        by = launch_gate.by_person("resume", args)
+        launch_gate.check_first(s, t, by)
         space = bare(args.space) if args.space else (t.get("space") or default_space())
         if t["state"] == "done" and t.get("merged"):
             t["ended_at"] = now()  # dmalis/shepherdr#48: its change merged: it stays done, its agent left to run
@@ -2399,7 +2440,7 @@ def cmd_resume(args):
         from .reviewers import carried_on
         carried_on(t)   # dmalis/shepherdr#741: their resume lifts a Stop's hold on a review wake
         from .ask_closed import marked  # dmalis/shepherdr#653: Herdr's own words, never someone writing to an open ask
-        a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=marked(RESUME_NUDGE))
+        a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=marked(RESUME_NUDGE), by=by)
         # #1022: the old agent's terminal, its plain shell left (with the status it last reported when
         # it died mid-turn), kept counting as the task's agent: it goes, as switch ends the one it replaces.
         for address in gone:
@@ -2434,6 +2475,9 @@ def cmd_switch(args):
         when_idle = getattr(args, "when_idle", False)
         if when_idle and ((old or {}).get("status") or {}).get("state") in ("working", "blocked"):
             raise Fail("Wait for this turn to finish, then update.")
+        from . import launch_gate  # dmalis/shepherdr#754: never another agent after a stop; refused before the old one ends
+        by = launch_gate.by_person("switch", args)
+        launch_gate.check_first(s, t, by)
         labels = (old or {}).get("labels") or {}
         # A given --space wins: the task moves there (#837); else the old agent's own space.
         space = ((bare(args.space) if args.space else None) or labels.get("shepherdr.task.space") or labels.get("shepherdr.space")
@@ -2462,7 +2506,7 @@ def cmd_switch(args):
         pause = None if note or t.get("stopped_by") != "you" else {k: t[k] for k in ("stopped_by", "stopped_why", "stopped_at") if k in t}
         try:
             a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=note,
-                                     nudge=None if when_idle or pause else SWITCH_NUDGE, hold_first=bool(pause))
+                                     nudge=None if when_idle or pause else SWITCH_NUDGE, hold_first=bool(pause), by=by)
             if pause:
                 t.update(pause, stopped_turns={})
                 s.dirty = True
@@ -2519,7 +2563,9 @@ def tell(s, t, msg, args, person=False):
             return live[-1]["address"], False
         # SHEP-324: its agent exited just now (a plain shell in front): never typed there; it starts again with it
     space = bare(args.space) if getattr(args, "space", None) else (t.get("space") or default_space())
-    a, _ = start_again(s, t, space, getattr(args, "agent", None), getattr(args, "argv", None), message=msg)
+    from .launch_gate import by_person  # dmalis/shepherdr#754: only the person's own words lift a provider's stop
+    a, _ = start_again(s, t, space, getattr(args, "agent", None), getattr(args, "argv", None), message=msg,
+                       by=by_person("write", args) if person else None)
     return a["address"], True
 
 

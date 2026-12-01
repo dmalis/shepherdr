@@ -140,7 +140,14 @@ def held(a, pressed=None):
 def pressed_on(s, a, t):
     """The stop id the person's Run now for queued run t was pressed on, or None (not a Run now, or none was open)."""
     ref = s.ref(t)
-    return next((r.get("stop") for r in reversed(a.get("runs") or []) if r.get("task") == ref and r.get("why") == "run now"), None)
+    return unused(t, next((r.get("stop") for r in reversed(a.get("runs") or [])
+                           if r.get("task") == ref and r.get("why") == "run now"), None))
+
+
+def unused(t, sid):
+    """A Run now's stop id while it's still unused, else None. It lets one launch of run t past that stop: once one went
+    past it (`run_now`, launch_gate.check_task), no later launch of t can use it again."""
+    return None if sid and (t.get("run_now") or {}).get("stop") == sid else sid
 
 
 def waiting(s, a):
@@ -150,7 +157,15 @@ def waiting(s, a):
 
 def carry(s, a, at):
     """The schedule is removed while its provider's stop holds: each run of it that waits keeps the stop (`stop_hold`),
-    so none starts on its own; the person's own start of one lets it go (cmd_start). Returns how many."""
+    so none starts on its own; the person's own start of one lets it go (cmd_start). Returns how many.
+    With no stop yet, each run that waits keeps the runs of it still at work (`stop_source`): a stop one of them logs
+    later holds it as the schedule would have (launch_gate.source_stop)."""
+    sources = [u["id"] for u in s.data.get("tasks") or []
+               if a and u.get("automation") == a.get("id") and u.get("agents") and u.get("state") not in ("queued", "done")]
+    if sources and not of(a):
+        for t in waiting(s, a):
+            t["stop_source"] = sources
+            s.dirty = True
     runs = waiting(s, a) if of(a) else []
     for t in runs:
         t["stop_hold"] = {"words": words(a), "schedule": a.get("title"), "at": (of(a) or {}).get("at")}

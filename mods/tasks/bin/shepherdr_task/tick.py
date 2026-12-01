@@ -645,6 +645,12 @@ def tick_turn(s, report):
         if stop_holds(s, schedules.get(t.get("automation")), t) or t.get("stop_hold") \
                 or t.get("archived"):  # dmalis/shepherdr#54: archived, it waits
             continue
+        if t.get("stop_source"):  # dmalis/shepherdr#754: a run of its removed schedule stopped by its provider since
+            from .launch_gate import noted, source_stop
+            why = source_stop(s, t["stop_source"])
+            if why:
+                noted(s, t, why)
+                continue
         waits = bool(waiting_for(s, t))
         # dmalis/shepherdr#706: another folder's read while one here waits too, so one there that can't start is
         # seen; another machine's is asked after the starts, the lock let go (queue_stall.prefetch_ext, tick_store)
@@ -959,6 +965,12 @@ def gone_cut(s, t):
 
 def last_cut(s, t):
     """gone_cut's (by, why), and the id of the log's line it is read from ((None, None) without a provider's stop)."""
+    cut = restricted_cut(s, t)
+    return (cut_stop(cut), cut.get("id")) if cut else (None, None)
+
+
+def restricted_cut(s, t):
+    """The provider's stop t's newest agent's log ends on (provider_cut's {id, text, at...}), or None."""
     last = (t.get("agents") or [None])[-1] or {}
     log = last.get("log")
     if not log and last.get("session"):
@@ -970,7 +982,7 @@ def last_cut(s, t):
         log = agent_log(t)
     cut = provider_cut(log) if log else None
     stop = cut_stop(cut) if cut else None
-    return (stop, cut.get("id")) if stop and provider_stop.restricted(*stop) else (None, None)
+    return cut if stop and provider_stop.restricted(*stop) else None
 
 
 def noted_cut(s, t, stop):
@@ -984,12 +996,27 @@ def noted_cut(s, t, stop):
 def renewed_stop(s, t):
     """dmalis/shepherdr#754: run t already stopped by its provider, and its log now ends on a later provider line than
     the one noted (`stopped_cut`; the same words too): a new stop on its schedule, so a Run now pressed on the earlier
-    one waits again. The first line seen is only noted."""
-    stop, cid = last_cut(s, t)
+    one waits again. With no line noted yet (an older list's stop), the line counts as a stop that is still open,
+    never as a baseline: while its schedule's stop is open it is only noted (that stop holds), and once the person
+    lifted it (or no Resume of it is known), a line from after their Resume (or of unknown time) is a new stop."""
+    cut = restricted_cut(s, t)
+    cid = cut.get("id") if cut else None
     if not cid or t.get("stopped_cut") == cid:
         return
+    stop = cut_stop(cut)
     seen, t["stopped_cut"] = t.get("stopped_cut"), cid
     s.dirty = True
+    if not seen:
+        a = next((x for x in s.data.get("automations") or [] if t.get("automation") and x.get("id") == t["automation"]), None)
+        if a and provider_stop.of(a):
+            # a line read for the first time while the stop is open: no list noted which line the stop was, so it can't
+            # be told apart from a newer one: it renews the stop's id (fail closed). A Run now or Resume pressed on the
+            # earlier id is refused and says so (fire, space_resume.resume); the person's next press is on this one
+            provider_stop.adopt(a)
+            pause_restricted_schedule(s, t, *stop)
+            return
+        lifted = (a or {}).get("stop_lifted")
+        seen = a and not provider_stop.of(a) and (not lifted or cut.get("at") is None or cut["at"] > lifted)
     if seen:
         t["stopped_by"], t["stopped_why"] = stop
         t["stopped_at"] = now()

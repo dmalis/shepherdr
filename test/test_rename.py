@@ -749,7 +749,7 @@ class NeverRevived(unittest.TestCase):
         with mock.patch.object(rename, "test_world", return_value=False), \
                 mock.patch.object(rename, "Ctx", lambda *a, **kw: self.c), \
                 mock.patch.object(base, "run", run), mock.patch.object(agents, "agent_running", return_value=True), \
-                mock.patch.object(rename, "restart_assistant_resumed", lambda c, k: assistants.append(k["address"]) or True):
+                mock.patch.object(rename, "restart_assistant_resumed", lambda c, k, why=None: assistants.append(k["address"]) or True):
             rename.agents_pass(self.home)
         self.assertEqual(sorted(switched), ["1", "6"])   # never 2, 7 (done), 3 (stopped), 4 (archived), 5 (accepted)
         self.assertEqual(assistants, ["ta"])
@@ -768,6 +768,30 @@ class NeverRevived(unittest.TestCase):
         self.terminals.pop()   # the Assistant restarted
         self.assertEqual(rename.migrate(home=self.home, state=self.state, store=self.store, hc=fake_hc(self.terminals, []),
                                         cli=lambda *a, **k: (1, ""))["restart"], 0)
+
+    def test_gate_an_assistants_resumed_restart_is_read_again_right_before_its_start(self):
+        """dmalis/shepherdr#754: rename's restart isn't the person's: restart.sh reads its provider stop again right
+        before the start (SHEPHERDR_RESTART_GATE, its kind and log), and the reason it didn't start reaches rename's line."""
+        from unittest import mock
+        from shepherdr_task import revive
+        log = os.path.join(self.home, "s1.jsonl")
+        open(log, "w").close()
+        script = self.c.p(".local", "share", rename.NEW, "service", "restart.sh")
+        os.makedirs(os.path.dirname(script), exist_ok=True)
+        open(script, "w").close()
+        seen = {}
+
+        def run(argv, env=None, **kw):
+            seen.update(env or {})
+            return subprocess.CompletedProcess(argv, 1, "", "Stopped by Claude Code's plan limit since Sun 10:01.\n")
+        rec = {"kind": "claude", "session": "s1", "argv": ["claude"], "log": log}
+        why = []
+        with mock.patch.object(revive, "read_record", return_value=rec), mock.patch.object(rename.subprocess, "run", run):
+            ok = rename.restart_assistant_resumed(self.c, {"address": "ta", "labels": {}}, why=why)
+        self.assertFalse(ok)
+        self.assertEqual((seen.get("SHEPHERDR_RESTART_GATE"), seen.get("SHEPHERDR_RESTART_GATE_KIND"),
+                          seen.get("SHEPHERDR_RESTART_GATE_LOG")), ("1", "claude", log))
+        self.assertEqual(why, ["Stopped by Claude Code's plan limit since Sun 10:01."])
 
     def test_an_old_journal_without_the_count_restarts_nothing(self):
         from unittest import mock

@@ -583,6 +583,58 @@ class CarryOver(unittest.TestCase):
         self.assertEqual(co.carry_over()["agents"], [])
         self.assertEqual(len(self.runs()), n)
 
+    def test_gate_an_agent_its_provider_stopped_is_never_moved_and_started_again(self):
+        """dmalis/shepherdr#754: its own log ends on its plan's limit: moving it would start it again (launch_gate)."""
+        co = self.co
+        log = os.path.join(self.dir, "bbb.jsonl")
+        with open(log, "w") as f:
+            f.write(json.dumps({"type": "assistant", "isApiErrorMessage": True, "uuid": "u1", "timestamp": "2026-11-22T10:01:00Z",
+                                "error": "", "apiErrorStatus": 0,
+                                "message": {"content": [{"type": "text", "text": "You've hit your usage limit · resets 3pm"}]}}) + "\n")
+        self.agent("t2", {"shepherdr.task": "shop#3"}, status="done", session=None)
+        self.terms[co.OLD_SESSION]["t2"]["labels"]["shepherdr.resume"] = json.dumps(
+            {"kind": "claude", "session": "bbb", "argv": ["claude", "--model", "opus"], "log": log})
+        out = co.carry_over()
+        row = next(x for x in out["agents"] if x["address"] == "t2")
+        self.assertEqual(self.runs(), [], "an agent its provider stopped was ended and started again")
+        self.assertEqual(row["state"], "waiting")
+        self.assertIn("plan limit", row["why"])
+
+    def test_gate_a_stop_logged_while_it_is_ended_holds_its_start_and_its_retry(self):
+        """dmalis/shepherdr#754: its log is read again right before each start, the retry without its name too: a limit
+        logged while it was ended (or between the two starts) starts nothing, and the row says so."""
+        co = self.co
+        limit = json.dumps({"type": "assistant", "isApiErrorMessage": True, "uuid": "u1", "timestamp": "2026-11-22T10:01:00Z",
+                            "error": "", "apiErrorStatus": 0,
+                            "message": {"content": [{"type": "text", "text": "You've hit your usage limit · resets 3pm"}]}}) + "\n"
+        inner = co.hc_in
+        for when in ("kill", "run"):
+            with self.subTest(when=when):
+                self.terms[co.OLD_SESSION].clear()
+                self.terms[co.SESSION].clear()
+                self.hc_calls.clear()
+                log = os.path.join(self.dir, f"{when}.jsonl")
+                open(log, "w").close()
+                self.agent("t2", {"shepherdr.task": "shop#3"}, session=None)
+                self.terms[co.OLD_SESSION]["t2"]["labels"]["shepherdr.resume"] = json.dumps(
+                    {"kind": "claude", "session": "bbb", "argv": ["claude", "--model", "opus"], "log": log})
+
+                def hc_in(session, *args, timeout=60, when=when, log=log):
+                    if args[0] == when and not (when == "run" and "--name" not in args):
+                        with open(log, "a") as f:
+                            f.write(limit)
+                        if when == "run":
+                            self.hc_calls.append((session, list(args)))
+                            return 1, "", "that name is taken"   # its name taken there: the retry without it follows
+                    return inner(session, *args, timeout=timeout)
+                with self.mock.patch.object(co, "hc_in", hc_in):
+                    out = co.carry_over()
+                row = next(x for x in out["agents"] if x["address"] == "t2")
+                self.assertEqual(self.terms[co.SESSION], {}, "an agent its provider stopped meanwhile was started again")
+                self.assertEqual(row["state"], "held")
+                self.assertIn("plan limit", row["why"])
+                self.assertIn("only you start it again", row["why"])
+
     def test_an_agent_at_work_or_already_in_shepherdrs_session_is_left_and_said(self):
         co = self.co
         self.agent("t1", {"shepherdr.task": "shop#3"}, status="working")

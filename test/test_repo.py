@@ -833,3 +833,106 @@ class TerminalAndScreenInMenus(unittest.TestCase):
     def test_no_voice_button_in_the_header(self):
         # the voice call's button is the message box's round button (SHEP-363)
         self.assertNotIn('reg.header.push', self.src('voice'))
+
+
+class OneLaunchGate(unittest.TestCase):
+    """dmalis/shepherdr#754: shepherdr_task/launch_gate.py is the one place an agent starts without the person's own action
+    in that moment, so a provider's plan-limit stop is read fresh, right before every such start, in one place.
+
+    Every `hc run` in the shipped code (and the fork's own tools) is pinned here, by file and count, with why it is
+    allowed: it goes through the gate, it starts no agent, or it is the person's own action. A new `hc run` anywhere,
+    or one more in a pinned file, fails this test until it goes through launch_gate (launch_gate.start, task_start or
+    assistant_start) and is pinned here with its reason."""
+
+    GATED = "through launch_gate"
+    # (file, count) -> why it may say `hc run`
+    ALLOWED = {
+        ("mods/tasks/bin/shepherdr_task/launch.py", 1): GATED + ".task_start: every worker start by launch()",
+        ("mods/tasks/bin/shepherdr_task/revive.py", 1): GATED + ".assistant_start: an Assistant's reboot, news or peer "
+                                                        "restart",
+        ("mods/tasks/bin/shepherdr_task/carry_over.py", 1): GATED + ".start, its log read again before each start (the retry too): carry-over's move to "
+                                                            "Shepherdr's session",
+        ("mods/tasks/bin/shepherdr_task/review_records.py", 2): GATED + ".task_start: the reviewer's start; the other is "
+                                                                "the command shown on its row (shown_command), never run",
+        ("mods/tasks/bin/shepherdr_task/scheduler.py", 1): "the scheduler, Shepherdr's own loop: no agent",
+        ("mods/tasks/bin/shepherdr_task/held_there.py", 1): "the scheduler on another machine: no agent",
+        ("mods/tasks/bin/shepherdr_task/link.py", 1): "an action's job (shepherdr-task --detach): no agent",
+        ("service/shells.ts", 1): "the person's own shell in a task's folder: no agent",
+        ("service/actions.ts", 1): "the person's own message starting their space's Assistant",
+        ("service/spaces.ts", 1): "the person's own New space starting its Assistant",
+        ("service/restart.sh", 3): "the person's own Restart; rename's resumed restart is gated in it "
+                                   "(SHEPHERDR_RESTART_GATE: shepherdr-task _log-stop right before any start)",
+        ("fork/sync/watchdog.py", 1): "the install watchdog's alert: shepherdr-task alert, no agent",
+        ("fork/bin/trial", 1): "a throwaway trial's stand-in reviewer (sh -c echo) in its own session: no agent",
+    }
+    TOPS = ("mods", "bin", "hooks", "herdr", "service", "core", "fork/bin", "fork/sync")
+    # an hc run argv in Python or TypeScript: "hc", "run" / ["run", "--bg" / ("run", "--bg"; in shell: hc run at a word
+    CODE = re.compile(r"""["']hc["']\s*,\s*["']run["']|[\[(]\s*["']run["']\s*,\s*["']--bg["']""")
+    SHELL = re.compile(r"(?:^|[\s$(`;|&])hc run\b")
+
+    def found(self):
+        got = {}
+        for top in self.TOPS:
+            for d, dirs, files in os.walk(J(top)):
+                dirs[:] = [x for x in dirs if x not in ("__pycache__", "node_modules", "tests")]
+                for f in files:
+                    path = os.path.join(d, f)
+                    rel = os.path.relpath(path, ROOT)
+                    if re.search(r"\.test\.[tj]s$|\.(md|json|svg|png|pyc|woff2|ico)$", f):
+                        continue
+                    try:
+                        with open(path, encoding="utf-8") as fh:
+                            src = fh.read()
+                    except (UnicodeDecodeError, OSError):
+                        continue
+                    shell = f.endswith(".sh") or src.startswith(("#!/bin/sh", "#!/bin/bash", "#!/usr/bin/env bash"))
+                    n = 0
+                    for line in src.split("\n"):
+                        if line.lstrip().startswith(("#", "//", "*")):
+                            continue  # a comment says it, nothing runs it
+                        n += len((self.SHELL if shell else self.CODE).findall(line))
+                    if n:
+                        got[rel] = n
+        return got
+
+    def test_every_hc_run_is_gated_or_no_agent(self):
+        got = self.found()
+        pinned = {f: n for f, n in self.ALLOWED}
+        self.assertEqual({f: n for f, n in got.items() if pinned.get(f) != n}, {},
+                         "an hc run that isn't pinned in OneLaunchGate.ALLOWED: route an agent's start through "
+                         "launch_gate, or pin it there with why it needs no gate")
+        self.assertEqual({f: n for f, n in pinned.items() if f not in got}, {}, "a pinned hc run is gone: unpin it")
+
+    def test_gated_files_start_through_the_gate(self):
+        for (f, _), why in self.ALLOWED.items():
+            if not why.startswith(self.GATED):
+                continue
+            with open(J(f), encoding="utf-8") as fh:
+                src = fh.read()
+            self.assertIn("launch_gate", src, f)
+            # no direct start of the argv it builds: run(hc_argv ...), hc_in(<session>, "run" | *start ...) or
+            # run(["hc", *base ...)
+            self.assertIsNone(re.search(r"\brun\(\s*hc_argv\b|hc_in\(\s*\w+\s*,\s*(?:\"run\"|\*start\b)|"
+                                        r"\brun\(\s*\[\s*\"hc\"\s*,\s*\*base", src), f)
+
+    def test_the_gate_reads_the_stop_and_starts_only_hc_run(self):
+        with open(J("mods", "tasks", "bin", "shepherdr_task", "launch_gate.py"), encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertIn('argv[:1] != ["run"]', src)
+        self.assertIn("provider_cut", src)
+
+    def test_the_starts_outside_python_read_the_stop_right_before_they_start(self):
+        """Carry-over's starts (its retry too) each carry a fresh refusal, and restart.sh's gated restart reads the stop
+        before any of its starts, which rename asks for."""
+        with open(J("mods", "tasks", "bin", "shepherdr_task", "carry_over.py"), encoding="utf-8") as fh:
+            src = fh.read()
+        starts = re.findall(r"launch_gate\.start\(([^\n]*)", src)
+        self.assertGreaterEqual(len(starts), 2)
+        self.assertTrue(all("refusal=" in s for s in starts), starts)
+        with open(J("service", "restart.sh"), encoding="utf-8") as fh:
+            sh = fh.read()
+        gate = sh.index("_log-stop")
+        first_run = min(m.start() for m in self.SHELL.finditer(sh) if not sh[:m.start()].rsplit("\n", 1)[-1].lstrip().startswith("#"))
+        self.assertLess(gate, first_run, "restart.sh's gate must come before every hc run it makes")
+        with open(J("mods", "tasks", "bin", "shepherdr_task", "rename.py"), encoding="utf-8") as fh:
+            self.assertIn('_RESTART_GATE": "1"', fh.read())
