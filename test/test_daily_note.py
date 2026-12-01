@@ -350,9 +350,10 @@ class SwitchOffer(unittest.TestCase):
         from shepherdr_task import assistant_settings
         rs = {r["key"]: r for r in assistant_settings.rows("demo", {}, self.repo)}
         self.assertEqual(rs["daily_note"]["value"], "on")
-        self.assertIn("never change a switch yourself", rs["switch_offer"]["text"])
+        self.assertIn("never change one yourself", rs["switch_offer"]["text"])
         self.assertIn("Ask me first for", rs["ask_first"]["label"])
-        self.assertEqual(rs["vision_changes"]["value"], "accept")
+        self.assertNotIn("vision_changes", rs)   # the vision's own part of the note says it (vision.assistant_part)
+        self.assertEqual(rs["not_green"]["text"].split(" (")[0], "Shepherdr decides")
         off = {r["key"]: r for r in assistant_settings.rows("demo", {"everywhere": {"tasks": {"daily_note": False}}}, self.repo)}
         self.assertEqual(off["daily_note"]["value"], "off")
         self.assertEqual(off["daily_note"]["by"], "everywhere")
