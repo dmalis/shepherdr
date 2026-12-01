@@ -872,15 +872,17 @@ def never_sent(s, ask, step):
     """dmalis/shepherdr#738: an ask whose call died between its record and the call. True when it was never marked
     sent (an older record has no `sent`: taken as made) and no update has begun since it; one that has is this one.
     An unmarked ask whose update's state can't be read is refused with `wait`, the phase as it was: read as
-    sent, an older update would be taken for its failure; read as unsent, it could be asked twice."""
+    sent, an older update would be taken for its failure; read as unsent, it could be asked twice.
+    -> (unsent, the state it read: read_outcome's first look, never read twice (#739); None when it read none)."""
     if not ask or ask.get("sent") is not False:
-        return False
+        return False, None
     u = update_status(s, ask["task"], ask["folder"])
     if u is None:
         raise Refused(f"the {step}'s update may not have been asked for, and its state can't be read: call {step} "
                       "again", outcome="wait", gate="resume")
     at = u.get("at")
-    return not isinstance(at, (int, float)) or at < ask["asked"]
+    unsent = not isinstance(at, (int, float)) or at < ask["asked"]
+    return unsent, None if unsent else u
 
 
 def update_status(s, task, folder):
@@ -890,15 +892,27 @@ def update_status(s, task, folder):
     return v if isinstance(v, dict) else None
 
 
-def read_outcome(s, ask, now=time.time, sleep=time.sleep):
+def read_outcome(s, ask, now=time.time, sleep=time.sleep, first=None):
     """Polls the asking task's update state (Reading the outcome). -> ("ok" | "failed" | "unknown" | "wait",
     {state, at, done_at}). An update whose `at` is before the ask isn't this one: the ask was refused, so it failed.
-    Running 40 minutes after its `at`: unknown. One call waits at most a shell call's share, then "wait"."""
-    began = now()
+    Running 40 minutes after its `at`: unknown. One call waits at most a shell call's share, then "wait".
+    `first`: the state this call already read (never_sent's), its first look, never read again (#739). A read that
+    fails is no outcome: it is read again until the call's share is up, then "wait" (`unread` in what it saw), the
+    phase as it was; only past the 40 minutes (from the update's `at`, else the ask) is it unknown. An unknown's
+    `why` says which."""
+    began, u, seen = now(), first, {}
     while True:
-        u = update_status(s, ask["task"], ask["folder"])
         if u is None:
-            return "unknown", {}
+            u = update_status(s, ask["task"], ask["folder"])
+        if u is None:
+            since = seen.get("at") if isinstance(seen.get("at"), (int, float)) else ask["asked"]
+            if now() - began >= gate.call_wait_s():
+                if now() * 1000 - since >= UNKNOWN_AFTER_S * 1000:
+                    return "unknown", dict(seen, why=f"its state can't be read {UNKNOWN_AFTER_S // 60} minutes after "
+                                                     "it was asked for")
+                return "wait", dict(seen, unread=True)
+            sleep(max(0.0, update_poll_s()))
+            continue
         seen = {k: u.get(k) for k in ("state", "at", "done_at", "version") if u.get(k) is not None}
         at = u.get("at")
         if not isinstance(at, (int, float)) or at < ask["asked"]:
@@ -906,12 +920,23 @@ def read_outcome(s, ask, now=time.time, sleep=time.sleep):
         if u.get("state") in ("ok", "failed"):
             return u["state"], seen
         if u.get("state") != "running":
-            return "unknown", seen
+            return "unknown", dict(seen, why=f"its state reads {u.get('state')!r}")
         if now() * 1000 - at >= UNKNOWN_AFTER_S * 1000:
-            return "unknown", seen
+            return "unknown", dict(seen, why=f"it still runs {UNKNOWN_AFTER_S // 60} minutes after it began")
         if now() - began >= gate.call_wait_s():
             return "wait", seen
+        u = None
         sleep(max(0.0, update_poll_s()))
+
+
+def still(update, seen, again):
+    """A "wait": the update still running, or its state not read just now (read_outcome's `unread`)."""
+    how = "can't be read just now (one failed read is no outcome)" if seen.get("unread") else "is still running"
+    return Refused(f"{update} {how}: call {again} again", outcome="wait", update=seen)
+
+
+def no_outcome(got, seen):
+    return "failed" if got == "failed" else f"has no outcome: {seen.get('why') or 'its state is unknown'}"
 
 
 # --- moving the install folder ---
@@ -1283,12 +1308,11 @@ def move_and_ask(p, s, run_key, folder, sha, base=None, now=time.time, sleep=tim
 def outcome(p, s, ask, now=time.time, sleep=time.sleep):
     got, seen = read_outcome(s, ask, now=now, sleep=sleep)
     if got == "wait":
-        raise Refused("the update is still running: call install again", outcome="wait", update=seen)
+        raise still("the update", seen, "install")
     if got == "unknown":
         with state.locked(p) as st:
             st["install"] = dict(st.get("install") or {}, update=seen)
-        raise Refused("the update's outcome can't be read, or it still runs 40 minutes after it began",
-                      outcome="unknown", update=seen)
+        raise Refused(f"the update {no_outcome(got, seen)}", outcome="unknown", update=seen)
     with state.locked(p) as st:
         ins = dict(st.get("install") or {}, update=seen)
         if got == "failed":
@@ -1519,7 +1543,7 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
     if phase not in ("installing", "installed", "rolling-back") or not ins.get("sha") or ins.get("sha") != cand:
         raise Refused(f"nothing to roll back (phase {phase or 'none'})", outcome="stop")
     base_sha = ins.get("baseline") or base.get("sha")
-    unsent = phase == "rolling-back" and never_sent(s, rb.get("ask"), "rollback")
+    unsent, read = never_sent(s, rb.get("ask"), "rollback") if phase == "rolling-back" else (False, None)
     if unattended and (not rb.get("ask") or unsent):
         try:
             changed = hooks_would_change(s, s.folder, base_sha)
@@ -1570,15 +1594,16 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
             raise Refused(f"the rollback stopped before its update was asked for, and now {why}: nothing was asked; "
                           "the person looks", outcome="unknown", gate="resume")
         rb = dict(rb, ask=ask_once(p, s, "rollback", run_key, folder))
-    got, seen = read_outcome(s, rb["ask"], now=now, sleep=sleep)
+    # never_sent's read, when it found this ask's update, is the first look: one more read failing there broke a
+    # rollback whose update was still running (#739)
+    got, seen = read_outcome(s, rb["ask"], now=now, sleep=sleep, first=read)
     if got == "wait":
-        raise Refused("the rollback's update is still running: call rollback again", outcome="wait", update=seen)
+        raise still("the rollback's update", seen, "rollback")
     with state.locked(p) as st:
         st["rollback"] = dict(st.get("rollback") or {}, update=seen)
     if got != "ok":
         broken(p, cand, base_sha, "the rollback's update")
-        raise Refused(f"the rollback's update {'failed' if got == 'failed' else 'has no outcome'}", outcome="broken",
-                      update=seen)
+        raise Refused(f"the rollback's update {no_outcome(got, seen)}", outcome="broken", update=seen)
     crossed = s.live and crossed_rename(s.folder, base_sha, cand)
     # back before upstream's rename: the running terminals' task labels as the baseline reads them, before its health
     labels = restore_labels(s) if crossed else None
@@ -1749,6 +1774,7 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
                                    "update": None, "took_lease": run_key if took else None}
         arm_watchdog(p, os.getcwd(), s.live)
     target, left = rb["sha"], rb.get("from")
+    unsent, read = never_sent(s, rb.get("ask"), "recover") if resumed else (False, None)
     if not rb.get("ask"):
         if not folder_at(s, left, target):
             recover_broken(p, left, target, "the install folder changed during the recover")
@@ -1770,7 +1796,7 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
             raise Refused(f"the install folder can't be checked out at the recovery point {target[:12]}",
                           outcome="broken")
         rb = dict(rb, ask=ask_once(p, s, "rollback", run_key, folder))
-    elif resumed and never_sent(s, rb["ask"], "recover"):
+    elif unsent:
         # dmalis/shepherdr#738: recorded, then the call died before it was made: made now, once, its checks again
         why = recover_resume_checks(s, run_key, folder, rb, env)
         if not why and not folder_at(s, target):
@@ -1784,15 +1810,14 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
             raise Refused(f"the recover stopped before its update was asked for, and now {why}: nothing was "
                           "asked; the person looks", outcome="unknown", gate="resume")
         rb = dict(rb, ask=ask_once(p, s, "rollback", run_key, folder))
-    got, seen = read_outcome(s, rb["ask"], now=now, sleep=sleep)
+    got, seen = read_outcome(s, rb["ask"], now=now, sleep=sleep, first=read)     # as rollback's (#739)
     if got == "wait":
-        raise Refused("the recover's update is still running: call recover again", outcome="wait", update=seen)
+        raise still("the recover's update", seen, "recover")
     with state.locked(p) as st:
         st["rollback"] = dict(st.get("rollback") or {}, update=seen)
     if got != "ok":
         recover_broken(p, left, target, "the recover's update")
-        raise Refused(f"the recover's update {'failed' if got == 'failed' else 'has no outcome'}", outcome="broken",
-                      update=seen)
+        raise Refused(f"the recover's update {no_outcome(got, seen)}", outcome="broken", update=seen)
     was = (rb.get("before") or {}).get("hooks") or {}
     now_h = hook_shas(s)
     changed = [f for f in HOOK_FILES if now_h.get(f) != was.get(f)]

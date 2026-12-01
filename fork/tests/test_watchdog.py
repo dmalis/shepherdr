@@ -389,6 +389,38 @@ class Watchdog(World):
         self.assertEqual(self.st()["lease"]["run"], self.RUN, "the run settles them when it comes back")
         self.assertTrue(self.st()["pending"])
 
+    def test_one_failed_read_of_a_running_rollback_keeps_the_timer(self):
+        """#739's blocker: the rollback died after its ask, its update running. The look's never_sent finds it
+        running and the next read fails: the look waits, the phase stays rolling-back and the timer stays; the next
+        look, the update over, finishes it."""
+        self.set(plan=["failed", "running"])
+        with self.assertRaises(Refused):
+            self.install()
+        real_ask = install.ask_update
+
+        def made_then_died(*a):
+            real_ask(*a)
+            raise KeyboardInterrupt
+        with mock.patch.object(install, "ask_update", side_effect=made_then_died):
+            with self.assertRaises(KeyboardInterrupt):
+                self.rollback()
+        real, calls = install.update_status, []
+
+        def second_read_fails(*a, **kw):
+            calls.append(a)
+            return None if len(calls) == 2 else real(*a, **kw)
+        with mock.patch.object(install, "update_status", side_effect=second_read_fails):
+            out = self.look()
+        self.assertEqual((out["acted"], self.st()["phase"]), (False, "rolling-back"))
+        self.assertEqual((len(self.timer_files()), self.st()["quarantine"]), (2, []), "the timer stays, nothing broken")
+        self.load_cfg()
+        u = self.cfg["updates"][self.RUN]
+        fake_update(self.cfg)
+        u.update(state="ok", done_at=u["at"] + 1)
+        self.save_cfg()
+        out = self.look()
+        self.assertEqual((out["phase"], out["timer"], len(self.asks())), ("rolled-back", "removed", 2))
+
     def test_a_look_cut_short_before_it_let_go_is_finished_by_the_next(self):
         """Final review: a look that made the install healthy and died before letting go of the lease: the next
         look (the phase final) lets go of it, then removes the timer."""
