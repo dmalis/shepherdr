@@ -281,7 +281,8 @@ A message never changes its recipient on its own. The Needs rule decides the own
   red dot (feedback d712b176f6). After the rebuild a `reply` wants nothing, whatever its words. An Assistant that
   needs the developer makes a `hand-up`, and no reader works an ask out from text.
 - If the Assistant takes a hand-up back, the card goes, the red dot goes, and the line says so. It may only where it
-  may settle every question the hand-up covers ([G4](#g4-answer-once-delivered-to-everyone-it-concerns), `settlers`).
+  may now settle every open question the hand-up covers ([G4](#g4-answer-once-delivered-to-everyone-it-concerns),
+  `may_settle`).
 
 ## Events: what an agent or a machine is doing
 
@@ -343,22 +344,29 @@ with that record.
   - Two reviewers in one round give two results, each recorded and delivered. Neither is refused as a retry of the
     other.
   - The same reviewer's same result told twice is one message.
-- **A landing decision: `landing:<the Merge gate's decision id>`.** The id names what is decided (#730). Two
-  things are kept apart: whether a change is still the one that was reviewed, which may carry over to a new commit,
-  and an approval, which never does.
-  - **An approval is bound to one exact pair,** the head and the base it was given on. The `landing` card shows that
-    pair, and `settle` takes it back with the answer. A `settle` whose pair is not the gate's current pair is
-    refused, with "this was for an older commit". The gate lands a pair only on an approval of that same pair.
+- **A landing decision: `landing:<the Merge gate's decision id>:<head>:<base>`.** The decision id names what is
+  decided (#730); the head and the base name the exact pair this message asks about. Its `re` is the decision id,
+  so every pair one decision went through is one conversation, one quiet line or one card. Two things are kept
+  apart: whether a change is still the one that was reviewed, which may carry over to a new pair, and an approval,
+  which never does.
+  - **An approval is bound to one exact pair,** the one in the id it settles. `settle` on a `landing` therefore
+    names its pair explicitly, and a `settle` on a pair that is no longer the gate's current one is refused, with
+    "this was for an older commit". The gate lands a pair only on an approval of that same pair.
   - **When the head or the base changes, the gate judges whether the review carries over,** by its own rule (a merge
     of the base that changes no reviewed code, or a commit that leaves the reviewed change as it was). Delivery only
     takes its verdict. The gate's call is `carries(old pair, new pair) -> yes or no, with why`.
-  - **It carries:** the decision id stays, and the developer is not asked again. In one write the gate records a new
-    approval for the new pair, by `shepherdr`, carried from the approval of the old one and naming it and why. The
-    line says "carried to <new head>: the reviewed change is the same". The old approval still holds only for its
-    own pair.
+  - **It carries, and the old pair was approved:** the decision id stays, and the developer is not asked again. In
+    one write the gate records a new approval for the new pair, by `shepherdr`, carried from the approval of the
+    old one and naming it and why, and the new pair's `landing` is made already closed by it. The line says
+    "carried to <new head>: the reviewed change is the same". The old approval still holds only for its own pair.
+  - **It carries, and nothing was approved yet** (the card is still open): there is no approval to carry. In one
+    write the old pair's `landing` is withdrawn, "moved to <new head>", and the new pair's is made, open, with the
+    same choices. Its need takes the old one's place in that write, so the card and the red dot stay and only its
+    pair changes. A tap on the old pair is refused as above, and the page redraws the card on the new pair.
   - **It doesn't carry:** a new decision id and a new `landing`. The old one closes as moved on in the write that
     makes the new one.
-  - Either way an approval lands only the pair it names, so an old approval can never land a newer head or base.
+  - Either way an approval lands only the pair it names, so an old approval can never land a newer head or base,
+    and nothing is carried that was never given.
 - **A setting change: `setting:<scope>:<key>:<revision>`,** from the change's own record
   ([Settings](#settings-a-change-a-proposal-and-its-undo)).
 
@@ -394,6 +402,11 @@ counts.
   read whole from that point to its end, through a turn that ended after the try. A log that was rotated, cut,
   replaced by a new session, or read only in part covers nothing. Its missing id proves nothing, and the mark stays
   Not yet confirmed ([G3](#g3-sent-again-never-acted-on-twice)).
+- **Absence counts only where the id was in the text.** Only a message typed in the envelope carries its id into
+  the agent's log. The developer's own `chat` and `artifact-answer` are typed bare, so their absence from a log
+  proves nothing, however complete the log.
+- **Every try keeps its place.** The mark keeps the log position of each try not yet resolved, and absence must
+  cover the log from the earliest of them. A later try that missed can't rule out an earlier one that landed.
 - For a recipient on another machine the evidence is read there, by that machine's Shepherdr, and reported back
   ([Other machines](#other-machines)).
 
@@ -435,9 +448,11 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
 - **Before a resend, look for evidence.** An `unknown` or `typed` mark is checked against the three kinds of
   evidence first. A resend's envelope says `again="1"`.
 - **A message is typed again on its own only when that is safe.** One of two must hold:
-  - The recipient's log covers the try (the same log, not shrunk, read whole from the length recorded at the try:
-    [The marks](#the-marks)), the agent has rested since the try, and that part of the log does not hold the id.
-    Then the agent never had it. An unreadable, rotated, cut or partly read log is never this condition.
+  - The message was typed in the envelope, so its id is in its text; the recipient's log covers every unresolved
+    try (the same log, not shrunk, read whole from the position recorded at the earliest of them:
+    [The marks](#the-marks)); the agent has rested since the last try; and that part of the log does not hold the
+    id. Then the agent never had it. An unreadable, rotated, cut or partly read log is never this condition, and
+    nor is a bare `chat` or `artifact-answer`.
   - Whatever the kind makes happen is applied once by its command (the table below). Then a second read costs the
     agent a moment and changes nothing.
   - Otherwise the mark stays Not yet confirmed, on screen, and goes to the Assistant as a need. Send again is then
@@ -451,7 +466,7 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
 |---|---|---|
 | `answer` | The asker carries on with the pick | `settle`, first writer wins. `wait-for <id>` gives the same answer every time |
 | `question`, `hand-up`, `proposal` | A need, a card | The outbox: the same id is the same message, and its need is raised once |
-| `landing` | A merge, a hold, a round added | `settle` on the Merge gate's decision id, with the exact head and base it approves. The gate lands a pair only on an approval of that pair, given or carried |
+| `landing` | A merge, a hold, a round added | `settle` on the `landing` of the exact head and base it approves. The gate lands a pair only on an approval of that pair, given or carried from a given one |
 | `review-result` | The worker fixes, then hands in | The Review ledger counts a round once per key. `ready` applies once per head |
 | `hand-in` | Review, a merge | `ready`, once per head |
 | `heads-up`, `nudge` | A rebase, an owed step | The id is the fact. A fact that no longer holds closes the message, and a closed message is never typed |
@@ -462,25 +477,34 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
 - **`--re` is how an agent says which message a command is for.** The envelope names the id, and a resend's text
   says so.
 - **What is applied once is one operation, not one command per message.** One request can rightly ask for two
-  `add`s. An operation's key is `<message id>:<command>:<target>`, and the target is the command's own natural key:
-  - `add`: the new task's title, normalised (case and spacing). Two `add`s with two titles are two operations.
-  - `start`, `close`, `merge`, `accept`: the task's key. Starting the same task twice for one message is one
-    operation.
-  - `ask`: the print of the question and its choices. `answer`: the id of the question answered.
-  - Where one message rightly asks for the same command on the same target twice (two tasks with one title), the
-    agent names each with `--op <label>`, which joins the key. Without it the second is the first again.
-- **The same operation a second time changes nothing** and returns the first result, whoever retries it: the
-  command's own retry, or the agent working the same message again after a resend. The key is written in the same
-  write as the operation's effect.
+  `add`s. Each operation gets a stable id, `<message id>:<command>:<n>`, recorded in the same write as its effect,
+  before the command returns. `n` counts that command's operations for that message.
+  - **Its target** is recorded with it: the command's own natural key. `add`: the new task's title, normalised
+    (case and spacing). `start`, `close`, `merge`, `accept`: the task's key. `ask`: the print of the question and
+    its choices. `answer`: the id of the question answered.
+  - **A pass** is the agent's handling of one try of the message (the try is known: Delivery typed it to that
+    agent). A command with `--re` belongs to the pass of the last try typed to its caller.
+- **How a command finds its operation,** in this order:
+  1. An operation of this message with the same command and target, from any pass: it is that operation. The
+     command changes nothing and returns the first result. This covers the command's own retry and a second pass
+     that repeats the same work, in any order.
+  2. No such target, and this is the pass's k-th new target for this command while an earlier pass already made a
+     k-th with another target: the agent may be redoing it in other words. The command is **refused**, nothing is
+     applied, and the refusal lists what this message already did ("add #1 made Fix login, Fix login's key"). The
+     agent reruns with `--op new` only if it truly wants another.
+  3. Otherwise it is a new operation with the next number.
+  - In the first pass rule 2 never applies, so two `add`s with two titles make two tasks. The same command on the
+    same target twice in one message, meant as two (two tasks with one title), takes `--op new` on the second.
+- **So a reworded retry never makes a second task silently.** It is either the same operation by its target, or
+  refused with the list. Only the agent's explicit `--op new` makes another.
 - **A resend shows what its id already did.** A resend's envelope, and every command run with that `--re`, lists the
-  operations already applied for the id with their results ("add Fix login: made it, Fix login's key"). An agent that
-  words a title differently the second time would make a new operation; the list is what lets it see the first.
+  operations already applied for the id with their results, so the agent sees them before it acts.
 - **What this can't cover is said, not hidden.** Work an agent does outside Shepherdr's commands, such as editing
   files, can't be applied once by the tool. For those kinds a message is typed again on its own only under the
-  first condition: the log shows the agent never had it. Nor can the tool tell an `add` whose title the agent
-  reworded on a second pass from a new task: the list of applied operations makes it visible. So `chat` and
-  `artifact-answer`, whose effects are often both, are typed again on their own only under the first condition too;
-  their commands' operation keys guard a deliberate Send again and the agent's own retries.
+  first condition: the log shows the agent never had it. `chat` and `artifact-answer` carry no id in their text, so
+  the first condition never holds for them: they are never typed again on their own. Their mark stays Not yet
+  confirmed, with Send again on the developer's own message, and their commands' operations guard that deliberate
+  Send again.
 
 ### G4 Answer once, delivered to everyone it concerns
 
@@ -494,15 +518,18 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
   - the task's reviewer, when a review round is open on what was asked about;
   - the Assistant, when the developer answered, so it knows what was decided.
 - **Only one who may settle it settles it.** Owning a need and being allowed to settle it are two facts. The owner
-  is who is shown it now (the red dot follows the owner). Who may settle it (`settlers`) is set once, when the need
-  is raised, from Who decides, and moving up never changes it:
+  is who is shown it now (the red dot follows the owner). Who may settle it is Needs' answer to
+  `may_settle(need, caller)`, worked out at the moment of the `settle`, under the same lock, from Who decides as it
+  is then. It is never a grant stored when the need was raised, so a switch changed while a question is open holds
+  from that moment (promise 8):
   - The developer may always settle a question.
-  - The Assistant may too, unless the switches leave that question to the developer alone.
-  - So a question moved up by Ask me after, by the Assistant's own hand-up, or because no Assistant was running is
-    the developer's to see, and still the Assistant's to settle. One the switches reserve can't be settled by the
-    Assistant at any level.
-  - `settle` reads `settlers` from Needs and the caller from the caller check (#750), and refuses anyone else with
-    who may settle it.
+  - The Assistant may too, unless Who decides, as it is now, leaves that question to the developer alone.
+  - Moving up changes who is shown it, never who may settle it. A question moved up by Ask me after, by the
+    Assistant's own hand-up, or because no Assistant was running is the developer's to see, and still the
+    Assistant's to settle while Who decides lets it. One the switches reserve can't be settled by the Assistant at
+    any level.
+  - `settle` takes the caller from the caller check (#750) and refuses anyone `may_settle` says no to, naming who
+    may settle it.
 - **`settle` needs no live recipient.** The answer is a row. An agent that is resting, starting or gone gets it when
   it can take it, and a scope answer can be recorded after a worker's turn ended (feedback c618dd244a).
 - **A task can have several open conversations.** There is no single wait slot per task that a later wait replaces
@@ -519,8 +546,10 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
 
 - **Each question owns its own decision.** It closes once, by compare and set, whoever answers it. The hand-up
   decides nothing of its own: it is the one record the developer answers, and `covers` lists its questions.
-- **Each question keeps its own `settlers`** inside the hand-up, and the hand-up groups only questions whose
-  `settlers` are the same. So one card is either one the Assistant may still settle or one it may not, never a mix.
+- **Each question keeps its own right to settle** inside the hand-up: `may_settle` is asked per question, at the
+  moment of each `settle` or take-back, never once for the card. The card names, per task, whether the Assistant may
+  still answer it, from Needs' answer now. When Who decides changes, that line changes with it in the write that
+  applies the change.
 - **Making it is one write.** The hand-up row, one Level 2 need with the hand-up's id, and each covered question's
   own need folded into that need. The need names every task it is for. So it is one red dot, and `needsOf` gives it
   back for the project and for each of those tasks.
@@ -529,9 +558,10 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
   - one `answer` message is made, with a mark for each asker, each open reviewer and the Assistant;
   - the hand-up closes and its need is cleared.
   - After a crash all of it is there or none of it is.
-- **When the Assistant settles one of its questions first** (it may only where that question's `settlers` name it:
-  the hand-up came from Ask me after, from the Assistant itself, or from no Assistant running; on a question the
-  switches reserve, its `settle` is refused, and so is taking that hand-up back):
+- **When the Assistant settles one of its questions first** (it may only while `may_settle` says yes for that question:
+  the hand-up came from Ask me after, from the Assistant itself, or from no Assistant running, and Who decides still
+  lets it; on a question the switches reserve, then or since, its `settle` is refused, and so is taking that hand-up
+  back):
   - That question closes with the Assistant's answer and leaves the card. The card says so: "Fix login was answered
     by Shepherdr: keep the current one".
   - When it was the last one open, the hand-up closes as taken back and the need is cleared, in that same write.
@@ -584,7 +614,10 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
 - **Silence has a limit, and the limit only shows.** Events can't see an agent that stays working and does nothing
   while herdr-core's heartbeats go on. So the sweep also reads the clock, for these:
   - an agent working with no sign of progress for longer than its limit. A sign of progress is its turn going up,
-    its session log growing, its terminal's output changing, or a status line from its task;
+    its session log growing, its terminal's output changing, or a status line from its task. The quiet clock starts
+    at the last such sign. **A command the agent runs is not a stall** (#774): while its terminal runs a test, a
+    build or any command of its own, the agent shows "Running <command> since <time>", and only that command's own
+    limit applies (today's `running_cmd.py`, `CMD_MAX_MS`, hours), never the quiet one;
   - an agent starting for longer than its limit;
   - a mark Not yet confirmed (`typed` or `unknown`) for longer than its limit;
   - a mark `held` on one cause for longer than its limit: a message waiting hours for an agent that is still
@@ -601,7 +634,8 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
 
 | What | Limit | Why this one |
 |---|---|---|
-| Working, no sign of progress | 20 min | Today's quiet limit (`QUIET_MS` in `news.py`), kept. A task far past its own time left keeps today's rule beside it |
+| Working, no sign of progress | 20 min from the last sign | Today's quiet limit (`QUIET_MS` in `news.py`), kept. A task far past its own time left keeps today's rule beside it |
+| Working, running a command of its own (a test, a build) | The command's own limit, hours | Today's `CMD_MAX_MS` in `running_cmd.py`, kept: a quiet test run is work, not a stall. The quiet limit doesn't apply while it runs |
 | Starting, no start screen seen | 3 min | A start screen is `asking` from its first event and needs no limit. A launch that shows nothing for 3 min is past any agent's normal start, and today's reviewer watch (90 s) caught slow starts as false stalls |
 | Not yet confirmed (`typed`, `unknown`) | 2 min | Evidence 1 comes with the send's own answer, and evidence 2 within the turn it starts. Two minutes with neither is not normal |
 | Held: working | 30 min | A long turn is normal. A message half an hour behind one is worth the Assistant's look, and the agent's own 20 min limit covers a turn that stopped moving |
@@ -666,7 +700,9 @@ Everything outside the modules uses these calls and nothing else. A guard test i
   answered (with the pick or the words), no answer needed, withdrawn, moved on. It makes the `answer` or `notice` to
   everyone the conversation concerns, and clears the need, in the same write. On a `hand-up` it closes every
   question the hand-up covers that is still open, in that same write, and the record says per task which answer
-  holds.
+  holds. On a `landing` the id names the exact head and base, so the pair settled is explicit, and a pair that is no
+  longer current is refused. Before it writes, `settle` asks Needs whether the caller may settle that need now
+  ([G4](#g4-answer-once-delivered-to-everyone-it-concerns)).
 - **`state(id) -> record`.** One message with every recipient's mark. After an uncertain send the caller asks this
   and never sends again to find out.
 - **`messagesOf(scope) -> [conversation]`.** Every conversation of a task, a project or everywhere: each once, its
@@ -680,9 +716,9 @@ Everything outside the modules uses these calls and nothing else. A guard test i
 - **`watch(scope, on_change)`:** the one subscription to herdr-core's events on each machine. Delivery, the Start
   gate, the reviewer watch and Needs' prompt source all hang on it.
 
-**Needs:** `raise`, `clear`, `needsOf`, the three calls deep-modules.md gives it. What this file adds to Needs is
-under [Where this differs from deep-modules.md](#where-this-differs-from-deep-modulesmd): two sources, a need's id,
-and a need that is for several tasks.
+**Needs:** `raise`, `clear`, `needsOf`, the three calls deep-modules.md gives it, and `may_settle(need, caller)`.
+What this file adds to Needs is under [Where this differs from deep-modules.md](#where-this-differs-from-deep-modulesmd):
+two sources, a need's id, a need that is for several tasks, and who may settle one.
 
 **What agents use** stays typed commands, which call the same functions: `shepherdr-task ask` (a `question`),
 `answer --wait <id>` (`settle`), `ready` (a `hand-in`), `reviewed` (a `review-result`), `wait-for <id>` (a
@@ -756,8 +792,14 @@ recheck's. This part says only how a change, a proposal and an undo travel as me
   - A crash before step 1: nothing happened. The page's tap is still Sending under its own id and makes the same
     row.
   - A crash after step 1 or step 2: at the next start, and at every sweep, a row still `applying` is finished from
-    what it holds. The file gets the new value if it doesn't have it, and the row is marked `applied`. A value is
-    never saved without its message, and a message never tells a value that isn't saved.
+    what it holds, and the row is marked `applied`. A value is never saved without its message, and a message never
+    tells a value that isn't saved.
+  - **A save never goes back in `seq`.** The settings file keeps, beside each value, the `seq` of the change that
+    wrote it. Step 2, by a writer or by recovery, is one compare in the settings file's own save: the value is
+    written only if the file's `seq` for that scope and key is below the row's. Otherwise a newer change already
+    saved it, and the row is marked `applied, overtaken`: it changes no file and is typed to nobody, its marks
+    `withdrawn`, "replaced by a newer change". So writer A dying after its row, writer B saving a newer value, then
+    recovery finishing A leaves B's value in the file and in every agent.
   - A value found in the file with no row behind it (the file edited by hand) gets its row then, with "changed
     outside Shepherdr" as who.
 - **It goes to every running agent the change applies to,** each with its mark (decision 5): the project's Assistant,
@@ -821,11 +863,15 @@ recheck's. This part says only how a change, a proposal and an undo travel as me
   - **Pull:** the sender can't reach the receiver, so it never asks. The receiver's fetch is one call both ways:
     it sends every report the sender has not yet acknowledged and gets the rows meant for it. The sender records
     the reports in the write that answers, and its answer names the highest report number it now holds.
-  - A pull-only receiver calls at once after it writes a received row and on every change of an open mark for that
-    sender, and on its sweep while any such mark is open, so the sender learns `received` and `taken` without
-    reaching it.
-  - **Losing one report loses nothing.** The receiver keeps sending every report above the number the sender last
-    acknowledged until it is acknowledged. A report heard twice is ignored by its number.
+  - **A pull-only receiver calls every sender it pulls from at each of its sweeps, whatever it holds,** idle or
+    not. That is how it finds a first row it knows nothing of yet, and how a report whose call failed goes again
+    after its mark closed. It also calls at once after it writes a received row and on every change of a mark for
+    that sender, so `received` and `taken` reach the sender without waiting for a sweep. A row made while the
+    receiver is idle reaches it within one sweep, and the sender's mark says "not fetched by that machine since
+    <its last call>" meanwhile. herdr-core's `doc` events are tried in slice 9 as a wake signal to shorten that.
+  - **Losing one report loses nothing.** The receiver keeps every report above the number the sender last
+    acknowledged, open mark or not, and sends them on every call until they are acknowledged. A report heard twice
+    is ignored by its number.
   - In pull mode the sender can't tell a link that is down from a receiver that hasn't called. Its mark is `held`,
     "not fetched by that machine since <its last call>", and the limit for a held mark applies
     ([G7](#g7-never-stuck-unseen)).
@@ -1105,15 +1151,15 @@ Agent state second, Delivery after. Slices 1 and 2 can run beside Needs. Each sl
 | 2 | **Agent state from events.** One subscription per machine; five states; one list of a task's agents | A table of herdr-core snapshots and events against states: idle at turn 0 with a launch task is starting; blocked with kind auth is asking, sign-in; no heartbeat is "not known". On a throwaway core with a real agent: a reviewer on its start screen is `asking` within one event |
 | 3 | **Alerts as rows.** The cheapest real bug first (deep-modules.md) | Two alerts written in the same moment: both are there after, and each is told once |
 | 4 | **The outbox and `deliver`.** A row before the first try; the id and the print; `state` | Kill the process between the row and the send: after a restart the message goes once. The same id twice sends once. The same id with other words is refused |
-| 5 | **The send gate and the marks.** One adapter on `terminal.send`; Delivered only on evidence; applied once | A send to an agent whose own menu is open is `held` and types nothing. A prompt that opens between the status read and the send: herdr-core refuses, nothing is typed, the mark is `held`. A program not proven to report its prompts: `held`, "not safe to type there", nothing typed. Nothing is typed into a starting agent. A send that herdr-core accepted but the agent never started stays Not yet confirmed. Evidence 1 to 3 each turn it Delivered. A send whose answer was lost, then an unrelated turn: the mark stays Not yet confirmed, and the message goes again once the log shows the agent never had it. A crash after the recipient acted: with the id in its log nothing is sent again; with the log unreadable, the same command with the same `--re` changes nothing the second time. A log rotated, cut, replaced by a new session or read only in part after the try, without the id: nothing is typed again on its own, and the mark stays Not yet confirmed. Two `add`s with two titles and one `--re` make two tasks; running both again makes none more, and the second run lists both as already applied. `start` of one task twice with one `--re` starts it once. Two `add`s with one title and `--op a`, `--op b` make two |
+| 5 | **The send gate and the marks.** One adapter on `terminal.send`; Delivered only on evidence; applied once | A send to an agent whose own menu is open is `held` and types nothing. A prompt that opens between the status read and the send: herdr-core refuses, nothing is typed, the mark is `held`. A program not proven to report its prompts: `held`, "not safe to type there", nothing typed. Nothing is typed into a starting agent. A send that herdr-core accepted but the agent never started stays Not yet confirmed. Evidence 1 to 3 each turn it Delivered. A send whose answer was lost, then an unrelated turn: the mark stays Not yet confirmed, and the message goes again once the log shows the agent never had it. A crash after the recipient acted: with the id in its log nothing is sent again; with the log unreadable, the same command with the same `--re` changes nothing the second time. A log rotated, cut, replaced by a new session or read only in part after the try, without the id: nothing is typed again on its own, and the mark stays Not yet confirmed. A `chat` whose send answer was lost, with a complete log that holds no id: never typed again on its own; it shows Not yet confirmed with Send again. Two tries, the first landed and the second's answer lost: a log read only from the second try's position proves nothing, and nothing is typed again. Two `add`s with two titles and one `--re` make two tasks; running both again, in either order, makes none more and returns the first results. After a resend, an `add` with a reworded title is refused with the list of what the message already made, and makes a task only with `--op new`. `start` of one task twice with one `--re` starts it once. Two `add`s with one title in one pass make two only with `--op new` on the second |
 | 6 | **One envelope, whole words.** Every non-developer message carries the envelope; limits refuse before sending | An Assistant's plain reply never closes a question. A body over a limit is refused with the limit and its length; none is cut |
-| 7 | **Conversations and `settle`.** Closing once; the need raised and cleared in the same write; several open at once; `wait-for` by id; the ids other modules own | Two different answers at once: one wins, the other is refused with what won. A crash mid-`settle`: all of it or none. A later wait doesn't hide an open question. "No answer needed" closes and clears the need. A `settle` by someone who doesn't own the need is refused. Two reviewers in one round with different verdicts: two results, both recorded and delivered. An approval for an old head or an old base is refused after either changes. With a stub `carries` saying yes: a head change keeps the decision id, asks the developer nothing, and records a carried approval for the new pair that names the old one; the gate lands the new pair on it, and the old approval alone lands nothing. Saying no: a new decision id and `landing`, the old one closed as moved on |
-| 8 | **One answer to everyone.** Hand-ups over several tasks; the reviewer; the Assistant | One answer to a hand-up of three tasks: three marks, the same words, one write. One recipient away: two Delivered, one Waiting with its cause. The developer answers the hand-up while the Assistant answers one of its three: each question closes once, two hold the developer's answer, one holds the Assistant's, and the line says both. On a hand-up the switches reserve for the developer, the Assistant's `settle` of one question and its taking the hand-up back are both refused, and nothing closes. Two questions with different `settlers` are never grouped on one card. A crash in that write: all of it or none. With no Assistant running, the answer reaches each asker. After 50 later messages the open card is still at the top of the chat and on each covered task's page, and both lose it in one write |
-| 9 | **Held messages go on events.** The tick becomes the sweep; silence has a limit that only shows | A message held for a working agent goes within one event of its rest, with the tick turned off in the test. A send the sweep had to start is counted. A reviewer that stays working, with heartbeats and no sign of progress, shows stalled with "cause unknown" once its limit passes, and its Assistant is told once. A mark Not yet confirmed past its limit shows stalled. On a fake clock, for each row of G7's limits table: one minute under the limit shows no stall, one past shows one, with its cause; an agent starting for longer than its limit shows stalled; a mark held on one cause past that cause's limit does, and a new cause starts its count again. In all of them, nothing is dropped, closed or sent again by the limit |
+| 7 | **Conversations and `settle`.** Closing once; the need raised and cleared in the same write; several open at once; `wait-for` by id; the ids other modules own | Two different answers at once: one wins, the other is refused with what won. A crash mid-`settle`: all of it or none. A later wait doesn't hide an open question. "No answer needed" closes and clears the need. A `settle` by someone who may not settle that need now is refused. Two reviewers in one round with different verdicts: two results, both recorded and delivered. An approval for an old head or an old base is refused after either changes. With a stub `carries` saying yes, after an approval: a head change keeps the decision id, asks the developer nothing, and records a carried approval for the new pair that names the old one; the gate lands the new pair on it, and the old approval alone lands nothing. With `carries` yes before any answer: the open card moves to the new pair in one write, a tap on the old pair is refused, a tap on the new one lands it, and nothing is carried. Saying no: a new decision id and `landing`, the old one closed as moved on |
+| 8 | **One answer to everyone.** Hand-ups over several tasks; the reviewer; the Assistant | One answer to a hand-up of three tasks: three marks, the same words, one write. One recipient away: two Delivered, one Waiting with its cause. The developer answers the hand-up while the Assistant answers one of its three: each question closes once, two hold the developer's answer, one holds the Assistant's, and the line says both. On a hand-up the switches reserve for the developer, the Assistant's `settle` of one question and its taking the hand-up back are both refused, and nothing closes. A hand-up made by Ask me after, then Who decides changed to leave that question to the developer: the Assistant's `settle` that was allowed before is now refused, and the card's line for that task changes in the same write. A crash in that write: all of it or none. With no Assistant running, the answer reaches each asker. After 50 later messages the open card is still at the top of the chat and on each covered task's page, and both lose it in one write |
+| 9 | **Held messages go on events.** The tick becomes the sweep; silence has a limit that only shows | A message held for a working agent goes within one event of its rest, with the tick turned off in the test. A send the sweep had to start is counted. A reviewer that stays working, with heartbeats and no sign of progress, shows stalled with "cause unknown" once its limit passes, and its Assistant is told once. A mark Not yet confirmed past its limit shows stalled. On a fake clock, for each row of G7's limits table: one minute under the limit shows no stall, one past shows one, with its cause; an agent starting for longer than its limit shows stalled; a mark held on one cause past that cause's limit does, and a new cause starts its count again. A worker running a silent test for 40 minutes, within its command's own limit, shows "Running <command> since <time>" and no stall; past that limit it shows one. In all of them, nothing is dropped, closed or sent again by the limit |
 | 10 | **The page.** The quiet line per conversation, the marks, the tap drawn at once and rolled back when refused | Demo shots at 390 px and desktop, light and dark, by named click paths: tap, Sending, marks, fold; a refused tap rolls back; an amber line with Send again. A question to the Assistant draws no card and no red dot. An Assistant's `reply` that says "up to you", with no `hand-up`, draws no Needs you row and no red dot. A tap on a Needs you row whose chat is already open scrolls to the asking message and highlights it |
 | 11 | **The service's sends move on.** The developer's chat, held and sent lines through the TypeScript twin | #657's reproductions (a reload mid-send, two tabs, a lost answer) pass through `deliver` and `state` |
-| 12 | **Other machines.** The same row pushed or pulled through `_receive`; received and taken apart; a link down shown | Two throwaway cores: an answer made while the link is down arrives once when it is back; with only one direction reachable it is fetched, once. A row received while its agent is working shows received, not Delivered, on the sender's side. A receiver with no `_receive` gets nothing typed. With only the receiver able to reach the sender: the sender's mark goes received, then Delivered, without the sender ever calling the receiver; a report lost on the way comes with the next call, and a report heard twice changes nothing. A guard test: no send to another machine's terminal |
-| 13 | **Settings travel.** `setting` to running agents with marks; the journal; `proposal` and undo. After the Settings module | A change while a task runs: its agent gets one message, and the page shows which value it runs on. Kill the process after the settings file is saved and before the row is marked applied: after a restart the value is the new one and each running agent is told once. Kill it before the file is saved: the same. Two changes of one setting while a worker is busy: when it rests it gets one message with the newest value, the older shows Withdrawn, and no older value is typed after a newer one. A project change at revision 5, then the task's own override at revision 1: the task's agent gets the override. A project change under that override sends that agent nothing; removing the override sends it the project's value. Approve, Deny and Don't ask again each close the card once; undo travels as a change |
+| 12 | **Other machines.** The same row pushed or pulled through `_receive`; received and taken apart; a link down shown | Two throwaway cores: an answer made while the link is down arrives once when it is back; with only one direction reachable it is fetched, once. A row received while its agent is working shows received, not Delivered, on the sender's side. A receiver with no `_receive` gets nothing typed. With only the receiver able to reach the sender: the sender's mark goes received, then Delivered, without the sender ever calling the receiver; a report lost on the way comes with the next call, and a report heard twice changes nothing. With no other traffic: a row made while the receiver is idle with nothing open is fetched at its next sweep; the call carrying the last `taken` report fails, and the next sweep sends it again, its mark already closed on the receiver. A guard test: no send to another machine's terminal |
+| 13 | **Settings travel.** `setting` to running agents with marks; the journal; `proposal` and undo. After the Settings module | A change while a task runs: its agent gets one message, and the page shows which value it runs on. Kill the process after the settings file is saved and before the row is marked applied: after a restart the value is the new one and each running agent is told once. Kill it before the file is saved: the same. Two writers on one key: A dies after its row, B saves a newer value, then recovery runs A: the file keeps B's value, A's row is `applied, overtaken`, and no agent is told A's value. Two changes of one setting while a worker is busy: when it rests it gets one message with the newest value, the older shows Withdrawn, and no older value is typed after a newer one. A project change at revision 5, then the task's own override at revision 1: the task's agent gets the override. A project change under that override sends that agent nothing; removing the override sends it the project's value. Approve, Deny and Don't ask again each close the card once; undo travels as a change |
 | 14 | **Asks between projects ride on it** (agentic.md, Part 1) | agentic.md's own tests, with Delivery's marks as the ask's delivery. An ask to a project whose switch says None: a `declined` record on both sides and nothing typed there. An ask received while the receiving Assistant is not running: both chats show it received and not taken, with since when, and it is typed once when the Assistant is back |
 | 15 | **Delete what is left.** The five stores, the per-feature marks, the old paths, the word list that reads an ask off a reply | The guard test in `test/test_repo.py`: no `hc send`, `hc keys` or herdr-core status read outside the two modules, and no reader that makes a need from an agent's words |
 
@@ -1150,15 +1196,16 @@ deep-modules.md is not changed by this task. These are the differences its next 
   - **A need's id is its message's id,** for the kinds that want something.
   - **A need can be for several tasks:** a hand-up's one need names every task it covers, and `needsOf` gives it
     back for each.
-  - **A need records `settlers`,** who may settle it, set from Who decides when it is raised and kept when it moves
-    up. `settle` reads it from Needs to refuse anyone else. The owner stays who is shown it.
+  - **A fourth call, `may_settle(need, caller)`,** worked out from Who decides at the moment it is asked, never
+    stored. `settle` asks it to refuse anyone else. The owner stays who is shown it.
 - **Another machine's message goes through `_receive`,** never a send to its terminal. agentic.md's `received` stays
   the receiving side's own record and is not Delivery's `taken`.
 - **The Review ledger and the Merge gate each give Delivery an id:** a result's round, slot and attempt, and a
   decision's id for what is decided. The Merge gate also gives `carries(old pair, new pair)`, and lands a pair only
-  on an approval of that exact pair. Settings gives the change's scope, revision and machine-wide `seq`.
-- **The commands that change tasks gain `--re <message id>`** (and `--op <label>` where needed), applied once per
-  operation: the message id, the command and its target.
+  on an approval of that exact pair. Settings gives the change's scope, revision and machine-wide `seq`, and its
+  file keeps each value's `seq` so a save never goes back.
+- **The commands that change tasks gain `--re <message id>`** (and `--op new` for a deliberate second), applied
+  once per operation: a stable id per message, command and number, found again by its target or refused.
 - **The wait record of typed-asks.md becomes a view of open conversations.** Its commands stay.
 - **Needs' list of what its rebuild must fix gains two,** each with its test in slice 10:
   - A need is raised only by `raise`, from a message that wants something. None is read off an agent's words
