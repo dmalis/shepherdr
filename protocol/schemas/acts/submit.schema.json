@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "acts/submit.schema.json",
+  "title": "submit: hand over a candidate for evaluation",
+  "description": "A hand-in under its task (re). It stays open while reviews, checks and the landing decision run, and closes as merged or sent back by the Merge gate. A newer hand-in supersedes the older; nobody says ready again to continue one.",
+  "required": ["re", "payload"],
+  "properties": {
+    "kind": {"enum": ["hand-in"]},
+    "payload": {"$ref": "#/definitions/hand-in"}
+  },
+  "definitions": {
+    "hand-in": {
+      "type": "object",
+      "required": ["head", "base", "summary", "decided", "unproven"],
+      "additionalProperties": false,
+      "properties": {
+        "head": {"$ref": "../common.schema.json#/definitions/commit"},
+        "base": {"$ref": "../common.schema.json#/definitions/commit"},
+        "brief_rev": {"description": "The brief revision it was built on. A hand-in on an older revision than the task's current one can't land.", "type": "string"},
+        "summary": {"type": "string", "minLength": 1, "maxLength": 300},
+        "decided": {"description": "Every choice made for the developer on the way (promise 4). Empty means none.", "type": "array", "items": {"type": "string"}},
+        "unproven": {"description": "What is not proven, and checks that didn't run (promise 7).", "type": "array", "items": {"type": "string"}},
+        "proof": {"$ref": "../common.schema.json#/definitions/ref"},
+        "dispositions": {"type": "array", "items": {"$ref": "../common.schema.json#/definitions/disposition"}},
+        "checks": {"type": "array", "items": {"$ref": "../common.schema.json#/definitions/check"}}
+      }
+    }
+  }
+}

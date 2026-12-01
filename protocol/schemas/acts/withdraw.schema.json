@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "acts/withdraw.schema.json",
+  "title": "withdraw: take back your own open obligation",
+  "description": "re names the open ask, request or hand-in. Only whom kinds.json's withdraw_by names may send it. It records what already happened, so nothing is undone silently.",
+  "required": ["re", "payload"],
+  "properties": {
+    "kind": {"enum": ["withdrawal"]},
+    "payload": {
+      "type": "object",
+      "required": ["reason"],
+      "additionalProperties": false,
+      "properties": {
+        "reason": {"type": "string", "minLength": 1},
+        "done_already": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

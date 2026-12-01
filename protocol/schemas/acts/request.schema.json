@@ -1,0 +1,106 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "acts/request.schema.json",
+  "title": "request: open an obligation to do work",
+  "description": "Open, then accepted where the kind allows it, then closed by a resolve with an outcome kinds.json allows, or withdrawn by its sender.",
+  "required": ["payload"],
+  "properties": {
+    "kind": {"enum": ["task", "review", "consult", "project-ask", "heads-up", "stall"]}
+  },
+  "allOf": [
+    {"if": {"properties": {"kind": {"const": "task"}}}, "then": {"properties": {"payload": {"$ref": "#/definitions/task"}}}},
+    {"if": {"properties": {"kind": {"const": "review"}}}, "then": {"required": ["re"], "properties": {"payload": {"$ref": "#/definitions/review"}}}},
+    {"if": {"properties": {"kind": {"const": "consult"}}}, "then": {"properties": {"payload": {"$ref": "#/definitions/consult"}}}},
+    {"if": {"properties": {"kind": {"const": "project-ask"}}}, "then": {"properties": {"payload": {"$ref": "#/definitions/project-ask"}}}},
+    {"if": {"properties": {"kind": {"const": "heads-up"}}}, "then": {"required": ["re"], "properties": {"payload": {"$ref": "#/definitions/heads-up"}}}},
+    {"if": {"properties": {"kind": {"const": "stall"}}}, "then": {"properties": {"payload": {"$ref": "#/definitions/stall"}}}}
+  ],
+  "definitions": {
+    "task": {
+      "description": "The work itself. The brief travels by reference and is pinned by its rev; an amend makes a new rev.",
+      "type": "object",
+      "required": ["title", "brief"],
+      "additionalProperties": false,
+      "properties": {
+        "title": {"type": "string", "minLength": 1, "maxLength": 300},
+        "brief": {"$ref": "../common.schema.json#/definitions/ref"},
+        "vision": {"$ref": "../common.schema.json#/definitions/ref"}
+      }
+    },
+    "review": {
+      "description": "One round. Round 1 names the whole diff; a later round names only the diff since the head the last round read, and the last round's findings with the worker's answers. Brief and vision are the same pinned refs every round.",
+      "type": "object",
+      "required": ["round", "rounds_max", "head", "base", "must_fix", "brief", "diff"],
+      "additionalProperties": false,
+      "properties": {
+        "round": {"type": "integer", "minimum": 1},
+        "rounds_max": {"type": "integer", "minimum": 1},
+        "slot": {"type": "integer", "minimum": 1},
+        "head": {"$ref": "../common.schema.json#/definitions/commit"},
+        "base": {"$ref": "../common.schema.json#/definitions/commit"},
+        "since": {"description": "The head the last round read. Absent in round 1.", "$ref": "../common.schema.json#/definitions/commit"},
+        "must_fix": {"$ref": "../common.schema.json#/definitions/level"},
+        "brief": {"$ref": "../common.schema.json#/definitions/ref"},
+        "vision": {"$ref": "../common.schema.json#/definitions/ref"},
+        "diff": {"$ref": "../common.schema.json#/definitions/ref"},
+        "prior": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["finding", "disposition"],
+            "additionalProperties": false,
+            "properties": {
+              "finding": {"$ref": "../common.schema.json#/definitions/finding"},
+              "disposition": {"$ref": "../common.schema.json#/definitions/disposition"}
+            }
+          }
+        },
+        "checks": {"description": "Checks the worker ran that the reviewer's sandbox can't.", "type": "array", "items": {"$ref": "../common.schema.json#/definitions/check"}},
+        "escalate_list": {"description": "The developer's Ask me first list: the reviewer names the items the change touches.", "type": "array", "items": {"type": "string"}}
+      },
+      "if": {"properties": {"round": {"minimum": 2}}},
+      "then": {"required": ["since", "prior"]}
+    },
+    "consult": {
+      "description": "Read-only help: a second opinion, decision help, research. What to read travels in the envelope's refs; the result is a pick among the options, a report by reference, or both.",
+      "type": "object",
+      "required": ["title"],
+      "additionalProperties": false,
+      "properties": {
+        "title": {"type": "string", "minLength": 1, "maxLength": 300},
+        "options": {"$ref": "../common.schema.json#/definitions/options"},
+        "sources": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "project-ask": {
+      "type": "object",
+      "required": ["title"],
+      "additionalProperties": false,
+      "properties": {
+        "title": {"type": "string", "minLength": 1, "maxLength": 300},
+        "due": {"description": "Shown, never a clock that decides.", "type": "string"},
+        "issue": {"type": "string"}
+      }
+    },
+    "heads-up": {
+      "type": "object",
+      "required": ["fact", "base"],
+      "additionalProperties": false,
+      "properties": {
+        "fact": {"type": "string", "enum": ["base-moved", "conflict"]},
+        "base": {"$ref": "../common.schema.json#/definitions/commit"},
+        "files": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "stall": {
+      "type": "object",
+      "required": ["subject", "since", "cause"],
+      "additionalProperties": false,
+      "properties": {
+        "subject": {"description": "The agent or the message past its limit.", "type": "string", "minLength": 1},
+        "since": {"$ref": "../common.schema.json#/definitions/time"},
+        "cause": {"description": "Its cause, or 'cause unknown'.", "type": "string", "minLength": 1}
+      }
+    }
+  }
+}

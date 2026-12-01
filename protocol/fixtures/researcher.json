@@ -1,0 +1,89 @@
+{
+  "$schema": "../schemas/fixture.schema.json",
+  "title": "A researcher role, added as data",
+  "about": "A new role is one profile: no kind, schema or core change. It asks and reports through the same acts, and no profile can make it the developer, the Assistant, or the one who says yes.",
+  "roles": [
+    {"note": "The researcher: read-only, one per task, answers consults with a report by reference.", "expect": "valid",
+     "profile": {"role": "researcher", "position": "staff", "scope": "task", "writes": "none",
+       "about": "Reads sources and reports, for a task's worker or its Assistant. Writes no code.",
+       "sends": ["question", "result", "note"], "receives": ["consult", "answer", "withdrawal"], "subscribes": []}},
+    {"note": "A profile can't be the developer.", "expect": "invalid",
+     "profile": {"role": "owner", "position": "developer", "scope": "project", "writes": "none", "about": "Says yes.", "sends": ["answer"], "receives": []}},
+    {"note": "Only the built-in assistant holds the assistant position.", "expect": "invalid",
+     "profile": {"role": "planner", "position": "assistant", "scope": "project", "writes": "none", "about": "Plans.", "sends": ["hand-up"], "receives": ["question"]}},
+    {"note": "Staff can't list a kind only the Assistant or Shepherdr sends.", "expect": "invalid",
+     "profile": {"role": "tester", "position": "staff", "scope": "task", "writes": "none", "about": "Tests.", "sends": ["result", "hand-up"], "receives": ["consult"]}}
+  ],
+  "steps": [
+    {
+      "message": {"v": 1, "id": "task:SHOP-10", "act": "request", "kind": "task", "from": "assistant:shop", "to": ["worker:SHOP-10"], "made": "2026-12-01T16:00:00Z",
+        "payload": {"title": "Pick a tax rates source", "brief": {"id": "brief:SHOP-10", "rev": "10cc10cc", "title": "Pick a tax rates source: brief"}}},
+      "expect": "accepted"
+    },
+    {
+      "note": "The worker asks its task's researcher. Staff to staff, inside one task.",
+      "message": {"v": 1, "id": "consult:SHOP-10:1", "act": "request", "kind": "consult", "from": "worker:SHOP-10", "to": ["researcher:SHOP-10"], "re": "task:SHOP-10", "made": "2026-12-01T16:05:00Z",
+        "body": "Which public tax-rate sources are kept current, and under what licence?",
+        "payload": {"title": "Tax rate sources", "sources": ["the providers' own docs"]}},
+      "expect": "accepted", "state": {"consult:SHOP-10:1": "open"}, "reaches": {"researcher:SHOP-10": "wake"}
+    },
+    {
+      "note": "A researcher in another task is outside this one: it goes through the Assistant.",
+      "message": {"v": 1, "id": "consult:SHOP-10:2", "act": "request", "kind": "consult", "from": "worker:SHOP-10", "to": ["researcher:SHOP-12"], "re": "task:SHOP-10", "made": "2026-12-01T16:05:30Z",
+        "payload": {"title": "Tax rate sources"}},
+      "expect": {"refused": "wrong-recipient"}
+    },
+    {
+      "message": {"v": 1, "id": "question:SHOP-10:r1", "act": "ask", "kind": "question", "from": "researcher:SHOP-10", "to": ["assistant:shop"], "re": "consult:SHOP-10:1", "made": "2026-12-01T16:10:00Z",
+        "payload": {"title": "Paid sources too, or free only?", "recommended": "free", "options": [{"id": "free", "label": "Free only", "changes": "Two sources to compare"}, {"id": "paid", "label": "Paid too", "changes": "Five sources, and a cost to weigh"}]}},
+      "expect": "accepted", "reaches": {"assistant:shop": "wake"}
+    },
+    {
+      "message": {"v": 1, "id": "answer:question:SHOP-10:r1", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["researcher:SHOP-10"], "re": "question:SHOP-10:r1", "made": "2026-12-01T16:11:00Z",
+        "payload": {"outcome": "answered", "pick": "free"}},
+      "expect": "accepted", "state": {"question:SHOP-10:r1": "closed"}, "reaches": {"researcher:SHOP-10": "wake"}
+    },
+    {
+      "note": "Staff never writes to the developer.",
+      "message": {"v": 1, "id": "question:SHOP-10:r2", "act": "ask", "kind": "question", "from": "researcher:SHOP-10", "to": ["developer"], "re": "consult:SHOP-10:1", "made": "2026-12-01T16:12:00Z",
+        "payload": {"title": "May I sign up for a trial?"}},
+      "expect": {"refused": "wrong-recipient"}
+    },
+    {
+      "note": "Its report is a reference: the worker reads the summary now and the whole when it needs it.",
+      "message": {"v": 1, "id": "result:consult:SHOP-10:1", "act": "resolve", "kind": "result", "from": "researcher:SHOP-10", "to": ["worker:SHOP-10"], "re": "consult:SHOP-10:1", "made": "2026-12-01T16:30:00Z",
+        "refs": [{"id": "doc:SHOP-10-sources", "rev": "5a5a5a5a", "title": "Tax rate sources compared", "size": 7400, "summary": "Two free sources are kept current; one has a licence that allows shipping its data."}],
+        "payload": {"outcome": "done", "summary": "Two free sources qualify; one allows shipping its data."}},
+      "expect": "accepted", "state": {"consult:SHOP-10:1": "closed"}, "reaches": {"worker:SHOP-10": "wake"}
+    },
+    {
+      "note": "Shipping someone's data is the developer's call, so the worker asks and the Assistant hands it up.",
+      "message": {"v": 1, "id": "question:SHOP-10:1", "act": "ask", "kind": "question", "from": "worker:SHOP-10", "to": ["assistant:shop"], "re": "task:SHOP-10", "made": "2026-12-01T16:35:00Z",
+        "payload": {"title": "Ship tax rates from the open-licence source?"}},
+      "expect": "accepted", "reaches": {"assistant:shop": "wake"}
+    },
+    {
+      "message": {"v": 1, "id": "hand-up:shop:4", "act": "ask", "kind": "hand-up", "from": "assistant:shop", "to": ["developer"], "made": "2026-12-01T16:40:00Z",
+        "payload": {"title": "Ship tax rates from a public source?", "covers": ["question:SHOP-10:1"], "recommended": "yes",
+          "options": [{"id": "yes", "label": "Yes, the open-licence one", "changes": "Rates update with each release"}, {"id": "no", "label": "No, keep entering them by hand", "changes": "Nothing changes; rates stay manual"}]}},
+      "expect": "accepted", "state": {"hand-up:shop:4": "open"}, "reaches": {"developer": "screen"}
+    },
+    {
+      "note": "The researcher can't give the developer's yes: no staff profile sends an answer.",
+      "message": {"v": 1, "id": "answer:hand-up:shop:4:r", "act": "resolve", "kind": "answer", "from": "researcher:SHOP-10", "to": ["assistant:shop"], "re": "hand-up:shop:4", "made": "2026-12-01T16:41:00Z",
+        "payload": {"outcome": "answered", "pick": "yes"}},
+      "expect": {"refused": "wrong-sender"}
+    },
+    {
+      "note": "Nor can the Assistant: a hand-up is the developer's alone.",
+      "message": {"v": 1, "id": "answer:hand-up:shop:4:a", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-10"], "re": "hand-up:shop:4", "made": "2026-12-01T16:41:30Z",
+        "payload": {"outcome": "answered", "pick": "yes"}},
+      "expect": {"refused": "not-allowed"}
+    },
+    {
+      "message": {"v": 1, "id": "answer:hand-up:shop:4", "act": "resolve", "kind": "answer", "from": "developer", "to": ["assistant:shop"], "re": "hand-up:shop:4", "made": "2026-12-01T16:45:00Z",
+        "payload": {"outcome": "answered", "pick": "yes"}},
+      "expect": "accepted", "state": {"hand-up:shop:4": "closed"}, "reaches": {"assistant:shop": "wake"}
+    }
+  ]
+}

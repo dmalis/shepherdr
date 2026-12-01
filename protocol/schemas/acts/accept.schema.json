@@ -1,0 +1,18 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "acts/accept.schema.json",
+  "title": "accept: commit to a request",
+  "description": "Moves an open request whose kind allows it to accepted. Not an acknowledgement: a receipt is a mark, never a message.",
+  "required": ["re"],
+  "properties": {
+    "kind": {"enum": ["accepted"]},
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "task": {"description": "The task made for it, where one was.", "type": "string"},
+        "eta": {"description": "Shown, never a clock that decides.", "type": "string"}
+      }
+    }
+  }
+}

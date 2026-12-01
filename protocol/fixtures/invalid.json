@@ -1,0 +1,72 @@
+{
+  "$schema": "../schemas/fixture.schema.json",
+  "title": "Refused at the door",
+  "about": "What every receiver refuses before anything is recorded or typed, each with its reason.",
+  "steps": [
+    {
+      "message": {"v": 1, "id": "task:SHOP-20", "act": "request", "kind": "task", "from": "assistant:shop", "to": ["worker:SHOP-20"], "made": "2026-12-01T19:00:00Z",
+        "payload": {"title": "Tidy the footer", "brief": {"id": "brief:SHOP-20", "rev": "20dd20dd", "title": "Tidy the footer: brief"}}},
+      "expect": "accepted"
+    },
+    {
+      "note": "A newer protocol than this machine speaks.",
+      "message": {"v": 2, "id": "note:shop:200", "act": "inform", "kind": "note", "from": "assistant:shop", "to": ["worker:SHOP-20"], "made": "2026-12-01T19:01:00Z", "body": "hello"},
+      "expect": {"refused": "unsupported-version"}
+    },
+    {
+      "message": {"v": 1, "id": "nudge:SHOP-20:1", "act": "inform", "kind": "nudge", "from": "shepherdr", "to": ["worker:SHOP-20"], "made": "2026-12-01T19:02:00Z", "body": "Still there?"},
+      "expect": {"refused": "unknown-kind"}
+    },
+    {
+      "note": "No made time.",
+      "message": {"v": 1, "id": "note:shop:201", "act": "inform", "kind": "note", "from": "assistant:shop", "to": ["worker:SHOP-20"], "body": "hello"},
+      "expect": "invalid"
+    },
+    {
+      "note": "A kind under the wrong act.",
+      "message": {"v": 1, "id": "question:SHOP-20:1", "act": "inform", "kind": "question", "from": "worker:SHOP-20", "to": ["assistant:shop"], "made": "2026-12-01T19:03:00Z",
+        "payload": {"title": "Which footer?"}},
+      "expect": "invalid"
+    },
+    {
+      "note": "A title is one line a card can show; the whole question goes in the body.",
+      "message": {"v": 1, "id": "question:SHOP-20:2", "act": "ask", "kind": "question", "from": "worker:SHOP-20", "to": ["assistant:shop"], "made": "2026-12-01T19:04:00Z",
+        "payload": {"title": "Which footer links should stay, given that the legal page moved, the careers page is gone, the press kit is now on another site, and the newsletter sign-up is being redone by another task that has not landed yet, and should the social icons stay where they are or move to the header, as the design review last month suggested, or both, or should we wait for the design to settle first?"}},
+      "expect": "invalid"
+    },
+    {
+      "message": {"v": 1, "id": "answer:question:SHOP-20:9", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-20"], "re": "question:SHOP-20:9", "made": "2026-12-01T19:05:00Z",
+        "payload": {"outcome": "answered", "words": "Yes"}},
+      "expect": {"refused": "unknown-conversation"}
+    },
+    {
+      "note": "An answer can't close a task: tasks close with a result.",
+      "message": {"v": 1, "id": "answer:task:SHOP-20", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-20"], "re": "task:SHOP-20", "made": "2026-12-01T19:06:00Z",
+        "payload": {"outcome": "answered", "words": "Done"}},
+      "expect": {"refused": "wrong-target"}
+    },
+    {
+      "note": "A task can't end 'merged': its outcomes are done, declined, failed.",
+      "message": {"v": 1, "id": "result:task:SHOP-20:m", "act": "resolve", "kind": "result", "from": "assistant:shop", "to": ["worker:SHOP-20"], "re": "task:SHOP-20", "made": "2026-12-01T19:07:00Z",
+        "payload": {"outcome": "merged"}},
+      "expect": {"refused": "wrong-target"}
+    },
+    {
+      "note": "A worker doesn't accept its task: a task runs once it is made, and no worker profile sends accepted.",
+      "message": {"v": 1, "id": "accepted:task:SHOP-20", "act": "accept", "kind": "accepted", "from": "worker:SHOP-20", "to": ["assistant:shop"], "re": "task:SHOP-20", "made": "2026-12-01T19:08:00Z",
+        "payload": {}},
+      "expect": {"refused": "wrong-sender"}
+    },
+    {
+      "note": "Only a task's sender takes it back.",
+      "message": {"v": 1, "id": "withdrawal:task:SHOP-20", "act": "withdraw", "kind": "withdrawal", "from": "worker:SHOP-20", "to": ["assistant:shop"], "re": "task:SHOP-20", "made": "2026-12-01T19:09:00Z",
+        "payload": {"reason": "Not needed"}},
+      "expect": {"refused": "not-allowed"}
+    },
+    {
+      "message": {"v": 1, "id": "withdrawal:task:SHOP-20:a", "act": "withdraw", "kind": "withdrawal", "from": "assistant:shop", "to": ["worker:SHOP-20"], "re": "task:SHOP-20", "made": "2026-12-01T19:10:00Z",
+        "payload": {"reason": "The footer is being redesigned", "done_already": ["one commit on its branch"]}},
+      "expect": "accepted", "state": {"task:SHOP-20": "withdrawn"}, "reaches": {"worker:SHOP-20": "next-turn"}
+    }
+  ]
+}

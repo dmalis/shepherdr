@@ -1,0 +1,106 @@
+{
+  "$schema": "../schemas/fixture.schema.json",
+  "title": "A hand-in, two review rounds and its landing",
+  "about": "One hand-in conversation from ready to merged. The review packet goes by reference and round 2 is a delta with the worker's answer to each finding. The landing answer continues the hand-in: nobody says ready again.",
+  "steps": [
+    {
+      "message": {"v": 1, "id": "task:SHOP-8", "act": "request", "kind": "task", "from": "assistant:shop", "to": ["worker:SHOP-8"], "made": "2026-12-01T11:00:00Z",
+        "payload": {"title": "Show the order total with tax", "brief": {"id": "brief:SHOP-8", "rev": "b7e1c0de", "title": "Show the order total with tax: brief", "size": 2900},
+          "vision": {"id": "vision:shop", "rev": "0c0ffee1", "title": "Project vision", "size": 9800}}},
+      "expect": "accepted", "state": {"task:SHOP-8": "open"}
+    },
+    {
+      "note": "Ready: the candidate, with what was decided and what is unproven.",
+      "message": {"v": 1, "id": "hand-in:SHOP-8:1a2b3c4", "act": "submit", "kind": "hand-in", "from": "worker:SHOP-8", "to": ["assistant:shop"], "re": "task:SHOP-8", "made": "2026-12-01T11:40:00Z",
+        "payload": {"head": "1a2b3c4", "base": "9f8e7d6", "brief_rev": "b7e1c0de", "summary": "The cart shows the total with tax, rounded the shop's way",
+          "decided": ["Round half up, as the invoices do"], "unproven": ["The phone layout in landscape"],
+          "proof": {"id": "artifact:SHOP-8-proof", "rev": "5eed5eed", "title": "Order total with tax · Proof"}}},
+      "expect": "accepted", "state": {"hand-in:SHOP-8:1a2b3c4": "open"}, "reaches": {"assistant:shop": "next-turn"}
+    },
+    {
+      "note": "Round 1: everything long is a reference; only the round's terms are inline.",
+      "message": {"v": 1, "id": "review:SHOP-8:1:1", "act": "request", "kind": "review", "from": "shepherdr", "to": ["reviewer:SHOP-8#1"], "re": "hand-in:SHOP-8:1a2b3c4", "made": "2026-12-01T11:41:00Z",
+        "payload": {"round": 1, "rounds_max": 2, "slot": 1, "head": "1a2b3c4", "base": "9f8e7d6", "must_fix": "blocker",
+          "brief": {"id": "brief:SHOP-8", "rev": "b7e1c0de", "title": "Show the order total with tax: brief"},
+          "vision": {"id": "vision:shop", "rev": "0c0ffee1", "title": "Project vision"},
+          "diff": {"id": "diff:SHOP-8:9f8e7d6..1a2b3c4", "rev": "d1ff0001", "title": "9f8e7d6..1a2b3c4, 4 files", "size": 6200}}},
+      "expect": "accepted", "state": {"review:SHOP-8:1:1": "open"}, "reaches": {"reviewer:SHOP-8#1": "wake"}
+    },
+    {
+      "message": {"v": 1, "id": "review-result:SHOP-8:1:1:1", "act": "resolve", "kind": "review-result", "from": "reviewer:SHOP-8#1", "to": ["worker:SHOP-8", "assistant:shop"], "re": "review:SHOP-8:1:1", "made": "2026-12-01T11:47:00Z",
+        "payload": {"outcome": "must-fix", "round": 1, "slot": 1, "attempt": 1, "head": "1a2b3c4",
+          "findings": [{"id": "F1", "level": "blocker", "claim": "A cart with only tax-free items shows no total", "where": "web/cart/total.ts:41", "proof": "total() returns null when tax is 0"},
+                       {"id": "F2", "level": "minor", "claim": "The label says VAT in one place and tax in another"}],
+          "not_run": [{"command": "bun test web/cart", "result": "not-run", "why": "the sandbox has no browser"}]}},
+      "expect": "accepted", "state": {"review:SHOP-8:1:1": "closed", "hand-in:SHOP-8:1a2b3c4": "open"},
+      "reaches": {"worker:SHOP-8": "wake", "assistant:shop": "next-turn"}
+    },
+    {
+      "note": "The worker's fixed candidate supersedes the first, with an answer per finding and the check the reviewer couldn't run.",
+      "message": {"v": 1, "id": "hand-in:SHOP-8:5d6e7f8", "act": "submit", "kind": "hand-in", "from": "worker:SHOP-8", "to": ["assistant:shop"], "re": "task:SHOP-8", "supersedes": "hand-in:SHOP-8:1a2b3c4", "made": "2026-12-01T12:05:00Z",
+        "payload": {"head": "5d6e7f8", "base": "9f8e7d6", "brief_rev": "b7e1c0de", "summary": "The cart shows the total with tax, also with tax-free items",
+          "decided": ["Round half up, as the invoices do"], "unproven": ["The phone layout in landscape"],
+          "dispositions": [{"finding": "F1", "state": "fixed", "test": "total of a tax-free cart is its sum"},
+                           {"finding": "F2", "state": "not-fixing", "why": "Below the must-fix bar; filed as a follow-up"}],
+          "checks": [{"command": "bun test web/cart", "result": "passed"}]}},
+      "expect": "accepted", "state": {"hand-in:SHOP-8:1a2b3c4": "superseded", "hand-in:SHOP-8:5d6e7f8": "open"}
+    },
+    {
+      "note": "Round 2 is a delta: the same pinned brief and vision, the diff since the head round 1 read, and the prior findings with their answers.",
+      "message": {"v": 1, "id": "review:SHOP-8:2:1", "act": "request", "kind": "review", "from": "shepherdr", "to": ["reviewer:SHOP-8#1"], "re": "hand-in:SHOP-8:5d6e7f8", "made": "2026-12-01T12:06:00Z",
+        "payload": {"round": 2, "rounds_max": 2, "slot": 1, "head": "5d6e7f8", "base": "9f8e7d6", "since": "1a2b3c4", "must_fix": "blocker",
+          "brief": {"id": "brief:SHOP-8", "rev": "b7e1c0de", "title": "Show the order total with tax: brief"},
+          "vision": {"id": "vision:shop", "rev": "0c0ffee1", "title": "Project vision"},
+          "diff": {"id": "diff:SHOP-8:1a2b3c4..5d6e7f8", "rev": "d1ff0002", "title": "1a2b3c4..5d6e7f8, 2 files", "size": 900},
+          "prior": [{"finding": {"id": "F1", "level": "blocker", "claim": "A cart with only tax-free items shows no total"},
+                     "disposition": {"finding": "F1", "state": "fixed", "test": "total of a tax-free cart is its sum"}},
+                    {"finding": {"id": "F2", "level": "minor", "claim": "The label says VAT in one place and tax in another"},
+                     "disposition": {"finding": "F2", "state": "not-fixing", "why": "Below the must-fix bar; filed as a follow-up"}}],
+          "checks": [{"command": "bun test web/cart", "result": "passed"}]}},
+      "expect": "accepted", "state": {"review:SHOP-8:2:1": "open"}
+    },
+    {
+      "message": {"v": 1, "id": "review-result:SHOP-8:2:1:1", "act": "resolve", "kind": "review-result", "from": "reviewer:SHOP-8#1", "to": ["worker:SHOP-8", "assistant:shop"], "re": "review:SHOP-8:2:1", "made": "2026-12-01T12:09:00Z",
+        "payload": {"outcome": "pass", "round": 2, "slot": 1, "attempt": 1, "head": "5d6e7f8", "findings": [], "checked": [{"finding": "F1", "closed": true}]}},
+      "expect": "accepted", "state": {"review:SHOP-8:2:1": "closed"}
+    },
+    {
+      "note": "The worker can't close its own hand-in: its profile sends no result, and the Merge gate closes hand-ins.",
+      "message": {"v": 1, "id": "result:hand-in:SHOP-8:5d6e7f8:self", "act": "resolve", "kind": "result", "from": "worker:SHOP-8", "to": ["assistant:shop"], "re": "hand-in:SHOP-8:5d6e7f8", "made": "2026-12-01T12:09:30Z",
+        "payload": {"outcome": "merged"}},
+      "expect": {"refused": "wrong-sender"}
+    },
+    {
+      "note": "The gate asks about this exact head and base.",
+      "message": {"v": 1, "id": "landing:SHOP-8-land:5d6e7f8:9f8e7d6", "act": "ask", "kind": "landing", "from": "shepherdr", "to": ["assistant:shop"], "re": "hand-in:SHOP-8:5d6e7f8", "made": "2026-12-01T12:10:00Z",
+        "payload": {"decision": "SHOP-8-land", "head": "5d6e7f8", "base": "9f8e7d6", "recommended": "merge",
+          "options": [{"id": "merge", "label": "Merge", "changes": "It lands now"},
+                      {"id": "fix", "label": "One more fix", "changes": "The worker gets the fix; no review round"},
+                      {"id": "hold", "label": "Hold for the developer", "changes": "A card for the developer"}],
+          "review": {"rounds_used": 2, "rounds_max": 2, "last_verdict": "pass", "last_fix_reviewed": true}}},
+      "expect": "accepted", "state": {"landing:SHOP-8-land:5d6e7f8:9f8e7d6": "open"}, "reaches": {"assistant:shop": "wake"}
+    },
+    {
+      "note": "An answer about an older head is stale: it never lands the newer one.",
+      "message": {"v": 1, "id": "answer:landing:SHOP-8-land:5d6e7f8:9f8e7d6:old", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-8"], "re": "landing:SHOP-8-land:5d6e7f8:9f8e7d6", "made": "2026-12-01T12:10:10Z",
+        "payload": {"outcome": "answered", "pick": "merge", "head": "1a2b3c4", "base": "9f8e7d6"}},
+      "expect": {"refused": "stale"}
+    },
+    {
+      "message": {"v": 1, "id": "answer:landing:SHOP-8-land:5d6e7f8:9f8e7d6", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-8"], "re": "landing:SHOP-8-land:5d6e7f8:9f8e7d6", "made": "2026-12-01T12:10:20Z",
+        "payload": {"outcome": "answered", "pick": "merge", "head": "5d6e7f8", "base": "9f8e7d6"}},
+      "expect": "accepted", "state": {"landing:SHOP-8-land:5d6e7f8:9f8e7d6": "closed"}
+    },
+    {
+      "note": "The gate merges and closes the hand-in, then the task. The worker said ready once.",
+      "message": {"v": 1, "id": "result:hand-in:SHOP-8:5d6e7f8", "act": "resolve", "kind": "result", "from": "shepherdr", "to": ["worker:SHOP-8", "assistant:shop"], "re": "hand-in:SHOP-8:5d6e7f8", "made": "2026-12-01T12:14:00Z",
+        "payload": {"outcome": "merged", "head": "5d6e7f8", "summary": "The cart shows the total with tax, also with tax-free items"}},
+      "expect": "accepted", "state": {"hand-in:SHOP-8:5d6e7f8": "closed"}, "reaches": {"worker:SHOP-8": "next-turn", "assistant:shop": "next-turn"}
+    },
+    {
+      "message": {"v": 1, "id": "result:task:SHOP-8", "act": "resolve", "kind": "result", "from": "shepherdr", "to": ["assistant:shop"], "re": "task:SHOP-8", "made": "2026-12-01T12:14:01Z",
+        "payload": {"outcome": "done", "task": "SHOP-8", "summary": "Merged: the cart shows the total with tax"}},
+      "expect": "accepted", "state": {"task:SHOP-8": "closed"}, "reaches": {"assistant:shop": "next-turn"}
+    }
+  ]
+}

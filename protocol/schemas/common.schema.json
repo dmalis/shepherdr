@@ -1,0 +1,87 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "common.schema.json",
+  "title": "Shared parts of the protocol",
+  "definitions": {
+    "id": {
+      "description": "A message id, made by the sender before the first try and the same on every retry. A natural key where the thing has one (question:<task>:<n>, review-result:<task>:<round>:<slot>:<attempt>).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9:._/#@+-]{0,199}$"
+    },
+    "address": {
+      "description": "Who a message is for, as a role and not a terminal. developer and shepherdr are built in; <role>:[<machine>:]<project or task>[#<slot>] for any role a profile names; topic:<name>[@<scope>] for subscribers.",
+      "type": "string",
+      "pattern": "^(developer|shepherdr|topic:[a-z0-9.-]+(@[A-Za-z0-9._:/-]+)?|[a-z][a-z0-9-]*:([A-Za-z0-9._-]+:)?[A-Za-z0-9._/-]+(#[0-9]+)?)$"
+    },
+    "time": {"type": "string", "format": "date-time"},
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{7,40}$"},
+    "ref": {
+      "description": "A long text by reference: stored whole, typed as its title and summary. rev pins the exact text, so a reader that has read this rev skips it.",
+      "type": "object",
+      "required": ["id", "rev", "title"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/definitions/id"},
+        "rev": {"type": "string", "pattern": "^[0-9a-f]{8,64}$"},
+        "title": {"type": "string", "minLength": 1, "maxLength": 300},
+        "size": {"type": "integer", "minimum": 0},
+        "summary": {"type": "string", "maxLength": 300}
+      }
+    },
+    "option": {
+      "description": "One choice of a question, hand-up, landing or proposal: a stable id, its words, and what it changes (#571).",
+      "type": "object",
+      "required": ["id", "label", "changes"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"},
+        "label": {"type": "string", "minLength": 1, "maxLength": 80},
+        "changes": {"type": "string", "minLength": 1}
+      }
+    },
+    "options": {"type": "array", "items": {"$ref": "#/definitions/option"}, "minItems": 2, "maxItems": 8},
+    "level": {"type": "string", "enum": ["blocker", "major", "minor"]},
+    "finding": {
+      "type": "object",
+      "required": ["id", "level", "claim"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$"},
+        "level": {"$ref": "#/definitions/level"},
+        "claim": {"type": "string", "minLength": 1},
+        "where": {"type": "string"},
+        "proof": {"type": "string"}
+      }
+    },
+    "disposition": {
+      "description": "A worker's answer to one finding, so the next round checks the claim instead of hunting again.",
+      "type": "object",
+      "required": ["finding", "state"],
+      "additionalProperties": false,
+      "properties": {
+        "finding": {"type": "string"},
+        "state": {"type": "string", "enum": ["fixed", "not-fixing", "disputed"]},
+        "why": {"type": "string"},
+        "test": {"type": "string"}
+      },
+      "if": {"properties": {"state": {"enum": ["not-fixing", "disputed"]}}},
+      "then": {"required": ["why"]}
+    },
+    "check": {
+      "description": "A check someone ran or could not run, with its result.",
+      "type": "object",
+      "required": ["command", "result"],
+      "additionalProperties": false,
+      "properties": {
+        "command": {"type": "string", "minLength": 1},
+        "result": {"type": "string", "enum": ["passed", "failed", "not-run"]},
+        "step": {"type": "string"},
+        "excerpt": {"type": "string", "maxLength": 2000},
+        "output": {"$ref": "#/definitions/ref"},
+        "why": {"type": "string"}
+      },
+      "if": {"properties": {"result": {"const": "not-run"}}},
+      "then": {"required": ["why"]}
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "$schema": "../schemas/fixture.schema.json",
+  "title": "A work request between two projects",
+  "about": "One Assistant asks another for work. Accepted means a task was made there; the result comes back with its summary, so the asker re-reads nothing. Staff can't ask another project.",
+  "steps": [
+    {
+      "message": {"v": 1, "id": "project-ask:shop:3", "act": "request", "kind": "project-ask", "from": "assistant:shop", "to": ["assistant:data"], "made": "2026-12-01T10:00:00Z",
+        "body": "Orders by country return a warehouse error for two countries since this morning. We need it fixed before the Thursday report.",
+        "payload": {"title": "Fix the orders-by-country error", "due": "Thursday"}},
+      "expect": "accepted", "state": {"project-ask:shop:3": "open"}, "reaches": {"assistant:data": "wake"}
+    },
+    {
+      "note": "Taken on: a task was made. The asker sees it on screen and in its next turn; it isn't woken for it.",
+      "message": {"v": 1, "id": "accepted:project-ask:shop:3", "act": "accept", "kind": "accepted", "from": "assistant:data", "to": ["assistant:shop"], "re": "project-ask:shop:3", "made": "2026-12-01T10:02:00Z",
+        "payload": {"task": "DATA-12", "eta": "today"}},
+      "expect": "accepted", "state": {"project-ask:shop:3": "accepted"}, "reaches": {"assistant:shop": "next-turn"}
+    },
+    {
+      "note": "Only the recipient closes it.",
+      "message": {"v": 1, "id": "result:project-ask:shop:3:x", "act": "resolve", "kind": "result", "from": "assistant:shop", "to": ["assistant:data"], "re": "project-ask:shop:3", "made": "2026-12-01T10:30:00Z",
+        "payload": {"outcome": "done", "summary": "never mind"}},
+      "expect": {"refused": "not-allowed"}
+    },
+    {
+      "message": {"v": 1, "id": "result:project-ask:shop:3", "act": "resolve", "kind": "result", "from": "assistant:data", "to": ["assistant:shop"], "re": "project-ask:shop:3", "made": "2026-12-01T13:40:00Z",
+        "payload": {"outcome": "done", "task": "DATA-12", "summary": "Both countries map to their warehouse again; a test covers every country code."}},
+      "expect": "accepted", "state": {"project-ask:shop:3": "closed"}, "reaches": {"assistant:shop": "wake"}
+    },
+    {
+      "note": "Too late to take back.",
+      "message": {"v": 1, "id": "withdrawal:project-ask:shop:3", "act": "withdraw", "kind": "withdrawal", "from": "assistant:shop", "to": ["assistant:data"], "re": "project-ask:shop:3", "made": "2026-12-01T13:41:00Z",
+        "payload": {"reason": "We found a workaround."}},
+      "expect": {"refused": "closed"}
+    },
+    {
+      "note": "A worker can't ask another project: it asks its own Assistant.",
+      "message": {"v": 1, "id": "project-ask:SHOP-7:1", "act": "request", "kind": "project-ask", "from": "worker:SHOP-7", "to": ["assistant:data"], "made": "2026-12-01T13:50:00Z",
+        "payload": {"title": "Add a country code"}},
+      "expect": {"refused": "wrong-sender"}
+    }
+  ]
+}

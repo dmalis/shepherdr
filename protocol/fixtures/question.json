@@ -1,0 +1,61 @@
+{
+  "$schema": "../schemas/fixture.schema.json",
+  "title": "A question, answered once",
+  "about": "A worker asks its Assistant, an unrelated note doesn't close it, a resend is the same message, the first answer wins, and staff can never ask the developer.",
+  "steps": [
+    {
+      "note": "The task opens: the brief by reference.",
+      "message": {"v": 1, "id": "task:SHOP-7", "act": "request", "kind": "task", "from": "assistant:shop", "to": ["worker:SHOP-7"], "made": "2026-12-01T09:00:00Z",
+        "payload": {"title": "Fix the login redirect", "brief": {"id": "brief:SHOP-7", "rev": "a1b2c3d4", "title": "Fix the login redirect: brief", "size": 3800}}},
+      "expect": "accepted", "state": {"task:SHOP-7": "open"}, "reaches": {"worker:SHOP-7": "wake"}
+    },
+    {
+      "note": "The worker asks, with options, what each changes, and its recommendation as a field.",
+      "message": {"v": 1, "id": "question:SHOP-7:1", "act": "ask", "kind": "question", "from": "worker:SHOP-7", "to": ["assistant:shop"], "re": "task:SHOP-7", "made": "2026-12-01T09:12:00Z",
+        "body": "The redirect is built in two places. Keep the session library, or move to the framework's own?",
+        "payload": {"title": "Which session library?", "blocking": true, "recommended": "keep",
+          "options": [{"id": "keep", "label": "Keep the current one", "changes": "Two lines change; nothing else moves"},
+                      {"id": "move", "label": "Move to the framework's", "changes": "Every login path changes; a migration step"}]}},
+      "expect": "accepted", "state": {"question:SHOP-7:1": "open"}, "reaches": {"assistant:shop": "wake"}
+    },
+    {
+      "note": "The same id with the same contents is the same message: nothing new is sent.",
+      "message": {"v": 1, "id": "question:SHOP-7:1", "act": "ask", "kind": "question", "from": "worker:SHOP-7", "to": ["assistant:shop"], "re": "task:SHOP-7", "made": "2026-12-01T09:12:00Z",
+        "body": "The redirect is built in two places. Keep the session library, or move to the framework's own?",
+        "payload": {"title": "Which session library?", "blocking": true, "recommended": "keep",
+          "options": [{"id": "keep", "label": "Keep the current one", "changes": "Two lines change; nothing else moves"},
+                      {"id": "move", "label": "Move to the framework's", "changes": "Every login path changes; a migration step"}]}},
+      "expect": "duplicate"
+    },
+    {
+      "note": "The same id reworded is refused, never a second question.",
+      "message": {"v": 1, "id": "question:SHOP-7:1", "act": "ask", "kind": "question", "from": "worker:SHOP-7", "to": ["assistant:shop"], "re": "task:SHOP-7", "made": "2026-12-01T09:13:00Z",
+        "payload": {"title": "Session library: keep it?"}},
+      "expect": {"refused": "same-id-other-print"}
+    },
+    {
+      "note": "An unrelated note from the Assistant closes nothing. It waits for the worker's next turn.",
+      "message": {"v": 1, "id": "note:shop:41", "act": "inform", "kind": "note", "from": "assistant:shop", "to": ["worker:SHOP-7"], "re": "task:SHOP-7", "made": "2026-12-01T09:14:00Z",
+        "body": "The staging database is back."},
+      "expect": "accepted", "state": {"question:SHOP-7:1": "open"}, "reaches": {"worker:SHOP-7": "next-turn"}
+    },
+    {
+      "note": "The Assistant answers. The worker is woken with it; from: assistant tells it this was decided without the developer.",
+      "message": {"v": 1, "id": "answer:question:SHOP-7:1", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-7"], "re": "question:SHOP-7:1", "made": "2026-12-01T09:15:00Z",
+        "payload": {"outcome": "answered", "pick": "keep"}},
+      "expect": "accepted", "state": {"question:SHOP-7:1": "closed"}, "reaches": {"worker:SHOP-7": "wake"}
+    },
+    {
+      "note": "A second, different answer is refused with what won.",
+      "message": {"v": 1, "id": "answer:question:SHOP-7:1:dev", "act": "resolve", "kind": "answer", "from": "developer", "to": ["worker:SHOP-7"], "re": "question:SHOP-7:1", "made": "2026-12-01T09:16:00Z",
+        "payload": {"outcome": "answered", "pick": "move"}},
+      "expect": {"refused": "closed"}
+    },
+    {
+      "note": "Staff never writes to the developer.",
+      "message": {"v": 1, "id": "question:SHOP-7:2", "act": "ask", "kind": "question", "from": "worker:SHOP-7", "to": ["developer"], "re": "task:SHOP-7", "made": "2026-12-01T09:20:00Z",
+        "payload": {"title": "Can I drop the old cookie?"}},
+      "expect": {"refused": "wrong-recipient"}
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "$schema": "../schemas/role.schema.json",
+  "role": "worker",
+  "position": "staff",
+  "scope": "task",
+  "writes": "code",
+  "about": "The one agent that does one task's work. Asks its Assistant, hands in, answers each finding.",
+  "sends": ["question", "hand-in", "note", "consult", "withdrawal"],
+  "receives": ["task", "answer", "review-result", "result", "heads-up", "hold", "resume", "amend", "setting", "note", "news", "withdrawal"],
+  "subscribes": []
+}
