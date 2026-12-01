@@ -1,32 +1,28 @@
 ---
 name: fork-patch
-description: Build or adapt one of this fork's own patches on top of upstream Shepherdr. Use when the person asks for a change to Shepherdr (a fix, UI, a feature), when writing a patch's spec, or when an upstream release breaks one of our patches.
+description: Build one of this fork's own changes to Shepherdr (a patch). Use when the person asks for a change to Shepherdr (a fix, UI, a feature), when writing a patch's spec, or when building an idea taken from an upstream release.
 ---
 
-# A patch on top of upstream
+# A patch to our Shepherdr
 
-Every change we make is a patch that has to survive every upstream release. Upstream merges dozens of commits a day,
-so the cost of a patch is how often a release breaks it. Build for that.
+This fork is its own product (FORK.md: "The aim"). Every change we make is a patch: an issue here, a pull request,
+and a line in the patch list the install reads. Upstream is read for ideas and fixes, never merged in.
 
 ## 1. Upstream, then the issue
 
 1. **Check upstream first** (FORK.md: "Check upstream first"), before you open the issue, and again when its task
-   starts building:
-   - **Up to date?** `git fetch -q origin && git fetch -q upstream --tags`. Upstream's newest release is
-     `gh release list -R eliasstravik/shepherdr --limit 1`; ours is
-     `git describe --tags --match 'v*' --abbrev=0 origin/main`. Then upstream's main since our base, on the files
-     involved: `git log --oneline $(git merge-base origin/main upstream/main)..upstream/main -- <files>`, and
-     `git log upstream/main --oneline -i --grep <word>`. A matching commit is released when
-     `git tag --contains <sha> --list 'v*'` lists a tag, and only on upstream's main when it lists none.
+   starts building. It's where an approach or a fix may already exist:
+   - **Done there?** `git fetch -q upstream --tags`, then `git log upstream/main --oneline -i --grep <word>` and
+     upstream's history on the files involved since our last sync, v3.2.31:
+     `git log --oneline v3.2.31..upstream/main -- <files>`.
    - **Reported?** `gh search issues -R eliasstravik/shepherdr <word> <word>`, a few times, two or three words each:
      a long query often finds nothing. No `--state`, so closed ones come too. For each match, read the close reason
      and the maintainer's words: `gh issue view <n> -R eliasstravik/shepherdr --json state,stateReason,comments`
      (`--comments` alone drops the state when its output is read by a tool).
-   - **Fixed in a release or on upstream's main:** stop here. There is nothing to build and no `patch` issue to
-     open: say so, and the sync brings it. Only if it hurts now, carry upstream's own commit (upstream-issue skill:
-     "Upstream already has it"). We write no fix of our own.
+   - **Fixed or built upstream:** we still build it here, starting from theirs: their commit (`git cherry-pick -x`)
+     when it applies to ours, else their approach in our shape. The issue's "Upstream" line names it.
    - **Declined upstream:** we build our own, shaped by the maintainer's reasons (upstream-issue skill).
-   - **Reported upstream by someone else, still open:** we build our own here. Nothing is posted there.
+   - **Nothing upstream:** we build our own. Nothing is posted there.
 2. Open or update an issue on dmalis/shepherdr, labelled `patch`. Before opening one, `shepherdr-task triage gate
    --folder <this space> --title "<line>"` (read only): when it names a task or an issue already on it, update that
    one instead. The issue holds:
@@ -34,8 +30,8 @@ so the cost of a patch is how often a release breaks it. Build for that.
    - **What it does.**
    - **Acceptance criteria:** things a person can see or do.
    - **Where it lives:** files and seams.
-   - **Tests:** the test files the sync must run (the same ones as its `fork/patches/<n>.json`).
-   - **Upstream:** "Upstream checked: v<release>, main <short sha>; related: <upstream issues as plain text, or
+   - **Tests:** its test files (the same ones as its `fork/patches/<n>.json`).
+   - **Upstream:** "Upstream checked: main <short sha>; related: <upstream issues and commits as plain text, or
      none>".
 
 ## 2. Spec, for anything bigger than a small fix
@@ -43,15 +39,15 @@ so the cost of a patch is how often a release breaks it. Build for that.
 1. Write `fork/specs/<name>.md`: behaviour, acceptance criteria, edge and failure cases, and where the code goes:
    the module that owns it, its interface in words, what moves behind it and what gets deleted, and the tests at
    that interface.
-2. It is a task of its own, reviewed like code. The reviewer checks it against the issue and against upstream's
-   Rules (docs/develop.md).
+2. It is a task of its own, reviewed like code. The reviewer checks it against the issue and against the Rules in
+   docs/develop.md.
 3. The building tasks are added `--after` it, each small enough to review in one sitting. A brief that touches UI
    names the UI skills that fit it (step 3).
 
-## 3. Build it to survive
+## 3. Build it
 
 - **For every Shepherdr user** where that costs nothing extra. Nothing in it is tied to the person's machines,
-  projects or habits, and upstream's default still fits a new user. What only suits them is a setting (below).
+  projects or habits, and the default still fits a new user. What only suits them is a setting (below).
 - **UI follows the industry standard** (FORK.md: "Industry standard first"): the common pattern of well-known apps,
   standard keys kept on every keyboard layout, and the apps you followed named in the pull request.
 - **UI work uses the UI skills** (FORK.md: "All UI work uses the UI skills"), within Shepherdr's design system
@@ -59,38 +55,32 @@ so the cost of a patch is how often a release breaks it. Build for that.
   the change, and `web-design-guidelines` before ready. Every animation follows Shepherdr's Motion setting as well as
   `prefers-reduced-motion`. Check it in screenshots at 390px and desktop, light and dark, and name the skills used in
   the summary. Every task brief that touches UI says all of this, naming the skills that fit.
-- **New files over edits.** Put our code in our own modules: a new Python module beside upstream's, a plugin under
-  `web/plugins/<name>/` (docs/plugins.md), our scripts in `fork/`. Edit upstream's files only at one call site or one
-  hook point.
-- **Keep the templates as they are** (`templates/*.md`): upstream rewrites them several times a week. Deliver our
-  words from our own files, through the brief, the settings block or the session note.
-- **Upstream's conventions, not ours.** Its Rules in docs/develop.md, its plain wording, its test style. A patch that
-  reads like upstream wrote it is one the next release's changes break least.
-- **Pin the seams.** Write a test that fails when upstream changes something the patch relies on, such as a
-  function's name and arguments or a line a template must still contain. The test names the patch's issue.
-- **Settings.** A new setting is a new key in upstream's existing hierarchy (Everywhere, repo, task `--set`), never
-  a second config file. The person's private values stay in their settings file, never in this repo.
+- **In the module that owns it** (FORK.md: "One module per shared concern"; AGENTS.md: "Built to last"): change
+  the code that already owns the concern, a plugin under `web/plugins/<name>/` for a feature (docs/plugins.md), our
+  pipeline's scripts in `fork/`.
+- **The repo's conventions.** The Rules in docs/develop.md, its plain wording, its test style.
+- **Settings.** A new setting is a new key in the existing hierarchy (Everywhere, repo, task `--set`), never a
+  second config file. The person's private values stay in their settings file, never in this repo.
 - **Its own file in the patch list**, in the patch's pull request: `fork/patches/<n>.json`, `<n>` its issue
   number, holding `{"issue": <n>, "name": "<short name>", "files": [...], "tests": [...]}`, its files and test files
   as paths in the repo.
   - Write only that one file. Never edit another patch's file or `fork/tests/test_patches.py` to register yours, so
     patches built side by side merge without a conflict.
-  - The sync reads the list at the commit it installs: a patch without its file is neither tested nor counted as
-    carried.
+  - The install reads the list at the commit it installs: which issue a fix is part of, and its device check
+    (upstream-sync skill, step 7).
   - `fork/bin/sync patch-tests --issue <n>` checks your file against the tree and runs its tests.
   - A branch from before still adds a line to `fork/patches.json`: on rebase, move that line to
     `fork/patches/<n>.json` and drop the old file.
 - **Tests before ready.** Run only the patch's own tests, plus `bunx tsc` or a build when it could break one
   (AGENTS.md: Tests). The pull request's CI runs the rest.
 
-## 4. Adapt one after a release broke it
+## 4. Build one taken from an upstream release
 
-1. Read what upstream changed: `git log -p <old>..<new> -- <the patch's files>`.
-2. Keep the patch's behaviour, as its issue states it, in upstream's new shape. Don't keep its old code.
-3. If upstream now does the same thing, take theirs: delete the patch and its `fork/patches/<n>.json` instead, and
-   label its issue `fixed-upstream`; the install without it says so on the issue. Keep ours only where it is clearly
-   better for the person, cut down to a small addition on top of upstream's, with why on its issue.
-4. Update the issue's "Where it lives", its pinning test and its `fork/patches/<n>.json`.
+The upstream-releases skill files these: its issue's "What upstream did" names the release and the commit.
+1. Read upstream's commit (`git show <sha>`) and our code it would touch.
+2. Its commit applies to ours (`git cherry-pick -x <sha>`, then the tests pass): take it, adding our tests where it
+   has none. Else build what it does in our shape, keeping what our patches already changed there.
+3. It is a patch like any other: steps 3 and 5.
 
 ## 5. Done means
 
@@ -120,8 +110,8 @@ The open issues are what we build and what waits on the person; the patch list (
 The full design: fork/specs/issue-loop.md ("Close and tell", "Labels").
 
 **An issue's body stays the person's words** (or its filer's). What became of each fix is said in comments: the
-install's "Live since `ours-…` (#m)", once per issue and install tag, and "Fixed upstream in `vX.Y.Z`; ours was
-dropped" when a release ships it. Upstream links already on an issue stay as history.
+install's "Live since `ours-…` (#m)", once per issue and install tag. Upstream links already on an issue stay as
+history.
 
 **Closing:** the install closes an issue as completed only when Triage's fix linked to it merged and is live. It
 reads the issue again just before, and leaves one that was reopened or edited after that merge, or waits on a device
@@ -142,4 +132,5 @@ is closed (`gh issue reopen <n> -R dmalis/shepherdr`) and say in a comment what 
   device, haptics), not confirmed by the person yet. The install puts it on, from the issue's "Device check" line,
   and the issue stays open. It comes off only when they confirm, and then they close it. If they say it's still
   wrong, a fix task starts with what they saw; the label stays until they confirm the new fix.
-- `sync-blocked`: an upstream release waits on this patch. `fixed-upstream`: upstream shipped it; ours was dropped.
+- `sync-blocked` and `fixed-upstream` are from the sync days (a release waited on the patch; upstream shipped it and
+  ours was dropped): they stay on old issues, and nothing new gets them.

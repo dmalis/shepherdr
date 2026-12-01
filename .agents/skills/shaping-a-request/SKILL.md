@@ -35,9 +35,10 @@ new one carries the issue's link in its brief). The issue's text stays as approv
 
 - **Upstream first.**
   - Does Shepherdr already do it? Check docs/, Settings and the templates.
-  - Is it fixed or reported upstream already? Check upstream first (FORK.md, and the fork-patch skill's step 1 for
-    the commands): our release against upstream's, upstream's main since then on the files involved, and short
-    keyword searches of its issues, open, closed and not planned.
+  - Is it fixed, built or reported upstream already? Check upstream first (FORK.md, and the fork-patch skill's
+    step 1 for the commands): upstream's main since our last sync on the files involved, and short keyword
+    searches of its issues, open, closed and not planned. What upstream did is a way to build it here, never a
+    release to wait for.
   - Read the maintainer's reasoning. Read upstream's stated principles: the Rules in docs/develop.md,
     docs/settings.md and the README.
 - **Industry practice.**
@@ -45,16 +46,12 @@ new one carries the issue's link in its brief). The issue's text stays as approv
     orchestration.
   - Search the web for current, primary sources: official docs and well-known engineering writing.
   - Note where the person's idea departs from that practice, and whether it still fits their situation.
-- **The cost of carrying it.**
-  - Which upstream files a patch would touch.
-  - How often those files change: `git log upstream/main --since=30.days --oneline -- <file> | wc -l`.
-
 ## 3. Propose and guide
 
 - **Give 2–3 options.** Include "upstream's way" when there is one, and "change nothing" when the need is already
   met. For each option, say:
   - what the person would notice;
-  - what it costs to build and to carry through upstream's releases;
+  - what it costs to build and to keep working;
   - whether upstream already has it, or a part of it we could build on.
 - **Recommend one,** and say why in plain words.
 - **Push back when the idea won't meet the need.** For example: "More rounds won't stop this. Rounds keep finding
@@ -68,7 +65,8 @@ new one carries the issue's link in its brief). The issue's text stays as approv
 
 - **Record the decision in the issue:** the need, the options, the choice and why.
 - **If they chose our way,** the fork-patch skill builds it.
-- **If they chose upstream's way,** show the person how to use it. There is no patch.
+- **If they chose upstream's way,** the fork-patch skill builds it from upstream's commit or approach (its step 4).
+  Only when our Shepherdr already does it is there no patch: show the person how to use it.
 - **When upstream declines one of the person's open upstream issues,** we build our own; the person decided that
   once, for every decline. Use the maintainer's reasoning to shape how it's built (the upstream-issue skill).
 - **When upstream proposes another approach or asks a question** on one of them, come back here.
