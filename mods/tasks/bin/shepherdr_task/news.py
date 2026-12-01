@@ -517,6 +517,8 @@ def news_pass(report, folder=None):
         if got:
             urgent.told(to, lead)
             ask_closed.sent(state, batch, got, now())  # dmalis/shepherdr#639: its notices leave their tasks next pass
+            from .ask_wait import told as ask_told
+            ask_told(state, batch, got, now())  # a typed ask's line delivered: wait-for <its id> says so
             # held: what was held leaves the outbox; a closed question's line stays there, its one way to its Assistant
             batch = [x for x in batch if not (got == "held" and x in keep)]
             outbox[:] = [x for x in outbox if x not in batch]
@@ -816,17 +818,42 @@ def screen_asks(address, k):
     """dmalis/shepherdr#741: its screen asks the person now, whatever its status says: a trust, sign-in or permission
     screen, its CLI's own menu, or any numbered choice with its cursor and no input line after it. Herdr's own notice
     (a review wake) waits while it does: hc send's Enter would answer it. Only read: nothing pressed."""
+    return _asks(screen_raw(address), k)
+
+
+# a dialog's own key line under its choices ("Enter to confirm · Esc to cancel"): core/screens.js DIALOG_FOOTER's words
+DIALOG_FOOTER = re.compile(r"^\s*(?:(?:enter|press enter|esc|escape|tab)\b|[↑↓]).*\b(?:confirm|select|cancel|deny|"
+                           r"continue|close|dismiss|skip|submit|choose|navigate)\b", re.I)
+CONTINUE = re.compile(r"^\s*press (?:enter|return) to continue[.!]?\s*$", re.I)
+
+
+def _asks(raw, k, footer=False):
+    """screen_asks on a screen already read (screen_raw's). footer: a numbered choice counts only with a dialog's key
+    line under it (dialog_open: never words typed in its input box, "❯ 1. fix the test")."""
     from .agent_menu import CURSOR_CHOICE, PROMPT_LINE, menu_of
     from .agents import startup_reason
-    text = screen_text(screen_raw(address))
+    text = screen_text(raw)
     lines = [re.sub(r"[│┃]", " ", x).rstrip() for x in text.split("\n") if x.strip()][-20:]
     if not lines:
         return False
     cli = ((k or {}).get("labels") or {}).get("shepherdr.agent") or "claude"
     if menu_of("\n".join(lines)) or startup_reason(cli, "\n".join(lines)):
         return True
+    if footer and CONTINUE.match(lines[-1]):
+        return True
     cur = [i for i, x in enumerate(lines) if CURSOR_CHOICE.search(x)]
-    return bool(cur) and not any(PROMPT_LINE.search(x) for x in lines[cur[-1] + 1:])
+    after = lines[cur[-1] + 1:] if cur else []
+    return bool(cur) and not any(PROMPT_LINE.search(x) for x in after) and (
+        not footer or any(DIALOG_FOOTER.search(x) for x in after))
+
+
+def dialog_open(raw, k):
+    """Its agent's own dialog, menu or prompt is open on this screen (screen_raw's), whatever its status says: a trust,
+    sign-in or permission screen, its CLI's own menu, a numbered choice with its cursor and its key line ("Enter to
+    confirm · Esc to cancel") and no input line under it, or "Press Enter to continue". "Teach auto mode about your
+    environment?" read as idle, and the person's next message went into it unread: every send waits while one is open
+    (typing()). Only read: nothing pressed."""
+    return _asks(raw, k, footer=True)
 
 
 def on_own_menu(raw):
@@ -838,9 +865,9 @@ def on_own_menu(raw):
 
 def typing(address, k=None, there=None):
     """Why the person is writing to this agent now, else None: "chat" (its chat box holds unsent
-    words), "input" (its CLI's input line holds text they typed) or "asking" (#12: its status says a question or
-    permission dialog is open: no one writes, yet what's sent waits, as hc send would answer it). k: its hc get, when
-    at hand."""
+    words), "input" (its CLI's input line holds text they typed), "asking" (#12: its status says a question or
+    permission dialog is open: no one writes, yet what's sent waits, as hc send would answer it) or "dialog" (its screen
+    shows a dialog of its own open, whatever its status says). k: its hc get, when at hand."""
     if k is None:
         if there:
             try:
@@ -863,6 +890,10 @@ def typing(address, k=None, there=None):
     # never-stalls 4a: its own menu open (Codex's rate-limit switch): what's sent waits, as hc send's Enter would answer it
     if on_own_menu(raw):
         return "asking"
+    # any other dialog of its own ("Teach auto mode…?", a trust or permission screen) while hc says idle: only the
+    # person may answer it, and hc send's Enter would
+    if dialog_open(raw, k):
+        return "dialog"
     typed = typed_input(raw)
     if not typed:
         return None
@@ -1119,8 +1150,9 @@ def held_pass(report, only=None):
                 continue
             # blocked: on a question card (#1213), and hc send would answer its dialog. Stalls 2d: so is a question
             # or permission its chat hook holds while its status misses it (asking(), #995)
-            blocked = ("other" if f == "other" else "typing" if typing(addr, k) else "busy" if codex_busy(k)
-                       else "asking" if asking(k) else None)
+            why = typing(addr, k) if f != "other" else None
+            blocked = ("other" if f == "other" else "dialog" if why == "dialog" else "typing" if why
+                       else "busy" if codex_busy(k) else "asking" if asking(k) else None)
             if not blocked and any(is_answer(x) and (held_back(x) or unsaved(x, tasks)) for x in items):
                 # dmalis/shepherdr#580: an answer that waits for the person's go, or for its decision's save, holds all
                 # that follows it

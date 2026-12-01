@@ -10,7 +10,8 @@
 
 import { excerpt } from "./chat-log.js";
 import { pickedHere, picks, sharedTitles, unpicked } from "./mention-picks.js";
-import { askingWords } from "./asking.js";
+import { askingWords, DIALOG_FIRST } from "./asking.js";
+import { dialogOpen } from "./screens.js";
 
 // SHEP-324: what is in front of an agent's terminal, checked right before anything is typed into it. herdr-core keeps a
 // terminal whose program it lost (a core restart, a crash) as a plain shell, and one whose agent exited stays live too:
@@ -204,12 +205,24 @@ export async function settleBox(io, addr, body, opts = SETTLE) {
 // Retry on a send that stayed in the box; if the box holds exactly it still, it gets Enter, never
 // typed twice. -> hc's result; stuck: still in the box.
 const ASKED = { code: 1, stdout: "", stderr: "", asking: true };
+const ON_DIALOG = { ...ASKED, stderr: DIALOG_FIRST, dialog: true };
+
+// Its screen right before anything is typed: undefined when it couldn't be read (hc send's word stands then).
+async function screenOf(io, addr) {
+  const r = await io.hc(["read", addr, "--lines", "0"]).catch(() => null);
+  return r && r.code === 0 ? r.stdout ?? "" : undefined;
+}
 
 export async function sendTyped(io, addr, kind, body, opts = SETTLE, again = false) {
   // dmalis/shepherdr#59: its agent began to ask meanwhile (a card, a prompt): nothing is typed into it
+  if (io.asking?.()) return ASKED;
+  // its own dialog open while its status says idle ("Teach auto mode…?", a trust or permission screen): typed now it
+  // would be lost in it, or answer it, so it waits until the person closes it (read only: nothing is pressed)
+  const screen = await screenOf(io, addr);
+  if (screen !== undefined && dialogOpen(screen)) return ON_DIALOG;
   if (kind !== "claude") return io.asking?.() ? ASKED : io.hc(["send", addr, body]);
   if (again) {
-    const box = await boxOf(io, addr);
+    const box = screen === undefined ? undefined : inputLine(screen);
     if (holds(box, body, true)) {
       await io.hc(["keys", addr, "enter"]).catch(() => null);
       const ok = await settleBox(io, addr, body, opts);
@@ -220,7 +233,7 @@ export async function sendTyped(io, addr, kind, body, opts = SETTLE, again = fal
   }
   // Claude Code's box still holds an earlier message of ours (put back by an Esc, or its Enter not taken yet): hc send
   // pastes after it, so the two would go as one, glued ("…thenWhat's…"). A blank line keeps them apart.
-  const before = await boxOf(io, addr);
+  const before = screen === undefined ? await boxOf(io, addr) : inputLine(screen);
   if (before && heldBefore(addr, before, body)) body = "\n\n" + body;
   // (checked again after reading the box, right before anything is typed)
   if (io.asking?.()) return ASKED;
@@ -274,6 +287,7 @@ export function sendBody(io, addr, kind, body, again = false) {
     if (io.asking?.()) return { code: 1, stdout: "", stderr: askingWords(!!io.card?.()), asking: true };
     let r = await sendTyped(io, addr, kind, body, SETTLE, again);
     // asking: the service holds it until the question is answered, then sends it (dmalis/shepherdr#59)
+    if (r.code !== 0 && r.dialog) return r;
     if (r.code !== 0 && (r.asking || refusal(r).kind === "blocked")) return { code: 1, stdout: "", stderr: askingWords(!!io.card?.()), asking: true };
     if (r.code === 0) noteLately(addr, body);
     return r;

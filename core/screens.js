@@ -159,6 +159,11 @@ function dialogScreen(text, k) {
   return null;
 }
 
+// An agent's own dialog, menu or prompt is open on this screen (hc read's text), whatever its status says: a message
+// typed now would land in it (hc send's Enter picks its highlighted choice), so every send waits while it is open
+// (core/send.js sendTyped). Only read: nothing is pressed.
+export const dialogOpen = (text) => dialogScreen(String(text ?? ""), {}) !== null;
+
 // The words a start screen's card says: its title, how a press went, how it closed.
 export const SCREEN = {
   title: (cli) => `${cli} is waiting on its screen`,

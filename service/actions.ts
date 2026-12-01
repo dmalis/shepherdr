@@ -115,11 +115,12 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // dmalis/shepherdr#59: its agent asks something (a card in its chat, or its own menu): nothing is typed and no key
   // closes it, so the message waits until it is answered and then goes by itself, never refused. One sent after
   // another that waits so goes after it, never before
-  const afterAnswer = () => {
-    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), answer: true, text, files: sent, at: Date.now(), ...(heldAtStart(hub, compat, a) || held.some((h) => h.addr === a && h.atStart) ? { atStart: true } : {}) });
+  // dialog: its screen showed a dialog of its own right before it was typed (core/send.js sendTyped): not delivered, since then
+  const afterAnswer = (dialog?: number) => {
+    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), answer: true, text, files: sent, at: Date.now(), ...(heldAtStart(hub, compat, a) || held.some((h) => h.addr === a && h.atStart) ? { atStart: true } : {}), ...(dialog ? { dialog } : {}) });
     saveHeld();
     drain();
-    return { ok: true, waiting: true, waitsFor: WAITS_ANSWER };
+    return { ok: true, waiting: true, waitsFor: WAITS_ANSWER, ...(dialog ? { dialogSince: dialog } : {}) };
   };
   if (asks() || held.some((h) => h.addr === a && h.answer) || inFlight.has(a)) return afterAnswer();
   // when it began to go in, by this clock: the page knows it again in the chat by it (web/src/outbox.ts sameAs)
@@ -128,7 +129,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   if (cid) compat.noteSend?.(a, { cid, text, files: sent, at });
   const r: any = await sendFromChat(io, a, kindOf(t) ?? "", body, again);
   // it began to ask meanwhile (hc saw its question before its status said so): it waits for the answer too
-  if (r.code !== 0 && r.asking) return afterAnswer();
+  if (r.code !== 0 && r.asking) return afterAnswer(r.dialog ? Date.now() : undefined);
   // (stuck: it stayed in Claude Code's box; sent again with this id it gets only its Enter: send-once.ts)
   if (r.code !== 0) throw Object.assign(new Error(refusal(r).message), { stuck: !!r.stuck });
   return { ok: true, at };
@@ -156,7 +157,7 @@ const said = (v: string) => v.replace(/\s+/g, " ").trim();
 // asks: its agent asks something now (dmalis/shepherdr#59): none goes then, Send now or not, as it would be typed into
 // its question. answer: one sent while it asked: it waits only while that is so, then goes at once (a working agent
 // takes it mid-turn, as any message; an answer that ended its turn gets it as the next message)
-type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean };
+type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean; dialog?: number };
 const held: Held[] = [];
 /** agents whose question went at the last look: what waited for its answer may go now (dmalis/shepherdr#59) */
 const cleared = new Set<string>();
@@ -167,7 +168,7 @@ const cleared = new Set<string>();
 const HELD_FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "held.json");
 const KEEP_HELD = 24 * 60 * 60_000;
 function saveHeld() {
-  const list = held.filter((h) => h.answer && h.cid).map(({ addr, kind, body, cid, text, files, at, atStart }) => ({ addr, kind, body, cid, text, files, at, ...(atStart ? { atStart } : {}) }));
+  const list = held.filter((h) => h.answer && h.cid).map(({ addr, kind, body, cid, text, files, at, atStart, dialog }) => ({ addr, kind, body, cid, text, files, at, ...(atStart ? { atStart } : {}), ...(dialog ? { dialog } : {}) }));
   save("held", "Held messages", HELD_FILE(), JSON.stringify(list), 0o600); // dmalis/shepherdr#599
 }
 let restored = false;
@@ -196,7 +197,7 @@ export function forgetHeld(wipe = false) {
  *  failed, or unknown (a restart that lost it). Never sends anything itself, so no Enter goes for a stuck one. */
 export function sendState(cid: string) {
   const h = held.find((x) => x.cid === cid);
-  if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn" };
+  if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn", ...(h.dialog ? { dialogSince: h.dialog } : {}) };
   // dmalis/shepherdr#671: out of the held line, not yet noted as went in: it is going in now
   if (onItsWay.has(cid)) return { ok: true, state: "sending" };
   const went = wentIn(cid);
@@ -243,7 +244,8 @@ function drain() {
         // (what follows is noted before anything else runs: back in the held line, failed, or went in)
         if (m.cid) onItsWay.delete(m.cid);
         // it asks again (a next question right after the answer): back in its place, waiting for that answer too
-        if (r.code !== 0 && r.asking) { held.splice(Math.min(i, held.length), 0, { ...m, now: false }); cleared.delete(m.addr); behind.add(m.addr); continue; }
+        // (or its own dialog is open: not delivered, since the first look that saw it)
+        if (r.code !== 0 && r.asking) { held.splice(Math.min(i, held.length), 0, { ...m, now: false, answer: m.answer || !!r.dialog, dialog: r.dialog ? m.dialog ?? Date.now() : undefined }); cleared.delete(m.addr); behind.add(m.addr); continue; }
         if (r.code !== 0 && m.cid) noteFailed(m.addr, m.cid, refusal(r).message, !!r.stuck);
         // it went: asked again with its id (a page that lost its answer, or checking on it), it says so, across a restart
         if (r.code === 0 && m.cid) noteWent(m.cid, at);
@@ -866,7 +868,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       if (!cid) return said(await sendNow(hub, b, compat));
       // still waiting here (its first answer long gone): the same one, never a second
       const w = held.find((x) => x.cid === cid);
-      if (w) return { ok: true, waiting: true, waitsFor: w.answer ? WAITS_ANSWER : "turn" };
+      if (w) return { ok: true, waiting: true, waitsFor: w.answer ? WAITS_ANSWER : "turn", ...(w.dialog ? { dialogSince: w.dialog } : {}) };
       // dmalis/shepherdr#731: out of the held line and going in right now (a Retry meanwhile): that one, never a second
       if (onItsWay.has(cid)) return { ok: true, waiting: true, waitsFor: "turn" };
       return await once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || said(await sendNow(hub, b, compat, again)));

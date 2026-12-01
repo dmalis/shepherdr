@@ -499,7 +499,8 @@ def main():
             "a task's agent waits on its own reviewer or helper until it really stops (hc wait, again through its startup)",
             id=False)
     c.add_argument("name", help="its reviewer or helper's terminal name (<your task's key, lower case>-review), or any "
-                                "reviewer or helper your task started")
+                                "reviewer or helper your task started; or your own question's wait id (shepherdr-task "
+                                "ask printed it): it says when it is queued and delivered, and returns its answer")
     from .wait_words import WAIT_S  # #584: the one wait, in the same words everywhere
     c.add_argument("--timeout", type=int, default=WAIT_S, help=f"seconds to wait at most (default {WAIT_S}: it fits a "
                                                               "CLI's 2-minute command limit; run it again on exit 3)")
@@ -521,7 +522,11 @@ def main():
                 "  130  wait-for itself was ended by Ctrl-C (SIGINT) before the turn ended\n"
                 "  143  wait-for itself was ended by its caller (SIGTERM, a time limit) before the turn ended\n"
                 "  129  wait-for itself was ended by a hangup (SIGHUP) before the turn ended\n"
-                "  On 129, 130 or 143, wait again in the foreground, with a time limit past --timeout.")
+                "  On 129, 130 or 143, wait again in the foreground, with a time limit past --timeout.\n\n"
+                "Your own question's wait id: it says on stderr when the question is queued (your Assistant can't take\n"
+                "it yet) and when it is delivered, and prints the question's state as JSON (\"answer\": its words).\n"
+                "Exit 0: answered or settled; 3: no answer yet (wait again, or end your turn: the answer comes as a\n"
+                "<shepherdr-answer> message); 4: it closed unanswered, or no task list has it; 1: not your task's.")
     c = cmd("review-more", cmd_review_more, "the Assistant gives a task one more review round, once all are used (never its own agent)")
     # dmalis/shepherdr#617: past the Assistant's allowance the decision goes to the person, this first in its words
     c.add_argument("--why", help="your recommendation in a line: the person reads it if the settings allow you no more rounds")

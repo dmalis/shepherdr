@@ -1874,7 +1874,8 @@ class FlowCheck(unittest.TestCase):
         news, and the wait is Shepherdr's, quiet, with no deadline left. One id end to end, as kept."""
         ask = self.at("typed", "ask")
         self.assertEqual((ask["code"], ask["err"]), (0, ""), ask["out"])
-        self.assertIn("asked your Assistant (wait <sha>). End your turn now", ask["out"])
+        self.assertIn("asked your Assistant (wait <sha>): queued, it goes once your Assistant can take it", ask["out"])
+        self.assertIn("End your turn now", ask["out"])
         rec = self.records["typed"]
         aid = rec["ask"]["ask"]["id"]
         self.assertRegex(aid, r"^[0-9a-f]{16}$")

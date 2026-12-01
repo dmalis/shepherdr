@@ -1,0 +1,200 @@
+"""Messages held while a dialog is open: a message never shows as delivered while its agent can't read it.
+
+The Assistant's Claude Code opened its own dialog ("Teach auto mode about your environment?") while hc said idle; the
+next message was typed into it and counted as gone in, never read. Every send to an agent now reads its screen right
+before (only read, nothing pressed: news.typing -> "dialog"): while its own dialog is open the message is held, the
+overdue row says it is not delivered and waits on a dialog only the person may answer (since when it was held), and it
+goes once the dialog is gone, once. And a worker's typed ask: its delivery to its Assistant is recorded under its id,
+and `shepherdr-task wait-for <that id>` says queued, then delivered, and returns the answer.
+
+Fake screens and a fake hc; hc send is a stand-in that records what went. No real core."""
+import home_guard  # noqa: F401  (first: a throwaway HOME)
+
+import argparse
+import contextlib
+import io
+import json
+import os
+import shutil
+import sys
+import tempfile
+import types
+import unittest
+from unittest import mock
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+
+from shepherdr_task import ask_wait, helper_wait, machines, news, overdue, store  # noqa: E402
+
+RULE = "─" * 40 + "\n"
+# Claude Code's own dialog, its status idle: the one that swallowed the person's message
+TEACH = ("● Done.\n\n" + RULE + " Teach auto mode about your environment?\n\n ❯ 1. Yes\n   2. No, don't ask again\n\n"
+         " Enter to confirm · Esc to cancel\n")
+IDLE = "● Done.\n\n" + RULE + "❯ \x1b[2mTry \"refactor <filepath>\"\x1b[22m\n" + RULE
+
+
+class SendsWaitOnItsOwnDialog(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.k = {"address": "t3", "state": "live", "turn": 4, "status": {"app": "claude-code", "state": "idle"},
+                  "foreground": {"name": "claude"},
+                  "labels": {"shepherdr.role": "coordinator", "shepherdr.agent": "claude", "shepherdr.coordinator.space": "shop"}}
+        self.screen, self.sent, self.keys = TEACH, [], []
+
+        def run(argv, **kw):
+            if argv[:2] == ["hc", "send"]:
+                self.sent.append(argv[3])
+            elif argv[:2] == ["hc", "keys"]:
+                self.keys.append(argv)
+            return types.SimpleNamespace(returncode=0, stdout="{}", stderr="")
+        overdue._saw.clear()
+        for obj, name, value in ((news, "screen_raw", lambda address, there=None: self.screen),
+                                 (news, "HELD", os.path.join(self.tmp, "held.json")),
+                                 (news, "hc_json", lambda *a: self.k), (machines, "hc_json", lambda *a: self.k),
+                                 (news, "run", run), (news, "guard", lambda *a: None),
+                                 (news, "subprocess", types.SimpleNamespace(run=lambda argv, **kw: run(argv), PIPE=None)),
+                                 (news, "asking", lambda *a, **k: False),
+                                 (store, "store_files", lambda: []), (overdue, "_off", [False])):
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def close_it(self):
+        """the person answered it in its terminal"""
+        self.screen = IDLE
+
+    def test_typing_names_its_own_dialog_and_nothing_else(self):
+        self.assertEqual(news.typing("t3", self.k), "dialog")
+        self.close_it()
+        self.assertIsNone(news.typing("t3", self.k))
+        # the person's own numbered words in its input line are still the person writing, not a dialog
+        self.screen = RULE + "❯ 1. fix the failing test\n" + RULE
+        self.assertEqual(news.typing("t3", self.k), "input")
+        # a sign-in's last line
+        self.screen = "Login successful.\n\nPress Enter to continue\n"
+        self.assertEqual(news.typing("t3", self.k), "dialog")
+
+    def test_news_waits_and_goes_once_it_is_closed(self):
+        self.assertFalse(news.news_send("t3", "news line"))
+        self.assertEqual((self.sent, self.keys), ([], []))
+        self.close_it()
+        self.assertTrue(news.news_send("t3", "news line"))
+        self.assertEqual(self.sent, ["news line"])
+
+    def test_the_persons_reply_is_held_not_delivered_then_goes_once(self):
+        self.assertEqual(news.person_send("t3", "and the next step"), "held")
+        self.assertEqual(self.sent, [])
+        self.held_then_once("and the next step")
+
+    def test_an_agents_message_is_held_not_delivered_then_goes_once(self):
+        self.assertEqual(news.send_or_hold("t3", "a task's note"), "held")
+        self.assertEqual(self.sent, [])
+        self.held_then_once("a task's note")
+
+    def test_tell_says_why_it_waits(self):
+        self.assertEqual(machines._held_why("t3"), machines.HELD_WHY["dialog"])
+        self.assertIn("only the person may answer", machines.HELD_WHY["dialog"])
+
+    def held_then_once(self, words):
+        with open(news.HELD) as f:
+            at = json.load(f)["t3"][0]["at"]
+        # its dialog still open: the pass sends nothing and says why, since when it was held
+        news.held_pass({})
+        self.assertEqual((self.sent, self.keys), ([], []))
+        rows = overdue.of_held({})
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["since"], at)
+        self.assertTrue(rows[0]["cause"].startswith("not delivered: it waits on its own dialog"), rows[0])
+        self.assertIn("only you may answer", rows[0]["cause"])
+        # closed: it goes with the next pass, once; later passes send nothing more
+        self.close_it()
+        news.held_pass({})
+        news.held_pass({})
+        self.assertEqual(self.sent, [words])
+        self.assertEqual(self.keys, [])
+
+
+ASK = "0123456789abcdef"
+
+
+class AnAskFromQueuedToAnswered(unittest.TestCase):
+    """An ask to a busy Assistant waits in the news outbox under its id; once its line goes, the delivery is recorded
+    under the same id, and wait-for returns its answer."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.task = {"id": 7, "title": "Rename the flag", "ask": {"id": ASK, "q": "Rename the flag or keep it?", "at": 1}}
+        self.news_file = os.path.join(self.tmp, "news.json")
+        self.save_news({})
+        for obj, name, value in ((news, "NEWS", self.news_file), (store, "store_files", lambda: ["/tasks/shop.json"]),
+                                 (store, "read_list", lambda p: {"tasks": [self.task]}),
+                                 (ask_wait, "say", lambda text: self.said.append(text))):
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.said = []
+
+    def save_news(self, state):
+        with open(self.news_file, "w") as f:
+            json.dump(state, f)
+
+    def deliver(self, got):
+        with open(self.news_file) as f:
+            state = json.load(f)
+        line = {"text": f'<shepherdr-wait id="{ASK}">Rename the flag or keep it?</shepherdr-wait>', "ask": ASK, "wait": ASK}
+        ask_wait.told(state, [line, {"text": "other news"}], got, 5000)
+        self.save_news(state)
+
+    def test_queued_while_its_assistant_cant_take_it_then_delivered_by_the_same_id(self):
+        self.assertEqual(ask_wait.look(ASK)["state"], "queued")
+        self.deliver(False)  # busy: nothing went
+        self.assertEqual(ask_wait.look(ASK)["state"], "queued")
+        self.deliver(True)
+        got = ask_wait.look(ASK)
+        self.assertEqual((got["state"], got["wait"], got["told_at"], got["task"]), ("delivered", ASK, 5000, "shop#7"))
+        self.deliver(True)  # told again later (a conflict put it back): its first delivery stays
+        self.assertEqual(ask_wait.told_at(ASK), 5000)
+
+    def wait_for(self, then=None, timeout=5, mine="shop#7"):
+        """shepherdr-task wait-for <ask id>, as the asking worker; then(): what happens on its first pause"""
+        ticks = [0.0]
+
+        def sleep(s):
+            ticks[0] += s
+            if then:
+                then()
+        out = io.StringIO()
+        with mock.patch.object(ask_wait.time, "monotonic", lambda: ticks[0]), mock.patch.object(ask_wait.time, "sleep", sleep), \
+                mock.patch("shepherdr_task.asks.caller", lambda: {"shepherdr.task": mine}), contextlib.redirect_stdout(out):
+            code = helper_wait.cmd_wait_for(argparse.Namespace(name=ASK, timeout=timeout))
+        return code, json.loads(out.getvalue())
+
+    def test_wait_for_says_queued_then_delivered_and_returns_the_answer(self):
+        def answered():
+            if "told_at" not in (ask_wait.look(ASK) or {}):
+                return self.deliver(True)
+            self.task["ask"]["outcome"] = {"how": "answered", "at": 9000}
+            self.task["said_to"] = [{"at": 9000, "how": "answer", "by": "assistant", "wait": ASK, "words": "Keep it."}]
+        code, got = self.wait_for(answered)
+        self.assertEqual(code, 0)
+        self.assertEqual((got["state"], got["answer"], got["why"]), ("answered", "Keep it.", "done"))
+        said = "\n".join(self.said)
+        self.assertLess(said.index("is queued"), said.index("delivered to your Assistant"))
+
+    def test_wait_for_times_out_with_exit_3_and_refuses_another_tasks_ask(self):
+        code, got = self.wait_for(timeout=3)
+        self.assertEqual((code, got["why"], got["state"]), (3, "timeout", "queued"))
+        with self.assertRaises(Exception):
+            self.wait_for(mine="shop#8")
+
+    def test_wait_for_an_ask_that_closed_unanswered(self):
+        self.task["ask"]["outcome"] = {"how": "moved-on", "at": 9000}
+        code, got = self.wait_for()
+        self.assertEqual((code, got["state"], got["how"]), (4, "closed", "moved-on"))
+
+
+if __name__ == "__main__":
+    unittest.main()

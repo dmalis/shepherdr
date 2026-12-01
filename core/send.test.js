@@ -48,7 +48,33 @@ test("one that went in presses nothing more, and words alone are never watched",
   expect(c.calls).not.toContain("keys t1 enter");
   const d = fakeClaude({ lost: false });
   await sendBody(d.io, "t1", "codex", "words only");
-  expect(d.calls).toEqual(["send"]);
+  // its screen is read once first, for a dialog of its own (dialogOpen)
+  expect(d.calls).toEqual(["read t1 --lines 0", "send"]);
+});
+
+// Task "Messages held while a dialog is open": Claude Code's own dialog came up while hc said idle, the person's
+// message was typed into it (its Enter picked the dialog's choice), and the box check counted no box as "went in".
+const TEACH = "● done\n\n Teach auto mode about your environment?\n\n ❯ 1. Yes\n   2. No, don't ask again\n\n Enter to confirm · Esc to cancel";
+for (const kind of ["claude", "codex"]) test(`${kind}: a send while its own dialog is open types nothing and presses nothing: it waits on it`, async () => {
+  const calls = [];
+  let screen = TEACH;
+  const io = { sleep: async () => {}, status: () => "idle", hc: async (args) => { calls.push(args[0]); return args[0] === "read" ? { code: 0, stdout: screen } : { code: 0, stdout: '{"started":true}' }; } };
+  const r = await sendBody(io, "t1", kind, "the next step");
+  expect(r).toMatchObject({ code: 1, asking: true, dialog: true });
+  expect(calls).toEqual(["read"]);
+  // the person closed it: the same message goes now, once
+  screen = "● done\n────\n❯ \n────\n  ⏵⏵ auto mode on";
+  expect((await sendBody(io, "t1", kind, "the next step")).code).toBe(0);
+  expect(calls.filter((c) => c === "send")).toEqual(["send"]);
+  expect(calls.filter((c) => c === "keys")).toEqual([]);
+});
+
+test("a typed numbered line in the input box is no dialog; a Press Enter to continue screen is", async () => {
+  const { dialogOpen } = await import("./screens.js");
+  expect(dialogOpen("● ok\n────\n❯ 1. fix the failing test\n────\n  ⏵⏵ auto mode on")).toBe(false);
+  expect(dialogOpen("● ok\n────\n❯ \n────")).toBe(false);
+  expect(dialogOpen(TEACH)).toBe(true);
+  expect(dialogOpen("Login successful.\n\nPress Enter to continue")).toBe(true);
 });
 
 // A Claude Code log as LOG reads it, fed to a Conversation.
