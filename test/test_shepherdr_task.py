@@ -19922,7 +19922,229 @@ class StartAfter(unittest.TestCase):
         self.done_by_hand(first)  # closed unmerged, past finish(): still done
         self.assertTrue(self.task(1).get("closed_unmerged"))
         self.assertTrue(self.woken())
+        # dmalis/shepherdr#745: no pull request and no commits of its own: nothing to land, so it frees as ever
         self.assertEqual(self.tick_at(self.now_ms()), ["APP-2"])
+
+    # ---- dmalis/shepherdr#745: one that ended without merging still holds it, until its Assistant settles it ----
+
+    def ended_unmerged(self, title="First"):
+        """A worktree task with a pull request, then Mark as done: closed without merging its work."""
+        first = self.running(title)
+        self.change(int(first.split("-")[1]), mode="worktree", worktree=os.path.join(self.tmp, "gone"), branch="task/1",
+                    pr={"number": 7, "url": "https://example.com/pr/7"})
+        return first
+
+    def test_one_closed_unmerged_holds_it_says_why_and_tells_its_assistant_once(self):
+        import shepherdr_task.agents as agents
+        import shepherdr_task.news as news
+        first = self.ended_unmerged()
+        self.add("Second", after=first)
+        self.done_by_hand(first)
+        self.assertTrue(self.task(1).get("closed_unmerged"))
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.assertEqual(self.task(2)["state"], "queued")
+        self.assertEqual(self.run_cmd(self.commands.cmd_show, id="2")["reason"], 'Waits: "First" ended without merging')
+        st = self.task(2)["start_stall"]
+        self.assertEqual((st["who"], st["what"]), ("First", "ended without merging"))  # the app's row (core/tasks.js queueHeld)
+        status, needs, why = agents.task_status(self.task(2), [])
+        self.assertEqual((status, needs), ("needs", "attention"))  # at once: only a choice settles it
+        for words in ('"First" ended without merging', "shepherdr-task start APP-2", "shepherdr-task edit APP-2 --after",
+                      "shepherdr-task done APP-2"):
+            self.assertIn(words, why)
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.assertEqual(news.news_state(s, s.find(2), [])[1], "waiting")  # one news line to its Assistant
+        before = (self.task(2)["attention"], self.task(2)["attention_at"])
+        for _ in range(3):  # the next rounds: the same line, never a second one
+            self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.assertEqual((self.task(2)["attention"], self.task(2)["attention_at"]), before)
+
+    def test_a_start_then_starts_it(self):
+        first = self.ended_unmerged()
+        self.add("Second", after=first)
+        self.add("Third", after="APP-2")
+        self.done_by_hand(first)
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        out = self.run_cmd(self.commands.cmd_start, id="2")
+        self.assertEqual((self.started_refs(), out["anyway"]), (["APP-2"], ['"First"']))
+        self.assertEqual((self.task(2)["state"], self.task(2).get("attention")), ("running", None))
+        self.assertEqual(self.task(3)["state"], "queued")  # the one after it waits for it, as ever
+
+    def test_a_start_on_one_after_two_goes_past_only_the_one_that_ended(self):
+        first = self.ended_unmerged()
+        other = self.running("Other")
+        self.add("After both", after=f"{first},{other}")
+        self.done_by_hand(first)
+        out = self.run_cmd(self.commands.cmd_start, id="3")
+        self.assertEqual((out["queued"], out["reason"], out["anyway"]), (True, 'after "Other"', ['"First"']))
+        self.assertEqual(self.started, [])
+        self.done_by_hand(other)
+        self.assertEqual(self.tick_at(self.now_ms()), ["APP-3"])
+
+    def test_re_pointed_it_starts_after_the_new_one(self):
+        first = self.ended_unmerged()
+        redo = self.running("First, again")
+        self.add("Second", after=first)
+        self.done_by_hand(first)
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.run_cmd(self.commands.cmd_edit, id="3", after=redo, title=None, prompt=None, prompt_file=None, here=False,
+                     worktree=False, base=None, at=None, in_=None)
+        self.assertEqual(self.run_cmd(self.commands.cmd_show, id="3")["reason"], 'after "First, again"')
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.assertIsNone(self.task(3).get("attention"))  # what flagged it is gone, and so is the flag
+        self.done_by_hand(redo)
+        self.assertEqual(self.tick_at(self.now_ms()), ["APP-3"])
+
+    def test_nothing_to_merge_frees_it_even_with_a_pull_request(self):
+        first = self.ended_unmerged()
+        self.add("Second", after=first)
+        self.change(1, nothing_to_merge=True)
+        self.done_by_hand(first)
+        self.assertEqual(self.tick_at(self.now_ms()), ["APP-2"])
+
+    def test_another_folders_task_closed_unmerged_holds_it(self):
+        other, ref = self.other_folder()
+        with self.store_mod.Store(self.store_mod.locate(other)) as s:
+            s.find(1).update(mode="worktree", worktree=os.path.join(self.tmp, "gone2"), branch="task/1",
+                             pr={"number": 8, "url": "https://example.com/pr/8"})
+            s.dirty = True
+        self.add("Use their API", after=ref)
+        self.run_cmd(lambda a: self.commands.cmd_state(a, "done"), id=ref, folder=other)
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.assertEqual(self.run_cmd(self.commands.cmd_show, id="1")["reason"], 'Waits: "Their API" ended without merging')
+        self.assertEqual(self.run_cmd(self.commands.cmd_start, id="1")["anyway"], ['"Their API"'])
+        self.assertEqual(self.started_refs(), ["APP-1"])
+
+    def test_commits_after_an_earlier_nothing_to_merge_hold_it(self):
+        """A ready with no commits (nothing to merge), taken back to work and committed, then closed unmerged."""
+        first = self.ended_unmerged()
+        self.add("Second", after=first)
+        self.change(1, nothing_to_merge=True, own="abc123")
+        self.done_by_hand(first)
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.assertEqual(self.run_cmd(self.commands.cmd_show, id="2")["reason"], 'Waits: "First" ended without merging')
+
+    def test_another_folders_task_read_done_before_the_upgrade_is_read_again(self):
+        """An after_ext entry kept as done before #745 has no word on whether it landed: read again, never freed on it."""
+        other, ref = self.other_folder()
+        with self.store_mod.Store(self.store_mod.locate(other)) as s:
+            s.find(1).update(mode="worktree", worktree=os.path.join(self.tmp, "gone2"), branch="task/1",
+                             pr={"number": 8, "url": "https://example.com/pr/8"})
+            s.dirty = True
+        self.add("Use their API", after=ref)
+        self.run_cmd(lambda a: self.commands.cmd_state(a, "done"), id=ref, folder=other)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            for x in s.find(1)["after_ext"]:
+                x["state"] = "done"
+                x.pop("unlanded", None)
+            s.dirty = True
+        self.assertEqual(self.queues.waiting_ext(self.task(1)), [ref])  # unread: it still holds, even before a read
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.assertEqual(self.run_cmd(self.commands.cmd_show, id="1")["reason"], 'Waits: "Their API" ended without merging')
+        self.assertIs(self.task(1)["after_ext"][0]["unlanded"], True)
+
+    def test_a_start_past_one_counts_only_while_it_stays_in_the_list(self):
+        first = self.ended_unmerged()
+        other = self.running("Other")
+        self.add("After both", after=f"{first},{other}")
+        self.done_by_hand(first)
+        self.assertEqual(self.run_cmd(self.commands.cmd_start, id="3")["anyway"], ['"First"'])
+        edit = dict(title=None, prompt=None, prompt_file=None, here=False, worktree=False, base=None, at=None, in_=None)
+        self.run_cmd(self.commands.cmd_edit, id="3", after=other, **edit)
+        self.assertIsNone(self.task(3).get("after_anyway"))
+        self.run_cmd(self.commands.cmd_edit, id="3", after=f"{first},{other}", **edit)  # put back: it holds again
+        self.done_by_hand(other)
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.assertEqual(self.run_cmd(self.commands.cmd_show, id="3")["reason"], 'Waits: "First" ended without merging')
+
+    def news_passes(self):
+        """The real news pass on this list, its lines kept in self.sent (hc is never run)."""
+        from unittest import mock
+        import shepherdr_task.assistant_settings as assistant_settings
+        import shepherdr_task.news as news
+        import shepherdr_task.reactions as reactions
+        self.sent = []
+        path = self.store_mod.store_path(self.store_mod.locate(self.folder)["folder"])[1]
+        for mod, name, value in ((news, "NEWS", os.path.join(self.tmp, "news.json")), (news, "HELD", os.path.join(self.tmp, "held.json")),
+                                 (news, "NEWS_SETTLE_MS", -1), (news, "store_files", lambda folder=None: [path]),
+                                 (news, "coordinator_in", lambda space: "asst-1"), (news, "hc_json", lambda *a: {}),
+                                 (news, "task_agents", lambda key: ([], [])),
+                                 (news, "news_send", lambda to, text, **k: self.sent.append(text) or True),
+                                 (assistant_settings, "settings_pass", lambda *a: None), (reactions, "reactions_pass", lambda *a: None)):
+            p = mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        return lambda: news.news_pass({})
+
+    def settle_lines(self):
+        return [x for x in self.sent if "ended without merging" in x.replace("&quot;", '"')]
+
+    def test_its_assistant_hears_it_once_even_on_a_first_look(self):
+        first = self.ended_unmerged()
+        self.add("Second", after=first)
+        self.change(2, space="sp1")  # its space from the add (commands.cmd_add), where its Assistant is
+        self.done_by_hand(first)
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        news_pass = self.news_passes()
+        for _ in range(3):
+            news_pass()  # the first is a first look: old news isn't news, but this one is
+            self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.assertEqual(len(self.settle_lines()), 1, self.sent)
+        self.assertIn("shepherdr-task start APP-2", self.settle_lines()[0])
+
+    def test_its_assistant_hears_it_once_after_an_earlier_wait_was_told(self):
+        first = self.ended_unmerged()
+        self.add("Second", after=first)
+        self.change(2, space="sp1")  # its space from the add (commands.cmd_add), where its Assistant is
+        old = self.now_ms() - 3600000
+        said = "Can't start: no space"
+        self.change(2, attention=said, attention_at=old,
+                    start_stall={"why": "no space", "since": old, "flagged": True, "attention": said})
+        news_pass = self.news_passes()
+        news_pass()
+        news_pass()
+        self.done_by_hand(first)
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        for _ in range(3):
+            news_pass()
+            self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.assertEqual(len(self.settle_lines()), 1, self.sent)
+
+    # ---- dmalis/shepherdr#745: every shape starts right ----
+
+    def test_two_after_one_both_start_in_the_round_it_merges(self):
+        from unittest import mock
+        first = self.running("First")
+        self.change(1, state="ready", ready_at=self.now_ms(), mode="worktree", worktree=os.path.join(self.tmp, "wt1"), branch="task/1",
+                    pr={"number": 7, "url": "https://example.com/pr/7"})
+        self.add("Second", after=first)
+        self.add("Third", after=first)
+        with mock.patch.object(self.tick, "pr_view", lambda t: {"state": "MERGED", "mergeCommit": {"oid": "abc"}}), \
+                mock.patch.object(self.tick, "watch_main", lambda *a: None):
+            self.assertEqual(self.tick_at(self.now_ms()), ["APP-2", "APP-3"])
+
+    def test_a_busy_machine_holds_only_what_it_must_and_says_so(self):
+        from unittest import mock
+        first = self.running("First")
+        self.add("Second", after=first)
+        self.add("Third", after=first)
+        self.done_by_hand(first)
+        busy = iter([None])  # room for one: the start fills it
+        with mock.patch.object(self.tick, "machine_hold", lambda: next(busy, "vm-a's memory is 92% full")):
+            self.assertEqual(self.tick_at(self.now_ms()), ["APP-2"])
+        self.assertEqual(self.task(3)["held"], "vm-a's memory is 92% full")  # its row says so (core/tasks.js: "Waits: …")
+        self.assertEqual((self.task(3)["state"], self.task(3).get("attention")), ("queued", None))  # not Needs you yet
+        self.assertEqual(self.tick_at(self.now_ms()), ["APP-3"])  # room again: it goes
+
+    def test_a_chain_starts_each_in_turn(self):
+        first = self.running("A")
+        self.add("B", after=first)
+        self.add("C", after="APP-2")
+        self.done_by_hand(first)
+        self.assertEqual(self.tick_at(self.now_ms()), ["APP-2"])
+        self.assertEqual(self.run_cmd(self.commands.cmd_show, id="3")["reason"], 'after "B"')
+        self.assertEqual(self.tick_at(self.now_ms()), [])
+        self.done_by_hand("APP-2")
+        self.assertEqual(self.tick_at(self.now_ms()), ["APP-3"])
 
     def test_accept_frees_it(self):
         first = self.running("First")
