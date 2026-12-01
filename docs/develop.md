@@ -80,7 +80,7 @@ Import it after `home_guard`. Its parts:
   which started a real core for the test's session.
 - `Service()` (`test/throwaway.py`): a throwaway real service. A herdr-core session of its own, the service on its own
   port, data folder, task store and settings file, Shepherdr's folders under its root (`SHEPHERDR_HOME`: a page's
-  Delete reaches only its own artifacts), Herdr's app home of its own (`HERDR_APP_HOME`: chat attachments and first
+  Delete reaches only its own artifacts), Herdr's app home of its own inside its runtime folder (`HERDR_APP_HOME`: chat attachments and first
   messages), its core in a runtime folder of its own, and shepherdr-task and shepherdr-artifact
   wrappers that run this checkout's copies (the service is pointed at them by `SHEPHERDR_HERDR_TASK` and
   `SHEPHERDR_HERDR_ARTIFACT`). `s.get("/api/state")` calls its API with its token; `s.hc(...)` names its session.
@@ -93,7 +93,7 @@ Import it after `home_guard`. Its parts:
   throwaway HOME, only while every core hc can reach is a throwaway one: `XDG_RUNTIME_DIR` is a folder of the test's
   own (each session's socket is there, so even another session named from here lands on a throwaway core),
   `HC_SOCKET` and `HC_TERMINAL_SOCKET` are in it, `SHEPHERDR_SESSION` and `HC_SESSION` name the same session that
-  isn't `shepherdr` or `default`, herdr-core's config pins no one socket and `HERDR_APP_HOME` is unset. herdr-app
+  isn't `shepherdr` or `default`, herdr-core's config pins no one socket and `HERDR_APP_HOME` is unset or a folder inside that runtime folder (never the account's real one; a link out of it is out). herdr-app
   stays refused. `close()` raises when a real core won't stop.
 - `short_dir()`: a folder short enough for Unix sockets, removed when the run ends.
 - `as_person()`: inside it, none of the marks Shepherdr puts on an agent's terminal (`SHEPHERDR_GUARD_*`), for code that

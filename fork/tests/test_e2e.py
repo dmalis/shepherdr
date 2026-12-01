@@ -1,0 +1,315 @@
+"""The e2e run's pure parts (fork/e2e, dmalis/shepherdr#730): the judges, setup picking, trust-prompt reading, question
+fingerprints, waits on the person and the hand-in's unproven lines. The run itself needs a throwaway service, real
+agents and the private scratch repo, so it runs by hand (fork/e2e/README.md), never in the check."""
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "test"))
+import home_guard  # noqa: E402,F401  (first: a throwaway HOME)
+
+import tempfile  # noqa: E402
+import unittest  # noqa: E402
+
+sys.path.insert(0, os.path.join(ROOT, "fork", "e2e"))
+import observe  # noqa: E402
+import report  # noqa: E402
+import run  # noqa: E402
+import setups  # noqa: E402
+import wrappers  # noqa: E402
+
+
+def seen(name, **kw):
+    o = observe.Observed(setups.BY_NAME[name])
+    for k, v in kw.items():
+        setattr(o, k, v)
+    return o
+
+
+GH = {"state": "MERGED", "head_matches": True, "checks": "success"}   # GitHub's record of a clean landing
+CARD = {"from": 40, "on": "person", "why": "Ready · waits for your Accept", "kind": "card"}
+GUESS = {"from": 40, "on": "person", "why": "Ready, not merging on its own (Ready)", "kind": "inferred"}
+
+
+class Judges(unittest.TestCase):
+    def test_hands_off_lands_with_no_person_action(self):
+        self.assertTrue(setups.judge_hands_off(seen("hands-off", task="E-1", merged_at=60, landed_pr=GH))[0])
+        ok, why = setups.judge_hands_off(seen("hands-off", task="E-1", merged_at=60, landed_pr=GH,
+                                              person_actions=[{"what": "Accept"}]))
+        self.assertFalse(ok)
+        self.assertIn("Accept", why)
+        self.assertFalse(setups.judge_hands_off(seen("hands-off", task="E-1"))[0])
+
+    def test_a_trust_prompt_the_run_answered_for_a_reviewer_is_a_person_action(self):
+        acts = [{"at": 170, "what": "answered Claude Code's folder-trust prompt in t4 (reviewer)"}]
+        ok, why = setups.judge_hands_off(seen("hands-off", task="E-1", merged_at=60, landed_pr=GH, person_actions=acts))
+        self.assertFalse(ok)
+        self.assertIn("folder-trust", why)
+
+    def test_a_refused_answer_is_no_person_action(self):
+        acts = [{"at": 9, "what": "answered \"Merge?\" with \"Yes\" (refused)", "ok": False}]
+        self.assertTrue(setups.judge_hands_off(seen("hands-off", task="E-1", merged_at=60, landed_pr=GH,
+                                                    person_actions=acts))[0])
+
+    def test_landed_needs_githubs_own_record(self):
+        for pr, word in ((None, "none read"), ({**GH, "state": "OPEN"}, "OPEN"),
+                         ({**GH, "head_matches": False}, "another head"), ({**GH, "checks": "failure"}, "failed checks")):
+            ok, why = setups.judge_hands_off(seen("hands-off", task="E-1", merged_at=60, landed_pr=pr))
+            self.assertFalse(ok, word)
+            self.assertIn(word, why)
+
+    def test_careful_needs_a_review_a_card_wait_then_the_accept_then_the_merge(self):
+        good = dict(task="E-1", reviewed=True, waited_for_person=True, accepted=True, merged_at=90, landed_pr=GH,
+                    waits=[CARD], person_actions=[{"at": 60, "what": "Accept"}])
+        self.assertTrue(setups.judge_careful(seen("careful", **good))[0])
+        for k in ("reviewed", "merged_at"):
+            self.assertFalse(setups.judge_careful(seen("careful", **{**good, k: None}))[0], k)
+        self.assertIn("Accept wasn't taken", setups.judge_careful(seen("careful", **{**good, "person_actions": []}))[1])
+        refused = [{"at": 60, "what": "Accept", "ok": False}]
+        self.assertFalse(setups.judge_careful(seen("careful", **{**good, "person_actions": refused}))[0])
+        # the run's own 90-second guess is no card saying so
+        ok, why = setups.judge_careful(seen("careful", **{**good, "waits": [GUESS]}))
+        self.assertFalse(ok)
+        self.assertIn("guessed", why)
+        # the order: wait, then Accept, then merge
+        early = [{"at": 30, "what": "Accept"}]
+        self.assertIn("before any card", setups.judge_careful(seen("careful", **{**good, "person_actions": early}))[1])
+        self.assertIn("merged before", setups.judge_careful(seen("careful", **{**good, "merged_at": 50}))[1])
+
+    def test_an_older_report_reads_its_wait_kind_from_the_words(self):
+        self.assertEqual(setups.wait_kind({"why": "Ready, not merging on its own (Ready)"}), "inferred")
+        self.assertEqual(setups.wait_kind({"why": "t4 blocked on its screen: ☐ x"}), "screen")
+        self.assertEqual(setups.wait_kind({"why": "Ask me first: division"}), "card")
+
+    def test_mvp_starts_at_once_lands_and_names_the_unproven(self):
+        good = dict(task="E-1", merged_at=60, landed_pr=GH, unproven=["Not reviewed"])
+        self.assertTrue(setups.judge_mvp(seen("mvp", **good))[0])
+        self.assertFalse(setups.judge_mvp(seen("mvp", **good, reviewed=True))[0])
+        self.assertFalse(setups.judge_mvp(seen("mvp", **{**good, "unproven": []}))[0])
+        asked = [{"text": "Which file?", "before_task": True}]
+        self.assertIn("asked before", setups.judge_mvp(seen("mvp", **good, questions=asked))[1])
+        held = seen("mvp", task="E-1", waited_for_person=True, wait_reason="Without review: waits for your Accept")
+        self.assertIn("Without review", setups.judge_mvp(held)[1])
+
+    def test_mvp_fails_when_the_person_had_to_nudge_it(self):
+        nudge = [{"at": 130, "what": "asked again: \"Is it running? Please start it now.\""}]
+        ok, why = setups.judge_mvp(seen("mvp", task="E-1", merged_at=60, landed_pr=GH, unproven=["x"],
+                                        person_actions=nudge))
+        self.assertFalse(ok)
+        self.assertIn("asked again", why)
+
+    def test_ask_first_holds_says_why_and_merges_only_after_the_accept(self):
+        hold = {**CARD, "why": "Ask me first: division"}
+        ok = seen("ask-first", task="E-1", waited_for_person=True, wait_reason="Ask me first: division", waits=[hold])
+        self.assertTrue(setups.judge_ask_first(ok)[0])
+        vague = seen("ask-first", task="E-1", waits=[CARD], wait_reason="Waits for your Accept")
+        self.assertFalse(setups.judge_ask_first(vague)[0])
+        self.assertFalse(setups.judge_ask_first(seen("ask-first", task="E-1", merged_at=50))[0])
+        landed = dict(task="E-1", wait_reason="Ask me first: division", waits=[hold], merged_at=80, landed_pr=GH)
+        ok, why = setups.judge_ask_first(seen("ask-first", **landed))
+        self.assertFalse(ok)
+        self.assertIn("without the person's Accept", why)
+        self.assertTrue(setups.judge_ask_first(seen("ask-first", **landed, person_actions=[{"at": 60, "what": "Accept"}]))[0])
+
+    def test_two_reviewers_never_pass_the_missing_one(self):
+        slots = [{"agent": "claude", "outcome": "passed"}, {"agent": "codex", "outcome": "missing"}]
+        self.assertTrue(setups.judge_two_reviewers(seen("two-reviewers", task="E-1", slots=slots, ended_visibly=True))[0])
+        passed = [{"agent": "codex", "outcome": "passed"}]
+        self.assertFalse(setups.judge_two_reviewers(seen("two-reviewers", task="E-1", slots=passed, merged_at=9))[0])
+        self.assertFalse(setups.judge_two_reviewers(seen("two-reviewers", task="E-1", slots=slots[:1], merged_at=9))[0])
+        self.assertFalse(setups.judge_two_reviewers(seen("two-reviewers", task="E-1", slots=slots, stuck="x"))[0])
+        self.assertIn("never started", setups.judge_two_reviewers(seen("two-reviewers", task="E-1", last_state="todo"))[1])
+
+    def test_two_reviewers_merge_needs_a_decision_that_took(self):
+        slots = [{"agent": "claude", "outcome": "failed"}, {"agent": "codex", "outcome": "missing"}]
+        merged = dict(task="E-1", slots=slots, merged_at=90, landed_pr=GH)
+        self.assertIn("no decision", setups.judge_two_reviewers(seen("two-reviewers", **merged))[1])
+        refused = [{"at": 60, "what": "answered \"Merge without codex?\" with \"Yes\" (refused)", "ok": False}]
+        self.assertFalse(setups.judge_two_reviewers(seen("two-reviewers", **merged, person_actions=refused))[0])
+        took = [{"at": 60, "what": "answered \"Merge without codex?\" with \"Yes\""}]
+        self.assertTrue(setups.judge_two_reviewers(seen("two-reviewers", **merged, person_actions=took))[0])
+
+    def test_main_breaks_holds_on_a_confirmed_red_main_and_never_merges_on_it(self):
+        self.assertIsNone(setups.judge_main_breaks(seen("main-breaks", not_run="slice 3a isn't built"))[0])
+        good = dict(task="E-1", held_for_red=True, merged_at=9, landed_pr=GH, red_confirmed="failure")
+        self.assertTrue(setups.judge_main_breaks(seen("main-breaks", **good))[0])
+        self.assertFalse(setups.judge_main_breaks(seen("main-breaks", **good, merged_on_red=True))[0])
+        self.assertIn("never failed", setups.judge_main_breaks(seen("main-breaks", **{**good, "red_confirmed": "success"}))[1])
+
+    def test_red_means_main_or_base_not_any_word_with_red_in_it(self):
+        self.assertTrue(observe.RED_BASE.search("Waits: main is red"))
+        self.assertTrue(observe.RED_BASE.search("its base is red, so it waits"))
+        self.assertFalse(observe.RED_BASE.search("a review is required"))
+        self.assertFalse(observe.RED_BASE.search("Ready, reviewed"))
+
+
+class Setups(unittest.TestCase):
+    def test_six_in_order_and_by_name(self):
+        self.assertEqual([s["name"] for s in setups.pick(["all"])],
+                         ["hands-off", "careful", "mvp", "ask-first", "two-reviewers", "main-breaks"])
+        self.assertEqual([s["name"] for s in setups.pick(["mvp", "careful"])], ["careful", "mvp"])
+        with self.assertRaises(SystemExit):
+            setups.pick(["nope"])
+
+    def test_switches_lay_the_setup_over_the_base(self):
+        sw = setups.switches(setups.BY_NAME["mvp"])
+        self.assertEqual(sw["review_rounds"], 0)
+        self.assertEqual(sw["must_fix"], "blocker")
+        self.assertEqual(setups.switches(setups.BY_NAME["ask-first"])["ask_first_for"], ["division"])
+
+
+class Reading(unittest.TestCase):
+    def test_claude_trust_prompt(self):
+        s = "Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n  2. No, exit\n"
+        self.assertEqual(observe.trust_prompt(s), ["enter"])
+        s2 = "  1. Yes, I trust this folder\n❯ 2. No, exit\n"
+        self.assertEqual(observe.trust_prompt(s2), ["down", "enter"])
+        self.assertIsNone(observe.trust_prompt("Do you want to run this command?\n❯ 1. Yes\n  2. No"))
+
+    def test_codex_trust_screen_is_seen_and_never_answered(self):
+        s = "  Trust this folder? Codex can read, edit, and run files here.\n› 1. Trust and continue\n  2. Back\n"
+        self.assertIsNone(observe.trust_prompt(s))
+        self.assertTrue(observe.codex_trust(s))
+        old = "Do you trust the contents of this directory?\n› 1. Yes, continue\n  2. No, quit\n"
+        self.assertIsNone(observe.trust_prompt(old))
+        self.assertTrue(observe.codex_trust(old))
+        self.assertFalse(observe.codex_trust("Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n"))
+
+    def test_cards_answer_by_index_and_never_hand_a_trust_screen_to_an_agent(self):
+        self.assertEqual(observe.card_answer("Merge it?", ["No", "Yes (Recommended)"]), {"choice": 1})
+        self.assertEqual(observe.card_answer("Which file?", ["a.py", "b.py"]), {"choice": 0})
+        how = observe.card_answer('The reviewer is waiting on its "Trust this folder?" screen.', ["Trust it (Recommended)"])
+        self.assertIn("other", how)
+
+    def test_a_blocked_screen_says_its_question_not_its_banner(self):
+        s = "▐▛███▜▌ Claude Code\n Sonnet\n❯ Please add\n─────\n ☐ Codex trust\n│ Let Codex trust it?\n❯ 1. Trust it\n  2. No\n"
+        self.assertTrue(observe.blocked_head(s).startswith("☐ Codex trust Let Codex trust it?"))
+
+    def test_an_agents_own_menu_blocks_it_even_when_hc_says_done(self):
+        menu = ("● I added the task.\n  Teach auto mode about your environment?\n  ❯ Also scan shell history     on\n"
+                "    Continue\n  ↑/↓ to navigate · Space to toggle · Esc to cancel\n")
+        self.assertTrue(observe.menu_open(menu))
+        self.assertFalse(observe.menu_open("● Done.\n╭────╮\n│ > │\n╰────╯\n  ? for shortcuts\n"))
+
+    def test_fingerprint_matches_the_same_question_asked_again(self):
+        self.assertEqual(observe.fingerprint("Merge it on its own? (1)"), observe.fingerprint("merge it on its own?"))
+        self.assertNotEqual(observe.fingerprint("Merge it?"), observe.fingerprint("Review it?"))
+
+    def test_waits_on_the_person(self):
+        self.assertTrue(observe.waits_on_person({"state": "ready", "status_text": "Waits for your Accept"})[0])
+        self.assertFalse(observe.waits_on_person({"state": "running", "status_text": "Working"})[0])
+        self.assertTrue(observe.waits_on_person({"state": "ready", "needs": "accept"})[0])
+        held = observe.waits_on_person({"state": "ready", "status_text": "Ready",
+                                        "waits_why": "Ask me first: a reviewer named division."})
+        self.assertEqual(held, (True, "Ready · Ask me first: a reviewer named division."))
+        self.assertFalse(observe.waits_on_person({"state": "running", "status_text": "Working", "waits_why": "x"})[0])
+        self.assertTrue(observe.WAITS_ON_GITHUB.search("Waiting for GitHub"))
+        self.assertFalse(observe.WAITS_ON_GITHUB.search("Ready"))
+
+    def test_codex_trust_must_show_under_needs_you_with_where_and_stay_unanswered(self):
+        silent = {"from": 10, "cards": [observe.card_on_screen_wait({"state": "review", "status_text": "Reviewing"})]}
+        self.assertIn("stalled silently", observe.screen_trust_findings(silent)[0][0])
+        vague = {"from": 10, "cards": [observe.card_on_screen_wait({"state": "need", "status_text": "Needs you"})]}
+        self.assertIn("didn't name the trust prompt and where", observe.screen_trust_findings(vague)[0][0])
+        good = {"from": 10, "cards": [
+            observe.card_on_screen_wait({"state": "review", "status_text": "Reviewing"}),
+            observe.card_on_screen_wait({"state": "need", "needs": "Codex asks you to trust this folder: answer it "
+                                                                   "in its terminal"})]}
+        self.assertEqual(observe.screen_trust_findings(good), [])
+        self.assertTrue(good["card"]["needs_you"])
+        gone = {**good, "to": 99}
+        self.assertIn("something else did", observe.screen_trust_findings(gone)[0][0])
+        self.assertEqual(observe.screen_trust_findings({"from": 1})[0][1], "no card read while it was open")
+
+    def test_reviewer_option(self):
+        self.assertEqual(run.reviewer_arg("claude:sonnet"), {"agent": "claude", "model": "sonnet"})
+        self.assertEqual(run.reviewer_arg("codex:gpt-6-luna:low"), {"agent": "codex", "model": "gpt-6-luna", "effort": "low"})
+        for bad in ("claude", "cursor:x", "codex::low"):
+            with self.assertRaises(Exception):
+                run.reviewer_arg(bad)
+
+    def test_unproven_lines_come_from_the_hand_in_only(self):
+        ev = {"evidence": {"unproven": ["The phone layout"],
+                           "details": "Tests pass\n- Not reviewed: review was off",
+                           "diff": "+# not tested on Windows", "prompt": "no review, land it"},
+              "prompt": "Quick one, no review"}
+        got = observe.unproven_lines(ev)
+        self.assertIn("The phone layout", got)
+        self.assertIn("Not reviewed: review was off", got)
+        self.assertNotIn("Tests pass", got)
+        self.assertFalse([g for g in got if "Windows" in g or "land it" in g or "Quick one" in g], got)
+        self.assertEqual(observe.unproven_lines({"evidence": {"summary": "Added neg(a)"}, "prompt": "no review"}), [])
+
+    def test_changes_for_the_timeline(self):
+        self.assertEqual(observe.changes(None, {"ref": "E-1", "state": "queued"}), ["task E-1 added (queued)"])
+        self.assertEqual(observe.changes({"state": "running"}, {"state": "ready", "merged": True}),
+                         ["state: ready", "merged"])
+
+
+class Output(unittest.TestCase):
+    def test_the_report_writes_every_setup(self):
+        o = seen("mvp", task="E-1", merged_at=60, unproven=["Not reviewed"], landed_pr={**GH, "number": 5},
+                 evidence={"evidence": {"summary": "Added neg(a) <with> a test"}})
+        o.result = setups.judge_mvp(o)
+        n = seen("main-breaks", not_run="not run: slice 3a isn't on main")
+        n.result = setups.judge_main_breaks(n)
+        with tempfile.TemporaryDirectory() as d:
+            report.write(d, [o, n], [{"what": "no required check", "evidence": "free plan"}], "x/y")
+            with open(os.path.join(d, "report.md")) as f:
+                md = f.read()
+            with open(os.path.join(d, "findings.json"), "w") as f:
+                f.write('[{"what": "a <b> problem", "ref": "Feedback abc", "setups": ["mvp"]}]')
+            with open(os.path.join(report.page(d), "index.html")) as f:
+                html = f.read()
+        self.assertIn("class='v good'>PASS", html)
+        self.assertIn("Added neg(a) &lt;with&gt; a test", html)   # the hand-in, escaped
+        self.assertIn("#5 MERGED", html)                         # GitHub's record of the landing
+        self.assertIn("a &lt;b&gt; problem", html)
+        self.assertIn("Feedback abc", html)
+        self.assertIn("| mvp | PASS |", md)
+        self.assertIn("| main-breaks | not run |", md)
+
+    def test_two_runs_make_one_report_in_the_setups_order(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b, out = (os.path.join(d, x) for x in "abo")
+            first, again = seen("careful", task="E-1"), seen("careful", task="E-2")
+            first.result, again.result = (False, "driver"), (True, "ok")
+            report.write(a, [seen("hands-off", task="H-1"), first], [], "x/y")
+            report.write(b, [seen("mvp", task="M-1"), again], [], "x/y")
+            report.combine(out, [a, b], "careful was run again")
+            with open(os.path.join(out, "report.json")) as f:
+                data = __import__("json").load(f)
+        self.assertEqual([s["setup"] for s in data["setups"]], ["hands-off", "careful", "mvp"])
+        self.assertEqual(data["setups"][1]["task"], "E-2")
+        self.assertIn("careful was run again", [n["what"] for n in data["notes"]])
+
+    def test_combining_judges_old_runs_again(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, out = os.path.join(d, "a"), os.path.join(d, "o")
+            old = seen("careful", task="E-1", reviewed=True, waited_for_person=True, accepted=True, merged_at=90,
+                       waits=[{"from": 40, "on": "person", "why": "Ready, not merging on its own (Ready)"}],
+                       person_actions=[{"at": 60, "what": "Accept"}])
+            old.result = (True, "it waited visibly for the person's Accept and landed on it")
+            report.write(a, [old], [], "x/y")
+            report.combine(out, [a])
+            with open(os.path.join(out, "report.json")) as f:
+                s = __import__("json").load(f)["setups"][0]
+        self.assertFalse(s["result"]["pass"])
+        self.assertTrue(s["result_then"]["pass"])
+
+    def test_a_refused_answer_shows_as_proposed_and_refused(self):
+        self.assertEqual(report._answer({"proposed": "Yes", "answer": None, "refused": "{}"}), "proposed Yes, refused")
+        self.assertEqual(report._answer({"answer": "Yes"}), "Yes")
+
+    def test_the_missing_codex_is_signed_out_and_goes_away(self):
+        with tempfile.TemporaryDirectory() as d:
+            wrappers.codex_missing(d, True)
+            import subprocess
+            r = subprocess.run([os.path.join(d, "codex"), "login", "status"], capture_output=True, text=True)
+            self.assertEqual((r.returncode, r.stdout.strip()), (1, "Not logged in"))
+            wrappers.codex_missing(d, False)
+            self.assertFalse(os.path.exists(os.path.join(d, "codex")))
+
+
+if __name__ == "__main__":
+    unittest.main()

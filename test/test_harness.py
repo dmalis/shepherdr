@@ -85,8 +85,34 @@ class TheSwitch(unittest.TestCase):
         self.assertIn("HC_SOCKET is", self.why("hc", HC_SOCKET="/run/user/1/herdr-core/th-x.sock"))
         self.assertIn("HC_TERMINAL_SOCKET is", self.why("hc", HC_TERMINAL_SOCKET="/run/user/1/herdr-core/th-x.sock"))
 
-    def test_a_herdr_app_home_of_its_own_is_refused(self):
-        self.assertIn("HERDR_APP_HOME is", self.why("hc", HERDR_APP_HOME=self.run))
+    def test_an_app_home_inside_its_runtime_folder_goes_through(self):
+        """Feedback 1014d6bb46: test/throwaway.py's service gives its agents a Herdr app home of their own, inside its
+        runtime folder; their shepherdr-task (an Assistant's add, a worker's ready) must reach its core."""
+        app = os.path.join(self.run, "herdr-app")
+        os.makedirs(app)
+        self.assertIsNone(self.why("hc", HERDR_APP_HOME=app))
+        self.assertIsNone(self.why("hc", HERDR_APP_HOME=os.path.join(self.run, "not-made-yet", "herdr-app")))
+
+    def test_any_other_app_home_is_refused(self):
+        """Not the runtime folder itself (its sockets), nothing outside it, no symlink out of it, and never the
+        account's real app folder, named or reached by a link."""
+        real_app = os.path.join(base.real_home(), ".config", "herdr-app")
+        outside = tempfile.mkdtemp(prefix="sw-out")
+        self.addCleanup(shutil.rmtree, outside, True)
+        to_outside, to_real = os.path.join(self.run, "out"), os.path.join(self.run, "real")
+        os.symlink(outside, to_outside)
+        os.symlink(real_app, to_real)
+        for app in (self.run, outside, real_app, to_outside, os.path.join(to_outside, "herdr-app"), to_real,
+                    os.path.join(self.run, "..", os.path.basename(outside))):
+            with self.subTest(app):
+                self.assertIn("HERDR_APP_HOME is", self.why("hc", HERDR_APP_HOME=app))
+
+    def test_never_in_a_runtime_folder_that_holds_the_real_app_folder(self):
+        """A runtime folder around the account's real app folder (the home's .config, say) makes no folder in it
+        count as the test's own."""
+        with mock.patch.object(base, "real_home", return_value=self.run):
+            app = os.path.join(self.run, ".config", "herdr-app-2")
+            self.assertIn("HERDR_APP_HOME is", self.why("hc", HERDR_APP_HOME=app))
 
     def test_a_config_that_pins_one_socket_for_every_session(self):
         """Then every session's core is the one listening there, the live one too: the key bare or quoted."""
@@ -368,6 +394,15 @@ class ServiceFolders(unittest.TestCase):
         self.assertNotIn(s.session, harness.LIVE_SESSIONS)
         with open(os.path.join(s.bin, "shepherdr-artifact")) as f:
             self.assertIn(os.path.join(harness.ROOT, "mods", "artifacts", "bin", "shepherdr-artifact"), f.read())
+
+    def test_its_agents_shepherdr_task_reaches_its_core(self):
+        """Feedback 1014d6bb46: its Assistant's add and its worker's ready run shepherdr-task with the service's env;
+        the throwaway switch lets them run hc there (its app home is inside its runtime folder)."""
+        s = harness.Service()
+        self.addCleanup(s.close)
+        self.assertTrue(base.own_app_home(s.env()["HERDR_APP_HOME"], s.run_dir))
+        with mock.patch.dict(os.environ, s.env(), clear=True), mock.patch.object(base, "SESSION", s.session):
+            self.assertIsNone(base.not_real())
 
     @unittest.skipUnless(shutil.which("bun"), "needs bun")
     def test_an_older_checkout_is_refused(self):

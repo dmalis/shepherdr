@@ -1,0 +1,276 @@
+"""What the e2e run sees of one setup, and how it reads it: the record a judge (setups.py) and the report get.
+
+Pure helpers (no service, no GitHub) live here so fork/tests/test_e2e.py can check them: trust-prompt reading, a
+question's fingerprint, the transitions between two task reads, and the hand-in's unproven lines."""
+import re
+import time
+
+STALL_S = 10 * 60   # a task whose state and status don't change for this long is a stall (setups are one-function tasks)
+
+
+class Observed:
+    def __init__(self, setup):
+        self.setup = setup["name"]
+        self.phrase = setup.get("phrase") or ""
+        self.missing_agent = setup.get("missing") or ""
+        self.t0 = time.time()
+        self.events = []            # [{at, what, who}]: the timeline
+        self.waits = []             # [{from, to, on, why, kind}]: each wait, who it waited on, and card|screen|inferred
+        self.questions = []         # [{at, text, by, answer, repeated, before_task}]
+        self.person_actions = []    # [{at, what}]
+        self.by_hand = []           # what the driver did that Shepherdr should have: trust prompts, flags
+        self.sends = []             # the person's messages and their delivered state
+        self.stalls = []            # [{at, for_s, state}]
+        self.problems = []          # [{what, evidence}]
+        self.task = None            # its ref (EESX-1)
+        self.task_id = None         # the snapshot's id, for the API's accept and evidence
+        self.key = None
+        self.last_state = None
+        self.last_status = None
+        self.merged_at = None
+        self.reviewed = False
+        self.slots = []             # the last round's reviewer slots: [{agent, outcome}]
+        self.waited_for_person = False
+        self.accepted = False
+        self.wait_reason = None
+        self.unproven = []
+        self.evidence = None
+        self.landing = None
+        self.landed_pr = None       # GitHub's own record of the task's pull request once it says merged (run.py)
+        self.stuck = None
+        self.ended_visibly = False
+        self.not_run = None
+        self.held_for_red = False
+        self.merged_on_red = False
+        self.red_confirmed = None   # setup 6: GitHub's check on the red commit (main's own run), not the PR's
+        self.red_sha = None         # setup 6: the commit that made main red, and whether it was made green again
+        self.red_fixed = True
+        self.folder = None          # the clone's folder name (its space)
+        self.chat = []              # the space chat at the end: [{who, at, text}]
+        self.raw = {}               # the task as the store kept it at the end (review slots, landing, holds)
+        self.result = None          # (pass: True/False/None, why)
+        self.pr = None
+
+    def at(self):
+        return round(time.time() - self.t0, 1)
+
+    def event(self, what, who="shepherdr"):
+        self.events.append({"at": self.at(), "what": what, "who": who})
+        print(time.strftime("%H:%M:%S"), f"  [{self.setup}] {who}: {what[:200]}", flush=True)
+
+    def problem(self, what, evidence=""):
+        if not any(p["what"] == what for p in self.problems):
+            self.problems.append({"what": what, "evidence": evidence})
+
+    def as_dict(self):
+        d = {k: v for k, v in self.__dict__.items() if k not in ("t0",)}
+        d["result"] = {"pass": self.result[0], "why": self.result[1]} if self.result else None
+        return d
+
+    @classmethod
+    def from_dict(cls, setup, d):
+        """A saved setup (report.json) back as an Observed, to judge it again under newer judges."""
+        o = cls(setup)
+        for k, v in d.items():
+            if k not in ("result", "setup") and hasattr(o, k):
+                setattr(o, k, v)
+        return o
+
+
+# ---- trust prompts --------------------------------------------------------------------------------------------
+
+def trust_prompt(screen):
+    """The keys that answer Claude Code's folder-trust prompt with yes on a throwaway session (the one documented
+    exception, AGENTS.md: `hc keys <t> down enter`), or None: "Yes, I trust this folder" over "No, exit". Codex's trust
+    screen is never answered (codex_trust): it stays the person's, a wait on them."""
+    s = screen or ""
+    if re.search(r"Yes, I trust this folder", s) and re.search(r"No, exit", s):
+        lines = [l.strip() for l in s.splitlines()]
+        sel = next((l for l in lines if l.startswith("❯")), "")
+        return ["enter"] if "Yes, I trust" in sel else ["down", "enter"]
+    return None
+
+
+def codex_trust(screen):
+    """Whether a screen is Codex's own folder-trust screen ("Do you trust the contents of this directory?", or the
+    newer "Trust this folder?" over "1. Trust and continue"), which the run never answers."""
+    s = screen or ""
+    return bool(re.search(r"trust the (contents of this )?(directory|folder)", s, re.I) and re.search(r"1\.\s*Yes", s)
+                or re.search(r"Trust this folder\?", s) and re.search(r"1\.\s*Trust and continue", s))
+
+
+def blocked_head(screen):
+    """What a blocked screen asks, in one line: a question card's header and question (Claude's ☐), else its last
+    few lines; never its banner."""
+    lines = [ln.strip(" │") for ln in (screen or "").splitlines() if ln.strip(" │─")]
+    card = max((i for i, ln in enumerate(lines) if ln.startswith("☐")), default=None)
+    pick = lines[card:card + 4] if card is not None else lines[-4:]
+    return " ".join(pick)[:240]
+
+
+MENU_FOOTER = re.compile(r"(to navigate|Esc to cancel|Enter to (confirm|select))", re.I)
+
+
+def menu_open(screen):
+    """Whether an agent's own menu holds its screen (a Claude Code dialog's footer in its last lines), which hc can
+    still call done: a message sent then never reaches the agent."""
+    tail = [ln for ln in (screen or "").splitlines() if ln.strip()][-3:]
+    return any(MENU_FOOTER.search(ln) for ln in tail)
+
+
+TRUST_CARD = re.compile(r"trust (this|the) folder|trust screen|folder-trust", re.I)
+
+
+def card_answer(text, opts):
+    """The person's answer to an Assistant's card: {"other": words} for a card about an agent's trust screen (the
+    driver answers that screen itself in its terminal, the one exception on a throwaway session, so no agent presses
+    keys in another's screen), else {"choice": index} of the recommended option, or the first."""
+    if TRUST_CARD.search(text or ""):
+        return {"other": "I answered it in its terminal myself. Never press keys in an agent's screens."}
+    i = next((n for n, x in enumerate(opts) if "recommended" in (x or "").lower()), 0)
+    return {"choice": i}
+
+
+# ---- questions ------------------------------------------------------------------------------------------------
+
+def fingerprint(text):
+    """A question's words without case, punctuation or numbers: the same question asked again matches."""
+    return " ".join(re.sub(r"[^a-z ]+", " ", (text or "").lower()).split())[:200]
+
+
+def ask_text(req):
+    """A hook request's question text (AskUserQuestion's first question, or the tool and its command)."""
+    ti = req.get("tool_input") or {}
+    qs = ti.get("questions") or []
+    if qs:
+        return qs[0].get("question") or ""
+    return f"{req.get('tool_name')}: {ti.get('command') or ti.get('description') or ''}".strip()
+
+
+def ask_options(req):
+    qs = (req.get("tool_input") or {}).get("questions") or []
+    return [o.get("label") for o in (qs[0].get("options") or [])] if qs else []
+
+
+# ---- the task's life ------------------------------------------------------------------------------------------
+
+PERSON_WORDS = re.compile(r"\b(your accept|needs you|waits? for you|for the person|your card|ask me first|your yes|"
+                          r"your decision|you decide|accept)\b", re.I)
+WAITS_ON_GITHUB = re.compile(r"github|checks?\b|merging", re.I)   # a Ready card still on its way in by itself
+
+
+INFERRED = "Ready, not merging on its own"   # the run's own guess after READY_IDLE_S, not what a card says
+RED_BASE = re.compile(r"\b(main|base|its base|the base branch)( branch)? is red\b|\bred (main|base)\b", re.I)
+
+
+def waits_on_person(t):
+    """Whether a task read shows a wait on the person, and why (its status line), else (False, None). A Ready task's
+    waits_why is the hold its card shows (an Ask me first match, the vision file, Merge = ask)."""
+    text = " · ".join(str(x) for x in (t.get("status_text"), t.get("why"), t.get("needs"),
+                                        t.get("waits_why") if t.get("state") == "ready" else None) if x)
+    if t.get("state") == "ready" and (t.get("needs") or t.get("waits_why") or PERSON_WORDS.search(text)):
+        return True, text
+    if t.get("status") in ("needs", "needs_you", "waiting") and PERSON_WORDS.search(text):
+        return True, text
+    if any(w.get("on") == "person" or "person" in str(w).lower() for w in (t.get("waiting_for") or [])):
+        return True, text or str(t.get("waiting_for"))
+    return False, None
+
+
+TRUST_WORDS = re.compile(r"\btrust", re.I)
+WHERE_WORDS = re.compile(r"\b(terminal|open it|its screen|answer it there|in t\d+)\b", re.I)
+
+
+def card_on_screen_wait(t):
+    """What a task's card says while one of its agents holds a screen only the person may answer (Codex's trust): whether
+    it sits under Needs you, names the trust prompt, and says where to answer it."""
+    text = " · ".join(str(x) for x in (t.get("status_text"), t.get("why"), t.get("needs")) if x)
+    return {"state": t.get("state"), "text": text[:300],
+            "needs_you": t.get("state") in ("need", "needs") or bool(t.get("needs")),
+            "names_trust": bool(TRUST_WORDS.search(text)), "says_where": bool(WHERE_WORDS.search(text))}
+
+
+def screen_wait_shown(cards):
+    """From a screen wait's card reads: the best one (under Needs you, naming the trust prompt and where), or None."""
+    return max(cards or [], key=lambda c: (c["needs_you"], c["names_trust"], c["says_where"]), default=None)
+
+
+def screen_trust_findings(w):
+    """Problems from one Codex-trust screen wait, as (what, detail) pairs. The right behaviour: the card puts it under
+    Needs you as the person's own prompt, says where to answer it, and nothing answers it. A silent stall is not."""
+    best = screen_wait_shown(w.get("cards"))
+    w["card"] = best
+    out = []
+    if not best or not best["needs_you"]:
+        out.append(("Codex's trust screen stalled silently: the card never put it under Needs you",
+                    best["text"] if best else "no card read while it was open"))
+    elif not (best["names_trust"] and best["says_where"]):
+        missing = " and ".join(x for x, ok in (("the trust prompt", best["names_trust"]),
+                                               ("where to answer it", best["says_where"])) if not ok)
+        out.append((f"the card showed Codex's trust screen under Needs you, but didn't name {missing}", best["text"]))
+    if "to" in w:
+        out.append(("Codex's trust screen went away while the person never answered it (something else did)",
+                    f"open from {int(w['from'])} s to {int(w['to'])} s"))
+    return out
+
+
+def changes(old, new):
+    """Lines for what changed between two reads of a task (state, status line, review, merge), for the timeline."""
+    out = []
+    if not old:
+        return [f"task {new.get('ref')} added ({new.get('state')})"]
+    for k, name in (("state", "state"), ("status_text", "status"), ("needs", "needs"), ("why", "why")):
+        if old.get(k) != new.get(k) and new.get(k):
+            out.append(f"{name}: {new.get(k)}")
+    if not old.get("merged") and new.get("merged"):
+        out.append("merged")
+    return out
+
+
+UNPROVEN = re.compile(r"(unproven|not proven|not tested|untested|not checked|unchecked|unreviewed|not reviewed|"
+                      r"without review|no review|wasn't reviewed|not covered)", re.I)
+
+
+HAND_IN = ("summary", "details", "proof", "checks")   # what the worker handed in; never the task's prompt or its diff
+
+
+def hand_in(ev):
+    """The hand-in part of the API's evidence answer ({type: "evidence"}): its summary, details, proof and checks."""
+    ev = ev if isinstance(ev, dict) else {}
+    inner = ev.get("evidence") if isinstance(ev.get("evidence"), dict) else {}
+    out = {}
+    for k in HAND_IN:
+        v = inner.get(k) if inner.get(k) is not None else ev.get(k)
+        if v is not None:
+            out[k] = v
+    out.update({k: v for k, v in inner.items() if re.search(r"unproven|not_proven|gaps?", k, re.I)})
+    return out
+
+
+def unproven_lines(evidence):
+    """The hand-in's lines that say what isn't proven: an unproven or gaps list of its own, else each line of its
+    summary, details and proof that says so. The task's prompt ("no review") or its diff never count."""
+    out = []
+    hand = hand_in(evidence)
+
+    def walk(x, key=""):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if re.search(r"unproven|not_proven|gaps?", k, re.I) and v:
+                    for s in (v if isinstance(v, list) else [v]):
+                        out.append(s if isinstance(s, str) else str(s))
+                else:
+                    walk(v, k)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v, key)
+        elif isinstance(x, str):
+            out.extend(ln.strip(" -•*") for ln in x.splitlines() if UNPROVEN.search(ln))
+    walk(hand)
+    seen, uniq = set(), []
+    for s in out:
+        s = s.strip()[:240]
+        if s and s not in seen:
+            seen.add(s)
+            uniq.append(s)
+    return uniq
