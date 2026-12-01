@@ -115,6 +115,11 @@ if a[:1] == ["show"]:
     if t is None:
         sys.exit("No task " + a[1])
     print(json.dumps(t)); sys.exit(0)
+if a[:2] == ["auto", "show"]:
+    s = (tasks.get("autos") or {}).get(a[2])
+    if s is None:
+        sys.exit("No automation " + a[2])
+    print(json.dumps(s)); sys.exit(0)
 sys.exit("fake shepherdr-task: no " + " ".join(a))
 '''
 

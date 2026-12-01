@@ -329,7 +329,7 @@ class OwnerFromHerdrTask(unittest.TestCase):
         """#739: Working, no agent of its own running and Needs you, stopped: gone. The person's Stop, its plan's
         limit, an agent still running or one still starting stay open."""
         dead = {"id": 3, "state": "running", "alive": False, "status": "needs", "needs": "stopped",
-                "stopped_by": "error", "stopped_why": "Its agent is no longer running."}
+                "stopped_by": "error", "stopped_why": "Its agent is no longer running.", "automation_ref": "SD-A2"}
         for change, want in (
                 ({}, "gone"),
                 ({"alive": None}, "gone"),                               # never seen up by the tick: still none runs
@@ -338,11 +338,34 @@ class OwnerFromHerdrTask(unittest.TestCase):
                 ({"needs": "reply"}, "open"),                            # alive, quiet: the person's reply
                 ({"stopped_by": "you"}, "open"),
                 ({"stopped_by": "limit"}, "open"),
+                ({"automation_ref": None}, "open"),                      # no schedule: nothing records its provider
                 ({"state": "ready"}, "open"),
                 ({"state": "done"}, "done")):
             t = {k: v for k, v in dict(dead, **change).items() if v is not None}
-            with self.subTest(change=change), self.fake(f"echo '{json.dumps(t)}'"):
+            with self.subTest(change=change), self.fake(self.answers(t, {"paused": False, "last_error": None})):
                 self.assertEqual(state.task_state("RUN-A", "/space"), want)
+
+    def test_a_gone_run_whose_schedule_a_provider_paused_stays_open(self):
+        """#739 review: a run its plan's limit stopped reads `stopped_by: error` once its terminal goes too; the
+        provider pause on its schedule still holds it (no other run carries on after a quota refusal), until the
+        person resumes the schedule. A schedule that can't be read is no guess."""
+        dead = {"state": "running", "alive": False, "status": "needs", "needs": "stopped", "stopped_by": "error",
+                "stopped_why": "Its agent is no longer running.", "automation_ref": "SD-A2"}
+        provider = {"paused": True, "last_error": {"kind": "provider", "message": "Paused after the provider stopped "
+                                                                                  "a run. Out of allowance"}}
+        for auto, want in ((provider, "open"),
+                           ({"paused": True, "last_error": None}, "gone"),     # the person's pause: not a provider's
+                           ({"paused": False, "last_error": provider["last_error"]}, "gone"),   # resumed by them
+                           (None, "unknown")):
+            with self.subTest(auto=auto), self.fake(self.answers(dead, auto)):
+                self.assertEqual(state.task_state("RUN-A", "/space"), want)
+
+    def answers(self, task, auto):
+        """A fake's script: the task for `show`, the schedule for `auto show SD-A2` (None: it fails)."""
+        return ('case "$1 $2 $3" in\n'
+                f"  'auto show SD-A2') {('echo ' + repr(json.dumps(auto))) if auto is not None else 'exit 1'};;\n"
+                f"  show*) echo {repr(json.dumps(task))};;\n"
+                "  *) exit 1;;\nesac")
 
     def test_asks_by_key_and_folder(self):
         log = os.path.join(self.bin, "log")

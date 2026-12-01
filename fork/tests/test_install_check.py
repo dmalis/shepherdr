@@ -122,8 +122,12 @@ class InstallCheck(syncworld.World):
         self.set_ht({"SYNC-7": {"state": "running", "alive": True, "status": "working"}})
         self.assertEqual(self.check(owner=state.task_state)[0], 1, "its run still at work installs it")
         self.assertEqual(self.st()["pending"]["titles"], ["another patch"])
-        self.set_ht({"SYNC-7": {"state": "running", "alive": False, "status": "needs", "needs": "stopped",
-                                "stopped_by": "error", "stopped_why": "Its agent is no longer running."}})
+        dead = {"state": "running", "alive": False, "status": "needs", "needs": "stopped", "stopped_by": "error",
+                "stopped_why": "Its agent is no longer running.", "automation_ref": "SD-A2"}
+        held = {"paused": True, "last_error": {"kind": "provider", "message": "Paused after the provider stopped a run."}}
+        self.set_ht({"SYNC-7": dead, "autos": {"SD-A2": held}})
+        self.assertEqual(self.check(owner=state.task_state)[0], 1, "a provider's stop holds: no other run carries on")
+        self.set_ht({"SYNC-7": dead, "autos": {"SD-A2": {"paused": False, "last_error": None}}})
         code, lines = self.check(owner=state.task_state)
         self.assertEqual(code, 0, lines)
         self.assertIn("isn't installed yet", lines[0])

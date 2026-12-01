@@ -271,8 +271,8 @@ def gone(t):
 
 
 def task_state(run, folder):
-    """'open', 'gone' (open, its worker gone: gone()), 'done', 'missing' or 'unknown', from `shepherdr-task show
-    <run> --folder <folder> --json`."""
+    """'open', 'gone' (open, its worker gone: gone(), its schedule not held by a provider stop: provider_held()),
+    'done', 'missing' or 'unknown', from `shepherdr-task show <run> --folder <folder> --json`."""
     try:
         r = subprocess.run([names.task(), "show", run, "--folder", folder, "--json"],
                            capture_output=True, text=True, timeout=60)
@@ -286,7 +286,30 @@ def task_state(run, folder):
         return "unknown"
     if not isinstance(t, dict) or not t.get("state"):
         return "unknown"
-    return "done" if t["state"] == "done" else "gone" if gone(t) else "open"
+    if t["state"] == "done":
+        return "done"
+    return provider_held(t, folder) if gone(t) else "open"
+
+
+def provider_held(t, folder):
+    """A gone run (gone()) as a lease owner: 'gone', or 'open' while its provider's stop still holds, or 'unknown'.
+    #739 review: a run its plan's limit stopped reads `stopped_by: error` once its terminal goes too (the tick keeps
+    one reason), so the stop is read from what outlasts it: the provider pause on its schedule (the tick's
+    pause_restricted_schedule; the person's resume lifts it). Never one without a schedule: nothing records its
+    provider stops, so it stays the person's."""
+    ref = t.get("automation_ref") or t.get("automation")
+    if not ref:
+        return "open"
+    try:
+        r = subprocess.run([names.task(), "auto", "show", str(ref), "--folder", folder, "--json"],
+                           capture_output=True, text=True, timeout=60)
+        a = json.loads(r.stdout) if r.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return "unknown"
+    if not isinstance(a, dict) or "paused" not in a:
+        return "unknown"
+    held = a.get("paused") and ((a.get("last_error") or {}).get("kind") == "provider")
+    return "open" if held else "gone"
 
 
 OVER = ("done", "missing", "gone")      # a lease owner a run takes over from: nothing of it runs any more
