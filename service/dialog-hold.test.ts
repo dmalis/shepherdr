@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Compat } from "./compat.ts";
 import { Hub } from "./hub.ts";
+import { askRecap, forgetAsks } from "./recap.ts";
 import { act, forgetHeld } from "./actions.ts";
 import { forgetAll, noteFailed, wentIn } from "./send-once.ts";
 import { DIALOG_FIRST, WAITS_ANSWER } from "../core/asking.js";
@@ -131,6 +132,10 @@ test("Hub.send's last read: its own dialog open, nothing typed, refused as its d
   };
   const shut = on(TEACH);
   expect(refusal(await shut.hub.send("t7", "recap please"))).toEqual({ kind: "blocked", message: DIALOG_FIRST });
+  expect(shut.calls).not.toContain("terminal.send");
+  // a direct caller: a recap asked of it is refused in those words, nothing typed
+  forgetAsks();
+  await expect(askRecap(shut.hub, "t7", [{ kind: "agent" }])).rejects.toThrow(DIALOG_FIRST);
   expect(shut.calls).not.toContain("terminal.send");
   // what core/send.js makes of that refusal: held on its dialog, as when it read the dialog itself
   const io = { hc: (a: string[]) => a[0] === "send" ? shut.hub.send(a[1], a[2]) : Promise.resolve({ code: 1, stdout: "", stderr: "" }), sleep: async () => {}, status: () => "idle" };
