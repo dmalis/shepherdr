@@ -75,6 +75,17 @@ class ReleaseCheck(unittest.TestCase):
             self.assertEqual(code, 255, unsent)
             self.assertIn("unsent isn't a list of issue links", err)
 
+    def test_the_first_runs_checkpoint_is_a_record_the_check_takes(self):
+        """The skill's first write, before any unsent link: with nothing newer the check says nothing to do (1),
+        never a failed check (255) as a record with only `unsent` is."""
+        self.tag("v3.2.31")
+        self.record_raw(json.dumps({"unsent": ["https://github.com/dmalis/shepherdr/issues/9001"]}))
+        self.assertEqual(self.run_check()[0], 255, "a record without the checkpoint is refused")
+        with open(os.path.join(ROOT, "fork", "sync", "last-sync.json")) as f:
+            tag = json.load(f)["tag"]
+        self.record_raw(json.dumps({"read": tag, "unsent": []}))
+        self.assertEqual(self.run_check(), (1, f"no upstream release after {tag}", ""))
+
     def test_nothing_newer_starts_no_run(self):
         self.tag("v3.2.30", "v3.2.31")
         self.record("v3.2.31")

@@ -69,7 +69,7 @@ A wait on GitHub is `fork/bin/sync`'s own loop (one call a minute). Never `gh ru
 | `installing` | Step 6's `install <candidate>`: it reads the outcome of the update already asked for, and never asks twice. |
 | `installed` | Step 6's `health <candidate>`. |
 | `rolling-back` | Step 6's `rollback`. |
-| `selected`, `branch-pushed`, `tried`, `merged` | A run of the retired "Upstream sync" stopped there. Take no release: go to step 7, and tell the person with `shepherdr-task alert "A retired sync holds the install" --body "<its release and phase>"`. The lease stays until the person or the Assistant clears it. |
+| `selected`, `branch-pushed`, `tried`, `merged` | A run of the retired "Upstream sync" stopped there. **Close it out:** leave its state as it is (no `finish`, which refuses these phases, and no other `fork/bin/sync` step). Note its phase and release on the open `pipeline` issue (after `public-check`), alert the person with `shepherdr-task alert "A retired sync holds the install" --body "<its release and phase>"`, and end this run with `shepherdr-task ready <this run's key> --folder <this space> --told "<the same, in plain words>"`. Installs wait until the person or the Assistant clears that state. |
 
 ## 2. Decide
 

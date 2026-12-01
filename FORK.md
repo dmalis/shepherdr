@@ -29,7 +29,7 @@ test rules. Its two exceptions to AGENTS.md:
 | Our repo (public) | github.com/dmalis/shepherdr: remote `origin`, and `gh repo set-default` |
 | Upstream | github.com/eliasstravik/shepherdr: remote `upstream`, read only. Releases are tags `vX.Y.Z`; the "Read upstream releases" schedule reads each new one (upstream-releases skill) |
 | `main` | Upstream's v3.2.31, our last sync, plus everything we built since. Changed only by pull request. Our merges in this space merge right away, and CI reports after (upstream-sync skill, "Schedules") |
-| Install tags | `ours-<version>-<n>`, e.g. `ours-3.2.31-4`: a commit that was installed. `<version>` is the newest upstream release main holds, 3.2.31 since the last sync |
+| Install tags | `ours-<version>-<n>`, e.g. `ours-3.2.31-4`: a commit that was installed. `<version>` is `bin/shepherdr`'s VERSION at that commit, 3.2.31 since the last sync. The release main holds is read from `fork/sync/last-sync.json`, never upstream's live tags |
 | This space | `~/development/projects/shepherdr-dev`. Tasks work in worktrees of it |
 | Install folder | `~/development/projects/shepherdr`: the live Shepherdr's checkout, detached at the installed tag. Only the install step moves it |
 | Record of all work | Issues and pull requests on dmalis/shepherdr |

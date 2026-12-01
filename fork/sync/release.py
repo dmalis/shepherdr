@@ -9,6 +9,7 @@ the gates share.
   beyond the baseline is a trial and install of main's SHA; not in main is a release to take.
 
 The SHA, never the name, is what every later step checks."""
+import json
 import re
 import subprocess
 
@@ -16,6 +17,9 @@ from . import state
 from .state import Refused
 
 UPSTREAM = "eliasstravik/shepherdr"
+# The last upstream release this fork took (2026-12-01, #774): {"tag", "sha"}, read at the commit being installed.
+# Installs name main's release from it, never from upstream's live tags, since no release merges in any more.
+LAST_SYNC = "fork/sync/last-sync.json"
 GITHUB = re.compile(r"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+?)(?:\.git)?/?$")
 VERSION = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
@@ -90,6 +94,31 @@ def releases(repo):
             direct[name] = sha
     found = [{"tag": t, "sha": peeled.get(t, sha)} for t, sha in direct.items() if state.TAG.match(t)]
     return sorted(found, key=lambda r: version_of(r["tag"]), reverse=True)
+
+
+def last_sync(repo, sha):
+    """The last sync's release as {tag, sha}, from LAST_SYNC at that commit, or None when the commit has no record (a
+    tree from before the fork stopped syncing). A record that can't be read is a stop, never a guess."""
+    ok, text, _ = git(repo, "show", f"{sha}:{LAST_SYNC}")
+    if not ok:
+        return None
+    try:
+        rec = json.loads(text)
+        tag, at = rec["tag"], rec["sha"]
+    except (ValueError, TypeError, KeyError):
+        raise Refused(f"{LAST_SYNC} can't be read at {sha[:12]}", outcome="stop")
+    if not (isinstance(tag, str) and state.TAG.match(tag) and isinstance(at, str) and state.SHA.match(at)):
+        raise Refused(f"{LAST_SYNC} at {sha[:12]} names no release (vX.Y.Z and its commit)", outcome="stop")
+    return {"tag": tag, "sha": at}
+
+
+def release_in(repo, sha):
+    """The upstream release that commit holds, as {tag, sha}, or None: the last sync's record when the commit has one
+    (no network), else upstream's newest release that is an ancestor of it (a tree from before)."""
+    rec = last_sync(repo, sha)
+    if rec is not None:
+        return rec if is_ancestor(repo, rec["sha"], sha) else None
+    return next((x for x in releases(repo) if is_ancestor(repo, x["sha"], sha)), None)
 
 
 def fetch_release(repo, rel):

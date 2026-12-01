@@ -11,14 +11,16 @@ of ideas and fixes, read once each, and what is worth having becomes an issue of
 
 ## 1. What to read
 
-1. `fork/bin/release-check` (the schedule ran it already; its lines are in your brief). Exit 1: **nothing new**, go to
-   step 4.
-2. The record of the last release read is `.private/upstream-releases.json`, `{"read": "vX.Y.Z", "unsent": [...]}`.
-   Its `unsent` issues come first: hand each to the Assistant (step 3's handoff) and take it off the list once it
-   went. No record yet: the starting point is the newest release main holds,
-   `git describe --tags --match 'v*' --abbrev=0 origin/main` (after `git fetch -q origin`).
-3. `git fetch -q upstream --tags`. The releases to read are the stable `vX.Y.Z` tags after the starting point, oldest
-   first.
+The record of the last release read is `.private/upstream-releases.json`, `{"read": "vX.Y.Z", "unsent": [...]}`.
+1. **No record yet** (the first run): before anything else, write `{"read": "<tag>", "unsent": []}` with the tag of
+   the last sync, `fork/sync/last-sync.json`'s `tag` (v3.2.31). Every later write keeps both keys, so a run that
+   stops part way never leaves a record the check refuses.
+2. `fork/bin/release-check`. Its lines are the run's work, in order:
+   - "filed issue not handed to the Assistant yet: <link>": hand each to the Assistant first (step 3's handoff).
+   - "new upstream release vX.Y.Z": the releases to read, only those, oldest first.
+
+   Exit 1: **nothing new**, go to step 4. Exit 255: the record or upstream can't be read: report its words and end
+   the run (step 4) without writing the record.
 
 ## 2. Read each release
 
