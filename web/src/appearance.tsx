@@ -7,8 +7,8 @@
 //   text size sets the chat's --chat tokens, and Zoom scales every px of the app. Cmd/Ctrl + = − 0 change the same Zoom.
 // - Layout: Chat width, and Sides beside a pane (no phone).
 // - Behaviour: Motion, Haptics and sounds (fork #196: Off, Haptics or Haptics and sounds, as iOS's Sounds & Haptics),
-//   and Keep the screen on where the browser can.
-import { canKeepAwake, setAwake, useAwake } from './awake.ts'
+//   and Keep the screen on where the browser can, its small print saying why when nothing holds the screen (#737).
+import { canKeepAwake, setAwake, useAwake, useAwakeNote } from './awake.ts'
 import { Choice } from './choice.tsx'
 import { canBuzz } from './feel.ts'
 import { calm } from './motion.ts'
@@ -86,6 +86,7 @@ export function Appearance() {
   const p = usePrefs()
   const sides = useSides()
   const awake = useAwake()
+  const awakeNote = useAwakeNote()
   const z = zoomNow()
   return (
     <>
@@ -110,7 +111,7 @@ export function Appearance() {
       <Here>Behaviour</Here>
       <SRow label="Motion"><Choice label="Motion" values={MOTIONS} value={p.motion} onChange={(v) => setPref('motion', v)} /></SRow>
       <SRow label={<>Haptics and sounds{feelNote(p.feel)}</>}><Choice label="Haptics and sounds" values={FEELS} value={p.feel} onChange={(v) => setPref('feel', v)} /></SRow>
-      {canKeepAwake() && <SRow label="Keep the screen on"><Tgl label="Keep the screen on" on={awake} onChange={setAwake} /></SRow>}
+      {canKeepAwake() && <SRow label={<>Keep the screen on{awakeNote && <small>{awakeNote}</small>}</>}><Tgl label="Keep the screen on" on={awake} onChange={setAwake} /></SRow>}
     </>
   )
 }

@@ -1,8 +1,13 @@
 import { afterAll, expect, test } from 'bun:test'
 
-// #1553: the switch holds the screen on while the app is on screen, asks again when it comes back, lets go when off
+// #1553: the switch holds the screen on while the app is on screen, asks again when it comes back, lets go when off.
+// #737: an iPhone's home-screen app lost it and said nothing: a lock the browser lets go is asked for again, a request
+// refused for want of a tap is asked again on the next tap, and a refusal shows on the switch.
+type Fake = { released: boolean; release(): Promise<void>; addEventListener(t: 'release', f: () => void): void; drop(): void }
 const events = new Map<string, () => void>()
-const asked: { released: boolean; release(): Promise<void> }[] = []
+const asked: Fake[] = []
+// what the next request does: hold, or be refused with this error's name
+let answer: 'hold' | 'NotAllowedError' | 'AbortError' = 'hold'
 const g = globalThis as any
 const doc = { visibilityState: 'visible', addEventListener: (t: string, f: () => void) => events.set(t, f) }
 const had = { document: g.document, localStorage: g.localStorage, isSecureContext: g.isSecureContext }
@@ -10,8 +15,22 @@ g.document = doc
 const store = new Map<string, string>()
 g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) }
 g.isSecureContext = true
+let requests = 0
 Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => {
-  const l = { released: false, release: async () => void (l.released = true) }
+  requests++
+  if (answer !== 'hold') throw Object.assign(new Error('refused'), { name: answer })
+  const on: (() => void)[] = []
+  const l: Fake = {
+    released: false,
+    release: async () => l.drop(),
+    addEventListener: (_t, f) => void on.push(f),
+    // the browser lets go on its own (as WebKit does): released, then its release event
+    drop: () => {
+      if (l.released) return
+      l.released = true
+      for (const f of on) f()
+    },
+  }
   asked.push(l)
   return l
 } } })
@@ -22,8 +41,14 @@ afterAll(() => {
   delete (navigator as any).wakeLock
 })
 
-const { canKeepAwake, setAwake } = (await import('./awake.ts' + '?fresh')) as typeof import('./awake.ts') // its own copy: another test may have loaded it on another page
+const { awakeNote, canKeepAwake, keepAwakeAgain, setAwake } = (await import('./awake.ts' + '?fresh')) as typeof import('./awake.ts') // its own copy: another test may have loaded it on another page
 const tick = () => new Promise((r) => setTimeout(r, 0))
+const held = () => asked.filter((l) => !l.released).length
+const fresh = async () => {
+  setAwake(false)
+  answer = 'hold'
+  await tick()
+}
 
 test('off by default; on holds a lock, off lets it go', async () => {
   expect(canKeepAwake()).toBe(true)
@@ -44,5 +69,137 @@ test('asked again when the app comes back on screen', async () => {
   events.get('visibilitychange')?.()
   await tick()
   expect(asked.length).toBe(n + 1)
+  await fresh()
+})
+
+test('a lock the browser lets go while the app stays on screen is asked for again', async () => {
+  setAwake(true)
+  await tick()
+  const n = asked.length
+  asked.at(-1)!.drop() // iOS let go with the page still on screen: no visibilitychange comes
+  await tick()
+  expect(asked.length).toBe(n + 1)
+  expect(held()).toBe(1)
+  await fresh()
+})
+
+test('a lock let go by turning the switch off is not asked for again', async () => {
+  setAwake(true)
+  await tick()
+  const n = asked.length
   setAwake(false)
+  await tick()
+  expect(asked.length).toBe(n)
+  expect(held()).toBe(0)
+})
+
+test('a request refused for want of a tap is asked again on the next tap or key, and the switch says so meanwhile', async () => {
+  answer = 'NotAllowedError'
+  setAwake(true)
+  await tick()
+  expect(held()).toBe(0)
+  expect(awakeNote()).toBe('Not on yet: this browser needs a tap first, anywhere in the app')
+  answer = 'hold'
+  events.get('pointerup')?.()
+  await tick()
+  expect(held()).toBe(1)
+  expect(awakeNote()).toBeNull()
+  // a key does it too
+  answer = 'NotAllowedError'
+  asked.at(-1)!.drop()
+  await tick()
+  expect(held()).toBe(0)
+  answer = 'hold'
+  events.get('keydown')?.()
+  await tick()
+  expect(held()).toBe(1)
+  await fresh()
+})
+
+test('a tap asks nothing while a lock is held', async () => {
+  setAwake(true)
+  await tick()
+  const n = requests
+  events.get('pointerup')?.()
+  await tick()
+  expect(requests).toBe(n)
+  await fresh()
+})
+
+test('a refusal shows on the switch in one plain line, and the line goes when it is turned off', async () => {
+  answer = 'AbortError'
+  setAwake(true)
+  await tick()
+  expect(awakeNote()).toBe('This device refused it; a battery saver can do that')
+  setAwake(false)
+  expect(awakeNote()).toBeNull()
+  await fresh()
+})
+
+test('refused even inside a tap: the device said no, and the switch says that, not "tap"', async () => {
+  answer = 'NotAllowedError'
+  setAwake(true)
+  await tick()
+  events.get('pointerup')?.()
+  await tick()
+  expect(held()).toBe(0)
+  expect(awakeNote()).toBe('This device refused it; a battery saver can do that')
+  await fresh()
+})
+
+test('a browser that lets go as soon as it holds is not asked again and again: a tap asks again', async () => {
+  setAwake(true)
+  await tick()
+  const n = requests
+  for (let i = 0; i < 10; i++) {
+    asked.at(-1)!.drop()
+    await tick()
+  }
+  expect(requests - n).toBeLessThan(10)
+  expect(held()).toBe(0)
+  expect(awakeNote()).toBe('Not on yet: this browser needs a tap first, anywhere in the app')
+  events.get('pointerup')?.()
+  await tick()
+  expect(held()).toBe(1)
+  await fresh()
+})
+
+test('nothing shows while it holds, and nothing while it is off', async () => {
+  expect(awakeNote()).toBeNull()
+  setAwake(true)
+  await tick()
+  expect(awakeNote()).toBeNull()
+  await fresh()
+})
+
+test('the microphone starting or stopping asks for a new lock, then lets the old one go', async () => {
+  setAwake(true)
+  await tick()
+  const old = asked.at(-1)!
+  const n = asked.length
+  keepAwakeAgain()
+  await tick()
+  expect(asked.length).toBe(n + 1)
+  expect(old.released).toBe(true)
+  expect(held()).toBe(1)
+  await fresh()
+})
+
+test('the microphone asks nothing while the switch is off', async () => {
+  const n = requests
+  keepAwakeAgain()
+  await tick()
+  expect(requests).toBe(n)
+})
+
+test('a new lock the microphone asked for that is refused keeps the old one', async () => {
+  setAwake(true)
+  await tick()
+  const old = asked.at(-1)!
+  answer = 'NotAllowedError'
+  keepAwakeAgain()
+  await tick()
+  expect(old.released).toBe(false)
+  expect(awakeNote()).toBeNull()
+  await fresh()
 })

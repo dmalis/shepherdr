@@ -8,6 +8,7 @@
 // fork #163: by name, so the build keeps only these of core/voice.js in the first screen's script (the call's prompt,
 // tools and settings stay out)
 import { base64, LIVE_TAIL, LIVE_WAIT, liveChunk, liveUrl, liveWords, tidyText, to16k } from '@core/voice.js'
+import { keepAwakeAgain } from './awake.ts'
 import { levelOf, meter, TALKING, type Sample } from './meter.ts'
 
 export interface Dictation {
@@ -366,6 +367,8 @@ export function dictate(end: (text: string | null) => void, fail: (why: string) 
   }
   // the microphone and the wave stop as soon as you're done: only the writing is left
   const quiet = () => {
+    // #737: the microphone stopping asks Keep the screen on for a fresh lock (iOS's audio changes over)
+    if (hearing && mic) keepAwakeAgain()
     hearing = false
     if (poll) clearInterval(poll)
     if (giveUp) clearTimeout(giveUp)
@@ -469,6 +472,8 @@ export function dictate(end: (text: string | null) => void, fail: (why: string) 
       void perm.then((p) => { if (p === 'prompt' && performance.now() - startedAt < ASK_WAIT) promptLies.set() })
       phase('given')
       mic = stream
+      // #737: and starting, too
+      keepAwakeAgain()
       rec = new MediaRecorder(stream)
       rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data) }
       rec.start(1000)
