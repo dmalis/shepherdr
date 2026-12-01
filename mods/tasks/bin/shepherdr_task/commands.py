@@ -983,6 +983,12 @@ def cmd_ready(args):
             raise Fail(after_merge.ready_words(s, t, after))
         from . import review_records  # dmalis/shepherdr#4: its reviewer's own verdict on the final commit
         from . import vision  # dmalis/shepherdr#581: while its start's vision is used, its answers are required
+        # a ready again with no --vision (a hand-back's command as it is): the last hand-in's answers, said below
+        last = vision.last_answers(t, getattr(args, "vision", None))
+        reused = None
+        if last:
+            also = ", summary and details" if not (said or details) else "" if said else " and summary"
+            reused = f"{s.name(t)}: reused the vision answers{also} of its last hand-in; give --vision to change them."
         refused = unmoved or collides or holds or unlinked or vision.ready_refusal(
             s, t, getattr(args, "vision", None), own_path(), shlex.quote(s.loc["folder"])) or (
             review_records.refusal(s, t, wt, review_refusal, carried_over) if review_records.on(t) else review_refusal(s, t, wt))
@@ -997,6 +1003,16 @@ def cmd_ready(args):
                 undo_issues()  # A4 round 2: a refused ready's --issue is not kept
             s.dirty = True
         else:
+            if last:
+                # the last hand-in that went through: never the words of one cut off after its save (review round 1)
+                t["vision_answers"] = last
+                # its details with the vision lines it added to them (vision_note), so they are swapped, never doubled
+                for k in () if said else ("summary",) if details else ("summary", "details", "vision_note"):
+                    had = vision.confirmed(t, k)
+                    if had is vision.NONE:
+                        t.pop(k, None)
+                    else:
+                        t[k] = had
             if said:
                 t["summary"] = said
                 # A new summary brings its own details (or none): an older one's would be stale.
@@ -1043,6 +1059,10 @@ def cmd_ready(args):
         handed = vision.handed_in(before, t, mark=not (refused or gone_tree))
     if refused:
         raise Fail(refused)
+    def tell(v, words):   # review round 1: said only once this hand-in went through
+        if reused:
+            print(reused, file=sys.stderr, flush=True)
+        say(args, v, words)
     saved = AfterSave(open_store(args))   # dmalis/shepherdr#370: its Feedback ties only once this hand-in is saved
     with saved as s:
         t = s.find(args.id)
@@ -1073,7 +1093,7 @@ def cmd_ready(args):
             saved.then.append(lambda: feedback_tie_at_ready(s, t, merged=pr_merged))
             v = view(s, t)
             how = f"pull request #{gone['number']} is merged" if gone else f"its work is already in {t.get('base') or 'main'}"
-            say(args, v, f"{s.name(t)}: {how}; done.")
+            tell(v, f"{s.name(t)}: {how}; done.")
             return
         if wt and not os.path.isdir(wt) and not t.get("nothing_to_merge"):
             # #1426: its worktree removed (after a merge, say) and its work not in its base: said, never a pull request
@@ -1100,7 +1120,7 @@ def cmd_ready(args):
             finish(s, t, even_if_busy=True, quiet=True)
             saved.then.append(lambda: feedback_tie_at_ready(s, t))
             v = view(s, t)
-            say(args, v, closed_words(s, t, policy))
+            tell(v, closed_words(s, t, policy))
             return
         try:
             msg = finalize(s, t)
@@ -1126,7 +1146,7 @@ def cmd_ready(args):
             msg += (" No proof artifact found, and your Settings block asks for one: publish it (shepherdr-artifact), "
                     "then run ready again with --proof <its id>.")
         v = view(s, t)
-    say(args, v, msg)
+    tell(v, msg)
     if msg.startswith(f"{s.name(t)} {READY_BUT}"):
         sys.exit(1)  # its push or pull request failed: not ready the way it meant (#795)
 

@@ -565,10 +565,39 @@ def seen_by_worker(t, given):
     return got
 
 
+NONE = object()
+
+
+def confirmed(t, key):
+    """What key held at the task's last hand-in that went through, or NONE: a hand-in cut off after its save (its
+    `ready_base` still there, handed_in) never counts, its words set aside for what the one before it had."""
+    base = t.get("ready_base") or {}
+    if key in (base.get("had") or {}):
+        return base["had"][key]
+    if key in (base.get("new") or ()):
+        return NONE
+    return t[key] if key in t else NONE
+
+
+def last_answers(t, given):
+    """A ready with no --vision after a hand-in that went through (handed back after a conflict or a failing check, its
+    hand-back's ready command as it is): that hand-in's answers, reused, or None. A first ready, one after only hand-ins
+    that never went through, or one given --vision (even ""), never reuses them."""
+    v = kept(t)
+    if given is not None or not v or v.get("state") != "used" or not on():
+        return None
+    had = confirmed(t, "vision_answers")
+    last = [str(a) for a in (had if isinstance(had, list) else []) if str(a).strip()]
+    need = int(v.get("questions") or 0) or 1
+    return last if len(last) >= need else None
+
+
 def ready_refusal(s, t, given, ht, folder):
     """Why ready refuses this hand-in for its vision answers, or None. Only while the vision its start kept is used."""
     v = kept(t)
     if not v or v.get("state") != "used" or not on():
+        return None
+    if last_answers(t, given):
         return None
     answers = answers_of(given, need_of(t))
     need = int(v.get("questions") or 0) or 1
