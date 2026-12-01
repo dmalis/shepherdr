@@ -874,7 +874,11 @@ def cmd_ready(args):
             from .landing import ready_first
             first = None if stack.stacked(t) else ready_first(s, t, wt, t["head"])
             if first:
-                raise Fail(first)
+                from .review_proof import remember   # its --proof, for its reviewer's packet, as a later refusal keeps it
+                remember(s, t, getattr(args, "proof", None))
+                early = Fail(first)
+                early.save_store = True   # kept as a refusal below keeps it: its HEAD, its proof
+                raise early
             # #1403: its base, another task's branch, merged (squash too, its branch maybe deleted): it moves onto that
             # branch's base first, only its own commits rebased there, rather than a pull request into a branch that's gone
             gone = stack.merged_base(s, t) if stack.stacked(t) and not (t.get("pr") or {}).get("number") else None

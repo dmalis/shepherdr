@@ -632,11 +632,11 @@ def plain(s, t, a, text, by):
         how = "follow_up" if result(s, t, head) == "must_fix" else "merge"
         words = finding_line(t, head) if how == "follow_up" else ""
     at_point = point(s, t, head)
-    keep(s, t, head, base_of(t), at_point, how, words, by, a.get("id"), checks_read(t, head), plain=True)
+    keep_decision(s, t, head, base_of(t), at_point, how, words, by, a.get("id"), checks_read(t, head), plain=True)
     return {"merge": f"(Shepherdr took this as its landing decision for {head[:7]}: it merges as it is, its last fix not "
                      "reviewed again. Say ready: nothing more is asked.)",
             "follow_up": f"(Shepherdr took this as its landing decision for {head[:7]}: it merges as it is, and the "
-                         f"must-fix left is filed as a follow-up: {words}. Say ready; don't file it yourself.)",
+                         f"must-fix left is filed as a follow-up: {words.rstrip('.')}. Say ready; don't file it yourself.)",
             "fix": f"(Shepherdr took this as the one targeted fix on {head[:7]}: commit it, run your checks, then say "
                    "ready: its landing is decided once more, on that commit, with only what it changed.)"}[how]
 
@@ -768,7 +768,7 @@ def answer_refused(s, t, a, args, other):
     return None
 
 
-def keep(s, t, head, base, at_point, how, words, by, wid, checks_seen, plain=False):
+def keep_decision(s, t, head, base, at_point, how, words, by, wid, checks_seen, plain=False):
     """The decision kept on the task, bound to its commit, base and the point it parts from (answer(), plain())."""
     at = now()
     t["landing_decision"] = {"head": head, "base": base, "answer": how, "words": words, "by": by, "at": at,
@@ -817,7 +817,7 @@ def answer(s, t, wid, how, words, by):
     if how in ("fix", "follow_up", "hold") and not words:
         raise Fail(f"--land {how.replace('_', '-')} takes its words: " +
                    {"fix": "the one fix", "follow_up": "the finding to file", "hold": "why"}[how] + ". Nothing was answered.")
-    keep(s, t, head, base, at_point, how, words, by, wid, bool(a.get("landing_checks")))
+    keep_decision(s, t, head, base, at_point, how, words, by, wid, bool(a.get("landing_checks")))
     return {"merge": f"(Shepherdr decided: {s.name(t)} merges as it is, its last fix not reviewed again. Say ready again.)",
             "follow_up": f"(Shepherdr decided: {s.name(t)} merges as it is, and this is filed as a follow-up: {words}. Say "
                          "ready again; don't file it yourself.)",
