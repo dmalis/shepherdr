@@ -53,7 +53,7 @@ let CASE = caseCookie(port), BUILD = `demo-build-${port}`
 const cookieOf = (req: Request, name: string) => new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(req.headers.get('cookie') ?? '')?.[1]
 /** the days a page can be opened on (?case=…, each its own snapshot in data.ts); any other case (fail, nopics,
  *  slowfiles) shows the normal day and changes only how the demo answers */
-const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves'] as const
+const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask'] as const
 type Mode = (typeof MODES)[number]
 const modeOf = (c: string | undefined): Mode => ((MODES as readonly string[]).includes(c ?? '') ? (c as Mode) : 'normal')
 type Sock = { send(s: string): void; data: { mode: Mode; watch: string[]; app?: string; build?: string } }
@@ -401,6 +401,14 @@ function action(a: Record<string, any>): unknown {
     // what waited for this answer goes now
     for (const [cid, h] of held) if (h.answer && !ownCard(h.chat)) held.delete(cid), setTimeout(() => say(h.chat, { who: 'you', text: h.text, cid }), 400)
     if (a.byVoice && a.question === 'q-pay') setTimeout(() => say('SHOP-14/worker', { text: "Going with Stripe. I'll tell you when it's ready." }), 500)
+    return { ok: true }
+  }
+  // dmalis/shepherdr#756: an Assistant's own question answered: its card goes, and an Accept merges its task
+  if (a.type === 'person-ask') {
+    const ask = Object.values(state).flatMap((s) => s.personAsks ?? []).find((x) => x.id === a.ask)
+    if (!ask) return { ok: false, error: "That question isn't open any more." }
+    each((snap) => { snap.personAsks = snap.personAsks?.filter((x) => x.id !== a.ask) })
+    if (a.accept && ask.accept) { patchTask(ask.accept.task, { status: 'merging' }); setTimeout(() => patchTask(ask.accept!.task, { status: 'done', merged: true, doneAt: Date.now() }), 1200) }
     return { ok: true }
   }
   if (a.type === 'accept') {

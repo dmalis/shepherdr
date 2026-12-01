@@ -1,0 +1,35 @@
+{
+  "issue": 756,
+  "name": "Asking the person never stops the Assistant",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/person_ask.py",
+    "mods/tasks/bin/shepherdr_task/asking.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/link.py",
+    "service/person-asks.ts",
+    "service/actions.ts",
+    "service/main.ts",
+    "service/model.ts",
+    "service/push.ts",
+    "service/voice-data.ts",
+    "templates/assistant.md",
+    "web/shared/person-asks.ts",
+    "web/shared/attention.ts",
+    "web/shared/needs-open.ts",
+    "web/shared/types.ts",
+    "web/plugins/person-asks/client.tsx",
+    "web/plugins/person-asks/person-asks.css",
+    "web/plugins.json",
+    "web/demo/data.ts",
+    "web/demo/serve.ts",
+    "fork/specs/needs-you.md"
+  ],
+  "tests": [
+    "test/test_person_ask.py",
+    "test/test_shepherdr_task.py",
+    "service/person-asks.test.ts",
+    "service/voice-data.test.ts",
+    "service/plain-ask.test.ts"
+  ]
+}

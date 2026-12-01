@@ -17,6 +17,7 @@ import { attentionOf } from "../web/shared/attention.ts";
 import { actionUrl } from "../web/shared/action-link.ts";
 import { DEFAULT_LEVEL, levelOf, OFF, PUSH_TTL_S, REACH, type Reach } from "../web/shared/reach.ts";
 import { acceptPair } from "../web/shared/vision-changes.ts";  // dmalis/shepherdr#616: the held pair its Accept sends
+import { askAlerts } from "./person-asks.ts"; // dmalis/shepherdr#756
 
 /** a push alert; its buttons (SHEP-243) and what each does: answer a card, accept a task, reply in its chat */
 type Out = {
@@ -155,6 +156,8 @@ export function alertsOf(snap: any, said: (chat: string) => string | undefined =
   // fork Needs you 6b: a hand-up of waits is said once, by the waits' own action (above): its label isn't a second one
   for (const a of snap.alerts ?? []) if (!a.waits?.length) agentAlert(a);
   for (const a of staleAlerts.values()) if (!now.has(`alert:${a.id}`)) agentAlert(a);
+  // dmalis/shepherdr#756: an Assistant's own question card, until it is answered or withdrawn
+  for (const [k, v] of askAlerts(snap, mine)) now.set(k, v as Out);
   // fork Needs you 3/6: a schedule whose run failed (its row in Schedules says so, as the glance feed's events): the bell only
   // fork Needs you 3/6: a machine that can't be reached or is nearly out of memory: in the bell only (as the glance's events)
   for (const w of machineWarnings(snap)) now.set(w.key, { title: w.title, body: w.body, tag: w.key, topic: "ops", muted: true });

@@ -1,0 +1,117 @@
+// Asking the person never stops the Assistant answering its tasks (plugin person-asks, dmalis/shepherdr#756): a space's
+// Assistant asks with `shepherdr-task alert "<q>" --ask`, which returns at once, so it keeps answering its tasks
+// meanwhile. Its question is a card in its own chat, under Needs you (web/shared/person-asks.ts): the question, why, its
+// choices as chips (its recommendation first, marked), Other… for your own words, and for a Ready task's Accept that
+// task's own button. The answer goes back to that Assistant as one news line (the service's person-ask action runs
+// shepherdr-task ask-answer, never from an agent's terminal, so an Accept is the person's own). One card per question
+// until it is answered or withdrawn: a re-ask keeps the same card. As GitHub's and Linear's inbox items: what it is,
+// why, and the actions right on it. Switched off in Settings › Plugins, the service sends none and nothing here shows.
+import { useState } from 'react'
+import { attempt, definePlugin, openTask } from '@client/kernel.ts'
+import { ActBtn, ActError, Btn, useCardActs } from '@client/ui.tsx'
+import { press, waiting } from '@client/pending.ts'
+import { tierLabel } from '@shared/needs-words.ts'
+import { acceptable, askKey, asksShown } from '@shared/person-asks.ts'
+import { readyWords } from '@shared/ready-words.ts'
+import type { PersonAsk, Snapshot } from '@shared/types.ts'
+import './person-asks.css'
+
+/** the action a card's answer sends: a choice or your own words, or its Accept */
+export const answerOf = (a: Pick<PersonAsk, 'id'>, answer: { text: string } | { accept: true }) =>
+  ({ type: 'person-ask' as const, ask: a.id, ...answer })
+
+export function PersonAskCard({ a, snap }: { a: PersonAsk; snap: Snapshot }) {
+  // a re-ask with new words is a new state of the same card: a press on the old words settles
+  const acts = useCardActs(askKey(a), `${a.again ?? a.at}`)
+  const busy = waiting(acts.now)
+  const [other, setOther] = useState<string | null>(null)
+  const id = `pa-${a.id.replace(/[^\w-]/g, '-')}`
+  const say = (text: string) => () => attempt(answerOf(a, { text }))
+  const t = a.accept ? snap.tasks.find((x) => x.id === a.accept!.task) : undefined
+  const canAccept = acceptable(a, snap.tasks)
+  const choices = a.choices ?? []
+  return (
+    <section className="card pa-card" data-card={askKey(a)} data-ask="" aria-labelledby={`${id}-q`} aria-describedby={a.why ? `${id}-why` : undefined}>
+      <span className="t" id={`${id}-q`}>{tierLabel('person', a.q)}</span>
+      {a.why && <span id={`${id}-why`} className="pa-why">{a.why}</span>}
+      {a.accept && (
+        <span className="s">
+          {canAccept ? `${a.accept.name} is Ready. Accept merges it as yours, as its own card in Tasks does.`
+            : `${a.accept.name} isn’t waiting for your Accept any more. You can still answer in words.`}
+        </span>
+      )}
+      {other === null && a.accept && !choices.length ? (
+        // an Accept with nothing else to pick: one row, as an inbox item's actions (Reply, Open, the main one last)
+        <div className="acts">
+          <Btn disabled={busy} onClick={() => setOther('')}>Reply</Btn>
+          {t && <Btn disabled={busy} aria-label={`Open ${a.accept!.name}`} onClick={() => openTask(t.id)}>Open</Btn>}
+          {canAccept && t && (
+            <ActBtn acts={acts} id="accept" kind="pri" busy={readyWords(t).busy} run={() => attempt(answerOf(a, { accept: true }))}>{readyWords(t).go}</ActBtn>
+          )}
+        </div>
+      ) : other === null ? (
+        <>
+          {a.accept && (
+            <div className="acts">
+              {t && <Btn disabled={busy} aria-label={`Open ${a.accept!.name}`} onClick={() => openTask(t.id)}>Open</Btn>}
+              {canAccept && t && (
+                <ActBtn acts={acts} id="accept" kind="pri" busy={readyWords(t).busy} run={() => attempt(answerOf(a, { accept: true }))}>{readyWords(t).go}</ActBtn>
+              )}
+            </div>
+          )}
+          <div className="chips">
+            {choices.map((c, i) => (
+              <ActBtn key={c} acts={acts} id={`c${i}`} chip className={i === 0 && choices.length > 1 ? 'pa-rec' : undefined} busy="Sending…" run={say(c)}
+                aria-label={i === 0 && choices.length > 1 ? `${c}, recommended` : undefined}>
+                {/* one run of words, so the tag wraps with them instead of squeezing them */}
+                <span>{c}{i === 0 && choices.length > 1 && <span className="pa-tag" aria-hidden="true">Recommended</span>}</span>
+              </ActBtn>
+            ))}
+            <button type="button" className="chip" disabled={busy} onClick={() => setOther('')}>{choices.length ? 'Other…' : 'Answer'}</button>
+          </div>
+        </>
+      ) : (
+        <div className="oth">
+          <input
+            className="inp"
+            name="answer"
+            aria-label="Your answer"
+            placeholder="Your answer…"
+            autoComplete="off"
+            enterKeyHint="send"
+            // eslint-disable-next-line jsx-a11y/no-autofocus
+            autoFocus
+            disabled={busy}
+            value={other}
+            onChange={(e) => setOther(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') return setOther(null)
+              if (e.key !== 'Enter' || e.nativeEvent.isComposing || !other.trim() || busy) return
+              e.preventDefault()
+              void press(acts.card, acts.at, 'other', say(other.trim()))
+            }}
+          />
+          <div className="acts">
+            <Btn disabled={busy} onClick={() => setOther(null)}>Cancel</Btn>
+            <ActBtn acts={acts} id="other" kind="pri" disabled={!other.trim()} busy="Sending…" run={say(other.trim())}>Send</ActBtn>
+          </div>
+        </div>
+      )}
+      <ActError acts={acts} />
+    </section>
+  )
+}
+
+/** the cards in a space's own chat (not a task's), oldest first, where Needs you opens them */
+export function personAskCards(snap: Snapshot, thread: { place: string; task?: unknown }) {
+  if (thread.task) return []
+  return asksShown(snap).filter((a) => a.place === thread.place)
+    .map((a) => ({ key: askKey(a), at: a.at, after: () => true, node: <PersonAskCard a={a} snap={snap} /> }))
+}
+
+export default definePlugin({
+  name: 'person-asks',
+  setup(reg) {
+    reg.chatCards.push({ order: 45, cards: personAskCards })
+  },
+})

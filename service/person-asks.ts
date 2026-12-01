@@ -1,0 +1,90 @@
+// Asking the person never stops the Assistant answering its tasks (dmalis/shepherdr#756): the Assistants' own open
+// questions (shepherdr-task alert --ask, shepherdr_task/person_ask.py), read from each task list's "person_asks" as
+// the model reads its schedules, into the snapshot's personAsks (web/shared/person-asks.ts shows them under Needs you).
+// Its answer goes back by the person-ask action (service/actions.ts), which runs shepherdr-task ask-answer where the
+// list lives.
+import type { PersonAsk } from "../web/shared/types.ts";
+import * as T from "../core/toasts.js";
+import { notifies } from "../web/shared/alerts.ts";
+import { actionUrl } from "../web/shared/action-link.ts";
+import type { Action } from "../web/shared/attention.ts";
+
+const MAX_CHOICES = 4;
+const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+const ms = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+
+/** where an ask's answer is sent: its list's folder and machine, and its own id there */
+export interface AskWhere { folder: string; machine: string | null; ask: string }
+
+/** each list's open asks, as the snapshot's (another machine's id and place carry its name), and where each one's
+ *  answer goes, by its id */
+export function personAsksOf(lists: any[]): { asks: PersonAsk[]; where: Map<string, AskWhere> } {
+  const asks: PersonAsk[] = [], where = new Map<string, AskWhere>();
+  for (const l of lists ?? []) {
+    const machine: string | null = l?.machine ?? null, folder = str(l?.folder);
+    if (!folder || !Array.isArray(l?.person_asks)) continue;
+    for (const x of l.person_asks) {
+      if (!x || typeof x !== "object" || x.answered || x.withdrawn) continue;
+      const own = str(x.id), q = str(x.q), space = str(x.space), at = ms(x.at);
+      if (!own || !q || !space || !at) continue;
+      const id = machine ? `${machine}:${own}` : own;
+      const choices = (Array.isArray(x.choices) ? x.choices : []).map(str).filter(Boolean).slice(0, MAX_CHOICES);
+      const task = str(x.accept?.ref);
+      asks.push({ id, q, place: machine ? `${machine}/${space}` : space, at,
+        ...(str(x.why) ? { why: str(x.why) } : {}),
+        ...(choices.length ? { choices } : {}),
+        ...(ms(x.asked_again) ? { again: ms(x.asked_again) } : {}),
+        // its task as the snapshot names it (compat.ts taskId: machine:ref for another machine's)
+        ...(task ? { accept: { task: machine ? `${machine}:${task}` : task, name: str(x.accept?.name) || task } } : {}) });
+      where.set(id, { folder, machine, ask: own });
+    }
+  }
+  return { asks: asks.sort((a, b) => a.at - b.at), where };
+}
+
+/** where each open ask's answer goes, as last read (the model's build sets it, the person-ask action reads it) */
+let last = new Map<string, AskWhere>();
+
+/** the model's build: the open asks for the snapshot, keeping where each one's answer goes */
+export function readAsks(lists: any[]): PersonAsk[] {
+  const got = personAsksOf(lists);
+  last = got.where;
+  return got.asks;
+}
+
+/** where an open ask's answer goes, or null when it is not open any more (answered, withdrawn, or its list gone) */
+export const askWhere = (id: string): AskWhere | null => last.get(id) ?? null;
+
+/** each open ask's push alert (service/push.ts alertsOf), "#space · Needs you" with the question, waiting until it is
+ *  answered: an Assistant's, so its space's Notify decides whether a device gets it (Off keeps it in the bell, quiet),
+ *  and one from a machine that can't be read now stays quiet, as every other action's */
+export function askAlerts(snap: any, mine: Action[]) {
+  const out = new Map<string, Record<string, unknown>>();
+  for (const a of mine) if (a.kind === "ask" && a.personAsk) {
+    const name = snap.places?.find((p: any) => p.id === a.place)?.name;
+    const quiet = snap.settings && !notifies(snap, { go: { place: a.place } });
+    out.set(`ask:${a.personAsk.id}`, { title: T.toastTitle(T.assistantWho(name), T.NEEDS_YOU), body: a.personAsk.q, tag: a.id, topic: "needs", place: a.place, waits: true,
+      url: actionUrl(snap, a), action: a.id, ...(a.stale ? { muted: true, stale: true } : quiet ? { muted: true } : {}) });
+  }
+  return out;
+}
+
+type Run = (args: string[], folder: string, machine: string | null) => Promise<{ code: number; stdout: string; stderr: string }>;
+const ANSWER_MAX = 2000;
+
+/** the card's answer (service/actions.ts "person-ask"): its words, or its Accept, sent by shepherdr-task ask-answer
+ *  where the ask's list lives. The service runs it, never an agent's terminal, so the Accept is the person's own. */
+export async function answerAsk(b: any, run: Run): Promise<{ ok: true } | { ok: false; error: string }> {
+  const id = typeof b?.ask === "string" ? b.ask.slice(0, 200) : "";
+  const w = id ? askWhere(id) : null;
+  if (!w) return { ok: false, error: "That question isn't open any more." };
+  const accept = b.accept === true;
+  const text = typeof b.text === "string" ? b.text.trim() : "";
+  if (!accept && !text) return { ok: false, error: "Nothing to send." };
+  if (text.length > ANSWER_MAX) return { ok: false, error: `That's too long for an answer: keep it under ${ANSWER_MAX} characters.` };
+  const r = await run(["ask-answer", w.ask, ...(accept ? ["--accept"] : [text])], w.folder, w.machine);
+  let out: any = null;
+  try { out = JSON.parse(r.stdout.trim().split("\n").pop() || ""); } catch {}
+  if (r.code !== 0 || out?.error) return { ok: false, error: String(out?.error || r.stderr.trim().split("\n").pop() || "It wasn't sent.") };
+  return { ok: true };
+}

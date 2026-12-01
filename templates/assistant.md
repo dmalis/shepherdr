@@ -141,6 +141,7 @@ shepherdr-task follow-up <task>                      # a merged task's commits a
 shepherdr-task archive <task>                        # out of the list, nothing deleted (unarchive <task> brings it back); rm <task> deletes it and stops its agent
 shepherdr-task edit <task> --title "…" --space <id>  # rename; move to another space only before it has started (--move-to <folder> when that space is another folder)
 shepherdr-task alert "<the ask>" --task <task> --wait <id> [--choice "…"]  # hand a wait up: the person's now, one card and one alert (--settled: take it back); without --task it stays in the bell
+shepherdr-task alert "<your question>" --ask [--choice "<your recommendation>" ...] [--accept <task>]  # your own question to the person while any task is open: a card under Needs you that returns at once, so you keep answering your tasks; the answer comes as a <shepherdr-news event="answer"> line (--ask <id> --settled: withdraw it)
 ```
 
 Run exactly what was asked, for exactly the tasks named. If a command refuses (checks failing, conflicts), say why and offer the fix; don't work around it.

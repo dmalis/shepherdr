@@ -1680,6 +1680,30 @@ export interface Snapshot {
   triage?: TriageView
   /** the quiet stall view (plugin stalls, dmalis/shepherdr#488): installs recorded as held. None while it is off */
   stalls?: { held: StallHeld[]; waits?: StallWait[] }
+  /** dmalis/shepherdr#756: the Assistants' own open questions to the person (shepherdr-task alert --ask), each a card
+   *  under Needs you that never holds its Assistant's turn (web/shared/person-asks.ts) */
+  personAsks?: PersonAsk[]
+}
+
+/** dmalis/shepherdr#756: one open question of a space's Assistant's (shepherdr_task/person_ask.py), as the service
+ *  reads it from its task list. Its answer goes back to that Assistant as one news line. */
+export interface PersonAsk {
+  /** its id, with its machine before it (machine:id) for another machine's: a re-ask keeps it */
+  id: string
+  /** the question, one line */
+  q: string
+  /** why, a line or two */
+  why?: string
+  /** up to four answers, the Assistant's recommendation first */
+  choices?: string[]
+  /** the space it was asked in (a place id) */
+  place: string
+  /** asked at (ms) */
+  at: number
+  /** asked again with new words at (ms) */
+  again?: number
+  /** an Accept card: the Ready task (its id) whose own Accept is its button */
+  accept?: { task: string; name: string }
 }
 
 /** One of Triage's yes cards: a draft it holds until you say (another machine's or space's words, or a privacy
@@ -1866,6 +1890,8 @@ export interface FeedbackList {
 
 export type Action =
   | { type: 'plugin'; plugin: string; method: string; input?: unknown; cid: string }
+  /** dmalis/shepherdr#756: the answer to an Assistant's own question card: its words, or its task's Accept as the person's */
+  | { type: 'person-ask'; ask: string; text?: string; accept?: true }
   /** read every machine's plan limits again, unless they were read a moment ago */
   | { type: 'limits-check' }
   | { type: 'voice-check' }

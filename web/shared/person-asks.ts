@@ -1,0 +1,29 @@
+// Asking the person never stops the Assistant answering its tasks (dmalis/shepherdr#756, fork/specs/needs-you.md "As
+// built: the Assistant's own asks"): a space's Assistant asks with `shepherdr-task alert "<q>" --ask`, which returns at
+// once, instead of its CLI's question tool, which holds its turn. Its question is kept on the space's task list
+// (shepherdr_task/person_ask.py); the service reads the open ones (service/person-asks.ts) into the snapshot, and each
+// is one action of the person's under Needs you, in that space's chat, until it is answered or withdrawn.
+import type { PersonAsk, Snapshot, Task } from './types.ts'
+
+/** its action's id and its card's data-card: a re-ask keeps both (shepherdr-task keeps the id) */
+export const askKey = (a: Pick<PersonAsk, 'id'>) => `ask:${a.id}`
+
+type Snap = Pick<Snapshot, 'places'> & Partial<Pick<Snapshot, 'personAsks'>>
+
+/** the open asks that show: each in a space this snapshot lists (one from a space gone has nowhere to answer it) */
+export function asksShown(snap: Snap): PersonAsk[] {
+  const places = new Set((snap.places ?? []).map((p) => p.id))
+  return (snap.personAsks ?? []).filter((a) => a && typeof a.id === 'string' && places.has(a.place))
+}
+
+/** the spaces with an open ask of their Assistant's: its card says the question, so the plain-words read of the same
+ *  chat (web/shared/plain-ask.ts) adds no second action */
+export const askingPlaces = (snap: Snap) => new Set(asksShown(snap).map((a) => a.place))
+
+/** an Accept card's task, while its Accept is still the person's to give: Ready, not being accepted, not done. Else the
+ *  card shows it moved on (its words stay answerable) */
+export function acceptable(a: PersonAsk, tasks: Pick<Task, 'id' | 'status' | 'accepting' | 'archived'>[] | undefined): boolean {
+  if (!a.accept) return false
+  const t = (tasks ?? []).find((x) => x.id === a.accept!.task)
+  return !!t && t.status === 'ready' && !t.accepting && !t.archived
+}

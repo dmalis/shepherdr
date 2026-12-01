@@ -160,6 +160,15 @@ Herdr's news to an Assistant: `waiting` for an inferred wait (with its reason an
 - **Idle** (`spaceIdle`): a space with nothing running and tasks Up next of its own shows "Idle · N" in grey on its row ("idle, N tasks up next" to a screen reader), only while it has no red count. Never counted, never pushed.
 - Left for later: open work outside tasks (a repo's GitHub issues) doesn't make a space idle; Shepherdr starting work within its remit on its own.
 
+## As built: the Assistant's own asks (#756)
+
+- **Why:** an Assistant asked the person with Claude Code's question tool, which holds its turn: two tasks' questions waited on it, unseen, for about five hours.
+- **Ask without stopping:** `shepherdr-task alert "<q>" --ask [--why …] [--choice …] [--accept <task>]` (`mods/tasks/bin/shepherdr_task/person_ask.py`) keeps the question on its space's task list (`person_asks`) and returns at once, so the Assistant goes on answering its tasks. The same words, or `--id`, again is a re-ask: the same card with the new words. `--withdraw <id>` takes it back. Closed ones are pruned after a day.
+- **One card under Needs you** (plugin `person-asks`; `web/shared/person-asks.ts`, `service/person-asks.ts`): an action of the person's (kind `ask`), counted everywhere and pushed by its space's Notify, as GitHub's and Linear's inbox items: the question, why, the choices as chips with the recommendation first and marked "Recommended", Other… for your own words. While it shows, the space's plain-words ask adds no second action.
+- **The answer** goes back by the service's `person-ask` action, which runs `shepherdr-task ask-answer` where the list lives: one news line to that Assistant. `ask-answer` is the person's only (refused from an agent's terminal, as accept).
+- **An Accept** (`--accept <task>`) shows the task's own button ("Merge into main"); a tap runs its Accept in-process as the person's own, never from an agent's terminal. Once the task isn't Ready, the card says so and still takes words.
+- **The words:** the "Asking the person" row and `templates/assistant.md` say to use the card whenever any task is open, and the question tool only when nothing else runs; a Codex Assistant always uses the card.
+
 ## The engine's stops (fork/specs/never-stalls.md)
 
 **Not built now.** Built now is only the quiet stall view and one red case at a time (never-stalls.md, "What we

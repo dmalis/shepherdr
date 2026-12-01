@@ -23375,6 +23375,13 @@ class AskingThePerson(unittest.TestCase):
         for words in ("question tool", "AskUserQuestion", "shows under Needs you", "never only in plain chat words",
                       "reply bubbles don't replace it", "optional choices too", "once everything is done"):
             self.assertIn(words, asking.TEXT)
+        # dmalis/shepherdr#756: the card that never holds the Assistant's turn, whenever any task is open; the question
+        # tool only when nothing else runs; a Codex Assistant always the card
+        for words in ('shepherdr-task alert "<the question>" --ask --choice "<your recommendation>"', "While any task is open",
+                      "It returns at once", "<shepherdr-news event=\"answer\">", "only when nothing else runs",
+                      "A Codex Assistant always uses Shepherdr's card", "--accept <task>"):
+            self.assertIn(words, asking.TEXT)
+        self.assertNotIn("end your message with one full question", asking.TEXT)
         # upstream's template is left as it is: the words come from our own module
         with open(os.path.join(BIN, "..", "..", "..", "templates", "assistant.md")) as f:
             self.assertNotIn("Asking the person", f.read())

@@ -42,6 +42,7 @@ import { act, findMachines, hc as hcRun } from "./actions.ts";
 import { feedback } from "./feedback.ts";
 import { answerBatch, answerCard, followLevel, TriageView, triageRun, triageWhy } from "./triage.ts";
 import { Stalls } from "./stalls.ts";
+import { askWhere } from "./person-asks.ts"; // dmalis/shepherdr#756
 import { analyticsAction, howOf, noteVersion, record as note } from "./analytics.ts";
 import { AgentWatch } from "./watch.ts";
 import { Compat, activity, newsKey, placeKey } from "./compat.ts";
@@ -596,6 +597,10 @@ const withTriage = (snap: Snapshot): Snapshot => {
   if (folders !== triageFolders) { triageFolders = folders; void triageView.read(); }
   return pluginOn("triage") && triageView.last ? { ...snap, triage: triageView.last } : snap;
 };
+// dmalis/shepherdr#756: the Assistants' own open questions (service/person-asks.ts), each a Needs you card, joined before
+// the open actions are worked out (alertNewAnd), so they count and push as any other
+const withAsks = (snap: Snapshot, b: { personAsks?: Snapshot["personAsks"] }): Snapshot =>
+  pluginOn("person-asks") && b.personAsks?.length ? { ...snap, personAsks: b.personAsks } : snap;
 setInterval(() => void triageView.read(), 120_000);
 const triageOn = (folder: string) => triageWhy(folder, JSON.parse(triageFolders), triageView.last);
 // the quiet stall view (plugin stalls, dmalis/shepherdr#488): held installs and the stalls shepherdr-task's news found, from
@@ -606,7 +611,7 @@ const stalls = new Stalls(() => pluginOn("stalls"), () => live.anyone(), (m, arg
 stalls.changed = () => model.rebuild();
 stalls.start();
 live.onFirstPage(() => void stalls.read());
-const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live.setSnapshot(withFeedback(stalls.apply(alertNewAnd(withTriage(withNext(compat.snapshot({
+const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live.setSnapshot(withFeedback(stalls.apply(alertNewAnd(withAsks(withTriage(withNext(compat.snapshot({
   host: me?.host ?? "this machine", user: me?.name ?? "You", spaces: b.spaces, sections: b.sections, rows: b.rows, artifacts: artifacts.list, automations: b.automations,
   settings: [...settings.sections(webNow ?? ownLink(), b.spaces.map((s: any) => ({ id: s.id, name: s.name, machine: s.machine ?? null, repo: spaceRepo(s) })), b.machines, me?.host ?? "this machine"),
     // Secrets (Everywhere's and each space's own): every kept secret and where, and the agents waiting on one
@@ -616,7 +621,7 @@ const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live
   // in the order the person dragged them into (SHEP-153): this computer first until then
   machines: (SPm.byMachineOrder as any)([{ name: me?.host ?? "this machine", here: true, state: "connected" }, ...b.known.map((m) => ({ name: m.name, here: false, state: m.state, why: m.why }))],
     (SPm.machineOrderOf as any)(model.value("spaces-chat")), (m: { name: string; here: boolean }) => (m.here ? null : m.name)),
-}), b))), b.rows)));
+}), b)), b)), b.rows)));
 // a task that moved on (accepted, done) changes its news lines in its Assistant's chat, whose conversation may not move:
 // open chats are told again (compat.chat reads the rows the snapshot just took)
 let newsWas: string | null = null;
@@ -1125,6 +1130,9 @@ async function doAction(body: any): Promise<Response> {
     // a task on another machine: its new state read now, so the card changes with this answer, not up to 10 s later
     // (bounded: a slow link still answers)
     if (onTask?.machine && (r as any)?.ok !== false) await Promise.race([model.reread(onTask.machine), Bun.sleep(4000)]);
+    // dmalis/shepherdr#756: an answered question of another machine's Assistant: its card goes now too
+    const asked = body?.type === "person-ask" && typeof body.ask === "string" ? askWhere(body.ask) : null;
+    if (asked?.machine && (r as any)?.ok !== false) await Promise.race([model.reread(asked.machine), Bun.sleep(4000)]);
     return json(r);
   } catch (err) { return new Response((err as Error).message, { status: 400 }); }
 }
