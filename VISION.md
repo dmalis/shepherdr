@@ -57,6 +57,8 @@ override.
 - **Review:** whether a reviewer checks each task, for how many rounds, and whether the last fix is checked too
   (Final check).
 - **Proof:** what evidence a task must show to be done.
+- **Build to last:** whether each task is shaped, built and reviewed for the next change as well as this one:
+  one place for each concern, the project's own words, tests that survive a rewrite.
 - **Merge:** when work lands: on the developer's yes, when checks pass, or right away. In a project without git, work
   lands as it is made, and the hand-in says so.
 - **Who decides:** which choices the Assistant may settle itself, and which go to the developer.
