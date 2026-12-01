@@ -493,8 +493,8 @@ Built (task A, slice 1): `bin/protocol-gen` writes both modules, and `bin/protoc
 Each module also carries `protocol/`'s registry, schemas and profiles as data: the installed copies have no
 `protocol/` (shepherdr-task travels as a zipapp of `.py` files only), so reading the folder at run time was turned
 down. The `test_repo.py` rule (ClosedSets) finds compares by syntax (Python's `ast`, the TypeScript parser) and
-covers every file that imports a generated module, tests aside: code still on today's words (1,306 compares of values
-like `done` or `ready`, in 227 files) is held by a ratchet: each compare is grandfathered by its enclosing scope and
+covers every file that imports a generated module, tests aside: code still on today's words (1,319 compares of values
+like `done` or `ready`, in 229 files) is held by a ratchet: each compare is grandfathered by its enclosing scope and
 its own text (a case with its switch's selector) in `test/closed-sets-raw.json`, so removing one never makes room for
 another, and one moved to another function or selector counts as new; each rebuild step that moves code onto the enums
 writes the file again in the same pull request. Turned down: a count per file and value, which let a removed compare

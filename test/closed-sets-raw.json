@@ -1406,6 +1406,12 @@
  "web/shared/main-breaks.ts": {
   "mainBreaksOf: s === 'hold'": 1
  },
+ "web/shared/needs-compare.ts": {
+  "compareWithToday.unit: x.source === 'hold'": 1,
+  "compareWithToday: a.kind === 'review'": 1,
+  "compareWithToday: a?.kind === 'chat'": 1,
+  "compareWithToday: a?.kind === 'review'": 1
+ },
  "web/shared/needs-open.ts": {
   "itemOf: a.kind === 'ask'": 1,
   "itemOf: a.kind === 'chat'": 1,
@@ -1417,6 +1423,16 @@
   "waitingOf: a.kind !== 'question'": 1,
   "waitingTasks: w.action.kind !== 'question'": 1,
   "waitsOnPerson: a.kind !== 'question'": 1
+ },
+ "web/shared/needs.ts": {
+  "factsOf: switch (a.kind) case 'ask'": 1,
+  "factsOf: switch (a.kind) case 'chat'": 1,
+  "factsOf: switch (a.kind) case 'prompt'": 1,
+  "factsOf: switch (a.kind) case 'question'": 1,
+  "holdsOf: t.status !== 'ready'": 1,
+  "needsOf: a.kind === 'review'": 1,
+  "open: t.status !== 'done'": 1,
+  "rule: f.source === 'hold'": 2
  },
  "web/shared/open-questions.ts": {
   "allQuestions: a.kind === 'prompt'": 1,
