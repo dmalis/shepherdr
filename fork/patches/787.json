@@ -1,0 +1,13 @@
+{
+  "issue": 787,
+  "name": "A Claude reviewer's two-row last message reads as its answer",
+  "umbrella": 774,
+  "files": [
+    "mods/tasks/bin/shepherdr_task/review_log.py",
+    "test/test_review_records.py",
+    "test/fixtures/claude-reviewer-2.1.333.jsonl"
+  ],
+  "tests": [
+    "test/test_review_records.py::TheReviewersOwnAnswer"
+  ]
+}
