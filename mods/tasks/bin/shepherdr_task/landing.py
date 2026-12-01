@@ -570,6 +570,7 @@ AS_IS = re.compile(r"\b(?:hand(?:\s+it)?\s+in|say\s+ready|ready|merge(?:\s+it)?|
 ORDER = re.compile(r"(?:fix|commit|add|change|update|remove|rename|make|correct|amend)\b", re.I)
 LEAD = re.compile(r"^(?:(?:ok(?:ay)?|yes|sure|then|first|please|and|but|so|just)\b[\s,:]*)+", re.I)
 NEG = re.compile(r"\b(?:not|no|never|don'?t|do\s+not|without|nothing)\b|n't\b", re.I)
+SURE = re.compile(r"make\s+sure\b", re.I)   # "make sure it's in" orders nothing
 LATER = re.compile(r"\bfollow[\s-]?up\b|\blater\b|\bseparate\b|\banother task\b|\bnew task\b", re.I)
 
 
@@ -580,7 +581,7 @@ def outcome(text):
         clause = LEAD.sub("", part.strip())
         if not clause:
             continue
-        if ORDER.match(clause) and not LATER.search(clause):
+        if ORDER.match(clause) and not (LATER.search(clause) or NEG.search(clause) or SURE.match(clause)):
             return "fix"
         m = AS_IS.search(clause)
         if m and not NEG.search(clause[:m.start()]):
@@ -707,7 +708,7 @@ def next_words(s, t, head=None):
     if a:
         return f"Next: your Assistant's landing decision (wait {a['id']}): end your turn until it answers."
     who = "your Assistant decides" if mode == "decides" else "the person decides"
-    return (f"Next: say ready, and {who} its landing first: all {rounds} review rounds are used and review isn't fully "
+    return (f"Next: say ready, and {who} its landing first: {'its review round is' if rounds == 1 else f'all {rounds} review rounds are'} used and review isn't fully "
             f"green on {head[:7]}. Don't ask for a round.")
 
 

@@ -840,6 +840,14 @@ class AskedOnce(Base):
         self.assertEqual(self.task["follow_ups"][0]["head"], a)
         self.assertIsNone(self.ready())
 
+    def test_which_words_name_the_outcome(self):
+        for text, want in [("Hand it in as is.", "as_is"), ("OK, ready as is", "as_is"), ("Merge it as it is", "as_is"),
+                           ("Fix the copy, then hand in as is.", "fix"), ("Yes. Add a test for the error page.", "fix"),
+                           ("Don't hand it in as is", None), ("Make sure the docs say it, then hand in as is", "as_is"),
+                           ("Change nothing; hand in as is.", "as_is"), ("File a follow-up for the copy later", None),
+                           ("Fix the copy in a follow-up and hand in as is", "as_is"), ("Looks fine to me", None)]:
+            self.assertEqual(landing.outcome(text), want, text)
+
     def test_plain_words_decide_nothing_while_rounds_are_left_or_shepherdr_doesnt_decide(self):
         self.rounds = 2
         self.round(MUST)
