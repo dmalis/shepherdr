@@ -60,3 +60,22 @@ test('the service: tied rows are Filed while they hold, a gone task is Found, an
   // the count of what waits leaves it out
   expect(rowsOf([p], {}, NOW).found).toBe(0)
 })
+
+test('review round 1: a tied issue says whether GitHub shows it open or was not read yet, and when it could not be read', () => {
+  expect(text(rowOf('Screenshots in a proof page'))).toContain('“Proof screenshots are blank on phones” (open)')
+  expect(text(rowOf('The rate limit notice'))).toContain('Being fixed in issue #410 (not read from GitHub yet)')
+  const issue = { number: 5, url: 'https://github.com/example/shepherdr/issues/5', title: 'Bubble' }
+  expect(W.tieWords({ state: 'open', issue: { ...issue, open: true } }).tail).toBe(' (open)')
+  expect(W.tieWords({ state: 'done', issue: { ...issue, closed: 'completed' } }).tail).toBeUndefined()
+  // GitHub unreachable since: the filed rows' own notice stays, once
+  const fb = s.feedback!
+  const rows = fb.rows.map((r) => r.id === 't2b3c4' ? { ...r, outcome: { failed: true } as any } : r)
+  const snap = { ...s, feedback: { ...fb, rows } }
+  const h = renderToStaticMarkup(<FeedbackPage now={NOW} snap={snap} at={snap.everything} />)
+  const row = text(h.split('<li class="fb-row').find((x) => x.includes('The rate limit notice')) ?? '')
+  expect(row.split(W.W.trackFailed).length).toBe(2)
+  // the service passes GitHub's open state
+  const url = 'https://github.com/acme/shep/issues/370'
+  const p = { fixed_by: { state: 'fixing', issue: { repo: 'acme/shep', number: 370, url } }, outcome: { url, state: 'open', title: 'Rows' } }
+  expect(tieOf(p)?.issue).toEqual({ number: 370, url, title: 'Rows', open: true })
+})

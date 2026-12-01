@@ -203,10 +203,12 @@ type Tie = NonNullable<FeedbackRow['tie']>
 /** a tied row's status line under Filed (#370): the task or issue that fixes it, and how far it is, the way the gate's
  *  "Being fixed now by the task …" says it on a row under Found; fixed is the one green, as on a filed row's status. An
  *  issue GitHub wasn't read for yet is named by its number */
-export function tieWords(t: Tie): { icon: 'clock' | 'check' | 'x'; fixed: boolean; lead: string; link?: { text: string; url: string } } {
+export function tieWords(t: Tie): { icon: 'clock' | 'check' | 'x'; fixed: boolean; lead: string; link?: { text: string; url: string }; tail?: string } {
   const link = t.issue ? { text: t.issue.title ? `“${t.issue.title}”` : `issue #${t.issue.number}`, url: t.issue.url } : undefined
   const task = t.task ? `the task “${t.task.title}”` : ''
-  if (t.state !== 'done') return { icon: 'clock', fixed: false, lead: task ? `Being fixed by ${task}${link ? ', on ' : ''}` : 'Being fixed in ', ...(link ? { link } : {}) }
+  // its issue as GitHub last showed it, as a filed row's own status says (open), or that it wasn't read yet
+  const tail = !t.issue ? undefined : t.issue.open ? ' (open)' : t.issue.closed ? undefined : ' (not read from GitHub yet)'
+  if (t.state !== 'done') return { icon: 'clock', fixed: false, lead: task ? `Being fixed by ${task}${link ? ', on ' : ''}` : 'Being fixed in ', ...(link ? { link } : {}), ...(tail ? { tail } : {}) }
   if (t.issue?.closed === 'not_planned') return { icon: 'x', fixed: false, lead: 'Declined there: ', ...(link ? { link } : {}) }
   if (task) return { icon: 'check', fixed: true, lead: `Fixed by ${task}${link ? ', on ' : ''}`, ...(link ? { link } : {}) }
   return { icon: 'check', fixed: true, lead: t.issue?.closed === 'other' ? 'Closed: ' : 'Fixed in ', ...(link ? { link } : {}) }

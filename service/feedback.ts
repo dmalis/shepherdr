@@ -217,7 +217,7 @@ export function tieOf(p: any): FeedbackRow["tie"] | undefined {
   const o = p.outcome && typeof p.outcome === "object" && githubUrl(p.outcome.url) === url ? p.outcome : null;
   const closed = o?.state === "closed" ? (o.reason === "completed" || o.reason === "not_planned" ? o.reason : "other") : undefined;
   const issue = url && /\/issues\/\d+\/?$/.test(url) && Number.isInteger(f.issue.number)
-    ? { number: f.issue.number, url, ...(gateText(o?.title, 160) ? { title: gateText(o.title, 160) } : {}), ...(closed ? { closed } : {}) }
+    ? { number: f.issue.number, url, ...(gateText(o?.title, 160) ? { title: gateText(o.title, 160) } : {}), ...(o?.state === "open" ? { open: true as const } : {}), ...(closed ? { closed } : {}) }
     : undefined;
   if (!title && !issue) return undefined;
   return { state: f.state, ...(title ? { task: { title } } : {}), ...(issue ? { issue } : {}) };

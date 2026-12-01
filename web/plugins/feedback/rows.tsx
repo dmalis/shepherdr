@@ -113,13 +113,16 @@ function GateView({ r }: { r: FeedbackRow }) {
 
 /** a tied row's status (#370): the task or issue that fixes it and how far it is, as GateView says a verdict's, the
  *  issue's title linked; it stands for GitHub's side (OutcomeView), which it already says */
-function TieView({ t }: { t: NonNullable<FeedbackRow['tie']> }) {
+function TieView({ t, failed }: { t: NonNullable<FeedbackRow['tie']>; failed?: boolean }) {
   const w = tieWords(t)
   return (
-    <p className={cx('fb-st', w.fixed && 'fixed')}>
-      <I n={w.icon} c="s16" />
-      <span>{w.lead}{w.link && <a className="fb-ml" href={w.link.url} target="_blank" rel="noreferrer">{w.link.text}</a>}</span>
-    </p>
+    <>
+      <p className={cx('fb-st', w.fixed && 'fixed')}>
+        <I n={w.icon} c="s16" />
+        <span>{w.lead}{w.link && <a className="fb-ml" href={w.link.url} target="_blank" rel="noreferrer">{w.link.text}</a>}{w.tail}</span>
+      </p>
+      {failed && <p className="fb-note">{W.trackFailed}</p>}
+    </>
   )
 }
 
@@ -275,7 +278,7 @@ function RowView({ r, snap, now, note: setNote, leaving, leave }: { r: FeedbackR
         {r.section === 'found' && !r.off && <GateView r={r} />}
         {r.section === 'found' && !r.off && <CheckView r={r} busy={!!busy} onFollow={(m) => void run('follow', () => follow(r, m), true)} />}
         {note && <p className={cx('fb-note', r.off && 'off')}>{note}</p>}
-        {r.section === 'filed' && r.tie && <TieView t={r.tie} />}
+        {r.section === 'filed' && r.tie && <TieView t={r.tie} failed={!!r.outcome?.failed && !shipWords(r, on)} />}
         {(r.section === 'filed' || r.section === 'fixed') && !postWords(r) && <ShipView r={r} on={on} />}
         {lock && <p className="fb-st fb-lock"><I n={r.readOnly === 'stale' ? 'clock' : 'info'} c="s16" /><span>{lock}</span></p>}
         <div className="fb-acts">{btns()}</div>

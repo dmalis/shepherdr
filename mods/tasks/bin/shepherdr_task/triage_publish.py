@@ -188,6 +188,8 @@ def copy_in(path):
                           **({"reports": reports} if reports else {}),
                           **({"joined": True} if joined else {}), **({"there_done": True} if gone else {})}
                 new = {**c, **fields}
+                if not gone:  # dmalis/shepherdr#370: as it is there now (untied there, it is Found again), the hub's own record kept
+                    new.pop("there_done", None)
                 if new != c:
                     cs[key] = new
                     changed += 1

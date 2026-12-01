@@ -439,6 +439,9 @@ def back(p, why, b):
     if url:
         m = ISSUE.match(url)
         related.append({"issue": f"{m.group(1)}#{m.group(2)}", "url": url, "by": "came-back"})
+    tie = out.pop("fixed_by", None)  # dmalis/shepherdr#370: the work tied to it didn't hold: kept as history, untied
+    if isinstance(tie, dict):
+        out["tied_before"] = [x for x in out.get("tied_before") or [] if isinstance(x, dict)] + [{**tie, "ended": why}]
     return {**out, "state": "found", "at": now(), "back": {"at": now(), "why": why, "build": b, **({"issue": url} if url else {})},
             "before": before, **({"related": related} if related else {})}
 

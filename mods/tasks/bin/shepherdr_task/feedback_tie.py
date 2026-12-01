@@ -262,9 +262,21 @@ def brief_keys(prompt):
     return out
 
 
-def at_ready(s, t, repo=None):
-    """Ready ties the Feedback keys its brief names to its task, and to its pull request's issue when it names exactly
-    one. Keys not kept here, rows filed, said no to or tied to other work are left as they are. -> the keys tied."""
+def pr_issues(t, gh):
+    """The issues its pull request's description names on GitHub (a pull request ready adopted may name one its task
+    record doesn't): read only."""
+    pr = t.get("pr") or {}
+    if not gh or not pr.get("number") or not pr.get("repo"):
+        return set()
+    ok, body, _ = gh("pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json", "body", "-q", ".body")
+    from .issue_link import named_in
+    return named_in(body) if ok else set()
+
+
+def at_ready(s, t, repo=None, gh=None):
+    """Ready, once its hand-in went through, ties the Feedback keys its brief names to its task, and to its pull
+    request's issue when it names exactly one (the task's, else its description's on GitHub). Keys not kept here, rows
+    filed, said no to or tied to other work are left as they are. -> the keys tied."""
     keys = brief_keys(t.get("prompt"))
     if not keys:
         return []
@@ -274,6 +286,9 @@ def at_ready(s, t, repo=None):
         return []
     from .issue_link import issues_of
     issues = issues_of(t, repo)
+    if not issues:
+        issues = sorted(pr_issues(t, gh))
+        repo = (t.get("pr") or {}).get("repo") or repo  # a description's #n is in its pull request's repo
     want = {"task": {"key": s.ref(t), "title": one_line(t.get("title"), 120), "folder": s.loc["folder"]}}
     if len(issues) == 1 and repo:
         n = next(iter(issues))

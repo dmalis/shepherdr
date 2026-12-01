@@ -1000,11 +1000,6 @@ def cmd_ready(args):
         handed = vision.handed_in(before, t, mark=not (refused or gone_tree))
     if refused:
         raise Fail(refused)
-    try:  # dmalis/shepherdr#370: the Feedback rows its brief names leave Found, tied to it (and its one issue)
-        from .feedback_tie import at_ready
-        at_ready(s, t, github(s))
-    except Exception:  # never in ready's way: the Assistant can still tie them (feedback --fixed-by)
-        pass
     with open_store(args) as s:
         t = s.find(args.id)
         superseded(t, handed["wrote"].get("ready_try"))   # dmalis/shepherdr#635: a newer ready saved meanwhile
@@ -1064,6 +1059,12 @@ def cmd_ready(args):
         except (Unsaid, issue_link.Unlinked) as e:
             raise vision.unsaved(s, t, handed, e) or e   # dmalis/shepherdr#581, #635: nothing of this hand-in kept
         t.pop("ready_base", None)   # dmalis/shepherdr#635: this hand-in went through: the one a later refusal goes back to
+        if not msg.startswith(f"{s.name(t)} {READY_BUT}"):
+            try:  # dmalis/shepherdr#370: the Feedback rows its brief names leave Found, tied to it (and its one issue)
+                from .feedback_tie import at_ready
+                at_ready(s, t, github(s), gh)
+            except Exception:  # never in ready's way: the Assistant can still tie them (feedback --fixed-by)
+                pass
         # Its own background work still running (SHEP-148): the task shows Working until it ends.
         # #1093: named, and Codex's only while something of its own really runs (ended ones never listed)
         mine = next((k for k in live_agents(s.key(t)) if k.get("address") == me), None) if me else None

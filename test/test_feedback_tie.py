@@ -207,14 +207,87 @@ class Tied(World):
         tie.at_ready(S(), {**t2}, "acme/shep")
         self.assertNotIn("issue", fb.problems_read()["045ddfb0a3"]["fixed_by"])
 
-    def test_ready_calls_it_once_refusals_are_past(self):
-        # the seam: ready's hand-in ties the brief's keys after its refusals, never in their way (#370)
+    def test_ready_reads_an_adopted_pull_requests_issue(self):
+        # review round 1: a pull request ready adopted names its issue in its description only: read on GitHub
+        with fb.problems() as ps:
+            ps["045ddfb0a3"] = {**ps.pop("k1"), "id": "045ddfb0a3"}
+
+        class S:
+            loc = {"folder": "/scratch/shop"}
+
+            def ref(self, t):
+                return "SHOP-12"
+
+        asked = []
+
+        def gh(*a):
+            asked.append(a)
+            return True, "Fixes the bubble.\n\nPart of #388\n", ""
+
+        t = {"id": 12, "title": "Show the quoted message", "prompt": "Feedback key 045ddfb0a3",
+             "pr": {"number": 41, "repo": "acme/shep"}}
+        self.assertEqual(tie.at_ready(S(), t, "acme/shep", gh), ["045ddfb0a3"])
+        self.assertEqual(fb.problems_read()["045ddfb0a3"]["fixed_by"]["issue"]["url"], "https://github.com/acme/shep/issues/388")
+        self.assertEqual(asked[0][:3], ("pr", "view", "41"))
+        # the task names its own issue: GitHub isn't asked
+        asked.clear()
+        tie.at_ready(S(), {**t, "prompt": "Issues: #370\nFeedback key 045ddfb0a3"}, "acme/shep", gh)
+        self.assertEqual(asked, [])
+
+    def test_ready_ties_only_once_its_hand_in_went_through(self):
+        # review round 1: after finalize() and its refusals (a pull request naming no issue, a gone worktree), and
+        # never when its push or pull request failed; never in ready's way (#370)
         import inspect
         import shepherdr_task.commands as commands
         src = inspect.getsource(commands.cmd_ready)
-        at = src.index("at_ready(s, t, github(s))")
-        self.assertLess(src.index("raise Fail(refused)"), at)
+        at = src.index("at_ready(s, t, github(s), gh)")
+        self.assertEqual(src.count("at_ready("), 1)
+        for before in ("raise Fail(refused)", "msg = finalize(s, t)", "worktree {wt} is gone", 't.pop("ready_base", None)   # dmalis/shepherdr#635: this hand-in went through'):
+            self.assertLess(src.index(before), at, before)
+        self.assertIn("READY_BUT", src[at - 300:at])
         self.assertIn("except Exception", src[at:at + 300])
+
+    # ---- came back: Still broken, and Triage's copies --------------------------------------------------
+
+    def test_still_broken_ends_the_tie(self):
+        # review round 1: Still broken (feedback_ship.back) brings it back under Found untied, for Triage again
+        import shepherdr_task.feedback_ship as ship
+        p = {"id": "k1", "line": LINE, "state": "found", "at": 1,
+             "fixed_by": {"issue": {"repo": "acme/shep", "number": 9, "url": "https://github.com/acme/shep/issues/9"}, "at": 1, "by": "chat"},
+             "outcome": {"url": "https://github.com/acme/shep/issues/9", "state": "closed", "reason": "completed"}}
+        out = ship.back(p, "broken", "b1")
+        self.assertNotIn("fixed_by", out)
+        self.assertEqual(out["tied_before"][-1]["ended"], "broken")
+        self.assertEqual((out["state"], out["back"]["why"]), ("found", "broken"))
+        self.assertFalse(tie.holds(out))
+        self.assertTrue(tp.eligible(out))
+
+    def test_a_copy_untied_on_its_machine_is_found_again_on_the_hub(self):
+        # review round 1: another machine's row tied there, then untied: the hub's copy follows it, its own record kept
+        import shepherdr_task.triage as tri
+        p = mock.patch.object(tri, "RECORD", os.path.join(self.dir, ".triage.json"))
+        p.start()
+        self.addCleanup(p.stop)
+        there = os.path.join(self.dir, "there.json")
+        row = {"id": "r1", "line": "Remote problem", "state": "found", "space": "sp", "at": 1}
+
+        def sync(r):
+            with open(there, "w") as f:
+                json.dump({"mini": [r]}, f)
+            tp.copy_in(there)
+            with tp.Copies() as cs:
+                return dict(cs["mini:r1"])
+
+        self.assertNotIn("there_done", sync(row))
+        with tp.Copies() as cs:
+            cs["mini:r1"]["draft"] = {"rev": 1}  # the hub's own record
+        self.assertTrue(sync({**row, "fixed_by": {"task": {"key": "X-1"}, "state": "fixing"}}).get("there_done"))
+        c = sync(row)
+        self.assertNotIn("there_done", c)
+        self.assertEqual(c["draft"], {"rev": 1})
+        self.assertTrue(tp.eligible(c))
+        # filed there stays done on the hub
+        self.assertTrue(sync({**row, "state": "filed"}).get("there_done"))
 
 
 if __name__ == "__main__":

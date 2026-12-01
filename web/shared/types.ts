@@ -1823,7 +1823,8 @@ export interface FeedbackRow {
 export interface FeedbackTie {
   state: 'fixing' | 'open' | 'done'
   task?: { title: string }
-  issue?: { number: number; url: string; title?: string; closed?: 'completed' | 'not_planned' | 'other' }
+  /** read: GitHub's state as last read (open, or closed for a reason); absent: not read from GitHub yet */
+  issue?: { number: number; url: string; title?: string; open?: true; closed?: 'completed' | 'not_planned' | 'other' }
 }
 
 export interface FeedbackGate {
