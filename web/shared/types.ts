@@ -2316,6 +2316,9 @@ export interface Config {
   /** SHEP-565: Settings › Agents › Codex permission (Everywhere's only): what a Codex with no mode picked starts in
    *  ("auto": Shepherdr's default) */
   codexPerm?: string
+  /** fork #784: Settings › Agents › Trust task folders (agents.codex_trust_tasks): Everywhere's, and the spaces that set
+   *  their own */
+  codexTrust?: { all: boolean; spaces: Record<string, boolean> }
 }
 
 /* ---------- 3.2: screens, an agent's browser and desktop ---------- */

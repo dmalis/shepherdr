@@ -9330,6 +9330,132 @@ class CodexAsksOnTheCard(unittest.TestCase):
         mine = launch.own_argv(["claude", "--settings", json.dumps({"idleCompaction": True}), "go"])
         self.assertIs(json.loads(mine[2])["idleCompaction"], True)  # the person's own argv says otherwise: theirs
 
+
+class CodexTrustsTaskFolders(unittest.TestCase):
+    """dmalis/shepherdr#784: Settings › Agents › Trust task folders (agents.codex_trust_tasks, off by default). On, a
+    Codex worker or reviewer started in a task's own worktree gets Codex's documented `-c projects=` trust for that
+    folder's real path, for that run only; never a --here task's folder, the repo's main folder or a parent."""
+
+    def setUp(self):
+        sys.path.insert(0, BIN)
+        from unittest import mock
+        from shepherdr_task import codex_trust, launch, review_records, settings
+        self.mock, self.trust, self.launch, self.records, self.settings = mock, codex_trust, launch, review_records, settings
+        self.dir = os.path.realpath(tempfile.mkdtemp(prefix="trust-"))
+        self.repo = os.path.join(self.dir, "repo")
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q",
+                        "--allow-empty", "-m", "x"], check=True)
+        self.wt = os.path.join(self.dir, "worktrees", "task-a")
+        subprocess.run(["git", "-C", self.repo, "worktree", "add", "-q", self.wt], check=True)
+        # the task records its worktree through a link: the trust names the real folder
+        self.link = os.path.join(self.dir, "link")
+        os.symlink(os.path.join(self.dir, "worktrees"), self.link)
+        self.file = os.path.join(self.dir, "settings.json")
+        p = mock.patch.object(settings, "SETTINGS", self.file)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def set(self, everywhere=None, sp1=None):
+        d = {}
+        if everywhere is not None:
+            d["everywhere"] = {"agents": {"codex_trust_tasks": everywhere}}
+        if sp1 is not None:
+            # sp1 sits elsewhere: a space not in the file (sp2) would else take the one on the task's folder
+            d["spaces"] = {"sp1": {"folder": os.path.join(self.dir, "elsewhere"), "agents": {"codex_trust_tasks": sp1}}}
+        with open(self.file, "w") as f:
+            json.dump(d, f)
+
+    def S(self, kind="repo"):
+        class S:
+            loc = {"folder": self.repo, "kind": kind}
+            dirty = False
+            key = ref = lambda self, t: "X-1"
+        return S()
+
+    def task(self, mode="worktree"):
+        return {"id": 1, "title": "x", "mode": mode, "agents": [], **({"worktree": os.path.join(self.link, "task-a")} if mode == "worktree" else {})}
+
+    def trusts(self, argv):
+        return [argv[i + 1] for i, a in enumerate(argv) if a == "-c" and i + 1 < len(argv) and argv[i + 1].startswith("projects=")]
+
+    def worker_argv(self, task, space="sp2", argv=("codex", "-s", "workspace-write")):
+        """the hc run launch() makes for a worker, as it would start it"""
+        seen = []
+
+        def run(cmd, *a, **kw):
+            seen.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"address": "t1"}), "")
+        m = self.mock
+        with m.patch.object(self.launch, "run", run), m.patch.object(self.launch, "track", lambda *a: None), \
+                m.patch.object(self.launch, "agent_name", lambda *a: "x-1"), \
+                m.patch.object(self.launch.task_tmp, "ensure", lambda *a: None), \
+                m.patch.dict(os.environ, {"SHEPHERDR_MCP": os.path.join(self.dir, "no-mcp")}):
+            self.launch.launch(self.S(), task, list(argv), space)
+        return seen[-1]
+
+    def want(self):
+        return "projects={" + json.dumps(self.wt) + '={trust_level="trusted"}}'
+
+    def test_on_a_codex_worker_trusts_its_own_worktree_only(self):
+        self.set(everywhere=True)
+        got = self.trusts(self.worker_argv(self.task()))
+        self.assertEqual(got, [self.want()])
+        self.assertNotIn(self.repo, got[0])
+        self.assertNotIn(self.link, got[0])
+
+    def test_off_by_default_and_off_nothing_is_added(self):
+        # no key anywhere (upstream's DEFAULTS have none): off
+        self.assertNotIn("codex_trust_tasks", self.settings.DEFAULTS["agents"])
+        self.assertEqual(self.trusts(self.worker_argv(self.task())), [])
+        self.set(everywhere=False)
+        self.assertEqual(self.trusts(self.worker_argv(self.task())), [])
+
+    def test_a_here_task_never_gets_it(self):
+        self.set(everywhere=True)
+        self.assertEqual(self.trusts(self.worker_argv(self.task("here"))), [])
+        # nor any folder that isn't the task's own worktree (its repo, the worktrees' parent)
+        for other in (self.repo, os.path.dirname(self.wt)):
+            self.assertEqual(self.trust.argv_for(["codex"], self.task(), other, True), ["codex"])
+
+    def test_a_space_s_own_value_wins(self):
+        self.set(everywhere=True, sp1=False)
+        self.assertEqual(self.trusts(self.worker_argv(self.task(), "sp1")), [])
+        self.assertEqual(self.trusts(self.worker_argv(self.task(), "sp2")), [self.want()])
+        self.set(everywhere=False, sp1=True)
+        self.assertEqual(self.trusts(self.worker_argv(self.task(), "sp1")), [self.want()])
+
+    def test_a_codex_reviewer_gets_it_after_its_codex_word(self):
+        self.set(everywhere=True)
+        rv = ["env", "PATH=/n/bin:/usr/bin", "/n/bin/codex", "--sandbox", "read-only", "-c", 'model="x"']
+        got = self.trust.trusted(self.S(), self.task(), rv, self.wt, "sp2")
+        self.assertEqual(got, rv[:3] + ["-c", self.want()] + rv[3:])
+        # a Claude reviewer, or the switch off: as it was
+        claude = ["env", "PATH=/n/bin", "claude", "--permission-mode", "dontAsk"]
+        self.assertEqual(self.trust.trusted(self.S(), self.task(), claude, self.wt, "sp2"), claude)
+        self.set(everywhere=False)
+        self.assertEqual(self.trust.trusted(self.S(), self.task(), rv, self.wt, "sp2"), rv)
+
+    def test_full_access_keeps_its_own_trust_once(self):
+        """upstream's codex_full_trust trusts the worktree and the main folder; a second -c projects= would replace it"""
+        self.set(everywhere=True)
+        full = self.settings.argv_for({"agent": "codex", "perm": "full"})
+        got = self.trusts(self.worker_argv(self.task(), argv=[a for a in full if a != "--no-daemon"]))
+        self.assertEqual(len(got), 1)
+        self.assertIn(json.dumps(self.repo), got[0])
+
+    def test_the_seams_it_hooks(self):
+        """pins the two places it is called from, after upstream's own argv is built (launch.launch, review_records.start)"""
+        import inspect
+        src = inspect.getsource(self.launch.launch)
+        self.assertLess(src.index("own_argv(cmd, folder_for(s, task), tmp)"),
+                        src.index("codex_trust.trusted(s, task, cmd, folder_for(s, task), space)"))
+        src = inspect.getsource(self.records.start)
+        self.assertLess(src.index('argv = expand(rv["command"])'), src.index('codex_trust.trusted(s, t, argv, wt, t.get("space"))'))
+        self.assertIn("wt", inspect.signature(self.records.start).parameters)
+        self.assertEqual(list(inspect.signature(self.launch.folder_for).parameters), ["s", "task"])
+
+
 class TaskFlow(unittest.TestCase):
     """SHEP-170's task flow fixes, in a throwaway git repo and store; hc and gh are never run."""
 

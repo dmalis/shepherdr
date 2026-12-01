@@ -1347,6 +1347,8 @@ def launch(s, task, argv, space, message=None, parent=None, resume=None, role=No
     tmp = task_tmp.ensure(s, task)
     if not role:
         cmd = own_argv(cmd, folder_for(s, task), tmp)
+    from . import codex_trust  # dmalis/shepherdr#784: Trust task folders, the task's own worktree only
+    cmd = codex_trust.trusted(s, task, cmd, folder_for(s, task), space)
     cmd = mcp_wrap(cmd, folder_for(s, task))
     if message:
         cmd = cmd + [message]

@@ -34,6 +34,7 @@ import { Btn, I, IB, Meter, Row, Tgl } from './ui.tsx'
 import { ALL, Own, SRow } from './settings-rows.tsx'
 import { AppliesTo, repoMachine, tilde } from './applies-to.tsx'
 import { AgentRow } from './agent-rows.tsx'
+import { CodexTrustRow } from './codex-trust-row.tsx'
 
 // fork #163: the rows other parts use live in settings-rows.tsx, so this window can come when first opened
 export { ALL, Own, SRow }
@@ -121,6 +122,8 @@ function Agents({ snap, place, only }: { snap: Snapshot; place: string; only?: R
     <>
       {rows.filter(([r]) => !only || only.includes(r)).map(([r, t]) => row(r, t))}
       {place === 'all' && !only && <CodexPerm value={c.codexPerm ?? 'auto'} />}
+      {/* fork #784: Everything's and a space's, never a repo's (its tasks follow their space) */}
+      {!repo && <CodexTrustRow snap={snap} place={place} />}
     </>
   )
 }
