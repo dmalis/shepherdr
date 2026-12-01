@@ -14,10 +14,11 @@ python3 fork/e2e/run.py careful --trust-codex              # with Settings › A
 
 Without `--trust-codex`, the throwaway keeps Trust task folders off, as shipped, so a Codex reviewer stops on Codex's
 trust screen. `--trust-codex` turns Everywhere's switch on, to mirror a person who turned it on in their own settings
-([docs/agents-and-terms.md](../../docs/agents-and-terms.md)). It never changes theirs. The report says which setting
-each result ran with. A run under the other setting can be kept beside the verdicts with `--diagnostic` (below), so the
-default's own stop stays a finding of its own. The run never answers Codex's screen either way. Two runs share the scratch repo and reset its main, so only one runs at a time. Each report names
-the Shepherdr commit it tested and the main under it.
+([docs/agents-and-terms.md](../../docs/agents-and-terms.md)). It never changes theirs. The run with the switch off, as
+shipped, gives the verdicts: what a fresh install does. A run with it on is kept beside them as a diagnostic under the
+person's own setting with `--diagnostic` (below). Each part shows the whole record of each setup. The run never answers
+Codex's screen either way. Two runs share the scratch repo and reset its main, so only one runs at a time. Each report
+names the Shepherdr commit it tested and the main under it.
 
 The report goes to `<out>/report.md` and `<out>/report.json`, and a proof page to `<out>/proof/index.html`. The
 default `<out>` is `fork/e2e/out/<time>`, which git ignores. The run exits 0 when no setup failed. A setup that can't
