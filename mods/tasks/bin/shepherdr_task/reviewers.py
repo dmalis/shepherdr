@@ -203,6 +203,19 @@ def task_wake(s, t, report, get=None, worker=None):
     key = (rnd["id"] + ":" if rnd else "") + ",".join(sorted(str(i) for i in ids))
     if t.get("review_woke") == key:
         return None
+    wk = None
+    if t.get(STOP_HOLD):
+        # the person's Stop, Ready or Working: Herdr doesn't carry it on for them, and a wake already held waits too
+        # (asks.held_back), until they write to it from its chat (the said label), reply or resume
+        if worker is None:
+            from .asks import worker_of
+            worker = worker_of(s, t)
+        wk = get("get", worker) if worker else None
+        if not said_since(wk, t[STOP_HOLD]):
+            kept_wake(s, t, key)
+            return None
+        t.pop(STOP_HOLD, None)
+        s.dirty = True   # they wrote to it from its chat since: carried on
     if kept_wake(s, t, key):
         return None   # held for its worker, or it went just now
     if not all(done):
@@ -219,20 +232,18 @@ def task_wake(s, t, report, get=None, worker=None):
     if worker is None:
         from .asks import worker_of
         worker = worker_of(s, t)
-    wk = get("get", worker) if worker else None
-    if t.get(STOP_HOLD) and not said_since(wk, t[STOP_HOLD]):
-        return None   # the person's Stop, Ready or Working: Herdr doesn't carry it on for them
-    if t.pop(STOP_HOLD, None) is not None:
-        s.dirty = True   # they wrote to it from its chat since: carried on
+    if wk is None:
+        wk = get("get", worker) if worker else None
     if not wk or wk.get("state") != "live" or status_word(wk) not in ("idle", "done"):
         return None   # at work (its own wait sees the end), or gone (its next agent runs reviewed): no nudge
     from .news import hold, send_or_hold, NO_AGENT
     names = [str(r.get("name") or r.get("address")) for r in rows] + [str(x.get("name")) for x in loose if x.get("name")]
-    words, mark = done_words(names, s.ref(t)), "rw-" + os.urandom(6).hex()
-    got = send_or_hold(worker, words, for_task=s.key(t), mark=mark)
+    words, mark = done_words(names, s.ref(t)), WAKE_MARK + os.urandom(6).hex()
+    # as news: only while its agent is idle and asks nothing (news_send's guards), held till then
+    got = send_or_hold(worker, words, how="news", for_task=s.key(t), mark=mark)
     if got == NO_AGENT:
         # its agent exited between two reads: kept for the agent that restarts the task, never typed into a shell
-        hold(worker, words, "send", task=s.key(t), mark=mark, for_task=s.key(t))
+        hold(worker, words, "news", task=s.key(t), mark=mark, for_task=s.key(t))
         got = "held"
     if got == "sent":
         t["review_woke"] = key
@@ -249,6 +260,7 @@ def task_wake(s, t, report, get=None, worker=None):
 # dmalis/shepherdr#741: the person's Stop on a task (Ready or Working), when: no reviewer's wake goes until they carry
 # it on (their message to it, or its resume)
 STOP_HOLD = "review_wake_stop"
+WAKE_MARK = "rw-"   # a review wake's held mark starts so (asks.held_back holds it while STOP_HOLD stands)
 
 
 def stop_hold(t):

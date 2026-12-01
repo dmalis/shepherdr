@@ -569,18 +569,18 @@ def news_read(quiet):
             break
 
 
-def news_send(address, text, check=True, unheld=()):
+def news_send(address, text, check=True, unheld=(), mark=None):
     """Delivers news with herdr-core's own send (paste + Enter), only while the agent is idle: never pushed into a turn
     (no key of its own, AGENTS.md "Nothing that risks a ban"). Not as a message from this terminal: no <hc from>.
     False when it can't take it now (it works, a dialog of its own is open, or the person is writing to it:
     typing()): tried again next time. check=False: typing() was just asked. Never typed into a terminal
     whose agent isn't in front (SHEP-324: not_typed()): then "restarted" (an Assistant started again with it as its first
     message: delivered, #653) or "held" (held, not delivered: dmalis/shepherdr#639), the lines `unheld` never held
-    (dmalis/shepherdr#646: the caller keeps them)."""
+    (dmalis/shepherdr#646: the caller keeps them). mark: the held one's (held_marks, dmalis/shepherdr#741)."""
     k = hc_json("get", address)
     f = front(k)
     if f == "shell":
-        got = not_typed(address, text, "news", k, unheld)
+        got = not_typed(address, text, "news", k, unheld, mark=mark)
         return "restarted" if str(got or "").startswith("restarted:") else "held" if got else False
     if f != "agent":
         return False
@@ -1009,7 +1009,7 @@ def send_or_hold(address, text, how="send", for_task=None, mark=None):
     if f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)) or answer_held(address):
         hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}))
         return "held"
-    got = news_send(address, text, check=False) if how == "news" else plain_send(address, text, mark=mark)
+    got = news_send(address, text, check=False, mark=mark) if how == "news" else plain_send(address, text, mark=mark)
     return "held" if got in ("held", "kept") else "sent" if got else None
 
 
@@ -1071,7 +1071,18 @@ def held_pass(report, only=None):
                 if not batch or how == "send" and any(is_answer(x) for x in items):
                     continue
                 text = "\n\n".join(x["text"] for x in batch)
+                was = list(items)
                 ok = news_send(addr, text, check=False) if how == "news" else plain_send(addr, text)
+                if ok in ("held", "kept"):
+                    # dmalis/shepherdr#741: its agent exited between two reads: nothing went. They stay as they were, with
+                    # their marks, kept for its task's next agent (not_typed's one copy of them all comes off)
+                    new = [x for x in items if x not in was]
+                    task = next((x.get("task") for x in new if x.get("task")), None)
+                    items[:] = [x for x in items if x not in new]
+                    for x in batch:
+                        if task:
+                            x["task"] = task
+                    continue
                 if ok:
                     from .held_marks import delivered
                     delivered(batch)

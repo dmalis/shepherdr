@@ -100,7 +100,8 @@ def caller():
 def held_back(x):
     """Stalls 2d: a held <shepherdr-answer> whose task the person stopped waits until they carry it on (their Stop: "the
     next message to it carries on", and an answer is no message of theirs). Read from its task list on disk. So does a
-    notice about a task (its for_task, dmalis/shepherdr#730: a reviewer's done): held until they carry it on."""
+    notice about a task (its for_task, dmalis/shepherdr#730: a reviewer's done): held until they carry it on. A review
+    wake waits too while its task holds the person's Stop on a Ready task (reviewers.STOP_HOLD, dmalis/shepherdr#741)."""
     key = x.get("for_task") or (x.get("task") if str(x.get("text") or "").startswith("<shepherdr-answer") else None)
     if not key:
         return False
@@ -110,7 +111,9 @@ def held_back(x):
     for p in store_files():
         if os.path.basename(p)[:-5] == slug:
             t = next((t for t in (read_list(p) or {}).get("tasks") or [] if str(t.get("id")) == tid), None)
-            return bool(t and t.get("stopped_by") == "you")
+            from .reviewers import STOP_HOLD, WAKE_MARK
+            return bool(t and (t.get("stopped_by") == "you"
+                               or t.get(STOP_HOLD) and str(x.get("mark") or "").startswith(WAKE_MARK)))
     return False
 
 

@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
-from shepherdr_task import held_marks, news, review_records, reviewers, tick  # noqa: E402
+from shepherdr_task import held_marks, news, review_records, reviewers, store, tick  # noqa: E402
 import shepherdr_task.commands as commands  # noqa: E402
 import test_review_records  # noqa: E402  (its harness, by module: a class imported here would run its tests again)
 
@@ -38,7 +38,7 @@ class AFinishedReviewWakesItsWorker(unittest.TestCase):
                        "foreground": {"name": "claude"},
                        "labels": {"shepherdr.role": "worker", "shepherdr.agent": "claude", "shepherdr.task": "f#1"}}
         self.hc.terms["t1"] = self.worker
-        self.sent, self.typing = [], False
+        self.sent, self.typing, self.asking = [], False, False
         real = self.hc.run
 
         def run(argv, **kw):
@@ -51,6 +51,11 @@ class AFinishedReviewWakesItsWorker(unittest.TestCase):
                 (commands, "workers", lambda s, t: [self.worker] if self.worker["state"] == "live" else []),
                 (reviewers, "hc_json", self.hc.get), (news, "hc_json", self.hc.get), (news, "run", run),
                 (news, "typing", lambda *a, **k: self.typing),
+                # the wake goes as news (news_send: herdr-core's send, its own subprocess call, once the agent asks nothing)
+                (news, "subprocess", types.SimpleNamespace(run=lambda argv, **kw: run(argv), PIPE=None)),
+                (news, "guard", lambda *a: None), (news, "asking", lambda *a, **k: self.asking),
+                # the task list on disk, as the held pass reads it (asks.held_back): this harness's own, task f#1
+                (store, "store_files", lambda: ["/tasks/f.json"]), (store, "read_list", lambda p: self.store.data),
                 # tick_turn's other passes, which ask GitHub and hc of their own
                 (tick.after_merge, "unstick", lambda *a: None), (tick, "facts", lambda *a: None),
                 (tick, "due_pass", lambda *a: None), (tick, "back_pass", lambda *a: None),
@@ -259,6 +264,83 @@ class AFinishedReviewWakesItsWorker(unittest.TestCase):
         self.tick()
         self.assertEqual(len(self.sent), 1, "lost: sent again")
         self.assertEqual(self.task.get("review_woke"), row["id"])
+
+    def test_an_agent_asking_never_gets_the_wake(self):
+        """Review round 1, blocker 1: the wake goes as news, so news_send's guards hold for it: never pasted onto a
+        question or permission its chat hook holds (asking()), even with its status idle. It goes once that's gone."""
+        row = self.started()
+        self.answer(row, "Verdict: nothing to fix")
+        self.asking = True
+        self.tick()
+        self.assertEqual(self.sent, [])
+        self.assertNotIn("review_woke", self.task)
+        self.asking = False
+        self.tick()
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.task.get("review_woke"), row["id"])
+
+    def held_wake(self):
+        """A finished review's wake held for its worker (the person writes to it): in the held list, with its mark."""
+        row = self.started()
+        self.answer(row, "Verdict: nothing to fix")
+        self.typing = True
+        self.tick()
+        self.typing = False
+        return row, self.task["review_wake_held"]["mark"]
+
+    def test_stop_holds_a_wake_already_held_until_they_carry_on(self):
+        """Review round 1, blocker 2: the person's Stop on a Ready task after its wake was held: the held pass keeps it
+        (asks.held_back reads the Stop's hold), and their reply carries it on."""
+        row, mark = self.held_wake()
+        self.task["state"] = "ready"
+        self.stop()
+        news.held_pass({})
+        self.tick()
+        self.assertEqual(self.sent, [], "stopped: the held wake waits too")
+        self.assertEqual(held_marks.state([mark]), {mark: "held"})
+        self.reply()
+        news.held_pass({})
+        self.assertEqual(len(self.sent), 1)
+        self.tick()
+        self.assertEqual(self.task.get("review_woke"), row["id"])
+
+    def test_a_message_from_the_chat_releases_a_held_wake_after_stop(self):
+        """Blocker 2, the chat's way: their message from the task's chat (the said label) lifts the hold on the next
+        tick, and the held pass then sends the wake it kept."""
+        row, mark = self.held_wake()
+        self.task["state"] = "ready"
+        self.stop()
+        news.held_pass({})
+        self.assertEqual(self.sent, [])
+        self.worker["labels"][news.SAID] = str(review_records.now() + 1)
+        self.tick()
+        self.assertNotIn(reviewers.STOP_HOLD, self.task)
+        news.held_pass({})
+        self.assertEqual(len(self.sent), 1)
+
+    def test_the_held_pass_keeps_a_wake_whose_worker_exited_between_two_reads(self):
+        """Review round 1, blocker 3: the held pass read its worker live, then the send's own read found a plain shell:
+        nothing went, so the wake keeps its mark in the held list and is never recorded as woken."""
+        row, mark = self.held_wake()
+        reads = {"n": 0}
+        real = self.hc.get
+
+        def get(*args):
+            k = real(*args)
+            if args[:2] == ("get", "t1"):
+                reads["n"] += 1
+                if reads["n"] >= 2:   # the held pass's own read, then news_send's: a shell now
+                    return dict(k, foreground={"name": "bash"})
+            return k
+        with mock.patch.object(news, "hc_json", get):
+            news.held_pass({})
+        self.assertEqual(self.sent, [])
+        self.assertEqual(held_marks.state([mark]), {mark: "held"}, "still held, never counted as delivered")
+        with news.held_messages() as h:
+            [item] = h["t1"]
+        self.assertEqual((item.get("mark"), item.get("task")), (mark, "f#1"), "kept for its task's next agent")
+        self.tick()
+        self.assertNotIn("review_woke", self.task)
 
     def test_an_unconfirmed_start_never_wakes_or_starts_again(self):
         """Item 1 with the tick: a start hc never confirmed is the person's: no wake for it, nothing started."""

@@ -59,6 +59,14 @@ test("a message to a task's live worker from its chat labels its terminal with w
   expect(Number(m![1])).toBeGreaterThanOrEqual(before);
 });
 
+test("the same send asked again (a reload, Retry) never labels it a second time", async () => {
+  const w = world();
+  await act(w.hub, { type: "send", chat: "shop#2/worker", text: "carry on", cid: "said-again" }, w.compat);
+  await act(w.hub, { type: "send", chat: "shop#2/worker", text: "carry on", cid: "said-again" }, w.compat);
+  expect(w.sent.length).toBe(1);
+  expect(labels().length).toBe(1);
+});
+
 test("a send without an id is labelled too", async () => {
   const w = world();
   await act(w.hub, { type: "send", chat: "shop#2/worker", text: "go on" }, w.compat);

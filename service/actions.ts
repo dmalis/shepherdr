@@ -850,13 +850,14 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     case "send": {
       // one page's send asked again (its answer lost on the way, a reload, Retry): the same one, never twice
       const cid = typeof b.cid === "string" && b.cid ? b.cid.slice(0, 80) : null;
-      // dmalis/shepherdr#741: the person wrote to a task's worker from its chat: carries a stopped task's review on
-      const said = <T,>(r: T) => (toWorker(b, compat) && (r as any)?.ok ? saidTo(addr(b.addr)).then(() => r) : r);
+      // dmalis/shepherdr#741: the person wrote to a task's worker from its chat: carries a stopped task's review on.
+      // Labelled when it is sent, inside once(): a replay of the same send (its kept answer) never labels it again
+      const said = async <T,>(r: T) => (toWorker(b, compat) && (r as any)?.ok ? saidTo(addr(b.addr)).then(() => r) : r);
       if (!cid) return said(await sendNow(hub, b, compat));
       // still waiting here (its first answer long gone): the same one, never a second
       const w = held.find((x) => x.cid === cid);
       if (w) return { ok: true, waiting: true, waitsFor: w.answer ? WAITS_ANSWER : "turn" };
-      return said(await once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || sendNow(hub, b, compat, again)));
+      return await once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || said(await sendNow(hub, b, compat, again)));
     }
     case "stop": {
       const r = await hc(["interrupt", addr(b.addr)]);
