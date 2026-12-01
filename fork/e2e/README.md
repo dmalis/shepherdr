@@ -9,7 +9,16 @@ python3 fork/e2e/run.py                 # all six, in order
 python3 fork/e2e/run.py careful mvp     # some, by name
 python3 fork/e2e/run.py all --out <folder> --keep
 python3 fork/e2e/run.py careful --reviewer claude:sonnet   # another reviewer for the one-reviewer setups
+python3 fork/e2e/run.py careful --trust-codex              # with Settings › Agents › Trust task folders on
 ```
+
+Without `--trust-codex`, the throwaway keeps Trust task folders off, as shipped, so a Codex reviewer stops on Codex's
+trust screen. `--trust-codex` turns Everywhere's switch on, to mirror a person who turned it on in their own settings
+([docs/agents-and-terms.md](../../docs/agents-and-terms.md)). It never changes theirs. The run with the switch off, as
+shipped, gives the verdicts: what a fresh install does. A run with it on is kept beside them as a diagnostic under the
+person's own setting with `--diagnostic` (below). Each part shows the whole record of each setup. The run never answers
+Codex's screen either way. Two runs share the scratch repo and reset its main, so only one runs at a time. Each report
+names the Shepherdr commit it tested and the main under it.
 
 The report goes to `<out>/report.md` and `<out>/report.json`, and a proof page to `<out>/proof/index.html`. The
 default `<out>` is `fork/e2e/out/<time>`, which git ignores. The run exits 0 when no setup failed. A setup that can't
@@ -18,10 +27,14 @@ run yet counts as "not run", not as a failure.
 ```sh
 python3 fork/e2e/report.py <out>                                  # the page again, after writing <out>/findings.json
 python3 fork/e2e/report.py <all> --from <run1> <run2> --note "…"  # one report from two runs (a re-run setup wins)
+python3 fork/e2e/report.py <all> --from <run> --diagnostic <trust-run> --diagnostic-note "…" --source "<sha>"
+    # a run under the other setting kept whole beside the verdicts, never as one
 ```
 
 `<out>/findings.json` is the problems list the page shows: `[{"what", "ref", "setups"}]`, each problem's Feedback key
-or issue, written by whoever recorded them.
+or issue, written by whoever recorded them. `<out>/since.json` compares with an earlier run:
+`{"for_you": ["…"], "setups": [{"setup", "before", "before_why", "moved"}], "not_proven": ["…"]}`; the page opens with the "For you" lines
+and puts each setup's earlier verdict beside this run's, under "Since the first run", and ends with the "Not proven" list.
 
 ## What it needs
 
@@ -45,7 +58,9 @@ then run `XDG_RUNTIME_DIR=<its run folder> HC_SESSION=<the printed session> hc s
 `shep-svc-*`, `shep-svr-*` and `e2e-clones-*` folders and `~/.local/state/herdr-core/<session>`.
 
 Each setup clones the scratch repo into a new, uniquely named temp folder and adds it as a space. Its task worktrees
-go under `~/.local/share/shepherdr/worktrees/e2e-<stamp>-<setup>`. At the end the run removes exactly the folders it
+go under the throwaway service's own data folder (`<its shep-svc-* folder>/shepherdr/data/worktrees/e2e-<stamp>-<setup>`),
+which goes with the service. The run watches only the agents working in a setup's clone or that worktrees folder: an
+earlier setup's agent left on a screen is never the next setup's wait. At the end the run removes exactly the folders it
 made (its clones' folder and that worktrees folder for each clone), never anything matched by a pattern; after a
 `--keep` run, remove them yourself.
 

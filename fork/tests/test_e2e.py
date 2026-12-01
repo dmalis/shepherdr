@@ -191,6 +191,32 @@ class Reading(unittest.TestCase):
         self.assertTrue(observe.menu_open(menu))
         self.assertFalse(observe.menu_open("● Done.\n╭────╮\n│ > │\n╰────╯\n  ? for shortcuts\n"))
 
+    def test_the_snapshot_names_a_task_by_its_ref_in_id(self):
+        # today's snapshot rows carry the ref as `id` and no `ref` or `key`: the API's accept, evidence and close take it
+        rows = [{"id": "EEC-1", "state": "needs"}, {"id": "EEHO-1", "state": "needs"}]
+        self.assertEqual(observe.task_row_id(rows, "EEHO-1"), "EEHO-1")
+        self.assertEqual(observe.task_row_id([{"id": "t9", "ref": "EEHO-1"}], "EEHO-1"), "t9")
+        self.assertIsNone(observe.task_row_id(rows, "EEM-1"))
+        self.assertIsNone(observe.task_row_id({"x": rows[0]}, None))
+
+    def test_a_setup_sees_only_its_own_agents(self):
+        # an earlier setup's reviewer, still on Codex's trust screen, is not the next setup's wait
+        clone, wt = "/tmp/e2e-clones-x/e2e-1-careful", "/home/p/.local/share/shepherdr/worktrees/e2e-1-careful"
+        mine = [clone, wt]
+        self.assertTrue(observe.ours({"cwd": clone}, mine))
+        self.assertTrue(observe.ours({"cwd": wt + "/task-mul"}, mine))
+        self.assertFalse(observe.ours({"cwd": "/home/p/.local/share/shepherdr/worktrees/e2e-1-hands-off/task-sub"}, mine))
+        self.assertFalse(observe.ours({"cwd": clone + "-other"}, mine))
+        self.assertFalse(observe.ours({}, mine))
+
+    def test_a_throwaway_services_worktrees_are_the_setups_too(self):
+        # a throwaway service keeps task worktrees in its own data folder, not the account's: its reviewer is ours
+        svc = "/var/tmp/x/shep-svc-1/shepherdr/data/worktrees"
+        mine = observe.setup_folders("/var/tmp/x/e2e-clones-1/e2e-1-careful", [svc, "/home/p/.local/share/shepherdr/worktrees"])
+        self.assertTrue(observe.ours({"cwd": svc + "/e2e-1-careful/task-add-mul"}, mine))
+        self.assertTrue(observe.ours({"cwd": "/var/tmp/x/e2e-clones-1/e2e-1-careful"}, mine))
+        self.assertFalse(observe.ours({"cwd": svc + "/e2e-1-hands-off/task-sub"}, mine))
+
     def test_fingerprint_matches_the_same_question_asked_again(self):
         self.assertEqual(observe.fingerprint("Merge it on its own? (1)"), observe.fingerprint("merge it on its own?"))
         self.assertNotEqual(observe.fingerprint("Merge it?"), observe.fingerprint("Review it?"))
@@ -227,6 +253,26 @@ class Reading(unittest.TestCase):
         for bad in ("claude", "cursor:x", "codex::low"):
             with self.assertRaises(Exception):
                 run.reviewer_arg(bad)
+
+    def test_trust_task_folders_is_off_unless_the_run_asks(self):
+        # Settings › Agents › Trust task folders, Everywhere's value (agents.codex_trust_tasks, #784): off as shipped
+        rv = {"agent": "codex", "model": "gpt-6-luna", "effort": "low"}
+        off, on = run.everywhere(rv), run.everywhere(rv, trust_codex=True)
+        self.assertNotIn("codex_trust_tasks", off["agents"])
+        self.assertIs(on["agents"]["codex_trust_tasks"], True)
+        self.assertEqual(on["reviewer"], rv)
+        self.assertIs(on["agents"]["feedback"], False)
+        self.assertNotIn("codex_trust_tasks", run.EVERYWHERE["agents"])
+
+    def test_main_breaks_runs_once_the_red_hold_is_built(self):
+        # slice 3a landed as shepherdr_task/main_breaks.py (#760): its hold's words there mean main-breaks runs
+        with tempfile.TemporaryDirectory() as tree:
+            self.assertFalse(run.red_hold_built(tree))
+            pkg = os.path.join(tree, "mods", "tasks", "bin", "shepherdr_task")
+            os.makedirs(pkg)
+            with open(os.path.join(pkg, "main_breaks.py"), "w") as f:
+                f.write('WAIT = "Waits: main is red since 14:05 (check)"\n')
+            self.assertTrue(run.red_hold_built(tree))
 
     def test_unproven_lines_come_from_the_hand_in_only(self):
         ev = {"evidence": {"unproven": ["The phone layout"],
@@ -269,6 +315,38 @@ class Output(unittest.TestCase):
         self.assertIn("| mvp | PASS |", md)
         self.assertIn("| main-breaks | not run |", md)
 
+    def test_the_page_says_what_moved_since_the_first_run(self):
+        o = seen("hands-off", task="E-1", merged_at=60, landed_pr=GH)
+        o.result = setups.judge_hands_off(o)
+        with tempfile.TemporaryDirectory() as d:
+            report.write(d, [o], [], "x/y")
+            with open(os.path.join(d, "since.json"), "w") as f:
+                f.write('{"for_you": ["Check the <hold> line"], "setups": [{"setup": "hands-off", "before": "FAIL",'
+                        ' "before_why": "it didn\'t land", "moved": "the reviewer is read now"}]}')
+            with open(os.path.join(report.page(d), "index.html")) as f:
+                html = f.read()
+        self.assertIn("<h2>For you</h2>", html)
+        self.assertIn("Check the &lt;hold&gt; line", html)
+        self.assertIn("<h2>Since the first run</h2>", html)
+        row = html[html.index("<h2>Since the first run</h2>"):]
+        self.assertIn("class='v bad'>FAIL</span>", row)      # before
+        self.assertIn("class='v good'>PASS</span>", row)     # this run's own verdict
+        self.assertIn("the reviewer is read now", row)
+        self.assertLess(html.index("For you"), html.index("<table"))   # first on the page
+
+    def test_the_page_ends_with_what_is_not_proven(self):
+        o = seen("hands-off", task="E-1", merged_at=60, landed_pr=GH)
+        o.result = setups.judge_hands_off(o)
+        with tempfile.TemporaryDirectory() as d:
+            report.write(d, [o], [], "x/y")
+            with open(os.path.join(d, "since.json"), "w") as f:
+                f.write('{"for_you": ["x"], "not_proven": ["mvp\'s <hand-in>"]}')
+            with open(os.path.join(report.page(d), "index.html")) as f:
+                html = f.read()
+        self.assertIn("<h2>Not proven</h2>", html)
+        self.assertIn("mvp's &lt;hand-in&gt;", html)
+        self.assertGreater(html.index("Not proven"), html.index("<h2>Each setup</h2>"))   # last on the page
+
     def test_two_runs_make_one_report_in_the_setups_order(self):
         with tempfile.TemporaryDirectory() as d:
             a, b, out = (os.path.join(d, x) for x in "abo")
@@ -282,6 +360,53 @@ class Output(unittest.TestCase):
         self.assertEqual([s["setup"] for s in data["setups"]], ["hands-off", "careful", "mvp"])
         self.assertEqual(data["setups"][1]["task"], "E-2")
         self.assertIn("careful was run again", [n["what"] for n in data["notes"]])
+
+    def test_a_run_under_another_setting_is_shown_beside_never_as_the_verdict(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b, out = (os.path.join(d, x) for x in "abo")
+            off, on = seen("careful", task="E-1"), seen("careful", task="E-2")
+            off.result, on.result = (False, "no review was recorded"), (True, "ok")
+            report.write(a, [off], [], "x/y")
+            report.write(b, [on], [], "x/y")
+            report.combine(out, [a], diagnostic=[b], diagnostic_note="Trust task folders on")
+            with open(os.path.join(out, "report.json")) as f:
+                data = __import__("json").load(f)
+            with open(os.path.join(out, "proof", "index.html")) as f:
+                html = f.read()
+        self.assertEqual([s["task"] for s in data["setups"]], ["E-1"])               # the verdict stays the first
+        self.assertEqual([s["task"] for s in data["diagnostic"]["setups"]], ["E-2"])  # the other kept whole
+        table = html[:html.index("<h2>Each setup</h2>")]
+        self.assertIn("class='v bad'>FAIL", table)
+        self.assertNotIn("class='v good'>PASS", table)
+        other = html[html.index("Trust task folders on"):]
+        self.assertIn("Task E-2", other)                                              # its own evidence
+
+    def test_the_page_names_the_shepherdr_it_tested(self):
+        with tempfile.TemporaryDirectory() as d:
+            report.write(d, [seen("mvp", task="M-1")], [], "x/y", source="abc1234 (main, its check green)")
+            with open(os.path.join(d, "proof", "index.html")) as f:
+                html = f.read()
+            out = os.path.join(d, "o")
+            report.combine(out, [d])
+            with open(os.path.join(out, "report.json")) as f:
+                combined = __import__("json").load(f)
+        self.assertIn("Shepherdr tested: abc1234 (main, its check green)", html)
+        self.assertEqual(combined["source"], "abc1234 (main, its check green)")
+
+    def test_the_run_names_its_commit_and_main_under_it(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as d:
+            git = lambda *a: subprocess.run(["git", "-C", d, *a], capture_output=True, text=True, check=True).stdout.strip()
+            git("init", "-q")
+            for msg in ("base", "harness"):
+                git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", msg)
+                if msg == "base":
+                    git("update-ref", "refs/remotes/origin/main", "HEAD")
+            base, head = git("rev-parse", "--short=9", "origin/main"), git("rev-parse", "--short=9", "HEAD")
+            self.assertEqual(run.tested_source(d), f"{head}, on main's {base}")
+            open(os.path.join(d, "x.py"), "w").close()
+            self.assertEqual(run.tested_source(d), f"{head}, on main's {base}, with changes not committed")
+            self.assertIsNone(run.tested_source(os.path.join(d, "not-a-repo")))
 
     def test_combining_judges_old_runs_again(self):
         with tempfile.TemporaryDirectory() as d:

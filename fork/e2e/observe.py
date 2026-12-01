@@ -2,6 +2,7 @@
 
 Pure helpers (no service, no GitHub) live here so fork/tests/test_e2e.py can check them: trust-prompt reading, a
 question's fingerprint, the transitions between two task reads, and the hand-in's unproven lines."""
+import os
 import re
 import time
 
@@ -75,6 +76,33 @@ class Observed:
             if k not in ("result", "setup") and hasattr(o, k):
                 setattr(o, k, v)
         return o
+
+
+# ---- whose task, whose agent ----------------------------------------------------------------------------------
+
+def task_row_id(rows, ref):
+    """The snapshot id of the task `ref` (EEHO-1), what the API's accept, evidence and close take, or None. Today's
+    rows carry the ref as `id` with no `ref` or `key`; older ones had the ref beside an id of its own."""
+    rows = rows.values() if isinstance(rows, dict) else rows or []
+    for x in rows:
+        if ref and isinstance(x, dict) and ref in (x.get("ref"), x.get("key"), x.get("id")):
+            return x.get("id")
+    return None
+
+
+def setup_folders(clone, worktree_roots):
+    """A setup's folders: its clone and, under each worktrees root (a throwaway service's own data folder keeps them,
+    the account's is the other place Shepherdr puts them), the folder named after the clone; each as given and real."""
+    name = clone.rstrip("/").rsplit("/", 1)[-1]
+    paths = [clone] + [root.rstrip("/") + "/" + name for root in worktree_roots if root]
+    return sorted({q for p in paths for q in (p, os.path.realpath(p))})
+
+
+def ours(terminal, folders):
+    """Whether an hc terminal works in one of this setup's folders (its clone, its tasks' worktrees folder): an earlier
+    setup's agent, still open on a screen, is never this setup's wait."""
+    cwd = (terminal or {}).get("cwd") or ""
+    return any(cwd == f or cwd.startswith(f.rstrip("/") + "/") for f in folders if f)
 
 
 # ---- trust prompts --------------------------------------------------------------------------------------------

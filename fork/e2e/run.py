@@ -55,15 +55,37 @@ EVERYWHERE = {"coordinator": {"agent": "claude", "model": "sonnet"},
               "agents": {"feedback": False}}
 
 
+def everywhere(reviewer, trust_codex=False):
+    """The settings file's Everywhere layer: the run's agents, and with `trust_codex` Settings › Agents › Trust task
+    folders on (agents.codex_trust_tasks, #784; off as shipped), so a Codex agent in a task's worktree starts trusted.
+    It mirrors a person who turned the switch on in their own settings, which the run never changes. The run itself
+    still never answers Codex's trust screen."""
+    agents = {**EVERYWHERE["agents"], **({"codex_trust_tasks": True} if trust_codex else {})}
+    return {**EVERYWHERE, "reviewer": dict(reviewer), "agents": agents}
+
+
+def tested_source(tree=TREE):
+    """The Shepherdr a run tests, for its report: this tree's commit, the main under it (origin/main as last fetched)
+    and whether anything isn't committed. None when the tree isn't a git checkout."""
+    def git(*a):
+        r = subprocess.run(["git", "-C", tree, *a], capture_output=True, text=True)
+        return r.stdout.strip() if r.returncode == 0 else None
+    if not os.path.isdir(tree) or not git("rev-parse", "--git-dir"):
+        return None
+    head, base = git("rev-parse", "--short=9", "HEAD"), git("merge-base", "HEAD", "origin/main")
+    text = head + (f", on main's {git('rev-parse', '--short=9', base)}" if base else "")
+    return text + (", with changes not committed" if git("status", "--porcelain", "--untracked-files=normal") else "")
+
+
 def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
 
-def red_hold_built():
+def red_hold_built(tree=TREE):
     """Whether slice 3a (a ready task waits while its base is red) is in this tree: its words in the merge holds
-    (Triage's own "starts nothing while main is red" is another thing)."""
-    for name in ("merge_guard.py", "landing.py", "merge_wait.py"):
-        p = os.path.join(TREE, "mods", "tasks", "bin", "shepherdr_task", name)
+    (Triage's own "starts nothing while main is red" is another thing). Slice 3a landed as main_breaks.py (#760)."""
+    for name in ("main_breaks.py", "merge_guard.py", "landing.py", "merge_wait.py"):
+        p = os.path.join(tree, "mods", "tasks", "bin", "shepherdr_task", name)
         if os.path.exists(p):
             with open(p) as f:
                 if re.search(r"main is red|base is red|red_base|base_red", f.read()):
@@ -72,9 +94,9 @@ def red_hold_built():
 
 
 class Run:
-    def __init__(self, picked, out, keep=False, reviewer=None):
+    def __init__(self, picked, out, keep=False, reviewer=None, trust_codex=False):
         import throwaway
-        self.picked, self.out, self.keep = picked, out, keep
+        self.picked, self.out, self.keep, self.trust_codex = picked, out, keep, trust_codex
         self.reviewer = reviewer or dict(EVERYWHERE["reviewer"])   # one-reviewer setups' reviewer (--reviewer)
         self.svc = throwaway.Service(tree=TREE, jobs=False)
         self.repo = Scratch()
@@ -82,9 +104,11 @@ class Run:
         self.stamp = time.strftime("%m%d%H%M")
         self.clones = []         # the folders this run cloned: cleanup removes these and their worktrees, nothing else
         self.assistant_ids = set()   # the current Assistant's terminal (address and id): its cards are this setup's
+        self.mine = []           # the current setup's folders (its clone, its tasks' worktrees): only its agents count
         self.notes = []          # run-wide findings: {what, evidence}
+        self.source = tested_source()   # the Shepherdr this run tests, in its report
         self.results = []
-        self.settings = {"everywhere": {**EVERYWHERE, "reviewer": dict(self.reviewer)}, "repos": {}}
+        self.settings = {"everywhere": everywhere(self.reviewer, trust_codex), "repos": {}}
 
     # ---- the throwaway -----------------------------------------------------------------------------------------
     def task(self, folder, *args, timeout=120):
@@ -156,6 +180,8 @@ class Run:
         self.clones.append(folder)
         self.repo.clone(folder)
         o.folder = os.path.basename(folder)
+        self.mine = observe.setup_folders(folder, [os.path.join(self.svc.shep, "data", "worktrees"),
+                                                   os.path.join(os.path.expanduser("~"), ".local", "share", "shepherdr", "worktrees")])
         rv = dict(self.reviewer)
         if setup.get("reviewers"):
             rv = {"agent": "claude", "model": "haiku", "agents": list(setup["reviewers"])}
@@ -278,7 +304,7 @@ class Run:
                             w["cards"].append(c)
                 prev = t
             sig = json.dumps([t and {k: t.get(k) for k in ("state", "status_text", "needs", "why")},
-                              [(x.get("address"), x.get("status")) for x in self.terminals()],
+                              [(x.get("address"), x.get("status")) for x in self.own_terminals()],
                               len(o.questions), len(o.events)], default=str)
             if sig != last_sig:
                 last_sig, last_change = sig, now
@@ -333,8 +359,13 @@ class Run:
         o.problem("the space's Assistant didn't start within 3 minutes")
         return None
 
+    def own_terminals(self):
+        """This setup's terminals only: an earlier setup's agent left on a screen is not this setup's wait."""
+        return [x for x in self.terminals() if observe.ours(x, self.mine)]
+
     def live_agents(self):
-        return [x for x in self.terminals() if x.get("state") == "live" and x.get("agent") not in (None, "zsh", "bash", "sh")]
+        return [x for x in self.own_terminals()
+                if x.get("state") == "live" and x.get("agent") not in (None, "zsh", "bash", "sh")]
 
     def trust_prompts(self, o, seen, first_start=False):
         """Claude Code's folder-trust prompt on this throwaway session: answered yes (AGENTS.md's one exception), a
@@ -425,18 +456,13 @@ class Run:
             o.accepted = True
 
     def task_id(self, ref):
-        tasks = self.snapshot().get("tasks") or []
-        rows = tasks.values() if isinstance(tasks, dict) else tasks
-        for x in rows:
-            if isinstance(x, dict) and ref in (x.get("ref"), x.get("key")):
-                return x.get("id")
-        return None
+        return observe.task_row_id(self.snapshot().get("tasks"), ref)
 
     def blocked_screens(self, o, seen):
         """A terminal blocked on anything but a trust prompt: a wait on the person, in the timeline once, closed when
         it's no longer blocked. seen: {(address, fingerprint): its wait}."""
         blocked = set()
-        for x in self.terminals():
+        for x in self.own_terminals():
             if x.get("status") != "blocked" and not (x.get("agent") == "claude-code" and x.get("status") == "done"):
                 continue
             s = self.screen(x["address"])
@@ -553,9 +579,11 @@ class Run:
 
     def stop_task(self, o, tid):
         """A task that didn't land: its agents are ended (Close, as its row menu does) so it costs nothing more."""
-        if tid:
-            r = self.person.action({"type": "close", "chat": f"{tid}/worker"})
-            o.event(f"the run closed the task: {json.dumps(r)[:120]}", "driver")
+        if not tid:
+            o.event(f"the run couldn't close {o.task}: the snapshot names no such task", "driver")
+            return
+        r = self.person.action({"type": "close", "chat": f"{tid}/worker"})
+        o.event(f"the run closed the task: {json.dumps(r)[:120]}", "driver")
 
     # ---- the whole run --------------------------------------------------------------------------------------------
     def go(self):
@@ -571,6 +599,11 @@ class Run:
             self.notes.append({"what": "The one-reviewer setups' reviewer was " + ":".join(
                 str(self.reviewer[k]) for k in ("agent", "model", "effort") if self.reviewer.get(k)) + " in this run",
                 "evidence": "--reviewer"})
+        if self.trust_codex:
+            self.notes.append({"what": "Settings › Agents › Trust task folders was on (Everywhere) in this run, so Codex "
+                                       "agents started in a task's worktree didn't stop on Codex's trust screen, as for a "
+                                       "person who turned it on in their own settings",
+                               "evidence": "--trust-codex"})
         self.write_settings()
         with self.svc:
             self.person = Person(self.svc.port, self.svc.token_file(), self.svc.app)
@@ -585,9 +618,9 @@ class Run:
                     log("setup crashed:", e)
                     traceback.print_exc()
                 self.results.append(o)
-                report.write(self.out, self.results, self.notes, self.repo.slug)
+                report.write(self.out, self.results, self.notes, self.repo.slug, self.source)
         self.repo.close_open_prs()
-        report.write(self.out, self.results, self.notes, self.repo.slug)
+        report.write(self.out, self.results, self.notes, self.repo.slug, self.source)
 
     def cleanup(self):
         """The folders this run made, by their exact names: its clones' folder and, under the account's worktrees
@@ -616,13 +649,15 @@ def main(argv=None):
     p.add_argument("--keep", action="store_true", help="keep the clones (the throwaway service always goes)")
     p.add_argument("--reviewer", type=reviewer_arg, metavar="AGENT:MODEL[:EFFORT]",
                    help="the one-reviewer setups' reviewer (default codex:gpt-6-luna:low)")
+    p.add_argument("--trust-codex", action="store_true",
+                   help="turn on Settings › Agents › Trust task folders (Everywhere), off as shipped")
     a = p.parse_args(argv)
     picked = setups.pick(a.setups)
 
     def stop(signum, frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
-    r = Run(picked, os.path.abspath(a.out), a.keep, a.reviewer)
+    r = Run(picked, os.path.abspath(a.out), a.keep, a.reviewer, a.trust_codex)
     try:
         r.go()
     finally:
