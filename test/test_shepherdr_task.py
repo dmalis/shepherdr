@@ -6957,6 +6957,31 @@ class ReviewedNamesItsCommit(unittest.TestCase):
                 self.reviewed(bad)
         self.assertNotIn("reviews", self.task)
 
+    def test_a_reported_round_keeps_its_verdict_and_risk_lines(self):
+        """dmalis/shepherdr#739: a worker's --report kept its words on one line, so the sync's merge gate (and every
+        reader of the verdict line) found no verdict in it. Its lines are kept now, spaces tidied, so they read as
+        written; a round recorded before, flattened, reads as before (no verdict)."""
+        import shepherdr_task.review_log as rl
+        self.commit("reactions on the left")
+        report = ("Round 1: one major,  fixed in 3b1c.\n\n   Nothing left at or above Must fix.  \n"
+                  "Risky change: no\nVerdict: nothing to fix\n")
+        self.commands.cmd_reviewed(self.argparse.Namespace(id="SHEP-1", json=True, folder=None, report=report,
+                                                           commit=None))
+        text = self.task["reviews"][-1]["text"]
+        self.assertEqual(text, "Round 1: one major, fixed in 3b1c.\nNothing left at or above Must fix.\n"
+                               "Risky change: no\nVerdict: nothing to fix")
+        self.assertEqual((rl.verdict(text), rl.risk(text)), ("clear", {"risky": False}))
+        old = " ".join(report.split())
+        self.assertEqual((rl.verdict(old), rl.risk(old)), (None, None), "an old flattened round: no verdict, as before")
+        long = "\n".join(f"finding {i}: " + "x" * 60 for i in range(60)) + "\nRisky change: yes - a migration\n" \
+               "Verdict: must fix"
+        kept = rl.report_kept(long)
+        self.assertEqual(len(kept), rl.REPORT_MAX)
+        self.assertTrue(kept.startswith("finding 0: "))
+        self.assertEqual((rl.verdict(kept), rl.risk(kept)), ("must_fix", {"risky": True, "why": "a migration"}),
+                         "a long report is cut in the middle, never its last two lines")
+        self.assertEqual(rl.report_kept(None), "")
+
 
 class ReviewedFindsTheTaskWorktree(unittest.TestCase):
     """#1443/#1444: a task added to work in the folder itself, the folder on an unrelated branch, its worker in a

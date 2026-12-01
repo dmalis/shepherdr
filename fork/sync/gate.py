@@ -585,8 +585,9 @@ def gates(p, reviewer, repo, pr, v, branch, head, rel, now=time.time, sleep=time
     if verdict == "must_fix":
         raise held(f"the last review round on {head[:12]} ends in must fix", "review")
     if verdict != "clear":
-        # only the reviewer's own clear verdict merges: a round with none (a worker's --report, saved on one line, so
-        # a must fix in it can't be read) holds like must fix (the review of #733)
+        # only a clear verdict line, last in the round, merges: a round with none holds like must fix (the review of
+        # #733). A worker's --report keeps its lines (#739), so its verdict and risk lines read as written; one
+        # recorded before, flattened to one line, still has none
         raise held(f"the last review round on {head[:12]} has no clear verdict (Verdict: nothing to fix)", "review")
     main = release.fetch_main(repo)                                             # 3
     if not is_ancestor(repo, main, head):

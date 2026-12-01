@@ -530,7 +530,10 @@ The reviewer reviews only our side. Upstream's own commits are not reviewed.
    SHA equal to the state's expected head.
 2. **Review**: `shepherdr-task show <run> --json`'s last recorded round (`review_rounds.last.head`) is exactly that head
    SHA. A round on an earlier commit doesn't count, even when the rounds are used up: then the run is **held** and the
-   person decides.
+   person decides. Only a clear verdict line last in the round (`Verdict: nothing to fix`, read by shepherdr-task's own
+   reader) merges; must fix, or no verdict line, holds. A round the worker records itself (`reviewed --report`) keeps
+   its lines (dmalis/shepherdr#739), so its risk and verdict lines read as written; one recorded before, flattened to
+   one line, still reads as no verdict.
 3. **Up to date**: origin/main's tip is an ancestor of the head, so the merge commit's tree is the head's tree.
 4. **Ancestry**: the release SHA is an ancestor of the head.
 5. **Checks**: the check runs named `check` and `fork-check` for exactly the head SHA (`gh api

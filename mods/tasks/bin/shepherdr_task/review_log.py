@@ -24,6 +24,24 @@ def kept(words):
         return words
     tail = 2000
     return words[:TEXT_MAX - tail] + "\n\n(… cut: the whole answer is in its log …)\n\n" + words[-tail:]
+
+
+REPORT_MAX = 2000  # what a round a worker records itself (`reviewed --report`) keeps of its words
+
+
+def report_kept(words):
+    """What a worker's own round (`reviewed --report`) keeps: its lines, each with its spaces tidied and blank ones
+    dropped, so its risk and verdict lines, last, read as written (dmalis/shepherdr#739). Flattened to one line, as
+    rounds were before, a verdict in it could never be read. Past REPORT_MAX its start is cut, never its last two
+    lines (the risk and verdict lines), unless those alone are longer."""
+    lines = [" ".join(x.split()) for x in str(words or "").splitlines()]
+    text = "\n".join(x for x in lines if x)
+    if len(text) <= REPORT_MAX:
+        return text
+    end = "\n".join(text.split("\n")[-2:])
+    if len(end) >= REPORT_MAX - 2:
+        return text[-REPORT_MAX:]
+    return text[:REPORT_MAX - len(end) - 2] + "…\n" + end
 # The verdict line the prompt asks for, last in the reviewer's answer. Only these two words count; code never judges
 # the findings themselves, it reads the reviewer's own decision.
 VERDICT = re.compile(r"^[\s*_`>#-]*verdict\s*[:：]\s*[*_`]*\s*(must[\s-]*fix|nothing[\s-]+to[\s-]+fix)\b[\s*_`.!]*$", re.I)
