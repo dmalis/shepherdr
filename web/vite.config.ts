@@ -9,7 +9,7 @@ import { STAMP_ID, stampJson } from './shared/build-stamp.ts'
 import { changelog, onTopCount } from './changelog.ts'
 import { CHANGELOG_ID } from './shared/changelog.ts'
 import { compressAssets } from './compress.ts'
-import { firstScreenMap, steadyNames } from './first-screen-map.ts'
+import { firstScreenMap } from './first-screen-map.ts'
 
 const at = (p: string) => fileURLToPath(new URL(p, import.meta.url))
 
@@ -37,10 +37,13 @@ export default defineConfig({
   // Zoom (Settings › General): every px of the CSS times --zoom
   css: { postcss: { plugins: [zoomCss()] } },
   resolve: { alias: { '@shared': at('./shared'), '@client': at('./src'), '@plugins': at('./plugins'), '@core': at('../core') } },
-  // the changelog's chunk named by what every checkout of a commit shares, so a shallow clone builds the same bytes
-  // (web/first-screen-map.ts). The first screen's script is one file (dmalis/shepherdr#724): every module the page
-  // imports statically ($initial), so the code it shares with a later part isn't cut into many small files, each
-  // compressed on its own. Later parts import from it; what comes later stays in chunks of its own.
-  build: { outDir: at('./dist'), emptyOutDir: true, chunkSizeWarningLimit: 900, rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'first', tags: ['$initial'] }] }, chunkFileNames: steadyNames(VERSION, STAMP?.commit ?? '', readFileSync(at('../CHANGELOG.md'), 'utf8')) } } },
+  // The first screen's script is one file (dmalis/shepherdr#724): every module the page imports statically ($initial),
+  // so the code it shares with a later part isn't cut into many small files, each compressed on its own. Later parts
+  // import from it; what comes later stays in chunks of its own. And it names them by keys an import map in index.html
+  // turns into their hashed files (chunkImportMap, dmalis/shepherdr#728): a key follows a chunk's modules, not its
+  // content, so the script's bytes, and the size the check holds, don't move with another file's hash (the changelog's
+  // changes with every commit, and with how much git history a checkout has). A changed file still gets a new name,
+  // which the page (never cached: service/static.ts) maps to.
+  build: { outDir: at('./dist'), emptyOutDir: true, chunkImportMap: true, chunkSizeWarningLimit: 900, rolldownOptions: { output: { codeSplitting: { groups: [{ name: 'first', tags: ['$initial'] }] } } } },
   server: { host: '127.0.0.1', allowedHosts: ['.ts.net'], proxy: { '/api': { target: process.env.SHEPHERDR_API_URL || `http://127.0.0.1:${process.env.SHEPHERDR_PORT || 7788}`, ws: true } } },
 })

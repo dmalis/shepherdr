@@ -1,0 +1,14 @@
+{
+  "issue": 728,
+  "name": "the first screen's real size doesn't change with chunk names",
+  "files": [
+    "web/vite.config.ts",
+    "web/first-screen.ts",
+    "web/first-screen-map.ts",
+    "docs/design.md"
+  ],
+  "tests": [
+    "web/first-screen.test.ts",
+    "web/first-screen-build.test.ts"
+  ]
+}

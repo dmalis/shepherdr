@@ -514,10 +514,12 @@ with a phone profile (4× slower CPU, 1.6 Mbps and 150 ms) unless they say other
   picks one (`service/static.ts`); the page itself is sent as it is. A proxy in front passes the bytes on as they are
   (`web/demo/live.ts` fetches with `decompress: false`).
 - **The first screen's script** is checked on every build: `bun web/first-screen.ts` sums the page's module script and
-  every chunk it imports, as their brotli copies, and fails above the 250 kB budget. Every checkout of a commit
-  builds the same first screen: the changelog's chunk, the one part built from git history (a shallow clone has
-  less), is named by the version, the commit and CHANGELOG.md, not by its content. A failure names the modules that
-  grew, by each one's own code as brotli (so one that got harder to compress counts too), with its chunk and the
+  every chunk it imports, as their brotli copies, and fails above the 250 kB budget. The same code sends the same first
+  screen on every commit and every checkout: it names the files that come later by keys in the page's import map
+  (Vite's `chunkImportMap`), never by their hashed names, which change whenever those files do (the changelog's with
+  every commit and with how much git history a checkout has). A changed file still gets a new name, which the page,
+  never cached, maps its key to. The check fails a build whose first screen names a file by its hashed name again.
+  A failure names the modules that grew, by each one's own code as brotli (so one that got harder to compress counts too), with its chunk and the
   imports that bring it in, against `web/first-screen.base.json` (the check's save option writes it after making
   room, and never over the budget). It says when a part that comes later shares that file: the bundle brings a shared
   file in whole, so what only the later part says goes in a file of its own. Every run says the room left; under
