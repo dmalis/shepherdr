@@ -146,8 +146,8 @@ def _landing(s):
 def page(out):
     """<out>/proof/index.html from report.json, plus <out>/findings.json when it exists: [{what, ref, setups}], each
     problem's Feedback key or issue, written by whoever filed them; and <out>/since.json when it exists: {for_you:
-    [lines], setups: [{setup, before, before_why, moved}]}, an earlier run's verdicts beside this one's, by whoever
-    compares them."""
+    [lines], setups: [{setup, before, before_why, moved}], not_proven: [lines]}, an earlier run's verdicts beside this
+    one's and what stays unproven, by whoever compares them."""
     with open(os.path.join(out, "report.json")) as f:
         data = json.load(f)
     findings = []
@@ -228,6 +228,7 @@ def page(out):
                                        for p in s.get("problems") or []]))
         part.append("</details>")
         body.append("".join(part))
+    body.append(_list("Not proven", [esc(x) for x in since.get("not_proven") or []], "h2"))
     html = ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width, initial-scale=1'>"
             f"<title>E2E run</title><style>{STYLE}</style></head><body>{''.join(body)}</body></html>\n")

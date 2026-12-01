@@ -28,8 +28,8 @@ python3 fork/e2e/report.py <all> --from <run1> <run2> --note "…"  # one report
 
 `<out>/findings.json` is the problems list the page shows: `[{"what", "ref", "setups"}]`, each problem's Feedback key
 or issue, written by whoever recorded them. `<out>/since.json` compares with an earlier run:
-`{"for_you": ["…"], "setups": [{"setup", "before", "before_why", "moved"}]}`; the page opens with the "For you" lines
-and puts each setup's earlier verdict beside this run's, under "Since the first run".
+`{"for_you": ["…"], "setups": [{"setup", "before", "before_why", "moved"}], "not_proven": ["…"]}`; the page opens with the "For you" lines
+and puts each setup's earlier verdict beside this run's, under "Since the first run", and ends with the "Not proven" list.
 
 ## What it needs
 

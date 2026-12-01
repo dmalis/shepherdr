@@ -334,6 +334,19 @@ class Output(unittest.TestCase):
         self.assertIn("the reviewer is read now", row)
         self.assertLess(html.index("For you"), html.index("<table"))   # first on the page
 
+    def test_the_page_ends_with_what_is_not_proven(self):
+        o = seen("hands-off", task="E-1", merged_at=60, landed_pr=GH)
+        o.result = setups.judge_hands_off(o)
+        with tempfile.TemporaryDirectory() as d:
+            report.write(d, [o], [], "x/y")
+            with open(os.path.join(d, "since.json"), "w") as f:
+                f.write('{"for_you": ["x"], "not_proven": ["mvp\'s <hand-in>"]}')
+            with open(os.path.join(report.page(d), "index.html")) as f:
+                html = f.read()
+        self.assertIn("<h2>Not proven</h2>", html)
+        self.assertIn("mvp's &lt;hand-in&gt;", html)
+        self.assertGreater(html.index("Not proven"), html.index("<h2>Each setup</h2>"))   # last on the page
+
     def test_two_runs_make_one_report_in_the_setups_order(self):
         with tempfile.TemporaryDirectory() as d:
             a, b, out = (os.path.join(d, x) for x in "abo")
