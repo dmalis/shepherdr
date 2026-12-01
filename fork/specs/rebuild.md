@@ -48,7 +48,8 @@ They own it, the Assistant runs it like a CEO, workers build, reviewers check. I
 **The method** (#850 and the developer's "how the rebuild goes", #774): the strangler fig. Today's behaviour is
 pinned by tests and measured first (layer 1). Communication comes first, then each layer on the one below. Each
 layer is designed, its design reviewed by Codex, built beside the old code, proven, switched over, and the old code
-deleted. The code only gets smaller. Daily work runs on Stable while the rebuild runs in Insiders (#848). After the
+deleted. The code only gets smaller. Each merge is proven in Insiders on a test project while daily work runs on
+Stable (#848). After the
 foundation the developer uses it for some weeks and decides on the rest. No from-scratch rewrite is planned.
 
 **The finish line** (#774, the developer's, both must hold): measured against layer 1's baseline, a change shows on
@@ -67,8 +68,11 @@ interface, seam, adapter, depth). This plan adds:
   the page. A port has two adapters at least (the real one and an in-memory one for tests), so it is a real seam.
 - **Foundation:** layers 1 to 12, everything the promises of messages, needs and stalls rest on, and the page that
   shows them ([Part 5](#5-the-foundation-checkpoint)).
-- **Stable, Insiders:** the two installs side by side on one machine (#848). Insiders installs every merge; Stable
-  moves only to what Insiders has proven. Insiders runs only on the Linux dev machine; the Mac stays on Stable.
+- **Stable, Insiders:** the two installs side by side on one machine (#848), built in two phases. **Phase 1**, the
+  precondition: one product root for all of Shepherdr's paths, and an Insiders on the Linux dev machine that
+  installs every merge and runs the notes app. **Phase 2**, designed after the storage layer (layer 5): moving
+  Shepherdr's own project into Insiders, promote (Stable moves up) and rollback across channels. Until phase 2,
+  Stable is today's install and runs all of the developer's projects, this one among them. The Mac stays on Stable.
 - **Design note:** a layer's own detailed design, written and reviewed by Codex before its code
   ([Part 4](#4-the-system-one-layers-loop)).
 - **Switch-over:** turning a layer's new path on in Insiders, after which its old path is deleted.
@@ -128,10 +132,14 @@ token, push subscriptions, media).
 - **Sandboxed agents:** Codex workers already run their `shepherdr-task` commands escalated, outside the sandbox
   (`launch.py`, `OWN`), so they reach the socket; reviewers run none. Nothing new is loosened.
 - **Who keeps it running: herdr-core, as for the scheduler today,** on every machine, platform and channel: one
-  supervisor everywhere. herdr-core keeps it as the `shepherdr-automations` terminal in the channel's own session,
-  and `shepherdr-task scheduler --ensure` starts it again when it isn't running, as today. herdr-core itself stays
-  under the channel's own supervision, which channels.md owns. Turned down: moving the owner under systemd or
-  launchd, which would give it two supervisors on a serving machine and none where no user bus exists.
+  supervisor everywhere. herdr-core keeps it as the `shepherdr-automations` terminal in the channel's own session
+  (`hc run --keep`). `shepherdr-task scheduler --ensure` starts it, and from 5b it always does wherever Shepherdr is
+  installed: today's "nothing at work here, no scheduler needed" exit goes, since the owner holds state whether or
+  not work runs. Three triggers call it, independent of the service: the install step after each install, every
+  thin client that finds no owner (before it would refuse a write), and the service's own round where one serves.
+  herdr-core itself stays under the channel's own supervision, which channels.md owns. Turned down: moving the
+  owner under systemd or launchd, which would give it two supervisors on a serving machine and none where no user
+  bus exists.
 - **When the owner is down:** herdr-core starts it again, and install health (layer 4) checks it. Reads fall back to
   the files, read-only (as reads take no lock today); a write is refused with words, never done around the owner.
   A down owner is visible, which two writers racing never were.
@@ -335,17 +343,23 @@ product meanwhile, the second-system trap, a big-bang switch-over, rewriting wit
   the writer, it never adds one.
 - **A rollback is proven after the new owner has accepted writes.** An install tag restores only code. So every
   layer that changes a store's layout ships, in the same pull request, **a down step** to the layout the previous
-  tag reads, and channels.md's rollback runs the down steps before it switches the tag (layer 5, the first to
-  change a layout, wires that call). A rollback with down steps:
-  1. **Fences every writer** of the stores first: the owner, the scheduler, the service and any CLI command. A
-     `rollback` mark in the state folder, read under each store's lock by every writer, refuses writes with words
-     until the end.
+  tag reads, and the install step's rollback by install tag runs the down steps before it switches the tag (layer
+  5, the first to change a layout, wires that call; a rollback across channels is phase 2's). A rollback with down
+  steps:
+  1. **Stops every writer, never trusts it to stop:** the install step stops the channel's service and owner (the
+     scheduler before 5b) and waits for their processes to exit. Then a `rollback` mark in the state folder,
+     read under each store's lock by the CLI, refuses any agent command still running with words. The first
+     layout change (layer 5) is installed the same way, every writer of the previous tag stopped first, so no
+     writer that never knew the mark is left running.
   2. **Stages:** each down step writes its converted store beside the live one, and the target tag's own reader
      opens the staged copy and counts its records; the counts and a checksum must match the live store's.
-  3. **Switches** each store with one rename, recording each in a rollback journal in the state folder; only
-     after the last does the tag change and the fence lift.
-  4. **After a crash,** the journal says where it stopped: the rollback is finished (or undone, if no store was
-     switched yet) before any writer starts, and the fence holds until then.
+  3. **Journals each swap before it happens:** "swap <store>, staged checksum <c>" is written to a journal in the
+     state folder and synced before the rename, and "swapped <store>" after it. Only after the last swap does the
+     tag change and the mark lift.
+  4. **After a crash,** the journal names the swap that was intended and the checksum at the store's path says
+     whether it happened, so recovery never guesses. It finishes the rollback (or undoes it, if no store was
+     swapped yet) before any writer starts, then opens every recovered store with the target tag's reader and
+     checks its counts and checksum before the mark lifts.
 
   A layout with no down step can't be rolled back past, and the rollback says so before it fences anything. Each
   layer that moves a writer rehearses this on a populated throwaway copy, a crash between two stores' switches
@@ -386,16 +400,25 @@ their turn comes ([Part 4](#4-the-system-one-layers-loop)).
 | **Operations: logs** | Rebuild | Each process writes its own log in its own shape, with no common size bound (only the stall history rotates). One log module per language: JSON Lines, the task and the cause on each line, a size bound with rotation; journald and launchd keep their own copies | 4 |
 | **Operations: backups** | Rebuild | Settings keep five copies and the installer backs up what it replaces, but the task store and the conversations have none. The owner backs up its stores daily and keeps a few (SQLite's online backup for the conversation store); a restore is a tested command | 5b, 7 |
 
-**The precondition, not a layer: Stable and Insiders (#848).** Until it is live, no layer that changes behaviour
-merges. Layers 1, 2 and 3a measure, write rules in code or read only, and may merge before it (#848's own words).
-- **channels.md is referenced here, not repeated.** Its mechanics are its own: the move into Insiders is its
-  drain-then-switch, and install, rollback by tag and promote are its commands. This plan names only where it
-  plugs in: each store's down step in its rollback ([Which way](#which-way-the-core-is-rebuilt)), and the evidence
-  its promote reads at the checkpoint ([Part 5](#5-the-foundation-checkpoint)).
-- **Where each channel runs** (the developer, 2026-12-01): **Insiders runs only on the Linux dev machine.** The Mac
-  stays on Stable until Stable moves up. Behaviour across machines and on macOS is proven on throwaway setups (two
-  throwaway cores, a macOS runner in CI) as each layer goes, and once on the real pair right before Stable moves up
-  ([Part 5](#5-the-foundation-checkpoint)).
+**The precondition, not a layer: Stable and Insiders, phase 1 (#848).** One product root for all of Shepherdr's
+paths, and an Insiders on the Linux dev machine that installs every merge and runs the notes app. Until it is live,
+no layer that changes behaviour merges. Layers 1, 2 and 3a measure, write rules in code or read only, and may merge
+before it (#848's own words).
+- **channels.md is referenced here, not repeated,** and this plan relies on its phase 1 only: Insiders installs
+  each merge, and its install step rolls back by install tag, running each store's down step
+  ([Which way](#which-way-the-core-is-rebuilt)).
+- **Phase 2 comes later:** moving Shepherdr's own project into Insiders, promote and rollback across channels,
+  designed after layer 5 and built beside layers 6 to 12. Until it lands, Shepherdr's own work, this rebuild among
+  it, runs on Stable, and the checkpoint waits for it ([Part 5](#5-the-foundation-checkpoint)). Its design must
+  carry:
+  - before the first switch, a populated transfer of a project's chats, tasks, open questions, schedules and
+    settings into the new channel, which resumes after a crash;
+  - a promote that reads the checkpoint's evidence and a proven downgrade, never closed issues;
+  - a check of the exact tag on the real pair, the Linux dev machine and the Mac, in isolated roots that leave
+    both live installs alone.
+- **Where each channel runs** (the developer, 2026-12-01): **Insiders runs only on the Linux dev machine,** and the
+  Mac stays on Stable. Behaviour across machines and on macOS is proven on throwaway setups (two throwaway cores, a
+  macOS runner in CI) as each layer goes. No proof on the real pair comes before phase 2.
 
 **A second precondition, light: the six skills (#853).** The skills table in [Part 4](#4-the-system-one-layers-loop)
 names six skills #853 adds to the repo. #853 merges before the first design note or CI change that needs one of them
@@ -404,14 +427,14 @@ names six skills #853 adds to the repo. #853 merges before the first design note
 | # | Layer | Issue | Model, rounds | Needs first | Beside (no shared files) |
 |---|---|---|---|---|---|
 | 1 | Baseline, and the ratchet | #827 | Sonnet, 3 | — | 2, 3a |
-| R | [The runner](#the-runner-r) and the notes app | #850 (a task of its own) | Sonnet, 3 | #848, 1 | 2, 3, 4 |
+| R | [The runner](#the-runner-r) and the notes app | #850 (a task of its own) | Sonnet, 3 | #848 phase 1, 1 (its prompt-safe change: nothing) | 2, 3, 4 |
 | 2 | The contract | #828 | Opus, 5 | — | 1, 3a, R, 4 |
 | 3 | Prepare the modules: 3a Needs read-only, 3b the split and the two ports, 3c Effective settings' read side, 3d the start intent | #829 | 3a Sonnet 3; 3b Sonnet 3; 3c Opus 3; 3d Sonnet 3 | 3a: —. 3b: 1's harness and ratchet. 3c, 3d: 3b | 3a with 1, 2. 3c with 3d |
-| 4 | Install health, and the logs | #846 | Sonnet, 3 | #848's install step, 1 | 2, 3, R |
+| 4 | Install health, and the logs | #846 | Sonnet, 3 | #848 phase 1's install step, 1 | 2, 3, R |
 | 5 | The task store, then the owner (5b) | #844 | Opus, 5 | 3b, 4 (for 5b) | 6, 8 |
 | 6 | Agent state and the harness adapters | #830 | Opus, 5 | 3b | 5, 8 |
 | 7 | Alerts, then the outbox | #831 | Opus, 5 | 2, 3a, 5 | 8 |
-| 8 | The Review ledger, then the Merge gate's foundations | #832 | Opus, 5 | 3b, 3c | 5, 6, 7 |
+| 8 | The Review ledger, then the Merge gate's foundations | #832 | Opus, 5 | 3b, 3c; its holds only the developer clears: 5b | 5, 6, 7 |
 | 9 | Safe delivery and settlement | #833 | Opus, 5 | 6, 7 | — |
 | 10 | Authority, fan-out and wakeups | #834 | Opus, 5 | 9, 3a, 3c | — |
 | 11 | Guards and prompts only the developer answers | #847 | Opus, 3 | 6, 10 (`may_settle`) | 12 |
@@ -533,6 +556,11 @@ Each layer section below lists only what is its own. Every layer also:
 - **The ratchet only goes down, per merged layer** (the developer, #850: code size and duplication may only go
   down):
   - Its two numbers are code lines and duplicated lines, summed over the trees, with each tree's own shown.
+  - **Its baseline is pinned:** the counts on the commit that layer 1's ratchet merges on. Code merged before it,
+    layer 2's first pull request (#852) among it, is in that baseline, not owed. Layer 2's later pull requests are
+    held to it, and their offsets are named: Ajv replaces the own TypeScript checker (`service/protocol/schema.ts`),
+    the build-time generated Python checker replaces the own one in `protocol.py` once parity holds (generated code
+    isn't counted), and the generated enums replace the raw closed-set strings `test/closed-sets-raw.json` lists.
   - A layer ends, with its last pull request, at or below both numbers as they stood when it started. The counts
     file then takes the new numbers as the ceiling.
   - Between a layer's first and last pull requests its new path stands beside the old one, so CI shows how far
@@ -544,8 +572,8 @@ Each layer section below lists only what is its own. Every layer also:
 - **Must add (#827):** a fresh-install "task completes" flow; "service answers after restart" as a flow; idle reads
   and bytes per machine per hour; a 200+ task, 1 MB list fixture (#820); the task store's cold read, one-task save
   and scheduler contention on the largest real list (the [Storage](#storage) choice waits on them); the "pause
-  everything" and "limit over,
-  resume" flows with agent turns; a review round as a flow; a "snapshot is current" case in reconnect (#704);
+  everything" flow with agent turns (#827's "limit over, resume" takes its before-number on layer 6's proof day,
+  from a real limit: U7); a review round as a flow; a "snapshot is current" case in reconnect (#704);
   prompt size per round recorded.
 - **Proof:** before numbers for every flow; the bridge's p95 commit to render, measured as #827 and communication.md
   ("How the Bun service reaches the store") name it: a fresh `shepherdr-task` process reads the changed rows from a
@@ -561,8 +589,10 @@ Each layer section below lists only what is its own. Every layer also:
 
 ### The runner (R)
 
-The first piece built once #848 is live and layer 1 has merged, and before any layer switches anything over: a
-task of its own under #850, Sonnet, 3 rounds.
+The first piece built once #848's phase 1 is live and layer 1 has merged, and before any layer switches anything
+over: a task of its own under #850, Sonnet, 3 rounds. **Its first pull request comes before that,** needing
+nothing: `fork/e2e`'s prompt-safe change (below), merged before anything runs the end-to-end setups
+automatically, #848's own rehearsal included.
 
 - **Builds:** the notes app's two repos ([Proving it in Insiders](#proving-it-in-insiders)), the use-case runner
   that works them through Shepherdr's own commands and API, its daily schedule, its cap and its watchdog (run
@@ -574,8 +604,14 @@ task of its own under #850, Sonnet, 3 rounds.
     step for them. Shepherdr never trusts a folder for anyone (#285's road, layer 11).
   - **A prompt that appears anyway stops that run** (trust, permission, sign-in, a model's). The run's verdict is
     "stopped on a prompt", never a pass, and the prompt shows under Needs you as the developer's.
-  - **`fork/e2e`'s runner loses its key press on Claude Code's trust prompt** in the same pull request, and its
+  - **`fork/e2e`'s runner loses its key press on Claude Code's trust prompt** (R's first pull request), and its
     README and its MVP judge say so: a run counts no answer to a prompt, by anyone, as part of a green task.
+- **The developer's own acts in a run** (U6's accept, U7's Resume, a setup's Accept) go only through the way the
+  developer's own tools reach Shepherdr: a request from a process outside every agent's terminal, by
+  [5b's caller boundary](#layer-5-the-task-store-844). Never by the data folder's token alone, which is never the
+  developer from 5b. The runner and its schedule run outside herdr-core for that reason.
+- **No fake agent or binary in a setup:** the setup that proves a missing reviewer uses a real one that can't run,
+  Codex left off that setup's PATH, never a stand-in program.
 - **Proof:** the baseline is taken for every use case but U7 (its baseline is layer 6's); a run that meets a prompt
   stops, shows it under Needs you, and nothing answers it; the watchdog reports a schedule that stopped.
 - **Libraries:** none: the runner drives Shepherdr as the developer's own tools do.
@@ -677,7 +713,7 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   Unix socket in the state folder, the store's writer runs only there, `list`, `show` and `status` answer from
   memory, and the CLI's task commands become its clients; the owner backs up the task store daily and keeps a
   few, with a tested restore command. Deletes each command's own load of the task list. As the first layer to
-  change a store's layout, it also wires the down steps into channels.md's rollback, with the fence and the
+  change a store's layout, it also wires the down steps into the install step's rollback by tag, with the stop and the
   journal ([Which way](#which-way-the-core-is-rebuilt)).
 - **Interface:** `tasks(scope)`, `change(task_id, fn) -> task` (read, change and save under the lock, refused
   rather than lost), `archive(task_id)`, `find(id)` across live and archive. A storage port with two adapters: the
@@ -692,15 +728,23 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
     terminal runs it. That terminal's agent names the caller: `worker:<task>`, `reviewer:<task>` or
     `assistant:<project>`. A process herdr-core places in no agent's terminal is `unplaced`: it may read, and may
     write only what no rule reserves.
-  - **The web adapter:** the service calls as itself, `shepherdr`, and passes `developer` only for a request that
-    carries the page's own session. That session is issued at sign-in by a step only the developer can do (a
-    passkey on their device, or a code shown on a page already signed in; 5b's design note picks one), never by
-    the token in the data folder that local tools can read (#274). Until it ships, no web request is the
-    developer, and the developer's acts keep today's paths and rules.
+  - **The web adapter, with no new step for the developer** (the developer turned down a passkey and any extra
+    sign-in, #274; slice 1 of the open #695's `app-yes-gap.md` is the approved boundary, moved into the owner):
+    - **The owner knows its web adapter** by the same kernel evidence: the connecting process is the pid in the
+      service's own run file, and it isn't in herdr-core's process family (systemd or launchd started it). Any
+      other process that claims to be the service is `unplaced`.
+    - **The service says who is behind each request,** by slice 1's rule: a request through tailscaled (the
+      developer's page on their devices) is `developer`; a loopback request is `developer` only when the service
+      finds its process and that process is outside herdr-core's family; one from an agent's family, or whose
+      process can't be found or read, is that agent or `unplaced`, never the developer. The data folder's token
+      alone never makes a request the developer.
+    - **Its line stays slice 1's:** it stops mistakes and copied tokens, not a same-user agent set on getting
+      around it (a process that leaves the family on purpose, or a curl to the machine's own Tailscale link).
   - **Another machine:** a call over herdr-core's `--on` runs the CLI there, and that machine's owner works out
     the caller from its own local evidence. Nothing that arrives over a machine link is ever the developer.
-  - **Privileged writes check it from the first one moved:** a developer's act (a settle reserved for them,
-    releasing a hold only they may release, a landing yes, an authority key) accepts only `developer`. Every other
+  - **Privileged writes move only behind it:** no developer's act moves into the owner before this boundary's
+    tests pass in 5b, and from then each accepts only `developer` (a settle reserved for them, releasing a hold only
+    they may release, a landing yes, an authority key). Every other
     write keeps today's rule for its command (a worker changes only its own task), moved into the owner and
     tested. Layer 7's `from` and layer 8's holds read `caller()` from the start.
   - **What stays for layer 10:** `may_settle` against live authority, which needs the authority keys' boundary.
@@ -713,9 +757,11 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   nothing; a 200-task, 8 MiB list reads fast; a rename keeps tasks visible; two writers can't interleave. For 5b:
   only the owner writes (a CLI write with the owner down is refused, never done around it); a caller of another Unix
   user is refused; a process in a worker's terminal is that worker whatever it passes; a request with the data
-  folder's token is never the developer; each task command's permission holds through the owner as it did through
-  the CLI; **the owner killed comes back** through herdr-core and serves writes within its design note's deadline,
-  on a task-only throwaway machine (no service) and on a serving one; **the rollback after writes:** with the
+  folder's token is never the developer, a request through the page is, and a process posing as the service is
+  `unplaced`; each task command's permission holds through the owner as it did through the CLI; **the owner killed
+  comes back** through herdr-core and serves writes within its design note's deadline, on a task-only throwaway
+  machine (no service) and on a serving one; on an empty task-only install with no owner running, the first
+  `shepherdr-task add` starts it and its write succeeds; **the rollback after writes:** with the
   owner having accepted task changes on a populated throwaway copy, the rollback and its down step
   ([Which way](#which-way-the-core-is-rebuilt)) take it back to the previous install tag, that tag's code reads
   every change, and a crash mid-rollback is finished before any writer starts; a daily backup restores. Numbers: the big-list fixture, "task list busy" count,
@@ -795,6 +841,9 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   predicates; `ghbudget.py`, `ghbatch.py` and `ghnews.py` fold into the observer.
 - **Interface:** `ledger(s, t, head)`, `record(t, round)`; `decide(s, t, view, by) -> go | wait(hold) | fail`,
   `land(...)`, `merged(t)`. The GitHub port from 3b; the observer is its one reader.
+- **Two parts, two starts:** the ledger and the gate's decisions start once 3b and 3c land, beside layer 5. The
+  holds only the developer may clear (#750, #747, the vision hold) switch over only after 5b's `caller()`, and
+  their proof (an agent's clear refused, the developer's accepted) runs then; until that, today's clearing holds.
 - **Must add (#832):** rounds by facts, not wording; `could-not-run` uses no round and never reads passed or must
   fix; the round cap on the ledger, changed only by a recorded act; a decision lapses only for the changed range,
   keyed by reviewed range; the review packet carries every amendment and refuses a cut; research tasks' rounds
@@ -841,10 +890,11 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   authorizes a duplicate chat) and 7 (a reworded retry makes no second operation). Decision 10's lost-message repro
   and deep-modules.md's open item 6 are tests here. #833 listed snooze (#674): it moves to Roadmap
   ([Conflicts settled](#conflicts-settled)); the record keeps only the reserved field.
-- **Proof:** a prompt that opens before the send holds it; ambiguous or rotated evidence stays Not yet confirmed;
-  two answers at once, one wins, a reconnect returns the same; slice 7's review-result and landing-pair cases on stub
-  ledger ids and a stub `carries`; a card and a typed ask stay pinned until answered, and an answer reaches the
-  asker with the Assistant down. Numbers: the answer flow end to end. Cheap end-to-end run.
+- **Proof:** for the send gate, live: a prompt that opens before the send holds it; ambiguous or rotated evidence
+  stays Not yet confirmed. For settlement, its interface and its shadow only, since nothing moves to it here: two
+  answers at once through `settle`, one wins, a reconnect returns the same; slice 7's review-result and
+  landing-pair cases on stub ledger ids and a stub `carries`; the shadows' differences each explained. A live
+  answer's delivery is layer 10's proof, with the cutover. Numbers: the send flow. Cheap end-to-end run.
 - **Libraries:** none: herdr-core's `terminal.send --if idle` is the gate, and one own backoff helper per language
   (p-retry, tenacity considered: a dependency for ten lines).
 
@@ -887,7 +937,9 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   file and the store's copy as they were; a crash between the save and its copy refuses settles until the copy is written; a guard test
   in `test/test_repo.py` fails on any authority-key write outside the boundary; settlement's cutover: every open
   wait of a populated copy migrated and answerable once, no answer path left writing the old record, the three
-  readers' shadows clean before the switch; the budget table holds on a recorded day. Numbers: agent turns and
+  readers' shadows clean before the switch, and then, live through the new path, a card and a typed ask stay
+  pinned until answered and an answer reaches its asker with the Assistant down; the budget table holds on a
+  recorded day. Numbers: the answer flow end to end, agent turns and
   tokens per task, idle reads, "pause everything". Cheap end-to-end run.
 - **Libraries:** none: the rule table is data (`needs-rule.json`, `kinds.json`).
 
@@ -977,7 +1029,7 @@ yet, and nothing in the foundation waits on it.
   ([Which way](#which-way-the-core-is-rebuilt)).
 
 Wherever a later layer touches other machines or macOS, it is proven on throwaway setups and once on the real pair
-right before Stable moves up, since Insiders runs only on the Linux dev machine.
+by phase 2's check before Stable moves up, since Insiders runs only on the Linux dev machine.
 
 ## 3. Every open issue placed
 
@@ -1059,14 +1111,20 @@ Feedback: the module each waits for") go with the layer that builds that module.
 
 The Assistant runs it, as automatically as possible (#850). Only what is the developer's waits for them: prompts
 only they may answer (trust, permission, sign-in), a change to the vision file, what VISION.md reserves for them, and
-the go-ahead after the checkpoint ([Part 5](#5-the-foundation-checkpoint)). The Assistant itself moves
-Shepherdr's own project into Insiders and moves Stable at the checkpoint, and announces each move (#850).
+the go-ahead after the checkpoint ([Part 5](#5-the-foundation-checkpoint)). Once phase 2 is live, the Assistant
+itself moves Shepherdr's own project into Insiders and moves Stable at the checkpoint, and announces each move
+(#850).
 
 **Keeping it moving** (#850):
 - **Every 20 minutes** the Assistant checks the rebuild: answers waits, looks at every stalled or limit-stopped
-  task (a stall gets its cause found and the task resumed or restarted; a limit stop resumes when the limit
-  resets), starts the next layer when this plan allows, and updates #850's Status.
-- **A new Assistant session** restarts that check before anything else, reading #850's Status and this file first.
+  task, starts the next layer when this plan allows, and updates #850's Status. A stall gets its cause found and
+  the task resumed or restarted. A plan-limit or provider stop is the developer's to lift (deep-modules.md, the
+  Start gate): the check shows it with its reset time and never lifts it on the reset alone.
+- **Every two hours** Codex audits the Assistant's own decisions since the last audit against the developer's
+  recorded decisions (#774's comments, #850, this plan), as #850 asks. A decision found against them is undone, or
+  brought to the developer when undoing it is theirs to decide.
+- **A new Assistant session** restarts both before anything else, reading #850's Status and this file first, and
+  runs the audit at once when one is overdue.
 - **Plan usage has no cap.** The developer hears one line per finished layer, plus the daily note; otherwise only
   what is theirs.
 
@@ -1135,7 +1193,7 @@ For each layer:
     step's rule.
 13. **Tell the developer** in one line that the layer is done, with its link.
 14. **Next.** Every layer whose "Needs first" is now met starts, those marked Beside together, keeping the "one at a
-    time" files apart. **Except above the foundation:** once layer 12 is switched over, the Assistant runs the
+    time" files apart. **Except above the foundation:** once layer 12 is switched over and phase 2 is live, the Assistant runs the
     checkpoint ([Part 5](#5-the-foundation-checkpoint)), and no layer from 13 up starts until the developer
     has decided there.
 
@@ -1162,7 +1220,7 @@ Each use case runs end to end in Insiders on the notes app (below), with real Cl
 | U4 | **Landing and merge** | The exact head and base are approved and checked, then merged once. A stale approval is refused. |
 | U5 | **A cross-project ask** | Project A asks project B. It makes one task in B, even on a retry, and the answer reaches A. |
 | U6 | **Settings changed by talking** | The Assistant proposes the change, and the developer accepts it. The new value shows with its source. Each agent it concerns is told once, and Undo works. |
-| U7 | **A plan-limit stop and resume** | A real limit, reached on purpose: an account kept for this on its provider's smallest plan, spent down by notes-app tasks until it stops. The stop shows as such, nothing acts around it, and work resumes once the limit lifts. Never passed by a staged limit. |
+| U7 | **A plan-limit stop and resume** | A real limit, reached on purpose: an account kept for this on its provider's smallest plan, spent down by notes-app tasks until it stops. The stop shows as such and nothing acts around it. The limit's reset alone lifts nothing: the stop stays until the developer's Resume, then work resumes. Never passed by a staged limit. |
 | U8 | **A restart mid-work** | While an agent works, Insiders' service and then its owner restart. Nothing is lost or doubled, and the work goes on. |
 
 **Each use case has two assertions.** The baseline assertion is what today's Shepherdr already does; it is graded
@@ -1177,7 +1235,7 @@ graded from the layer that builds it, and held by every layer after.
 | U4 | The pull request merges once, at the head that was checked | Layer 8: the exact head and base, the record before the merge, a stale approval refused |
 | U5 | The ask reaches the other project's Assistant by today's path and its answer comes back | Layer 16: one task in B, even on a retry |
 | U6 | Asked by the developer, the Assistant changes the setting and the new value shows | Layer 3c shows its source; layer 17: the proposal, told once, Undo |
-| U7 | None from the runner: a limit can't be reached cheaply every day. Layer 6's proof day reaches one first on the baseline tag (the stop shows, work resumes after it), then on the candidate | Layer 6: the limit menu with its reset time and one continue; layer 11: nothing acts around it |
+| U7 | None from the runner: a limit can't be reached cheaply every day. Layer 6's proof day reaches one first on the baseline tag (the stop shows, the reset alone lifts nothing, work resumes after the developer's Resume; this run is also layer 1's "limit over, resume" before-number), then on the candidate | Layer 6: the limit menu with its reset time and one continue; layer 11: nothing acts around it |
 | U8 | The service restarts mid-work and nothing is lost or doubled | Layer 5b: the owner restarts too |
 
 **The simple project: a small notes app** (the developer's choice, 2026-12-01): a web page and an API, with its own
@@ -1215,22 +1273,34 @@ tests, that grows task by task.
 | Daily | Up to 3 notes-app tasks, covering the use cases the layer in progress needs. Between them the soak: Insiders left running with idle periods and reconnects, with process, socket and memory use watched. The schedule and its watchdog run outside the process under test, so a broken scheduler shows as a failure | The day's tasks only |
 | A layer's proof day | The use cases the layer names that the week's tasks have not passed on its exact tag | Those tasks only |
 | Every 15 minutes while a layer has a shadow | Shadow mode (below) | None |
-| All the time | **Dogfooding:** Shepherdr's own work, this rebuild among it, runs on Insiders | None extra |
-| Before Stable moves (the checkpoint, and each move after it) | The six `fork/e2e` setups on the exact tag, every use case the changed layers name, and the rollback with its down steps after writes for every writer that moved. Then, once, on the real pair of machines (the Linux dev machine and the Mac): the cross-machine use cases and the macOS checks the throwaway setups covered, on the exact tag. A setup reported as skipped is not a pass | Those use cases only |
+| From phase 2 | **Dogfooding:** Shepherdr's own work, this rebuild among it, runs on Insiders. Before phase 2 it runs on Stable, and Insiders' daily use is the notes app | None extra |
+| Before Stable moves (phase 2's promote, at the checkpoint and each move after it) | The six `fork/e2e` setups on the exact tag, every use case the changed layers name, and the rollback with its down steps after writes for every writer that moved; then phase 2's check on the real pair. A setup reported as skipped is not a pass | Those use cases only |
 
-**Fault tests** use real processes, never a mock of one:
-- the service or herdr-core of a throwaway core is killed before a commit, after a commit and before the wake, and
-  after a send and before its receipt;
+**Fault tests** use real processes, never a mock of one, and each fault hits the process that owns that boundary
+on a throwaway core:
+- the owner (the scheduler before 5b), which commits, is killed before a commit, and after a commit and before
+  the wake;
+- the service, the web adapter, is killed mid-request, with the owner left running;
+- herdr-core is killed after a send and before its receipt;
 - the scratch store's disk is filled;
 - the link between two throwaway cores is dropped.
 
-The verdict asks for one durable record and at most one applied action, even after a retry.
+**The verdict:** one durable record, and exactly one effect for every action that was committed and eligible,
+even after a retry: never lost, never applied twice. An action that was never committed has no effect, and its
+caller is told so.
 
 **Shadow mode**, GitHub's Scientist pattern ([Scientist](https://github.com/github/scientist)):
-- **How it runs.** A layer's new code reads Stable's real state read-only and computes its decisions beside the old
-  ones, on the same inputs and clock. It logs every difference and never acts. It runs outside Stable's processes,
-  with the read-only fallback for the stores, no network, and no credentials that can act. It writes only its own
-  difference log, never a store, so one writer per record holds.
+- **How it runs.** A layer's new code reads a real install's state read-only and computes its decisions beside the
+  active path's, on the same inputs and clock. It logs every difference and never acts. It runs outside that
+  install's processes, with the read-only fallback for the stores, no network, and no credentials that can act. It
+  writes only its own difference log, never a store, so one writer per record holds.
+- **Its source, named per shadow:**
+  - **Stable's state,** where the records the decision reads exist there: 3a's Needs, 3c's effective values, layer
+    6's five states, layer 8's verdicts and "would land", layer 11's guard verdicts.
+  - **Insiders' active path beside its candidate,** where the records exist only in Insiders: layer 9's send gate
+    and layer 10's `settle`, `may_settle`, wakes and readers read layer 7's conversation store, which Stable
+    doesn't have. The candidate's code runs beside Insiders' installed path on the notes app's traffic.
+  - A layer's design note names the source for any shadow not listed here.
 - **The first shadow is 3a's.** It uses today's tooling: the existing Needs comparator (`web/shared/needs-compare.ts`)
   run over Stable's state, with its differences in a local file. Layer 4's logs take that file over later. The old
   Needs decisions are deleted only after the comparison is clean.
@@ -1255,8 +1325,9 @@ The verdict asks for one durable record and at most one applied action, even aft
 **Shadows** run two working days, with each decision type covered.
 
 **Numbers:**
-- Hard limits: 250 ms p95 from commit to local render; a peer's receipt as communication.md's proof says (layer
-  16's design note).
+- Hard limits: 250 ms p95 from commit to local render. A peer's receipt (layer 16), as communication.md's row 12
+  says: 1 s p95 from commit to receipt where the receiver is pushed or woken; where it only pulls on its timer,
+  its first row is found and a lost final receipt resent within that 15 s timer, never left to the 5-minute sweep.
 - Budget limits: the recorded day's turn and prompt budgets.
 - Everything else measured holds the layer if it regresses by more than 20% in two matched windows of at least 100
   events: p50 and p95, idle reads, GitHub requests, sweep repairs, the developer's interventions, tokens.
@@ -1266,8 +1337,8 @@ The verdict asks for one durable record and at most one applied action, even aft
 2. If health still fails, it rolls back to the last healthy tag, but only where the rollback after writes is proven.
 3. Otherwise progress pauses and the fix goes forward.
 
-**Stable** moves only after 48 healthy hours on the exact Insiders tag (the channels spec, #848). A new merge starts
-the 48 hours again, so the checkpoint may hold a quiet merge window.
+**Stable** moves only by phase 2's promote, after 48 healthy hours on the exact Insiders tag (the channels spec,
+#848). A new merge starts the 48 hours again, so the checkpoint may hold a quiet merge window.
 
 #### Each layer's use cases and gates
 
@@ -1307,8 +1378,8 @@ order of the table above. Each layer adds its own gates:
     restart, full disk and rollback before 5; real CLI cases before 6; send and receipt faults before 9; the
     recorded day before 10; browser cases before 12; two-core cases before 16; route fixtures before 19;
   - about one per shadow comparison.
-- **Machines:** Insiders' own machine time for the notes app, and read-only CPU and disk reads on Stable's machines
-  for the shadows.
+- **Machines:** Insiders' own machine time for the notes app, and read-only CPU and disk reads on the install
+  each shadow reads.
 
 ## 5. The foundation checkpoint
 
@@ -1317,6 +1388,10 @@ store, Agent state, the outbox, the Review ledger and the Merge gate's foundatio
 wakeups, the guards, and the page. Together they carry promises 1, 2, 3, 5 and 6 and the red dot, and the page is
 where the developer feels them. The Review ledger is in it because it holds the most repeated failures (rounds,
 reviewers that could not run) and runs beside the communication layers at no cost in time.
+
+**The checkpoint waits for phase 2** ([the precondition](#2-the-layers-in-order)): Stable moves up only by its
+promote, so the evidence below is gathered once layers 1 to 12 and phase 2 are both in. Phase 2 is designed after
+layer 5 and built beside layers 6 to 12, so it need not hold the foundation.
 
 **What Stable gets then:** the Insiders install tag with layers 1 to 12 merged, switched over and their old paths
 deleted, after:
@@ -1328,8 +1403,8 @@ deleted, after:
   full assertion as far as layer 12 builds it, each foundation layer's gates, and its fault tests. A layer's proof
   on its own, earlier tag counts as history, not as this evidence;
 - the rollback with its down steps rehearsed once on the exact tag, after writes, with every record kept;
-- once on the real pair of machines, the Linux dev machine and the Mac: the cross-machine use cases and the macOS
-  checks, on the exact tag, since Insiders ran only on the Linux dev machine;
+- phase 2's check of the exact tag on the real pair, the Linux dev machine and the Mac, in isolated roots: the
+  cross-machine use cases and the macOS checks, since Insiders ran only on the Linux dev machine;
 - the full six-setup end-to-end run, green, with no prompt shown in any setup and none answered
   ([R](#the-runner-r); the foundation may be the rebuild's end, so its full run is here);
 - the finish line's numbers measured against the baseline: 250 ms p95 to screen, no message lost or doubled, a red
@@ -1366,9 +1441,11 @@ and brings both results to the developer, who decides.
 **Condition 1 can hold before the checkpoint.** A foundation layer whose hard gate is missed a second time because
 of the owner itself is held, and so is Stable. The Assistant brings the measured cases to the developer then, not
 at the checkpoint, and with their yes builds the Bun slice while the layer waits. The developer's decision on B
-comes before that layer goes on; if it is A, the layer's fix goes forward in Python. If B is chosen, the slice's design note, reviewed by Codex
-as step 4 is, says how layers 13 to 19 change ([Which way](#which-way-the-core-is-rebuilt)) before any of them
-starts. A full rewrite (C) is considered only if a concrete product need makes the current web and plugin design
+comes before that layer goes on; if it is A, the layer's fix goes forward in Python. If B is chosen, the slice's
+design note, reviewed by Codex as step 4 is, first gives the held layer its way forward: which of its parts the Bun
+owner builds, in which task, and that the layer's gates run again on that build before anything above it goes on.
+Then it says how the layers after it and 13 to 19 change ([Which way](#which-way-the-core-is-rebuilt)) before any
+of them starts. A full rewrite (C) is considered only if a concrete product need makes the current web and plugin design
 uneconomic.
 
 Until the developer decides, no layer above the foundation starts.
@@ -1476,12 +1553,19 @@ Where specs or issues disagreed, the developer's decisions won. Each settled her
 18. **What moves Stable at the checkpoint.** The channels draft waits for all checkpoint issues to close; this plan
     leaves closing issues to the developer and has the Assistant move Stable (#850). Promotion reads completion by
     commit ancestry and the assertions run again on the candidate instead
-    ([Part 5](#5-the-foundation-checkpoint)); channels.md's promote takes that evidence.
+    ([Part 5](#5-the-foundation-checkpoint)); phase 2's promote takes that evidence.
 19. **The caller check.** #834 opens layer 10 with it; it moves to 5b, where every call first reaches the owner,
     so layers 7 to 9 write `from` and holds with it from the start.
 20. **A clock on an overflow.** #831 says a pending wake's overflow "expires or escalates"; #774's decision 4 lets
     only Ask me after act on a clock. Decision 4 wins: the overflow stays visible with its count and cause, and its
     age changes only what is shown (layer 7).
+21. **Stable and Insiders in two phases.** #848's spec put the move of Shepherdr's own project, promote and
+    rollback across channels before any layer; the Assistant cut it to phases (2026-12-01). This plan relies on
+    phase 1 only, and the checkpoint and Stable's move wait for phase 2, designed after layer 5
+    ([the precondition](#2-the-layers-in-order)).
+22. **The page's identity.** An earlier draft of this plan asked for a passkey or a code from a signed-in page; the
+    developer had turned down both (#274). 5b takes the approved boundary instead, slice 1 of #695's app-yes-gap.md: the
+    process family and the Tailscale path, with no new step.
 
 ## Not proven here
 
