@@ -941,11 +941,26 @@ class OneLaunchGate(unittest.TestCase):
 class ClosedSets(unittest.TestCase):
     """fork/specs/communication.md, "Closed sets": code that speaks the contract compares a closed set's value through
     its generated enum (shepherdr_task.protocol_gen, web/shared/protocol-gen.ts), never as a raw string: a new value goes
-    into protocol/'s schema and bin/protocol-gen, never typed in place. The rule covers every file that imports a
-    generated module, tests aside (their expected values are written by hand); code still on today's words joins it
-    when it moves onto the contract, since a repo-wide rule would first need the app rewritten (1,148 compares today)."""
+    into protocol/'s schema and bin/protocol-gen, never typed in place. Strict for every file that imports a generated
+    module, tests aside (their expected values are written by hand). Everywhere else a ratchet: code still on today's
+    words compares the same values raw (task states like done or ready), and their count may only go down. Each
+    change that moves code onto the enums lowers CEILING to the new count in the same pull request."""
 
     GENERATED = ("mods/tasks/bin/shepherdr_task/protocol_gen.py", "web/shared/protocol-gen.ts")
+    CEILING = 1217  # the repo-wide count of raw compares against these sets, today's; only ever lowered
+
+    @classmethod
+    def code_files(cls):
+        """Shipped Python and TypeScript, the generated modules and tests aside: (repo path, its text)."""
+        for top in SHIPPED:
+            for d, dirs, files in os.walk(J(top)):
+                dirs[:] = [x for x in dirs if x not in ("__pycache__", "node_modules")]
+                for f in files:
+                    rel = os.path.relpath(os.path.join(d, f), ROOT)
+                    if not f.endswith((".py", ".ts", ".tsx")) or rel in cls.GENERATED or re.search(r"\.test\.tsx?$", f):
+                        continue
+                    with open(J(rel), encoding="utf-8") as fh:
+                        yield rel, fh.read()
 
     @staticmethod
     def values():
@@ -967,7 +982,7 @@ class ClosedSets(unittest.TestCase):
             found += [m.group(2) for m in re.finditer(pat, src)]
         for m in re.finditer(r"\bin\s*[(\[{]([^()\[\]{}]*)[)\]}]|\[([^\[\]]*)\]\s*\.includes\(", src):
             found += [x[1] for x in re.findall(r"""(["'])([^"'\n]*)\1""", m.group(1) or m.group(2) or "")]
-        return sorted({v for v in found if v in values})
+        return [v for v in found if v in values]
 
     def test_the_rule_catches_a_raw_merge(self):
         values = self.values()
@@ -982,15 +997,13 @@ class ClosedSets(unittest.TestCase):
     def test_code_on_the_contract_compares_through_the_enums(self):
         values = self.values()
         bad = []
-        for top in SHIPPED:
-            for d, dirs, files in os.walk(J(top)):
-                dirs[:] = [x for x in dirs if x not in ("__pycache__", "node_modules")]
-                for f in files:
-                    rel = os.path.relpath(os.path.join(d, f), ROOT)
-                    if not f.endswith((".py", ".ts", ".tsx")) or rel in self.GENERATED or re.search(r"\.test\.tsx?$", f):
-                        continue
-                    with open(J(rel), encoding="utf-8") as fh:
-                        src = fh.read()
-                    if re.search(r"""\bprotocol_gen\b|["'][./@a-z-]*protocol-gen(\.ts)?["']""", src):
-                        bad += [f"{rel}: raw {v!r}" for v in self.raw_compares(src, values)]
+        for rel, src in self.code_files():
+            if re.search(r"""\bprotocol_gen\b|["'][./@a-z-]*protocol-gen(\.ts)?["']""", src):
+                bad += [f"{rel}: raw {v!r}" for v in sorted(set(self.raw_compares(src, values)))]
         self.assertEqual(bad, [])
+
+    def test_raw_compares_elsewhere_only_go_down(self):
+        values = self.values()
+        n = sum(len(self.raw_compares(src, values)) for _, src in self.code_files())
+        self.assertLessEqual(n, self.CEILING, "a new raw compare against a closed set: compare its generated enum")
+        self.assertEqual(n, self.CEILING, f"fewer raw compares now: lower ClosedSets.CEILING to {n}")
