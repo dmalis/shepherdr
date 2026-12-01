@@ -40,8 +40,8 @@ each difference.
 
 ## Decisions for the developer
 
-Only these six are the developer's. Each has the recommendation first. Everything else in this file is technical and
-is settled here.
+Only these seven are the developer's. Each has the recommendation first. Everything else in this file is technical
+and is settled here.
 
 1. **What "Delivered" means.**
    - **Recommended:** a message shows Delivered only when the agent it is for has taken it into its turn. Typed into
@@ -74,6 +74,12 @@ is settled here.
    - **Recommended:** an agent that has not yet taken its first message shows Starting, with since when and its
      cause (launching, or held on its own start screen). It is never Working and never Agent stopped.
    - The other way: keep two words, which is why a stuck start reads as Working today.
+7. **When this fork stops taking upstream's releases.**
+   - **Recommended:** at the latest before the first slice that replaces a send path (slice 4 of the
+     [Build order](#build-order)). After it, every upstream release would be merged against a half-replaced path.
+     From then on upstream's changelog is read for ideas and fixes.
+   - The other ways: earlier, where the architecture recheck sets a point for the whole rebuild (that holds here
+     too), or later, with merge work at every release until the point is reached.
 
 ## The developer's words: what the design must meet
 
@@ -1030,7 +1036,8 @@ Agent state second, Delivery after. Slices 1 and 2 can run beside Needs. Each sl
 | 14 | **Asks between projects ride on it** (agentic.md, Part 1) | agentic.md's own tests, with Delivery's marks as the ask's delivery. An ask to a project whose switch says None: a `declined` record on both sides and nothing typed there. An ask received while the receiving Assistant is not running: both chats show it received and not taken, with since when, and it is typed once when the Assistant is back |
 | 15 | **Delete what is left.** The five stores, the per-feature marks, the old paths, the word list that reads an ask off a reply | The guard test in `test/test_repo.py`: no `hc send`, `hc keys` or herdr-core status read outside the two modules, and no reader that makes a need from an agent's words |
 
-**Where the unfork point fits** (#774 asks this design to propose it; the walkthrough sets it).
+**Where the unfork point fits** (#774 asks this design to propose it; it is decision 7, and the walkthrough sets
+it).
 
 - **Proposed: at the latest before slice 4,** the first slice that replaces a send path.
   - Delivery has the highest upstream cost of deep-modules.md's strong candidates: its call swaps are in
