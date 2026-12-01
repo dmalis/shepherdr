@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, renameSync, writeFileSync, utimesSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHANGES_BUDGET, PANEL_WARN, READS_MAX, READ_CHANGES, READ_LISTS, READ_PANEL, SLIM_CUT, changedLists, changesArgs, changesInput, listCut, panelArgs, panelLists, readTaskLists } from "./tasklists.js";
@@ -222,4 +222,39 @@ test("a list still coming in parts after the most reads one call makes is named,
   expect(got.cut).toEqual([{ name: "a.json", folder: "/x/endless", why: "cut" }]);
   expect(got.lists[0].tasks.length).toBeGreaterThan(0);
   expect(await readTaskLists(async () => ({ code: 1, stdout: "" }))).toBe(null);
+});
+
+// dmalis/shepherdr#821: a done task keeps a light row in its list, its long texts in the archive beside it, and an
+// archived Done task leaves the list into its file there. The service still sees each task whole, and a file is read
+// again only once it changed.
+test("the service's read puts done and archived tasks back together from the archive", async () => {
+  const { h, dir } = home();
+  const arch = join(dir, ".archive", "busy");
+  mkdirSync(arch, { recursive: true });
+  writeFileSync(join(dir, "busy.json"), JSON.stringify({ folder: "/x/busy", tasks: [
+    { id: 1, title: "Working", state: "running", prompt: "go" },
+    { id: 2, title: "Done", state: "done", summary: "did it", in_archive: true },
+  ] }));
+  writeFileSync(join(arch, "2.json"), JSON.stringify({ id: 2, prompt, reviews: [{ round: 1 }], agents_md: "note" }));
+  writeFileSync(join(arch, "3.json"), JSON.stringify({ id: 3, title: "Old", state: "done", archived: 5, prompt: "old brief" }));
+  writeFileSync(join(arch, "4.json"), JSON.stringify({ id: 4, prompt: "a row's long texts, its row gone" }));
+  const first = await readTaskLists(run(h));
+  const [list] = first.lists;
+  expect(list.tasks.map((t) => t.id)).toEqual([1, 2, 3]);
+  expect(list.tasks[1]).toEqual({ id: 2, title: "Done", state: "done", summary: "did it", prompt, reviews: [{ round: 1 }] });
+  expect(list.tasks[2]).toEqual({ id: 3, title: "Old", state: "done", archived: 5, prompt: "old brief" });
+  // nothing changed: one line
+  const same = readChanges(h, first.files);
+  expect(same.length).toBeLessThan(100);
+  // the archived one changed (its file replaced): only it comes whole
+  writeFileSync(join(arch, "3.tmp"), JSON.stringify({ id: 3, title: "Old", state: "done", archived: 5, prompt: "old brief", summary: "later" }));
+  renameSync(join(arch, "3.tmp"), join(arch, "3.json"));
+  utimesSync(join(arch, "3.json"), new Date(), new Date(Date.now() + 5000));
+  utimesSync(arch, new Date(), new Date(Date.now() + 5000));
+  const out = readChanges(h, first.files);
+  expect(out).not.toContain("Сделай");
+  const next = changedLists(out, first.files);
+  expect(next.stale).toBe(false);
+  expect(next.lists[0].tasks[2].summary).toBe("later");
+  expect(next.lists[0].tasks[1]).toBe(list.tasks[1]);
 });

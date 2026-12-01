@@ -187,5 +187,18 @@ class Archive(unittest.TestCase):
         self.assertNotIn(self.old[0], self.live())
 
 
+class SameFieldsInTheService(unittest.TestCase):
+    def test_the_service_puts_back_the_same_fields(self):
+        """core/tasklists.js puts a done task back together with its own list of what is kept apart: the same as the
+        Store's, or the service would show a done task without some of its texts."""
+        import re
+        import sys
+        sys.path.insert(0, base.BIN)
+        from shepherdr_task.store import KEPT_APART
+        with open(os.path.join(base.ROOT, "core", "tasklists.js")) as f:
+            js = re.search(r"export const KEPT_APART = (\[[^\]]*\]);", f.read()).group(1)
+        self.assertEqual(json.loads(js), list(KEPT_APART))
+
+
 if __name__ == "__main__":
     unittest.main()

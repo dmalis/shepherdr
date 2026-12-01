@@ -134,6 +134,13 @@ export function panelLists(stdout, files = new Map()) {
 // over 128 KB: a list of ~10,000 tasks). Leaving the briefs out was turned down: the task page shows its brief
 // (Model.prompts), and a list of many small tasks passes the cap too. A file it can't read (cut, not JSON, can't be
 // opened) comes back named: listCut(). readTaskLists(run, files) -> { lists, files, cut } (null: couldn't be read).
+// dmalis/shepherdr#821: a done task's long texts live in the archive beside its list (.archive/<slug>/<id>.json), its
+// list keeps a light row ("in_archive"), and an archived Done task leaves the list whole, into its file there
+// (shepherdr-task's store.py, "the archive"). READ_CHANGES puts each back together, so the service sees every task
+// whole as before. A row's hash is taken with its archive file's stamp, and an archived task's from its file's
+// stamp alone, so a file is read only when it changed. KEPT_APART: keep equal to store.py's (test_task_archive checks).
+export const KEPT_APART = ["prompt", "reviews", "review_launches", "pr_body", "details", "shepherdr_update", "review_reviewer",
+  "vision_note", "brief_review", "agents_md", "pr_note"];
 export const CHANGES_DROP = ["agents_md", "pr_note"];
 export const CHANGES_BUDGET = 4 * 1024 * 1024;   // bytes of whole tasks per read: half herdr-core's 8 MiB, base64 or not
 export const CHANGES_MAX = 7 * 1024 * 1024;      // all of one read's output, whatever it holds
@@ -144,9 +151,22 @@ for a in sys.stdin.buffer.read().decode("utf-8", "replace").split("\\n"):
     p = a.split("\\t")
     if len(p) == 3:
         known[p[0]] = (p[1], set(p[2].split(",")) if p[2] else set())
-drop = set(${JSON.stringify(CHANGES_DROP)})
+drop, apart = set(${JSON.stringify(CHANGES_DROP)}), ${JSON.stringify(KEPT_APART)}
 budget, most, cut = ${CHANGES_BUDGET}, ${CHANGES_MAX}, ${TEXT_CUT}
 used, whole, written = 0, 0, 0
+def stamp_of(p):
+    try:
+        st = os.stat(p)
+    except OSError:
+        return ""
+    return "%d:%d" % (st.st_size, st.st_mtime_ns)
+def record(p, i):
+    try:
+        with open(p, "rb") as f:
+            r = json.loads(f.read().decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    return r if isinstance(r, dict) and r.get("id") == i else None
 def dump(t):
     return json.dumps(t, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8", "replace")
 def small(t):
@@ -163,7 +183,8 @@ for n in sorted(os.listdir(".")):
         st = os.stat(n)
         if not stat.S_ISREG(st.st_mode):
             continue
-        stamp = "%d:%d" % (st.st_size, st.st_mtime_ns)
+        arch = os.path.join(".archive", n[:-5])
+        stamp = "%d:%d" % (st.st_size, st.st_mtime_ns) + ("/" + stamp_of(arch) if os.path.isdir(arch) else "")
         was = known.get(n)
         if was and was[0] == stamp:
             body = "="
@@ -174,12 +195,42 @@ for n in sorted(os.listdir(".")):
             if not (isinstance(d, dict) and isinstance(d.get("folder"), str) and isinstance(d.get("tasks"), list)):
                 continue
             have = was[1] if was else set()
-            tasks = []
+            tasks, rows = [], []
             for t in d["tasks"]:
-                if isinstance(t, dict):
-                    t = {k: v for k, v in t.items() if k not in drop}
-                j = dump(t)
-                h = hashlib.sha1(j).hexdigest()[:12]
+                p = os.path.join(arch, "%s.json" % t.get("id")) if isinstance(t, dict) else ""
+                # a light row: hashed with its archive file's stamp, the file read only when that is new here
+                rows.append((t, p, t.pop("in_archive", None) and stamp_of(p)) if isinstance(t, dict) else (t, "", None))
+            ids = {t.get("id") for t, _, _ in rows if isinstance(t, dict)}
+            try:
+                names = sorted(os.listdir(arch))
+            except OSError:
+                names = []
+            for m in names:
+                i = int(m[:-5]) if m.endswith(".json") and m[:-5].isdigit() else None
+                if i is not None and i not in ids:
+                    # an archived task that left the list: known by its file's stamp alone
+                    rows.append((None, os.path.join(arch, m), stamp_of(os.path.join(arch, m))))
+            for t, p, fs in rows:
+                if t is None or fs:
+                    h = hashlib.sha1(dump(t if t is not None else {}) + b"@" + p.encode() + b"@" + fs.encode()).hexdigest()[:12]
+                    if h in have:
+                        tasks.append({"=": h})
+                        continue
+                    r = record(p, int(os.path.basename(p)[:-5]))
+                    if t is None:
+                        if not (r and r.get("archived") and isinstance(r.get("title"), str)):
+                            continue
+                        t = r
+                    elif r:
+                        t = dict(t, **{k: r[k] for k in apart if k in r and k not in t})
+                    if isinstance(t, dict):
+                        t = {k: v for k, v in t.items() if k not in drop}
+                    j = dump(t)
+                else:
+                    if isinstance(t, dict):
+                        t = {k: v for k, v in t.items() if k not in drop}
+                    j = dump(t)
+                    h = hashlib.sha1(j).hexdigest()[:12]
                 if h in have:
                     tasks.append({"=": h})
                 elif whole and used + len(j) > budget:
