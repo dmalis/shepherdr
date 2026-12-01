@@ -15759,6 +15759,22 @@ class ReadyAndPrFlow(unittest.TestCase):
         self.commands.cmd_ready(args)
         self.assertEqual(tied, [("done", True, True)])  # merged: its pull request's own description names its issue
 
+    def test_ready_keeps_the_tasks_issue_when_its_work_is_only_in_its_base(self):
+        # the final check: its work in main here, no pull request confirmed merged: the tie keeps the task's own issues,
+        # never an open pull request's description (merged=False)
+        for name in ("review_refusal", "find_proof", "watch_main", "update_main"):
+            self.patch(self.commands, name, lambda *a, **k: None)
+        self.patch(self.commands, "task_settings", lambda *a: [])
+        self.patch(self.commands, "finish", lambda s, t, **k: t.update(state="done"))
+        self.patch(self.commands, "in_base", lambda s, t: False)
+        self.patch(self.commands, "already_merged", lambda s, t: {})
+        self.task["pr"] = {"number": 12, "repo": "acme/shep"}
+        tied = []
+        self.patch(self.commands, "feedback_tie_at_ready", lambda s, t, merged=False: tied.append(merged))
+        self.commands.cmd_ready(self.args(summary="Done.", details=None, agents_md=None))
+        self.assertIn("already in", self.said[-1])
+        self.assertEqual(tied, [False])
+
     def test_ready_pushes_a_rebased_taken_branch(self):
         from shepherdr_task import github, launch
         wt = self.task["worktree"]

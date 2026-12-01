@@ -1025,7 +1025,9 @@ def cmd_ready(args):
                 watch_main(s, t, (gone.get("mergeCommit") or {}).get("oid"))
                 update_main(s, t)
             finish(s, t, even_if_busy=True)
-            saved.then.append(lambda: feedback_tie_at_ready(s, t, merged=True))
+            # merged: only a pull request confirmed merged here (gone); "its work is already in main" keeps the task's issues
+            pr_merged = bool(gone) and (t.get("pr") or {}).get("number") == gone.get("number")
+            saved.then.append(lambda: feedback_tie_at_ready(s, t, merged=pr_merged))
             v = view(s, t)
             how = f"pull request #{gone['number']} is merged" if gone else f"its work is already in {t.get('base') or 'main'}"
             say(args, v, f"{s.name(t)}: {how}; done.")

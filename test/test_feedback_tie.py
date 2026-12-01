@@ -247,7 +247,8 @@ class Tied(World):
         self.assertEqual(src.count("feedback_tie_at_ready("), 3)
         self.assertLess(src.index("raise Fail(refused)"), src.index("saved = AfterSave(open_store(args))"))
         self.assertLess(src.index("with saved as s:"), calls[0])
-        self.assertIn("merged=True", src[calls[0]:calls[0] + 80])
+        self.assertIn("merged=pr_merged", src[calls[0]:calls[0] + 80])  # the final check: a confirmed merged pull request only
+        self.assertIn("bool(gone) and", src[calls[0] - 200:calls[0]])
         merged, alone, pr = calls
         self.assertIn('t["merged"] = True', src[src.rindex("if gone is not None", 0, merged):merged])
         self.assertIn('t["closed_alone"] = now(), policy', src[src.rindex("if closes_alone", 0, alone):alone])
