@@ -55,6 +55,14 @@ EVERYWHERE = {"coordinator": {"agent": "claude", "model": "sonnet"},
               "agents": {"feedback": False}}
 
 
+def everywhere(reviewer, trust_codex=False):
+    """The settings file's Everywhere layer: the run's agents, and with `trust_codex` Settings › Agents › Trust task
+    folders on (agents.codex_trust_tasks, #784; off as shipped), so a Codex agent in a task's worktree starts trusted.
+    The run itself still never answers Codex's trust screen."""
+    agents = {**EVERYWHERE["agents"], **({"codex_trust_tasks": True} if trust_codex else {})}
+    return {**EVERYWHERE, "reviewer": dict(reviewer), "agents": agents}
+
+
 def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
@@ -72,9 +80,9 @@ def red_hold_built(tree=TREE):
 
 
 class Run:
-    def __init__(self, picked, out, keep=False, reviewer=None):
+    def __init__(self, picked, out, keep=False, reviewer=None, trust_codex=False):
         import throwaway
-        self.picked, self.out, self.keep = picked, out, keep
+        self.picked, self.out, self.keep, self.trust_codex = picked, out, keep, trust_codex
         self.reviewer = reviewer or dict(EVERYWHERE["reviewer"])   # one-reviewer setups' reviewer (--reviewer)
         self.svc = throwaway.Service(tree=TREE, jobs=False)
         self.repo = Scratch()
@@ -85,7 +93,7 @@ class Run:
         self.mine = []           # the current setup's folders (its clone, its tasks' worktrees): only its agents count
         self.notes = []          # run-wide findings: {what, evidence}
         self.results = []
-        self.settings = {"everywhere": {**EVERYWHERE, "reviewer": dict(self.reviewer)}, "repos": {}}
+        self.settings = {"everywhere": everywhere(self.reviewer, trust_codex), "repos": {}}
 
     # ---- the throwaway -----------------------------------------------------------------------------------------
     def task(self, folder, *args, timeout=120):
@@ -576,6 +584,10 @@ class Run:
             self.notes.append({"what": "The one-reviewer setups' reviewer was " + ":".join(
                 str(self.reviewer[k]) for k in ("agent", "model", "effort") if self.reviewer.get(k)) + " in this run",
                 "evidence": "--reviewer"})
+        if self.trust_codex:
+            self.notes.append({"what": "Settings › Agents › Trust task folders was on (Everywhere) in this run, so Codex "
+                                       "agents started in a task's worktree didn't stop on Codex's trust screen",
+                               "evidence": "--trust-codex"})
         self.write_settings()
         with self.svc:
             self.person = Person(self.svc.port, self.svc.token_file(), self.svc.app)
@@ -621,13 +633,15 @@ def main(argv=None):
     p.add_argument("--keep", action="store_true", help="keep the clones (the throwaway service always goes)")
     p.add_argument("--reviewer", type=reviewer_arg, metavar="AGENT:MODEL[:EFFORT]",
                    help="the one-reviewer setups' reviewer (default codex:gpt-6-luna:low)")
+    p.add_argument("--trust-codex", action="store_true",
+                   help="turn on Settings › Agents › Trust task folders (Everywhere), off as shipped")
     a = p.parse_args(argv)
     picked = setups.pick(a.setups)
 
     def stop(signum, frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
-    r = Run(picked, os.path.abspath(a.out), a.keep, a.reviewer)
+    r = Run(picked, os.path.abspath(a.out), a.keep, a.reviewer, a.trust_codex)
     try:
         r.go()
     finally:

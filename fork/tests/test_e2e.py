@@ -254,6 +254,16 @@ class Reading(unittest.TestCase):
             with self.assertRaises(Exception):
                 run.reviewer_arg(bad)
 
+    def test_trust_task_folders_is_off_unless_the_run_asks(self):
+        # Settings › Agents › Trust task folders, Everywhere's value (agents.codex_trust_tasks, #784): off as shipped
+        rv = {"agent": "codex", "model": "gpt-6-luna", "effort": "low"}
+        off, on = run.everywhere(rv), run.everywhere(rv, trust_codex=True)
+        self.assertNotIn("codex_trust_tasks", off["agents"])
+        self.assertIs(on["agents"]["codex_trust_tasks"], True)
+        self.assertEqual(on["reviewer"], rv)
+        self.assertIs(on["agents"]["feedback"], False)
+        self.assertNotIn("codex_trust_tasks", run.EVERYWHERE["agents"])
+
     def test_main_breaks_runs_once_the_red_hold_is_built(self):
         # slice 3a landed as shepherdr_task/main_breaks.py (#760): its hold's words there mean main-breaks runs
         with tempfile.TemporaryDirectory() as tree:

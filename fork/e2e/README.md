@@ -9,7 +9,13 @@ python3 fork/e2e/run.py                 # all six, in order
 python3 fork/e2e/run.py careful mvp     # some, by name
 python3 fork/e2e/run.py all --out <folder> --keep
 python3 fork/e2e/run.py careful --reviewer claude:sonnet   # another reviewer for the one-reviewer setups
+python3 fork/e2e/run.py careful --trust-codex              # with Settings › Agents › Trust task folders on
 ```
+
+Without `--trust-codex` the throwaway keeps Trust task folders off, as shipped, so a Codex reviewer stops on Codex's
+trust screen. With it, Everywhere's switch is on, as a person who turned it on runs it. The run never answers Codex's
+screen either way, and the report says when the switch was on. Two runs at once share the scratch repo and reset its
+main, so run one at a time.
 
 The report goes to `<out>/report.md` and `<out>/report.json`, and a proof page to `<out>/proof/index.html`. The
 default `<out>` is `fork/e2e/out/<time>`, which git ignores. The run exits 0 when no setup failed. A setup that can't
