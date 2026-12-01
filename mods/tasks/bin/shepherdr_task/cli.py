@@ -541,7 +541,7 @@ def main():
             "--task names (a hand-up: that task's wait is the person's now), reaches them; any other stays in the bell: "
             "alert \"Deploy is down\" --body \"why\". From no agent's terminal (a systemd or cron timer), it is this "
             "machine's own alert, in the bell only: the same title again updates it, --settled with its title clears it. "
-            "It runs as the machine's user: a root timer calls it via runuser -u <user> -- shepherdr-task alert …", id=False)
+            "It runs as the machine's user: a root timer calls it via runuser -u <user> -- ~<user>/.local/bin/shepherdr-task alert … (its full path: a timer's PATH is short)", id=False)
     c.add_argument("title", nargs="?", default="", help="what can't wait, a few words (for a hand-up: the one-line ask)")
     c.add_argument("--body", help="why, a line or two")
     c.add_argument("--task", action="append", help="the task it's about: hands its wait up to the person (repeat it for one "

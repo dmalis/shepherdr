@@ -25814,11 +25814,13 @@ class ProviderStopKept(unittest.TestCase):
         self.assertTrue(self.stored()["provider_stop"], "a Run now lifted the stop")
 
 
+
 class MachineAlert(unittest.TestCase):
     """dmalis/shepherdr#783: `shepherdr-task alert` from no agent's terminal (a systemd or cron timer) raises this
-    machine's own alert in the bell, on the scheduler's terminal as its memory guard's, instead of refusing; the same
-    title again updates it, --settled clears it, and --task, --wait and --ask still need a terminal. The real
-    shepherdr-task on a throwaway Shepherdr with the fake hc (test/harness.py)."""
+    machine's own alert in the bell instead of refusing: each title its own, on the scheduler's terminal (its label
+    shepherdr.machine-alerts, beside the memory guard's shepherdr.alert); the same title again updates it, --settled
+    clears it, and --task, --wait and --ask still need a terminal. The real shepherdr-task on a throwaway Shepherdr with
+    the fake hc (test/harness.py)."""
 
     def setUp(self):
         import harness
@@ -25835,45 +25837,55 @@ class MachineAlert(unittest.TestCase):
         """shepherdr-task as a timer runs it: no HC_TERMINAL_ID."""
         return self.th.ht("alert", *args)
 
-    def label(self):
-        v = (self.th.terminals()["shepherdr-automations"].get("labels") or {}).get("shepherdr.alert")
-        return json.loads(v) if v else None
+    def labels(self):
+        return self.th.terminals()["shepherdr-automations"].get("labels") or {}
+
+    def shown(self):
+        """The machine alerts the scheduler's terminal shows, by title."""
+        v = self.labels().get("shepherdr.machine-alerts")
+        return {a["title"]: a for a in json.loads(v)} if v else {}
 
     def test_no_terminal_raises_one_machine_alert(self):
         r = self.timer("Disk almost full", "--body", "91% used on /", "--json")
         self.assertEqual(r["code"], 0, r["err"] + r["out"])
-        a = self.label()
-        self.assertEqual((a["title"], a["body"], a["task"], a["ops"], a["about"]),
-                         ("Disk almost full", "91% used on /", "Build box", True, True))
+        a = self.shown()["Disk almost full"]
+        self.assertEqual((a["body"], a["task"], a["ops"], a["about"]), ("91% used on /", "Build box", True, True))
         self.assertEqual(json.loads(r["out"])["id"], a["id"])
         self.assertNotIn("HC_TERMINAL_ID", r["err"])
         labels = [c for c in self.th.calls() if c[:1] == ["label"]]
         self.assertEqual([x[1] for x in labels], ["shepherdr-automations"], "one alert, on the scheduler's terminal")
+        self.assertNotIn("shepherdr.alert", self.labels(), "the scheduler's own alert slot is left alone")
 
-    def test_the_same_title_updates_it(self):
+    def test_the_same_title_updates_it_and_each_title_is_its_own(self):
         self.assertEqual(self.timer("Disk almost full", "--body", "91% used on /")["code"], 0)
-        first = self.label()
+        first = self.shown()["Disk almost full"]
+        # another timer in between: another alert, beside it
+        self.assertEqual(self.timer("Updates waiting", "--body", "3 packages")["code"], 0)
         r = self.timer("Disk almost full", "--body", "95% used on /", "--json")
         self.assertEqual(r["code"], 0, r["err"])
-        again = self.label()
-        self.assertEqual((again["id"], again["body"]), (first["id"], "95% used on /"), "a second alert, not the same one")
         self.assertTrue(json.loads(r["out"])["updated"])
-        # another title is another alert
-        self.assertEqual(self.timer("Updates waiting", "--body", "3 packages")["code"], 0)
-        self.assertNotEqual(self.label()["id"], first["id"])
+        shown = self.shown()
+        self.assertEqual(sorted(shown), ["Disk almost full", "Updates waiting"])
+        self.assertEqual((shown["Disk almost full"]["id"], shown["Disk almost full"]["body"]), (first["id"], "95% used on /"),
+                         "a second disk alert, not the same one")
+        self.assertNotEqual(shown["Updates waiting"]["id"], first["id"])
+        # the same words again: nothing new
+        r = self.timer("Disk almost full", "--body", "95% used on /", "--json")
+        self.assertEqual((r["code"], json.loads(r["out"])["same"]), (0, True), r["err"])
 
-    def test_settled_clears_it_and_leaves_another_alone(self):
-        self.assertEqual(self.timer("Disk almost full", "--body", "91% used on /")["code"], 0)
-        r = self.timer("Disk almost full", "--settled", "--json")
-        self.assertEqual(r["code"], 0, r["err"])
-        self.assertEqual(json.loads(r["out"])["settled"], True)
-        self.assertIsNone(self.label())
-        # the memory guard's alert there is not this one: left alone
-        guard = {"id": "m1", "at": 1, "title": "Memory at 92%", "body": "…", "about": True, "task": "Build box"}
+    def test_settled_clears_its_own_and_leaves_the_others(self):
+        guard = {"id": "g1", "at": 1, "title": "Memory at 92%", "body": "…", "about": True, "task": "Build box"}
         self.th.hc("label", "shepherdr-automations", "shepherdr.alert=" + json.dumps(guard))
+        for t in ("Disk almost full", "Updates waiting"):
+            self.assertEqual(self.timer(t, "--body", "now")["code"], 0)
+        r = self.timer("Disk almost full", "--settled", "--json")
+        self.assertEqual((r["code"], json.loads(r["out"])["settled"]), (0, True), r["err"])
+        self.assertEqual(sorted(self.shown()), ["Updates waiting"])
+        self.assertEqual(json.loads(self.labels()["shepherdr.alert"]), guard, "the memory guard's alert stays")
         r = self.timer("Disk almost full", "--settled", "--json")
         self.assertEqual((r["code"], json.loads(r["out"])["settled"]), (0, False), r["err"])
-        self.assertEqual(self.label(), guard)
+        self.assertEqual(self.timer("Updates waiting", "--settled")["code"], 0)
+        self.assertNotIn("shepherdr.machine-alerts", self.labels(), "the last one cleared: no label")
 
     def test_task_wait_and_ask_still_need_a_terminal(self):
         r = self.timer("Approve?", "--task", "APP-1")
@@ -25885,13 +25897,26 @@ class MachineAlert(unittest.TestCase):
         r = self.timer("Ship it?", "--ask")
         self.assertNotEqual(r["code"], 0)
         self.assertIn("Only a space's Assistant asks the person this way", r["err"])
-        self.assertIsNone(self.label(), "a refused alert set nothing")
+        self.assertEqual(self.shown(), {}, "a refused alert set nothing")
 
-    def test_without_a_scheduler_it_says_so(self):
+    def test_a_machine_with_nothing_at_work_starts_its_scheduler(self):
+        """A linked machine with no tasks and no app runs no scheduler: a timer's alert starts one."""
         self.th.hc("kill", "shepherdr-automations")
-        r = self.timer("Disk almost full")
-        self.assertNotEqual(r["code"], 0)
-        self.assertIn("scheduler isn't running", r["err"])
+        r = self.timer("Disk almost full", "--body", "91% used on /")
+        self.assertEqual(r["code"], 0, r["err"])
+        runs = [c for c in self.th.calls() if c[:1] == ["run"] and "shepherdr-automations" in c]
+        self.assertEqual(len(runs), 1, self.th.calls())
+        self.assertEqual(runs[0][-1], "scheduler")
+        with open(os.path.join(self.th.store, ".machine-alerts.json")) as f:
+            self.assertEqual([a["title"] for a in json.load(f)], ["Disk almost full"])
+
+    def test_a_new_scheduler_shows_them_again(self):
+        self.assertEqual(self.timer("Disk almost full", "--body", "91% used on /")["code"], 0)
+        self.th.hc("label", "shepherdr-automations", "shepherdr.machine-alerts=")   # a new terminal: no labels
+        self.assertEqual(self.shown(), {})
+        r = self.th.ht("scheduler", "--once")
+        self.assertEqual(r["code"], 0, r["err"])
+        self.assertEqual(sorted(self.shown()), ["Disk almost full"])
 
     def test_never_from_another_user(self):
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mods", "tasks", "bin"))

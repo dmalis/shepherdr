@@ -25,6 +25,8 @@ type Out = {
   actions?: PushAction[]; answer?: { chat: string; question: string }; accept?: { task: string }; reply?: { chat: string; to?: string };
   /** #1545: Restart all, for the Assistants a restart of their machine left stopped (that alert's id) */
   restart?: { alert: string };
+  /** dmalis/shepherdr#783: a machine's own alert, standing until cleared (its bell row says Resolved then) */
+  stands?: true;
   /** fork #37: its words before the watch's cut, for the alerts list only (never sent) */
   full?: { title: string; body: string };
   /** dmalis/shepherdr#598: the task whose card keeps all of its words (the Assistant's, handed up): a watch's cut of
@@ -152,7 +154,7 @@ export function alertsOf(snap: any, said: (chat: string) => string | undefined =
   const agentAlert = (a: any) => now.set(`alert:${a.id}`, { title: a.title, body: a.body, tag: `alert:${a.id}`, topic: a.ops ? "ops" : "needs", ...(a.place ? { place: a.place, url: alertUrl({ place: a.place, task: a.task }) } : {}),
     ...(a.task && a.waits?.length ? { whole: wholeIn(snap, a.task) } : {}),
     ...((h) => (h ? { url: actionUrl(snap, h), action: h.id } : {}))(handUps.get(a.id)),
-    ...(a.restart ? { actions: [RESTART_ALL], restart: { alert: a.id } } : {}), ...(staleAlerts.has(a.id) || (a.notify && away(a)) ? held : a.notify ? {} : { muted: true as const }) });
+    ...(a.restart ? { actions: [RESTART_ALL], restart: { alert: a.id } } : {}), ...(a.stands ? { stands: true as const } : {}), ...(staleAlerts.has(a.id) || (a.notify && away(a)) ? held : a.notify ? {} : { muted: true as const }) });
   // fork Needs you 6b: a hand-up of waits is said once, by the waits' own action (above): its label isn't a second one
   for (const a of snap.alerts ?? []) if (!a.waits?.length) agentAlert(a);
   for (const a of staleAlerts.values()) if (!now.has(`alert:${a.id}`)) agentAlert(a);
@@ -220,6 +222,26 @@ export function schedulesFailed(snap: any): { key: string; title: string; body: 
   return out;
 }
 
+/** A terminal's alerts: its own (shepherdr.alert), then, on a machine's scheduler, that machine's own (dmalis/shepherdr#783:
+ *  shepherdr.machine-alerts, a list kept by shepherdr_task/machine_alert.py, each a warning for the bell only). */
+function labelledAlerts(k: any): any[] {
+  const out: any[] = [];
+  try { const a = JSON.parse(k?.labels?.["shepherdr.alert"] ?? "null"); if (a?.id) out.push(a); } catch {}
+  try {
+    const list = JSON.parse(k?.labels?.["shepherdr.machine-alerts"] ?? "null");
+    if (Array.isArray(list)) for (const a of list.slice(0, 20)) if (a?.id && a.title) out.push({ ...a, about: true, ops: true, stands: true });
+  } catch {}
+  return out;
+}
+
+/** dmalis/shepherdr#783: the machine a terminal is on, named as Settings and the sidebar name it (the snapshot's
+ *  machines), else as it said itself */
+function machineWho(snap: any, address: unknown, said: unknown) {
+  const addr = String(address ?? ""), on = addr.includes("/") ? addr.slice(0, addr.indexOf("/")) : null;
+  const m = (snap.machines ?? []).find((x: any) => (on ? x.machine === on && !x.here : x.here));
+  return String(m?.name || said || "This computer");
+}
+
 /**
  * The agents' own alerts (`shepherdr-task alert "<title>" --body "<why>"`: the core label shepherdr.alert = { id, at, title,
  * body, task?, about? } on the agent's terminal), as the window's toasts say them (lib/inbox.js agentAlerts): "<who> ·
@@ -227,12 +249,9 @@ export function schedulesFailed(snap: any): { key: string; title: string; body: 
  * task's agent or an alert about a task always; an Assistant's by its space's Notify). chatOf: a terminal's chat key.
  */
 export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (address: string) => string | null, home: string) {
-  const out: { id: string; at: number; title: string; what?: string; body: string; chat?: string; task?: string; place?: string; notify: boolean; ended?: true; machine?: string | null; memory?: true; restart?: true; ops?: true; waits?: string[] }[] = [];
+  const out: { id: string; at: number; title: string; what?: string; body: string; chat?: string; task?: string; place?: string; notify: boolean; ended?: true; machine?: string | null; memory?: true; restart?: true; ops?: true; stands?: true; waits?: string[] }[] = [];
   const all = [...terminals];
-  for (const k of all) {
-    let a: any = null;
-    try { a = JSON.parse(k?.labels?.["shepherdr.alert"] ?? "null"); } catch {}
-    if (!a?.id) continue;
+  for (const k of all) for (const a of labelledAlerts(k)) {
     const chat = chatOf(k.address) ?? undefined;
     const task = chat?.includes("/") ? snap.tasks?.find((t: any) => t.id === chat.slice(0, chat.lastIndexOf("/"))) : null;
     const coord = !task && chat ? snap.places?.find((p: any) => p.chat === chat) : null;
@@ -248,7 +267,7 @@ export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (addres
     const restart = Array.isArray(a.restart) && a.restart.length > 0;
     // dmalis/shepherdr#783: a machine's own alert (shepherdr-task alert from a timer, machine_alert.py), from that machine
     const own = a.ops === true;
-    const who = (of ? taskWho(snap, of.id) : "") || (restart || own ? String(a.task || "This computer") : k.labels?.["shepherdr.role"] === "coordinator" || coord ? T.assistantWho(coord?.name) : k.program?.name ?? "Agent");
+    const who = (of ? taskWho(snap, of.id) : "") || (own ? machineWho(snap, k.address, a.task) : restart ? String(a.task || "This computer") : k.labels?.["shepherdr.role"] === "coordinator" || coord ? T.assistantWho(coord?.name) : k.program?.name ?? "Agent");
     const place = of?.place ?? coord?.id;
     // fork Needs you 6b: an Assistant's own alert about no task stays in the bell (only a hand-up, --task, pings for
     // it); a task's agent's, one about a task, and any other helper's (a sign-in only the person can do) still reach them
@@ -264,7 +283,7 @@ export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (addres
     out.push({ id: String(a.id), at: Number(a.at) || 0, title: T.clip(fitWho(who, String(a.title ?? ""), 60), 60), what: T.clip(String(a.title ?? ""), 120), body: T.clip(String(a.body ?? ""), 300), ...(chat ? { chat } : {}), ...(of ? { task: of.id } : {}), ...(place ? { place } : {}), notify, ...(waits.length ? { waits } : {}),
       ...(ended ? { ended: true as const } : {}), ...(machine ? { machine } : {}), ...(memory ? { memory: true as const } : {}), ...(restart ? { restart: true as const } : {}),
       // fork Needs you 3/6: a machine's warning (memory, a restart), the bell only
-      ...(memory || restart || own ? { ops: true as const } : {}) });
+      ...(memory || restart || own ? { ops: true as const } : {}), ...(a.stands === true ? { stands: true as const } : {}) });
   }
   // Assistants here that their model's provider kept cutting off (shepherdr-task tick's .retries.json), once per cut, as
   // the window's (lib/inbox.js readRetries): "<who> · <why>", "Write to it to carry on, or restart it."

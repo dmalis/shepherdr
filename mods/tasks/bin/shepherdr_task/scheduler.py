@@ -15,7 +15,7 @@ def script_hash():
 SCHEDULER = "shepherdr-automations"
 
 
-def ensure_scheduler(quiet=False):
+def ensure_scheduler(quiet=False, want=False):
     """Keeps one scheduler on this machine while any folder has automations or tasks at work (it
     runs the queue and tells Assistants their tasks' news), and always on the machine that serves the web app
     (its home round tells Everything every machine's news: home.main_here): herdr-core runs it (hc run --keep) as
@@ -24,7 +24,8 @@ def ensure_scheduler(quiet=False):
                for p in store_files())
     if not need:
         from .home import main_here
-        need = main_here()
+        # want: dmalis/shepherdr#783, a machine's own alert (machine_alert.py) shows on its terminal
+        need = want or main_here()
     k = hc_json("get", SCHEDULER)
     ok = bool(k and k.get("state") == "live" and "scheduler" in " ".join((k.get("foreground") or {}).get("argv") or k.get("argv") or []))
     if ok or not need:

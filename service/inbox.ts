@@ -12,7 +12,7 @@ export const KEEP_MS = 7 * 24 * 3600_000;
 export const KEEP_MAX = 200;
 
 /** what an alert (service/push.ts alertsOf) gives its record */
-export type Made = { title: string; body: string; tag: string; topic: string; place?: string; url?: string; waits?: true; action?: string; full?: { title: string; body: string } };
+export type Made = { title: string; body: string; tag: string; topic: string; place?: string; url?: string; waits?: true; action?: string; full?: { title: string; body: string }; stands?: true };
 
 /** the task an alert opens: its link's task= */
 function taskOf(url: string | undefined) {
@@ -20,16 +20,21 @@ function taskOf(url: string | undefined) {
   try { return new URL(url, "http://x/").searchParams.get("task") ?? undefined; } catch { return undefined; }
 }
 
-/** dmalis/shepherdr#783: the newest row of `key` given new words: moved on top, at `at`, unread again. -> changed */
-function reworded(items: InboxItem[], key: string, a: Made, at: number) {
+const wordsOf = (a: Made) => [a.full?.title ?? a.title, a.full?.body ?? a.body];
+
+/** dmalis/shepherdr#783: a machine's warning said again (the same key), as its row: "same" (nothing new), "moved" (its
+ *  newest row in the new words: on top, at `at`, unread again), "gone" (new words, and its row is past the list's 7
+ *  days: a new row) */
+function reworded(items: InboxItem[], key: string, was: Made, a: Made, at: number): "same" | "moved" | "gone" {
+  const [title, body] = wordsOf(a);
   const i = items.findIndex((x) => (x.key ?? x.id) === key);
-  if (i < 0) return false;
-  const x = items[i], title = a.full?.title ?? a.title, body = a.full?.body ?? a.body;
-  if (x.title === title && x.body === body) return false;
+  if (i < 0) return wordsOf(was).join("\n") === `${title}\n${body}` ? "same" : "gone";
+  const x = items[i];
+  if (x.title === title && x.body === body) return "same";
   items.splice(i, 1);
   const { read: _read, ...rest } = x;
   items.unshift({ ...rest, at, title, body });
-  return true;
+  return "moved";
 }
 
 export class Inbox {
@@ -68,9 +73,11 @@ export class Inbox {
       // fork Needs you 4/6: the same key about another action (a new round) is new
       if (before.has(id) && (!a.action || !before.get(id)!.action || before.get(id)!.action === a.action)) {
         // dmalis/shepherdr#783: a machine's warning said again in new words (shepherdr-task alert, the same title) is
-        // that row, updated: on top again and unread, as GitHub's notifications do with a thread that moved on
-        if (a.topic === "ops" && reworded(this.items, id, a, at)) changed = true;
-        continue;
+        // that row, updated: on top again and unread, as GitHub's notifications do with a thread that moved on; one
+        // whose row the list no longer keeps is a new row
+        const r = a.topic === "ops" ? reworded(this.items, id, before.get(id)!, a, at) : "same";
+        if (r === "moved") changed = true;
+        if (r !== "gone") continue;
       }
       // still open from before (its machine was away a moment): the same alert, not a new one. fork Needs you 4/6: one
       // about another action under the same key (a task Ready again) closes the old row, and is a new one
@@ -82,7 +89,8 @@ export class Inbox {
       let row = `${id}@${at}`;
       for (let n = 2; this.items.some((x) => x.id === row); n++) row = `${id}@${at}.${n}`;
       this.items.unshift({ id: row, key: id, at, title: a.full?.title ?? a.title, body: a.full?.body ?? a.body, topic: a.topic, tag: a.tag, ...(a.place ? { place: a.place } : {}), ...(task ? { task } : {}),
-        ...(a.url ? { url: a.url } : {}), ...(a.waits ? { waits: true as const } : {}), ...(a.action ? { action: a.action } : {}) });
+        // dmalis/shepherdr#783: a machine's own alert stands until cleared: Resolved then, as one that waited on you
+        ...(a.url ? { url: a.url } : {}), ...(a.waits || a.stands ? { waits: true as const } : {}), ...(a.action ? { action: a.action } : {}) });
       changed = true;
     }
     for (const x of this.items) {
