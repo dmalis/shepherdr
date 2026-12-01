@@ -143,12 +143,13 @@ class WatchCheck(unittest.TestCase):
 
     def test_a_commit_whose_hash_holds_a_watched_number_does_not_name_it(self):
         """A short hash like 217e502 holds 502 as a digit run, but only a commit's subject and body name an issue.
-        The commit is found by trying messages until its hash has the run, so the test never rests on chance."""
+        The commit is found by trying commit times until its hash has the run, so the test never rests on chance; its
+        message stays free of digits, so only the hash could name an issue."""
         self.answers("eliasstravik/shepherdr", [])
         tree, parent = git(self.up, "rev-parse", "HEAD^{tree}"), git(self.up, "rev-parse", "HEAD")
-        who = "T <t@example.com> 1700000000 +0000"
         for n in range(1_000_000):
-            body = f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n\nTidy the docs, take {n}\n"
+            who = f"T <t@example.com> {1700000000 + n} +0000"
+            body = f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n\nTidy the docs\n"
             raw = f"commit {len(body)}\0{body}".encode()
             if re.search(r"(?<![0-9])502(?![0-9])", hashlib.sha1(raw).hexdigest()[:7]):
                 break
