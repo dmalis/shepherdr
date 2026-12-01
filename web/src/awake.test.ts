@@ -93,26 +93,36 @@ test('a lock let go by turning the switch off is not asked for again', async () 
   expect(held()).toBe(0)
 })
 
-test('a request refused for want of a tap is asked again on the next tap or key, and the switch says so meanwhile', async () => {
+test('a request refused for want of a tap is asked again on the next tap, or the next key', async () => {
   answer = 'NotAllowedError'
   setAwake(true)
   await tick()
   expect(held()).toBe(0)
-  expect(awakeNote()).toBe('Not on yet: this browser needs a tap first, anywhere in the app')
   answer = 'hold'
   events.get('pointerup')?.()
   await tick()
   expect(held()).toBe(1)
-  expect(awakeNote()).toBeNull()
-  // a key does it too
+  setAwake(false)
   answer = 'NotAllowedError'
-  asked.at(-1)!.drop()
+  setAwake(true)
   await tick()
   expect(held()).toBe(0)
   answer = 'hold'
   events.get('keydown')?.()
   await tick()
   expect(held()).toBe(1)
+  await fresh()
+})
+
+test('while it waits for a tap the switch says so, and the line goes once the tap holds it', async () => {
+  answer = 'NotAllowedError'
+  setAwake(true)
+  await tick()
+  expect(awakeNote()).toBe('Not on yet: this browser needs a tap first, anywhere in the app')
+  answer = 'hold'
+  events.get('pointerup')?.()
+  await tick()
+  expect(awakeNote()).toBeNull()
   await fresh()
 })
 
