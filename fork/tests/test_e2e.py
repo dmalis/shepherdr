@@ -64,6 +64,7 @@ class Judges(unittest.TestCase):
         self.assertFalse(setups.judge_two_reviewers(seen("two-reviewers", task="E-1", slots=passed, merged_at=9))[0])
         self.assertFalse(setups.judge_two_reviewers(seen("two-reviewers", task="E-1", slots=slots[:1], merged_at=9))[0])
         self.assertFalse(setups.judge_two_reviewers(seen("two-reviewers", task="E-1", slots=slots, stuck="x"))[0])
+        self.assertIn("never started", setups.judge_two_reviewers(seen("two-reviewers", task="E-1", last_state="todo"))[1])
 
     def test_main_breaks_not_run_is_neither_pass_nor_fail(self):
         self.assertIsNone(setups.judge_main_breaks(seen("main-breaks", not_run="slice 3a isn't built"))[0])
@@ -108,6 +109,12 @@ class Reading(unittest.TestCase):
         s = "▐▛███▜▌ Claude Code\n Sonnet\n❯ Please add\n─────\n ☐ Codex trust\n│ Let Codex trust it?\n❯ 1. Trust it\n  2. No\n"
         self.assertTrue(observe.blocked_head(s).startswith("☐ Codex trust Let Codex trust it?"))
 
+    def test_an_agents_own_menu_blocks_it_even_when_hc_says_done(self):
+        menu = ("● I added the task.\n  Teach auto mode about your environment?\n  ❯ Also scan shell history     on\n"
+                "    Continue\n  ↑/↓ to navigate · Space to toggle · Esc to cancel\n")
+        self.assertTrue(observe.menu_open(menu))
+        self.assertFalse(observe.menu_open("● Done.\n╭────╮\n│ > │\n╰────╯\n  ? for shortcuts\n"))
+
     def test_fingerprint_matches_the_same_question_asked_again(self):
         self.assertEqual(observe.fingerprint("Merge it on its own? (1)"), observe.fingerprint("merge it on its own?"))
         self.assertNotEqual(observe.fingerprint("Merge it?"), observe.fingerprint("Review it?"))
@@ -116,6 +123,10 @@ class Reading(unittest.TestCase):
         self.assertTrue(observe.waits_on_person({"state": "ready", "status_text": "Waits for your Accept"})[0])
         self.assertFalse(observe.waits_on_person({"state": "running", "status_text": "Working"})[0])
         self.assertTrue(observe.waits_on_person({"state": "ready", "needs": "accept"})[0])
+        held = observe.waits_on_person({"state": "ready", "status_text": "Ready",
+                                        "waits_why": "Ask me first: a reviewer named division."})
+        self.assertEqual(held, (True, "Ready · Ask me first: a reviewer named division."))
+        self.assertFalse(observe.waits_on_person({"state": "running", "status_text": "Working", "waits_why": "x"})[0])
         self.assertTrue(observe.WAITS_ON_GITHUB.search("Waiting for GitHub"))
         self.assertFalse(observe.WAITS_ON_GITHUB.search("Ready"))
 

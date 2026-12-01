@@ -98,6 +98,16 @@ def blocked_head(screen):
     return " ".join(pick)[:240]
 
 
+MENU_FOOTER = re.compile(r"(to navigate|Esc to cancel|Enter to (confirm|select))", re.I)
+
+
+def menu_open(screen):
+    """Whether an agent's own menu holds its screen (a Claude Code dialog's footer in its last lines), which hc can
+    still call done: a message sent then never reaches the agent."""
+    tail = [ln for ln in (screen or "").splitlines() if ln.strip()][-3:]
+    return any(MENU_FOOTER.search(ln) for ln in tail)
+
+
 TRUST_CARD = re.compile(r"trust (this|the) folder|trust screen|folder-trust", re.I)
 
 
@@ -140,9 +150,11 @@ WAITS_ON_GITHUB = re.compile(r"github|checks?\b|merging", re.I)   # a Ready card
 
 
 def waits_on_person(t):
-    """Whether a task read shows a wait on the person, and why (its status line), else (False, None)."""
-    text = " · ".join(str(x) for x in (t.get("status_text"), t.get("why"), t.get("needs")) if x)
-    if t.get("state") == "ready" and (t.get("needs") or PERSON_WORDS.search(text)):
+    """Whether a task read shows a wait on the person, and why (its status line), else (False, None). A Ready task's
+    waits_why is the hold its card shows (an Ask me first match, the vision file, Merge = ask)."""
+    text = " · ".join(str(x) for x in (t.get("status_text"), t.get("why"), t.get("needs"),
+                                        t.get("waits_why") if t.get("state") == "ready" else None) if x)
+    if t.get("state") == "ready" and (t.get("needs") or t.get("waits_why") or PERSON_WORDS.search(text)):
         return True, text
     if t.get("status") in ("needs", "needs_you", "waiting") and PERSON_WORDS.search(text):
         return True, text

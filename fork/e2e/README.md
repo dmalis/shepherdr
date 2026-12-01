@@ -59,6 +59,9 @@ Only through the service's API, the way the web app does:
   counts as a person action and is recorded as a problem;
 - it keeps the chat's open-on-a-page flag fresh.
 
+A wait's reason is what the task's card shows (its status, and a Ready task's hold, `waits_why`). An agent whose own
+menu holds its screen (a Claude Code dialog, which hc can still call done) counts as a wait on the person too.
+
 It never answers a permission card and never types into an agent's screen. The one exception is a folder-trust prompt
 on its own throwaway session, which it answers and records under "By hand".
 

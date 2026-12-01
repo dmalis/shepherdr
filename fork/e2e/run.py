@@ -215,7 +215,8 @@ class Run:
                 for q in o.questions:
                     if q.get("id") and not q.get("answer") and (not a or a.get("id") != q["id"]):
                         q["answer"] = "answered (the ask closed)"
-                waits, why = observe.waits_on_person(t)
+                # the card's why for a Ready task's hold (the service's waitsWhy) lives only in the store
+                waits, why = observe.waits_on_person({**t, "waits_why": raw.get("waits_why")})
                 ready_since = (ready_since or now) if t.get("state") == "ready" else None
                 if not waits and ready_since and now - ready_since > READY_IDLE_S and not raw.get("merged") \
                         and not observe.WAITS_ON_GITHUB.search(str(t.get("status_text") or "")):
@@ -376,9 +377,11 @@ class Run:
         it's no longer blocked. seen: {(address, fingerprint): its wait}."""
         blocked = set()
         for x in self.terminals():
-            if x.get("status") != "blocked":
+            if x.get("status") != "blocked" and not (x.get("agent") == "claude-code" and x.get("status") == "done"):
                 continue
             s = self.screen(x["address"])
+            if x.get("status") != "blocked" and not observe.menu_open(s):
+                continue   # an idle Claude Code at its prompt; a menu of its own (hc still says done) blocks it
             if observe.trust_prompt(s):
                 continue
             head = observe.blocked_head(s)

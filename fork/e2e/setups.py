@@ -75,6 +75,8 @@ def judge_ask_first(o):
 def judge_two_reviewers(o):
     if not o.task:
         return False, "no task was started from the ask"
+    if o.last_state == "todo":
+        return False, "its task never started, so no reviewer ran" + (f" ({o.stuck})" if o.stuck else "")
     missing = [s for s in o.slots if s.get("agent") == o.missing_agent]
     if not missing:
         return False, f"no slot was recorded for the unavailable reviewer ({o.missing_agent})"
