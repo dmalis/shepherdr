@@ -28,7 +28,7 @@ product call, a yes their switches ask for, a prompt to confirm, or a failure it
 - **Start card:** what the Assistant shows before work starts. **Hand-in:** what a task gives back when it's ready.
 - **Task page:** the view of one task, its agents and its questions. **Switch:** a setting the tool enforces.
 
-## Eight promises, in every project, with no switch
+## Nine promises, in every project, with no switch
 
 Each one says what happens when things go wrong, not only when they go right.
 1. **Work never stalls unseen.** Anything stopped, waiting, or silent for longer than its limit is shown, with since
@@ -52,6 +52,10 @@ Each one says what happens when things go wrong, not only when they go right.
    check that didn't run. Evidence a switch requires and the task lacks keeps it from done.
 8. **The developer's switches are law.** A setting the tool can't enforce is shown as advice, never as a switch. A
    switch that failed to apply is shown, not skipped.
+9. **Shepherdr always improves from what it finds.** Each friction, miss or finding becomes a fix in the tool, a
+   switch or a check, recorded where everyone sees it. A standing yes or rule the developer gives becomes a switch,
+   or an issue with its fix, never only an agent's memory. The same mistake twice becomes a check that makes it
+   impossible. What is found and not yet fixed stays listed as open, never only remembered.
 
 ## Switches
 
