@@ -51,7 +51,7 @@ function coreOver(store: string, path = process.env.PATH!) {
     call: async (method: string, p: any) => {
       if (method !== "machine.exec") return {};
       open++; core.most = Math.max(core.most, open);
-      const child = Bun.spawn(p.argv, { env: { HOME: store, PATH: path, SHEPHERDR_TASK_STORE: store }, stdout: "pipe" });
+      const child = Bun.spawn(p.argv, { env: { HOME: store, PATH: path, SHEPHERDR_TASK_STORE: store }, stdin: p.input ? Buffer.from(p.input, "base64") : "ignore", stdout: "pipe" });
       const out = Buffer.from(await new Response(child.stdout).arrayBuffer());
       const code = await child.exited;
       open--;
@@ -114,11 +114,38 @@ test("a busy repo's list over 8 MiB ties up no exec slots: later reads are one s
 test("a list that can't be read whole shows on the warnings line by its name and why, never as nothing", async () => {
   // without python3 on that machine the read is the files whole: herdr-core cuts it
   const bin = mkdtempSync(join(tmpdir(), "shep-bin-"));
-  for (const t of ["sh", "cat", "cut"]) symlinkSync(Bun.which(t)!, join(bin, t));
-  const store = storeWith({ "home-dev-busy-repo.json": busy });
-  const cut = await shown(coreOver(store, bin).hub);
-  expect(cut.warnings.map((w) => w.text)).toEqual(["busy-repo's task list can't be read: too big to read whole"]);
+  for (const t of ["sh", "cat", "cut", "wc"]) symlinkSync(Bun.which(t)!, join(bin, t));
+  // (it never reaches herdr-core's cap: the file that doesn't fit is named by its file, the ones after it still come)
+  const store = storeWith({ "home-dev-busy-repo.json": busy, "home-dev-small.json": { folder: "/home/dev/small", tasks: [{ id: 1, title: "Small one", state: "running" }] } });
+  const core = coreOver(store, bin);
+  const cut = await shown(core.hub);
+  expect(cut.warnings.map((w) => w.text)).toEqual(["home-dev-busy-repo's task list can't be read: too big to read whole"]);
+  expect(cut.rows.map((r) => r.title)).toEqual(["Small one"]);
+  expect(Math.max(...core.execs)).toBeLessThan(CAP);
   // a damaged file: named, with why
   const damaged = await shown(coreOver(storeWith({ "home-dev-small.json": "{ \"folder\": \"/home/dev/small\", \"tasks\": [" })).hub);
   expect(damaged.warnings.map((w) => w.text)).toEqual(["small's task list can't be read: its file isn't valid JSON"]);
+});
+
+// The review of #820's first fix: two ways one list could still hide every project on the machine.
+test("a list of 12,000 tasks read cold: every task shows, the other project's too (what was read before goes on stdin)", async () => {
+  const many = { folder: "/home/dev/many", tasks: Array.from({ length: 12_000 }, (_, i) => ({ id: i + 1, title: `M${i + 1}`, state: "done", prompt: "b".repeat(750) })) };
+  const core = coreOver(storeWith({ "home-dev-many.json": many, "home-dev-small.json": { folder: "/home/dev/small", tasks: [{ id: 1, title: "Small one", state: "running" }] } }));
+  const { rows, warnings } = await shown(core.hub);
+  expect(rows.filter((r) => r.folder === "/home/dev/many").length).toBe(12_000);
+  expect(rows.some((r) => r.title === "Small one")).toBe(true);
+  expect(warnings).toEqual([]);
+  expect(Math.max(...core.execs)).toBeLessThan(CAP);
+});
+
+test("one task bigger than herdr-core's cap: it shows with its brief cut, its list is named, the lists after it still show", async () => {
+  const huge = { folder: "/home/dev/huge", tasks: [{ id: 1, title: "Huge one", state: "done", prompt: "h".repeat(8.5 * 1024 * 1024) }, { id: 2, title: "Next to it", state: "done" }] };
+  const core = coreOver(storeWith({ "a-huge.json": huge, "b-small.json": { folder: "/home/dev/small", tasks: [{ id: 1, title: "Small one", state: "running" }] } }));
+  for (let i = 0; i < 2; i++) {
+    const { model, rows, warnings } = await shown(core.hub);
+    expect(rows.map((r) => r.title).sort()).toEqual(["Huge one", "Next to it", "Small one"]);
+    expect(model.prompts.get(rows.find((r) => r.title === "Huge one")?.key)!.length).toBeLessThan(100 * 1024);
+    expect(warnings.map((w) => w.text)).toEqual(["huge's task list: a task in it is too big to show whole"]);
+  }
+  expect(Math.max(...core.execs)).toBeLessThan(CAP);
 });

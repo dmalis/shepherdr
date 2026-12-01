@@ -57,13 +57,14 @@ export function onMachine(address: unknown, machine?: string | null) {
 
 /** Runs a command on a machine through herdr-core (null: here). Output comes back base64; truncated: herdr-core cut
  *  the output at its cap (8 MiB). */
-export async function exec(hub: Hub, argv: string[], on: string | null = null, timeout = 60) {
-  const r = await hub.call<{ code: number; stdout: string; stderr: string; truncated?: boolean }>("machine.exec", { argv, ...(on ? { on } : {}), timeout }, (timeout + 5) * 1000);
+export async function exec(hub: Hub, argv: string[], on: string | null = null, timeout = 60, input?: string) {
+  const r = await hub.call<{ code: number; stdout: string; stderr: string; truncated?: boolean }>("machine.exec",
+    { argv, ...(on ? { on } : {}), timeout, ...(input !== undefined ? { input: Buffer.from(input, "utf8").toString("base64") } : {}) }, (timeout + 5) * 1000);
   const text = (b: string) => Buffer.from(b ?? "", "base64").toString("utf8");
   return { code: r.code, stdout: text(r.stdout), stderr: text(r.stderr), ...(r.truncated ? { truncated: true } : {}) };
 }
 
-export const sh = (hub: Hub, script: string, args: string[], on: string | null) => exec(hub, ["sh", "-c", script, ...args], on);
+export const sh = (hub: Hub, script: string, args: string[], on: string | null, input?: string) => exec(hub, ["sh", "-c", script, ...args], on, 60, input);
 
 type List = any;
 /** a warnings-line entry (Snapshot["warnings"]) */
@@ -335,7 +336,7 @@ export class Model {
   }
   private async readOnce(m: string | null): Promise<void> {
     try {
-      const got = await readTaskLists((script: string, args: string[]) => sh(this.hub, script, args, m), this.files.get(m));
+      const got = await readTaskLists((script: string, args: string[], input: string) => sh(this.hub, script, args, m, input), this.files.get(m));
       if (!got) { if (m) this.unread.add(m); return; }
       this.files.set(m, got.files);
       this.cut.set(m, got.cut);

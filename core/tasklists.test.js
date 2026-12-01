@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CHANGES_BUDGET, PANEL_WARN, READS_MAX, READ_CHANGES, READ_LISTS, READ_PANEL, SLIM_CUT, changedLists, changesArgs, listCut, panelArgs, panelLists, readTaskLists } from "./tasklists.js";
+import { CHANGES_BUDGET, PANEL_WARN, READS_MAX, READ_CHANGES, READ_LISTS, READ_PANEL, SLIM_CUT, changedLists, changesArgs, changesInput, listCut, panelArgs, panelLists, readTaskLists } from "./tasklists.js";
 
 // #1175: the panels read every list through one exec, which Herdr cuts at 8 MiB (and the window's runtime gave up on
 // a 6 MiB string): a busy list of archived tasks with their whole prompts left the Tasks panel empty, saying nothing.
@@ -83,13 +83,13 @@ test("a read near what Herdr passes back says so", () => {
 
 // #1468: the service read every list whole every 10 s, megabytes over a home connection. It reads only what changed.
 const readChanges = (h, files, path = process.env.PATH) =>
-  Bun.spawnSync(["sh", "-c", READ_CHANGES, ...changesArgs(files)], { env: { HOME: h, PATH: path } }).stdout.toString();
+  Bun.spawnSync(["sh", "-c", READ_CHANGES, ...changesArgs()], { env: { HOME: h, PATH: path }, stdin: Buffer.from(changesInput(files)) }).stdout.toString();
 
 // readTaskLists() as the service runs it: each read through herdr-core, which cuts its output at 8 MiB
 const CAP = 8 * 1024 * 1024;
 const sizes = [];
-const run = (h, path = process.env.PATH) => async (script, args) => {
-  const out = Buffer.from(Bun.spawnSync(["sh", "-c", script, ...args], { env: { HOME: h, PATH: path } }).stdout);
+const run = (h, path = process.env.PATH) => async (script, args, input) => {
+  const out = Buffer.from(Bun.spawnSync(["sh", "-c", script, ...args], { env: { HOME: h, PATH: path }, stdin: Buffer.from(input ?? "") }).stdout);
   sizes.push(out.length);
   return { code: 0, stdout: out.subarray(0, CAP).toString("utf8"), ...(out.length > CAP ? { truncated: true } : {}) };
 };
