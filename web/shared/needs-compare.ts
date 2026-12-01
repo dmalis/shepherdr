@@ -3,16 +3,17 @@
 // count and the Tasks panel's Needs you group read them) beside Needs' (web/shared/needs.ts) for one snapshot, and
 // names the fix behind each place they differ. A difference with no name is a silent change: its test fails.
 // Nothing in the app reads this; step 2 moves the readers once the two agree but for these fixes.
-import { attentionOf, withActions, yours } from './attention.ts'
+import { attentionOf, taskAlerts, withActions, yours } from './attention.ts'
 import { needsYou, tasksNeedingYou, type Scope } from './needs.ts'
 import type { Snapshot } from './types.ts'
-import { isEverything, taskGroup, taskInSpace } from './view.ts'
+import { isEverything, nowGroups, taskInSpace } from './view.ts'
 
 /** each place Needs answers differently from today, on purpose, and why */
 export const FIXES = {
   'words-raise-nothing': "An Assistant's plain words raise no need and no red dot; its question card does (Feedback d712b176f6)",
   'task-row-follows-its-need': 'A task a need of yours holds is under Needs you, whatever else leads its row (Feedback 9376c683d3)',
   'one-cause-counts-once': 'One hand-up over several tasks counts once, not once per task (deep-modules.md, decision 9)',
+  'each-hold-its-own-need': "Each hold on a task waiting for the person's Accept is its own need: a vision hold and a proof hold on one head are two (deep-modules.md, \"The record\")",
 } as const
 export type Fix = keyof typeof FIXES
 
@@ -42,10 +43,11 @@ const tally = (ids: string[]) => ids.reduce((m, id) => m.set(id, (m.get(id) ?? 0
 export function compareWithToday(snap: CompareSnap, scope: Pick<Scope, 'place'> = {}, now = Date.now()): Comparison {
   const att = attentionOf(snap, now)
   const place = scope.place && !isEverything(snap, scope.place) ? scope.place : undefined
-  // today: the red count's units (web/shared/view.ts needsCount) and the Needs you group's tasks (taskGroup, as the
-  // Tasks panel's nowGroups reads each task's lead action)
+  // today: the red count's units (web/shared/view.ts needsCount) and the Needs you group's tasks, as the Tasks panel
+  // groups them (web/plugins/tasks/client.tsx: nowGroups over each task's lead action, with its standing alerts)
   const todayUnits = yours(snap, place, now)
-  const todayTasks = withActions(snap, att).tasks.filter((t) => (!place || taskInSpace(t, place)) && ['ask', 'ready'].includes(taskGroup(t))).map((t) => t.id)
+  const listed = withActions(snap, att).tasks.filter((t) => !place || taskInSpace(t, place))
+  const todayTasks = nowGroups(listed, taskAlerts(snap, now)).find((g) => g.name === 'Needs you')!.tasks.map((t) => t.id)
   const mine = needsYou(snap, { place }, now)
   const needsTasks = [...tasksNeedingYou(snap, { place }, now)]
 
@@ -57,6 +59,7 @@ export function compareWithToday(snap: CompareSnap, scope: Pick<Scope, 'place'> 
     const a = att.actions.find((x) => x.id === key)
     const fix: Fix | null = a?.kind === 'chat' && a.plain && needs === 0 ? 'words-raise-nothing'
       : (a?.tasks?.length ?? 0) > 1 && today === a!.tasks!.filter((id) => !place || snap.tasks.some((x) => x.id === id && taskInSpace(x, place))).length && needs === 1 ? 'one-cause-counts-once'
+      : key.startsWith('hold:') && today === 0 && needs === 1 && att.actions.some((x) => x.kind === 'review' && x.task === key.split(':')[2]) ? 'each-hold-its-own-need'
       : null
     differences.push({ kind: 'count', key, today, needs, fix })
   }

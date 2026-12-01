@@ -13,14 +13,17 @@
 // red counts in a step that must change none but its named fixes.
 import RULE from './needs-rule.json'
 import { attentionOf, holds, inScope, type Action } from './attention.ts'
+import { DECIDES_DEFAULT, type Decides } from './decides.ts'
+import { BAN_DEFAULT, NOT_GREEN_DEFAULT, type BanRisk, type NotGreen } from './landing.ts'
 import type { Snapshot, Task } from './types.ts'
+import { isEverything, schedulesOf, taskInSpace } from './view.ts'
 
 /** where a need comes from: a closed list (deep-modules.md, "The record", `source`) */
 export const SOURCES = ['prompt', 'hands', 'ask', 'wait', 'hand-up', 'review', 'hold', 'override', 'alert', 'triage', 'schedule', 'machine', 'chat', 'message', 'stall'] as const
 export type Source = (typeof SOURCES)[number]
 
 /** what a `hold` holds for: each its own need, so a vision hold and a proof hold on one head are two */
-export const HOLDS = ['vision', 'ask-first', 'ban-risk', 'proof', 'merge-accept', 'on-hold', 'review-refused', 'review-skipped', 'review-without', 'review-not-green', 'base-moved', 'main-red', 'launch'] as const
+export const HOLDS = ['vision', 'ask-first', 'ban-risk', 'proof', 'merge-accept', 'on-hold', 'review-refused', 'review-skipped', 'review-without', 'review-not-green', 'base-moved', 'main-red', 'launch', 'queue-unsure'] as const
 export type Hold = (typeof HOLDS)[number]
 
 /** why a need that would be the Assistant's is the person's (the rule's row 2): the Assistant handed it up (or asked
@@ -39,11 +42,12 @@ export interface RuleFacts {
   up?: Up
   /** a decision (a guidance ask is not one: it stays the Assistant's, who_decides.py) */
   decision?: boolean
-  /** Who decides for its repo (tasks.decides) */
-  decides?: 'you' | 'assistant'
-  /** the Ban risk switch (tasks.ban_risk) and When review isn't fully green (tasks.review_not_green), as saved */
-  banRisk?: 'ask' | 'decides' | 'off'
-  reviewNotGreen?: 'ask' | 'decides' | 'merge'
+  /** Who decides for its repo (tasks.decides), as saved; none: its default, the person (web/shared/decides.ts) */
+  decides?: Decides
+  /** the Ban risk switch (tasks.ban_risk) and When review isn't fully green (tasks.review_not_green), as saved; none:
+   *  each switch's own default (web/shared/landing.ts) */
+  banRisk?: BanRisk
+  reviewNotGreen?: NotGreen
 }
 
 export interface Ruled {
@@ -54,6 +58,7 @@ export interface Ruled {
 }
 
 type Row = Ruled['row']
+const personDecides = (f: RuleFacts) => (f.decides ?? DECIDES_DEFAULT) === 'person'
 const ROWS: Record<Row, Omit<Ruled, 'row'>> = { 1: { level: 2, owner: 'person' }, 2: { level: 2, owner: 'person' }, 3: { level: 2, owner: 'person' }, 4: { level: 1, owner: 'assistant' } }
 const decided = (row: Row): Ruled => ({ row, ...ROWS[row] })
 const row1 = RULE.rows['1'] as { sources: string[]; holds: string[] }
@@ -67,18 +72,17 @@ const switches = RULE.switches as Record<string, Record<string, number | null | 
 export function rule(f: RuleFacts): Ruled | null {
   const sw = f.source === 'hold' && f.hold ? switches[f.hold] : undefined
   if (sw) {
-    // a hold that follows a switch: read as saved; none saved reads as Ask me, so nothing that may need the person
-    // is hidden
-    const value = f.hold === 'ban-risk' ? f.banRisk ?? 'ask' : f.reviewNotGreen ?? 'ask'
+    // a hold that follows a switch: read as saved, else as that switch's own default
+    const value = f.hold === 'ban-risk' ? f.banRisk ?? BAN_DEFAULT : f.reviewNotGreen ?? NOT_GREEN_DEFAULT
     const to = sw[value]
     if (to === null || to === undefined) return null
     if (to === 1) return decided(1)
-    if (to === 3) return f.decides === 'you' ? decided(3) : f.up && row2.up.includes(f.up) ? decided(2) : decided(4)
-    return f.up && row2.up.includes(f.up) ? decided(2) : decided(4)
+    if (f.up && row2.up.includes(f.up)) return decided(2)
+    return to === 3 && personDecides(f) ? decided(3) : decided(4)
   }
   if (f.source === 'hold' ? !!f.hold && row1.holds.includes(f.hold) : row1.sources.includes(f.source)) return decided(1)
   if (f.up && row2.up.includes(f.up)) return decided(2)
-  if (f.decision && f.decides === 'you') return decided(3)
+  if (f.decision && personDecides(f)) return decided(3)
   return decided(4)
 }
 
@@ -119,20 +123,33 @@ const CLOSES: Record<Source, string> = {
   wait: "the wait's generation moves on", 'hand-up': 'the Assistant takes it back or it is answered', review: 'the reviewer runs again or is waived',
   hold: 'the task leaves the hold', override: 'the setting is set, or its task is done', alert: 'its alert ends',
   triage: 'the card is answered or its text changes', schedule: 'the schedule runs again', machine: 'the machine is back',
-  chat: "the Assistant's prompt leaves its screen", message: 'the message is delivered', stall: 'the agent moves again',
+  chat: 'the Assistant runs again and waits on nothing', message: 'the message is delivered', stall: 'the agent moves again',
+}
+
+/** the holds a Ready task (or one On hold) waits on the person's Accept for, each its own need, in today's order of
+ *  its card: the first keeps today's action id. None named: Ready waiting for their Accept */
+function holdsOf(t: Task | undefined): Hold[] {
+  if (!t) return ['merge-accept']
+  if (t.settings?.onHold && t.status !== 'ready') return ['on-hold']
+  const h = t.settings?.holds
+  const out: Hold[] = [...(t.visionHeld || h?.vision ? ['vision' as const] : []), ...(h?.proof ? ['proof' as const] : []), ...(h?.risk ? ['ban-risk' as const] : [])]
+  return out.length ? out : ['merge-accept']
 }
 
 /** the facts today's action gives the rule, or null when it is no need (a chat's ask read off its words) */
 function factsOf(a: Action, t: Task | undefined): RuleFacts | null {
   switch (a.kind) {
     case 'prompt':
+      // a space's Assistant stopped or blocked with no card (service/compat.ts makes it an 'attention' need of its
+      // chat): its own terminal, not a prompt that leaves a screen
+      if (!a.task && a.need?.id === 'attention') return { source: 'chat' }
       return { source: a.id.startsWith('hands:') ? 'hands' : 'prompt' }
     case 'question':
       // a settings request only the person may confirm, else a question card asked while its chat carries on
       return { source: a.id.startsWith('override:') ? 'override' : 'prompt' }
     case 'review':
-      // On hold for their Accept, held for a change to the vision file, else Ready waiting for their Accept
-      return { source: 'hold', hold: t?.settings?.onHold && t.status !== 'ready' ? 'on-hold' : t?.visionHeld ? 'vision' : 'merge-accept' }
+      // On hold for their Accept, its first hold (the rest are records of their own, below), else Ready waiting
+      return { source: 'hold', hold: holdsOf(t)[0]! }
     case 'alert':
       // an agent's own alert about a task reaches the person at once (shepherdr-task alert): a hand-up, kept from today
       return { source: 'alert', up: 'asked' }
@@ -144,7 +161,7 @@ function factsOf(a: Action, t: Task | undefined): RuleFacts | null {
       return a.plain ? null : { source: 'chat' }
     case 'triage':
       // Triage holds a card only when its setting leaves the yes to the person
-      return { source: 'triage', decision: true, decides: 'you' }
+      return { source: 'triage', decision: true, decides: 'person' }
     case 'ask':
       // the Assistant's own question card: the Assistant handing it to the person
       return { source: 'ask', up: 'asked' }
@@ -161,6 +178,9 @@ function bypassing(t: Task, stale: string | undefined): { facts: RuleFacts; need
   const chat = t.agent?.chat ?? `${t.id}/worker`
   const at = (n?: number) => n ?? t.needsAt ?? t.at ?? 0
   const st = stale ? { stale } : {}
+  // an earlier merge-queue entry nobody has checked on GitHub yet (#576): quiet, the Assistant's
+  if (t.queueUnsure)
+    out.push({ facts: { source: 'hold', hold: 'queue-unsure' }, need: { id: `hold:queue-unsure:${t.id}`, source: 'hold', hold: 'queue-unsure', task: t.id, place: t.place, chat, why: 'An earlier merge queue entry may still be active', since: at(), card: null, ...st } })
   // its merge waits while its base branch is red (#760)
   if (t.baseWait)
     out.push({ facts: { source: 'hold', hold: 'main-red' }, need: { id: `hold:main-red:${t.id}:${at(t.baseWait.since)}`, source: 'hold', hold: 'main-red', task: t.id, place: t.place, chat, why: t.baseWait.line, since: at(t.baseWait.since), card: null, ...st } })
@@ -194,11 +214,23 @@ export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): N
   for (const t of snap.tasks) {
     if (!open(t)) continue
     const stale = out.find((n) => n.task === t.id && n.stale)?.stale
-    for (const { facts, need } of bypassing(t, stale)) {
+    const extra = bypassing(t, stale)
+    // a task waiting on the person's Accept for several holds: each after the first is a need of its own, so a
+    // vision hold and a proof hold on one head are two (fork/specs/deep-modules.md, "The record", id)
+    const lead = out.find((n) => n.task === t.id && n.source === 'hold' && n.id.startsWith('review:'))
+    if (lead)
+      for (const hold of holdsOf(t).slice(1))
+        extra.push({ facts: { source: 'hold', hold, ...(hold === 'ban-risk' ? { up: 'asked' as const } : {}) }, need: { id: `hold:${hold}:${t.id}:${lead.since}`, source: 'hold', hold, task: t.id, place: t.place, chat: lead.chat, why: lead.why, since: lead.since, card: lead.card, ...(stale ? { stale } : {}) } })
+    for (const { facts, need } of extra) {
       const r = rule(facts)
       if (r) out.push({ ...need, ...r, closes: need.hold ? CLOSES.hold : CLOSES[need.source], count: 1 })
     }
   }
+  // a schedule its provider stopped (its plan's limit, a sign-out, a refusal; #754): it starts nothing until the
+  // person's Resume. Quiet, as today (its Schedules row says it)
+  for (const sc of schedulesOf(snap as Snapshot))
+    if (sc.stop)
+      out.push({ id: `schedule:${sc.id}:${sc.stop.at}`, source: 'schedule', place: sc.place, ...rule({ source: 'schedule' })!, why: sc.stop.why || 'Its provider stopped it', since: sc.stop.at, closes: CLOSES.schedule, card: null, count: 1 })
   out.sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   return out.filter((n) => inScope(snap, n as unknown as Action, scope.place) && (!scope.task || holds(n, scope.task)))
 }
@@ -207,7 +239,11 @@ export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): N
 export const needsYou = (snap: NeedsSnap, scope: Scope = {}, now = Date.now()) => needsOf(snap, scope, now).filter((n) => n.level === 2)
 
 /** the tasks a need of the person's holds: each has a row under Needs you, whatever else leads it (Feedback
- *  9376c683d3) */
+ *  9376c683d3). In a space, only that space's tasks: one hand-up over tasks of two spaces lists each in its own */
 export function tasksNeedingYou(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): Set<string> {
-  return new Set(needsYou(snap, scope, now).flatMap((n) => n.tasks ?? (n.task ? [n.task] : [])))
+  const tasks = new Map((snap.tasks ?? []).map((t) => [t.id, t]))
+  const all = !scope.place || isEverything(snap as Snapshot, scope.place)
+  return new Set(needsYou(snap, scope, now).flatMap((n) => n.tasks ?? (n.task ? [n.task] : []))
+    .filter((id) => all || (tasks.has(id) && taskInSpace(tasks.get(id)!, scope.place!))))
 }
+

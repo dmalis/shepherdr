@@ -39,9 +39,11 @@ describe('the rule: one table, settings to owner and level', () => {
     ['a wait no source says whose', { source: 'wait', up: 'unclaimed' }, 2],
     ["the Assistant's own question card", { source: 'ask', up: 'asked' }, 2],
     // row 3: a decision the settings leave to the person; a guidance ask is not one
-    ['a decision under Who decides = you', { source: 'triage', decision: true, decides: 'you' }, 3],
+    ['a decision under Who decides = you', { source: 'triage', decision: true, decides: 'person' }, 3],
     ['a decision under Who decides = Assistant', { source: 'triage', decision: true, decides: 'assistant' }, 4],
-    ['a guidance ask under Who decides = you', { source: 'wait', decision: false, decides: 'you' }, 4],
+    ['a guidance ask under Who decides = you', { source: 'wait', decision: false, decides: 'person' }, 4],
+    // Who decides never saved is its default, the person (web/shared/decides.ts)
+    ['a decision with Who decides never saved', { source: 'triage', decision: true }, 3],
     // quiet holds never reach the person by themselves
     ['a red main', { source: 'hold', hold: 'main-red' }, 4],
     ['a moved base', { source: 'hold', hold: 'base-moved' }, 4],
@@ -56,9 +58,12 @@ describe('the rule: one table, settings to owner and level', () => {
     ['ban risk Off', { source: 'hold', hold: 'ban-risk', banRisk: 'off' }, null],
     // When review isn't fully green follows its switch; the three other review holds follow none
     ['review not green at Ask me', { source: 'hold', hold: 'review-not-green', reviewNotGreen: 'ask' }, 1],
-    ['review not green, Decides, Who decides = you', { source: 'hold', hold: 'review-not-green', reviewNotGreen: 'decides', decides: 'you' }, 3],
+    ['review not green, Decides, Who decides = you', { source: 'hold', hold: 'review-not-green', reviewNotGreen: 'decides', decides: 'person' }, 3],
     ['review not green, Decides, Who decides = Assistant', { source: 'hold', hold: 'review-not-green', reviewNotGreen: 'decides', decides: 'assistant' }, 4],
     ['review not green at Merge anyway', { source: 'hold', hold: 'review-not-green', reviewNotGreen: 'merge' }, null],
+    // never saved: the switch's default is Shepherdr decides (web/shared/landing.ts), so the Assistant's
+    ['review not green never saved, Who decides = Assistant', { source: 'hold', hold: 'review-not-green', decides: 'assistant' }, 4],
+    ['review not green never saved, Who decides never saved', { source: 'hold', hold: 'review-not-green' }, 3],
     ['a refused reviewer at Merge anyway', { source: 'hold', hold: 'review-refused', reviewNotGreen: 'merge' }, 1],
     ['a skipped reviewer at Merge anyway', { source: 'hold', hold: 'review-skipped', reviewNotGreen: 'merge' }, 1],
     ['a hand-in without review at Merge anyway', { source: 'hold', hold: 'review-without', reviewNotGreen: 'merge' }, 1],
@@ -200,6 +205,44 @@ describe("the demo's days: Needs' counts differ from today's only by named fixes
       const held = tasksNeedingYou(s, {}, now)
       for (const n of needsYou(s, {}, now)) expect(n.task ? held.has(n.task) : !!n.chat).toBe(true)
     })
+})
+
+describe("round 1's findings, as cases", () => {
+  test('one hand-up over tasks of two spaces lists each task only in its own space', () => {
+    const up = { at: T0, what: 'Which database for both?', lead: 'w1' }
+    const s = snapOf({ places: [place(), place({ id: 'docs', chat: 'docs/assistant' })],
+      tasks: [task('A', { status: 'need', wait: wait('w1', { up }) }), task('B', { status: 'need', place: 'docs', wait: wait('w2', { up }) })], needs: [inferred('A'), { ...inferred('B'), place: 'docs' }] })
+    expect([...tasksNeedingYou(s, { place: 'shop' }, NOW)]).toEqual(['A'])
+    expect([...tasksNeedingYou(s, { place: 'docs' }, NOW)]).toEqual(['B'])
+    expect([...tasksNeedingYou(s, {}, NOW)]).toEqual(['A', 'B'])
+    // in one space, today counts it once there too: no difference
+    expect(compareWithToday(s, { place: 'shop' }, NOW).differences).toEqual([])
+  })
+
+  test('a vision hold and a proof hold on one Ready head are two needs of the person\'s', () => {
+    const t = task('A', { status: 'ready', needsAt: T0, visionHeld: { head: 'h', base: 'b' }, settings: { holds: { vision: 'VISION.md changed', proof: true } } as Task['settings'] })
+    const s = snapOf({ tasks: [t] })
+    expect(needsYou(s, {}, NOW).map((n) => [n.id, n.hold])).toEqual([['hold:proof:A:1000000000', 'proof'], ['review:A:1000000000', 'vision']])
+    expect(compareWithToday(s, {}, NOW).differences).toEqual([{ kind: 'count', key: 'hold:proof:A:1000000000', today: 0, needs: 1, fix: 'each-hold-its-own-need' }])
+    // a proof hold alone keeps today's id, under its own reason
+    const proof = snapOf({ tasks: [task('A', { status: 'ready', needsAt: T0, settings: { holds: { proof: true } } as Task['settings'] })] })
+    expect(needsYou(proof, {}, NOW).map((n) => [n.id, n.hold])).toEqual([['review:A:1000000000', 'proof']])
+  })
+
+  test('an earlier merge-queue entry and a stopped schedule are quiet needs', () => {
+    const s = snapOf({ tasks: [task('A', { queueUnsure: true })],
+      automations: { shop: [{ name: 'Nightly', place: 'shop', stop: { at: T0, limit: true, why: 'Out of allowance' } }] } as unknown as Snapshot['automations'] })
+    expect(needsOf(s, {}, NOW).map((n) => [n.id, n.source, n.hold ?? null, n.level])).toEqual([
+      ['hold:queue-unsure:A', 'hold', 'queue-unsure', 1],
+      ['schedule:shop|Nightly:1000000000', 'schedule', null, 1],
+    ])
+    expect(compareWithToday(s, {}, NOW).differences).toEqual([])
+  })
+
+  test("a space's stopped Assistant is its chat's need, not a prompt", () => {
+    const s = snapOf({ needs: [{ id: 'attention', chat: ASSISTANT, place: 'shop', at: T0, text: 'Stopped' }] })
+    expect(needsYou(s, {}, NOW).map((n) => [n.source, n.why, n.closes])).toEqual([['chat', 'Stopped', 'the Assistant runs again and waits on nothing']])
+  })
 })
 
 describe("issue #829's must-adds for this row", () => {
