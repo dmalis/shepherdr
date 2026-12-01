@@ -36,6 +36,8 @@
       "properties": {
         "outcome": {"description": "The verdict. no-result is Shepherdr's when a reviewer ended without one, never a pass.", "$ref": "../common.schema.json#/definitions/verdict"},
         "round": {"type": "integer", "minimum": 1},
+        "rounds_max": {"description": "The round cap this round ran under, from its request, so the verdict says '2 of 3' without a re-read.", "type": "integer", "minimum": 1},
+        "final": {"description": "true: no round is left after this one (round equals the cap, or Final check's last look).", "type": "boolean"},
         "slot": {"type": "integer", "minimum": 1},
         "attempt": {"type": "integer", "minimum": 1},
         "head": {"description": "The commit this verdict is for.", "$ref": "../common.schema.json#/definitions/commit"},

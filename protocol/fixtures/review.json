@@ -27,8 +27,14 @@
       "expect": "accepted", "state": {"review:SHOP-8:1:1": "open"}, "reaches": {"reviewer:SHOP-8#1": "wake"}
     },
     {
+      "note": "Done while a review round and its hand-in are still open is refused: done always has its landing.",
+      "message": {"v": 1, "id": "result:task:SHOP-8:early", "act": "resolve", "kind": "result", "from": "assistant:shop", "to": ["worker:SHOP-8"], "re": "task:SHOP-8", "made": "2026-12-01T11:42:00Z",
+        "payload": {"outcome": "done", "summary": "Looks finished"}},
+      "expect": {"refused": "open-under"}
+    },
+    {
       "message": {"v": 1, "id": "review-result:SHOP-8:1:1:1", "act": "resolve", "kind": "review-result", "from": "reviewer:SHOP-8#1", "to": ["worker:SHOP-8", "assistant:shop"], "re": "review:SHOP-8:1:1", "made": "2026-12-01T11:47:00Z",
-        "payload": {"outcome": "must-fix", "round": 1, "slot": 1, "attempt": 1, "head": "1a2b3c4",
+        "payload": {"outcome": "must-fix", "round": 1, "rounds_max": 2, "final": false, "slot": 1, "attempt": 1, "head": "1a2b3c4",
           "findings": [{"id": "F1", "level": "blocker", "claim": "A cart with only tax-free items shows no total", "where": "web/cart/total.ts:41", "proof": "total() returns null when tax is 0"},
                        {"id": "F2", "level": "minor", "claim": "The label says VAT in one place and tax in another"}],
           "not_run": [{"command": "bun test web/cart", "result": "not-run", "why": "the sandbox has no browser"}]}},
@@ -61,7 +67,7 @@
     },
     {
       "message": {"v": 1, "id": "review-result:SHOP-8:2:1:1", "act": "resolve", "kind": "review-result", "from": "reviewer:SHOP-8#1", "to": ["worker:SHOP-8", "assistant:shop"], "re": "review:SHOP-8:2:1", "made": "2026-12-01T12:09:00Z",
-        "payload": {"outcome": "pass", "round": 2, "slot": 1, "attempt": 1, "head": "5d6e7f8", "findings": [], "checked": [{"finding": "F1", "closed": true}]}},
+        "payload": {"outcome": "pass", "round": 2, "rounds_max": 2, "final": true, "slot": 1, "attempt": 1, "head": "5d6e7f8", "findings": [], "checked": [{"finding": "F1", "closed": true}]}},
       "expect": "accepted", "state": {"review:SHOP-8:2:1": "closed"}
     },
     {

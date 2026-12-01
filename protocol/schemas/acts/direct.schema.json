@@ -44,9 +44,10 @@
     },
     "amend": {
       "type": "object",
-      "required": ["brief", "invalidates"],
+      "required": ["revision", "brief", "invalidates"],
       "additionalProperties": false,
       "properties": {
+        "revision": {"description": "The brief's revision number: the task's first brief is 1, each amend the next one. Any other number is stale, so two amends never race unseen.", "type": "integer", "minimum": 2},
         "brief": {"$ref": "../common.schema.json#/definitions/ref"},
         "invalidates": {"description": "What of the earlier brief no longer holds. Empty means it only adds.", "type": "array", "items": {"type": "string"}}
       }

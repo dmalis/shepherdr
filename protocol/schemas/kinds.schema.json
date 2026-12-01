@@ -49,7 +49,6 @@
           }
         },
         "accept": {"type": "boolean"},
-        "directable": {"type": "boolean"},
         "direct_on": {"type": "array", "items": {"type": "string"}},
         "earns": {"type": "string", "minLength": 1},
         "today": {"type": "string"}

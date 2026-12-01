@@ -35,7 +35,7 @@
     {
       "note": "A new brief revision, naming what no longer holds. It waits with the rest.",
       "message": {"v": 1, "id": "amend:SHOP-11:2", "act": "direct", "kind": "amend", "from": "assistant:shop", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T15:45:00Z",
-        "payload": {"brief": {"id": "brief:SHOP-11", "rev": "22bb22bb", "title": "Move the cart to the new prices table: brief, revision 2"}, "invalidates": ["Keep the old prices as a fallback"]}},
+        "payload": {"revision": 2, "brief": {"id": "brief:SHOP-11", "rev": "22bb22bb", "title": "Move the cart to the new prices table: brief, revision 2"}, "invalidates": ["Keep the old prices as a fallback"]}},
       "expect": "accepted", "reaches": {"worker:SHOP-11": "held"}
     },
     {
@@ -55,6 +55,17 @@
       "message": {"v": 1, "id": "resume:SHOP-11:2", "act": "direct", "kind": "resume", "from": "assistant:shop", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:06:00Z",
         "payload": {"hold": "hold:SHOP-11:1"}},
       "expect": {"refused": "closed"}
+    },
+    {
+      "note": "Two amends written from the same revision: the second names revision 2 again, so it is stale, never a silent overwrite.",
+      "message": {"v": 1, "id": "amend:SHOP-11:2b", "act": "direct", "kind": "amend", "from": "developer", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:07:00Z",
+        "payload": {"revision": 2, "brief": {"id": "brief:SHOP-11", "rev": "33cc33cc", "title": "Move the cart to the new prices table: brief, another revision 2"}, "invalidates": []}},
+      "expect": {"refused": "stale"}
+    },
+    {
+      "message": {"v": 1, "id": "amend:SHOP-11:3", "act": "direct", "kind": "amend", "from": "developer", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:08:00Z",
+        "payload": {"revision": 3, "brief": {"id": "brief:SHOP-11", "rev": "33cc33cc", "title": "Move the cart to the new prices table: brief, revision 3"}, "invalidates": []}},
+      "expect": "accepted", "reaches": {"worker:SHOP-11": "wake"}
     }
   ]
 }

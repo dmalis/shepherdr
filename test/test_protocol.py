@@ -1,0 +1,227 @@
+"""The contract (shepherdr_task/protocol.py and service/protocol/contract.ts) through its interface: every fixture in
+protocol/fixtures played step by step with the answers the fixture names, in Python and in Bun, with the same answer
+from both; the registry's own checks; role profiles; the generated modules fresh from protocol/.
+
+The expected answers are the fixtures' own, written by hand in protocol/; nothing here derives them from the code."""
+import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import copy
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+from shepherdr_task import protocol  # noqa: E402
+from shepherdr_task.protocol_gen import DATA  # noqa: E402
+
+FIXTURES = os.path.join(ROOT, "protocol", "fixtures")
+
+
+def fixtures():
+    out = {}
+    for f in sorted(os.listdir(FIXTURES)):
+        if f.endswith(".json"):
+            with open(os.path.join(FIXTURES, f), encoding="utf-8") as fh:
+                out[f] = json.load(fh)
+    return out
+
+
+def play(contract, fixture):
+    """Every step's answer, as plain JSON, plus each role's verdict and the states after each step."""
+    roles = [r["profile"] for r in fixture.get("roles", []) if not contract.role_problems(r["profile"])]
+    book = contract.conversations(roles=roles)
+    steps = []
+    for step in fixture["steps"]:
+        answer = book.take(copy.deepcopy(step["message"]), caller=step.get("caller")).as_dict()
+        answer["after"] = {k: book.state(k) for k in step.get("state", {})}
+        steps.append(answer)
+    verdicts = ["valid" if not contract.role_problems(r["profile"]) else "invalid" for r in fixture.get("roles", [])]
+    return {"roles": verdicts, "steps": json.loads(protocol.canonical(steps))}
+
+
+class Fixtures(unittest.TestCase):
+    """Each fixture's steps give the answers it names."""
+
+    def setUp(self):
+        self.c = protocol.Contract.load()
+
+    def test_every_step_gives_its_named_answer(self):
+        for name, fx in fixtures().items():
+            got = play(self.c, fx)
+            self.assertEqual(got["roles"], [r["expect"] for r in fx.get("roles", [])], f"{name}: roles")
+            for i, (step, ans) in enumerate(zip(fx["steps"], got["steps"])):
+                where = f"{name} step {i + 1} ({step['message'].get('id')}): {step.get('note', '')}"
+                self.assertEqual(ans["expect"], step["expect"], where)
+                self.assertEqual(ans["after"], step.get("state", {}), where + " (states)")
+                if "reaches" in step:
+                    self.assertEqual(ans["reaches"], step["reaches"], where + " (reaches)")
+                self.assertEqual(ans.get("limit"), step.get("limit"), where + " (limit)")
+
+    def test_every_kind_is_played_accepted(self):
+        """Unplayed kinds included: each kind in kinds.json is accepted in at least one fixture step."""
+        played = {s["message"].get("kind") for fx in fixtures().values() for s in fx["steps"] if s["expect"] == "accepted"}
+        self.assertEqual(sorted(set(self.c.kinds) - played), [])
+
+    def test_every_refusal_is_played(self):
+        refused = {s["expect"]["refused"] for fx in fixtures().values() for s in fx["steps"] if isinstance(s["expect"], dict)}
+        self.assertEqual(sorted(set(self.c.registry["refusals"]) - refused - {"invalid"}), [])
+
+    def test_fixtures_and_their_messages_have_their_shape(self):
+        for name, fx in fixtures().items():
+            self.assertEqual(self.c.schemas.errors("fixture.schema.json", fx), [], name)
+            for i, step in enumerate(fx["steps"]):
+                if step["expect"] != "invalid" and step["message"].get("v") == 1 and step["message"].get("kind") in self.c.kinds:
+                    self.assertEqual(self.c.schemas.errors("envelope.schema.json", step["message"]), [], f"{name} {i + 1}")
+                if isinstance(step["expect"], dict):
+                    self.assertIn(step["expect"]["refused"], self.c.registry["refusals"], f"{name} {i + 1}")
+
+
+class Registry(unittest.TestCase):
+    def setUp(self):
+        self.c = protocol.Contract.load()
+
+    def test_the_registry_and_profiles_have_their_shape(self):
+        self.assertEqual(self.c.schemas.errors("kinds.schema.json", self.c.registry), [])
+        for role in self.c.builtin.values():
+            self.assertEqual(self.c.role_problems(role), [], role["role"])
+
+    def test_the_set_stays_small(self):
+        self.assertEqual(self.c.lint(), [])
+
+    def test_a_kind_nobody_reads_an_opener_nobody_closes_and_staff_to_the_developer_fail(self):
+        data = copy.deepcopy(DATA)
+        k = data["kinds"]["kinds"]
+        k["shout"] = {"act": "inform", "from": ["staff"], "to": ["developer"], "delivery": "screen", "earns": "x"}
+        k["wish"] = {"act": "ask", "from": ["staff"], "to": ["assistant"], "delivery": "wake", "earns": "x",
+                     "resolved_with": ["answer"], "outcomes": ["granted"], "resolve_by": [], "withdraw_by": [],
+                     "wakes": {"party": "sender", "on": []}}
+        k["murmur"] = {"act": "inform", "from": ["assistant"], "to": ["staff"], "delivery": "next-turn", "earns": "x"}
+        problems = protocol.Contract(data).lint()
+        self.assertIn("kind shout: staff writes to the developer", problems)
+        self.assertIn("opener wish has no closer", problems)
+        self.assertIn("opener wish: outcome granted is not one answer can carry", problems)
+        self.assertIn("kind murmur has no reader", problems)
+
+    def test_a_limit_the_schema_disagrees_with_fails(self):
+        data = copy.deepcopy(DATA)
+        data["kinds"]["limits"]["title_chars"] = 120
+        self.assertIn("limits.title_chars is 120, the schema says 300", protocol.Contract(data).lint())
+
+    def test_a_staff_profile_cant_send_what_only_the_assistant_or_shepherdr_sends(self):
+        """From the registry alone: the role schema holds no list of kinds."""
+        tester = {"role": "tester", "position": "staff", "scope": "task", "writes": "none", "about": "Tests.",
+                  "sends": ["result", "hand-up", "setting"], "receives": ["consult"]}
+        self.assertEqual(self.c.role_problems(tester), ["sends hand-up: only assistant, shepherdr send it",
+                                                        "sends setting: only shepherdr send it"])
+        data = copy.deepcopy(DATA)
+        data["kinds"]["kinds"]["hand-up"]["from"].append("staff")
+        data["kinds"]["kinds"]["setting"]["from"].append("staff")
+        self.assertEqual(protocol.Contract(data).role_problems(tester), [])
+
+    def test_a_second_writer_is_refused(self):
+        coder = {"role": "coder", "position": "staff", "scope": "task", "writes": "code", "about": "Writes too.",
+                 "sends": ["note"], "receives": ["task"]}
+        self.assertEqual(self.c.role_problems(coder), ["a task has one writer already"])
+
+
+class Schemas(unittest.TestCase):
+    """The schemas use a declared subset of JSON Schema; anything else is refused, not skipped."""
+
+    def test_a_keyword_outside_the_subset_is_refused(self):
+        s = protocol.Schemas({"x": {"$id": "x.json", "type": "object", "patternProperties": {"^a": {"type": "string"}}}})
+        with self.assertRaisesRegex(ValueError, "patternProperties"):
+            s.errors("x.json", {"a": 1})
+
+    def test_every_protocol_schema_is_within_the_subset(self):
+        s = protocol.Schemas(DATA["schemas"])
+        for sid in s.by_id:
+            s.errors(sid, {})  # raises on a keyword outside the subset
+
+    def test_a_line_end_never_sneaks_past_a_pattern(self):
+        s = protocol.Schemas({"x": {"$id": "x.json", "type": "string", "pattern": "^[a-z]+$"}})
+        self.assertTrue(s.valid("x.json", "abc"))
+        self.assertFalse(s.valid("x.json", "abc\n"))
+
+    def test_lengths_count_characters_not_bytes(self):
+        s = protocol.Schemas({"x": {"$id": "x.json", "type": "string", "maxLength": 3}})
+        self.assertTrue(s.valid("x.json", "\U0001F600\U0001F600\U0001F600"))
+        self.assertEqual(s.errors("x.json", "abcd"), [("", "maxLength", 3, 4)])
+
+
+class Words(unittest.TestCase):
+    """G8: words are taken whole; a real limit names itself."""
+
+    def test_a_long_body_is_never_refused(self):
+        book = protocol.Contract.load().conversations()
+        note = {"v": 1, "id": "note:shop:1", "act": "inform", "kind": "note", "from": "assistant:shop",
+                "to": ["assistant:data"], "made": "2026-12-01T09:00:00Z", "body": "word " * 40000}
+        self.assertEqual(book.take(note).expect, "accepted")
+
+    def test_a_choice_label_over_its_limit_names_it(self):
+        book = protocol.Contract.load().conversations()
+        q = {"v": 1, "id": "question:shop:1", "act": "ask", "kind": "question", "from": "assistant:shop",
+             "to": ["assistant:data"], "made": "2026-12-01T09:00:00Z",
+             "payload": {"title": "Which?", "options": [{"id": "a", "label": "x" * 81, "changes": "y"},
+                                                        {"id": "b", "label": "B", "changes": "z"}]}}
+        got = book.take(q)
+        self.assertEqual((got.expect, got.limit), ("invalid", [{"field": "payload.options[0].label", "limit": 80, "got": 81}]))
+
+
+class Generated(unittest.TestCase):
+    def test_the_generated_modules_match_protocol(self):
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "bin", "protocol-gen"), "--check"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_drift_is_caught(self):
+        """--check fails when a generated module differs from a fresh generation."""
+        scratch = tempfile.mkdtemp(prefix="shep-protocol-")
+        for part in ("bin/protocol-gen", "protocol", "mods/tasks/bin/shepherdr_task/protocol_gen.py",
+                     "web/shared/protocol-gen.ts"):
+            src, dst = os.path.join(ROOT, part), os.path.join(scratch, part)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            (shutil.copytree if os.path.isdir(src) else shutil.copy)(src, dst)
+        gen = os.path.join(scratch, "bin", "protocol-gen")
+        self.assertEqual(subprocess.run([sys.executable, gen, "--check"], capture_output=True).returncode, 0)
+        kinds = os.path.join(scratch, "protocol", "schemas", "common.schema.json")
+        with open(kinds, encoding="utf-8") as f:
+            text = f.read()
+        with open(kinds, "w", encoding="utf-8") as f:
+            f.write(text.replace('"send-again", "undo"', '"send-again", "undo", "snooze"'))
+        r = subprocess.run([sys.executable, gen, "--check"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("protocol_gen.py", r.stderr)
+        self.assertIn("protocol-gen.ts", r.stderr)
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+@unittest.skipUnless(shutil.which("bun"), "needs bun")
+class BothLanguages(unittest.TestCase):
+    """The proof of row 2: Python and Bun give the same answer on every fixture step."""
+
+    def test_python_and_bun_agree_on_every_step(self):
+        r = subprocess.run(["bun", os.path.join(ROOT, "service", "protocol", "play.ts"), FIXTURES],
+                           capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual(out["lint"], [])
+        bun = out["fixtures"]
+        c = protocol.Contract.load()
+        mine = {name: play(c, fx) for name, fx in fixtures().items()}
+        self.assertEqual(sorted(bun), sorted(mine))
+        steps = 0
+        for name in mine:
+            self.assertEqual(bun[name]["roles"], mine[name]["roles"], name)
+            for i, (a, b) in enumerate(zip(bun[name]["steps"], mine[name]["steps"])):
+                self.assertEqual(a, b, f"{name} step {i + 1}")
+                steps += 1
+            self.assertEqual(len(bun[name]["steps"]), len(mine[name]["steps"]), name)
+        self.assertGreater(steps, 80)
+
+
+if __name__ == "__main__":
+    unittest.main()

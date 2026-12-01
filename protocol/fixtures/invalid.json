@@ -18,6 +18,11 @@
       "expect": {"refused": "unknown-kind"}
     },
     {
+      "note": "No sender: every message has a replyable one, set by the caller check.",
+      "message": {"v": 1, "id": "note:shop:202", "act": "inform", "kind": "note", "from": null, "to": ["worker:SHOP-20"], "made": "2026-12-01T19:02:30Z", "body": "hello"},
+      "expect": "invalid"
+    },
+    {
       "note": "No made time.",
       "message": {"v": 1, "id": "note:shop:201", "act": "inform", "kind": "note", "from": "assistant:shop", "to": ["worker:SHOP-20"], "body": "hello"},
       "expect": "invalid"
@@ -32,7 +37,14 @@
       "note": "A title is one line a card can show; the whole question goes in the body.",
       "message": {"v": 1, "id": "question:SHOP-20:2", "act": "ask", "kind": "question", "from": "worker:SHOP-20", "to": ["assistant:shop"], "made": "2026-12-01T19:04:00Z",
         "payload": {"title": "Which footer links should stay, given that the legal page moved, the careers page is gone, the press kit is now on another site, and the newsletter sign-up is being redone by another task that has not landed yet, and should the social icons stay where they are or move to the header, as the design review last month suggested, or both, or should we wait for the design to settle first?"}},
-      "expect": "invalid"
+      "expect": "invalid", "limit": [{"field": "payload.title", "limit": 300, "got": 385}]
+    },
+    {
+      "note": "Words are never refused or cut for length: a body over the inline limit is taken whole, and travels as a reference when typed.",
+      "message": {"v": 1, "id": "question:SHOP-20:long", "act": "ask", "kind": "question", "from": "worker:SHOP-20", "to": ["assistant:shop"], "re": "task:SHOP-20", "made": "2026-12-01T19:04:30Z",
+        "body": "The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter.",
+        "payload": {"title": "Which footer links stay?"}},
+      "expect": "accepted", "state": {"question:SHOP-20:long": "open"}, "reaches": {"assistant:shop": "wake"}
     },
     {
       "message": {"v": 1, "id": "answer:question:SHOP-20:9", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-20"], "re": "question:SHOP-20:9", "made": "2026-12-01T19:05:00Z",

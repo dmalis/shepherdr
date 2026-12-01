@@ -1,0 +1,81 @@
+{
+  "$schema": "../schemas/fixture.schema.json",
+  "title": "A proposal, a prompt and a stall",
+  "about": "The three kinds no other fixture plays. A proposal is the developer's to answer, by an action. A prompt is an agent's own screen: nobody answers it by message, and Shepherdr closes it when it leaves the screen. A stall wakes the Assistant once per cause, and the newer one replaces the older.",
+  "steps": [
+    {
+      "note": "The Assistant proposes a setting change: a card on the developer's screen, each option with its action.",
+      "message": {"v": 1, "id": "proposal:shop:2", "act": "ask", "kind": "proposal", "from": "assistant:shop", "to": ["developer"], "made": "2026-12-01T20:00:00Z",
+        "body": "Three tasks in a row asked for a fourth round.",
+        "payload": {"key": "review.rounds", "scope": "project:shop", "from": 3, "to": 4, "why": "Three tasks in a row needed a fourth round", "recommended": "approve",
+          "options": [{"id": "approve", "label": "Approve", "changes": "Review rounds become 4 in this project", "action": "approve"},
+                      {"id": "deny", "label": "Deny", "changes": "Rounds stay 3", "action": "deny"},
+                      {"id": "never", "label": "Don't ask again", "changes": "Rounds stay 3 and this is not proposed again", "action": "dont-ask-again"}]}},
+      "expect": "accepted", "state": {"proposal:shop:2": "open"}, "reaches": {"developer": "screen"}
+    },
+    {
+      "note": "The Assistant can't approve its own proposal.",
+      "message": {"v": 1, "id": "answer:proposal:shop:2:a", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["assistant:shop"], "re": "proposal:shop:2", "made": "2026-12-01T20:01:00Z",
+        "payload": {"outcome": "answered", "pick": "approve"}},
+      "expect": {"refused": "not-allowed"}
+    },
+    {
+      "message": {"v": 1, "id": "answer:proposal:shop:2", "act": "resolve", "kind": "answer", "from": "developer", "to": ["assistant:shop"], "re": "proposal:shop:2", "made": "2026-12-01T20:02:00Z",
+        "payload": {"outcome": "answered", "pick": "approve"}},
+      "expect": "accepted", "state": {"proposal:shop:2": "closed"}, "reaches": {"assistant:shop": "wake"}
+    },
+    {
+      "message": {"v": 1, "id": "task:SHOP-30", "act": "request", "kind": "task", "from": "assistant:shop", "to": ["worker:SHOP-30"], "made": "2026-12-01T20:10:00Z",
+        "payload": {"title": "Add the invoice footer", "brief": {"id": "brief:SHOP-30", "rev": "30ee30ee", "title": "Add the invoice footer: brief"}}},
+      "expect": "accepted"
+    },
+    {
+      "note": "The worker's harness shows a permission prompt. The developer sees a card; the Assistant hears of it on its next turn, for its advice.",
+      "message": {"v": 1, "id": "prompt:SHOP-30:1", "act": "ask", "kind": "prompt", "from": "shepherdr", "to": ["developer", "assistant:shop"], "re": "task:SHOP-30", "made": "2026-12-01T20:15:00Z",
+        "payload": {"agent": "worker:SHOP-30", "prompt": "permission", "what": "Run a network command outside the sandbox"}},
+      "expect": "accepted", "state": {"prompt:SHOP-30:1": "open"}, "reaches": {"developer": "screen", "assistant:shop": "next-turn"}
+    },
+    {
+      "note": "Nobody answers a prompt by message: an answer is not what closes it.",
+      "message": {"v": 1, "id": "answer:prompt:SHOP-30:1", "act": "resolve", "kind": "answer", "from": "developer", "to": ["assistant:shop"], "re": "prompt:SHOP-30:1", "made": "2026-12-01T20:16:00Z",
+        "payload": {"outcome": "answered", "words": "Allow it"}},
+      "expect": {"refused": "wrong-target"}
+    },
+    {
+      "note": "Nor does the Assistant close it.",
+      "message": {"v": 1, "id": "result:prompt:SHOP-30:1:a", "act": "resolve", "kind": "result", "from": "assistant:shop", "to": ["developer"], "re": "prompt:SHOP-30:1", "made": "2026-12-01T20:16:30Z",
+        "payload": {"outcome": "no-longer-holds"}},
+      "expect": {"refused": "not-allowed"}
+    },
+    {
+      "note": "It left the agent's screen: Shepherdr closes it.",
+      "message": {"v": 1, "id": "result:prompt:SHOP-30:1", "act": "resolve", "kind": "result", "from": "shepherdr", "to": ["developer", "assistant:shop"], "re": "prompt:SHOP-30:1", "made": "2026-12-01T20:17:00Z",
+        "payload": {"outcome": "no-longer-holds"}},
+      "expect": "accepted", "state": {"prompt:SHOP-30:1": "closed"}, "reaches": {"developer": "screen", "assistant:shop": "next-turn"}
+    },
+    {
+      "note": "The worker rests with an open question past its limit: the Assistant is woken to look.",
+      "message": {"v": 1, "id": "stall:SHOP-30:resting:1", "act": "request", "kind": "stall", "from": "shepherdr", "to": ["assistant:shop"], "re": "task:SHOP-30", "made": "2026-12-01T21:00:00Z",
+        "payload": {"subject": "worker:SHOP-30", "since": "2026-12-01T20:30:00Z", "cause": "resting with a heads-up unanswered"}},
+      "expect": "accepted", "state": {"stall:SHOP-30:resting:1": "open"}, "reaches": {"assistant:shop": "wake"}
+    },
+    {
+      "note": "The same cause, seen again: one stall replaces the other, never a second one.",
+      "message": {"v": 1, "id": "stall:SHOP-30:resting:2", "act": "request", "kind": "stall", "from": "shepherdr", "to": ["assistant:shop"], "re": "task:SHOP-30", "supersedes": "stall:SHOP-30:resting:1", "made": "2026-12-01T21:30:00Z",
+        "payload": {"subject": "worker:SHOP-30", "since": "2026-12-01T20:30:00Z", "cause": "resting with a heads-up unanswered"}},
+      "expect": "accepted", "state": {"stall:SHOP-30:resting:1": "superseded", "stall:SHOP-30:resting:2": "open"}, "reaches": {"assistant:shop": "wake"}
+    },
+    {
+      "note": "A stall can't be taken back: it closes when its fact ends.",
+      "message": {"v": 1, "id": "withdrawal:stall:SHOP-30:resting:2", "act": "withdraw", "kind": "withdrawal", "from": "shepherdr", "to": ["assistant:shop"], "re": "stall:SHOP-30:resting:2", "made": "2026-12-01T21:31:00Z",
+        "payload": {"reason": "Not needed"}},
+      "expect": {"refused": "not-allowed"}
+    },
+    {
+      "note": "The Assistant looked and sorted it.",
+      "message": {"v": 1, "id": "result:stall:SHOP-30:resting:2", "act": "resolve", "kind": "result", "from": "assistant:shop", "to": ["assistant:shop"], "re": "stall:SHOP-30:resting:2", "made": "2026-12-01T21:40:00Z",
+        "payload": {"outcome": "done", "summary": "Told the worker the heads-up was about the old base"}},
+      "expect": "accepted", "state": {"stall:SHOP-30:resting:2": "closed"}, "reaches": {"assistant:shop": "next-turn"}
+    }
+  ]
+}

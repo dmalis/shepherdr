@@ -36,7 +36,7 @@
     "screen": "Never enters an agent's context. The developer's screen and messagesOf only."
   },
   "refusals": {
-    "invalid": "The envelope does not match its schema.",
+    "invalid": "The envelope does not match its schema. A field over its length limit is named, with the limit and the length it got (G8); a body is never limited: over the inline limit it travels as a reference.",
     "unsupported-version": "The envelope's version is newer than this machine's protocol.",
     "unknown-kind": "The kind is not in this registry.",
     "wrong-sender": "The sender's position may not send this kind, or its role profile does not list it.",
@@ -46,7 +46,8 @@
     "not-allowed": "The sender may not close, accept, withdraw or direct this conversation (the kind's rule, or may_settle now).",
     "closed": "The conversation is already closed, withdrawn or superseded; the result names what closed it.",
     "same-id-other-print": "A message with this id and different contents exists.",
-    "stale": "The act names an older revision or head and base than the conversation's current one."
+    "stale": "The act names an older revision or head and base than the conversation's current one, or an amend skips a revision.",
+    "open-under": "A done result for work that still has an open request or hand-in under it (a review round, a candidate): those close first, so done always has its landing."
   },
   "kinds": {
     "chat": {
@@ -119,7 +120,7 @@
     "task": {
       "act": "request", "from": ["assistant"], "to": ["staff"], "delivery": "wake",
       "resolved_with": ["result"], "outcomes": ["done", "declined", "failed"],
-      "resolve_by": ["shepherdr", "assistant"], "withdraw_by": ["sender"], "accept": false, "directable": true,
+      "resolve_by": ["shepherdr", "assistant"], "withdraw_by": ["sender"], "accept": false,
       "wakes": {"party": "sender", "on": ["failed"]},
       "earns": "The work itself, with its brief by reference: every other conversation of a task hangs under it.",
       "today": "the brief (first message)"

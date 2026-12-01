@@ -360,8 +360,10 @@ A message never changes its recipient on its own. The Needs rule decides the own
 
 ## What today's traffic showed
 
-Before the protocol, today's messages were counted: the worker transcripts of about 103 real tasks (this project's
-and others'), 15 Assistant transcripts and 114 formal reviews, plus Codex's study of the same traffic. The
+Before the protocol, today's messages were counted in cohorts kept apart, never pooled into one denominator: the
+worker transcripts of 101 real tasks (this project's and others': status lines, ready, heads-ups, news), a second
+sample of 47 tasks (the waits), 15 Assistant transcripts (settings, done news, acknowledgements) and 114 formal
+reviews, plus Codex's study of the same traffic. Each count below names its cohort where it is a rate. The
 counts are what a day of agents spends; the protocol's budget ([Token rules](#token-rules-only-the-obliged-party-wakes))
 is measured against them.
 
@@ -555,7 +557,9 @@ built in are `assistant`, `worker`, `reviewer` and `helper`.
 - **Positions, not roles, carry authority.** There are four: the developer, Shepherdr, the Assistant (one per
   project, only the built-in profile) and staff (every other role). A profile can't claim the developer, Shepherdr or
   the Assistant's position, and a staff profile can't list a kind only the Assistant or Shepherdr sends (hand-up,
-  proposal, landing, prompt, setting, hold, resume, amend). `role.schema.json` refuses such a profile.
+  proposal, landing, prompt, setting, hold, resume, amend). The contract refuses such a profile from the registry
+  alone (a kind's `from` must name the profile's position), so a new or retired kind changes the rule in one place;
+  `role.schema.json` only checks the profile's shape.
 - **One writer per task.** Only a profile with `writes: code` changes the task's work; every other role on it is
   read-only.
 
@@ -604,20 +608,22 @@ Every kind has a delivery class in `kinds.json`, and the class decides what ente
 - **Empty is omitted.** An escalation list with nothing on it, a "Next:" block the agent already has: not sent.
 
 **The budget.** Task G's test replays a recorded day of traffic (and the fixtures) through the filter and counts, per
-task and per Assistant day, before and after. It fails when a line goes over:
+task and per Assistant day, before and after. Each line is checked once the task that builds its fix has landed (the
+last column), and from then on it fails when the line goes over; a line whose task hasn't landed is reported, not
+failed, so G never waits on K or O:
 
-| Measure | Today | Budget |
-|---|---|---|
-| Turns a worker spends on its status line | about 14 per task | 0: Agent state shows it (decision 9) |
-| Ready per candidate | 3.5 per task, 64 "again" | 1 hand-in per candidate, 0 again |
-| Waits ended by a timeout | about 130 in 47 tasks | 0 shown as a timeout |
-| Heads-ups typed to a held task | 9 to one task | 0 until it resumes, then the newest per fact |
-| Turns an Assistant spends on settings | about 22 per day | 0 (decision 8) |
-| Re-reads to learn a task's outcome | 90 | 0: the result carries it |
-| Working-again, acknowledgements, ask-closed | 35, about 11, 3 | 0 |
-| Stalls about one cause | 47 repeats | 1 |
-| One fact to several Assistants | 6 messages | 1, to a topic |
-| A review prompt's inline characters | median 15,000, max 47,000 | at most 4,000; later rounds a delta |
+| Measure | Today (cohort) | Budget | Checked from |
+|---|---|---|---|
+| Turns a worker spends on its status line | about 14 per task (101 tasks) | 0: Agent state shows it (decision 9) | B |
+| Ready per candidate | 3.5 per task, 64 "again" (101 tasks) | 1 hand-in per candidate, 0 again | L |
+| Waits ended by a timeout | about 130 (47 tasks) | 0 shown as a timeout | F |
+| Heads-ups typed to a held task | 9 to one task (101 tasks) | 0 until it resumes, then the newest per fact | J |
+| Turns an Assistant spends on settings | about 22 per day (15 Assistant transcripts) | 0 (decision 8) | O |
+| Re-reads to learn a task's outcome | 90 (15 Assistant transcripts) | 0: the result carries it | I |
+| Working-again, acknowledgements, ask-closed | 35, about 11, 3 | 0 | G |
+| Stalls about one cause | 47 repeats | 1 | I |
+| One fact to several Assistants | 6 messages | 1, to a topic | I |
+| A review prompt's inline characters | median 15,000, max 47,000 (114 reviews) | at most 4,000; later rounds a delta | K |
 
 ### Harness adapters
 
@@ -1938,7 +1944,7 @@ rules, harness adapters, a check that keeps the set small) folded in. Their orde
 | **D** | 5 | **Record before sending, alerts as rows** (slices 3, 4): the conversation store and its change log, the outbox and `deliver`, every message an envelope | Slices 3 and 4's tests; a message that fails its schema or the registry is refused before a row is written |
 | **E** | 7 | **Send safely and confirm** (slices 5, 6) through C's adapters, the typed form, references over the inline limit | Slices 5 and 6's tests, on both harnesses |
 | **F** | 7 | **Settle and wait by id** (slice 7): conversations' moves as `kinds.json` has them, waits woken by the record's events, and `shepherdr-task send` for any kind | Slice 7's tests; the fixtures' refusals through the real command; a role added only as a profile sends and is refused as its fixture says |
-| **G** | 8 | **Filter, coalesce, reference** (the token rules) and the budget test | The budget table of [Token rules](#token-rules-only-the-obliged-party-wakes) replayed on a recorded day: every line at or under budget |
+| **G** | 8 | **Filter, coalesce, reference** (the token rules) and the budget test | The budget table of [Token rules](#token-rules-only-the-obliged-party-wakes) replayed on a recorded day: every line whose checking task has landed at or under budget, the rest reported |
 | **H** | 8 | **Protect and fan out decisions** (slice 8): authority, `may_settle`, one answer to everyone | Slice 8's tests; the researcher and advisor fixtures' refusals end to end |
 | **I** | 8 | **Project facts and wake on events** (slice 9): news with outcomes, topics, stalls one per cause; the sweep counts its repairs | Slice 9's tests; the sweep's repair count is 0 on a day's replay |
 | **J** | 9 | **Version task directives:** hold, resume, amend enforced by the scheduler and the Merge gate | `fixtures/control.json` end to end: a held task gets nothing typed, the newest heads-up per fact on resume, a hand-in on an old brief revision can't land |
