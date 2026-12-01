@@ -1380,19 +1380,17 @@ moves. And everything else reads one of them.
 | **C. The communication core** | communication.md's [slices, in its build order's rows](communication.md#build-order): the kinds file, Agent state from events, alerts as rows; then Delivery (the outbox, the send gate, conversations and `settle`, the page, other machines). Then the Start gate's holds | communication.md names them | The Start gate needs "did it start" and "is the machine busy". Its first slice, the start intent, needs neither and follows the split in lane B |
 | **Then, where the lanes meet** | Needs step 3 (the sources raise and clear); Needs steps 4 and 5 with the status rule; the settings' write side and its card; then communication.md's slice 13 (settings travel) | `needs.py`, one line in each source | Each source's module is rebuilt by then, and a question has one way to travel |
 
-**Does Codex's earlier order still hold?** It was: Needs first, read-only; then Agent state and the Review ledger;
-then the communication core. Mostly yes.
+**Why the lanes' steps depend on each other** (when each is built is rebuild.md's; this keeps only the reasons,
+which rebuild.md's order follows):
 
-- **Needs first, read-only: yes.** Nothing that landed or failed on 2026-12-01 argues against it. #756 fixed two
-  bypasses by adding two branches to `projectAttention`, which is the adapter step done by hand.
-- **Agent state and the Review ledger next: yes,** and they can run at once, since their files don't meet. The run
-  put a failure behind each (the reviewer's trust screen; the record and the card disagreeing).
-- **Two changes:**
-  - **The settings declaration moves from last to first,** beside Needs step 1. It was last only for its upstream
-    cost. Needs' rule, the ledger and both gates read settings, and each would otherwise keep its own read until
-    the end.
-  - **The Merge gate moves up to follow the ledger directly,** ahead of Delivery's later slices. It has the most
-    repeated fixes of any module since the first plan, and it holds the person's own holds.
+- **Needs read-only comes before its readers move.** #756 fixed two bypasses by adding two branches to
+  `projectAttention`, which is the adapter step done by hand.
+- **Agent state and the Review ledger share no files.** The run put a failure behind each (the reviewer's trust
+  screen; the record and the card disagreeing).
+- **The settings declaration comes before what reads settings:** Needs' rule, the ledger and both gates, each of
+  which would otherwise keep its own read. It was last in the first plan only for its upstream cost.
+- **The Merge gate depends on the ledger** (`covers_head`). It has the most repeated fixes of any module since the
+  first plan, and it holds the person's own holds.
 - **What waited on communication.md is settled there** ([what communication.md settled](#what-communicationmd-settled)):
   the order inside lane C, how a question travels, the Start gate's later holds, the settings' write side and
   the ledger's link to a reviewer's terminal.
