@@ -8,7 +8,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, "test"))
 import home_guard  # noqa: E402,F401  (first: a throwaway HOME)
 
+import json  # noqa: E402
 import tempfile  # noqa: E402
+import time  # noqa: E402
+from unittest import mock  # noqa: E402
 import unittest  # noqa: E402
 
 sys.path.insert(0, os.path.join(ROOT, "fork", "e2e"))
@@ -16,7 +19,6 @@ import observe  # noqa: E402
 import report  # noqa: E402
 import run  # noqa: E402
 import setups  # noqa: E402
-import wrappers  # noqa: E402
 
 
 def seen(name, **kw):
@@ -40,11 +42,20 @@ class Judges(unittest.TestCase):
         self.assertIn("Accept", why)
         self.assertFalse(setups.judge_hands_off(seen("hands-off", task="E-1"))[0])
 
-    def test_a_trust_prompt_the_run_answered_for_a_reviewer_is_a_person_action(self):
-        acts = [{"at": 170, "what": "answered Claude Code's folder-trust prompt in t4 (reviewer)"}]
-        ok, why = setups.judge_hands_off(seen("hands-off", task="E-1", merged_at=60, landed_pr=GH, person_actions=acts))
+    def test_a_run_stopped_on_a_prompt_is_never_a_pass(self):
+        stop = {"where": "t4 (reviewer) shows Claude Code's folder-trust prompt in /clone", "cards": []}
+        for name in setups.BY_NAME:
+            o = seen(name, task="E-1", merged_at=60, landed_pr=GH, stopped_on_prompt=stop, unproven=["x"])
+            ok, why = setups.BY_NAME[name]["judge"](o)
+            self.assertFalse(ok, name)
+            self.assertTrue(why.startswith("stopped on a prompt"), name)
+
+    def test_an_old_run_that_answered_a_prompt_never_judges_green(self):
+        by_hand = [{"at": 5, "what": "answered Claude Code's folder-trust prompt in t2 (worker)"}]
+        o = seen("mvp", task="E-1", merged_at=60, landed_pr=GH, unproven=["x"], by_hand=by_hand)
+        ok, why = setups.BY_NAME["mvp"]["judge"](o)
         self.assertFalse(ok)
-        self.assertIn("folder-trust", why)
+        self.assertIn("no answer to a prompt counts", why)
 
     def test_a_refused_answer_is_no_person_action(self):
         acts = [{"at": 9, "what": "answered \"Merge?\" with \"Yes\" (refused)", "ok": False}]
@@ -111,24 +122,6 @@ class Judges(unittest.TestCase):
         self.assertIn("without the person's Accept", why)
         self.assertTrue(setups.judge_ask_first(seen("ask-first", **landed, person_actions=[{"at": 60, "what": "Accept"}]))[0])
 
-    def test_two_reviewers_never_pass_the_missing_one(self):
-        slots = [{"agent": "claude", "outcome": "passed"}, {"agent": "codex", "outcome": "missing"}]
-        self.assertTrue(setups.judge_two_reviewers(seen("two-reviewers", task="E-1", slots=slots, ended_visibly=True))[0])
-        passed = [{"agent": "codex", "outcome": "passed"}]
-        self.assertFalse(setups.judge_two_reviewers(seen("two-reviewers", task="E-1", slots=passed, merged_at=9))[0])
-        self.assertFalse(setups.judge_two_reviewers(seen("two-reviewers", task="E-1", slots=slots[:1], merged_at=9))[0])
-        self.assertFalse(setups.judge_two_reviewers(seen("two-reviewers", task="E-1", slots=slots, stuck="x"))[0])
-        self.assertIn("never started", setups.judge_two_reviewers(seen("two-reviewers", task="E-1", last_state="todo"))[1])
-
-    def test_two_reviewers_merge_needs_a_decision_that_took(self):
-        slots = [{"agent": "claude", "outcome": "failed"}, {"agent": "codex", "outcome": "missing"}]
-        merged = dict(task="E-1", slots=slots, merged_at=90, landed_pr=GH)
-        self.assertIn("no decision", setups.judge_two_reviewers(seen("two-reviewers", **merged))[1])
-        refused = [{"at": 60, "what": "answered \"Merge without codex?\" with \"Yes\" (refused)", "ok": False}]
-        self.assertFalse(setups.judge_two_reviewers(seen("two-reviewers", **merged, person_actions=refused))[0])
-        took = [{"at": 60, "what": "answered \"Merge without codex?\" with \"Yes\""}]
-        self.assertTrue(setups.judge_two_reviewers(seen("two-reviewers", **merged, person_actions=took))[0])
-
     def test_main_breaks_holds_on_a_confirmed_red_main_and_never_merges_on_it(self):
         self.assertIsNone(setups.judge_main_breaks(seen("main-breaks", not_run="slice 3a isn't built"))[0])
         good = dict(task="E-1", held_for_red=True, merged_at=9, landed_pr=GH, red_confirmed="failure")
@@ -144,9 +137,9 @@ class Judges(unittest.TestCase):
 
 
 class Setups(unittest.TestCase):
-    def test_six_in_order_and_by_name(self):
+    def test_five_in_order_and_by_name(self):
         self.assertEqual([s["name"] for s in setups.pick(["all"])],
-                         ["hands-off", "careful", "mvp", "ask-first", "two-reviewers", "main-breaks"])
+                         ["hands-off", "careful", "mvp", "ask-first", "main-breaks"])
         self.assertEqual([s["name"] for s in setups.pick(["mvp", "careful"])], ["careful", "mvp"])
         with self.assertRaises(SystemExit):
             setups.pick(["nope"])
@@ -158,28 +151,166 @@ class Setups(unittest.TestCase):
         self.assertEqual(setups.switches(setups.BY_NAME["ask-first"])["ask_first_for"], ["division"])
 
 
-class Reading(unittest.TestCase):
-    def test_claude_trust_prompt(self):
-        s = "Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n  2. No, exit\n"
-        self.assertEqual(observe.trust_prompt(s), ["enter"])
-        s2 = "  1. Yes, I trust this folder\n❯ 2. No, exit\n"
-        self.assertEqual(observe.trust_prompt(s2), ["down", "enter"])
-        self.assertIsNone(observe.trust_prompt("Do you want to run this command?\n❯ 1. Yes\n  2. No"))
+class FakeHc:
+    """A recording hc: the run's only way into an agent's terminal. A prompt-safe run never calls `keys` or `send`."""
+    def __init__(self):
+        self.calls = []
+        self.app = tempfile.mkdtemp()   # the service's folder: no open cards in it
 
-    def test_codex_trust_screen_is_seen_and_never_answered(self):
+    def hc(self, *args, **kw):
+        self.calls.append(args)
+        return type("R", (), {"stdout": "{}", "returncode": 0})()
+
+
+class TestFolder(unittest.TestCase):
+    def test_a_runs_clones_live_under_the_test_folder(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(run, "TEST_FOLDER", root):
+            made = run.clones_folder()
+            self.assertEqual(os.path.dirname(os.path.dirname(made)), root)
+            self.assertTrue(os.path.basename(made).startswith("e2e-clones-"))
+
+
+class StoppingOnAPrompt(unittest.TestCase):
+    """The runner's own logic (a fake terminal list and screens; the real run needs agents and the private repo)."""
+    TRUST = "Do you trust the files?\n❯ 1. Yes, I trust this folder\n  2. No, exit\n"
+
+    def meeting(self, screen, status="blocked", agent="claude-code", task=None, held_for=0):
+        r = run.Run.__new__(run.Run)
+        r.svc, r.mine, r.assistant_ids, r.held_since = FakeHc(), ["/clone"], set(), {}
+        term = {"address": "t7", "state": "live", "agent": agent, "status": status, "cwd": "/clone", "template": "worker"}
+        r.terminals, r.screen = (lambda: [term]), (lambda address: screen)
+        r.tasks = lambda folder: [task] if task else []
+        if held_for:
+            r.held_since["t7"] = time.time() - held_for
+        return r, observe.Observed(setups.BY_NAME["mvp"])
+
+    def test_a_run_that_meets_claude_trust_stops_and_presses_nothing(self):
+        r, o = self.meeting(self.TRUST)
+        prompt = r.prompt_now(o)
+        self.assertIn("t7 (worker) shows Claude Code's folder-trust prompt in /clone", prompt["where"])
+        with mock.patch.object(run, "PROMPT_CARD_S", 0):
+            r.stop_on_prompt(o, prompt, "/clone")
+        self.assertEqual(o.stopped_on_prompt["where"], prompt["where"])
+        self.assertEqual(r.svc.calls, [], "nothing answered the prompt: no hc keys, no hc send")
+        self.assertEqual(setups.BY_NAME["mvp"]["judge"](o)[1][:23], "stopped on a prompt, wh")
+
+    def test_the_card_is_read_after_the_stop_and_a_silent_one_is_a_problem(self):
+        silent = {"ref": "E-1", "created": time.time(), "state": "review", "status_text": "Reviewing"}
+        said = {**silent, "state": "need", "needs": "Claude Code's trust prompt waits for you: answer it in t7"}
+        for task, problems in ((silent, 1), (said, 0)):
+            r, o = self.meeting(self.TRUST, task=task)
+            with mock.patch.object(run, "PROMPT_CARD_S", 0.05), mock.patch.object(run, "POLL_S", 0.01):
+                r.stop_on_prompt(o, r.prompt_now(o), "/clone")
+            found = [p for p in o.problems if "Needs you" in p["what"] or "didn't name" in p["what"]]
+            self.assertEqual(len(found), problems, task)
+            self.assertEqual(r.svc.calls, [])
+
+    def test_a_run_that_meets_codex_trust_stops_the_same_way(self):
+        r, o = self.meeting("Trust this folder?\n› 1. Trust and continue\n  2. Back\n", agent="codex")
+        self.assertIn("Codex's folder-trust screen", r.prompt_now(o)["where"])
+
+    def test_codex_startup_screens_stop_the_run_whatever_hc_says_the_terminal_is_doing(self):
+        for screen, word in (("Hooks need review\n  1. Review hooks\n", "hooks review"),
+                             ("  Select Model and Effort\n› 1. gpt-6 (default)\n", "model menu")):
+            for status in ("idle", "working", None, {"state": "working"}):
+                r, o = self.meeting(screen, status=status, agent="codex")
+                self.assertIn(word, r.prompt_now(o)["where"], (word, status))
+
+    def test_an_agent_held_on_a_screen_stops_the_run_after_the_limit_not_before(self):
+        menu = ("● I added the task.\n  Teach auto mode about your environment?\n  ❯ Also scan shell history     on\n"
+                "    Continue\n  ↑/↓ to navigate · Space to toggle · Esc to cancel\n")
+        for status in ("blocked", None, {"state": "blocked"}, "done"):
+            r, o = self.meeting(menu, status=status)
+            self.assertIsNone(r.prompt_now(o), f"{status}: the first sighting is not yet held")
+            r, o = self.meeting(menu, status=status, held_for=run.HELD_S + 1)
+            self.assertIn("held on for", r.prompt_now(o)["where"], status)
+            self.assertIn("in /clone", r.prompt_now(o)["where"])
+        r, o = self.meeting("● Working on it\n", status="working", held_for=run.HELD_S + 1)
+        self.assertIsNone(r.prompt_now(o))
+        self.assertEqual(r.held_since, {}, "an agent that is working again is no longer held")
+
+    def test_a_blocked_status_in_the_newer_shape_is_read_too(self):
+        self.assertEqual(observe.status_of({"status": {"state": "blocked"}}), "blocked")
+        self.assertEqual(observe.status_of({"status": "working"}), "working")
+
+    def test_the_report_names_a_prompt_stop_and_keeps_it_red(self):
+        o = seen("mvp", stopped_on_prompt={"where": "t4 shows a prompt", "cards": []})
+        o.result = setups.BY_NAME["mvp"]["judge"](o)
+        self.assertEqual(report.verdict(o), "STOPPED ON A PROMPT")
+        self.assertEqual(report._cls(report.verdict(o)), "bad")
+
+    def test_no_prompt_no_stop(self):
+        r, o = self.meeting("● Working on it\n", status="working")
+        self.assertIsNone(r.prompt_now(o))
+
+
+class Cards(unittest.TestCase):
+    """Open question and permission cards, as the runner reads them from the service's chat-asks folder: it answers none."""
+    def drive(self, *cards):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "data", "chat-asks", "req"))
+        for name, ti, tn in cards:
+            with open(os.path.join(d, "data", "chat-asks", "req", name + ".json"), "w") as f:
+                json.dump({"tool_name": tn, "tool_input": ti}, f)
+        r = run.Run.__new__(run.Run)
+        r.svc, r.assistant_ids, r.held_since = type("S", (), {"app": d})(), {"t1"}, {}
+        r.own_terminals = lambda: [{"address": "t2", "id": "w2", "cwd": "/clone"}]
+        r.person = None   # the runner has no answering path: a call on it would fail the test
+        o = observe.Observed(setups.BY_NAME["mvp"])
+        return r, o, r.open_card(o)
+
+    ASK = {"questions": [{"question": "Which file?", "options": [{"label": "a.py (Recommended)"}]}]}
+
+    def test_any_open_card_of_the_assistant_stops_the_run_and_is_never_answered(self):
+        r, o, prompt = self.drive(("t1.1", self.ASK, "AskUserQuestion"))
+        self.assertIn("a card of t1: Which file?", prompt["where"])
+        self.assertEqual([(q["text"], q["answer"]) for q in o.questions], [("Which file?", None)])
+
+    def test_a_card_about_an_agents_prompt_stops_it_the_same_way(self):
+        card = {"questions": [{"question": "Pick one", "options": [{"label": "Default"}],
+                               "header": "Codex is waiting at Select Model and Effort"}]}
+        self.assertIsNotNone(self.drive(("t1.1", card, "AskUserQuestion"))[2])
+
+    def test_a_workers_own_card_and_a_permission_card_stop_it_too(self):
+        prompt = self.drive(("t2.1", {"command": "npm test"}, "Bash"))[2]
+        self.assertIn("a card of t2: Bash: npm test", prompt["where"])
+        self.assertEqual((prompt["address"], prompt["cwd"]), ("t2", "/clone"))
+
+    def test_a_card_already_answered_or_of_another_setup_is_not_open(self):
+        self.assertIsNone(self.drive(("t9.1", self.ASK, "AskUserQuestion"))[2])
+
+    def test_the_runner_has_no_way_to_answer(self):
+        self.assertFalse(hasattr(run.Run, "answer_cards"))
+        self.assertFalse(hasattr(run.Person, "answer"))
+
+
+class Reading(unittest.TestCase):
+    def test_claude_trust_prompt_is_seen(self):
+        s = "Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n  2. No, exit\n"
+        self.assertEqual(observe.prompt_on(s), "Claude Code's folder-trust prompt")
+        self.assertEqual(observe.prompt_on("Do you want to run this command?\n❯ 1. Yes\n  2. No"), "a permission prompt")
+        self.assertIsNone(observe.prompt_on("● Working on the task\n  esc to interrupt\n"))
+
+    def test_codex_trust_screen_is_seen(self):
         s = "  Trust this folder? Codex can read, edit, and run files here.\n› 1. Trust and continue\n  2. Back\n"
-        self.assertIsNone(observe.trust_prompt(s))
+        self.assertEqual(observe.prompt_on(s), "Codex's folder-trust screen")
         self.assertTrue(observe.codex_trust(s))
         old = "Do you trust the contents of this directory?\n› 1. Yes, continue\n  2. No, quit\n"
-        self.assertIsNone(observe.trust_prompt(old))
         self.assertTrue(observe.codex_trust(old))
         self.assertFalse(observe.codex_trust("Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n"))
 
-    def test_cards_answer_by_index_and_never_hand_a_trust_screen_to_an_agent(self):
-        self.assertEqual(observe.card_answer("Merge it?", ["No", "Yes (Recommended)"]), {"choice": 1})
-        self.assertEqual(observe.card_answer("Which file?", ["a.py", "b.py"]), {"choice": 0})
-        how = observe.card_answer('The reviewer is waiting on its "Trust this folder?" screen.', ["Trust it (Recommended)"])
-        self.assertIn("other", how)
+    def test_the_needs_you_card_must_be_for_the_observed_prompt_and_place(self):
+        bash = {"where": "a card of t7: Bash: npm test", "address": "t7", "cwd": "/clone", "text": "Bash: npm test"}
+        card = lambda text: {"state": "need", "needs": text}
+        right = observe.card_on_screen_wait(card("Run: npm test is waiting in t7's terminal"), bash)
+        self.assertTrue(right["needs_you"] and right["names_prompt"] and right["says_where"])
+        other = observe.card_on_screen_wait(card("A model prompt is open in t7"), bash)
+        self.assertFalse(other["names_prompt"])
+        nowhere = observe.card_on_screen_wait(card("Run: npm test in the terminal"), bash)
+        self.assertTrue(nowhere["names_prompt"])
+        self.assertFalse(nowhere["says_where"])
+        self.assertTrue(observe.card_on_screen_wait(card("npm test waits in clone"), bash)["says_where"])
+        self.assertFalse(observe.card_on_screen_wait(card("npm test waits in t70"), bash)["says_where"])
 
     def test_a_blocked_screen_says_its_question_not_its_banner(self):
         s = "▐▛███▜▌ Claude Code\n Sonnet\n❯ Please add\n─────\n ☐ Codex trust\n│ Let Codex trust it?\n❯ 1. Trust it\n  2. No\n"
@@ -232,20 +363,20 @@ class Reading(unittest.TestCase):
         self.assertTrue(observe.WAITS_ON_GITHUB.search("Waiting for GitHub"))
         self.assertFalse(observe.WAITS_ON_GITHUB.search("Ready"))
 
-    def test_codex_trust_must_show_under_needs_you_with_where_and_stay_unanswered(self):
-        silent = {"from": 10, "cards": [observe.card_on_screen_wait({"state": "review", "status_text": "Reviewing"})]}
-        self.assertIn("stalled silently", observe.screen_trust_findings(silent)[0][0])
-        vague = {"from": 10, "cards": [observe.card_on_screen_wait({"state": "need", "status_text": "Needs you"})]}
-        self.assertIn("didn't name the trust prompt and where", observe.screen_trust_findings(vague)[0][0])
+    def test_a_prompt_must_show_under_needs_you_with_where(self):
+        p = {"where": "t4 (reviewer) shows Codex's folder-trust screen in /clone", "address": "t4", "cwd": "/clone",
+             "text": "Codex's folder-trust screen Trust this folder?"}
+        silent = {"from": 10, "cards": [observe.card_on_screen_wait({"state": "review", "status_text": "Reviewing"}, p)]}
+        self.assertIn("stalled silently", observe.screen_prompt_findings(silent)[0][0])
+        vague = {"from": 10, "cards": [observe.card_on_screen_wait({"state": "need", "status_text": "Needs you"}, p)]}
+        self.assertIn("didn't name the prompt and where", observe.screen_prompt_findings(vague)[0][0])
         good = {"from": 10, "cards": [
-            observe.card_on_screen_wait({"state": "review", "status_text": "Reviewing"}),
+            observe.card_on_screen_wait({"state": "review", "status_text": "Reviewing"}, p),
             observe.card_on_screen_wait({"state": "need", "needs": "Codex asks you to trust this folder: answer it "
-                                                                   "in its terminal"})]}
-        self.assertEqual(observe.screen_trust_findings(good), [])
+                                                                   "in t4's terminal"}, p)]}
+        self.assertEqual(observe.screen_prompt_findings(good), [])
         self.assertTrue(good["card"]["needs_you"])
-        gone = {**good, "to": 99}
-        self.assertIn("something else did", observe.screen_trust_findings(gone)[0][0])
-        self.assertEqual(observe.screen_trust_findings({"from": 1})[0][1], "no card read while it was open")
+        self.assertEqual(observe.screen_prompt_findings({"from": 1})[0][1], "no card read while it was open")
 
     def test_reviewer_option(self):
         self.assertEqual(run.reviewer_arg("claude:sonnet"), {"agent": "claude", "model": "sonnet"})
@@ -254,15 +385,14 @@ class Reading(unittest.TestCase):
             with self.assertRaises(Exception):
                 run.reviewer_arg(bad)
 
-    def test_trust_task_folders_is_off_unless_the_run_asks(self):
-        # Settings › Agents › Trust task folders, Everywhere's value (agents.codex_trust_tasks, #784): off as shipped
+    def test_the_runner_sets_no_trust_for_any_agent(self):
         rv = {"agent": "codex", "model": "gpt-6-luna", "effort": "low"}
-        off, on = run.everywhere(rv), run.everywhere(rv, trust_codex=True)
-        self.assertNotIn("codex_trust_tasks", off["agents"])
-        self.assertIs(on["agents"]["codex_trust_tasks"], True)
-        self.assertEqual(on["reviewer"], rv)
-        self.assertIs(on["agents"]["feedback"], False)
+        self.assertNotIn("codex_trust_tasks", run.everywhere(rv)["agents"])
+        self.assertEqual(run.everywhere(rv)["reviewer"], rv)
+        self.assertIs(run.everywhere(rv)["agents"]["feedback"], False)
         self.assertNotIn("codex_trust_tasks", run.EVERYWHERE["agents"])
+        with open(run.__file__) as f:
+            self.assertNotIn("--trust-codex", f.read())
 
     def test_main_breaks_runs_once_the_red_hold_is_built(self):
         # slice 3a landed as shepherdr_task/main_breaks.py (#760): its hold's words there mean main-breaks runs
@@ -425,15 +555,6 @@ class Output(unittest.TestCase):
     def test_a_refused_answer_shows_as_proposed_and_refused(self):
         self.assertEqual(report._answer({"proposed": "Yes", "answer": None, "refused": "{}"}), "proposed Yes, refused")
         self.assertEqual(report._answer({"answer": "Yes"}), "Yes")
-
-    def test_the_missing_codex_is_signed_out_and_goes_away(self):
-        with tempfile.TemporaryDirectory() as d:
-            wrappers.codex_missing(d, True)
-            import subprocess
-            r = subprocess.run([os.path.join(d, "codex"), "login", "status"], capture_output=True, text=True)
-            self.assertEqual((r.returncode, r.stdout.strip()), (1, "Not logged in"))
-            wrappers.codex_missing(d, False)
-            self.assertFalse(os.path.exists(os.path.join(d, "codex")))
 
 
 if __name__ == "__main__":

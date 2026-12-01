@@ -59,16 +59,6 @@ class Person:
     def chat(self, key, limit=60):
         return self.call("GET", f"/api/chat?chat={urllib.request.quote(key)}&limit={limit}")
 
-    def answer(self, question, choice=None, other=None, answers=None):
-        body = {"type": "answer", "question": question}
-        if choice is not None:
-            body["choice"] = choice
-        if other is not None:
-            body["other"] = other
-        if answers is not None:
-            body["answers"] = answers
-        return self.action(body)
-
     def accept(self, task, folder):
         return self.action({"type": "accept", "task": task, "folder": folder})
 

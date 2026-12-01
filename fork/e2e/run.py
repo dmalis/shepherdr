@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
-"""The e2e run (dmalis/shepherdr#730): the whole task life, Assistant -> worker -> reviewer -> merge, in six setups.
+"""The e2e run (dmalis/shepherdr#730): the whole task life, Assistant -> worker -> reviewer -> merge, in five setups.
 
     python3 fork/e2e/run.py [all | <setup> ...] [--out <folder>] [--keep]
 
 It starts a throwaway real service and core of its own (test/throwaway.py), resets the private scratch repo
 (scratch_repo.py), and for each setup: clones the repo into a uniquely named folder, sets that repo's switches in the
 throwaway settings file, adds the clone as a space, and plays the person to its Assistant only through the service's API
-(person.py): it sends the setup's words, answers the Assistant's question cards (the recommended choice, else the
-first), and accepts a Ready task where the setup says the person would. The one thing it does in a terminal is answer
-Claude Code's folder-trust prompt, and only on its own throwaway session (AGENTS.md); each one is a by-hand step, and
-one outside the Assistant's first start counts as a person action. Codex's trust screen, permission cards and an
-agent's own menus are never answered: each is a wait on the person.
+(person.py): it sends the setup's words and accepts a Ready task where the setup says the person would. It answers
+nothing an agent asks, by key or by word: an open question card, a trust, permission, sign-in or model screen, or an
+agent held on a screen with no progress, stops the run there as "stopped on a prompt", never a pass (README.md).
 
 It writes <out>/report.json and <out>/report.md (setups.py judges each setup), then removes every folder, clone and
 worktree it made, ends its service and core, and closes any pull request it left open. Nothing reads plan usage or an
-agent's sign-in; a setup's unavailable Codex is a stand-in on the throwaway's PATH only (wrappers.py)."""
+agent's sign-in."""
 import argparse
 import glob
 import json
@@ -35,7 +33,6 @@ sys.path[:0] = [HERE, os.path.join(TREE, "test")]
 import observe  # noqa: E402
 import report  # noqa: E402
 import setups  # noqa: E402
-import wrappers  # noqa: E402
 from person import Person  # noqa: E402
 from scratch_repo import Scratch  # noqa: E402
 
@@ -43,11 +40,25 @@ POLL_S = 10
 SETUP_LIMIT_S = 40 * 60      # a setup that hasn't ended by then ends as stuck
 STUCK_S = 15 * 60            # nothing changed this long: stuck
 PERSON_WAIT_S = 3 * 60       # a wait on the person in a setup whose person doesn't act: seen once it lasts this long
+HELD_S = 90                  # an agent blocked, or with no status, or on a menu this long is held on a prompt
+PROMPT_CARD_S = 30           # after a stop on a prompt: how long the task card gets to show it under Needs you
 AFTER_LAND_S = 60            # after the merge: the landing record and the hand-in's last words
 READY_IDLE_S = 90            # Ready this long, unmerged and not waiting on GitHub: it waits on the person's Accept
 EVIDENCE_EVERY_S = 30        # the hand-in is read while the task is live (after the merge the API has none)
 TODO_NUDGE_S = 120        # a task left todo (added, never started) this long: the person asks to start it
 NUDGE = "Is it running? Please start it now."
+
+# The one folder for test projects (the notes app's clones and this runner's clones). The developer trusts it once in
+# Claude Code's and Codex's own configuration (README, "The developer's step"); the runner never trusts anything.
+TEST_FOLDER = os.environ.get("SHEPHERDR_TEST_FOLDER") or os.path.join(os.path.expanduser("~"), "development", "shepherdr-test")
+
+
+def clones_folder():
+    """A new folder for one run's clones, under TEST_FOLDER/e2e (made if missing)."""
+    base = os.path.join(TEST_FOLDER, "e2e")
+    os.makedirs(base, exist_ok=True)
+    return tempfile.mkdtemp(prefix="e2e-clones-", dir=base)
+
 
 EVERYWHERE = {"coordinator": {"agent": "claude", "model": "sonnet"},
               "worker": {"agent": "claude", "model": "haiku"},
@@ -55,13 +66,9 @@ EVERYWHERE = {"coordinator": {"agent": "claude", "model": "sonnet"},
               "agents": {"feedback": False}}
 
 
-def everywhere(reviewer, trust_codex=False):
-    """The settings file's Everywhere layer: the run's agents, and with `trust_codex` Settings › Agents › Trust task
-    folders on (agents.codex_trust_tasks, #784; off as shipped), so a Codex agent in a task's worktree starts trusted.
-    It mirrors a person who turned the switch on in their own settings, which the run never changes. The run itself
-    still never answers Codex's trust screen."""
-    agents = {**EVERYWHERE["agents"], **({"codex_trust_tasks": True} if trust_codex else {})}
-    return {**EVERYWHERE, "reviewer": dict(reviewer), "agents": agents}
+def everywhere(reviewer):
+    """The settings file's Everywhere layer: the run's agents. The runner sets no trust for any agent."""
+    return {**EVERYWHERE, "reviewer": dict(reviewer)}
 
 
 def tested_source(tree=TREE):
@@ -94,21 +101,24 @@ def red_hold_built(tree=TREE):
 
 
 class Run:
-    def __init__(self, picked, out, keep=False, reviewer=None, trust_codex=False):
+    def __init__(self, picked, out, keep=False, reviewer=None):
         import throwaway
-        self.picked, self.out, self.keep, self.trust_codex = picked, out, keep, trust_codex
+        self.picked, self.out, self.keep = picked, out, keep
         self.reviewer = reviewer or dict(EVERYWHERE["reviewer"])   # one-reviewer setups' reviewer (--reviewer)
         self.svc = throwaway.Service(tree=TREE, jobs=False)
         self.repo = Scratch()
-        self.work = tempfile.mkdtemp(prefix="e2e-clones-")
+        self.work = clones_folder()
         self.stamp = time.strftime("%m%d%H%M")
         self.clones = []         # the folders this run cloned: cleanup removes these and their worktrees, nothing else
         self.assistant_ids = set()   # the current Assistant's terminal (address and id): its cards are this setup's
         self.mine = []           # the current setup's folders (its clone, its tasks' worktrees): only its agents count
+        self.held_since = {}     # {terminal address: when it was first seen held}, for HELD_S
         self.notes = []          # run-wide findings: {what, evidence}
         self.source = tested_source()   # the Shepherdr this run tests, in its report
         self.results = []
-        self.settings = {"everywhere": everywhere(self.reviewer, trust_codex), "repos": {}}
+        self.settings = {"everywhere": {**everywhere(self.reviewer),
+                                        "tasks": {"worktree_root": os.path.join(self.work, "worktrees")}},
+                         "repos": {}}
 
     # ---- the throwaway -----------------------------------------------------------------------------------------
     def task(self, folder, *args, timeout=120):
@@ -180,20 +190,15 @@ class Run:
         self.clones.append(folder)
         self.repo.clone(folder)
         o.folder = os.path.basename(folder)
-        self.mine = observe.setup_folders(folder, [os.path.join(self.svc.shep, "data", "worktrees"),
+        self.mine = observe.setup_folders(folder, [os.path.join(self.work, "worktrees"),
+                                                   os.path.join(self.svc.shep, "data", "worktrees"),
                                                    os.path.join(os.path.expanduser("~"), ".local", "share", "shepherdr", "worktrees")])
         rv = dict(self.reviewer)
-        if setup.get("reviewers"):
-            rv = {"agent": "claude", "model": "haiku", "agents": list(setup["reviewers"])}
         self.reviewer_agent = rv.get("agent")
         self.settings["repos"][folder] = {"tasks": setups.switches(setup), "reviewer": rv}
         self.write_settings()
-        if setup.get("missing") == "codex":
-            wrappers.codex_missing(self.svc.bin, True)
-        try:
-            return self._drive(setup, o, folder)
-        finally:
-            wrappers.codex_missing(self.svc.bin, False)
+        self.assistant_ids, self.held_since = set(), {}
+        return self._drive(setup, o, folder)
 
     def _drive(self, setup, o, folder):
         added = self.person.add_space(folder)
@@ -213,19 +218,21 @@ class Run:
         rec = self.person.send(chat, setup["words"])   # the space's first message starts its Assistant
         o.sends.append({"cid": rec["cid"], "answer": rec["answer"], "text": setup["words"]})
         o.event("the person asked: " + setup["words"], "person")
-        assistant = self.wait_assistant(o, space)
+        assistant = self.wait_assistant(o, space, folder)
         if not assistant:
-            o.result = (False, "the space's Assistant never started")
+            o.result = setup["judge"](o) if o.stopped_on_prompt else (False, "the space's Assistant never started")
             return o
         last_change, last_sig, waited_since, prev, landed_at = time.time(), None, None, None, None
-        seen_screens, task_asks, todo_since, nudged, person_wait = {}, set(), None, False, None
+        task_asks, todo_since, nudged, person_wait = set(), None, False, None
         ready_since, evidence_at = None, 0
         while True:
             now = time.time()
             self.person.watch(assistant)
             self.tick()
-            self.trust_prompts(o, seen_screens)
-            self.answer_cards(o)
+            where = self.prompt_now(o)
+            if where:
+                self.stop_on_prompt(o, where, folder)
+                break
             t = self.find_task(folder, started)
             if t and not o.task:
                 o.task, o.key = t.get("ref"), t.get("key")
@@ -296,32 +303,18 @@ class Run:
                         o.event(f"the person asked again: {NUDGE}", "person")
                 else:
                     todo_since = None
-                # while an agent holds Codex's trust screen, what the card shows the person (Needs you, and where)
-                for k, w in seen_screens.items():
-                    if k[1] == "codex-trust" and "to" not in w:
-                        c = observe.card_on_screen_wait(t)
-                        if c not in w.setdefault("cards", []):
-                            w["cards"].append(c)
                 prev = t
             sig = json.dumps([t and {k: t.get(k) for k in ("state", "status_text", "needs", "why")},
                               [(x.get("address"), x.get("status")) for x in self.own_terminals()],
                               len(o.questions), len(o.events)], default=str)
             if sig != last_sig:
                 last_sig, last_change = sig, now
-            self.blocked_screens(o, seen_screens)
             # ---- the end of the setup ----
             if landed_at and now - landed_at > AFTER_LAND_S:
                 break
             if waited_since and not setup.get("accept") and now - waited_since > PERSON_WAIT_S:
                 o.ended_visibly = True
                 o.event(f"ended on a visible wait for the person after {int(now - waited_since)} s")
-                break
-            screen = next((w for w in o.waits if w.get("kind") == "screen" and "to" not in w
-                           and o.at() - w["from"] > PERSON_WAIT_S), None)
-            if screen and not landed_at:
-                # an agent's own screen only the person may answer (Codex's trust, a permission, a menu): the run doesn't
-                o.ended_visibly = True
-                o.event(f"ended on an agent's screen that waits for the person: {screen['why'][:160]}")
                 break
             if now - last_change > STUCK_S:
                 o.stuck = f"nothing changed for {int(now - last_change)} s (last state {o.last_state}: {o.last_status})"
@@ -339,18 +332,21 @@ class Run:
         return o
 
     # ---- what the driver does as the person, or by hand ----------------------------------------------------------
-    def wait_assistant(self, o, space, wait=180):
+    def wait_assistant(self, o, space, folder, wait=180):
         """The space's Assistant (its first message starts it: actions.ts startFresh), once it runs."""
         until = time.time() + wait
         while time.time() < until:
-            self.trust_prompts(o, {}, first_start=True)
+            where = self.prompt_now(o)
+            if where:
+                self.stop_on_prompt(o, where, folder)
+                return None
             r = self.svc.hc("ls", "--json", "--label", f"shepherdr.coordinator.space={space}")
             try:
                 rows = json.loads(r.stdout).get("terminals") or []
             except ValueError:
                 rows = []
             for x in rows:
-                if x.get("state") == "live" and not observe.trust_prompt(self.screen(x["address"])):
+                if x.get("state") == "live":
                     o.event(f"the Assistant runs ({x['address']})")
                     # its question cards are this setup's: the ask hook names each by its terminal (id.began.pid)
                     self.assistant_ids = {str(v) for v in (x.get("address"), x.get("id")) if v}
@@ -367,82 +363,71 @@ class Run:
         return [x for x in self.own_terminals()
                 if x.get("state") == "live" and x.get("agent") not in (None, "zsh", "bash", "sh")]
 
-    def trust_prompts(self, o, seen, first_start=False):
-        """Claude Code's folder-trust prompt on this throwaway session: answered yes (AGENTS.md's one exception), a
-        by-hand step, and a person action unless it's the Assistant's first start (the person adding a space trusts
-        its folder once). Codex's trust screen is never answered: a wait on the person, from its screen."""
+    def prompt_now(self, o):
+        """The prompt open now, else None: {where, address, cwd, text}. An agent of this setup on a trust, permission,
+        sign-in or model screen, or held on a screen with no progress, or any open question card. The run answers none of
+        them, however they look: no key, no typed word, no card answer. Checked first in every poll and as a setup ends."""
         for x in self.live_agents():
-            if x.get("status") == "working":
-                continue
-            s = self.screen(x["address"])
-            keys = observe.trust_prompt(s)
-            if keys:
-                self.svc.hc("keys", x["address"], *keys)
-                what = f"answered Claude Code's folder-trust prompt in {x['address']} ({x.get('template') or x.get('agent')})"
-                o.by_hand.append({"at": o.at(), "what": what, "cwd": os.path.basename(x.get("cwd") or "")})
-                if not first_start:
-                    o.person_actions.append({"at": o.at(), "what": what})
-                o.event(what, "driver")
-            elif observe.codex_trust(s):
-                key = (x["address"], "codex-trust")
-                if key not in seen:
-                    seen[key] = {"from": o.at(), "on": "person", "kind": "screen",
-                                 "why": f"{x['address']} ({x.get('template') or x.get('agent')}) shows Codex's own "
-                                        "folder-trust screen: only the person may answer it"}
-                    o.waits.append(seen[key])
-                    o.problem("Codex asked to trust the task's folder, which only the person may answer",
-                              f"{x['address']}: {observe.blocked_head(s)[:160]}")
-                    o.event(seen[key]["why"])
-            else:
-                w = seen.get((x["address"], "codex-trust"))
-                if w and "to" not in w:
-                    w["to"] = o.at()
+            screen = self.screen(x["address"])
+            what = observe.prompt_on(screen) or self.held(x, screen)
+            if what:
+                cwd = x.get("cwd") or "an unknown folder"
+                return {"where": f"{x['address']} ({x.get('template') or x.get('agent')}) shows {what} in {cwd}",
+                        "address": x["address"], "cwd": x.get("cwd"), "text": f"{what} {observe.blocked_head(screen)}"}
+        return self.open_card(o)
 
-    def answer_cards(self, o):
-        """The current Assistant's question cards (its hook's requests for a chat open on a page; a request's id starts
-        with its terminal): the person's answer is the recommended choice, else the first. A permission card is never
-        answered (it stays the person's). A refused answer is kept as proposed and refused, not as the answer."""
+    def held(self, x, screen):
+        """What holds an agent that is blocked, has reported no status (null too) or has a menu open for longer than
+        HELD_S, else None. A moment on one is normal (an agent starting up), so a first sighting is not yet a prompt."""
+        if observe.status_of(x) not in ("blocked", None) and not observe.menu_open(screen):
+            self.held_since.pop(x["address"], None)
+            return None
+        for_s = time.time() - self.held_since.setdefault(x["address"], time.time())
+        return f"a screen it is held on for {int(for_s)} s" if for_s > HELD_S else None
+
+    def stop_on_prompt(self, o, prompt, folder):
+        """The setup ends here: "stopped on a prompt", never a pass (setups.py). The prompt shows for the developer, so
+        the card is read for up to PROMPT_CARD_S: it should sit under Needs you, name this prompt and say where it is."""
+        o.stopped_on_prompt = {**prompt, "cards": []}
+        o.problem("the run stopped on a prompt that only the developer may answer", prompt["where"])
+        o.event("stopped on a prompt, nothing answered it: " + prompt["where"])
+        until, seen_task = time.time() + PROMPT_CARD_S, False
+        while time.time() < until:
+            t = self.find_task(folder, o.t0 - 5)
+            if t:
+                seen_task = True
+                c = observe.card_on_screen_wait(t, prompt)
+                if c not in o.stopped_on_prompt["cards"]:
+                    o.stopped_on_prompt["cards"].append(c)
+                if c["needs_you"] and c["names_prompt"] and c["says_where"]:
+                    break
+            time.sleep(POLL_S)
+        if seen_task:
+            for line in observe.screen_prompt_findings({"cards": o.stopped_on_prompt["cards"]}):
+                o.problem(*line)
+
+    def open_card(self, o):
+        """Any open question or permission card of an agent of this setup (the Assistant's, a worker's, a reviewer's: a
+        request's id starts with its terminal), else None. The runner answers none: an open card is a prompt."""
         d = os.path.join(self.svc.app, "data", "chat-asks")
+        ours = {str(v) for x in self.own_terminals() for v in (x.get("address"), x.get("id")) if v} | self.assistant_ids
         for p in sorted(glob.glob(os.path.join(d, "req", "*.json"))):
             qid = os.path.basename(p)[:-5]
-            if qid.split(".", 1)[0] not in self.assistant_ids:
-                continue   # another setup's Assistant, or a worker's
-            if qid in self.answered or os.path.exists(os.path.join(d, "end", qid)) or \
-                    os.path.exists(os.path.join(d, "ans", qid)):
+            who = qid.split(".", 1)[0]
+            if who not in ours or os.path.exists(os.path.join(d, "end", qid)) or os.path.exists(os.path.join(d, "ans", qid)):
                 continue
             try:
                 with open(p) as f:
                     req = json.load(f)
             except (OSError, ValueError):
                 continue
-            self.answered.add(qid)
-            text, opts = observe.ask_text(req), observe.ask_options(req)
-            fp = observe.fingerprint(text)
-            again = any(q.get("fp") == fp for q in o.questions)
-            q = {"at": o.at(), "text": text[:400], "by": "assistant", "to": "person", "fp": fp, "repeated": again,
-                 "before_task": not o.task, "options": opts}
-            if not opts:
-                q["answer"] = "(not answered: a permission card stays the person's)"
-                o.problem("a permission card came to the person", text[:200])
-            else:
-                how = observe.card_answer(text, opts)
-                pick = how["other"] if "other" in how else opts[how["choice"]]
-                if "other" in how:
-                    o.problem("the Assistant offered to press keys in an agent's trust screen",
-                              f"its card: {text[:160]} -> options {opts}")
-                r = self.person.answer(qid, **how)
-                ok = bool(r.get("ok", True)) and not r.get("error")
-                q["proposed"] = pick
-                if ok:
-                    q["answer"] = pick
-                else:
-                    q["answer"], q["refused"] = None, json.dumps(r)[:200]
-                    o.problem("the person's answer was refused", json.dumps(r)[:200])
-                o.person_actions.append({"at": o.at(), "ok": ok,
-                                         "what": f"answered \"{text[:80]}\" with \"{pick}\"" + ("" if ok else " (refused)")})
-            o.questions.append(q)
-            o.event(f"asked the person{' again' if again else ''}: {text[:160]} -> "
-                    f"{q['answer'] or ('refused: ' + str(q.get('proposed')))}", "assistant")
+            text = observe.ask_text(req)
+            o.questions.append({"at": o.at(), "text": text[:400], "by": "an agent", "to": "person", "options": observe.ask_options(req),
+                                "fp": observe.fingerprint(text), "repeated": False, "before_task": not o.task, "answer": None})
+            term = next((x for x in self.own_terminals() if who in (x.get("address"), x.get("id"))), {})
+            return {"where": f"a card of {who}: {text[:160]}", "address": term.get("address") or who, "cwd": term.get("cwd"),
+                    "text": text}
+        return None
 
     def accept(self, o, t):
         tid = self.task_id(o.task)
@@ -457,30 +442,6 @@ class Run:
 
     def task_id(self, ref):
         return observe.task_row_id(self.snapshot().get("tasks"), ref)
-
-    def blocked_screens(self, o, seen):
-        """A terminal blocked on anything but a trust prompt: a wait on the person, in the timeline once, closed when
-        it's no longer blocked. seen: {(address, fingerprint): its wait}."""
-        blocked = set()
-        for x in self.own_terminals():
-            if x.get("status") != "blocked" and not (x.get("agent") == "claude-code" and x.get("status") == "done"):
-                continue
-            s = self.screen(x["address"])
-            if x.get("status") != "blocked" and not observe.menu_open(s):
-                continue   # an idle Claude Code at its prompt; a menu of its own (hc still says done) blocks it
-            if observe.trust_prompt(s) or observe.codex_trust(s):
-                continue   # trust_prompts has these
-            head = observe.blocked_head(s)
-            key = (x["address"], observe.fingerprint(head))
-            blocked.add(key)
-            if key not in seen:
-                seen[key] = {"from": o.at(), "on": "person", "kind": "screen",
-                             "why": f"{x['address']} blocked on its screen: {head}"}
-                o.waits.append(seen[key])
-                o.event(f"{x['address']} is blocked on its screen: {head}")
-        for key, w in seen.items():
-            if key[1] != "codex-trust" and key not in blocked and "to" not in w:
-                w["to"] = o.at()
 
     def find_task(self, folder, since):
         for t in self.tasks(folder):
@@ -539,14 +500,13 @@ class Run:
 
     # ---- after a setup --------------------------------------------------------------------------------------------
     def finish_setup(self, o, setup, folder, chat):
+        where = None if o.stopped_on_prompt else self.prompt_now(o)   # one that opened as the setup ended still stops it
+        if where:
+            self.stop_on_prompt(o, where, folder)
         for s in o.sends:
             s["state"] = self.person.send_state(s["cid"])
         msgs = (self.person.chat(chat) or {}).get("messages") or []
         o.chat = [{"who": m.get("who"), "at": m.get("at"), "text": (m.get("text") or "")[:600]} for m in msgs][::-1]
-        for w in o.waits:
-            if "Codex's own folder-trust" in w.get("why", ""):
-                for line in observe.screen_trust_findings(w):
-                    o.problem(*line)
         if o.task:
             tid = self.task_id(o.task)
             self.read_evidence(o, tid)   # the last read wins only if it has a hand-in (after a merge it's empty)
@@ -564,7 +524,7 @@ class Run:
             if not o.merged_at:
                 self.stop_task(o, tid)
         o.result = setups.BY_NAME[setup["name"]]["judge"](o)
-        log(f"-- {setup['name']}: {'PASS' if o.result[0] else 'not run' if o.result[0] is None else 'FAIL'}: {o.result[1]}")
+        log(f"-- {setup['name']}: {setups.verdict_word(o.result)}: {o.result[1]}")
 
     def read_evidence(self, o, tid=None):
         """The hand-in as the review card gets it (the API's evidence), kept while it has one: the last non-empty
@@ -599,15 +559,9 @@ class Run:
             self.notes.append({"what": "The one-reviewer setups' reviewer was " + ":".join(
                 str(self.reviewer[k]) for k in ("agent", "model", "effort") if self.reviewer.get(k)) + " in this run",
                 "evidence": "--reviewer"})
-        if self.trust_codex:
-            self.notes.append({"what": "Settings › Agents › Trust task folders was on (Everywhere) in this run, so Codex "
-                                       "agents started in a task's worktree didn't stop on Codex's trust screen, as for a "
-                                       "person who turned it on in their own settings",
-                               "evidence": "--trust-codex"})
         self.write_settings()
         with self.svc:
             self.person = Person(self.svc.port, self.svc.token_file(), self.svc.app)
-            self.answered = set()
             log(f"throwaway service on 127.0.0.1:{self.svc.port}, session {self.svc.session}")
             for setup in self.picked:
                 try:
@@ -649,15 +603,13 @@ def main(argv=None):
     p.add_argument("--keep", action="store_true", help="keep the clones (the throwaway service always goes)")
     p.add_argument("--reviewer", type=reviewer_arg, metavar="AGENT:MODEL[:EFFORT]",
                    help="the one-reviewer setups' reviewer (default codex:gpt-6-luna:low)")
-    p.add_argument("--trust-codex", action="store_true",
-                   help="turn on Settings › Agents › Trust task folders (Everywhere), off as shipped")
     a = p.parse_args(argv)
     picked = setups.pick(a.setups)
 
     def stop(signum, frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
-    r = Run(picked, os.path.abspath(a.out), a.keep, a.reviewer, a.trust_codex)
+    r = Run(picked, os.path.abspath(a.out), a.keep, a.reviewer)
     try:
         r.go()
     finally:

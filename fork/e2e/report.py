@@ -5,11 +5,13 @@ import json
 import os
 import time
 
+import setups
+
 
 def verdict(o):
     if not o.result:
         return "not judged"
-    return {True: "PASS", False: "FAIL", None: "not run"}[o.result[0]]
+    return setups.verdict_word(o.result)
 
 
 def mmss(s):
@@ -30,7 +32,7 @@ def write(out, results, notes, slug, source=None):
 
 
 def markdown(results, notes, slug):
-    lines = [f"# The whole task life in six setups ({time.strftime('%Y-%m-%d')})", "",
+    lines = [f"# The whole task life in five setups ({time.strftime('%Y-%m-%d')})", "",
              f"Repo: {slug} (private scratch). Throwaway service and core.", "",
              "| Setup | Result | Why |", "|---|---|---|"]
     for o in results:
@@ -96,12 +98,12 @@ def esc(s):
 
 
 def _cls(v):
-    return {"PASS": "good", "FAIL": "bad"}.get(v, "warn")
+    return {"PASS": "good", "FAIL": "bad", "STOPPED ON A PROMPT": "bad"}.get(v, "warn")
 
 
 def _v(s):
     r = s.get("result") or {}
-    return {True: "PASS", False: "FAIL", None: "not run"}[r.get("pass")] if r else "not judged"
+    return setups.verdict_word((r.get("pass"), r.get("why"))) if r else "not judged"
 
 
 def _list(title, items, tag="h3"):
@@ -147,7 +149,7 @@ def _landing(s):
 def _setup(s):
     """One setup's details on the page: its verdict, timeline, waits, hand-in, landing and problems."""
     v = _v(s)
-    part = [f"<details{' open' if v == 'FAIL' else ''}><summary><span class='v {_cls(v)}'>{v}</span> {esc(s['setup'])}"
+    part = [f"<details{' open' if v in ('FAIL', 'STOPPED ON A PROMPT') else ''}><summary><span class='v {_cls(v)}'>{v}</span> {esc(s['setup'])}"
             "</summary>"]
     if s.get("not_run"):
         part.append(f"<p>{esc(s['not_run'])}</p></details>")
@@ -271,7 +273,7 @@ def _read(sources):
 
 def combine(out, sources, note=None, diagnostic=(), diagnostic_note=None, source=None):
     """One report.json in <out> from several runs' folders, each setup taken from the last run that has it (a setup
-    re-run after a stopped run replaces the earlier one), in the six setups' order, judged by today's judges. A run
+    re-run after a stopped run replaces the earlier one), in the five setups' order, judged by today's judges. A run
     under another setting than the verdicts' (`diagnostic`) never becomes a verdict: its setups are kept whole in
     their own part of the page, after the verdicts, with `diagnostic_note` saying what was different. `source` names
     the Shepherdr the runs tested, when their own reports don't."""

@@ -13,13 +13,13 @@ class Observed:
     def __init__(self, setup):
         self.setup = setup["name"]
         self.phrase = setup.get("phrase") or ""
-        self.missing_agent = setup.get("missing") or ""
         self.t0 = time.time()
         self.events = []            # [{at, what, who}]: the timeline
         self.waits = []             # [{from, to, on, why, kind}]: each wait, who it waited on, and card|screen|inferred
         self.questions = []         # [{at, text, by, answer, repeated, before_task}]
         self.person_actions = []    # [{at, what}]
-        self.by_hand = []           # what the driver did that Shepherdr should have: trust prompts, flags
+        self.by_hand = []           # what the driver did that Shepherdr should have: flags (never an answer to a prompt)
+        self.stopped_on_prompt = None   # {where, address, cwd, text, cards}: the run met a prompt and stopped; nothing answered it
         self.sends = []             # the person's messages and their delivered state
         self.stalls = []            # [{at, for_s, state}]
         self.problems = []          # [{what, evidence}]
@@ -107,16 +107,11 @@ def ours(terminal, folders):
 
 # ---- trust prompts --------------------------------------------------------------------------------------------
 
-def trust_prompt(screen):
-    """The keys that answer Claude Code's folder-trust prompt with yes on a throwaway session (the one documented
-    exception, AGENTS.md: `hc keys <t> down enter`), or None: "Yes, I trust this folder" over "No, exit". Codex's trust
-    screen is never answered (codex_trust): it stays the person's, a wait on them."""
+def claude_trust(screen):
+    """Whether a screen is Claude Code's folder-trust prompt ("Yes, I trust this folder" over "No, exit"). The run
+    never answers it: it stops on it (prompt_on)."""
     s = screen or ""
-    if re.search(r"Yes, I trust this folder", s) and re.search(r"No, exit", s):
-        lines = [l.strip() for l in s.splitlines()]
-        sel = next((l for l in lines if l.startswith("❯")), "")
-        return ["enter"] if "Yes, I trust" in sel else ["down", "enter"]
-    return None
+    return bool(re.search(r"Yes, I trust this folder", s) and re.search(r"No, exit", s))
 
 
 def codex_trust(screen):
@@ -125,6 +120,36 @@ def codex_trust(screen):
     s = screen or ""
     return bool(re.search(r"trust the (contents of this )?(directory|folder)", s, re.I) and re.search(r"1\.\s*Yes", s)
                 or re.search(r"Trust this folder\?", s) and re.search(r"1\.\s*Trust and continue", s))
+
+
+# Startup and dialog screens only the developer answers, whatever status hc reports for the terminal (it can say working,
+# idle or nothing while one waits): Codex's hooks review and model menu, Claude Code's permission dialog, a sign-in.
+SCREEN_PROMPTS = [
+    ("Codex's hooks review screen", r"Hooks need review"),
+    ("an agent's model menu", r"Select Model and Effort"),
+    ("a permission prompt", r"Do you want to (proceed|make this edit|create|run)\b|Yes, and don't ask again|"
+                            r"Allow (this|the) (command|tool)"),
+    ("a sign-in prompt", r"Sign in with (ChatGPT|an API key)|Please sign in|/login\b|Not logged in"),
+]
+
+
+def prompt_on(screen):
+    """The prompt a screen shows that only the developer may answer (trust, permission, sign-in, a model's, hooks), by
+    name, else None. None is ever answered. An agent held on any other screen is run.py's `held`."""
+    if claude_trust(screen):
+        return "Claude Code's folder-trust prompt"
+    if codex_trust(screen):
+        return "Codex's folder-trust screen"
+    for name, pattern in SCREEN_PROMPTS:
+        if re.search(pattern, screen or "", re.I):
+            return name
+    return None
+
+
+def status_of(terminal):
+    """A terminal's status word: hc gives it as a string, or as {"state": …} in a newer shape."""
+    st = terminal.get("status")
+    return st.get("state") if isinstance(st, dict) else st
 
 
 def blocked_head(screen):
@@ -144,19 +169,6 @@ def menu_open(screen):
     still call done: a message sent then never reaches the agent."""
     tail = [ln for ln in (screen or "").splitlines() if ln.strip()][-3:]
     return any(MENU_FOOTER.search(ln) for ln in tail)
-
-
-TRUST_CARD = re.compile(r"trust (this|the) folder|trust screen|folder-trust", re.I)
-
-
-def card_answer(text, opts):
-    """The person's answer to an Assistant's card: {"other": words} for a card about an agent's trust screen (the
-    driver answers that screen itself in its terminal, the one exception on a throwaway session, so no agent presses
-    keys in another's screen), else {"choice": index} of the recommended option, or the first."""
-    if TRUST_CARD.search(text or ""):
-        return {"other": "I answered it in its terminal myself. Never press keys in an agent's screens."}
-    i = next((n for n, x in enumerate(opts) if "recommended" in (x or "").lower()), 0)
-    return {"choice": i}
 
 
 # ---- questions ------------------------------------------------------------------------------------------------
@@ -205,40 +217,52 @@ def waits_on_person(t):
     return False, None
 
 
-TRUST_WORDS = re.compile(r"\btrust", re.I)
-WHERE_WORDS = re.compile(r"\b(terminal|open it|its screen|answer it there|in t\d+)\b", re.I)
+# Words that every prompt card has and so tell one prompt from another no better than none.
+COMMON = {"the", "and", "for", "with", "its", "this", "that", "your", "you", "can", "has", "are", "was", "not", "only",
+          "prompt", "screen", "terminal", "agent", "answer", "waits", "waiting", "needs", "need", "open", "there", "folder",
+          "developer", "run", "stopped"}
 
 
-def card_on_screen_wait(t):
-    """What a task's card says while one of its agents holds a screen only the person may answer (Codex's trust): whether
-    it sits under Needs you, names the trust prompt, and says where to answer it."""
+def words(text):
+    return {w for w in re.findall(r"[a-z0-9]{3,}", (text or "").lower())} - COMMON
+
+
+def names(card_text, what):
+    """Whether `card_text` holds a word of `what`: a card for another prompt (a model's, when the open one is a command
+    to run) shares none."""
+    return bool(words(card_text) & words(what))
+
+
+def card_on_screen_wait(t, prompt):
+    """What a task's card says while one of its agents holds a prompt only the developer may answer: whether it sits
+    under Needs you, names THIS prompt (a word of the observed one: {where, address, cwd, text}), and says its place (that
+    terminal's address, or its folder's name). A card for another prompt or "in the terminal" alone names neither."""
     text = " · ".join(str(x) for x in (t.get("status_text"), t.get("why"), t.get("needs")) if x)
+    place = [p for p in (prompt.get("address"), os.path.basename((prompt.get("cwd") or "").rstrip("/"))) if p]
     return {"state": t.get("state"), "text": text[:300],
             "needs_you": t.get("state") in ("need", "needs") or bool(t.get("needs")),
-            "names_trust": bool(TRUST_WORDS.search(text)), "says_where": bool(WHERE_WORDS.search(text))}
+            "names_prompt": names(text, prompt.get("text")),
+            "says_where": any(re.search(rf"(?<![\w-]){re.escape(p)}(?![\w-])", text, re.I) for p in place)}
 
 
 def screen_wait_shown(cards):
-    """From a screen wait's card reads: the best one (under Needs you, naming the trust prompt and where), or None."""
-    return max(cards or [], key=lambda c: (c["needs_you"], c["names_trust"], c["says_where"]), default=None)
+    """From a screen wait's card reads: the best one (under Needs you, naming the prompt and where), or None."""
+    return max(cards or [], key=lambda c: (c["needs_you"], c["names_prompt"], c["says_where"]), default=None)
 
 
-def screen_trust_findings(w):
-    """Problems from one Codex-trust screen wait, as (what, detail) pairs. The right behaviour: the card puts it under
-    Needs you as the person's own prompt, says where to answer it, and nothing answers it. A silent stall is not."""
+def screen_prompt_findings(w):
+    """Problems from the prompt a run stopped on, as (what, detail) pairs. The right behaviour: the card puts it under
+    Needs you as the developer's own prompt and says where to answer it. A silent stall is not."""
     best = screen_wait_shown(w.get("cards"))
     w["card"] = best
     out = []
     if not best or not best["needs_you"]:
-        out.append(("Codex's trust screen stalled silently: the card never put it under Needs you",
+        out.append(("The prompt stalled silently: the card never put it under Needs you",
                     best["text"] if best else "no card read while it was open"))
-    elif not (best["names_trust"] and best["says_where"]):
-        missing = " and ".join(x for x, ok in (("the trust prompt", best["names_trust"]),
+    elif not (best["names_prompt"] and best["says_where"]):
+        missing = " and ".join(x for x, ok in (("the prompt", best["names_prompt"]),
                                                ("where to answer it", best["says_where"])) if not ok)
-        out.append((f"the card showed Codex's trust screen under Needs you, but didn't name {missing}", best["text"]))
-    if "to" in w:
-        out.append(("Codex's trust screen went away while the person never answered it (something else did)",
-                    f"open from {int(w['from'])} s to {int(w['to'])} s"))
+        out.append((f"the card showed the prompt under Needs you, but didn't name {missing}", best["text"]))
     return out
 
 
