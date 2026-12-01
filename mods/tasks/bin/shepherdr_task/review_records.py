@@ -342,6 +342,10 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
     seen = reviewer_part(s, t)
     if seen:
         parts.append(seen)
+    from .build_to_last import reviewer_part as lasting   # dmalis/shepherdr#794: read it as whoever changes it next
+    lasting = lasting(s, t)
+    if lasting:
+        parts.append(lasting)
     from . import landing
     if landing.covers(t):
         # dmalis/shepherdr#730: the person's Ask me first list (ban risk built in) replaces the risk line

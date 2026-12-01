@@ -22,7 +22,7 @@ import { AppliesRowButton } from './applies-open.tsx'
 import { MainBreaksRow } from './main-breaks-row.tsx'
 import { VisionChangesHere, VisionRow } from './vision-row.tsx'
 import { StartRows } from './start-rows.tsx'
-import { DAILY_NOTE_HINT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, groupTitle, MERGE_CHOICES, MERGE_HINT, MERGE_OLD_NOW, mergeChoice, REVIEWERS, REVIEWERS_HINT, REVIEWERS_KEY, REVIEWERS_LABEL, reviewersOf, reviewersWords, type TaskGroup } from '@shared/task-groups.ts'
+import { BUILD_TO_LAST_ADVICE, BUILD_TO_LAST_HINT, BUILD_TO_LAST_KEY, BUILD_TO_LAST_LABEL, DAILY_NOTE_HINT, DAILY_NOTE_KEY, DAILY_NOTE_LABEL, groupTitle, MERGE_CHOICES, MERGE_HINT, MERGE_OLD_NOW, mergeChoice, REVIEWERS, REVIEWERS_HINT, REVIEWERS_KEY, REVIEWERS_LABEL, reviewersOf, reviewersWords, type TaskGroup } from '@shared/task-groups.ts'
 import { About } from './about.tsx'
 import { SecretList } from './secrets-list.tsx'
 import { AGENT_USAGE, notRead } from '@core/agent-usage.js'
@@ -182,6 +182,10 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
       {/* fork #551: who answers a task's questions, you or Shepherdr */}
       <DecidesRow place={place} lv={lv} own={own} />
       <SRow label={<>Proof<Own place={place} own={own('proof')} k="proof" /><small>Each task shows real proof of its work in one artifact, linked from Accept.</small></>}><Tgl label="Proof" on={lv.proof} onChange={(v) => void set(place, 'proof', v)} /></SRow>
+      {/* fork #794: advice, so its hint says Shepherdr doesn't check it (as the start notes') */}
+      <SRow label={<>{BUILD_TO_LAST_LABEL}<Own place={place} own={own(BUILD_TO_LAST_KEY)} k={BUILD_TO_LAST_KEY} /><small>{BUILD_TO_LAST_HINT} {BUILD_TO_LAST_ADVICE}</small></>}>
+        <Tgl label={BUILD_TO_LAST_LABEL} on={lv.buildToLast !== false} onChange={(v) => void set(place, BUILD_TO_LAST_KEY, v)} />
+      </SRow>
 
       {title('review')}
       <SRow label={<>{REVIEWERS_LABEL}<Own place={place} own={own('review') || own('reviewBoth')} k={REVIEWERS_KEY} /><small>{REVIEWERS_HINT[rv]}</small></>} wrap>

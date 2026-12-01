@@ -20,7 +20,7 @@ import { VISION_DEFAULT, visionPathProblem } from "../web/shared/vision.ts";
 import { ASK_FIRST_KEY, ITEMS_MAX, itemsOf, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf } from "../web/shared/landing.ts";  // fork #730
 import { VISION_CHANGES, VISION_CHANGES_DEFAULT, visionChangesOf, visionPairOf } from "../web/shared/vision-changes.ts";
 import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, baseWaitOf, mainBreaksOf, redMergeOf } from "../web/shared/main-breaks.ts";
-import { BASE_KEY, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, dailyNoteOf, isReviewers, REVIEWERS_KEY, START_TEXTS, TEXT_MAX, WORKTREES_KEY } from "../web/shared/task-groups.ts";  // fork #730 slice 4
+import { BASE_KEY, BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, dailyNoteOf, isReviewers, REVIEWERS_KEY, START_TEXTS, TEXT_MAX, WORKTREES_KEY } from "../web/shared/task-groups.ts";  // fork #730 slice 4
 import { waitOf } from "./wait-record.ts";
 import { typedAskOf } from "./typed-ask.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
@@ -154,6 +154,8 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
   if (worktrees !== null) own.push(WORKTREES_KEY);
   const dailyNote = dailyNoteOf(t[DAILY_NOTE_KEY]);
   if (dailyNote !== null) own.push(DAILY_NOTE_KEY);
+  const buildToLast = buildToLastOf(t[BUILD_TO_LAST_KEY]);  // fork #794
+  if (buildToLast !== null) own.push(BUILD_TO_LAST_KEY);
   const textOf = (k: string, was?: string) => (text(k)?.trim() ? text(k)! : was ?? "");
   return {
     own,
@@ -183,6 +185,7 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
       worktrees: worktrees ?? base.worktrees ?? true,
       base: textOf(BASE_KEY, base.base).trim(),
       dailyNote: dailyNote ?? base.dailyNote ?? DAILY_NOTE_DEFAULT,
+      buildToLast: buildToLast ?? base.buildToLast ?? BUILD_TO_LAST_DEFAULT,
     },
   };
 }
@@ -334,7 +337,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
   const all = place === "all";
   const repoPlace = place.startsWith("repo:") ? place.slice(5) : null;
   const forTasks = /^agents\.(Tasks|Reviews)$/.test(key) || ["review", "reviewBoth", "merge", "proof", "review_rounds", "must_fix", "ask_after", "vision", "vision_changes", "decides", NOT_GREEN_KEY, ASK_FIRST_KEY,
-    REVIEWERS_KEY, ...START_TEXTS, BASE_KEY, WORKTREES_KEY, DAILY_NOTE_KEY, MAIN_BREAKS_KEY].includes(key);
+    REVIEWERS_KEY, ...START_TEXTS, BASE_KEY, WORKTREES_KEY, DAILY_NOTE_KEY, BUILD_TO_LAST_KEY, MAIN_BREAKS_KEY].includes(key);
   const repo = repoPlace ?? (forTasks && !all ? scope?.repo ?? null : null);
   if (repo !== null && !/^(\/|[\w.-]+:\/)/.test(repo)) throw new Error("That repo isn't here any more.");
   if (repoPlace && !forTasks) throw new Error("That is set per space.");
@@ -406,7 +409,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     const v = typeof value === "string" ? value.trim() : "";
     if (v && !(SC as any).branchShape(v)) throw new Error((SC as any).BASE.missing(v));
     task(BASE_KEY, v || null);
-  } else if (key === WORKTREES_KEY || key === DAILY_NOTE_KEY) {
+  } else if (key === WORKTREES_KEY || key === DAILY_NOTE_KEY || key === BUILD_TO_LAST_KEY) {
     if (value !== null && typeof value !== "boolean") throw new Error("Not one of its choices.");
     task(key, value);
   } else if (key === "review") {

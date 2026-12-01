@@ -15,7 +15,7 @@ import sys
 from .base import hc_json, now, run, STORE
 from .settings import DEFAULTS, LOCAL_MACHINE, MUST_WORDS, REPO_SECTIONS, SETTINGS, TEMPLATES, agent_key, bare, read_settings, repo_own
 from .launch import coordinators, is_coordinator
-from . import asking, asks, overrides, reactions, urgent, who_decides
+from . import asking, asks, build_to_last, overrides, reactions, urgent, who_decides
 from .reply_note import SETTINGS_ON
 
 # What an Assistant was last told, on its terminal: "review:1a2b3c,merge:…", a short hash of each line.
@@ -110,7 +110,10 @@ def repo_lines(d):
             said.append(f"Base branch {t['base']}")
         if who_decides.repo_words(t):
             said.append(who_decides.repo_words(t))  # dmalis/shepherdr#551
-        rest = [k for k in t if k not in ("merge", "review_rounds", "proof", "base", who_decides.KEY) and t[k] not in (None, "", [])]
+        if build_to_last.repo_words(t):
+            said.append(build_to_last.repo_words(t))  # dmalis/shepherdr#794
+        rest = [k for k in t if k not in ("merge", "review_rounds", "proof", "base", who_decides.KEY, build_to_last.KEY)
+                and t[k] not in (None, "", [])]
         if rest:
             said.append("also " + ", ".join(k.replace("_", " ") for k in rest))
         if said:
@@ -204,6 +207,7 @@ def rows(space, d=None, folder=None):
             overrides.row(cfg),  # dmalis/shepherdr#617: the rounds it may add itself, and that overrides are the person's
             ("proof", "Proof", "on" if t.get("proof") is not False else "off (tasks show no proof artifact)",
              "off" if t.get("proof") is False else "on", [("tasks", "proof")]),
+            build_to_last.row(cfg),  # dmalis/shepherdr#794: how to split an ask, and the code-shape follow-ups kept
             ("agent", "Task agent", pick_words(cfg.get("worker"), "claude, its own default model and effort"),
              pick_words(cfg.get("worker"), "claude").replace(", model ", "/").replace(", effort ", "/"), [("worker", None)]),
             ("base", "Base branch", f"{t['base']} (new tasks branch from it and merge into it)" if str(t.get("base") or "").strip()
@@ -327,16 +331,30 @@ def session_note(terminal, source=None):
     from .brief_check import ASSISTANT_NOTE  # dmalis/shepherdr#275, #442: briefs that work as written
     from .vision import assistant_part  # dmalis/shepherdr#581: its project's vision, while the plugin is on
     from .vision_start import started_with  # dmalis/shepherdr#620: or in its instructions, from its start
+
+    def note(rs, seen):
+        # after /clear or /compact first where its instructions are (upstream's back_words), then its settings block,
+        # its vision before the brief words: upstream's tests read those, then the Reactions words, last
+        return ((back + "\n" if back else "") + block(rs) + "\n" + (seen + "\n" if seen else "") + ASSISTANT_NOTE + "\n"
+                + (reactions.GUIDE if on else reactions.OFF))
+
     try:
-        # Claude Code keeps a hook's context whole up to 10,000 characters (hooks/session-note.sh's own words first)
-        room = note_room(rs, on) - (len(back) + 1 if back else 0)
-        seen = assistant_part(space_folder(space_of(k)), space_of(k), room=room, given=started_with(k))
+        folder, space, given = space_folder(space_of(k)), space_of(k), started_with(k)
+
+        def part(rs, whole=False):
+            # Claude Code keeps a hook's context whole up to 10,000 characters (hooks/session-note.sh's own words first)
+            room = None if whole else note_room(rs, on) - (len(back) + 1 if back else 0)
+            return assistant_part(folder, space, room=room, given=given)
+        seen = part(rs)
+        # dmalis/shepherdr#794: Build to last's condensed words give way to its short form where they would keep the
+        # vision out of this note, or put the note over the cap
+        short = build_to_last.shortened(rs)
+        if short != rs and ((seen != part(rs, True) and part(short) == part(rs, True))
+                            or len(note(rs, seen)) + HOOK_WORDS > NOTE_MAX):
+            rs, seen = short, part(short)
     except Exception:  # noqa: BLE001: its vision never stops a session's start
         seen = ""
-    # after /clear or /compact first where its instructions are (upstream's back_words), then its settings block,
-    # its vision before the brief words: upstream's tests read those, then the Reactions words, last
-    return ((back + "\n" if back else "") + block(rs) + "\n" + (seen + "\n" if seen else "") + ASSISTANT_NOTE + "\n"
-            + (reactions.GUIDE if on else reactions.OFF))
+    return note(rs, seen)
 
 
 NOTE_MAX = 10000   # dmalis/shepherdr#581: what Claude Code keeps whole of a hook's additionalContext

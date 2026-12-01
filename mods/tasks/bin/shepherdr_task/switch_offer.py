@@ -18,7 +18,7 @@ from .base import STORE, hc_json, now
 STATE = os.path.join(STORE, ".switch-offer.json")   # {repo folder: {"mark", "tries", "at"} while going, {"done"} once there}
 TRIES = 3   # a notice whose hold is lost goes again, at most this many times in all
 GROUPS = (("Starting", ("agent", "worktrees", "base", "setup", "notes")),
-          ("Working", ("decides", "proof")),
+          ("Working", ("decides", "proof", "build_to_last")),
           ("Review", ("review", "not_green")),
           ("Landing", ("merge", "main_breaks", "ask_first", "vision_changes")),
           ("Telling you", ("daily_note",)))
@@ -31,13 +31,15 @@ ASK = ("Offer the person {name}'s task switches once, on one question card (your
 
 def offer_rows(space, d, folder):
     """The settings note's rows (assistant_settings.rows), plus Landing's two the note leaves out for room (its vision
-    part says the vision's): When main breaks (#760) and Changes to the vision file."""
-    from . import main_breaks, vision_hold
+    part says the vision's): When main breaks (#760) and Changes to the vision file. Build to last (#794) says only
+    its value here: its row's words are for the Assistant, not the person's card."""
+    from . import build_to_last, main_breaks, vision_hold
     from .assistant_settings import layers, resolve, rows
     t = resolve(layers(d, space, folder)).get("tasks") or {}
     mb = main_breaks.value_of(t.get(main_breaks.KEY)) or main_breaks.DEFAULT
     vc = vision_hold.value_of(t.get(vision_hold.KEY)) or vision_hold.DEFAULT
-    return [*rows(space, d, folder),
+    short = {build_to_last.KEY: build_to_last.OFFER}
+    return [*({**r, "text": short[r["key"]][r["value"]]} if r["key"] in short else r for r in rows(space, d, folder)),
             {"key": "main_breaks", "label": "When main breaks",
              "text": "hold merges (while the base branch is red on GitHub, nothing merges into it without the person's "
                      "own Accept)" if mb == "hold" else "off (tasks merge whatever state their base branch is in)"},

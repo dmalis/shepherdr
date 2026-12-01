@@ -927,7 +927,8 @@ def assistant_gets(folder, rel, text, space=None):
     from .vision_start import pick_argv, start_argv, takes_flag
     try:
         from .assistant_settings import note_room, rows
-        rs = rows(space, folder=folder)
+        from .build_to_last import shortened   # dmalis/shepherdr#794: its row's short form makes room for a vision
+        rs = shortened(rows(space, folder=folder))
         room = note_room(rs, next((r["value"] for r in rs if r["key"] == "reactions"), "on") == "on")   # as its note
         note = "note" if len(assistant_whole(HOW, folder, rel, text)) <= room else "command"
     except Exception:  # noqa: BLE001: unknown is said as the command, never as the whole text
