@@ -280,8 +280,8 @@ names them and their rows; `web/src/settings.tsx` TaskRows, `web/src/start-rows.
   sends the day before's note once per repo with the switch on: one `<shepherdr-news event="daily-note">` to the
   Assistant of the space on that repo, which passes it on. It is built only from the tasks' landing records
   (`landings`: what merged, the review state, who merged, what was deferred with its follow-up's issue) and holds
-  (`on_hold`, set that day). A merge's red-main wait (`red_wait_ms` on its landing record) and a revert (`reverted`)
-  each have a line in the format, but nothing writes either yet. Nothing to tap. A day with nothing to say sends
+  (`on_hold`, set that day). A merge's red-main wait (`red_wait_ms` on its landing record: systemic's hold and When
+  main breaks', a stretch counted once) has its line; a revert (`reverted`) has one, but nothing writes it yet. Nothing to tap. A day with nothing to say sends
   nothing. `<store>/.daily-note.json` keeps the last day sent per repo. It is written before the send and put back
   when the send fails, so a restart never sends twice. An Assistant that isn't live gets the note at a later pass;
   only the newest finished day is ever sent.

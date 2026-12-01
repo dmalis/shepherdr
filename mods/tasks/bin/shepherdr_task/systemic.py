@@ -259,11 +259,11 @@ def notice(s, base, ep, held):
 def end_hold(t):
     """Task t's hold on its red base ends: its length is added to `red_wait_ms` (the landing record and the daily note
     say how long it waited, dmalis/shepherdr#730 slice 4). -> the hold as it was ({} when none)."""
-    from .landing import red_wait
+    from .landing import end_wait
     if not isinstance(t.get("base_hold"), dict):
         t.pop("base_hold", None)
         return {}
-    t["red_wait_ms"] = red_wait(t)
+    end_wait(t, "systemic")
     return t.pop("base_hold")
 
 

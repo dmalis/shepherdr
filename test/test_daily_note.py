@@ -246,6 +246,26 @@ class RedWait(unittest.TestCase):
             self.assertEqual(landing.red_wait(t), 40 * 60000)
         self.assertEqual(systemic.end_hold({"id": 2}), {})   # no hold: nothing to add
 
+    def test_when_main_breaks_hold_counts_and_an_overlap_counts_once(self):
+        from shepherdr_task import landing, main_breaks, systemic
+        s = mock.Mock(dirty=False)
+        clock = [AT]
+        with mock.patch.object(landing, "now", lambda: clock[0]), mock.patch.object(main_breaks, "now", lambda: clock[0]):
+            t = {"id": 1, "base_wait": {"line": "Waits"}, landing.WAIT_FROM: AT - 20 * 60000}
+            t["base_hold"] = {"since": AT - 50 * 60000}              # systemic's began first, both on now
+            self.assertEqual(landing.red_wait(t), 50 * 60000)      # the overlap counts once
+            main_breaks._drop(s, t, "base_wait")                     # When main breaks' ends: all inside the older one
+            self.assertNotIn(landing.WAIT_FROM, t)
+            self.assertEqual(landing.red_wait(t), 50 * 60000)
+            clock[0] = AT + 10 * 60000
+            systemic.end_hold(t)
+            self.assertEqual(landing.red_wait(t), 60 * 60000)
+            # When main breaks' alone, from its start to its end
+            u = {"id": 2, "base_wait": {"line": "Waits"}, landing.WAIT_FROM: AT - 15 * 60000}
+            main_breaks._drop(s, u, "base_wait")
+            self.assertEqual(u["red_wait_ms"], 25 * 60000)
+            self.assertTrue(s.dirty)
+
     def test_the_landing_record_keeps_it(self):
         from shepherdr_task import landing
         s = mock.Mock()
@@ -302,7 +322,8 @@ class SwitchOffer(unittest.TestCase):
         self.assertIn("Confirm", text)
         self.assertIn("Never change a switch yourself", text)
         self.assertIn("recommend, for each switch you would change, the value and one plain reason", text)
-        for group in ("- Starting: Task agent", "- Working: ", "- Review: Review", "- Landing: Merge", "- Telling you: Daily note: on"):
+        for group in ("- Starting: Task agent", "- Working: ", "- Review: Review", "- Landing: Merge", "- Telling you: Daily note: on",
+                      "When main breaks: hold merges", "Changes to the vision file: wait for the person's Accept"):
             self.assertIn(group, text)
         self.assertNotIn("Final check", text)
         self.offer()   # the next tick, and after a restart: never again

@@ -13,8 +13,8 @@ the tasks already keep: their landing records (`landings`, landing.record), foll
   again, that day, to the repo's Assistant then (switch_offer.delivery, at most TRIES in all); once delivered it is done.
 - **The setting** "Daily note" (`tasks.daily_note`, on by default): the repo's, then Everywhere's.
 - **A red main:** a merge's landing record keeps how long its task waited on its red base branch (`red_wait_ms`,
-  systemic's holds: landing.red_wait). Reverts (`reverted` on a landing record) have their line too; nothing writes it
-  yet.
+  systemic's holds and When main breaks', a stretch counted once: landing.red_wait). Reverts (`reverted` on a landing
+  record) have their line too; nothing writes it yet.
 """
 
 import json

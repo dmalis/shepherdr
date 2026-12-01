@@ -20,13 +20,29 @@ TRIES = 3   # a notice whose hold is lost goes again, at most this many times in
 GROUPS = (("Starting", ("agent", "worktrees", "base", "setup", "notes")),
           ("Working", ("decides", "proof")),
           ("Review", ("review", "not_green")),
-          ("Landing", ("merge", "ask_first", "vision_changes")),
+          ("Landing", ("merge", "main_breaks", "ask_first", "vision_changes")),
           ("Telling you", ("daily_note",)))
 ASK = ("Offer the person {name}'s task switches once, on one question card (your question tool). First look at the repo "
        "(its README, VISION.md, CI checks, what its tasks have needed) and recommend, for each switch you would change, "
        "the value and one plain reason; when none needs changing, say so. Then: Confirm (they stay as they are), Change "
        "(they open Settings › Tasks, then {name}, and set what they want there) or Decline (nothing changes, and it "
        "isn't offered again). Never change a switch yourself, whatever they answer. Its switches now, by the task's life:")
+
+
+def offer_rows(space, d, folder):
+    """The settings note's rows (assistant_settings.rows), plus Landing's two the note leaves out for room (its vision
+    part says the vision's): When main breaks (#760) and Changes to the vision file."""
+    from . import main_breaks, vision_hold
+    from .assistant_settings import layers, resolve, rows
+    t = resolve(layers(d, space, folder)).get("tasks") or {}
+    mb = main_breaks.value_of(t.get(main_breaks.KEY)) or main_breaks.DEFAULT
+    vc = vision_hold.value_of(t.get(vision_hold.KEY)) or vision_hold.DEFAULT
+    return [*rows(space, d, folder),
+            {"key": "main_breaks", "label": "When main breaks",
+             "text": "hold merges (while the base branch is red on GitHub, nothing merges into it without the person's "
+                     "own Accept)" if mb == "hold" else "off (tasks merge whatever state their base branch is in)"},
+            {"key": "vision_changes", "label": "Changes to the vision file",
+             "text": "wait for the person's Accept" if vc == "accept" else "like any other change"}]
 
 
 def text(name, rs):
@@ -111,7 +127,6 @@ def send(addr, event, msg, mark):
 def offer_pass(report):
     """Each live Assistant on a repo not offered yet gets its one switch-offer notice; one whose hold was lost (its
     terminal gone, or never free) goes again to the repo's Assistant then. Never raises."""
-    from .assistant_settings import rows
     from .settings import read_settings
     st = read_state()
     d = read_settings()
@@ -129,7 +144,7 @@ def offer_pass(report):
                 write_state(st)
             if step != "send":
                 continue
-            msg = text(os.path.basename(folder.rstrip("/")), rows(space, d, folder))
+            msg = text(os.path.basename(folder.rstrip("/")), offer_rows(space, d, folder))
             tries = int(was.get("tries") or 0) if isinstance(was, dict) else 0
             st[folder] = {"mark": f"switch-offer:{folder}", "tries": tries + 1, "at": now()}
             write_state(st)   # kept first: a crash after the send never offers it twice (its mark says it was lost)
