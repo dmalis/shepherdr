@@ -670,7 +670,8 @@ lands in is communication.md's ["Where each module's own steps sit"](communicati
    - Then the task card's own visibility decisions (`web/plugins/tasks/client.tsx:579-587`).
    - Then push and Glance through the shared device decision, with the ledger cutover in `service/main.ts:278-295`.
      Kept ids, or ids migrated first; see the record's `id`.
-   - Then the tray, once each question has its own record, then voice and Radar.
+   - Then the tray, once each question has its own record, then voice and Radar: communication.md's row 7, after
+     its question records and their answer target are proven, never in row 3 with the readers above.
    - The collisions close here.
    - The `needs-you` schedule trigger (`automations.py:874-876`, "its agent asks something, or waits for a reply")
      keeps firing on the same moments. Its saved schedules depend on it.
