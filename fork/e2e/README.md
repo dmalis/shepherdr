@@ -56,7 +56,8 @@ Only through the service's API, the way the web app does:
 - it answers the current Assistant's question cards (a card's id starts with its terminal) with the recommended option,
   or else the first. A card that offers to press keys in an agent's trust screen gets a typed answer instead ("I
   answered it in its terminal myself"), and is recorded as a problem. An answer the service refuses is recorded as
-  proposed and refused, and doesn't count as the person's decision;
+  proposed and refused, and doesn't count as the person's decision. A card the Assistant raises with
+  `shepherdr-task alert` isn't answered yet: such a setup ends as stuck;
 - it accepts a task once it is Ready, where the setup says the person would. A Ready card that hasn't merged after 90
   seconds, and isn't waiting on GitHub, is a wait the run guesses at: the report marks it so, and no judge passes on
   it;
