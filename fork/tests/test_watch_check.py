@@ -8,7 +8,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, "test"))
 import home_guard  # noqa: E402,F401  (first: a throwaway HOME)
 
+import hashlib  # noqa: E402
 import json  # noqa: E402
+import re  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
@@ -138,6 +140,25 @@ class WatchCheck(unittest.TestCase):
         self.assertTrue(any(x.startswith("upstream commit ") and x.endswith(" names 501") for x in out), out)
         self.assertEqual(len(out), 4, out)  # upstream's moves only: fork issue 12 is not the watch's
         self.assertIsNone(self.checkpoint())
+
+    def test_a_commit_whose_hash_holds_a_watched_number_does_not_name_it(self):
+        """A short hash like 217e502 holds 502 as a digit run, but only a commit's subject and body name an issue.
+        The commit is found by trying commit times until its hash has the run, so the test never rests on chance; its
+        message stays free of digits, so only the hash could name an issue."""
+        self.answers("eliasstravik/shepherdr", [])
+        tree, parent = git(self.up, "rev-parse", "HEAD^{tree}"), git(self.up, "rev-parse", "HEAD")
+        for n in range(1_000_000):
+            who = f"T <t@example.com> {1700000000 + n} +0000"
+            body = f"tree {tree}\nparent {parent}\nauthor {who}\ncommitter {who}\n\nTidy the docs\n"
+            raw = f"commit {len(body)}\0{body}".encode()
+            if re.search(r"(?<![0-9])502(?![0-9])", hashlib.sha1(raw).hexdigest()[:7]):
+                break
+        sha = subprocess.run(["git", "-C", self.up, "hash-object", "-t", "commit", "-w", "--stdin"], input=body,
+                             check=True, capture_output=True, text=True).stdout.strip()
+        self.assertIn("502", sha[:7])
+        git(self.up, "update-ref", "refs/heads/main", sha)
+        code, out, err = self.check()
+        self.assertEqual((code, out), (1, ["nothing moved since 2026-11-21T10:00:00Z"]), err)
 
     def test_an_outage_is_a_failed_check_and_what_moved_meanwhile_is_found_after(self):
         self.answers("eliasstravik/shepherdr", [])

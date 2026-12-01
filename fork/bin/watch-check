@@ -99,8 +99,10 @@ def moved(view, since, repo, fetch=True):
         tags = [t for t in (git(repo, "tag", "-l", "v*", "--contains", head) or "").split() if t not in at_head]
         out += [f"new upstream tag {t}" for t in tags]
         log = git(repo, "log", f"{head}..upstream/main", "--format=%h %s%n%b%x00")
+        # Only the subject and body name an issue: a short hash like 217e502 holds digit runs by chance.
+        commits = [c.strip().partition(" ")[::2] for c in log.split("\0") if c.strip()]
         for n in watched:
-            hits = [c.split(None, 1)[0] for c in log.split("\0") if c.strip() and re.search(rf"(?<!\d){n}(?!\d)", c)]
+            hits = [h for h, text in commits if re.search(rf"(?<!\d){n}(?!\d)", text)]
             if hits:
                 out.append(f"upstream commit {hits[0]} names {n}")
     return out
