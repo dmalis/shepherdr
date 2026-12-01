@@ -149,6 +149,28 @@ def first_answer(path, launch):
     return answer() if ended else (None, "no answer yet")
 
 
+def last_words(path):
+    """dmalis/shepherdr#775: the last words a reviewer's log holds (its own text, or the error that ended its turn), for
+    an empty end's record when its screen can't be read; "" when there are none. Only reads the log."""
+    out = ""
+    for d in _rows(path):
+        p = d.get("payload") or {}
+        got = None
+        if d.get("type") == "event_msg":
+            err = p.get("error") if isinstance(p.get("error"), dict) else None
+            got = (err or {}).get("message") or (p.get("message") if p.get("type") in ("error", "stream_error") else None)
+        elif d.get("type") == "response_item" and p.get("role") == "assistant":
+            got = "\n".join(str(x.get("text") or "") for x in p.get("content") or [] if isinstance(x, dict))
+        elif d.get("type") == "assistant" and not d.get("isSidechain"):
+            c = (d.get("message") or {}).get("content")
+            # Claude Code's API error entry (said() leaves it out): its text is the error
+            got = ("\n".join(str(x.get("text") or "") for x in c if isinstance(x, dict)) if d.get("isApiErrorMessage")
+                   and isinstance(c, list) else said(d))
+        if isinstance(got, str) and got.strip():
+            out = got
+    return out
+
+
 # dmalis/shepherdr#266: the risk line the prompt asks for just before the verdict: whether merging this change with no
 # person looking could do harm. Its reason after a dash, colon or comma. Code reads the reviewer's word, never judges.
 RISK = re.compile(r"^[\s*_`>#-]*risky[\s-]+change\s*[:：]\s*[*_`]*\s*(yes|no)\b[*_`]*\s*(?:[-—–:,(]\s*)?(.*?)[\s*_`)]*$", re.I)

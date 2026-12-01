@@ -826,7 +826,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     if (!r || !b.job.startsWith("b:") || !(await r.stopJob(b.job.slice(2)))) throw new Error("It isn't running any more.");
     return { ok: true };
   }
-  else if ((b?.type === "close" || b?.type === "delete" || b?.type === "archive" || b?.type === "reopen" || b?.type === "follow-up" || b?.type === "task-resume" || b?.type === "schedule" || b?.type === "task-start" || b?.type === "task-move" || b?.type === "task-rename" || b?.type === "task-urgent" || b?.type === "task-handup-settled" || b?.type === "task-queue-checked" || b?.type === "task-decide" || b?.type === "task-review-more" || b?.type === "task-override") && typeof b.chat === "string") {
+  else if ((b?.type === "close" || b?.type === "delete" || b?.type === "archive" || b?.type === "reopen" || b?.type === "follow-up" || b?.type === "task-resume" || b?.type === "schedule" || b?.type === "task-start" || b?.type === "task-move" || b?.type === "task-rename" || b?.type === "task-urgent" || b?.type === "task-handup-settled" || b?.type === "task-queue-checked" || b?.type === "task-decide" || b?.type === "task-review-more" || b?.type === "task-reviewer-retry" || b?.type === "task-override") && typeof b.chat === "string") {
     // a task's row menu: its chat key is "<task>/worker" (or 2.1's "/Agent")
     const t = compat.taskOf(b.chat.split("/")[0]);
     if (!t) throw new Error("That task isn't here any more.");
@@ -1006,6 +1006,18 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       let out: any = null;
       try { out = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "No round was added." };
+      return { ok: true };
+    }
+    // dmalis/shepherdr#775: a held reviewer's Try again: the person's own tap (review-retry), run with no terminal here,
+    // so it is the person's; from an agent's terminal review-retry refuses (overrides.kind: "agent")
+    case "task-reviewer-retry": {
+      const { ref, folder, machine } = taskOf(b);
+      const who = b.reviewer == null ? "" : str(b.reviewer, 20);
+      if (who && !/^[a-z][a-z0-9-]{0,19}$/.test(who)) throw new Error("Not a reviewer of this task.");
+      const r = await task(["review-retry", ref, ...(who ? ["--reviewer", who] : [])], folder, machine);
+      let out: any = null;
+      try { out = JSON.parse(r.stdout); } catch {}
+      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It wasn't started." };
       return { ok: true };
     }
     // dmalis/shepherdr#617: the person's yes or no to a change an agent asked for on a task (shepherdr-task override)

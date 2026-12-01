@@ -6,7 +6,9 @@ and the terminals it would show), nothing real runs."""
 import home_guard  # noqa: F401  (first: a throwaway HOME)
 
 import argparse
+import contextlib
 import datetime
+import io
 import json
 import os
 import shutil
@@ -20,7 +22,7 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
-from shepherdr_task import review_log, review_records, review_since, sessions  # noqa: E402
+from shepherdr_task import review_log, review_records, review_since, review_slots, sessions  # noqa: E402
 import shepherdr_task.commands as commands  # noqa: E402
 
 HOME = os.environ["HOME"]
@@ -1635,7 +1637,7 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         self.assertEqual(len(self.starts()), 2, "the Assistant's check: never started again on its own")
         self.assertNotIn("reviews", self.task)
         self.assertEqual(commands.rounds_used(self.task), 0, "a missing reviewer never uses a round")
-        self.assertIn("Codex passed; Claude Code stopped before its findings", text)
+        self.assertIn("Codex passed; Claude Code ended without a verdict", text)
         self.assertIn("is the person's", text)
         self.assertIn("--go-ahead", text)
         # only the person's word reruns it: only that reviewer, on the round's own commit
@@ -1780,7 +1782,7 @@ class EachReviewerOnItsOwn(unittest.TestCase):
             v, text = self.reviewed()
         self.assertEqual([x.get("state") for x in saved[0]["slots"]], ["waiting", "waiting"],
                          "every slot on disk, waiting, before any reviewer starts")
-        self.assertIn("Codex still reviewing; Claude Code stopped before its findings", text)
+        self.assertIn("Codex still reviewing; Claude Code ended without a verdict", text)
         slots = self.task["review_round"]["slots"]
         self.assertEqual((slots[0]["state"], slots[1]["state"]), ("running", "failed"))
         self.assertIn("didn't start", slots[1]["why"])
@@ -1791,7 +1793,7 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         v, text = self.reviewed()   # Codex's result kept; Claude Code is the person's, never started again on its own
         self.assertNotIn("reviews", self.task)
         self.assertEqual(len(self.starts()), 2)
-        self.assertIn("Codex passed; Claude Code stopped before its findings", text)
+        self.assertIn("Codex passed; Claude Code ended without a verdict", text)
         self.assertIn("is the person's", text)
         self.reviewed(go_ahead="Start Claude again", reviewer=["claude"])
         self.assertEqual((len(self.starts()), self.rows()[2]["sha"]), (3, a), "only on the person's word")
@@ -2407,6 +2409,264 @@ class EachReviewerOnItsOwn(unittest.TestCase):
         self.reviewed()
         self.assertEqual([x["round"] for x in self.task["reviews"]], [1, 2])
         self.assertEqual(commands.rounds_used(self.task), 2)
+
+
+class ToldAsRecorded(unittest.TestCase):
+    """dmalis/shepherdr#775: a review's result reaches the person as Shepherdr recorded it. A failed slot and a missing
+    one are never told as passed or as "no findings" (review_slots.recorded, ask_words, told_wrong); an empty end
+    records how it ended; only the person's own Try again starts a reviewer that waits for them."""
+
+    git, commit, reviewed = ReviewedStartsAndRecords.git, ReviewedStartsAndRecords.commit, ReviewedStartsAndRecords.reviewed
+    setUp = EachReviewerOnItsOwn.setUp
+    two, rows, answer, starts = EachReviewerOnItsOwn.two, EachReviewerOnItsOwn.rows, EachReviewerOnItsOwn.answer, \
+        EachReviewerOnItsOwn.starts
+
+    def failed_and_missing(self):
+        """The e2e run: Codex can't run here (its brief's live check found no command), Claude Code ends with no
+        words."""
+        self.live["codex"] = (None, "Codex isn't installed here.", None)
+        self.commit("fixed")
+        self.task["review_reviewers"] = [{"agent": "codex", "command": None, "why": "Codex isn't installed here."},
+                                         {"agent": "claude", "command": "claude -m b"}]
+        self.reviewed()
+        claude = self.rows()[2]
+        # herdr-core's own record of an ended terminal (hc get --json): its start and end, its exit code
+        self.hc.terms[claude["address"]].update(state="finished", exit_code=0, created_ms=claude["at"] - 500,
+                                                finished_ms=claude["at"] + 40_500)
+        with mock.patch("shepherdr_task.reviewers.screen_text", lambda a: self.screen):
+            v, text = self.reviewed()
+        return claude, text
+
+    screen = ""   # what `hc read` shows of its ended terminal
+
+    def states(self):
+        return [(x["agent"], x["state"]) for x in self.task["review_round"]["slots"]]
+
+    def test_a_failed_and_a_missing_reviewer_are_never_told_as_passed(self):
+        from shepherdr_task import review_slots
+        _, text = self.failed_and_missing()
+        self.assertEqual(self.states(), [("codex", "missing"), ("claude", "failed")])
+        told = review_slots.recorded(self.task)
+        asked = review_slots.ask_words(self.task)
+        for words in (told, asked, text):
+            self.assertNotRegex(words.casefold(), r"\bpass(ed)?\b|no findings", words)
+        self.assertIn("Codex couldn't run here", told)
+        self.assertIn("Claude Code ended without a verdict", told)
+        self.assertIn("No reviewer gave a verdict, so it wasn't reviewed.", asked)
+        self.assertTrue(review_slots.none_judged(self.task))
+        # the e2e run's words: refused, with the record quoted; true words go through
+        wrong = review_slots.told_wrong(self.task, "Fix the login", ["Claude Code's review ended with no findings."])
+        self.assertIn("Claude Code passed or found nothing", wrong)
+        self.assertIn(told, wrong)
+        self.assertTrue(review_slots.told_wrong(self.task, "Fix the login", ["The review passed it with no findings."]))
+        self.assertIsNone(review_slots.told_wrong(
+            self.task, "Fix the login", ["Claude Code ended without a verdict and Codex couldn't run, so it wasn't "
+                                         "reviewed. Claude didn't pass."], ["Hold it for a review", "Merge unreviewed"]))
+
+    def test_a_name_before_a_colon_and_a_verdict_choice_are_caught(self):
+        """The review's misses: "Claude Code: passed with no findings" lost its name at the colon, and "Land on
+        Claude's verdict" named no review word."""
+        from shepherdr_task import review_slots
+        self.failed_and_missing()
+        self.assertEqual(review_slots.false_claims(self.task, "Claude Code: passed with no findings."), ["claude"])
+        self.assertEqual(review_slots.false_claims(self.task, "Review: Claude passed."), ["claude"])
+        self.assertEqual(review_slots.unpassed_choices(self.task, ["Land on Claude's verdict", "Merge on its findings"]),
+                         [("Land on Claude's verdict", "claude"), ("Merge on its findings", "codex")])
+        self.assertIsNone(review_slots.told_wrong(self.task, "Fix the login", ["Claude Code: ended without a verdict."],
+                                                  ["Try Claude's verdict again", "Merge unreviewed"]))
+
+    def test_no_merge_choice_names_a_review_that_didnt_pass(self):
+        from shepherdr_task import review_slots
+        self.failed_and_missing()
+        wrong = review_slots.told_wrong(self.task, "Fix the login", ["Merge it?"],
+                                        ["Land on Claude's review", "Hold it"])
+        self.assertIn("“Land on Claude's review” names a review that didn't pass", wrong)
+        self.assertEqual(review_slots.unpassed_choices(self.task, ["Land on Claude's review", "Merge on the review",
+                                                                   "Try Claude's review again", "Merge unreviewed"]),
+                         [("Land on Claude's review", "claude"), ("Merge on the review", "codex")])
+        # a review that passed may be named
+        rnd = self.task["review_round"]
+        rnd["slots"][1].update(state="passed")
+        self.assertEqual(review_slots.unpassed_choices(self.task, ["Land on Claude's review"]), [])
+
+    def test_an_empty_end_records_how_it_ended_and_shows_it(self):
+        from shepherdr_task import review_slots
+        claude, _ = self.failed_and_missing()
+        slot = self.task["review_round"]["slots"][1]
+        self.assertEqual(slot["exit"]["status"], "its terminal had ended (exit code 0)")
+        self.assertIsInstance(slot["exit"]["ran_s"], int)
+        self.assertEqual(self.rows()[2]["exit"], slot["exit"], "kept on its launch too")
+        told = review_slots.recorded(self.task)
+        self.assertRegex(told, r"Claude Code ended without a verdict \(.*ran \d+ s; Herdr says its terminal had ended "
+                               r"\(exit code 0\)\)")
+
+    def test_an_ended_terminal_is_recorded_from_its_own_end_its_screen_or_its_log(self):
+        """The review found the proof's exit line (ran 41 s, exit code 0, its last words) was one the recorder couldn't
+        produce: it read the screen only while live, had no log fallback, and timed it to when Herdr read it."""
+        self.screen = "Claude Code v3\n\n  Error: 429  rate limited\n> "
+        with mock.patch.object(review_records, "now", lambda: 10 ** 13):   # read long after it ended
+            self.failed_and_missing()
+        slot = self.task["review_round"]["slots"][1]
+        self.assertEqual(slot["exit"], {"ran_s": 41, "status": "its terminal had ended (exit code 0)",
+                                        "tail": "Claude Code v3 / Error: 429 rate limited"})
+        # no screen to read: its log's last words (Claude Code's API error, Codex's turn error)
+        log = write(os.path.join(self.root, "c.jsonl"), [
+            {"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "Reading the diff."}]}},
+            {"type": "assistant", "isApiErrorMessage": True,
+             "message": {"id": "m2", "content": [{"type": "text", "text": "API Error: 429 rate_limit_error"}]}}])
+        k = {"state": "finished", "exit_code": 1, "created_ms": 1000, "finished_ms": 4000}
+        with mock.patch("shepherdr_task.reviewers.screen_text", lambda a: ""):
+            self.assertEqual(review_records.exit_of({"address": "t5", "at": 900}, k, log),
+                             {"ran_s": 3, "status": "its terminal had ended (exit code 1)",
+                              "tail": "API Error: 429 rate_limit_error"})
+            codex = write(os.path.join(self.root, "x.jsonl"), codex_rows("p", end="error"))
+            self.assertEqual(review_records.exit_of({"address": "t5", "log": codex}, k)["tail"], "usage limit")
+            # an ended terminal without herdr-core's end time: no length of run is made up
+            self.assertNotIn("ran_s", review_records.exit_of({"address": "t5", "at": 900}, {"state": "finished"}))
+
+    def retry(self, **more):
+        return review_records.cmd_review_retry(argparse.Namespace(id="SHEP-1", json=False, folder=None, **more))
+
+    def worker_told(self):
+        """The task's worker in t1, and what it was sent (delivery faked; hc is refused under test)."""
+        from shepherdr_task import answer_first, news
+        sent = []
+        for obj, name, value in ((commands, "workers", lambda s, t: [{"address": "t1"}]),
+                                 (answer_first, "hold_behind", lambda s, t, a, text: False),
+                                 (news, "send_or_hold", lambda a, text, *x, **k: sent.append((a, text)) or "sent")):
+            p = mock.patch.object(obj, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        return sent
+
+    def test_the_persons_try_again_starts_only_that_reviewer(self):
+        self.failed_and_missing()
+        sent = self.worker_told()
+        before = len(self.starts())
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("HC_TERMINAL_ID", None)
+            os.environ.pop("HC_TERMINAL_SOCKET", None)
+            with self.assertRaises(Exception) as e:
+                self.retry(reviewer=None)   # two reviewers: which one is never guessed
+            self.assertIn("--reviewer", str(e.exception))
+            self.assertEqual(len(self.starts()), before)
+            self.retry(reviewer="claude")
+        self.assertEqual(len(self.starts()), before + 1, "only Claude Code")
+        again = self.rows()[2]
+        self.assertEqual((again["agent"], again["state"], again["go_ahead"]),
+                         ("claude", "running", review_records.RETRY_WORDS))
+        [r] = self.task["review_retries"]
+        self.assertEqual((r["by"], r["agent"], r["started"]), ("person", "claude", [again["name"]]))
+        self.assertIn("again on your word; told t1.", self.said[-1][1])
+        [(to, note)] = sent
+        self.assertEqual(to, "t1")
+        self.assertIn("The person tapped Try again on your reviewer's card: Herdr started Claude Code again", note)
+        self.assertIn(f"wait-for {again['name']}", note)
+        self.assertIn("reviewed SHEP-1", note)
+
+    def refused_claude(self):
+        """Codex passes; Claude Code's provider refuses it: its terminal stays open on the error."""
+        self.two()
+        self.reviewed()
+        r = self.rows()
+        self.answer(r[1], "Ask me first: none\nVerdict: nothing to fix")
+        self.answer(r[2], "429 rate limited", end="error")
+        self.reviewed()
+        return r[2]
+
+    def held_claude(self):
+        rnd = review_slots.current(self.task)
+        return (next(x for x in rnd["slots"] if x["agent"] == "claude") if rnd else
+                review_slots.held(self.task)["claude"])
+
+    def test_a_refused_reviewer_whose_terminal_is_open_is_tried_again(self):
+        """The review found the tap refused while the refused reviewer's terminal was still open under its name: the
+        person's Try again ends that terminal (at rest, Herdr's own for this task), then starts it."""
+        old = self.refused_claude()
+        self.assertEqual(self.held_claude()["state"], "refused")
+        self.assertEqual(self.hc.terms[old["address"]]["state"], "live", "left open on its error")
+        self.worker_told()
+        self.assertTrue(review_records.retryable(self.task, "claude"))
+        os.environ.pop("HC_TERMINAL_ID", None)
+        self.retry(reviewer="claude")
+        self.assertEqual(self.hc.terms[old["address"]]["state"], "finished", "its old terminal ended first")
+        new = self.rows()[2]
+        self.assertNotEqual(new["id"], old["id"])
+        self.assertEqual((new["state"], new["go_ahead"]), ("running", review_records.RETRY_WORDS))
+
+    def test_mid_turn_or_unable_to_start_the_refusal_is_kept(self):
+        """A tap while its old terminal is mid-turn starts nothing; a replacement that can't start leaves the reviewer
+        refused, its exit kept, never turned into "failed: it didn't start"."""
+        old = self.refused_claude()
+        self.held_claude()["exit"] = {"ran_s": 12, "tail": "429 rate limited"}
+        self.worker_told()
+        os.environ.pop("HC_TERMINAL_ID", None)
+        before = len(self.starts())
+        self.hc.terms[old["address"]]["status"] = {"state": "working"}
+        with self.assertRaises(Exception) as e:
+            self.retry(reviewer="claude")
+        self.assertIn("still open and busy", str(e.exception))
+        self.assertEqual(self.hc.terms[old["address"]]["state"], "live", "never cut mid-turn")
+        self.assertEqual(len(self.starts()), before)
+        self.hc.terms[old["address"]]["state"] = "finished"
+        real = self.hc.run
+
+        def refuse_runs(argv, **kw):
+            if argv[:3] == ["hc", "run", "--bg"]:
+                self.hc.calls.append(list(argv))
+                return types.SimpleNamespace(returncode=1, stdout="", stderr="no such command")
+            return real(argv, **kw)
+        with mock.patch.object(review_records, "run", refuse_runs):
+            with self.assertRaises(Exception) as e:
+                self.retry(reviewer="claude")
+        h = self.held_claude()
+        self.assertEqual((h["state"], h["exit"]["tail"]), ("refused", "429 rate limited"), "kept as it was")
+        self.assertTrue(review_records.retryable(self.task, "claude"), "still the person's to try again")
+        self.assertNotIn("review_retries", self.task)
+
+    def test_one_reviewer_that_ended_with_no_words_is_the_persons_to_try_again(self):
+        """The review found one reviewer recorded "no words" got no card and its retry refused the go-ahead: the card
+        and the command take the same rule (retryable)."""
+        self.commit("fixed")
+        self.task["review_reviewer"] = {"agent": "claude", "command": "claude -m b"}
+        self.reviewed()
+        row = self.task["review_launches"][-1]
+        self.hc.terms[row["address"]].update(state="finished", exit_code=0)
+        self.reviewed()
+        last = self.task["review_launches"][-1]
+        self.assertEqual(last["state"], "failed")
+        self.assertNotIn(last["why"], ("an error", "unconfirmed"), "an empty end, no refusal")
+        self.assertTrue(review_records.retryable(self.task))
+        self.worker_told()
+        os.environ.pop("HC_TERMINAL_ID", None)
+        before = len(self.starts())
+        self.retry(reviewer=None)
+        self.assertEqual(len(self.starts()), before + 1)
+        self.assertEqual(self.task["review_launches"][-1]["go_ahead"], review_records.RETRY_WORDS)
+        self.assertFalse(review_records.retryable(self.task), "running now: nothing to try again")
+
+    def test_an_agents_try_again_is_refused(self):
+        self.failed_and_missing()
+        sent = self.worker_told()
+        before = len(self.starts())
+        p = mock.patch("shepherdr_task.launch.caller_labels", lambda: {"shepherdr.role": "worker", "shepherdr.task": "f#1"})
+        p.start()
+        self.addCleanup(p.stop)
+        self.assertEqual(os.environ.get("HC_TERMINAL_ID"), "t1", "the worker's terminal")
+        with self.assertRaises(Exception) as e:
+            self.retry(reviewer="claude")
+        self.assertIn("Only the person retries a reviewer", str(e.exception))
+        # the command line refuses it first, before --on or --detach could hide the terminal that asked
+        from shepherdr_task import cli
+        out = io.StringIO()
+        for argv in (["review-retry", "SHEP-1", "--reviewer", "claude", "--json"],
+                     ["--on", "mini", "review-retry", "SHEP-1", "--json"]):
+            with mock.patch.object(sys, "argv", ["shepherdr-task", *argv]), contextlib.redirect_stdout(out):
+                self.assertEqual(cli.main(), 1, argv)
+        self.assertIn("never from an agent's terminal", out.getvalue())
+        self.assertEqual(len(self.starts()), before, "nothing started")
+        self.assertNotIn("review_retries", self.task)
+        self.assertEqual(sent, [])
 
 
 if __name__ == "__main__":

@@ -112,6 +112,23 @@ class ReadyTakesTheReviewedHead(unittest.TestCase):
         self.ready(ref, cwd=wt)
         self.assertEqual(self.stored(loc, ref)["state"], "ready")
 
+    def test_a_hand_in_never_tells_its_review_as_passed_when_it_wasnt(self):
+        """dmalis/shepherdr#775: its reviewer's report had no Verdict line, so Shepherdr recorded no verdict. A summary or
+        details saying it passed are refused, nothing handed in; its review told as recorded is taken."""
+        loc, ref = self.on_disk(rounds=2)
+        self.commit(self.task["worktree"], "work", "a.txt")
+        self.reviewed(ref, report="looked fine")
+        for summary, details in (("Claude Code: passed with no findings.", None), ("Done.", "- The review passed it.")):
+            a = self.ready_args(ref)
+            a.summary, a.details = summary, details
+            with self.assertRaises(self.commands.Fail) as e:
+                self.commands.cmd_ready(a)
+            self.assertIn("Nothing was handed in", str(e.exception))
+            self.assertIn("ended without a verdict", str(e.exception))
+            self.assertNotEqual(self.stored(loc, ref)["state"], "ready")
+        self.ready(ref)
+        self.assertEqual(self.stored(loc, ref)["state"], "ready")
+
     def test_a_report_with_a_minor_left_is_still_a_reviewed_head(self):
         """#397: the round's report text never counts, only the commit it is on."""
         loc, ref = self.on_disk(rounds=2)

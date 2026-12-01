@@ -19,6 +19,11 @@ test("a skipped reviewer or a newer open round is no passed review", async () =>
       review_without: { at: 9, words: "Hand it in" }, details: "- did it\n- No review ran: none of its reviewers gave its findings" },
     { id: 7, title: "Reviewed after", state: "ready", mode: "worktree", worktree: "/wt7", reviews: [rec(9)],
       review_without: { at: 5, words: "Hand it in" } },
+    // dmalis/shepherdr#775: a report without a recorded verdict (no Verdict line, or a worker's own words) is no pass,
+    // as shepherdr-task's one reader says (review_slots.reviewers: "it gave no Verdict line")
+    { id: 8, title: "No verdict", state: "ready", mode: "worktree", worktree: "/wt8", reviews: [rec(5, { verdict: null })] },
+    { id: 9, title: "Own report", state: "ready", mode: "worktree", worktree: "/wt9",
+      reviews: [{ round: 1, result: "report", head: "a", text: "Looks fine", at: 5 }] },
   ];
   const m = new Model({ terminals: new Map(), on: () => () => {} } as any, { put: () => {} } as any) as any;
   m.lists = new Map([[null, [{ slug: "app", name: "app", prefix: "APP", folder: "/srv/app", machine: null, tasks: stored }]]]);
@@ -36,6 +41,8 @@ test("a skipped reviewer or a newer open round is no passed review", async () =>
   expect(by(5)).toBe("changes");
   expect(by(6)).toBeNull();
   expect(by(7)).toBe("passed"); // a round recorded after the hand-in: it speaks
+  expect(by(8)).toBeNull();
+  expect(by(9)).toBeNull();
   // the card's details are shepherdr-task's own, kept current by reviewed (review_without.refresh): shown as kept
   expect(rows.find((r: any) => r.id === 6)?.details).toBe("- did it\n- No review ran: none of its reviewers gave its findings");
 });

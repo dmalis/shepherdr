@@ -571,8 +571,8 @@ export interface Task {
   reviewerNotice?: string
   /** dmalis/shepherdr#741: its reviewers that wait for the person while it works or waits (refused, maybe by their
    *  provider; ended without findings; start never confirmed; can't run here): who and why, never started again on
-   *  their own (service/reviewer-held.ts) */
-  reviewerHeld?: { who: string; why: string }[]
+   *  their own (service/reviewer-held.ts); agent: for its Try again, exit: how an empty end ended (#775) */
+  reviewerHeld?: { who: string; why: string; agent?: string; exit?: string }[]
   /** its worker's own helper agents (SHEP-54: a reviewer it started), newest last */
   subagents?: { chat: string; title: string; status: 'working' | 'needs' | 'done'; at: number; ended?: number }[]
   desc?: string
@@ -1986,6 +1986,8 @@ export type Action =
   | { type: 'follow-up'; chat: string }
   /** dmalis/shepherdr#576: the person checked GitHub for an older record's earlier merge queue entry (shepherdr-task queue-checked) */
   | { type: 'task-queue-checked'; chat: string }
+  /** dmalis/shepherdr#775: the person's Try again on a reviewer that waits for them (shepherdr-task review-retry); reviewer: its CLI */
+  | { type: 'task-reviewer-retry'; chat: string; reviewer?: string }
   /** SHEP-38: start a task that hasn't started by itself later (shepherdr-task edit --at / --in, the words as typed), take that
    *  back (off: back to To do) or start a scheduled one now */
   | { type: 'schedule'; chat: string; at?: string; in?: string; off?: boolean; now?: boolean }

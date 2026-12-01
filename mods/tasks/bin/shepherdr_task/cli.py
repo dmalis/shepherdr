@@ -265,6 +265,11 @@ def main():
             print("shepherdr-task: a refused reviewer's go-ahead is the person's own command, in their own terminal: "
                   "nothing sent.", file=sys.stderr)
             return 1
+    if verb == "review-retry" and in_agent_terminal():
+        # dmalis/shepherdr#775: only the person tries a held reviewer again: refused here, before it goes to another
+        # machine or runs as a job, where the terminal that asked can't be read any more
+        from .review_records import RETRY_AGENT
+        return _refused(argparse.Namespace(json="--json" in argv), RETRY_AGENT)
     if verb in BY_AGENT and lead and in_agent_terminal() and "--by-agent" not in rest:
         # dmalis/shepherdr#616 (#730: its Merge too): an agent's accept sent to another machine or run as a job says so
         # there, where its terminal can't be read: a vision hold is the person's own Accept (vision_hold.refused), and an
@@ -557,6 +562,11 @@ def main():
     c = cmd("review-more", cmd_review_more, "the Assistant gives a task one more review round, once all are used (never its own agent)")
     # dmalis/shepherdr#617: past the Assistant's allowance the decision goes to the person, this first in its words
     c.add_argument("--why", help="your recommendation in a line: the person reads it if the settings allow you no more rounds")
+    # dmalis/shepherdr#775: the person's Try again on a reviewer that waits for them (never an agent's terminal)
+    from .review_records import cmd_review_retry
+    c = cmd("review-retry", cmd_review_retry, "the person starts a reviewer that waits for them again (refused, ended "
+            "without a verdict or couldn't run): the card's Try again, never from an agent's terminal")
+    c.add_argument("--reviewer", metavar="CLI", help="with several reviewers: the one to try again (codex or claude)")
     c = cmd("override", overrides.cmd_override, "the person's answer, on a task's card, to an agent's request to change "
             "its Review, Review rounds, Final check, Merge or Who decides (never from an agent's terminal)")
     c.add_argument("--request", required=True, help="the request's id, as its card has it")

@@ -517,9 +517,14 @@ def cmd_show(args):
                     + (" (ready refused: out of rounds)" if v.get("review_out") else ""))
         last = r.get("last")
         if last and v.get("review_out"):
-            text.append(f"last round ({(last.get('head') or '')[:7] or 'no commit'}): {last.get('text') or 'no findings given'}")
+            text.append(f"last round ({(last.get('head') or '')[:7] or 'no commit'}): {last.get('text') or 'no words recorded'}")
         from .review_records import show_lines  # dmalis/shepherdr#4, #255: its reviewer's launch and own record
         text += show_lines(t)
+        from . import review_slots  # dmalis/shepherdr#775: each reviewer as recorded, the line to quote
+        told = review_slots.recorded(t)
+        if told:
+            v["review_recorded"] = told
+            text.append(f"review as recorded: {told}")
     from .overrides import show_lines as override_lines  # dmalis/shepherdr#617: who set its own settings
     text += override_lines(t)
     if v.get("agents_md"):
@@ -992,6 +997,10 @@ def cmd_ready(args):
         refused = unmoved or collides or holds or unlinked or vision.ready_refusal(
             s, t, getattr(args, "vision", None), own_path(), shlex.quote(s.loc["folder"])) or (
             review_records.refusal(s, t, wt, review_refusal, carried_over) if review_records.on(t) else review_refusal(s, t, wt))
+        # dmalis/shepherdr#775: its hand-in never tells its review other than as recorded
+        from . import review_slots
+        refused = refused or (review_slots.told_wrong(t, s.name(t), [said, details]) or "").replace(
+            "Nothing was sent.", "Nothing was handed in: run ready again with its review as recorded.") or None
         # dmalis/shepherdr#388: its worktree gone with work of its own: kept as it is, as when refused (below: merged
         # already, else said that the worktree is gone), never its attention, fix asked for and progress cleared
         gone_tree = bool(wt) and not os.path.isdir(wt) and not (t.get("start") and in_base(s, t))
@@ -1742,6 +1751,10 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
             with open_store(argparse.Namespace(folder=args.folder, id=one), write=False, wait=STATUS_WAIT) as s:
                 t = s.find(one)
                 named.append(s.ref(t))
+                from . import review_slots  # dmalis/shepherdr#775: a card tells its review as recorded, or isn't sent
+                wrong = review_slots.told_wrong(t, s.ref(t), [title, body], choices)
+                if wrong:
+                    raise Fail(wrong)
                 w = hand_up.handable(t, wait)
                 if w:
                     seen.append(w)

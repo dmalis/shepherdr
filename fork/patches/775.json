@@ -1,0 +1,40 @@
+{
+  "issue": 775,
+  "name": "Review results told as recorded",
+  "umbrella": 774,
+  "files": [
+    "mods/tasks/bin/shepherdr_task/review_slots.py",
+    "mods/tasks/bin/shepherdr_task/review_records.py",
+    "mods/tasks/bin/shepherdr_task/review_log.py",
+    "mods/tasks/bin/shepherdr_task/asks.py",
+    "mods/tasks/bin/shepherdr_task/person_ask.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/landing.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
+    "service/actions.ts",
+    "service/main.ts",
+    "service/model.ts",
+    "service/voice-data.ts",
+    "service/reviewer-held.ts",
+    "web/shared/types.ts",
+    "web/plugins/tasks/reviewer-held.tsx",
+    "web/plugins/tasks/reviewer-held.css",
+    "templates/assistant.md",
+    "web/demo/data.ts",
+    "web/demo/serve.ts"
+  ],
+  "tests": [
+    "test/test_review_records.py",
+    "test/test_landing.py",
+    "test/test_hand_up.py",
+    "test/test_person_ask.py",
+    "test/test_ready_review.py",
+    "test/test_answer_first.py",
+    "test/test_shepherdr_task.py::TypedAsks.test_an_ask_tells_its_review_as_recorded",
+    "test/test_flow.py::FlowCheck.test_one_review_round",
+    "service/reviewer-held.test.ts",
+    "service/reviewer-retry.test.ts",
+    "service/review-slots.test.ts",
+    "web/plugins/tasks/reviewer-held.test.tsx"
+  ]
+}

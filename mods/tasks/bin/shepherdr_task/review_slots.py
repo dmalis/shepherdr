@@ -35,6 +35,7 @@ own `hc run` of the brief's Reviewer line, read from its own log.
 """
 
 import os
+import re
 import secrets
 
 from .base import Fail, now
@@ -54,7 +55,7 @@ SLOT_MAX = 40000   # a slot's own words, kept whole up to this (its log has the 
 DONE = ("passed", "must_fix", "waived")
 THEIRS = ("refused", "missing", "failed")   # the person's to retry or waive: never started again on its own
 OUTCOME = {"passed": "passed", "must_fix": "found what must be fixed", "running": "still reviewing",
-           "starting": "starting", "failed": "stopped before its findings",
+           "starting": "starting", "failed": "ended without a verdict",
            "refused": "stopped with an error (maybe refused by its provider)", "missing": "couldn't run here",
            "waived": "skipped on your word", "waiting": "not started yet"}
 BUSY = "is still running"   # review_records.start's words for a terminal by that name: no try spent
@@ -194,7 +195,8 @@ def hold_theirs(t, rnd):
             h[a] = {"state": x.get("was") or "waived", "why": x.get("why"), "at": h.get(a, {}).get("at") or now(),
                     "waived": x.get("waived"), "round": rnd.get("round")}
         elif x in theirs(rnd) and a not in h:
-            h[a] = {"state": x.get("state"), "why": x.get("why"), "at": now(), "round": rnd.get("round")}
+            h[a] = {"state": x.get("state"), "why": x.get("why"), "at": now(), "round": rnd.get("round"),
+                    **({"exit": x["exit"]} if x.get("exit") else {})}
     if h:
         t["review_held"] = h
 
@@ -314,6 +316,7 @@ def begin(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
                       **({"command": x["command"]} if x.get("command") else {"why": x.get("why")})}
                      for i, x in enumerate(r for r in t["review_reviewers"] if isinstance(r, dict))]}
     h = held(t)
+    was = {}   # dmalis/shepherdr#775: what the person's word took off hold, put back as it was if it can't start
     if go_ahead:
         # the person's --go-ahead after a round that ended with reviewers of theirs: only those they name start again
         mine = [x for x in rnd["slots"] if x.get("agent") in h]
@@ -323,7 +326,7 @@ def begin(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
             if not cmd:
                 raise Fail(f"{cli(x.get('agent'))} still can't review here: {why} Nothing was started; tell the person.")
         for x, (cmd, _, model) in zip(go, cmds):
-            h.pop(x.get("agent"), None)
+            was[x.get("agent")] = h.pop(x.get("agent"), None)
             x.update(command=cmd, model=model, go_ahead=go_ahead)   # whole (dmalis/shepherdr#598)
             x.pop("why", None)
         t["review_held"] = h
@@ -346,10 +349,18 @@ def begin(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
     _save(s)   # every slot waiting, on disk before any reviewer starts: a crash mid-start loses none (start_waiting)
     go = [x for x in rnd["slots"] if x.get("state") == "waiting"]
     first = launch(s, t, wt, rnd, rounds, go, answer=answer)
+    back = {x.get("agent"): was[x.get("agent")] for x in rnd["slots"] if was.get(x.get("agent"))
+            and x.get("state") == "failed" and not x.get("unsure")}
+    if back:
+        t["review_held"] = {**held(t), **back}   # refused stays refused, its exit kept: only a start that began replaces it
     if go and not any(x.get("state") in ("running", "starting") or x.get("unsure") for x in rnd["slots"]) and first:
         t.pop("review_round", None)   # an unconfirmed start keeps its round: it may have begun
         s.dirty = True
         raise first   # nothing started (no base here, a reviewer by that name already running): no round, as before
+    for x in rnd["slots"]:
+        if x.get("agent") in back:
+            x.update(state=back[x["agent"]].get("state"), why=back[x["agent"]].get("why"),
+                     **({"exit": back[x["agent"]]["exit"]} if back[x["agent"]].get("exit") else {}))
     hold_theirs(t, rnd)
     s.dirty = True
     return rnd
@@ -369,7 +380,7 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
         lid = "rv-" + secrets.token_hex(6)
         name = f"{s.ref(t).lower()}-review" + (f"-{sl['slot']}" if sl["slot"] > 1 else "")
         for k in ("why", "text", "verdict", "risk", "ask_first", "log", "by", "judged_at", "waived", "was", "blocked",
-                  "cut", "unsure", "quiet_since"):
+                  "cut", "unsure", "quiet_since", "exit"):
             sl.pop(k, None)
         sl.update(state="starting", launch=lid, name=name, at=now(), tries=int(sl.get("tries") or 0) + 1,
                   tried=(sl.get("tried") or [])[-4:] + [lid], covered=covered_words(t, wt, rnd["sha"], last))
@@ -488,9 +499,9 @@ def step(s, t, rnd, note=None):
             continue
         elif why == "an error":
             row["refused"] = True
-            sl.update(state="refused", why=rr.WHY[why])
+            sl.update(state="refused", why=rr.WHY[why], **({"exit": row["exit"]} if row.get("exit") else {}))
         else:
-            sl.update(state="failed", why=rr.WHY.get(why, why))
+            sl.update(state="failed", why=rr.WHY.get(why, why), **({"exit": row["exit"]} if row.get("exit") else {}))
     s.dirty = True
     return done
 
@@ -555,7 +566,7 @@ def slot_record(x, rnd):
                               "head": rnd["sha"], "covered": x.get("covered") or rnd.get("covered"),
                               "outcome": x.get("state"), "verdict": x.get("verdict"), "findings": x.get("text"),
                               "cut": x.get("cut"), "launch": x.get("launch"), "why": x.get("why"), "was": x.get("was"),
-                              "waived": x.get("waived"), "log": x.get("log"),
+                              "waived": x.get("waived"), "log": x.get("log"), "exit": x.get("exit"),
                               **({"risk": x["risk"]} if "risk" in x else {}),
                               **({"ask_first": x["ask_first"]} if "ask_first" in x else {})}.items()
             if v is not None or k == "verdict" or k == "ask_first"}
@@ -588,13 +599,14 @@ def advance(s, t, wt, rnd, args, rounds, again, ht, head, out):
         mine = theirs(rnd) + [x for x in rnd["slots"] if x.get("state") == "waived"]
         if not (go and mine):
             raise Fail("--go-ahead is only for a reviewer that waits for the person (stopped with an error, can't run here, "
-                       f"stopped before its findings, or skipped on their word), with the person's own words to try again: run {again}.")
+                       f"ended without a verdict, or skipped on their word), with the person's own words to try again: run {again}.")
         mine = named(mine, go, "try again", picked, rnd["slots"])
         cmds = [live_command(s, t, x.get("agent")) for x in mine]
         for x, (cmd, why, _) in zip(mine, cmds):
             if not cmd:
                 raise Fail(f"{cli(x.get('agent'))} still can't review here: {why} Nothing was started; tell the person.")
         h = held(t)
+        before = [(x, dict(x), h.get(x.get("agent"))) for x in mine]   # dmalis/shepherdr#775: kept if it can't start
         for x, (cmd, _, model) in zip(mine, cmds):
             x.update(tries=0, command=cmd, model=model)
             for k in ("waived", "was", "why"):
@@ -602,7 +614,15 @@ def advance(s, t, wt, rnd, args, rounds, again, ht, head, out):
             h.pop(x.get("agent"), None)
         t["review_held"] = h
         first = launch(s, t, wt, rnd, rounds, mine, answer=None, go_ahead=go)
+        for x, old, hx in before:
+            if x.get("state") == "failed" and not x.get("unsure"):
+                x.clear()
+                x.update(old)   # refused stays refused, its exit kept: only a start that began replaces it
+                if hx:
+                    t["review_held"] = {**held(t), x.get("agent"): hx}
         if not any(x.get("state") == "running" for x in mine) and first:
+            s.dirty = True
+            _save(s)
             raise first
     done = step(s, t, rnd, getattr(args, "report", None))
     _save(s)   # each slot's result is kept before its reviewer is ended or started again
@@ -653,7 +673,7 @@ def waive(s, t, rnd, words, head, picked=None):
     mine = theirs(rnd)
     if not mine:
         raise Fail("No reviewer of this round is waiting for the person (none was refused, none is missing, and none "
-                   "stopped before its findings), so there's nothing to go on without: run reviewed.")
+                   "ended without a verdict), so there's nothing to go on without: run reviewed.")
     for x in named(mine, words, "go on without", picked, rnd["slots"]):
         x.update(state="waived", waived=words, waived_at=now(), was=x.get("state"))
     if any(x.get("state") in ("passed", "must_fix", "running", "starting", "waiting") for x in rnd["slots"]) or theirs(rnd):
@@ -758,3 +778,186 @@ def show_lines(t):
             f"{cli(a)} ({'skipped on their word' if x.get('waived') else OUTCOME.get(x.get('state'), x.get('state'))})"
             for a, x in h.items()))
     return out
+
+
+# ---- as recorded (dmalis/shepherdr#775) ----------------------------------------------------------------------------
+# One reader of a task's review state this run, for everyone it is told to: each reviewer's newest outcome (an open
+# round's slots, else the newest recorded round's, plus the reviewers the person holds; with one reviewer, its newest
+# record or failed launch), in one vocabulary. "Passed" and "no findings" are only ever a recorded pass. The worker's
+# ask (asks.cmd_ask), the landing decision request (landing.request) and a hand-up card (commands.cmd_alert) read it.
+
+# the words for each state, plain (OUTCOME's vocabulary, with "not signed in" told apart)
+WORDS = {"passed": "passed", "must_fix": "found what must be fixed", "failed": "ended without a verdict",
+         "refused": "refused (it stopped with an error, maybe its provider refusing it)", "missing": "couldn't run here",
+         "signed_out": "not signed in", "waived": "skipped on the person's word", "running": "still reviewing",
+         "starting": "still reviewing", "waiting": "not started yet"}
+JUDGED = ("passed", "must_fix")
+
+
+def _kind(state, why):
+    if state == "missing" and "signed in" in str(why or "").lower():
+        return "signed_out"
+    return state
+
+
+def _row(agent, state, why=None, exit_=None):
+    return {"agent": agent, "state": _kind(state, why), "why": " ".join(str(why or "").split()).rstrip(" .") or None,
+            **({"exit": exit_} if isinstance(exit_, dict) else {})}
+
+
+def reviewers(t):
+    """[{agent, state, why, exit?}]: each reviewer of this run's newest review, as recorded. [] before any."""
+    from .commands import rounds_this_run
+    since = t.get("started") or 0
+    recs = [r for r in rounds_this_run(t) if isinstance(r, dict)]
+    out = []
+    if several(t):
+        rec = next((r for r in reversed(recs) if r.get("slots")), None)
+        rnd = current(t)
+        if rnd and (rnd.get("at") or 0) >= since and (not rec or (rnd.get("at") or 0) > (rec.get("at") or 0)):
+            out = [_row(x.get("agent"), x.get("state"), x.get("why"), x.get("exit")) for x in rnd["slots"]]
+        elif rec:
+            out = [_row(x.get("agent"), x.get("outcome"), x.get("why"), x.get("exit")) for x in rec["slots"]]
+        for a, h in held(t).items():
+            row = next((x for x in out if x["agent"] == a), None)
+            if row is None:
+                out.append(_row(a, "waived" if h.get("waived") else h.get("state"), h.get("why"), h.get("exit")))
+        return out
+    # one reviewer: its newest record, unless a launch after it ended without one
+    from .review_records import launches
+    rec = recs[-1] if recs else None
+    rows = [x for x in launches(t) if isinstance(x, dict) and not x.get("design") and (x.get("at") or 0) >= since]
+    last = rows[-1] if rows else None
+    agent = (last or {}).get("agent") or ((t.get("review_reviewer") or {}).get("agent")) or "claude"
+    if last and last.get("state") == "failed" and (not rec or (last.get("at") or 0) > (rec.get("at") or 0)):
+        from .review_records import WHY
+        state = "refused" if last.get("refused") or last.get("why") in ("an error", "unconfirmed") else "failed"
+        return [_row(agent, state, WHY.get(last.get("why"), last.get("why")), last.get("exit"))]
+    if last and last.get("state") == "running" and (not rec or (last.get("at") or 0) > (rec.get("at") or 0)):
+        return [_row(agent, "running")]
+    if rec and rec.get("result") == "report":
+        v = rec.get("verdict")
+        return [_row(agent, {"clear": "passed", "must_fix": "must_fix"}.get(v, "failed"),
+                     None if v else "it gave no Verdict line")]
+    return []
+
+
+def said_as_recorded(x):
+    """One reviewer as recorded: "Claude Code ended without a verdict (it ended with no words; ran 40 s)"."""
+    w = WORDS.get(x["state"], x["state"] or "unknown")
+    why = [x["why"]] if x.get("why") and x["state"] in ("failed", "missing", "waived") else []
+    e = x.get("exit") or {}
+    if e.get("ran_s") is not None:
+        why.append(f"ran {e['ran_s']} s")
+    if e.get("status"):
+        why.append(f"Herdr says {e['status']}")
+    if e.get("tail"):
+        why.append(f"its last words: “{e['tail']}”")
+    return f"{cli(x['agent'])} {w}" + (f" ({'; '.join(why)})" if why else "")
+
+
+def recorded(t):
+    """Every reviewer as recorded, one line ("Codex passed; Claude Code ended without a verdict (…)"), or None."""
+    xs = reviewers(t)
+    return "; ".join(said_as_recorded(x) for x in xs) if xs else None
+
+
+def passed_agents(t):
+    """The reviewers whose newest outcome this run is a recorded pass."""
+    return {x["agent"] for x in reviewers(t) if x["state"] == "passed"}
+
+
+def all_passed(t):
+    xs = reviewers(t)
+    return bool(xs) and all(x["state"] in ("passed", "waived") for x in xs) and any(x["state"] == "passed" for x in xs)
+
+
+def none_judged(t):
+    xs = reviewers(t)
+    return bool(xs) and not any(x["state"] in JUDGED for x in xs)
+
+
+# a claim that a review passed: what only a recorded pass may say
+PASS = re.compile(r"\b(pass(ed|es)?|no (must-fix )?findings|nothing to fix|found nothing|approved|lgtm)\b", re.I)
+# "didn't pass", "never passed", "not approved": no claim
+NEG = re.compile(r"\b(not|never|didn't|did not|doesn't|isn't|wasn't|hasn't|cannot|can't|won't|without|before)\W+(\w+\W+)?$",
+                 re.I)
+REVIEW = re.compile(r"\b(review|reviews|reviewer|reviewers|reviewed|verdict|verdicts|findings)\b", re.I)
+LAND = re.compile(r"\b(merge|merged|merging|land|lands|landing|ship|hand it in|accept)\b", re.I)
+
+
+def _claims_pass(part):
+    return any(not NEG.search(part[:m.start()]) for m in PASS.finditer(part))
+
+
+def _names(agent):
+    return [n for n in {agent, CLI.get(agent, agent), CLI.get(agent, agent).split()[0]} if n]
+
+
+def _mentions(text, agent):
+    return any(re.search(rf"\b{re.escape(n)}\b", text, re.I) for n in _names(agent))
+
+
+def false_claims(t, *texts):
+    """The reviewers that texts say passed (or found nothing) while their recorded outcome is something else: one
+    sentence with a pass word (not negated) that names the reviewer, or names a review and no reviewer at all (then
+    every unpassed one). [] when the record has no reviewers, or every claim holds."""
+    every = reviewers(t)
+    xs = [x for x in every if x["state"] != "passed"]
+    if not xs:
+        return []
+    out = []
+    for text in texts:
+        # never split at ":": "Claude Code: passed" keeps its reviewer's name
+        for part in re.split(r"(?<=[.!?;\n])\s+|\s+[—–]\s+", str(text or "")):
+            if not _claims_pass(part):
+                continue
+            named = [x for x in xs if _mentions(part, x["agent"])]
+            if not named and REVIEW.search(part) and not any(_mentions(part, x["agent"]) for x in every):
+                named = xs
+            out += [x["agent"] for x in named if x["agent"] not in out]
+    return out
+
+
+def unpassed_choices(t, choices):
+    """The choices that name an unpassed reviewer's review ("Land on Claude's review"): a merge choice names a review
+    only when it passed; one that names a review and no reviewer, only when every one passed. "Try Claude's review
+    again" is no merge choice. -> [(choice, agent)]."""
+    every = reviewers(t)
+    xs = [x for x in every if x["state"] != "passed"]
+    out = []
+    for c in choices or []:
+        c = str(c or "")
+        if not (REVIEW.search(c) and LAND.search(c)):
+            continue
+        named = [x for x in xs if _mentions(c, x["agent"])]
+        if not named and xs and not any(_mentions(c, x["agent"]) for x in every):
+            named = xs
+        if named:
+            out.append((c, named[0]["agent"]))
+    return out
+
+
+def told_wrong(t, name, texts, choices=()):
+    """Words for a Fail when texts or choices tell a review other than as recorded, else None."""
+    bad = false_claims(t, *texts)
+    picks = unpassed_choices(t, choices)
+    if not bad and not picks:
+        return None
+    what = []
+    if bad:
+        what.append(f"it says {' and '.join(cli(a) for a in bad)} passed or found nothing")
+    if picks:
+        what.append(f"the choice “{picks[0][0]}” names a review that didn't pass")
+    return (f"{name}: {', and '.join(what)}, but Shepherdr recorded: {recorded(t)}. Say each reviewer as recorded (quote "
+            "`shepherdr-task show`), and offer a merge choice that names a review only when that review passed; with "
+            "none passed, say it wasn't reviewed. Nothing was sent.")
+
+
+def ask_words(t):
+    """The line a worker's ask and a decision request carry, when a review isn't all passed: what Shepherdr recorded
+    for each reviewer, and that none judged it when none did. None while there is nothing to tell."""
+    if not reviewers(t) or all_passed(t):
+        return None
+    return (f"Review as Shepherdr recorded it: {recorded(t)}."
+            + (" No reviewer gave a verdict, so it wasn't reviewed." if none_judged(t) else ""))

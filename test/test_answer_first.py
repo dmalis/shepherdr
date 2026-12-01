@@ -469,6 +469,53 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         self.assertTrue(message.startswith('Your Assistant changed "Sticker book"\'s review settings: Final check is now on'),
                         message)
 
+    # ---- dmalis/shepherdr#775: the person's Try again on a held reviewer ------------------------------------------
+
+    def worker_asks(self, q, choices=("Try Claude Code again", "Hand in without review"), wid="c" * 16):
+        """The worker's own typed ask (shepherdr-task ask), open: no `by`, as asks.cmd_ask writes it."""
+        from shepherdr_task import wait_record
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t["ask"] = {"id": wid, "q": q, "choices": list(choices), "at": 1}
+            wait_record.open_typed(t, t["ask"])
+            s.dirty = True
+        return wid
+
+    def tap(self):
+        """Try again's notice told as the person's card does (review_records.tell, no terminal)."""
+        from shepherdr_task import review_records
+        self.me = {}
+        args = argparse.Namespace(folder=self.folder, json=False, id=self.ref)
+        return review_records.tell(args, "The person tapped Try again on your reviewer's card: Herdr started Claude "
+                                         "Code again.", "claude")
+
+    def test_try_again_answers_the_workers_review_question_and_reaches_it(self):
+        """The review found the tap's notice held behind the worker's own open question about that reviewer (zero
+        messages reached it) while the command said "told": the tap is that question's answer, the person's."""
+        wid = self.worker_asks("Claude Code ended without a verdict. Try it again or hand in without review?")
+        to, how = self.tap()
+        self.assertEqual((to, how), ("t1", f"answer:{wid}"))
+        [message] = self.w.got
+        self.assertTrue(message.startswith(f'<shepherdr-answer task="{self.ref}" wait="{wid}">The person tapped Try '
+                                           "again"), message)
+        self.assertEqual(self.held(), [])
+        t = self.task(self.ref)
+        self.assertEqual(t["ask"]["outcome"]["how"], "answered")
+        self.assertEqual(t["wait"]["answer"]["how"], "answered")
+        self.assertEqual([(r["how"], r["by"]) for r in t["said_to"]], [("answer", "person")], "kept as the person's")
+
+    def test_try_again_never_answers_another_question_and_never_says_told_then(self):
+        """A question about something else stays the Assistant's: the notice waits behind it, said as held."""
+        self.worker_asks("Should the sticker grid use 3 columns or 4?", ("3 columns", "4 columns"))
+        to, how = self.tap()
+        self.assertEqual((to, how), ("t1", "held"))
+        self.assertEqual(self.w.got, [])
+        self.assertIsNone(self.task(self.ref)["ask"].get("outcome"))
+        # Herdr's own used-up review wait (setUp's) is not the worker's: not answered by a tap either
+        self.open_review_wait()
+        self.assertEqual(self.tap()[1], "held")
+        self.assertIsNone(self.task(self.ref)["ask"].get("outcome"))
+
     def test_the_answer_goes_before_what_was_sent_while_it_waited(self):
         """f103e3023c's shape: the answer is held (the worker works); a later message for it waits behind it."""
         self.w.state = "working"
