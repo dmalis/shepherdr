@@ -127,8 +127,13 @@ honours `SHEPHERDR_NO_LEGACY` or `HERDR_APP_HOME`.
   shepherdr-task always read the same store. A test runs both under each combination of the two variables.
 - **The scheduler:** `scheduler.ensure_scheduler` starts the channel's own entry (its install folder's
   `shepherdr-task`, from the marker, through `wrap`), never the caller's `sys.executable` entry or a `shepherdr-task`
-  found on PATH, and a scheduler that runs another channel's entry is restarted as its own. The service calls
-  shepherdr-task by its channel's commands folder, never by a bare name.
+  found on PATH, and a scheduler that runs another channel's entry is restarted as its own.
+- **The service's helpers:** every helper the service runs (shepherdr-task, shepherdr-artifact, …, in its first
+  background tick too) is its own install's, by the path the marker gives (`service/channel.ts` `helper(name)`), run
+  through `wrap`: never a bare name, never `~/.local/bin/<helper>` written out (today `service/feedback-machines.ts`
+  `RUN`). A `test/test_repo.py` rule fails on a `.local/bin/shepherdr-` path in `service/`.
+- **No herdr- rename in Insiders:** `rename.ensure()` (run by shepherdr-task's entry and by each scheduler round)
+  does nothing under `SHEPHERDR_NO_LEGACY`, so Insiders never touches an old helper bridge a Stable agent still uses.
 - **The guard** (`guard.py`) protects every channel's session (`channel.sessions()`).
 
 ## A project's channel
@@ -138,11 +143,17 @@ honours `SHEPHERDR_NO_LEGACY` or `HERDR_APP_HOME`.
 with the folder, so a renamed or moved repo keeps its channel. No value is Stable. Only a switch writes it. A folder
 outside git runs on Stable.
 
-**The rule** (`channel.runs_here(folder)`): a channel takes new work for a project only when the record names it.
+**The rule** (`channel.runs_here(folder)`): a channel takes new work for a project only when the record names it
+and no switch is pending (`shepherdr.switch`, below); the switch's own steps are the only work that passes then.
 - **Asked at:** shepherdr-task `add`, `start`, `resume`, a schedule firing, a message received (`_receive`); the
   service's `act()` (every send and Assistant start goes through it) and `newSpace`; and `launch_gate.start()`, which
   every agent process start goes through (test_repo's OneLaunchGate), so reboot recovery is covered too.
 - **Refused in words** with where it runs: "This project runs on Shepherdr Insiders: open it there" and its address.
+
+**Branches stay apart:** both channels make task branches in the same repo, and Insiders' task 1 may get the name
+Stable's task 1 had. So a new task's branch name is checked against the repo's existing refs whatever the branch
+pattern (with a task number or key too), and one taken gets the next free suffix, as a name without a number already
+does: a task never starts from another task's old commits.
 
 **Shown as a setting:** Settings › Tasks on the project's page has the row **Channel**: "Stable" (**Default**) or
 "Insiders" (**Switched on <date>**), and a button **Open in Insiders…** (or Stable) that runs the switch: pressing it
@@ -157,15 +168,22 @@ allow. Refused in a task's terminal (the guard).
    is a git repo this channel runs; **the project is drained:** none of its tasks is unfinished (working, queued, waiting
    to start, in review, waiting on an Accept or a question) and none of its schedules is on. The refusal names each
    one; the person or the Assistant finishes or closes them, and turns the schedules off. Nothing waits on its own.
-2. **Close here:** each of the project's spaces ends its Assistant, says one line in its chat ("This project moved to
+2. **Pending:** the switch is recorded in the repo before anything closes: `git config --local shepherdr.switch
+   <id> <from> <to>`. While it is there, **neither** channel takes new work for the project (the rule below), so no
+   send can reach the old Assistant once the switch began. Then the drain check runs again, and the project's
+   Assistants must be idle with no send in flight (the service counts a send as in flight until its turn ends): if
+   not, the pending record is taken out, nothing else has changed, and the words say what was still busy.
+3. **Close here:** each of the project's spaces ends its Assistant, says one line in its chat ("This project moved to
    Shepherdr Insiders on <date>: <its address>"), and becomes read-only (its chat and tasks readable, nothing to send).
-3. **Record:** `shepherdr.channel` is set to the new channel. From here only the new channel takes its work.
-4. **Open there:** the new channel's own CLI makes a fresh space for the folder; its Assistant's first message is one
-   line: "This project came from Shepherdr Stable on <date>; its history is there: <address>".
+4. **Record:** `shepherdr.channel` is set to the new channel.
+5. **Open there:** the new channel's own CLI makes a fresh space for the folder, named by the switch's id (a space
+   with that id already there is the one, never a second); its Assistant's first message is one line: "This project
+   came from Shepherdr Stable on <date>; its history is there: <address>".
+6. **Done:** the pending record is taken out. From here only the new channel takes its work.
 
-Each step looks at what is already done, so running it again after a crash finishes it, never twice. A crash before
-step 3 leaves the project on the old channel with its spaces closed: running the switch again finishes it, and
-`--cancel` reopens them there. After step 3 it is on the new channel, and running it again opens the fresh space.
+**Run again after a crash,** from either channel's CLI: a pending record is resumed before any ownership check,
+from the step it reached (each step looks at what is done, so nothing happens twice). `--cancel` before step 4 reopens
+the old spaces and takes the record out; from step 4 on, the switch only goes forward.
 
 **What it starts with there:** a fresh space, task list and chat. Its settings are the new channel's (Everywhere and
 the project's row there); the switch's words list the project's own settings in the old channel, so the person or the
@@ -178,20 +196,37 @@ Assistant sets what they want again. Secrets belong to a channel and are not cop
 - **The runner is Stable.** The install schedules ("Install each merge", "Upstream sync") run in a Stable project of
   their own: a clone of the fork on `main` (`~/development/projects/shepherdr-pipeline`), which the pipeline's
   preflight accepts and which never moves.
+- **Merges are found by polling,** not by a task merging in this space (once this repo runs on Insiders, its merges
+  land in Insiders' task store, which Stable never reads): "Install each merge" in the pipeline project runs every
+  10 minutes with a check (`fork/bin/install-check --channel insiders`: exit 0 while `origin/main`'s tip isn't
+  Insiders' installed or quarantined commit), and settles the candidate with today's pending-merge handling
+  (`merged.settle`).
 - **One step moves merges to Insiders:** "Install each merge" installs into Stable only while Stable runs code that
-  isn't channel-aware (its install folder has no `channel.json`). Once Stable runs its first version, every merge goes
-  to Insiders, and Stable never installs on its own again: its version changes only by "Promote" or a rollback, both
+  isn't channel-aware. The first time it installs a channel-aware commit into Stable, it writes the cutover into
+  Stable's pipeline state (`{"cutover": {"tag", "sha", "at"}}`), once; from then on routing reads that record, never
+  the install folder, so a rollback of Stable below its first version can't send merges to Stable again. Every merge
+  goes to Insiders, and Stable never installs on its own again: its version changes only by "Promote" or a rollback, both
   the Assistant's, each named by tag.
 - **Each install** is today's pipeline (fork/specs/sync-pipeline.md: baseline, install of main's tip, health,
   rollback, install tags) with Insiders' checkout, install folder, port, session, state and watchdog
   (`fork/bin/install-check --channel insiders`, `state.Paths(channel=…)`). The pipeline checks the run's permission as
-  today (`install.may_ask`), then runs the installer as a detached job (`fork/sync/channels.py` `update_channel`):
-  `python3 <Insiders' checkout>/bin/shepherdr install --channel insiders --source <checkout>`. It needs nothing of
+  today (`install.may_ask`), then asks for the install through the existing authorized runner
+  (`shepherdr-task update-shepherdr <run> --channel insiders --source <checkout>`, self_update.py: its own process
+  session, the guard taken off its PATH, the outcome kept on the run and the schedule in Stable's store), which runs
+  `python3 <Insiders' checkout>/bin/shepherdr install --channel insiders --source <checkout>`; a target other than
+  Insiders' install folder is refused there. The guard's exit 77 never meets it, and no new hole is opened.
+- **The first install** has no baseline: `fork/bin/channels bootstrap` pins `origin/main`'s tip, installs it through
+  the same runner, and records Insiders' first baseline (`installed.json` in `sync-insiders/`) only after health
+  passes. Run again, it retries a partial install of the same pinned commit; until it has passed, the pipeline takes
+  no Insiders candidate. It needs nothing of
   Insiders running, nor its CLI or install record: rollback's and recovery's checks for Insiders read Stable's
   pipeline records and the target's checkout, never the failed install's.
 - **Then the end-to-end run:** fork/e2e's cheap setup on throwaway cores at the installed commit, its result kept in
   Insiders' pipeline state by commit (`pass`, `fail`, `not run`).
 - **Insiders rolls back alone:** a failed health or `recover` moves only Insiders. Stable is never touched.
+- **Forward repair:** when Insiders is `broken` (its candidate raised the layout, failed health, and the rollback was
+  refused), its pipeline still takes a newer candidate: main's tip that descends from the broken commit, installed with
+  the same steps and health. A pass ends `broken`; Stable's pipeline phase is never involved.
 
 ## Rolling back by install tag
 
@@ -200,7 +235,7 @@ them; `fork/bin/channels rollback --channel <c> --to <tag>` installs one into th
 The Assistant runs it, from Stable. Its checks:
 - the tag passed health on that channel before;
 - **the tag's code accepts the channel's data:** `layout` refuses a newer layout ("update Shepherdr"), and the
-  rollback stops with nothing moved. Insiders is then repaired forward: a fix merges and installs;
+  rollback stops with nothing moved. Insiders is then repaired forward: a fix merges and installs (forward repair);
 - Insiders: at or above Stable's first version. Stable: at or above `ours-3.2.31-30`, and below its first version only
   while no project runs on Insiders and Insiders is stopped (that older code doesn't read a project's channel).
 
@@ -259,7 +294,7 @@ The pull request carries these as exact commands:
 2. The Assistant adds the pipeline project (`shepherdr-pipeline`) in Stable and adds the install schedules there from
    their definitions; the person gives them permission to update Shepherdr (a person-only prompt). The ones in this
    repo's project are turned off.
-3. Insiders' checkout is cloned; "Install each merge" installs Insiders (its first `install`), health passes.
+3. Insiders' checkout is cloned; `fork/bin/channels bootstrap` installs Insiders from Stable, health passes.
 4. The rehearsal (below) passes on throwaway copies.
 5. The Assistant switches this repo's project to Insiders once it is drained, and announces it.
 
@@ -275,12 +310,18 @@ The pull request carries these as exact commands:
    file that puts `~/.local/bin` first, an Insiders agent's `shepherdr-task`, `hc` and `command -v shepherdr-task`
    are Insiders'; Insiders' scheduler runs Insiders' entry (also when it was first started from Stable's); with
    `SHEPHERDR_TASK_STORE` set, the service's task list and shepherdr-task show the same store.
-3. A merge to the scratch main reaches only Insiders; Stable unchanged.
+3. Insiders' first install by `bootstrap`, killed midway and run again; then a merge to the scratch main, found by
+   the poll, reaches only Insiders through the authorized runner from a task's terminal; Stable unchanged. Stable
+   rolled back below its first version: the next merge still goes to Insiders. A candidate that raises the layout and
+   fails health leaves Insiders `broken`; the next merge repairs it forward.
 4. Promote: refused for a tag with a failed or missing e2e, too few hours, a rollback, or a commit that doesn't descend
    from Stable's; done for one that qualifies.
 5. A switch: refused while a task is open or a schedule is on, naming them; once drained, done: the old chat read-only
    with its line, the new space fresh with its line, Stable refuses new work for the project (also after the folder
-   is renamed), Insiders takes it; killed after each step and run again, it finishes.
+   is renamed), Insiders takes it; a send during the switch is refused with words; killed after each step and run
+   again from either channel, it finishes with one new space; Insiders' first task gets a branch name of its own
+   beside a closed Stable task's branch. Insiders' service, first tick included, runs only Insiders' helpers, and an
+   old helper bridge of a Stable agent survives Insiders' commands and scheduler rounds.
 6. Each channel rolled back by tag alone; a newer layout refused; Insiders rolled back with its own shepherdr-task
    broken; Stable below its first version refused while a project runs on Insiders.
 7. A cross-channel ask sent and replied to.
@@ -330,5 +371,5 @@ The pull request carries these as exact commands:
   marker.
 - `web/plugins/channel/`: the chip, the About rows, the Channel row and its button, the read-only notice.
 - `fork/sync/channels.py` (the floors, the promote rule, `update_channel`), `state.Paths(channel=…)`, the watchdog per
-  channel, `fork/bin/channels` (tags, rollback, promote, rehearse), `fork/bin/install-check --channel`; the
+  channel, `fork/bin/channels` (bootstrap, tags, rollback, promote, rehearse), `self_update.py` (`--channel insiders`), `fork/bin/install-check --channel`; the
   upstream-sync skill's install part. Tests: `fork/tests/test_channels.py`, `fork/tests/test_install.py`.
