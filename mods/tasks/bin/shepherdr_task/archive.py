@@ -6,7 +6,7 @@ import re
 from .base import hc_json, now
 from .settings import settings_for
 from .agents import status_word
-from .store import archived_ids, locate, read_list, Store, store_files
+from .store import locate, out_ids, read_list, Store, store_files
 
 
 # ---- archive --------------------------------------------------------------------------------
@@ -57,7 +57,7 @@ def archive_pass(report, folder=None):
         d = read_list(p)
         tasks = (d or {}).get("tasks") or []
         # archived Done tasks that left the list (only their ids: one whose agent works again is read whole below)
-        out = sorted(set(archived_ids(p)) - {t.get("id") for t in tasks})
+        out = sorted(set(out_ids(d)) - {t.get("id") for t in tasks})
         if not d or not os.path.isdir(d.get("folder") or "") or not (out or any(t.get("state") == "done" or t.get("archived") for t in tasks)):
             continue
         ms = archive_after_ms(settings_for(_Folder(d["folder"]))["tasks"].get("archive_after"))

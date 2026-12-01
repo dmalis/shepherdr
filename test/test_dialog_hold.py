@@ -174,7 +174,7 @@ class AnAskFromQueuedToAnswered(unittest.TestCase):
         self.news_file = os.path.join(self.tmp, "news.json")
         self.save_news({})
         for obj, name, value in ((news, "NEWS", self.news_file), (store, "store_files", lambda: ["/tasks/shop.json"]),
-                                 (store, "read_list", lambda p: {"tasks": [self.task]}),
+                                 (store, "read_list", lambda p, archived=False: {"tasks": [self.task]}),
                                  (ask_wait, "say", lambda text: self.said.append(text))):
             p = mock.patch.object(obj, name, value)
             p.start()

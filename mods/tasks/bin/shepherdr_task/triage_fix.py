@@ -74,9 +74,9 @@ def day_start(at=None):
 
 
 def store_tasks(folder):
-    """The folder's task list, read only: [task]."""
+    """The folder's task list, read only: [task], archived ones that left it too (dmalis/shepherdr#821)."""
     from .store import locate, read_list, store_path
-    d = read_list(store_path(locate(folder)["folder"])[1]) or {}
+    d = read_list(store_path(locate(folder)["folder"])[1], archived=True) or {}
     return [t for t in d.get("tasks") or [] if isinstance(t, dict)]
 
 

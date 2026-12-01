@@ -134,11 +134,13 @@ export function panelLists(stdout, files = new Map()) {
 // over 128 KB: a list of ~10,000 tasks). Leaving the briefs out was turned down: the task page shows its brief
 // (Model.prompts), and a list of many small tasks passes the cap too. A file it can't read (cut, not JSON, can't be
 // opened) comes back named: listCut(). readTaskLists(run, files) -> { lists, files, cut } (null: couldn't be read).
-// dmalis/shepherdr#821: a done task's long texts live in the archive beside its list (.archive/<slug>/<id>.json), its
-// list keeps a light row ("in_archive"), and an archived Done task leaves the list whole, into its file there
-// (shepherdr-task's store.py, "the archive"). READ_CHANGES puts each back together, so the service sees every task
-// whole as before. A row's hash is taken with its archive file's stamp, and an archived task's from its file's
-// stamp alone, so a file is read only when it changed. KEPT_APART: keep equal to store.py's (test_task_archive checks).
+// dmalis/shepherdr#821: a done task's whole record lives in the archive beside its list (.archive/<slug>/<id>.json),
+// its list keeps a light row ("in_archive", KEPT_APART left out), and an archived Done task leaves the list: the list
+// names it under "archive" (shepherdr-task's store.py, "the archive"; only the list says which files are read).
+// READ_CHANGES puts each back together, so the service sees every task whole as before. A row's hash is taken with
+// its archive file's stamp, and an archived task's from its file's stamp alone, so a file is read only when it
+// changed. A file that can't be read leaves its row light (an archived task out) and its list named: why "archive".
+// KEPT_APART: keep equal to store.py's (test_task_archive checks).
 export const KEPT_APART = ["prompt", "reviews", "review_launches", "pr_body", "details", "shepherdr_update", "review_reviewer",
   "vision_note", "brief_review", "agents_md", "pr_note"];
 export const CHANGES_DROP = ["agents_md", "pr_note"];
@@ -166,7 +168,7 @@ def record(p, i):
             r = json.loads(f.read().decode("utf-8"))
     except (OSError, ValueError):
         return None
-    return r if isinstance(r, dict) and r.get("id") == i else None
+    return r if isinstance(r, dict) and r.get("id") == i and isinstance(r.get("title"), str) else None
 def dump(t):
     return json.dumps(t, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8", "replace")
 def small(t):
@@ -195,36 +197,37 @@ for n in sorted(os.listdir(".")):
             if not (isinstance(d, dict) and isinstance(d.get("folder"), str) and isinstance(d.get("tasks"), list)):
                 continue
             have = was[1] if was else set()
-            tasks, rows = [], []
+            tasks, rows, miss = [], [], []
             for t in d["tasks"]:
                 p = os.path.join(arch, "%s.json" % t.get("id")) if isinstance(t, dict) else ""
                 # a light row: hashed with its archive file's stamp, the file read only when that is new here
-                rows.append((t, p, t.pop("in_archive", None) and stamp_of(p)) if isinstance(t, dict) else (t, "", None))
+                rows.append((t, p, t.get("in_archive") and stamp_of(p)) if isinstance(t, dict) else (t, "", None))
             ids = {t.get("id") for t, _, _ in rows if isinstance(t, dict)}
-            try:
-                names = sorted(os.listdir(arch))
-            except OSError:
-                names = []
-            for m in names:
-                i = int(m[:-5]) if m.endswith(".json") and m[:-5].isdigit() else None
-                if i is not None and i not in ids:
-                    # an archived task that left the list: known by its file's stamp alone
-                    rows.append((None, os.path.join(arch, m), stamp_of(os.path.join(arch, m))))
+            for i in d.pop("archive", None) or []:
+                if type(i) is int and i not in ids:
+                    # an archived task that left the list (the list names it): known by its file's stamp alone
+                    p = os.path.join(arch, "%d.json" % i)
+                    rows.append((None, p, stamp_of(p)))
             for t, p, fs in rows:
                 if t is None or fs:
                     h = hashlib.sha1(dump(t if t is not None else {}) + b"@" + p.encode() + b"@" + fs.encode()).hexdigest()[:12]
                     if h in have:
                         tasks.append({"=": h})
                         continue
-                    r = record(p, int(os.path.basename(p)[:-5]))
+                    i = int(os.path.basename(p)[:-5])
+                    r = record(p, i)
+                    if r is None:
+                        # its file can't be read: named (the app says so), never kept by its hash, so asked again
+                        miss.append(i)
+                        if t is not None:
+                            tasks.append({k: v for k, v in t.items() if k not in drop})
+                        continue
                     if t is None:
-                        if not (r and r.get("archived") and isinstance(r.get("title"), str)):
-                            continue
-                        t = r
-                    elif r:
+                        t = dict(r, archived=r.get("archived") or r.get("done_at") or 1)   # the list says it left, archived
+                    else:
                         t = dict(t, **{k: r[k] for k in apart if k in r and k not in t})
-                    if isinstance(t, dict):
-                        t = {k: v for k, v in t.items() if k not in drop}
+                        t.pop("in_archive", None)
+                    t = {k: v for k, v in t.items() if k not in drop}
                     j = dump(t)
                 else:
                     if isinstance(t, dict):
@@ -242,7 +245,7 @@ for n in sorted(os.listdir(".")):
                 else:
                     whole, used = whole + 1, used + len(j)
                     tasks.append(dict(t, **{"#": h}) if isinstance(t, dict) else t)
-            body = json.dumps(dict(d, tasks=tasks), ensure_ascii=False, separators=(",", ":"))
+            body = json.dumps(dict(d, tasks=tasks, **({"!archive": miss} if miss else {})), ensure_ascii=False, separators=(",", ":"))
     except (OSError, ValueError) as e:
         body = json.dumps({"!": "open" if isinstance(e, OSError) else "json", "head": raw[:4096].decode("utf-8", "replace")})
     rec = (n + "\\t" + stamp + "\\n" + body + "\\n@@shepherdr-task-list@@\\n").encode("utf-8", "replace")
@@ -325,7 +328,12 @@ export function changedLists(stdout, files = new Map(), { truncated = false } = 
       } else tasks.push(t);   // READ_LISTS (no python3 there): whole, nothing to build on next time
     }
     if (part) more = true;
-    next.set(name, { stamp: stamp ?? "", data: { ...d, tasks }, hashes, byHash, ...(part ? { part } : {}), ...(big.size ? { big } : {}) });
+    // dmalis/shepherdr#821: tasks whose archive file couldn't be read (light rows shown without their long texts,
+    // archived ones left out): kept with the list, so readTaskLists() names it while its stamp stays the same
+    const { "!archive": lost, ...list } = d;
+    const missing = Array.isArray(lost) ? lost : [];
+    next.set(name, { stamp: stamp ?? "", data: { ...list, tasks }, hashes, byHash, ...(part ? { part } : {}), ...(big.size ? { big } : {}),
+      ...(missing.length ? { missing } : {}) });
   });
   if (truncated) {
     // what came after the cut never came: the lists read before stay as they were
@@ -346,7 +354,8 @@ export const READS_MAX = 64;
 // Every list on a machine, read to the end: READ_CHANGES as many times as its lists need, each under herdr-core's cap.
 // run(script, args, input) runs `sh -c script ...args` there with input on its stdin -> { code, stdout, truncated }.
 // files: what the last call returned (none: read all). -> { lists, files, cut } (cut: as changedLists says; a list
-// still in part after READS_MAX reads is "cut" too, one with a task cut down "task"), or null when the machine couldn't
+// still in part after READS_MAX reads is "cut" too, one with a task cut down "task", one with archive files it couldn't
+// read "archive"), or null when the machine couldn't
 // be read (keep what you had).
 export async function readTaskLists(run, files = new Map()) {
   let fresh = false;
@@ -361,8 +370,8 @@ export async function readTaskLists(run, files = new Map()) {
     files = got.files;
     if (got.more && reads < READS_MAX) continue;
     const named = new Set(got.cut.map((c) => c.name));
-    const left = [...got.files].filter(([n, f]) => !named.has(n) && (f.part || f.big))
-      .map(([name, f]) => ({ name, folder: f.data?.folder ?? null, why: f.part ? "cut" : "task" }));
+    const left = [...got.files].filter(([n, f]) => !named.has(n) && (f.part || f.big || f.missing))
+      .map(([name, f]) => ({ name, folder: f.data?.folder ?? null, why: f.part ? "cut" : f.big ? "task" : "archive" }));
     return { lists: got.lists, files: got.files, cut: [...got.cut, ...left] };
   }
 }
@@ -372,5 +381,6 @@ const WHY = { cut: "too big to read whole", json: "its file isn't valid JSON", o
 export function listCut(c) {
   const name = c.folder ? c.folder.replace(/\/+$/, "").split("/").pop() : c.name ? c.name.replace(/\.json$/, "") : null;
   const list = name ? `${name}'s task list` : "Some task lists";
+  if (c.why === "archive") return `${list}: some done tasks can't be read from its archive`;
   return c.why === "task" ? `${list}: a task in it is too big to show whole` : `${list} can't be read: ${WHY[c.why] ?? WHY.cut}`;
 }

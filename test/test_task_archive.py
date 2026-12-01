@@ -187,6 +187,148 @@ class Archive(unittest.TestCase):
         self.assertNotIn(self.old[0], self.live())
 
 
+    def fail_list_write(self):
+        from shepherdr_task import durable
+        real = durable.step
+
+        def fail(name, path):
+            if name == "replace" and path == self.path:
+                raise OSError(28, "No space left on device")
+            real(name, path)
+        return mock.patch.object(durable, "step", fail)
+
+    def archived_listed(self):
+        return sorted(x["id"] for x in self.run_cmd(self.commands.cmd_list, all=False, archived=True)["tasks"])
+
+    def test_a_failed_unarchive_keeps_the_task_archived_and_whole(self):
+        self.archive_pass()
+        n = self.old[3]
+        with self.fail_list_write(), self.assertRaises(self.store_mod.durable.NotSaved):
+            self.run_cmd(self.commands.cmd_unarchive, id=str(n))
+        t = self.task(n)
+        self.assertTrue(t["archived"])
+        self.assertEqual(t["prompt"], f"{BRIEF} ({n})")
+        self.assertIn(n, self.archived_listed())
+        self.run_cmd(self.commands.cmd_unarchive, id=str(n))   # tried again, it comes back whole
+        self.assertNotIn("archived", self.task(n))
+        self.assertEqual(self.task(n)["prompt"], f"{BRIEF} ({n})")
+
+    def test_a_removed_task_whose_file_cant_be_removed_stays_removed(self):
+        self.archive_pass()
+        n = self.old[4]
+        real = os.remove
+
+        def stuck(p, *a, **k):
+            if os.sep + ".archive" + os.sep in str(p):
+                raise PermissionError(13, "Permission denied")
+            return real(p, *a, **k)
+        with mock.patch.object(os, "remove", stuck):
+            self.run_cmd(self.commands.cmd_rm, id=str(n))
+        with self.assertRaises(self.Fail):
+            self.task(n)
+        self.assertNotIn(n, self.archived_listed())
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.dirty = True   # a later save lets the leftover file go
+        self.assertFalse(os.path.exists(self.store_mod.archive_file(self.path, n)))
+
+    def test_a_move_cut_between_its_steps_loses_nothing(self):
+        self.archive_pass()
+        for name in ("live_agents", "live_helpers"):   # its tasks' tabs, retagged under the new name: none here
+            p = mock.patch.object(self.store_mod, name, lambda key: [])
+            p.start()
+            self.addCleanup(p.stop)
+        moved = self.folder + "-moved"
+        os.rename(self.folder, moved)
+        real = os.replace
+
+        def cut(src, dst, *a, **k):
+            if src == self.path:
+                raise OSError(28, "No space left on device")
+            return real(src, dst, *a, **k)
+        with mock.patch.object(os, "replace", cut), self.assertRaises(OSError):
+            with self.store_mod.Store(self.store_mod.locate(moved)):
+                pass
+        with self.store_mod.Store(self.store_mod.locate(moved)) as s:   # tried again
+            for n in (self.old[0], self.recent[0]):
+                self.assertEqual(s.find(n)["prompt"], f"{BRIEF} ({n})")
+        self.folder = moved
+        with self.store_mod.Store(self.store_mod.locate(moved)) as s:
+            self.assertEqual(s.find(self.recent[1])["prompt"], f"{BRIEF} ({self.recent[1]})")
+            self.assertEqual(s.find(self.old[1])["prompt"], f"{BRIEF} ({self.old[1]})")
+
+    def test_a_task_waiting_on_an_archived_one_that_didnt_merge_still_waits(self):
+        from shepherdr_task import queues
+        n = self.old[0]   # ended without merging
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(1).update(state="queued", after=[n])
+            for m in (n, self.old[1]):
+                s.find(m)["closed_unmerged"] = True
+            s.dirty = True
+        self.archive_pass()
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            self.assertTrue(s.find(n)["archived"])
+            self.assertEqual(queues.waiting_for(s, s.find(1)), [n])
+        # from another folder, by its key
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            pre, m = s.prefix, self.old[1]
+        self.archive_pass()
+        x = {"prefix": pre, "id": m, "ref": f"{pre}-{m}", "machine": None}
+        self.assertEqual(queues.ext_state(x), "done")
+        self.assertTrue(x.get("unlanded"))
+
+    def test_a_closed_question_still_to_tell_keeps_its_task_in_the_list(self):
+        n = self.old[2]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(n)["ask_closed"] = {"id": "q1", "at": 1}
+            s.dirty = True
+        self.archive_pass()
+        self.assertIn(n, self.live())
+        self.assertTrue(self.task(n)["archived"])
+
+    def test_an_archived_tasks_question_is_still_found(self):
+        from shepherdr_task import ask_wait
+        n = self.old[2]
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(n)["ask"] = {"id": "q9", "outcome": "closed", "at": 1}
+            s.dirty = True
+        self.archive_pass()
+        self.assertNotIn(n, self.live())
+        with mock.patch.object(self.store_mod, "store_files", lambda folder=None: [self.path]):
+            key, t, a = ask_wait.find("q9")
+        self.assertEqual((t["id"], a["outcome"]), (n, "closed"))
+
+    def test_triage_sees_an_archived_fix(self):
+        from shepherdr_task import triage_fix
+        self.archive_pass()
+        self.assertIn(self.old[0], [t["id"] for t in triage_fix.store_tasks(self.folder)])
+
+    def test_a_missing_file_keeps_its_rows_reference(self):
+        n = self.recent[0]
+        f = self.store_mod.archive_file(self.path, n)
+        with open(f) as fh:
+            saved = fh.read()
+        os.remove(f)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            s.find(self.recent[1])["summary"] = "a change elsewhere"
+            s.dirty = True
+        self.assertTrue(self.live()[n].get("in_archive"))
+        with open(f, "w") as fh:
+            fh.write(saved)
+        self.assertEqual(self.task(n)["prompt"], f"{BRIEF} ({n})")
+
+    def test_an_unchanged_open_writes_nothing(self):
+        self.archive_pass()
+        from shepherdr_task import durable
+        wrote = []
+        real = durable.replace
+        with mock.patch.object(durable, "replace", lambda p, *a, **k: (wrote.append(p), real(p, *a, **k))[1]):
+            self.run_cmd(self.commands.cmd_list, all=False, archived=False)
+            self.run_cmd(self.commands.cmd_list, all=False, archived=True)
+            with self.store_mod.Store(self.store_mod.locate(self.folder)):
+                pass
+        self.assertEqual(wrote, [])
+
+
 class SameFieldsInTheService(unittest.TestCase):
     def test_the_service_puts_back_the_same_fields(self):
         """core/tasklists.js puts a done task back together with its own list of what is kept apart: the same as the

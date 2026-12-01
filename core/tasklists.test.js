@@ -231,18 +231,22 @@ test("the service's read puts done and archived tasks back together from the arc
   const { h, dir } = home();
   const arch = join(dir, ".archive", "busy");
   mkdirSync(arch, { recursive: true });
-  writeFileSync(join(dir, "busy.json"), JSON.stringify({ folder: "/x/busy", tasks: [
+  writeFileSync(join(dir, "busy.json"), JSON.stringify({ folder: "/x/busy", archive: [3], tasks: [
     { id: 1, title: "Working", state: "running", prompt: "go" },
     { id: 2, title: "Done", state: "done", summary: "did it", in_archive: true },
   ] }));
-  writeFileSync(join(arch, "2.json"), JSON.stringify({ id: 2, prompt, reviews: [{ round: 1 }], agents_md: "note" }));
+  // each file holds its task's whole record as last saved; the list wins over it
+  writeFileSync(join(arch, "2.json"), JSON.stringify({ id: 2, title: "Done", state: "done", summary: "older", prompt, reviews: [{ round: 1 }], agents_md: "note" }));
   writeFileSync(join(arch, "3.json"), JSON.stringify({ id: 3, title: "Old", state: "done", archived: 5, prompt: "old brief" }));
-  writeFileSync(join(arch, "4.json"), JSON.stringify({ id: 4, prompt: "a row's long texts, its row gone" }));
+  // a leftover the list doesn't name (a removed task whose file couldn't be let go): never read
+  writeFileSync(join(arch, "4.json"), JSON.stringify({ id: 4, title: "Removed", state: "done", archived: 5 }));
   const first = await readTaskLists(run(h));
   const [list] = first.lists;
   expect(list.tasks.map((t) => t.id)).toEqual([1, 2, 3]);
   expect(list.tasks[1]).toEqual({ id: 2, title: "Done", state: "done", summary: "did it", prompt, reviews: [{ round: 1 }] });
   expect(list.tasks[2]).toEqual({ id: 3, title: "Old", state: "done", archived: 5, prompt: "old brief" });
+  expect(list.archive).toBeUndefined();
+  expect(first.cut).toEqual([]);
   // nothing changed: one line
   const same = readChanges(h, first.files);
   expect(same.length).toBeLessThan(100);
@@ -257,4 +261,27 @@ test("the service's read puts done and archived tasks back together from the arc
   expect(next.stale).toBe(false);
   expect(next.lists[0].tasks[2].summary).toBe("later");
   expect(next.lists[0].tasks[1]).toBe(list.tasks[1]);
+});
+
+test("a done task whose archive file can't be read is shown light and its list named, until the file is back", async () => {
+  const { h, dir } = home();
+  const arch = join(dir, ".archive", "busy");
+  mkdirSync(arch, { recursive: true });
+  writeFileSync(join(dir, "busy.json"), JSON.stringify({ folder: "/x/busy", archive: [3], tasks: [
+    { id: 2, title: "Done", state: "done", summary: "did it", in_archive: true },
+  ] }));
+  writeFileSync(join(arch, "3.json"), "{ not json");
+  const first = await readTaskLists(run(h));
+  expect(first.lists[0].tasks).toEqual([{ id: 2, title: "Done", state: "done", summary: "did it", in_archive: true }]);
+  expect(first.cut).toEqual([{ name: "busy.json", folder: "/x/busy", why: "archive" }]);
+  expect(listCut(first.cut[0])).toBe("busy's task list: some done tasks can't be read from its archive");
+  // the same again (nothing changed on disk): still named
+  expect((await readTaskLists(run(h), first.files)).cut.map((c) => c.why)).toEqual(["archive"]);
+  writeFileSync(join(arch, "2.json"), JSON.stringify({ id: 2, title: "Done", state: "done", prompt: "back" }));
+  writeFileSync(join(arch, "3.json"), JSON.stringify({ id: 3, title: "Old", state: "done", prompt: "old brief" }));
+  utimesSync(arch, new Date(), new Date(Date.now() + 5000));
+  const back = await readTaskLists(run(h), first.files);
+  expect(back.cut).toEqual([]);
+  expect(back.lists[0].tasks).toEqual([{ id: 2, title: "Done", state: "done", summary: "did it", prompt: "back" },
+    { id: 3, title: "Old", state: "done", prompt: "old brief", archived: 1 }]);
 });

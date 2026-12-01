@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from .base import beside_store, ENTRY, Fail, guard, HOME, now, STORE
-from .store import parse_ref, prefixes_in_use, quoted, read_list, store_path
+from .store import archived_task, parse_ref, prefixes_in_use, quoted, read_list, store_path
 from . import queue_stall  # dmalis/shepherdr#706
 
 
@@ -77,7 +77,8 @@ def ext_state(x):
         d = read_list(store_path(folder)[1])
         if d is None:
             raise Fail(f"Couldn't read {ref}'s list.")
-        t = next((t for t in d.get("tasks") or [] if t.get("id") == x["id"]), None)
+        t = next((t for t in d.get("tasks") or [] if t.get("id") == x["id"]), None) \
+            or archived_task(store_path(folder)[1], d, x["id"])   # dmalis/shepherdr#821: archived, it left the list
         from .start_after import follow  # dmalis/shepherdr#54: moved to another folder, it is still there
         if not t and follow(x, d):
             return ext_state(x)

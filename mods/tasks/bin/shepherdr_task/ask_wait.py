@@ -138,8 +138,9 @@ def find(ask_id):
     """(its task's key, the task, the ask record) of the ask with this id, else None. An answered ask a newer one
     replaced keeps its outcome on the newer one's `prev` (wait_record.new_ask)."""
     from .store import read_list, store_files
-    for p in store_files():
-        d = read_list(p)
+    # the live lists first; then the archived tasks that left them too (dmalis/shepherdr#821), read only when needed
+    for p, archived in [(p, False) for p in store_files()] + [(p, True) for p in store_files()]:
+        d = read_list(p, archived=archived)
         for t in (d or {}).get("tasks") or []:
             a = t.get("ask") if isinstance(t, dict) else None
             if not isinstance(a, dict):
