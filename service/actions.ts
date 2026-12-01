@@ -3,7 +3,7 @@
 // Anything else is refused. Inputs are checked here; commands run with argument lists, never a shell line.
 import type { Hub } from "./hub.ts";
 import { join } from "node:path";
-import { DATA, HOME, appHome, writable, CHANNEL } from "./paths.ts";
+import { DATA, HOME, WORK_HOME, appHome, writable, CHANNEL, ownCommand } from "./paths.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { save } from "./saves.ts";
 import { homedir } from "node:os";
@@ -330,7 +330,7 @@ export async function saidTo(a: string) {
 /** Settings › Machines › Find machines (#967): what it would try (go false: contacts nothing), or one run now, as
  *  shepherdr-task machines find gives it on this machine; its refusals (add-on off, ran recently) come back as error */
 export async function findMachines(go: boolean) {
-  const r = await run(["shepherdr-task", "machines", "find", "--json", ...(go ? ["--go"] : [])]);
+  const r = await run([ownCommand("shepherdr-task"), "machines", "find", "--json", ...(go ? ["--go"] : [])]);
   try { return JSON.parse(r.stdout.trim().split("\n").pop() || ""); }
   catch { return { hosts: [], last: null, wait_ms: 0, error: r.stderr.trim().split("\n").pop() || "Find machines failed." }; }
 }
@@ -345,7 +345,7 @@ async function addedMachines() {
 }
 // still running there after a slow or dropped link: its real result, followed (core/pending.js, SHEP-227)
 const task = async (args: string[], folder: string, machine: string | null) =>
-  settle((a: string[]) => run(["shepherdr-task", ...a]), await run(["shepherdr-task", ...(machine ? ["--on", machine] : []), ...args, "--folder", folder, "--json"]));
+  settle((a: string[]) => run([ownCommand("shepherdr-task"), ...a]), await run([ownCommand("shepherdr-task"), ...(machine ? ["--on", machine] : []), ...args, "--folder", folder, "--json"]));
 
 function str(v: unknown, max = 100_000) {
   if (typeof v !== "string" || v.length > max) throw new Error("bad input");
@@ -743,7 +743,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     const mine = own.find((x: any) => ownId(x) === b.place);
     if (!mine) throw new Error("That space isn't here any more.");
     // Everything stays (SHEP-296): removed, the service made it again at once, and a Home made by hand was a second
-    if (mine === SP.everythingOf(own, HOME)) throw new Error(SP.EVERYTHING_STAYS);
+    if (mine === SP.everythingOf(own, WORK_HOME)) throw new Error(SP.EVERYTHING_STAYS);
     await compat.shared.set("spaces", own.filter((x: any) => x !== mine));
     const bar = compat.shared.value("spaces-chat") ?? {}, next = withoutSpace(bar, b.place);
     if (next !== bar) await compat.shared.set("spaces-chat", next);
@@ -850,7 +850,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
   if (b?.type === "artifact-delete" && typeof b.artifact === "string") {
     // an artifact deleted from its ⋯, as shepherdr-artifact rm (it and its versions)
     if (!/^\w[\w.-]{0,119}$/.test(b.artifact)) throw new Error("Not an artifact.");
-    const r = await run(["shepherdr-artifact", "rm", "--json", "--", b.artifact]);
+    const r = await run([ownCommand("shepherdr-artifact"), "rm", "--json", "--", b.artifact]);
     if (r.code !== 0) return { ok: false, error: (r.stderr || r.stdout).trim().split("\n").pop() || "It wasn't deleted." };
     return { ok: true };
   }

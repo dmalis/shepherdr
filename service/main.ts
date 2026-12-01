@@ -16,7 +16,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, rmSync, w
 import { join } from "node:path";
 import { hostname } from "node:os";
 import { randomBytes } from "node:crypto";
-import { DATA, SOCK, OTHER_SOCKS, TOKEN, PORT, HOME, ensureData, settingsFile, where, CHANNEL, command } from "./paths.ts";
+import { DATA, SOCK, OTHER_SOCKS, TOKEN, PORT, HOME, WORK_HOME, ensureData, settingsFile, where, CHANNEL, command, ownCommand } from "./paths.ts";
 import { elsewhereNow } from "./channel.ts";
 import { holdLock } from "./lock.ts";
 import { gate, localCaller, type Gate } from "./auth.ts";
@@ -532,7 +532,7 @@ const withNext = (snap: Snapshot, b: Parameters<NonNullable<typeof model.onBuild
   const bar = model.value("spaces-chat") as any;
   return (shown = enrich(snap, { spaces: b.spaces.map((s: any) => watch.notes.has(s.assistant) ? { ...s, assistantStatus: "stopped" } : s), rows: b.rows, archived: Array.isArray(bar?.archived) ? bar.archived : [], asked, reportOf, config, screens: pluginOn("screens") ? screens.screensOf() : {}, waiting: pluginOn("screens") ? screens.waiting() : [], hostName: hostname().split(".")[0], schedules: pluginOn("schedules") ? b.automations : [], listWarnings: b.listWarnings,
     // dmalis/shepherdr#848: this channel, and each of this computer's spaces whose project runs on another
-    elsewhere: (p) => (p.folder && p.machine === snap.host ? elsewhereNow(CHANNEL.name, p.folder, HOME, () => model.rebuild()) : undefined),
+    elsewhere: (p) => (p.folder && p.machine === snap.host ? elsewhereNow(CHANNEL.name, p.folder, HOME, WORK_HOME, () => model.rebuild()) : undefined),
     ...(CHANNEL.root ? { channel: { name: CHANNEL.name, label: CHANNEL.label } } : {}) }));
 };
 // fork #219: and its Compact at (New space's picker); a size that isn't one is refused
@@ -1037,12 +1037,12 @@ async function doAction(body: any): Promise<Response> {
       if (failed.length) return json({ ok: false, error: `Couldn't stop ${failed.map((t) => `“${t}”`).join(", ")}. Nothing was ${body.type === "space-remove" ? "removed" : "archived"}.${stoppedWords} Try again.` });
       // an archived or removed space's schedules stop
       const close = openClose(host.me?.id); // dmalis/shepherdr#563: this close, saved once its state is written (a Resume waits for that)
-      const paused = await spawn(["shepherdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--close", close, "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => 1);
-      closing = () => spawn(["shepherdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--close", close, "--saved", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null).finally(() => closeDone(close));
+      const paused = await spawn([ownCommand("shepherdr-task"), ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--close", close, "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => 1);
+      closing = () => spawn([ownCommand("shepherdr-task"), ...(sp.machine ? ["--on", sp.machine] : []), "auto", "pause", "--space", bare, "--all", "--close", close, "--saved", "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null).finally(() => closeDone(close));
       if (paused !== 0) await closing();
       if (paused !== 0) return json({ ok: false, error: `Couldn't stop its schedules. Nothing was ${body.type === "space-remove" ? "removed" : "archived"}.${stoppedWords} Try again.` });
     } else if (sp && body.type === "space-archive") {
-      await spawn(["shepherdr-task", ...(sp.machine ? ["--on", sp.machine] : []), "auto", "resume", "--space", String(sp.id).split("/").pop()!, "--all", ...busyCloses(), "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null);
+      await spawn([ownCommand("shepherdr-task"), ...(sp.machine ? ["--on", sp.machine] : []), "auto", "resume", "--space", String(sp.id).split("/").pop()!, "--all", ...busyCloses(), "--folder", sp.folder, "--json"], { stdout: "ignore", stderr: "ignore", stdin: "ignore" }).exited.catch(() => null);
     }
   }
   if (body?.type === "space-archive" && typeof body.place === "string") {

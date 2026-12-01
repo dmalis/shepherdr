@@ -121,7 +121,7 @@ refresh serves both. Nothing runs with a changed `HOME` (AGENTS.md's hazard).
 port 7789, and writes the marker): it writes no hooks, MCP registration or other line into the shared agent config,
 runs no rename migration, makes no links in `~/.local/bin`, adds no Herdr button, shares nothing on the tailnet, copies
 itself to no machine, and moves no old data. Its uninstall removes only what is under its root and its own unit. One
-check, `layout.is_root()`, guards each of those steps, install and uninstall alike, and `test/test_install.py` runs an
+check, `layout.is_root()`, guards each of those steps, install and uninstall alike, and `test/test_channel_install.py` runs an
 Insiders install and uninstall against a scratch home whose shared files are read-only.
 
 **Its agents use Stable's hooks:** the hook lines in `~/.claude/settings.json` are Stable's and run Stable's hook
@@ -160,9 +160,13 @@ terminal stops, restarts or updates it. Stable's old guard counts it as a throwa
 checkpoint, AGENTS.md says it in words: "`shepherdr-insiders` is a live session: never stop or restart it".
 
 **Only the notes test project:** its repo holds `git config --local shepherdr.channel insiders`, set once by setup.
-Insiders takes work only for a project whose record names it: `channel.runs_here(folder)`, asked where work begins
-(`add`, `start`, a schedule firing, `newSpace`, `launch_gate.start()`), refused in words: "This project runs on
-Shepherdr Stable". Stable's old code has no such check: on Stable's side the notes test project simply has no space
+Insiders' home folder is the notes test project's folder, `~/development/shepherdr-test` (`layout.work_home()`, the
+service's `WORK_HOME`), not `~`: an Insiders agent in `~` could act on Stable's projects. Its Everything space is that
+folder, and it takes work only there and in a task worktree of a repo there: `channel.runs_here(folder)`, asked where
+work begins (`add`, `start`, a schedule firing, `newSpace` before it makes any folder, `launch_gate.start()`), refused
+in words: "Shepherdr Insiders works only in ~/development/shepherdr-test." A space from before outside it shows "This
+project runs on Stable" in its message box's place. Stable keeps `~` as its home folder. Stable's old code has no such
+check: on Stable's side the notes test project simply has no space
 and no schedule (the switch-over makes sure), and Stable refuses it in words only once it moves up at the
 checkpoint. Insiders' new task branches are checked against the repo's existing refs, so they never take a branch name
 Stable's tasks have.
@@ -191,6 +195,10 @@ places themselves stay in `layout.py`.
   never the Stable install folder's checkout), its install record, sync hold, health probes, the install's outcome,
   and its installed, quarantined and healthy commits (`state.Paths(channel="insiders")`, `Site` from the root). An
   empty record is the first install: no baseline to compare or roll back to. Stable's state stays as it is.
+  `fork/sync/channel.py` holds what differs, each piece called from the one place in `install.py` that does Stable's.
+  Left out for a channel, since each guards Stable's install folder or agents: the hooks, hold-patch, Triage-pause and
+  rehearsal gates, the sync hold (Insiders syncs to no machine) and the watchdog's timer (its runner always ends, and
+  the next run finishes an activation).
 - **Releases and a `current` link,** as Capistrano and most deploy tools do: the installer writes the whole new
   install into `<root>/releases/<commit>` and marks it complete, then makes `current` point at it in one step (a new
   link at a temporary name, renamed over `current`). `current` always names a whole release: there is no moment
@@ -277,7 +285,7 @@ throwaway sessions, free ports), then the switch-over's step 7:
 - `bin/shepherdr`: `install --channel insiders` (releases and `current`), `insiders core-start`, the root first in
   both entry points,
   `is_root()` on every shared step, its unit, doctor, `insiders allow`. `service/main.ts`: no sharing under a root.
-  `base.py`: the core check and the channel's app home. Tests: `test/test_install.py`, `test/test_base.py`.
+  `base.py`: the core check and the channel's app home. Tests: `test/test_channel_install.py`, `test/test_channel.py`.
 - `self_update.py` (`--channel insiders`, run from the candidate, read-only store rows), `state.Paths(channel=…)` and
   `Site` from the root, the upstream-sync skill's install part, `fork/tests/test_install.py`. AGENTS.md's line on the Insiders session.
 - `web/plugins/channel/`: the chip, the About row, the other channel's notice.
@@ -300,7 +308,8 @@ builds on phase 1's one root and changes none of it.
 5. Same `HOME`, same sign-ins and agent config; no isolation layer.
 6. Insiders on the Linux dev machine only, on 127.0.0.1:7789, with no machine links, no Serve from and no tailnet share.
 7. Insiders writes nothing outside its root but its own unit; Stable's install owns hooks and agent config.
-8. Insiders runs only the notes test project; a project's channel is one line in its `.git/config`.
+8. Insiders runs only the notes test project, in its folder, Insiders' home folder; a project's channel is one line in
+   its `.git/config`.
 9. A neutral chip with the channel's name.
 10. Insiders' installs go by a permission of its own, which the person gives; the install schedules lose Stable's.
 

@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import analytics, durable, link, overrides, urgent
+from . import analytics, durable, layout, link, overrides, urgent
 from .base import bundle, ENTRY, Fail, guard, run, STORE, sync_held, VERSION
 from .agents import LINE_MAX, ROW_MAX, SUMMARY_MAX
 from .launch import cmd_allow, name_tabs
@@ -49,7 +49,7 @@ HAS_SOURCE = ('test -d "$HOME/.local/share/shepherdr/mods/tasks/bin/shepherdr_ta
 def install_secret(machine):
     """shepherdr-secret goes along to another machine (its `install --on`: no values, only the
     command), so agents there can ask for and use secrets. Best effort, again when it changed."""
-    path = shutil.which("shepherdr-secret")
+    path = layout.own_command("shepherdr-secret")
     if not path or sync_held():
         return
     with open(os.path.realpath(path), "rb") as f:
@@ -957,6 +957,7 @@ def main():
     c.add_argument("--root", help=argparse.SUPPRESS)
     c.add_argument("--channel", help="install that channel (insiders) from --source, the candidate's own runner (#848)")
     c.add_argument("--source", help="with --channel: the checkout to install")
+    c.add_argument("--check", action="store_true", help="with --channel: only whether this run may ask; nothing is written")
     c = sub.add_parser("_channel-install")  # a channel's install a schedule's run asked for, in its own process session (channel_run.py)
     c.add_argument("--channel", required=True)
     c.add_argument("--source", required=True)

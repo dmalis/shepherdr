@@ -38,8 +38,8 @@ when its step passed.
                                            rollback, and the person told; no install open removes the timer
 
 The git steps work in the current folder, the run's worktree (--repo names another). Every subcommand takes
---root <dir> (the home unless named: the rehearsal and tests use a scratch one). A new step is one more entry in
-COMMANDS."""
+--root <dir> (the home unless named: the rehearsal and tests use a scratch one), and --channel insiders runs it for
+that channel's own install (its state in its root, fork/sync/channel.py). A new step is one more entry in COMMANDS."""
 import argparse
 import contextlib
 import json
@@ -548,6 +548,8 @@ COMMANDS = [
 def main(argv=None):
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--root", help=argparse.SUPPRESS)
+    common.add_argument("--channel", choices=state.CHANNELS, help="that channel's install (insiders): its own state "
+                                                                     "and root (fork/sync/channel.py); none: Stable")
     ap = argparse.ArgumentParser(prog="fork/bin/sync", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="step", required=True, metavar="<step>")
     run = {}
@@ -557,7 +559,7 @@ def main(argv=None):
             setup(c)
         run[name] = fn
     a = ap.parse_args(argv)
-    p = state.Paths(a.root)
+    p = state.Paths(a.root, channel=a.channel)
     try:
         fields = run[a.step](a, p)
         ok = True

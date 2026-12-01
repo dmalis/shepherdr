@@ -56,13 +56,13 @@ GIT = ["add", "commit"]
 
 def secret_path():
     """shepherdr-secret on PATH (~/.local/bin, here or on another machine), else None."""
-    return shutil.which("shepherdr-secret")
+    return layout.own_command("shepherdr-secret")
 
 
 def own_path():
     """This shepherdr-task as agents write it: the one on PATH when that is this file, else this file."""
     me = ENTRY
-    found = shutil.which("shepherdr-task")
+    found = layout.own_command("shepherdr-task")
     return found if found and os.path.realpath(found) == me else me
 
 
@@ -233,7 +233,7 @@ def codex_auto_review(argv):
 
 def artifact_path():
     """shepherdr-artifact on PATH, else None."""
-    return shutil.which("shepherdr-artifact")
+    return layout.own_command("shepherdr-artifact")
 
 
 def own_argv(argv, folder=None, tmp=None):
@@ -352,7 +352,7 @@ def tool_name(word, path):
     name when PATH's is this one), shepherdr-browser, shepherdr-desktop, shepherdr-artifact, shepherdr-secret or hc by their path on PATH or their
     bare name (#1098: a Codex worker's full-path `/…/hc read` asked and hung, the bare one didn't); else the word."""
     real = lambda p: os.path.realpath(os.path.expanduser(p)) if p else None  # noqa: E731
-    if word == path or (word == "shepherdr-task" and real(shutil.which("shepherdr-task")) == real(path)):
+    if word == path or (word == "shepherdr-task" and real(layout.own_command("shepherdr-task")) == real(path)):
         return "@shepherdr-task"
     if word in ("shepherdr-browser", "shepherdr-desktop", "shepherdr-artifact", "shepherdr-secret", "hc"):
         return "@" + word
@@ -736,7 +736,8 @@ def core_spaces():
 
 
 def _at_home(folder):
-    return bool(folder) and os.path.realpath(os.path.expanduser(folder)) == os.path.realpath(HOME)
+    """In this channel's home folder, its Everything space's (layout.work_home: ~ on Stable, Insiders' test folder)."""
+    return bool(folder) and os.path.realpath(os.path.expanduser(folder)) == os.path.realpath(layout.work_home())
 
 
 def everything_of(spaces):

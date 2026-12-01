@@ -12,11 +12,13 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHEPHERDR = os.path.join(ROOT, "bin", "shepherdr")
+TASK_CLI = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task")
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 from shepherdr_task import channel_install, layout  # noqa: E402
 
@@ -318,6 +320,14 @@ class TemplatesSafeFromStablesRename(Home):
         # (Stable's own, with an old name, is rewritten: the pass ran)
         self.assertIn("old name: shepherdr-task.", read(os.path.join(tpl, "worker.md")))
 
+    def test_insiders_templates_name_insiders_own_templates(self):
+        """A worker's template tells it to give its reviewer the reviewer template: Insiders' says insiders-reviewer.md."""
+        self.install()
+        worker = read(self.p(TPL, "insiders-worker.md"))
+        self.assertIn("herdr-core/templates/insiders-reviewer.md", worker)
+        self.assertNotIn("herdr-core/templates/reviewer.md", worker)
+        self.assertIn("herdr-core/templates/reviewer.md", read(os.path.join(ROOT, "templates", "worker.md")))
+
     def test_an_edited_insiders_template_with_an_old_name_stops_the_switch(self):
         self.install()
         first = self.current()
@@ -397,6 +407,34 @@ class Allow(Home):
         os.remove(self.r("config", "install-allow.json"))
         with mock.patch.dict(os.environ, {"SHEPHERDR_CHANNEL_STABLE_STORE": self.store}), self.assertRaises(Fail):
             channel_run.check_run(self.root, "7", self.proj, env={"SHEPHERDR_BROWSER_TASK": key})
+
+    def runner(self, *args, key=None):
+        """The candidate's runner as the pipeline calls it (fork/sync/install.py): its own terminal, the channel named,
+        in this home (Stable's list named as Stable's store names it there: the folder under the home)."""
+        slug = os.path.relpath(os.path.realpath(self.proj), os.path.realpath(self.home)).replace("/", "-")
+        shutil.copy(self.list, os.path.join(self.store, slug + ".json"))
+        env = env_for(self.home, HOME=os.path.realpath(self.home), SHEPHERDR_CHANNEL_STABLE_STORE=self.store,
+                      SHEPHERDR_BROWSER_TASK=key or f"{slug}#7")
+        return subprocess.run([sys.executable, TASK_CLI, "update-shepherdr", "7", "--channel", "insiders", "--source", ROOT,
+                               "--folder", self.proj, *args, "--json"], capture_output=True, text=True, env=env,
+                              stdin=subprocess.DEVNULL, timeout=60)
+
+    def test_the_runner_answers_the_pipeline(self):
+        """--check says whether this run may ask (nothing written); --status says how the last install went, its
+        times in ms as Stable's runner says them."""
+        self.assertEqual(self.allow("Install each merge").returncode, 0)
+        r = self.runner("--check")
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertFalse(os.path.exists(self.r("state", "install-outcome.json")))
+        r = self.runner("--check", key="other#1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("own terminal", r.stderr + r.stdout)
+        from shepherdr_task import channel_run
+        at = int(time.time() * 1000)
+        channel_run._write(channel_run.outcome_path(self.root), {"state": "ok", "at": at, "done_at": at + 5, "release": "abc"})
+        r = self.runner("--status")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout.strip().splitlines()[-1])["at"], at)
 
     def test_the_child_starts_both_again_also_when_the_install_failed(self):
         layout.write_marker(self.root, "insiders")

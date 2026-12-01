@@ -88,9 +88,13 @@ MARKER = "channel.json"           # <root>/channel.json: {"channel": "<name>"}; 
 # prefix of its herdr-core templates (herdr-core reads one folder per account) and its task temp folder.
 CHANNELS = {
     "insiders": {"root": ".local/share/shepherdr-insiders", "session": "shepherdr-insiders", "port": 7789,
-                 "unit": "shepherdr-insiders.service", "templates": "insiders-", "tmp": "/var/tmp/shepherdr-insiders"},
+                 "unit": "shepherdr-insiders.service", "templates": "insiders-", "tmp": "/var/tmp/shepherdr-insiders",
+                 # its home folder (work_home): the test folder, the notes project's, made by its setup. Not ~: an
+                 # Insiders agent there could act on Stable's projects (fork/specs/channels.md, "Which projects")
+                 "home": "development/shepherdr-test"},
 }
-STABLE = {"session": "shepherdr", "port": 7788, "unit": "shepherdr.service", "templates": "", "tmp": "/var/tmp/shepherdr"}
+STABLE = {"session": "shepherdr", "port": 7788, "unit": "shepherdr.service", "templates": "", "tmp": "/var/tmp/shepherdr",
+          "home": ""}
 # herdr-core's variables that name a terminal, a socket or a core of the caller's: never carried into a channel's own
 # processes (channel_env), so nothing started for Insiders can reach Stable's core by them.
 STABLE_SESSIONS = ("shepherdr", "default")   # Stable's live herdr-core sessions: never a channel's
@@ -100,6 +104,23 @@ CALLER_VARS = ("HC_SOCKET", "HC_CORE_ID", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET"
 class RootRefused(Exception):
     """A root that can't be used: its marker is missing or names another channel, or SHEPHERDR_ROOT disagrees with
     the install the code runs from."""
+
+
+def work_home(env=None):
+    """This channel's home folder: where its Everything space's Assistant works, and for a channel the only folder it
+    takes work in (channel.runs_here). Stable's is ~; a channel's is its CHANNELS "home" under ~."""
+    return os.path.join(os.path.expanduser("~"), channel(env)["home"]).rstrip("/") or "/"
+
+
+def own_command(name, env=None):
+    """One of Shepherdr's own commands by its path: under a root its commands folder's (<root>/bin/<name>, None while
+    it isn't there), never looked up on PATH, whose profile may put Stable's ~/.local/bin first; with no root the one
+    on PATH, as before. test/test_repo.py holds it."""
+    r = root(env)
+    if r:
+        p = os.path.join(r, "bin", name)
+        return p if os.path.exists(p) else None
+    return shutil.which(name)
 
 
 def root(env=None):

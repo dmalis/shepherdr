@@ -4,7 +4,7 @@
 // the warnings line. And the app's own actions on them. The service only says what is so; behaviour stays words the
 // agents read (shepherdr-task turns Settings into lines of a brief).
 import type { Automation, Catalog, CatalogAgent, Config, LevelConfig, Place, Snapshot, Task, AgentPick } from "../web/shared/types.ts";
-import { HOME } from "./paths.ts";
+import { HOME, WORK_HOME } from "./paths.ts";
 import { moreWarnings } from "../web/shared/machine-facts.ts";
 import { settingsWarnings } from "./settings-keeper.ts";
 import { oldNamesLeft } from "./old-names.ts";
@@ -564,7 +564,7 @@ export function warningsOf(snap: Snapshot, plans: Config["plans"], lists: NonNul
 /* ---------- the snapshot's 3.2 facts ---------- */
 
 /** a machine's home folder: this computer's own, another's /home/<user>, /Users/<user> or /root */
-const atHome = (s: { folder?: string; machine?: string | null }) => (s.machine ? /^\/(home\/[^/]+|Users\/[^/]+|root)\/?$/.test(s.folder ?? "") : sameFolder(s.folder, HOME, HOME));
+const atHome = (s: { folder?: string; machine?: string | null }) => (s.machine ? /^\/(home\/[^/]+|Users\/[^/]+|root)\/?$/.test(s.folder ?? "") : sameFolder(s.folder, WORK_HOME, HOME));
 
 export interface Facts {
   spaces: any[];
@@ -615,7 +615,7 @@ const defaultsForTask = (config: Config, folder: string, machine: string | null)
 export function enrich(snap: Snapshot, f: Facts): Snapshot {
   const spaceOf = new Map(f.spaces.map((s) => [s.id, s]));
   const homes = new Set(f.spaces.filter(atHome).map((s) => s.id));
-  const everything = everythingOf(f.spaces, HOME)?.id;
+  const everything = everythingOf(f.spaces, WORK_HOME)?.id;
   const places: Place[] = snap.places.map((p) => {
     const s = spaceOf.get(p.id);
     const blocked = ["blocked", "stopped"].includes(s?.assistantStatus) || !!f.asked(p.chat);

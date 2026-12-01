@@ -26,7 +26,8 @@ class Channel(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.home, True)
         self.root = layout.channel_root("insiders", self.home)
         layout.write_marker(self.root, "insiders")
-        self.notes = os.path.join(self.home, "notes")
+        # Insiders' home folder, the test folder (layout.CHANNELS): the notes project's, marked for Insiders
+        self.notes = os.path.join(self.home, "development", "shepherdr-test")
         self.other = os.path.join(self.home, "shop")
         for r in (self.notes, self.other):
             os.makedirs(r)
@@ -36,7 +37,7 @@ class Channel(unittest.TestCase):
         os.makedirs(self.plain)
 
     def insiders(self):
-        return mock.patch.dict(os.environ, {"SHEPHERDR_ROOT": self.root})
+        return mock.patch.dict(os.environ, {"SHEPHERDR_ROOT": self.root, "HOME": self.home})
 
     def stable(self):
         env = {k: v for k, v in os.environ.items() if k != "SHEPHERDR_ROOT"}
@@ -51,15 +52,26 @@ class Channel(unittest.TestCase):
             self.assertEqual(channel.name(), "stable")
             self.assertEqual(channel.app_name(), "Shepherdr")
 
-    def test_insiders_takes_only_the_notes_project(self):
+    def test_insiders_takes_only_its_test_folder(self):
+        """An Insiders agent never works where it could act on Stable's projects: its own home folder is the test
+        folder, and a space or a task anywhere else is refused, a project marked for Insiders too."""
+        marked = os.path.join(self.home, "marked")
+        os.makedirs(marked)
+        git("init", "-q", cwd=marked)
+        git("config", "--local", "shepherdr.channel", "insiders", cwd=marked)
+        words = "Shepherdr Insiders works only in ~/development/shepherdr-test."
         with self.insiders():
+            self.assertEqual(layout.work_home(), self.notes)
             self.assertIsNone(channel.runs_here(self.notes))
-            self.assertEqual(channel.runs_here(self.other), "This project runs on Shepherdr Stable.")
-            self.assertEqual(channel.runs_here(self.plain), "This project runs on Shepherdr Stable.")
+            self.assertIsNone(channel.runs_here(os.path.join(self.notes, "not-made-yet")))
+            for out in (self.home, self.home + "/", self.other, self.plain, marked, None,
+                        os.path.join(self.home, "development"), self.notes + "-old"):
+                self.assertEqual(channel.runs_here(out), words, out)
 
     def test_a_worktree_and_a_subfolder_count_as_their_repo(self):
+        """A task's worktree sits under Insiders' root, outside the test folder: it counts as its repo's."""
         git("commit", "-q", "--allow-empty", "-m", "x", cwd=self.notes)
-        wt = os.path.join(self.home, "wt")
+        wt = os.path.join(self.root, "worktrees", "wt")
         git("worktree", "add", "-q", wt, cwd=self.notes)
         sub = os.path.join(self.notes, "docs")
         os.makedirs(sub)
@@ -73,17 +85,24 @@ class Channel(unittest.TestCase):
             self.assertIsNone(channel.runs_here(self.other))
             self.assertIsNone(channel.runs_here(self.plain))
 
-    def test_the_home_folder_is_every_channels_own(self):
-        """The home space's Assistant starts in ~, which is no project: Insiders' Everything chat works."""
+    def test_everything_is_in_the_channels_home_folder(self):
+        """Insiders' Everything space is the one in its test folder; a space in ~ is not it."""
+        from shepherdr_task import launch
+        spaces = [{"id": "sp1", "folder": self.home}, {"id": "sp2", "folder": self.notes}]
+        with self.insiders():
+            self.assertEqual(launch.everything_of(spaces), "sp2")
+        with mock.patch.dict(os.environ, {"HOME": self.home}), self.stable():
+            self.assertEqual(launch.everything_of(spaces), "sp1")
+
+    def test_stables_home_folder_is_its_own(self):
+        """Stable's home space Assistant starts in ~, which is no project: Stable's Everything chat works there."""
         with mock.patch.dict(os.environ, {"HOME": self.home}):
-            with self.insiders():
+            with self.stable():
+                self.assertEqual(layout.work_home(), self.home)
                 self.assertIsNone(channel.runs_here(self.home))
                 self.assertIsNone(channel.runs_here(self.home + "/"))
-                self.assertEqual(channel.runs_here(self.plain), "This project runs on Shepherdr Stable.")
 
     def test_a_missing_folder_is_left_to_its_caller(self):
-        with self.insiders():
-            self.assertEqual(channel.runs_here(os.path.join(self.home, "gone")), "This project runs on Shepherdr Stable.")
         with self.stable():
             self.assertIsNone(channel.runs_here(os.path.join(self.home, "gone")))
             self.assertIsNone(channel.runs_here(None))

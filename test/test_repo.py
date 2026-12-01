@@ -1116,3 +1116,131 @@ class E2ERunnerAnswersNoPrompt(unittest.TestCase):
                     found += [f"{name}:{n}" for n, line in enumerate(f, 1)
                               if re.search(r"""hc\(\s*["'](keys|send|type)["']|\.answer\(|"type": "answer""", line)]
         self.assertEqual(found, [], "the runner answers a prompt or a card: it must stop on it instead")
+
+
+class ChannelRoot(unittest.TestCase):
+    """dmalis/shepherdr#848 (fork/specs/channels.md): one root per channel, from one variable that only layout.py
+    resolves. Three rules hold it: no new hand-built Shepherdr path, Shepherdr's own commands run by their path, and
+    every legacy import, move or heal returns under a root before it touches anything."""
+
+    # a Shepherdr path or name built by hand: the root's places, ~/.herdr, the templates folder, the commands folder
+    PATH_RE = re.compile(r"""\.local/share/shepherdr|["']\.local["'],\s*["']share["'],\s*["']shepherdr["']|\.config/shepherdr|"""
+                         r"""["']\.config["'],\s*["']shepherdr["']|\.local/state/shepherdr|["']\.local["'],\s*["']state["'],\s*["']shepherdr["']|"""
+                         r"""\.cache/shepherdr|\.config/herdr-app|["']\.config["'],\s*["']herdr-app["']|herdr-core/templates|"""
+                         r"""["']herdr-core["'],\s*["']templates["']|/var/tmp/shepherdr|\.local/bin/shepherdr|["']\.local["'],\s*["']bin["']|["'/]\.herdr\b""")
+    TOPS = ("mods", "bin", "hooks", "herdr", "service", "core", "web/src", "web/plugins", "web/shared", "fork/bin", "fork/sync")
+    # where the places are resolved (layout.py, its shell and one-file copies, core/paths.js, service/paths.ts' readers)
+    # and today's hand-built ones, each Stable's by definition: another machine's shell over hc exec (machines.py,
+    # cli.py's --on, home.py, link.py, held_there.py, feedback-machines.ts, jobs.ts, asks*.ts, sync.ts, secrets-move.ts),
+    # the installer and the old-name passes (bin/shepherdr, rename.py, machine_system.py), the sync and its trials
+    # (fork/), the old layout's fallbacks (~/.herdr), the words agents read (templates.py), and the guard's live
+    # checks. Counts only go down: a new one goes through layout.py (Python), core/paths.js or service/paths.ts.
+    PINNED = {"bin/shepherdr": 19, "bin/shepherdr-browser": 2, "bin/shepherdr-desktop": 2,
+              "bin/shepherdr-secret": 14, "core/agents.js": 1, "core/ask-wait.js": 1, "core/paths.js": 20,
+              "core/secrets.js": 2, "core/voice.js": 2, "fork/bin/rehearse": 3, "fork/bin/trial": 3,
+              "fork/sync/install.py": 3, "fork/sync/issues.py": 1, "herdr/open-shepherdr/main.js": 1,
+              "herdr/window-notice/notice.js": 1, "hooks/ask-hook.sh": 1,
+              "mods/artifacts/bin/shepherdr-artifact": 14, "mods/tasks/bin/shepherdr_task/base.py": 4,
+              "mods/tasks/bin/shepherdr_task/channel_install.py": 2, "mods/tasks/bin/shepherdr_task/cli.py": 5,
+              "mods/tasks/bin/shepherdr_task/feedback.py": 1, "mods/tasks/bin/shepherdr_task/feedback_ship.py": 1,
+              "mods/tasks/bin/shepherdr_task/guard.py": 5, "mods/tasks/bin/shepherdr_task/held_there.py": 1,
+              "mods/tasks/bin/shepherdr_task/home.py": 1, "mods/tasks/bin/shepherdr_task/launch.py": 1,
+              "mods/tasks/bin/shepherdr_task/layout.py": 28, "mods/tasks/bin/shepherdr_task/link.py": 1,
+              "mods/tasks/bin/shepherdr_task/machine.py": 1, "mods/tasks/bin/shepherdr_task/machine_alert.py": 1,
+              "mods/tasks/bin/shepherdr_task/machine_system.py": 3, "mods/tasks/bin/shepherdr_task/machines.py": 24,
+              "mods/tasks/bin/shepherdr_task/rename.py": 5, "mods/tasks/bin/shepherdr_task/settings.py": 1,
+              "mods/tasks/bin/shepherdr_task/settings_safe.py": 1, "mods/tasks/bin/shepherdr_task/store.py": 1,
+              "mods/tasks/bin/shepherdr_task/templates.py": 6, "mods/tasks/bin/shepherdr_task/triage_stale.py": 1,
+              "service/artifacts.ts": 1, "service/asks-there.ts": 1, "service/asks.ts": 1,
+              "service/feedback-machines.ts": 1, "service/jobs.ts": 2, "service/main.ts": 3, "service/paths.ts": 6,
+              "service/restart.sh": 3, "service/screens.ts": 1, "service/secrets-move.ts": 2,
+              "service/secrets.ts": 2, "service/settings-keeper.ts": 1, "service/settings.ts": 1,
+              "service/sync.ts": 2}
+
+    def hand_built(self):
+        out = {}
+        for top in self.TOPS:
+            for d, dirs, files in os.walk(J(top)):
+                dirs[:] = [x for x in dirs if x not in ("__pycache__", "node_modules", "tests", "generated")]
+                for f in files:
+                    if re.search(r"\.test\.(ts|js|tsx)$", f) or f.endswith((".svg", ".png", ".md", ".json", ".css", ".woff2")):
+                        continue
+                    p = os.path.join(d, f)
+                    try:
+                        with open(p, encoding="utf-8") as fh:
+                            lines = fh.read().split("\n")
+                    except UnicodeDecodeError:
+                        continue
+                    ext = os.path.splitext(f)[1]
+                    py = ext == ".py" or (ext == "" and lines[0].startswith("#!") and "python" in lines[0])
+                    indoc, n = False, 0
+                    for line in lines:
+                        if py and line.count('"""') == 1:
+                            indoc = not indoc
+                            continue
+                        s = line.strip()
+                        if indoc or s.startswith(("#", "//", "*", "/*")):
+                            continue
+                        line = re.sub(r"\s#\s.*$", "", line) if py or ext in ("", ".sh") else re.sub(r"\s//\s.*$", "", line)
+                        n += bool(self.PATH_RE.search(line))
+                    if n:
+                        out[os.path.relpath(p, ROOT)] = n
+        return out
+
+    def test_no_new_hand_built_shepherdr_path(self):
+        now = self.hand_built()
+        more = {f: f"{n} (at most {self.PINNED.get(f, 0)})" for f, n in now.items() if n > self.PINNED.get(f, 0)}
+        self.assertEqual(more, {}, "a Shepherdr path built by hand: take it from layout.py's places() (Python), "
+                                   "core/paths.js or service/paths.ts, so a channel's root reaches it")
+        fewer = {f: n for f, n in self.PINNED.items() if now.get(f, 0) < n}
+        self.assertEqual(fewer, {}, "fewer hand-built paths now: lower ChannelRoot.PINNED")
+
+    def test_own_commands_run_by_their_path(self):
+        """The service runs Shepherdr's commands through ownCommand()/command() (service/paths.ts), and shepherdr-task
+        finds them with layout.own_command(): under a root, the root's bin, never PATH's (a profile may put Stable's
+        ~/.local/bin first)."""
+        bad = []
+        bare = re.compile(r"""\[\s*["']shepherdr(-task|-artifact|-secret|-browser|-desktop|-mcp)?["']\s*[,\]]""")
+        for f in sorted(os.listdir(J("service"))):
+            if f.endswith(".ts") and not f.endswith(".test.ts"):
+                with open(J("service", f), encoding="utf-8") as fh:
+                    bad += [f"service/{f}:{i}" for i, ln in enumerate(fh, 1) if bare.search(ln) and not ln.strip().startswith("//")]
+        which = re.compile(r"""shutil\.which\(\s*["']shepherdr""")
+        pkg = J("mods", "tasks", "bin", "shepherdr_task")
+        for f in sorted(os.listdir(pkg)):
+            if f.endswith(".py") and f != "layout.py":
+                with open(os.path.join(pkg, f), encoding="utf-8") as fh:
+                    bad += [f"shepherdr_task/{f}:{i}" for i, ln in enumerate(fh, 1) if which.search(ln)]
+        self.assertEqual(bad, [], "a Shepherdr command looked up on PATH: use ownCommand() (service) or "
+                                  "layout.own_command() (shepherdr-task)")
+
+    # every legacy import, move and heal: (file in shepherdr_task, function, or Class.method)
+    LEGACY = [("layout.py", "migrate"), ("layout.py", "heal"), ("layout.py", "heal_back"), ("layout.py", "ensure"),
+              ("rename.py", "migrate"), ("rename.py", "ensure"), ("rename.py", "agents_pass"), ("store.py", "Store.migrate")]
+
+    def test_every_legacy_entry_returns_under_a_root(self):
+        import ast
+        pkg = J("mods", "tasks", "bin", "shepherdr_task")
+        bad = []
+        for f, name in self.LEGACY:
+            with open(os.path.join(pkg, f), encoding="utf-8") as fh:
+                tree = ast.parse(fh.read())
+            fn, scope = None, tree.body
+            for part in name.split("."):
+                fn = next((n for n in scope if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name == part), None)
+                scope = fn.body if fn else []
+            if not fn:
+                bad.append(f"{f}: {name} is gone (rename it here)")
+                continue
+            # an `if` among its first statements whose test calls is_root() and whose body returns
+            ok = any(isinstance(st, ast.If) and any(isinstance(c, ast.Call) and getattr(c.func, "id", getattr(c.func, "attr", "")) == "is_root"
+                                                    for c in ast.walk(st.test))
+                     and any(isinstance(b, ast.Return) for b in st.body)
+                     for st in fn.body[:6])
+            if not ok:
+                bad.append(f"{f}: {name} has no `if ...is_root(): return` among its first statements")
+        with open(os.path.join(pkg, "automations.py"), encoding="utf-8") as fh:
+            src = fh.read()
+        if "if not test and not layout.is_root():" not in src:
+            bad.append("automations.py: the scheduler's maintenance round runs under a root")
+        self.assertEqual(bad, [], "a legacy entry without the root check (fork/specs/channels.md, 'A root has no old data')")

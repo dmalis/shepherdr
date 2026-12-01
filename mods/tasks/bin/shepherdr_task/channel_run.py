@@ -159,12 +159,28 @@ def child_env(root, env=None):
     return e
 
 
+def now_ms():
+    return int(time.time() * 1000)   # the outcome's times, in ms as Stable's runner keeps them (fork/sync reads both)
+
+
+def channel_root(name):
+    """--channel's root: this process's own (SHEPHERDR_ROOT) when it is that channel's, else the channel's fixed root."""
+    if name not in layout.CHANNELS or name == "stable":
+        raise Fail(f"--channel {name}: no such channel.")
+    mine = layout.root()
+    root = mine if mine and layout.marker(mine) == name else layout.channel_root(name)
+    if mine and mine != root:
+        raise Fail(f"--channel {name} from another channel's terminal: refused.")
+    if not layout.marker(root):
+        raise Fail(f"--channel {name}: its root isn't made yet (`shepherdr insiders allow` makes it).")
+    return root
+
+
 def cmd_update(args):
-    """`update-shepherdr <run> --channel <name> --source <candidate>`: the checks, then the child; waits for it."""
+    """`update-shepherdr <run> --channel <name> --source <candidate>`: the checks, then the child; waits for it unless
+    --no-wait (exit 75: running). --check: only the checks, nothing written. --status: how the last install went."""
     from .output import say
-    root = layout.root()
-    if not root or not layout.marker(root):
-        raise Fail("--channel names no channel's root here.")
+    root = channel_root(args.channel)
     src = os.path.realpath(args.source or "")
     if not os.path.isfile(os.path.join(src, "bin", "shepherdr")):
         raise Fail(f"--source {args.source} isn't a Shepherdr checkout.")
@@ -173,11 +189,17 @@ def cmd_update(args):
         say(args, u, f"Shepherdr {layout.marker(root).capitalize()} install: {u.get('state') or 'none yet'}")
         return 0
     key, schedule = check_run(root, args.id, args.folder or os.getcwd())
-    _write(outcome_path(root), {"state": "running", "at": int(time.time()), "run": key, "schedule": schedule, "source": src})
+    if getattr(args, "check", False):
+        say(args, {"ok": True, "run": key}, f"Run {args.id} may ask for Shepherdr {layout.marker(root).capitalize()}'s install.")
+        return 0
+    _write(outcome_path(root), {"state": "running", "at": now_ms(), "run": key, "schedule": schedule, "source": src})
     argv = [sys.executable, os.path.join(src, "mods", "tasks", "bin", "shepherdr-task"), "_channel-install",
             "--channel", layout.marker(root), "--source", src, "--run", key]
     p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          env=child_env(root), start_new_session=True, close_fds=True)
+    if getattr(args, "no_wait", False):
+        say(args, {"state": "running"}, f"Shepherdr {layout.marker(root).capitalize()} install: started")
+        return 75
     try:
         p.wait(timeout=TIMEOUT_S + 60)
     except subprocess.TimeoutExpired:
@@ -241,7 +263,7 @@ def cmd_child(args):
         code, tail = install(root, os.path.realpath(args.source), log)
     finally:
         start_both(root)
-        u.update(state="ok" if code == 0 else "failed", done_at=int(time.time()), code=code, log=log, tail=tail)
+        u.update(state="ok" if code == 0 else "failed", done_at=now_ms(), code=code, log=log, tail=tail)
         try:
             u["release"] = os.path.basename(os.readlink(os.path.join(root, "current")))
         except OSError:

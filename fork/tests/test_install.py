@@ -1938,5 +1938,270 @@ class Pins(unittest.TestCase):
         self.assertIn("return int(time.time() * 1000)", self.read("mods/tasks/bin/shepherdr_task/base.py"))
 
 
+# --- a channel's install (dmalis/shepherdr#848; fork/sync/channel.py) ---
+
+# The candidate's runner as channel_run.py answers the pipeline: --check, --no-wait (the install, as its plan says),
+# --status. Its install does what the channel's installer does to what health reads: releases/<commit>, current, the
+# record's healthy release, the commands' links.
+FAKE_RUNNER = r'''
+import json, os, subprocess, sys, time
+cfg_path = os.environ["FAKE_CH"]
+cfg = json.load(open(cfg_path))
+a = sys.argv[1:]
+with open(cfg["log"], "a") as f:
+    f.write(json.dumps(a) + "\n")
+root = os.environ["SHEPHERDR_ROOT"]
+out = os.path.join(root, "state", "install-outcome.json")
+src = a[a.index("--source") + 1]
+
+
+def save(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    json.dump(data, open(path, "w"))
+
+
+def point(rid):
+    tmp = os.path.join(root, ".current.new")
+    if os.path.lexists(tmp):
+        os.remove(tmp)
+    os.symlink(os.path.join("releases", rid), tmp)
+    os.replace(tmp, os.path.join(root, "current"))
+
+
+if "--check" in a:
+    if cfg.get("refuse"):
+        print(json.dumps({"error": "Refused: only the run's own terminal can ask for its install."}))
+        sys.exit(1)
+    sys.exit(0)
+if "--status" in a:
+    print(json.dumps(json.load(open(out)) if os.path.exists(out) else {}))
+    sys.exit(0)
+how = cfg["plan"].pop(0)
+json.dump(cfg, open(cfg_path, "w"))
+sha = subprocess.run(["git", "-C", src, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+rid = sha[:12]
+rel = os.path.join(root, "releases", rid)
+os.makedirs(os.path.join(rel, "bin"), exist_ok=True)
+with open(os.path.join(src, "bin", "shepherdr")) as f, open(os.path.join(rel, "bin", "shepherdr"), "w") as g:
+    g.write(f.read())
+os.chmod(os.path.join(rel, "bin", "shepherdr"), 0o755)
+open(os.path.join(rel, ".complete"), "w").write("1\n")
+rec_path = os.path.join(root, "installed.json")
+rec = json.load(open(rec_path)) if os.path.exists(rec_path) else {}
+before = rec.get("healthy")
+point(rid)
+os.makedirs(os.path.join(root, "bin"), exist_ok=True)
+if not os.path.lexists(os.path.join(root, "bin", "shepherdr")):
+    os.symlink(os.path.join(root, "current", "bin", "shepherdr"), os.path.join(root, "bin", "shepherdr"))
+if how == "ok":
+    open(os.path.join(rel, ".healthy"), "w").write("1\n")
+    rec.update(healthy=rid, channel="insiders", source=src)
+elif before:
+    point(before)            # activation failed: current back on the last healthy release
+save(rec_path, rec)
+now = int(time.time() * 1000)
+save(out, {"state": "ok" if how == "ok" else "failed", "at": now, "done_at": now + 1, "release": rid})
+sys.exit(75)
+'''
+
+TOY_CLI = '''#!{py}
+VERSION = "{v}"
+import json, os, sys
+cfg = json.load(open(os.environ["FAKE_CH"]))
+with open(cfg["log"], "a") as f:
+    f.write(json.dumps(["doctor", sys.argv[1:], os.environ.get("SHEPHERDR_ROOT")]) + "\\n")
+sys.exit(1 if cfg.get("doctor_fails") else 0)
+'''
+
+
+class ChannelInstall(unittest.TestCase):
+    """`fork/bin/sync --channel insiders`: the same steps on the channel's own state, its candidate in its root's
+    checkout, its own runner asked; Stable's install folder, record and state are never read or written."""
+    RUN = "SYNC-1"
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="fork-channel-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = os.path.join(self.tmp, "home")
+        sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+        from shepherdr_task import layout
+        self.croot = layout.channel_root("insiders", self.home)
+        layout.write_marker(self.croot, "insiders")
+        self.p = state.Paths(self.home, channel="insiders")
+        self.stable = state.Paths(self.home)
+        self.space = os.path.join(self.tmp, "space")
+        os.makedirs(self.space)
+        self.origin = os.path.join(self.tmp, "origin.git")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.origin], check=True)
+        self.dev = os.path.join(self.tmp, "dev")
+        subprocess.run(["git", "init", "-q", "-b", "main", self.dev], check=True)
+        git(self.dev, "remote", "add", "origin", self.origin)
+        git(self.dev, "commit", "-q", "--allow-empty", "-m", "upstream v3.2.31")
+        self.U = git(self.dev, "rev-parse", "HEAD")     # the last sync's release, which main's commits record
+        self.B = self.commit("3.2.31")
+        self.C = self.commit("3.2.32")
+        git(self.dev, "push", "-q", "origin", "main")
+        gitconfig = os.path.join(self.tmp, "gitconfig")
+        with open(gitconfig, "w") as f:
+            f.write(f'[url "{self.origin}"]\n\tinsteadOf = https://github.com/{state.REPO}.git\n')
+        self.wt = os.path.join(self.tmp, "wt")
+        subprocess.run(["git", "clone", "-q", self.origin, self.wt], check=True)
+        git(self.wt, "remote", "set-url", "origin", f"https://github.com/{state.REPO}.git")
+        self.stable_folder = os.path.join(self.home, "stable-install-folder")   # named by the config, never made
+        os.makedirs(os.path.dirname(self.p.config))
+        with open(self.p.config, "w") as f:
+            json.dump({"hostname": __import__("socket").gethostname(), "install_folder": self.stable_folder,
+                       "time_zone": "UTC"}, f)
+        self.fake = os.path.join(self.tmp, "runner")
+        with open(self.fake, "w") as f:
+            f.write(FAKE_RUNNER)
+        self.cfg_path = os.path.join(self.tmp, "ch.json")
+        self.log = os.path.join(self.tmp, "ch.log")
+        self.cfg = {"log": self.log, "plan": []}
+        self.save()
+        env = mock.patch.dict(os.environ, {"FAKE_CH": self.cfg_path, "FORK_SYNC_CHANNEL_RUNNER": self.fake,
+                                           "GIT_CONFIG_GLOBAL": gitconfig, "FORK_SYNC_POLL_S": "0",
+                                           "FORK_SYNC_CALL_WAIT_S": "0", "FORK_SYNC_UPDATE_POLL_S": "0"})
+        env.start()
+        self.addCleanup(env.stop)
+        with state.locked(self.p) as st:
+            state.take_lease(st, self.RUN, self.space, owner=lambda *a: "done")
+
+    def commit(self, version):
+        path = os.path.join(self.dev, "bin", "shepherdr")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(TOY_CLI.format(py=sys.executable, v=version))
+        os.chmod(path, 0o755)
+        os.makedirs(os.path.join(self.dev, "fork", "sync"), exist_ok=True)
+        with open(os.path.join(self.dev, "fork", "sync", "last-sync.json"), "w") as f:
+            json.dump({"tag": "v3.2.31", "sha": self.U}, f)
+        git(self.dev, "add", "-A")
+        git(self.dev, "commit", "-q", "-m", f"v{version}")
+        return git(self.dev, "rev-parse", "HEAD")
+
+    def save(self):
+        with open(self.cfg_path, "w") as f:
+            json.dump(self.cfg, f)
+
+    def plan(self, *how, **more):
+        self.cfg.update(plan=list(how), **more)
+        self.save()
+
+    def calls(self):
+        with open(self.log) as f:
+            return [json.loads(x) for x in f if x.strip()]
+
+    def settled(self, sha):
+        """What settle leaves for our merges' path: main's tip the candidate, phase settled."""
+        with state.locked(self.p) as st:
+            st.update(phase="settled", candidate=sha, release={"tag": "v3.2.31", "sha": self.B},
+                      run={"key": self.RUN, "folder": self.space, "path": install.OURS, "start": self.B})
+
+    def go(self, sha, then=("health",)):
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(sha)
+        out = [("install", self.attempt(install.install, self.p, self.RUN, self.space, self.wt, sha, live=False))]
+        for step in then:
+            fn = {"health": lambda: install.health(self.p, self.RUN, self.space, self.wt, sha, live=False, tag=False),
+                  "rollback": lambda: install.rollback(self.p, self.RUN, self.space, live=False)}[step]
+            out.append((step, self.attempt(fn)))
+        return out
+
+    def attempt(self, fn, *a, **kw):
+        try:
+            return fn(*a, **kw)
+        except Refused as e:
+            return {"refused": e.why, **e.fields}
+
+    def current(self):
+        return os.path.basename(os.readlink(os.path.join(self.croot, "current")))
+
+    def test_the_state_is_the_channels_own(self):
+        self.assertTrue(self.p.state.startswith(self.croot + os.sep))
+        self.assertNotEqual(self.p.state, self.stable.state)
+
+    def test_the_first_install_has_no_baseline_and_ends_healthy(self):
+        self.plan("ok")
+        out = self.go(self.B)
+        self.assertEqual(out[0][1].get("update"), "ok", out)
+        self.assertEqual(out[1][1].get("outcome"), "installed", out)
+        st = state.load(self.p)
+        self.assertEqual((st["phase"], st["baseline"]["sha"], st["baseline"]["version"]), ("healthy", self.B, "3.2.31"))
+        self.assertEqual(self.current(), self.B[:12])
+        # the candidate came from the channel's own checkout, the runner was asked from there, doctor ran for the root
+        calls = self.calls()
+        self.assertEqual([c[c.index("--source") + 1] for c in calls if "--source" in c][0], os.path.join(self.croot, "source"))
+        self.assertIn(["doctor", ["doctor"], self.croot], calls)
+        self.assertIn("--check", calls[0])
+        # Stable's places: untouched
+        self.assertFalse(os.path.exists(self.stable_folder))
+        self.assertFalse(os.path.exists(self.stable.dir))
+
+    def test_the_next_install_compares_with_the_healthy_release(self):
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("ok")
+        with state.locked(self.p) as st:
+            st["phase"] = "healthy"
+        base = install.baseline(self.p, self.RUN, self.space, live=False)
+        self.assertEqual(base["baseline"]["sha"], self.B)
+        self.settled(self.C)
+        install.install(self.p, self.RUN, self.space, self.wt, self.C, live=False)
+        got = install.health(self.p, self.RUN, self.space, self.wt, self.C, live=False, tag=False)
+        self.assertEqual(got["version"], "3.2.32")
+        self.assertEqual(self.current(), self.C[:12])
+
+    def test_a_failed_activation_rolls_back_to_the_last_healthy_release(self):
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("failed", "ok")       # C's activation fails (current back on B), then the rollback re-points B
+        out = self.go(self.C, then=("health", "rollback"))
+        self.assertEqual(out[0][1].get("outcome"), "failed", out)
+        self.assertEqual(out[1][1].get("outcome"), "rollback", out)
+        self.assertEqual(out[2][1].get("outcome"), "rolled-back", out)
+        st = state.load(self.p)
+        self.assertEqual(st["phase"], "rolled-back")
+        self.assertTrue(state.quarantined(st, self.C))
+        self.assertEqual(self.current(), self.B[:12])
+
+    def test_a_failed_first_install_is_quarantined_with_nothing_to_go_back_to(self):
+        self.plan("failed")
+        out = self.go(self.B, then=("health", "rollback"))
+        self.assertEqual(out[2][1].get("outcome"), "rolled-back", out)
+        self.assertIsNone(out[2][1].get("baseline"))
+        self.assertIn("nothing to go back to", out[2][1]["report"])
+        self.assertTrue(state.quarantined(state.load(self.p), self.B))
+
+    def test_a_refused_ask_holds_before_anything_moves(self):
+        self.plan("ok", refuse=True)
+        out = self.go(self.B, then=())
+        self.assertEqual((out[0][1].get("outcome"), out[0][1].get("gate")), ("held", "permission"), out)
+        self.assertFalse(os.path.exists(os.path.join(self.croot, "source")))
+        self.assertFalse(os.path.lexists(os.path.join(self.croot, "current")))
+
+    def test_settle_takes_mains_tip_for_the_first_install(self):
+        from sync import merged
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        out = merged.settle(self.p, self.RUN, self.space, self.wt)
+        self.assertEqual((out["path"], out["candidate"]), (merged.PATH, self.C), out)
+        self.assertFalse(os.path.exists(self.stable.dir))
+
+    def test_the_walk_carries_the_channel_and_names_it_in_its_words(self):
+        from sync import walk
+        w = walk.Walk(self.RUN, self.space, self.wt, root=self.home, channel="insiders", tasks={})
+        self.assertIn("--channel insiders", w.call_again())
+        self.assertIn("--channel insiders", w.again("install", "later")["command"])
+        w.progress["items"] = [{"pr": 3, "title": "A lighter first screen", "summary": "The first screen is lighter."}]
+        self.assertEqual(w.words(), "New on Shepherdr Insiders: The first screen is lighter.")
+
+    def test_the_sync_command_takes_the_channel(self):
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "fork", "bin", "sync"), "preflight", "--run", self.RUN,
+                            "--folder", self.space, "--root", self.home, "--channel", "insiders"],
+                           capture_output=True, text=True, cwd=self.wt, timeout=120)
+        self.assertNotIn("invalid choice", r.stderr)
+        self.assertFalse(os.path.exists(self.stable.dir), "a channel's call keeps Stable's state as it is")
+
+
 if __name__ == "__main__":
     unittest.main()

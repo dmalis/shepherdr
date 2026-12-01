@@ -16,7 +16,11 @@ import './channel.css'
 /** the chip: the channel's name, a label (not a button) */
 export function Chip({ label }: { label: string | undefined }) {
   if (!label) return null
-  return <span className="chn">{label}</span>
+  return (
+    <span className="chn" translate="no">
+      {label}
+    </span>
+  )
 }
 
 /** in a chat's or a task's header, first of its buttons */
@@ -29,7 +33,9 @@ export function ChannelRow({ label }: { label: string | undefined }) {
   if (!label) return null
   return (
     <SRow label="Channel">
-      <span className="val">{label}</span>
+      <span className="val" translate="no">
+        {label}
+      </span>
     </SRow>
   )
 }

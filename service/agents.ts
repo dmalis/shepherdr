@@ -4,7 +4,7 @@ import { saveOrThrow } from "./saves.ts";
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import type { Hub } from "./hub.ts";
-import { where, writable } from "./paths.ts";
+import { ownCommand, where, writable } from "./paths.ts";
 import { exec, sh } from "./model.ts";
 import { DATA, RESTART } from "./paths.ts";
 import * as AG from "../core/agents.js";
@@ -337,7 +337,7 @@ export class Agents {
       if (role === "helper" || role === "reviewer") throw new Error("This agent runs with its own launch settings.");
       const owner = route ? route.machine : addr.includes("/") ? addr.split("/")[0] : null;
       const taskRun = async (args: string[]) => {
-        const { code, out, err } = await run(["shepherdr-task", ...args]);
+        const { code, out, err } = await run([ownCommand("shepherdr-task"), ...args]);
         return { code, stdout: out, stderr: err };
       };
       const r = await settle(taskRun, await taskRun([...(owner ? ["--on", owner] : []), "switch", route?.ref ?? task,

@@ -31,7 +31,7 @@ import { join } from "node:path";
 const CLI_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex" };
 import * as MNc from "../core/menus.js";
 const { machineLabel } = MNc as any;
-import { HOME, appHome } from "./paths.ts";
+import { HOME, WORK_HOME, appHome } from "./paths.ts";
 import { realFolder } from "./real-folder.ts";
 import { matchCall } from "./mcp/records.ts";
 const { spaceName } = SPc as any;
@@ -455,7 +455,7 @@ export class Compat {
     // a task's space: the one that started it (shepherdr-task keeps it), else the one in its folder, as the window places it
     // what its row says it is in, as the window's Tasks: the space working in its list's folder, else the list's name
     // in the home folder here: Everything's, never this computer's own ~ space beside it (3.2.8) unless that one started it
-    const tildeId = SPc.tildeOf(spaces, HOME)?.id;
+    const tildeId = SPc.tildeOf(spaces, WORK_HOME)?.id;
     // dmalis/shepherdr#131: a space made at a symlink holds its folder by its real path too, the path shepherdr-task keeps
     // (this machine's spaces: another's can't be resolved here); a space at the exact path comes first
     const sameFolder = (s: (typeof spaces)[number], f: string | null | undefined) => !!f && (s.folder === f || (!s.machine && realFolder(s.folder) === f));
@@ -970,7 +970,7 @@ export class Compat {
     for (const v of Array.isArray(voiceAnswers) ? voiceAnswers : []) {
       if (!v || typeof v.chat !== "string" || typeof v.text !== "string") continue;
       const row = this.rows.find((r) => `${taskId(r)}/worker` === v.chat);
-      const home = SPc.everythingOf(this.spaceList, HOME)?.id;
+      const home = SPc.everythingOf(this.spaceList, WORK_HOME)?.id;
       const rowSpace = row?.space || this.spaceList.find((s) => (s.machine ?? null) === (row?.machine ?? null) && s.folder === row?.folder)?.id;
       if (key === v.chat || (space && row && (rowSpace === space || home === space))) {
         const answer: Message = { id: `voice-answer:${v.id}`, who: "you", text: v.text, at: v.at, byVoice: true };

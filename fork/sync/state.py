@@ -74,11 +74,34 @@ class Refused(Exception):
         self.fields = fields
 
 
+CHANNELS = ("insiders",)   # a channel the pipeline installs into (dmalis/shepherdr#848); none: Stable, as before
+
+
+def channel_root(channel, home):
+    """The channel's root under this home, from this checkout's layout.py (the one place it is named)."""
+    import sys
+    tasks_bin = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "mods",
+                             "tasks", "bin")
+    if tasks_bin not in sys.path:
+        sys.path.insert(0, tasks_bin)
+    from shepherdr_task import layout
+    return layout.channel_root(channel, home)
+
+
 class Paths:
-    def __init__(self, root=None):
+    """The pipeline's files for one home. `channel` (insiders): that channel's own run state, kept in its root, so
+    its installs, holds, quarantine and healthy commits are its own and Stable's stay as they are; the machine's
+    config (hostname, time zone) is the same file."""
+
+    def __init__(self, root=None, channel=None):
+        if channel is not None and channel not in CHANNELS:
+            raise Refused(f"no channel {channel!r} (known: {', '.join(CHANNELS)})", outcome="stop")
         self.home = os.path.abspath(os.path.expanduser(root or "~"))
+        self.channel = channel
         self.config = os.path.join(self.home, ".config", "shepherdr-fork", "sync.json")
-        self.dir = os.path.join(self.home, ".local", "state", "shepherdr-fork", "sync")
+        self.croot = channel_root(channel, self.home) if channel else None
+        self.dir = (os.path.join(self.croot, "state", "fork-sync") if channel else
+                    os.path.join(self.home, ".local", "state", "shepherdr-fork", "sync"))
         self.state = os.path.join(self.dir, "state.json")
         self.lock = os.path.join(self.dir, "lock")
 

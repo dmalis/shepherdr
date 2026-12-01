@@ -159,13 +159,17 @@ def write_release(r, rid, files):
 
 
 def template_files(r, src):
-    """{name in herdr-core's folder: text}: the channel's own role templates, each by its prefix."""
-    out = {}
+    """{name in herdr-core's folder: text}: the channel's own role templates, each by its prefix, and where one names
+    another (a worker's "~/.config/herdr-core/templates/reviewer.md") it names the channel's own."""
     tdir = os.path.join(src, "templates")
-    for f in sorted(os.listdir(tdir)) if os.path.isdir(tdir) else []:
-        if f.endswith(".md"):
-            with open(os.path.join(tdir, f), encoding="utf-8") as fh:
-                out[r.ch["templates"] + f] = fh.read()
+    files = [f for f in sorted(os.listdir(tdir)) if f.endswith(".md")] if os.path.isdir(tdir) else []
+    out = {}
+    for f in files:
+        with open(os.path.join(tdir, f), encoding="utf-8") as fh:
+            text = fh.read()
+        for g in files:
+            text = text.replace(f"herdr-core/templates/{g}", f"herdr-core/templates/{r.ch['templates']}{g}")
+        out[r.ch["templates"] + f] = text
     return out
 
 
