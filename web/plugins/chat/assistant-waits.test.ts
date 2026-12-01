@@ -1,11 +1,14 @@
 import { expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { newsWords } from '../../../core/chat-view.js'
 import { attentionOf } from '@shared/attention.ts'
 import { TIER_WORDS } from '@shared/needs-words.ts'
 import { typedOwn } from '@shared/open-questions.ts'
 import { needsCount, statusWord } from '@shared/view.ts'
 import type { Snapshot, Task, TypedAsk } from '@shared/types.ts'
+import { waitsOnPerson } from '@shared/needs-you.ts'
 import { newsRow } from './news.ts'
+import { rowTheirs } from './wait-owner.ts'
 
 // dmalis/shepherdr#799: a wait that is the Assistant's (not handed up, before its deadline) is one collapsed line in its
 // chat, never its question laid out with its choices, and never under Needs you. A handed-up one stays the person's card.
@@ -27,6 +30,9 @@ test("the Assistant's typed ask is one line with no choices on it; its whole que
   expect(r.label).toBe(`${S} · Open the pull request now, or wait for the docs review?`)
   expect(r.label).not.toContain('Choices')
   expect(r.body).toBe('Open the pull request now, or wait for the docs review? · Choices: Open it / Wait')
+  expect(r.one).toBe(true) // kept to one line (assistant-waits.css)
+  // a short one opens too: never a row with no chevron
+  expect(newsRow(said('"Doc links" is waiting: Merge now?'), 'the task Doc links')).toEqual({ label: `${S} · Merge now?`, body: 'Merge now?', one: true })
 })
 
 test("the Assistant's landing ask is a short gist, its title not said again; all its words open under the fold", () => {
@@ -71,4 +77,31 @@ test('a handed-up wait is the card under Needs you, with its choices', () => {
   expect(needsCount(snap(t), 'agen')).toBe(1)
   // past its deadline, with no hand-up, it is the person's too
   expect(attentionOf(snap(task({ wait: rec, typedAsk: ask })), T0 + 600_000).actions.find((x) => x.id === 'wait:bd11')!.owner).toBe('you')
+})
+
+test('the seams in the chat it relies on (client.tsx)', () => {
+  const src = readFileSync(new URL('./client.tsx', import.meta.url), 'utf8')
+  // the news row is the person's by its own wait, and an Assistant's row is kept to one line
+  expect(src).toContain('!!m.news.live && rowTheirs(snap, t.id, m.news.needs))')
+  expect(src).toContain("import './assistant-waits.css'")
+  expect(src).toContain("kind={row.one ? 'newsone' : 'news'}")
+  // QuietRow: its label sits in .ql, its words fold behind a button with aria-expanded
+  expect(src).toMatch(/function QuietRow\(\{ icon, label, meta = \[\], body, startOpen = false, kind \}: \{ icon: IconName; label: ReactNode;/)
+  expect(src).toContain('<span className="ql">')
+  expect(src).toContain("className={cx('fold quiet', kind)} aria-expanded={open}")
+})
+
+test("a permission elsewhere on the task keeps its own card; the Assistant's question stays its quiet line", () => {
+  // the chat's call site (client.tsx): newsRow(news, title, live && rowTheirs(snap, task, news.needs))
+  const perm = { id: 'p1', task: 'AGEN-11', chat: 'AGEN-11/worker', notify: true, at: Date.now() - 1000, what: 'Allow Bash?' }
+  const s = { ...snap(task({ wait: rec, typedAsk: ask })), alerts: [perm] } as unknown as Snapshot
+  expect(waitsOnPerson(s, 'AGEN-11')).toBe(true) // the task waits on the person: its permission's card
+  expect(rowTheirs(s, 'AGEN-11', 'reply')).toBe(false)
+  expect(newsRow(said(TYPED, { live: true }), 'the task Doc links', rowTheirs(s, 'AGEN-11', 'reply'))!.label).toBe(`${S} · Open the pull request now, or wait for the docs review?`)
+  // a row of the person's own (its agent's prompt) still follows the task
+  expect(rowTheirs(s, 'AGEN-11', 'asks')).toBe(true)
+  // handed up, the Assistant's question is the person's again
+  const up = snap(task({ wait: { ...rec, up: { at: T0 + 1000, what: 'Merge Doc links?', choices: ['Merge', 'Hold'], lead: 'bd11' } }, typedAsk: ask }))
+  expect(rowTheirs(up, 'AGEN-11', 'reply')).toBe(true)
+  expect(rowTheirs(snap(task({ wait: rec, typedAsk: ask })), 'AGEN-11', 'reply')).toBe(false)
 })

@@ -7,7 +7,8 @@ import { tierLabel, type Tier } from '@shared/needs-words.ts'
 import type { Message } from '@shared/types.ts'
 
 type News = NonNullable<Message['news']>
-export type NewsRow = { label: string; body: string }
+/** one: a wait Shepherdr handles (dmalis/shepherdr#799), its label kept to one line and its words always under the fold */
+export type NewsRow = { label: string; body: string; one?: true }
 
 /** words that fit on the row itself; longer ones wait behind its fold */
 const SHORT = 140
@@ -45,7 +46,7 @@ function quiet(text: string, title: string): NewsRow {
   }
   if (gist.length > GIST) gist = `${gist.slice(0, GIST).replace(/\s+\S*$/, '').replace(/[\s,;:.]+$/, '')}…`
   gist = cap(gist)
-  return { label: tierLabel('shepherdr', gist || undefined), body: gist === words ? '' : cap(words) }
+  return { label: tierLabel('shepherdr', gist || undefined), body: cap(words), one: true }
 }
 
 /** null: nothing to draw (the app shows started, ready and done by itself, from the task's status). theirs: its task
