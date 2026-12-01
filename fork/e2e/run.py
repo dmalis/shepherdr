@@ -58,8 +58,8 @@ EVERYWHERE = {"coordinator": {"agent": "claude", "model": "sonnet"},
 def everywhere(reviewer, trust_codex=False):
     """The settings file's Everywhere layer: the run's agents, and with `trust_codex` Settings › Agents › Trust task
     folders on (agents.codex_trust_tasks, #784; off as shipped), so a Codex agent in a task's worktree starts trusted.
-    The switch is the person's own: only on their yes for that run, and its results are a diagnostic, never a
-    verdict. The run itself still never answers Codex's trust screen."""
+    It mirrors a person who turned the switch on in their own settings, which the run never changes. The run itself
+    still never answers Codex's trust screen."""
     agents = {**EVERYWHERE["agents"], **({"codex_trust_tasks": True} if trust_codex else {})}
     return {**EVERYWHERE, "reviewer": dict(reviewer), "agents": agents}
 
@@ -601,8 +601,8 @@ class Run:
                 "evidence": "--reviewer"})
         if self.trust_codex:
             self.notes.append({"what": "Settings › Agents › Trust task folders was on (Everywhere) in this run, so Codex "
-                                       "agents started in a task's worktree didn't stop on Codex's trust screen. The "
-                                       "switch is the person's own: this run is a diagnostic, not a verdict",
+                                       "agents started in a task's worktree didn't stop on Codex's trust screen, as for a "
+                                       "person who turned it on in their own settings",
                                "evidence": "--trust-codex"})
         self.write_settings()
         with self.svc:

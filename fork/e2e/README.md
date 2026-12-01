@@ -13,11 +13,10 @@ python3 fork/e2e/run.py careful --trust-codex              # with Settings › A
 ```
 
 Without `--trust-codex`, the throwaway keeps Trust task folders off, as shipped, so a Codex reviewer stops on Codex's
-trust screen. That is the run that gives the verdicts. Trust task folders is the person's own switch
-([docs/agents-and-terms.md](../../docs/agents-and-terms.md)), so use `--trust-codex` only on their yes for that run.
-It turns Everywhere's switch on, as for a person who turned it on themselves. Its results are a diagnostic, not a verdict:
-combine them with `--diagnostic` (below). The run never answers Codex's screen either way, and the report says when the
-switch was on. Two runs share the scratch repo and reset its main, so only one runs at a time. Each report names
+trust screen. `--trust-codex` turns Everywhere's switch on, to mirror a person who turned it on in their own settings
+([docs/agents-and-terms.md](../../docs/agents-and-terms.md)). It never changes theirs. The report says which setting
+each result ran with. A run under the other setting can be kept beside the verdicts with `--diagnostic` (below), so the
+default's own stop stays a finding of its own. The run never answers Codex's screen either way. Two runs share the scratch repo and reset its main, so only one runs at a time. Each report names
 the Shepherdr commit it tested and the main under it.
 
 The report goes to `<out>/report.md` and `<out>/report.json`, and a proof page to `<out>/proof/index.html`. The
@@ -28,7 +27,7 @@ run yet counts as "not run", not as a failure.
 python3 fork/e2e/report.py <out>                                  # the page again, after writing <out>/findings.json
 python3 fork/e2e/report.py <all> --from <run1> <run2> --note "…"  # one report from two runs (a re-run setup wins)
 python3 fork/e2e/report.py <all> --from <run> --diagnostic <trust-run> --diagnostic-note "…" --source "<sha>"
-    # a run under another setting kept whole beside the verdicts, never as one
+    # a run under the other setting kept whole beside the verdicts, never as one
 ```
 
 `<out>/findings.json` is the problems list the page shows: `[{"what", "ref", "setups"}]`, each problem's Feedback key

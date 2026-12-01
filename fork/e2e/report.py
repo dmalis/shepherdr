@@ -235,7 +235,7 @@ def page(out):
     body += [_setup(s) for s in setups]
     diag = data.get("diagnostic") or {}
     if diag.get("setups"):
-        body.append(f"<h2>Run again under another setting (not the verdict)</h2><p>{esc(diag.get('note'))}</p>")
+        body.append(f"<h2>Under another setting (not the verdict)</h2><p>{esc(diag.get('note'))}</p>")
         body += [_setup(s) for s in diag["setups"]]
     body.append(_list("Not proven", [esc(x) for x in since.get("not_proven") or []], "h2"))
     html = ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
@@ -272,7 +272,7 @@ def _read(sources):
 def combine(out, sources, note=None, diagnostic=(), diagnostic_note=None, source=None):
     """One report.json in <out> from several runs' folders, each setup taken from the last run that has it (a setup
     re-run after a stopped run replaces the earlier one), in the six setups' order, judged by today's judges. A run
-    under another setting than the shipped one (`diagnostic`) never becomes a verdict: its setups are kept whole in
+    under another setting than the verdicts' (`diagnostic`) never becomes a verdict: its setups are kept whole in
     their own part of the page, after the verdicts, with `diagnostic_note` saying what was different. `source` names
     the Shepherdr the runs tested, when their own reports don't."""
     import setups as known
