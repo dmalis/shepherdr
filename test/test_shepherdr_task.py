@@ -23378,11 +23378,13 @@ class AskingThePerson(unittest.TestCase):
         # dmalis/shepherdr#756: the card that never holds the Assistant's turn, whenever any task is open; the question
         # tool only when nothing else runs; a Codex Assistant always the card
         for words in ('shepherdr-task alert "<the question>" --ask --choice "<your recommendation>"', "While any task is open",
-                      "It returns at once", "<shepherdr-news event=\"answer\">", "only when nothing else runs",
+                      "It returns at once", "one news line (event \"answer\")", "only when nothing else runs",
                       "A Codex Assistant always uses Shepherdr's card", "a Ready task's Accept stays on its own card"):
             self.assertIn(words, asking.TEXT)
         self.assertNotIn("end your message with one full question", asking.TEXT)
         self.assertNotIn("--accept", asking.TEXT)   # Shepherdr's hold on #756: the card never accepts a task
+        # a settings message never carries a news tag of its own: read as one, it was counted as task news (flow check)
+        self.assertNotIn("<shepherdr-news", asking.TEXT)
         # upstream's template is left as it is: the words come from our own module
         with open(os.path.join(BIN, "..", "..", "..", "templates", "assistant.md")) as f:
             self.assertNotIn("Asking the person", f.read())

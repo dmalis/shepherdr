@@ -19,8 +19,8 @@ import './open-asks.css'
 
 /** the action a card's answer sends: a choice or your own words, bound to the card's revision: a question asked again
  *  since is refused, to be read again */
-export const answerOf = (a: Pick<PersonAsk, 'id' | 'at' | 'again'>, answer: { text: string }) =>
-  ({ type: 'person-ask' as const, ask: a.id, rev: askRev(a), text: answer.text })
+export const answerOf = (a: Pick<PersonAsk, 'id' | 'at' | 'again'>, answer: { text: string }): { type: 'person-ask'; ask: string; rev: number; text: string } =>
+  ({ type: 'person-ask', ask: a.id, rev: askRev(a), text: answer.text })
 
 export function PersonAskCard({ a }: { a: PersonAsk }) {
   // a re-ask with new words is a new state of the same card: a press on the old one settles

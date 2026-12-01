@@ -12,7 +12,7 @@ TEXT = ("when you wait on the person for a decision or an answer, ask on a card 
         "answered from anywhere, never only in plain chat words: reply bubbles don't replace it. While any task is open, "
         "use Shepherdr's card: shepherdr-task alert \"<the question>\" --ask --choice \"<your recommendation>\" --choice "
         "\"<another>\" (up to four, --body for why; a Ready task's Accept stays on its own card). It returns at once, "
-        "so you keep answering your tasks, and the person's answer comes as a <shepherdr-news event=\"answer\"> line. "
+        "so you keep answering your tasks, and the person's answer comes back as one news line (event \"answer\"). "
         "Keep your question tool (Claude Code: AskUserQuestion) only when nothing else runs: it holds your turn until "
         "they answer, and your tasks' questions wait meanwhile. A Codex Assistant always uses Shepherdr's card. This "
         "holds for optional choices too, such as what to work on next once everything is done: name the choice on the "
