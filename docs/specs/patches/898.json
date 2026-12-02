@@ -27,6 +27,8 @@
     "web/plugins/chat/kind.test.tsx",
     "web/src/card-group.test.tsx",
     "web/demo/pins.test.ts",
-    "test/test_task_merge_gate.py"
+    "test/test_task_merge_gate.py",
+    "web/demo/scroll-check.ts",
+    "web/demo/fit-check.ts"
   ]
 }

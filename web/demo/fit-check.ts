@@ -80,7 +80,8 @@ const breaks = () => {
         if (!(n as Element).getClientRects().length) continue
         r = (n as Element).getBoundingClientRect()
       }
-      if (!r.width || excused(n)) continue
+      // a turning mark (ds.css .i.turn) is measured by its rotated box; the circle it draws stays inside its own
+      if (!r.width || excused(n) || (n as Element).matches?.('.i.turn')) continue
       if (r.right > b.right + 0.5) out.push(`${say(n as Element | Text)} ends at ${r.right.toFixed(0)}, past its ${say(box).split(' ')[0]} (${b.right.toFixed(0)})`)
       if (r.left < b.left - 0.5) out.push(`${say(n as Element | Text)} starts at ${r.left.toFixed(0)}, before its ${say(box).split(' ')[0]} (${b.left.toFixed(0)})`)
     }
@@ -106,8 +107,9 @@ async function check(browser: Browser, base: string, s: Scene) {
       // the case that broke, so a changed demo can't leave nothing to measure
       if (where === 'place=p:mac-mini:blog') {
         const msgs = page.locator('.chat > .scroll > .msgs >> visible=true').first()
-        if (!(await msgs.locator(':scope > .card.rvcard', { hasText: 'Fix typo on the About page' }).count())) fails.push(`${where}: no review card for "Fix typo on the About page" to measure`)
-        if (!(await msgs.locator(':scope > .donerow', { hasText: 'Check the broken RSS link' }).count())) fails.push(`${where}: no done row for "Check the broken RSS link" to measure`)
+        // dmalis/shepherdr#898: a hand-in and a done task are each one line (TaskLine) now, never a card or a done row
+        if (!(await msgs.locator(':scope > .chl', { hasText: 'Fix typo on the About page' }).count())) fails.push(`${where}: no line for "Fix typo on the About page" to measure`)
+        if (!(await msgs.locator(':scope > .chl', { hasText: 'Check the broken RSS link' }).count())) fails.push(`${where}: no line for "Check the broken RSS link" to measure`)
       }
       if (shots) await page.screenshot({ path: `${shots}/${`${s.width} ${s.text} ${where}`.replace(/[^\w]+/g, '-')}.png` })
     }
