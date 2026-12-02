@@ -645,12 +645,12 @@ class Pins(unittest.TestCase):
         self.assertIn('app = env.get("HERDR_APP_HOME")', self.source("mods", "tasks", "bin", "shepherdr_task", "base.py"))
 
     def test_review_refusal_is_still_the_gate(self):
-        tree = ast.parse(self.source("mods", "tasks", "bin", "shepherdr_task", "commands.py"))
+        tree = ast.parse(self.source("mods", "tasks", "bin", "shepherdr_task", "review_ledger.py"))
         fn = next((n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "review_refusal"), None)
-        self.assertIsNotNone(fn, "commands.review_refusal is gone")
+        self.assertIsNotNone(fn, "review_ledger.review_refusal is gone")
         self.assertEqual([a.arg for a in fn.args.args], ["s", "t", "wt"])
         self.assertIn("isn't reviewed", ast.get_source_segment(self.source("mods", "tasks", "bin", "shepherdr_task",
-                                                                           "commands.py"), fn))
+                                                                           "review_ledger.py"), fn))
 
     def test_templates_and_worktree_root_keep_their_names(self):
         settings = self.source("mods", "tasks", "bin", "shepherdr_task", "settings.py")
