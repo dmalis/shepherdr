@@ -264,9 +264,10 @@ request and push to main (`check.yml`'s `check` waits for it) and by itself ever
 package nobody touched has no pull request to arrive on. A failed Monday run shows in the Actions tab and in GitHub's mail
 to whoever last changed the schedule; it files nothing yet.
 - **Vulnerabilities:** `tools/supply-chain audit` runs `bun audit` and `tools/supply-chain osv --osv-scanner <binary>` runs
-  OSV-Scanner on `bun.lock` and on `test/protocol-reference-requirements.txt` (the protocol's Python reference, CI
-  only); either failing fails the check. The workflow downloads OSV-Scanner's release binary and
-  compares it with the checksum written in the workflow (the release's `osv-scanner_SHA256SUMS`) before running it.
+  OSV-Scanner on `bun.lock` and on the two Python pin files (`test/protocol-reference-requirements.txt`, the protocol's
+  reference, CI only, and `tools/dead-code-config/requirements.txt`, vulture, a dev tool); either failing fails the
+  check. The workflow downloads OSV-Scanner's release binary and compares it with the checksum written in the workflow
+  (the release's `osv-scanner_SHA256SUMS`) before running it.
 - **Accepted ones:** `osv-scanner.toml` is the one ignore file for both scanners. Each entry has a GHSA id, a reason that
   starts with the day it was accepted (`YYYY-MM-DD: why`) and `effectiveUntil`, the day it is looked at again, at most a
   year on. A malformed entry, or one whose date has passed, fails the check before either scanner runs.
@@ -297,6 +298,31 @@ to whoever last changed the schedule; it files nothing yet.
   renovate-config-validator --strict` checks the file (CI does, at the version in `supply-chain.yml`), and
   `renovate --platform=local --dry-run=lookup` shows the branches it would open.
 
+## Finding dead code
+
+The code-size ratchet sits at its ceiling, so a change that is over must delete something. `tools/dead-code` lists what
+nothing uses, with `file:line`, in a few seconds (issue #905); it reports and never deletes, and the ratchet's message
+names it when a change is over.
+
+```bash
+tools/dead-code            # both halves; --js or --py for one; exit 0 clean, 1 something is unused, 2 could not run
+```
+
+- **Knip 6.50.0** (a devDependency, pinned; config `knip.jsonc`) reads web/, service/ and core/: unused files, exports and
+  dependencies. An export used inside its own file is not reported (removing `export` frees no line).
+- **vulture 2.16** (pinned by hash in `tools/dead-code-config/requirements.txt`) reads all the Python and reports
+  `mods/tasks/` and `tools/`: unused functions, classes, methods, attributes and variables, each with its confidence
+  (60% is a name nothing mentions, 100% a certainty). The tool runs the running Python's vulture (CI pip-installs it) or makes
+  a venv once in `$SHEPHERDR_DEAD_CODE_CACHE` (default `~/.cache/shepherdr-dead-code`), with `uv` or `venv` + `pip`.
+- **Used only by a test counts as used:** both finders treat tests as users, so a report is code nothing at all calls.
+  Code only tests call is a separate question the report does not ask.
+- **A false positive is a missing line, never an ignore of a real finding.** Code reached by a string or a library goes in
+  `knip.jsonc` (entry points: the plugin registry's `client.tsx` files, scripts and programs started by path, Herdr's mods)
+  or `tools/dead-code-config/allow.py` (names reached by `getattr`, a table of strings, or Python's import system), each
+  with why. Vulture matches by name, so an allowlisted name also hides a dead one of the same name: list only what is reached.
+- `test/test_dead_code.py` plants an unused export and an unused function and shows them reported, and a registry-only plugin
+  and a string-dispatched command left alone.
+
 ## Checks
 
 A task runs only the ones for what it touched (the test files for its area, plus a type check or build if its change
@@ -324,6 +350,7 @@ python3 -m unittest discover -s test
 #   SHEPHERDR_PROTOCOL_REFERENCE=1 python3 -m unittest test_protocol   (from test/)
 python3 -m unittest discover -s test/tools   # the fork's own tools, tools/supply-chain among them
 tools/supply-chain audit && tools/supply-chain sbom --check && tools/supply-chain notices --check   # the supply chain's checks
+tools/dead-code   # not a gate: lists unused code (above); `python3 -m unittest test_dead_code` (from test/) holds the tool itself
 ```
 
 GitHub runs these on every pull request to main and after each merge (`.github/workflows/check.yml`), and then

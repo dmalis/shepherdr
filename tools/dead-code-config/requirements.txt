@@ -1,0 +1,6 @@
+# vulture, the Python half of `tools/dead-code` (docs/develop.md, "Finding dead code"): a dev tool, never shipped. Installed
+# with: pip install --require-hashes -r tools/dead-code-requirements.txt (tools/dead-code does it into a venv of its own).
+# Made with: echo vulture==<version> > v.in; uv pip compile v.in --generate-hashes --python-version 3.12 --universal --no-header
+vulture==2.16 \
+    --hash=sha256:6e0f1c312cef1c87856957e5c2ca9608834a7c794c2180477f30bf0e4cc58eee \
+    --hash=sha256:f8d9f6e2af03011664a3c6c240c9765b3f392917d3135fddca6d6a68d359f717

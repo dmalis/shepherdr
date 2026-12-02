@@ -155,9 +155,9 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-      - name: the protocol's Python reference, the official jsonschema, pinned by hash (test_protocol.Reference)
+      - name: the protocol's Python reference, the official jsonschema, and vulture (tools/dead-code, test_dead_code), pinned by hash
         if: matrix.part == 'repo rules and the rest'
-        run: python3 -m pip install --require-hashes -r test/protocol-reference-requirements.txt
+        run: python3 -m pip install --require-hashes -r test/protocol-reference-requirements.txt -r tools/dead-code-config/requirements.txt
       - name: tests (${{ matrix.part }})
         working-directory: test
         env:

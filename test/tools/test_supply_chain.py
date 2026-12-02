@@ -183,6 +183,7 @@ class Scanners(Fixtures):
         with open(osv + ".argv") as f:
             self.assertEqual(f.read().split(), ["scan", "source", "--lockfile=bun.lock",
                                                 "--lockfile=requirements.txt:test/protocol-reference-requirements.txt",
+                                                "--lockfile=requirements.txt:tools/dead-code-config/requirements.txt",
                                                 "--config=osv-scanner.toml"])
 
     def test_osv_without_its_binary_could_not_run_and_a_bad_ignore_file_fails_first(self):
