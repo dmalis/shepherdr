@@ -219,14 +219,9 @@ def through_current(path):
     scheduler at every switch: it follows `current` within its own 15 s re-exec, as Stable's follows its install
     folder."""
     r = _release_root(path)
-    if not r:
-        return path
-    cur = os.path.join(r, "current")
-    rel = os.path.relpath(os.path.realpath(path), os.path.realpath(os.path.join(r, "releases")))
-    parts = rel.split(os.sep)
-    if len(parts) < 2 or parts[0] in (os.curdir, os.pardir) or not os.path.lexists(cur):
-        return path
-    return os.path.join(cur, *parts[1:])
+    parts = os.path.relpath(os.path.realpath(path), os.path.realpath(os.path.join(r, "releases"))).split(os.sep) if r else []
+    ok = len(parts) > 1 and parts[0] not in (os.curdir, os.pardir) and os.path.lexists(os.path.join(r, "current"))
+    return os.path.join(r, "current", *parts[1:]) if ok else path
 
 
 def choose_root(argv, env=None, here=None, home=None, allow_missing=False):

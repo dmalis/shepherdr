@@ -248,14 +248,12 @@ class Seams(unittest.TestCase):
         self.assertTrue(callable(machines._held_why))
         self.assertIn("held_pass(report)", inspect.getsource(news))
 
-    def test_the_scheduler_starts_as_ensure_runner_starts_it(self):
+    def test_the_scheduler_has_one_start(self):
+        """ensure_runner wants the scheduler through ensure_scheduler, never a copy of its start (#848)."""
         from shepherdr_task import scheduler
-        start = '"--name", SCHEDULER, "--cwd", HOME,'
-        self.assertIn(start, inspect.getsource(scheduler.ensure_scheduler))
-        self.assertIn(start, inspect.getsource(held_there.ensure_runner))
-        # both on LIVE_ENTRY: a channel's release through current, Stable's own ENTRY (dmalis/shepherdr#848)
+        self.assertNotIn('"hc", "run"', inspect.getsource(held_there))
+        self.assertIn("want=True", inspect.getsource(held_there.ensure_runner))
         self.assertIn('"--", sys.executable, LIVE_ENTRY, "scheduler"', inspect.getsource(scheduler.ensure_scheduler))
-        self.assertIn('"--", sys.executable, LIVE_ENTRY, "scheduler"', inspect.getsource(held_there.ensure_runner))
         self.assertIn("while True:", inspect.getsource(__import__("shepherdr_task.automations", fromlist=["x"]).cmd_scheduler))
 
 

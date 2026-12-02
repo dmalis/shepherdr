@@ -547,8 +547,7 @@ SHARE = _share()
 def bundle(path=None):
     """This shepherdr-task as one runnable file (a zipapp), the same bytes for the same code. path: another entry's
     (LIVE_ENTRY: what `current` names now), its package beside it."""
-    path = path or ENTRY
-    package = PACKAGE if path == ENTRY else os.path.join(os.path.dirname(path), "shepherdr_task")
+    path, package = (path, os.path.join(os.path.dirname(path), "shepherdr_task")) if path and path != ENTRY else (ENTRY, PACKAGE)
     if zipfile.is_zipfile(path):
         with open(path, "rb") as f:
             return f.read()

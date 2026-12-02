@@ -1300,7 +1300,6 @@ class OneLaunchGate(unittest.TestCase):
         ("mods/tasks/bin/shepherdr_task/review_records.py", 2): GATED + ".task_start: the reviewer's start; the other is "
                                                                 "the command shown on its row (shown_command), never run",
         ("mods/tasks/bin/shepherdr_task/scheduler.py", 1): "the scheduler, Shepherdr's own loop: no agent",
-        ("mods/tasks/bin/shepherdr_task/held_there.py", 1): "the scheduler on another machine: no agent",
         ("mods/tasks/bin/shepherdr_task/link.py", 1): "an action's job (shepherdr-task --detach): no agent",
         ("service/shells.ts", 1): "the person's own shell in a task's folder: no agent",
         ("service/actions.ts", 1): "the person's own message starting their space's Assistant",

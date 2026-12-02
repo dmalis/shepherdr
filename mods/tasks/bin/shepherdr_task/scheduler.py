@@ -15,7 +15,7 @@ from .store import read_list, store_files
 def script_hash(path=None):
     """The hash of this shepherdr-task's code; path: of another entry's (LIVE_ENTRY: what a channel's `current`
     names now)."""
-    return hashlib.sha1(bundle(path) if path else bundle()).hexdigest()
+    return hashlib.sha1(bundle(path)).hexdigest()
 
 
 def follow(started):
@@ -26,14 +26,8 @@ def follow(started):
     return LIVE_ENTRY if script_hash(LIVE_ENTRY) != started else None
 
 
-def pinned(argv):
-    """Whether a channel's running scheduler (its command line, argv) runs a release by that release's own path rather
-    than through `current` (a scheduler an older release started): it would never follow the next release, so
-    ensure_scheduler replaces it. Never on Stable, whose scheduler is left as it is."""
-    return LIVE_ENTRY != ENTRY and LIVE_ENTRY not in (argv or [])
-
-
 SCHEDULER = "shepherdr-automations"
+MOVED = "Restarted the scheduler on the release current names: it ran an older release by its own path."
 
 
 def record(path, budget=10, entry=None):
@@ -225,7 +219,9 @@ def ensure_scheduler(quiet=False, want=False):
     k = hc_json("get", SCHEDULER)
     argv = ((k or {}).get("foreground") or {}).get("argv") or (k or {}).get("argv") or []
     ok = bool(k and k.get("state") == "live" and "scheduler" in " ".join(argv))
-    moved = ok and pinned(argv)
+    # moved: a channel's scheduler that runs a release by that release's own path, not through `current` (one an older
+    # release started), would never follow the next release: replaced. Never on Stable (LIVE_ENTRY is ENTRY there).
+    moved = ok and LIVE_ENTRY != ENTRY and LIVE_ENTRY not in argv
     if (ok and not moved) or not need:
         return {"running": ok, "started": False, "needed": bool(need),
                 "note": "The scheduler is running." if ok else "Nothing at work here: no scheduler needed."}
@@ -235,8 +231,6 @@ def ensure_scheduler(quiet=False, want=False):
         run(["hc", "rm", SCHEDULER])
     r = run(["hc", "run", "--bg", "--json", "--keep", "--no-parent", "--no-notify", "--name", SCHEDULER, "--cwd", HOME,
              "--", sys.executable, LIVE_ENTRY, "scheduler"])
-    started = r.returncode == 0
-    done = ("Restarted the scheduler on the release current names: it ran an older release by its own path."
-            if moved else "Started the scheduler.")
+    started, done = r.returncode == 0, MOVED if moved else "Started the scheduler."
     return {"running": started, "started": started, "needed": True, **({"restarted": True} if moved else {}),
             "note": done if started else f"Couldn't start the scheduler: {r.stderr.strip()}"}
