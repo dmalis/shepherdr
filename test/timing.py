@@ -4,6 +4,10 @@ every later row can show it made things faster. Test fixtures only, on throwaway
     python3 test/timing.py bridge [--runs N]           the bridge measurement and the rule's verdict
     python3 test/timing.py flows [FLOW ...] [--runs N]  the flows: p50 and p95 from a change to what the developer
                                                         sees and to what the agent receives, idle reads, agent turns
+    python3 test/timing.py fresh [--runs N]            a fresh install, then a task taken the whole way to done
+    python3 test/timing.py store [--runs N]            the task store on a 1 MB list and the largest real one: cold
+                                                        read, one-task save, a second writer
+    python3 test/timing.py thin [--runs N]             a thin client's start beside shepherdr-task's today
     ... --json FILE                                     also every sample, for a before-and-after
 
 The words: a *change* is what starts a flow (an answer saved, a prompt on an agent's screen, a task started); *seen* is
@@ -276,6 +280,10 @@ def per_hour(idle):
     started_by = lambda p: max((idle.get("from") or {}).get(p, {"?": 0}).items(), key=lambda x: x[1])[0]  # noqa: E731
     out = {"programs": round(sum(idle["programs"].values()) * k), "bytes": round(idle["bytes"] * k),
            "turns": round(idle["turns"] * k), "most": [(p, round(c * k), f"mostly from {started_by(p)}") for p, c in progs[:5]]}
+    if idle.get("store"):      # the task lists the service and the scheduler read and save, per hour (the kernel's count)
+        out["store"] = {what: round(n * k) for what, n in idle["store"].items()}
+    if idle.get("load"):
+        out["load"] = idle["load"]
     if idle.get("messages"):   # the page's: {type: [messages, bytes]} per hour
         out["messages"] = {t: [round(n * k), round(b * k)] for t, (n, b) in idle["messages"].items()}
     return out
@@ -316,6 +324,39 @@ def print_flows(rep):
                     print(f"    {name}, {k:14} {line(v)}")
 
 
+def fresh_report(runs=5, say=print):
+    """A fresh install, then a task the whole way (timing_flows.fresh_install), `runs` times, each on an install of its own.
+    -> {"flows": {"fresh install": figures}, "runs", "cores"}, as flows_report's, so print_flows shows it."""
+    import timing_flows as tf
+    samples, failed = tf.fresh_install(runs, say)
+    return {"flows": {"fresh install": figures(samples, failed, tf.LIMIT_S * 1000, None, tf.FRESH)}, "runs": runs,
+            "cores": os.cpu_count()}
+
+
+def print_tasks(rep):
+    """The `store` report: each list's figures (ms; p50 / p95 / max)."""
+    print(f"The task store, ms of one command or one call (p50 / p95 / max), on {os.cpu_count()} cores")
+    for label, r in rep.items():
+        print(f"  {label}: {r['tasks']} tasks, {r['list bytes']} bytes, on {r['file system']}, load {r['load']}")
+        for k, v in r.items():
+            if k in ("tasks", "list bytes", "file system", "load"):
+                continue
+            if k == "contention":
+                for k2, v2 in v.items():
+                    print(f"    {k2:50} {line(v2) if isinstance(v2, dict) and ('p50' in v2 or v2.get('no sample')) else v2}")
+            elif isinstance(v, dict) and ("p50" in v or v.get("no sample")):
+                print(f"    {k:50} {line(v)}")
+            else:
+                print(f"    {k:50} {v}")
+
+
+def print_thin(rep):
+    print(f"A command's start, ms (p50 / p95 / max), {rep.get('python')}, load {rep.get('load')}")
+    for k, v in rep.items():
+        if isinstance(v, dict) and ("p50" in v or v.get("no sample")):
+            print(f"  {k:55} {line(v)}")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="timing.py", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -328,7 +369,22 @@ def main(argv=None):
     f.add_argument("--idle", type=int, default=60, help="seconds of each idle count (0: none)")
     f.add_argument("--no-big", action="store_true", help="without the big-list fixture's runs")
     f.add_argument("--json")
+    for name, runs, what in (("fresh", 5, "a fresh install and a task the whole way"), ("store", 10, "the task store"),
+                             ("thin", 30, "a thin client's start")):
+        x = sub.add_parser(name, help=what)
+        x.add_argument("--runs", type=int, default=runs)
+        x.add_argument("--json")
     a = p.parse_args(argv)
+    if a.cmd in ("fresh", "store", "thin"):
+        import timing_flows
+        import timing_tasks
+        say = lambda s: print(s, flush=True)  # noqa: E731
+        rep = {"fresh": fresh_report, "store": timing_tasks.store_report, "thin": timing_tasks.thin_report}[a.cmd](a.runs, say)
+        if a.json:
+            with open(a.json, "w") as out:
+                json.dump(rep, out, indent=1)
+        {"fresh": print_flows, "store": print_tasks, "thin": print_thin}[a.cmd](rep)
+        return 0
     if a.cmd == "flows":
         import timing_flows
         names = [n.replace("-", " ") for n in a.names] or list(timing_flows.FLOWS)

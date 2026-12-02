@@ -11,13 +11,16 @@ A Rig is that set-up. Each flow is a function rig -> one sample, a dict of milli
   "turns"          the agent turns it cost: a brief started and each message typed in, every agent's, from the change
                    until SETTLE_S after
 plus what that flow names of its own. `idle()` counts what the rig does while nothing changes."""
+import ctypes
 import json
 import os
 import random
 import re
 import shutil
+import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -25,6 +28,7 @@ import urllib.request
 
 import throwaway
 import timing
+import timing_tasks
 
 ROOT = throwaway.ROOT
 HERE = os.path.join(ROOT, "test")
@@ -305,6 +309,41 @@ class Procs:
         return out
 
 
+class StoreWatch:
+    """The task store's own reads and saves, counted by the kernel (inotify, Linux only): a list file opened is a read, a
+    list file moved into place is a save. Procs sees only the programs a read starts; the service's own process reads
+    the lists too, and this is the count that has those. Its lock files and half-written copies are not counted."""
+    IN_ACCESS, IN_MODIFY, IN_MOVED_TO, IN_OPEN = 0x1, 0x2, 0x80, 0x20
+    HEAD = struct.Struct("iIII")
+
+    def __init__(self, folder):
+        libc = ctypes.CDLL(None, use_errno=True)
+        self.fd = libc.inotify_init1(os.O_CLOEXEC)
+        if self.fd < 0 or libc.inotify_add_watch(self.fd, folder.encode(), self.IN_OPEN | self.IN_MOVED_TO) < 0:
+            raise RuntimeError(f"inotify on {folder}: {os.strerror(ctypes.get_errno())}")
+        self.events = []      # (when, "open" | "save", file name)
+        self.stop = False
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        import select
+        while not self.stop:
+            if not select.select([self.fd], [], [], 0.2)[0]:
+                continue
+            buf, at, i = os.read(self.fd, 65536), now(), 0
+            while i + self.HEAD.size <= len(buf):
+                _, mask, _, n = self.HEAD.unpack_from(buf, i)
+                name = buf[i + self.HEAD.size:i + self.HEAD.size + n].rstrip(b"\0").decode(errors="replace")
+                i += self.HEAD.size + n
+                if name.endswith(".json"):
+                    self.events.append((at, "save" if mask & self.IN_MOVED_TO else "open", name))
+
+    def between(self, a, b):
+        """{"reads": list files opened, "saves": list files saved} between two times (ms)."""
+        got = [e for e in list(self.events) if a <= e[0] < b]
+        return {"reads": sum(1 for e in got if e[1] == "open"), "saves": sum(1 for e in got if e[1] == "save")}
+
+
 def what(argv):
     """A program's short name: hc's and shepherdr-task's own command named, a python3 -c by its first words."""
     if not argv:
@@ -339,14 +378,15 @@ class Service(throwaway.Service):
 class Rig:
     """A throwaway service, its page, a scratch GitHub-like repo and a space's Assistant, every agent a stand-in."""
 
-    def __init__(self):
+    def __init__(self, tree=ROOT):
+        """`tree`: the code it runs: this checkout, or a fresh install's folder (fresh_install)."""
         import timing
         self.chrome = timing.chrome()
         if not self.chrome:
             raise RuntimeError("no headless Chrome for the web app: set SHEPHERDR_TEST_CHROME")
-        if not os.path.isfile(os.path.join(ROOT, "web", "dist", "index.html")):
+        if not os.path.isfile(os.path.join(tree, "web", "dist", "index.html")):
             raise RuntimeError("the web app isn't built: `bun run build` first")
-        self.svc = Service(page=throwaway.free_port())
+        self.svc = Service(tree=tree, page=throwaway.free_port())
         s = self.svc
         # the task lists where the service's own watch looks (where().tasks under SHEPHERDR_HOME), as on an install
         s.store = os.path.join(s.shep, "data", "tasks")
@@ -365,7 +405,7 @@ class Rig:
             shutil.copy(os.path.join(FLOW, name), os.path.join(s.bin, name))
         os.chmod(os.path.join(s.bin, "gh"), 0o755)
         self.settings({})
-        self.page = self.screen = self.procs = None
+        self.page = self.screen = self.procs = self.store = None
         self.asks = 0
         self.workers = {}
 
@@ -378,6 +418,7 @@ class Rig:
     def __enter__(self):
         try:
             self.procs = Procs(self.svc.token)
+            self.store = StoreWatch(self.svc.store)
             self.svc.start()
             self.repo = self._repo()
             self.page = Page(self.svc)
@@ -407,6 +448,8 @@ class Rig:
     def close(self):
         if self.procs:
             self.procs.stop = True
+        if self.store:
+            self.store.stop = True
         for p in (self.page, self.screen):
             if p:
                 p.close()
@@ -769,8 +812,9 @@ def web_served(svc):
 
 
 def commit_in(rig, w, n):
-    """The worker commits a change in its worktree (its own terminal's folder)."""
-    got = rig.in_agent(w, ["sh", "-c", f"echo {n} > change-{n}.txt && git add -A && git commit -qm 'Change {n}'"])()
+    """The worker commits a change in its worktree (its own terminal's folder). Its words differ every time: a file a
+    merged task left (a task that completes) with the same words would be no change."""
+    got = rig.in_agent(w, ["sh", "-c", f"echo {n} {time.time()} > change-{n}.txt && git add -A && git commit -qm 'Change {n}'"])()
     if not got or got["code"] != 0:
         raise RuntimeError(f"commit: {got}")
 
@@ -896,10 +940,172 @@ def check(rig, n):
 
 
 # a figure watched for less than LIMIT_S, ms: its "never" shows this deadline
+def complete(rig, n):
+    """A task completes, the whole way a person takes it (the fresh-install flow's, and a baseline of its own): the task
+    is added, started, its worker commits and says `ready` (no review, no proof), and its checks pass; merging when
+    they do, the task is done. Each step's own wait, from the one before: "added on the socket" (the page's socket has
+    the task), "worker received" (the brief), "ready command" (`shepherdr-task ready` returns: it opens the pull
+    request), "done on the socket" (from ready's end: the pull request merged and the task done), and "total" from the
+    add to done. The work between (the worker's own edits) is a commit here, so none of it is measured."""
+    title = f"Complete {n}"
+    t0 = now()
+    ref = rig.add(title)
+    added = rig.page.wait(lambda s: task_in(s, ref), t0)
+    t1, e = rig.start(ref)
+    w = rig.workers[ref]
+    commit_in(rig, w, n)
+    t2 = now()
+    ready = rig.in_agent(w, rig.ht("ready", ref, "--summary", "A change", "--vision", "1. none\n2. no\n3. no"))()
+    out = {"added on the socket": since(t0, added), "worker received": since(t1, e["at"]),
+           "ready command": since(t2, ready and ready["at"]), "done on the socket": None, "total": None}
+    if not ready or ready["code"] != 0:
+        raise FlowFailed(f"ready: {ready}", {**out, "turns": rig.settle(t0, [ref, title], [w])})
+    t3 = ready["at"]
+    done = rig.page.wait(lambda s: (task_in(s, ref) or {}).get("state") == "done", t3)
+    out.update({"done on the socket": since(t3, done), "total": since(t0, done)})
+    out["turns"] = rig.settle(t0, [ref, title], [w])
+    if done is None:
+        raise FlowFailed(f"{ref} never showed as done: {task_in(rig.page.snapshot() or {}, ref)}", out)
+    return out
+
+
+PAUSED = 3        # the working tasks "pause everything" stops
+
+
+def pause_everything(rig, n):
+    """The person's pause everything, as the commands make it today: every schedule of the space stops (`auto pause
+    --space --all`) and each working task is stopped (`stop`: its agent is interrupted, and the task says why it
+    stopped). A space of PAUSED working tasks and one schedule. "commands done": from the first command to the last
+    one's end (PAUSED + 1 commands, one after another); "paused on the socket": to the page's socket showing the schedule
+    off; "interrupts reached": to the last agent's terminal taking its interrupt. The turns it costs agents are the
+    count, 0 if nothing wrote to any of them."""
+    name = f"Look around {n}"
+    r = rig.task("auto", "add", name, "--space", SPACE, "--when", "every 1h", "--prompt", "look around", "--json")
+    if r.returncode != 0:
+        raise RuntimeError(f"auto add: {r.stderr or r.stdout}")
+    workers = [started(rig, f"Pause {n}.{k}") for k in range(PAUSED)]
+    rig.settle(now(), [], [w for _, w in workers])   # their starts' own turns settle first
+    t0 = now()
+    cmds = [("auto", "pause", "--space", SPACE, "--all")] + [("stop", ref) for ref, _ in workers]
+    codes = [rig.task(*c).returncode for c in cmds]
+    ended = now()
+    paused = rig.page.wait(lambda s: any(a["name"] == name and not a["on"] for v in (s.get("automations") or {}).values()
+                                         for a in v), t0)
+    reached = [rig.event(w, "interrupt", t0, 30) for _, w in workers]
+    out = {"commands done": since(t0, ended), "paused on the socket": since(t0, paused),
+           "interrupts reached": since(t0, max(e["at"] for e in reached)) if all(reached) else None,
+           "turns": rig.settle(t0, [], [w for _, w in workers])}
+    if any(codes) or not all(reached) or paused is None:
+        raise FlowFailed(f"pause everything: commands {codes}, interrupts {[bool(e) for e in reached]}, "
+                         f"schedule off on the socket {paused is not None}", out)
+    return out
+
+
+ROUNDS = 3
+
+
+def review_rounds(rig, n):
+    """A task's review rounds one after another (ROUNDS, the setting's own maximum), no screen: each round the worker
+    commits and runs `reviewed`, which starts the reviewer with its prompt; the reviewer ends its turn with a verdict of
+    known words, and the worker's `wait-for` and a second `reviewed` take the result. Per round k: "round k received"
+    (the reviewer has its prompt), "round k prompt chars" (its size: it grows with what came before), "round k result
+    received" (from the verdict to the worker's second `reviewed` printing it). The screen's own wait is the review
+    flow's; this one is what a round costs the agents, and the prompt a later round starts with."""
+    title = f"Rounds {n}"
+    ref, w = started(rig, title)
+    t_start, out, terms = now(), {}, [w]
+    hold = os.path.join(rig.logs, "hold")
+    for k in range(1, ROUNDS + 1):
+        out.update({f"round {k} received": None, f"round {k} prompt chars": None, f"round {k} result received": None})
+    try:
+        for k in range(1, ROUNDS + 1):
+            commit_in(rig, w, k)
+            known = {e["term"] for e in rig.log()}
+            open(hold, "w").close()      # the reviewer stays at its review (timing_agent.py)
+            try:
+                t0 = now()
+                ran = rig.in_agent(w, rig.ht("reviewed", ref))
+                rv = rig.event(None, "start", t0, LIMIT_S, lambda e: in_terminal(e) and e["term"] not in known)
+            finally:
+                os.remove(hold)
+            ran = ran()
+            said = (ran or {}).get("out", "") + (ran or {}).get("err", "")
+            name = re.search(r"wait-for (\S+)", said)
+            if not rv or not name:
+                raise RuntimeError(f"round {k}: reviewed: {said[-400:]}")
+            terms.append(rv["term"])
+            out[f"round {k} received"] = since(t0, rv["at"])
+            out[f"round {k} prompt chars"] = len(rv["argv"][-1]) if rv["argv"] else None
+            waited = rig.in_agent(w, rig.ht("wait-for", name.group(1), "--timeout", "90"))
+            time.sleep(1)
+            mark = f"timing mark {n}-{k}-{random.randrange(1 << 30):x}"
+            rig.tell(rv["term"], {"done": True, "say": f"Must fix:\n\n- **Blocker.** {mark}: a finding.\n\nVerdict: must fix"})
+            t1 = rig.event(rv["term"], "done", 0, 30)["at"]
+            woke = waited()
+            recorded = rig.in_agent(w, rig.ht("reviewed", ref))() if woke and woke["code"] == 0 else None
+            text = (recorded or {}).get("out", "") + (recorded or {}).get("err", "")
+            rig.tell(rv["term"], {"exit": 0})
+            if mark in text and "must fix" in text.lower():
+                out[f"round {k} result received"] = since(t1, recorded["at"])
+            else:
+                raise RuntimeError(f"round {k}: the worker never got the verdict: {text[-400:]}")
+    except Exception as e:     # after the first change: the attempt stays, as far as it got
+        raise FlowFailed(f"review rounds: {e}", {**out, "turns": rig.settle(t_start, [ref, title], terms)}) from e
+    out["turns"] = rig.settle(t_start, [ref, title], terms)
+    return out
+
+
+def fresh_install(runs, say=print, keep=False):
+    """A fresh install, the way a person gets Shepherdr (install.sh --root <scratch> --yes --no-hooks, into a folder
+    of its own, never the real home), then its service started from that folder and a task taken the whole way
+    (complete): per run, "install" (install.sh's own time), "service up" (from the service started to the rig's web app
+    answering and its Assistant told its settings: everything up to the first flow), and the complete flow's own
+    figures. -> (its samples, its failures), as timing.run_flow."""
+    import timing
+    samples, failed = [], []
+    for n in range(runs):
+        root = tempfile.mkdtemp(prefix="shep-fresh-")
+        try:
+            t0 = now()
+            r = subprocess.run([os.path.join(ROOT, "install.sh"), "--root", root, "--yes", "--no-hooks"], cwd=ROOT,
+                               capture_output=True, text=True, timeout=300)
+            installed = now()
+            if r.returncode != 0:
+                raise RuntimeError(f"install.sh: {(r.stderr or r.stdout)[-400:]}")
+            tree = os.path.join(root, ".local", "share", "shepherdr")
+            t1 = now()
+            with Rig(tree=tree) as rig:
+                up = now()
+                rig.settings(NEEDS["task completes"])
+                time.sleep(SETTLE_S)
+                try:
+                    got = complete(rig, n)
+                except FlowFailed as e:
+                    failed.append(f"failed: {str(e)[-400:]}")
+                    got = dict(e.got or {}, failed=True)
+                timing.counted([[got]], rig.log())
+            got.update({"install": since(t0, installed), "service up": since(t1, up),
+                        "load": round(os.getloadavg()[0], 1)})
+            samples.append(got)
+            say(f"  fresh install {n + 1}/{runs}: {failed[-1] if got.get('failed') else got}")
+        except Exception as e:
+            failed.append(f"setup failed: {str(e)[-400:]}")
+            say(f"  fresh install {n + 1}/{runs}: {failed[-1]}")
+        finally:
+            shutil.rmtree(root, True)
+    keys = {k for x in samples for k in x if k not in ("failed", "load")}
+    for x in samples:
+        if x.pop("failed", None):
+            for k in keys:
+                x.setdefault(k, None)
+    return samples, failed
+
+
 LIMITS = {"review": {"result woken": 90_000, "result received": 90_000}}  # the worker's wait-for --timeout 90
 
 FLOWS = {"task start": task_start, "answer": answer, "prompt": prompt, "review": review, "check": check,
-         "settings change": settings_change, "reconnect": reconnect, "restart": restart}
+         "settings change": settings_change, "reconnect": reconnect, "restart": restart,
+         "task completes": complete, "pause everything": pause_everything, "review rounds": review_rounds}
 # the figures each flow gives: one every attempt failed to reach in setup still says "no sample" (timing.figures)
 SEEN = ("seen", "on the socket", "screen after socket")
 FIGURES = {"task start": SEEN + ("received", "turns"),
@@ -910,10 +1116,18 @@ FIGURES = {"task start": SEEN + ("received", "turns"),
            "check": SEEN + ("received", "turns"),
            "settings change": SEEN + ("received", "turns"),
            "reconnect": ("seen", "on the socket", "current", "current on the socket", "turns"),
-           "restart": ("seen", "on the socket", "healthy", "answers", "turns")}
+           "restart": ("seen", "on the socket", "healthy", "answers", "turns"),
+           "task completes": ("added on the socket", "worker received", "ready command", "done on the socket", "total", "turns"),
+           "pause everything": ("commands done", "paused on the socket", "interrupts reached", "turns"),
+           "review rounds": tuple(f"round {k} {w}" for k in range(1, ROUNDS + 1)
+                                  for w in ("received", "prompt chars", "result received")) + ("turns",)}
+# a fresh install's own figures, and those of the flow it ends with
+FRESH = ("install", "service up") + FIGURES["task completes"]
 # what a flow needs set first (the settings file's tasks section), else none of these
 NEEDS = {"review": {"review": True, "review_rounds": 3, "proof": False},
-         "check": {"proof": False, "merge": "ask"}}
+         "check": {"proof": False, "merge": "ask"},
+         "task completes": {"review": False, "proof": False, "merge": "checks"},
+         "review rounds": {"review": True, "review_rounds": ROUNDS, "proof": False}}
 
 
 BIG_TASKS = 220
@@ -924,7 +1138,6 @@ def big_list(rig):
     """The big-list fixture (upstream's 900 KB list re-read per tab; a big list that hung status, dmalis/shepherdr#820):
     a second folder whose task list holds BIG_TASKS done tasks and about BIG_BYTES, made by `add` once and copied, as
     a busy project's year of tasks. -> the list file's size in bytes."""
-    import fcntl
     folder = os.path.join(rig.svc.root, f"big-{os.getpid()}")
     os.makedirs(folder)
     r = subprocess.run(rig.ht("add", "The first of many", "--space", SPACE, "--folder", folder, "--json"), cwd=folder,
@@ -933,44 +1146,44 @@ def big_list(rig):
         raise RuntimeError(f"add: {r.stderr or r.stdout}")
     path = next(os.path.join(rig.svc.store, f) for f in os.listdir(rig.svc.store)
                 if f.endswith(".json") and folder in open(os.path.join(rig.svc.store, f)).read())
-    lock = os.path.join(os.path.dirname(path), "." + os.path.basename(path) + ".lock")
-    with open(lock, "a") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        with open(path) as f:
-            d = json.load(f)
-        one = d["tasks"][0]
-        words = "A paragraph of a brief, as a busy project's tasks carry them. " * 70
-        d["tasks"] = [{**one, "id": i + 1, "title": f"Done task {i + 1}", "prompt": words, "state": "done",
-                       "done_at": one.get("created")} for i in range(BIG_TASKS)]
-        d["next"] = BIG_TASKS + 1
-        tmp = f"{path}.{os.getpid()}.tmp"
-        with open(tmp, "w") as f:
-            json.dump(d, f, separators=(",", ":"))
-        os.replace(tmp, path)
-    return os.path.getsize(path)
+    return timing_tasks.inflate(path, BIG_TASKS, BIG_BYTES)
 
 
 def idle(rig, seconds=60):
-    """Nothing changes: the programs the rig starts and one page's bytes, first with the page open (the web app in
-    Chrome and a page on its socket, the bytes counted on that one), then with no page at all (both gone). -> {"page
-    open": {...}, "no page": {...}}, each {"seconds", "programs": {name: count}, "from", "bytes", "messages",
-    "turns"}. The programs are what /proc shows (Procs): a read the service makes in its own process is not one."""
+    """Nothing changes: the programs the rig starts, the task lists read and saved, one page's bytes and the machine's
+    load. First with the page open (the web app in Chrome and a page on its socket, the bytes counted on that one),
+    then with no page at all (both gone), then with the page open and one task at work (its agent mid-turn). -> {"page
+    open": {...}, "no page": {...}, "task at work": {...}}, each {"seconds", "programs": {name: count}, "from", "bytes",
+    "messages", "turns", "store": {"reads", "saves"}, "load": [at its start, at its end]}. The programs are what /proc
+    shows (Procs): a read the service makes in its own process is not one, so the lists' own count is the kernel's
+    (StoreWatch)."""
     out = {}
-    for case in ("page open", "no page"):
+    held = None
+    for case in ("page open", "no page", "task at work"):
         if case == "no page":
             rig.page.say("drop")
             rig.screen.say("drop")
+        elif case == "task at work":
+            t = now()
+            rig.page.say("open")
+            rig.screen.say("open")
+            rig.page.first(lambda m: m["type"] == "snapshot", t)
+            rig.screen.first(lambda m: m["type"] == "snapshot", t)
+            hold = os.path.join(rig.logs, "hold")
+            open(hold, "w").close()        # its agent stays at its brief until the harness ends the turn
+            try:
+                held = started(rig, "At work")[1]
+            finally:
+                os.remove(hold)
         time.sleep(3)
-        a = now()
+        a, load = now(), os.getloadavg()[0]
         time.sleep(seconds)
         b = now()
         out[case] = {"seconds": seconds, "programs": rig.procs.between(a, b),
                      "from": rig.procs.parents(a, b), "bytes": rig.page.bytes_between(a, b),
                      "messages": rig.page.kinds_between(a, b),
-                     "turns": rig.turns(a, b)}
-    t = now()
-    rig.page.say("open")
-    rig.screen.say("open")
-    rig.page.first(lambda m: m["type"] == "snapshot", t)
-    rig.screen.first(lambda m: m["type"] == "snapshot", t)
+                     "turns": rig.turns(a, b), "store": rig.store.between(a, b),
+                     "load": [round(load, 1), round(os.getloadavg()[0], 1)]}
+    rig.tell(held, {"done": True})
+    rig.tell(held, {"exit": 0})
     return out

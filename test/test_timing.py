@@ -13,12 +13,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
 import timing
 import timing_store
 import timing_agent
+import timing_tasks
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -458,6 +460,102 @@ class BridgeEndToEnd(unittest.TestCase):
                     self.assertLessEqual(r["woken"], r["read"])
                     self.assertLessEqual(r["read"], r["sent"])
                     self.assertLess(r["sent"], r["rendered"])
+
+
+class StandInInterrupt(unittest.TestCase):
+    """The person's Stop reaches a stand-in as a lone Escape (hc interrupt): it notes an interrupt and rests."""
+
+    def test_a_lone_escape_is_an_interrupt_and_no_message(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        master, slave = __import__("pty").openpty()
+        p = subprocess.Popen([sys.executable, os.path.join(ROOT, "test", "timing_agent.py"), d], stdin=slave,
+                             stdout=slave, stderr=subprocess.DEVNULL, env={**os.environ, "HC_TERMINAL_ID": "t9"})
+        self.addCleanup(p.kill)
+        log = os.path.join(d, "t9.jsonl")
+        deadline = time.time() + 20
+        while not os.path.exists(log) and time.time() < deadline:
+            time.sleep(0.05)
+        os.write(master, b"\x1b")
+        events = []
+        while time.time() < deadline and "interrupt" not in [e["ev"] for e in events]:
+            time.sleep(0.05)
+            with open(log) as f:
+                events = [json.loads(x) for x in f if x.strip()]
+        self.assertEqual([e["ev"] for e in events], ["start", "interrupt"])    # no "input": Escape is not a message
+
+
+class StoreFixtures(unittest.TestCase):
+    def test_a_list_is_made_as_big_as_asked_and_stays_a_list(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "list.json")
+        with open(path, "w") as f:
+            json.dump({"tasks": [{"id": 1, "title": "One", "state": "todo", "created": 5}], "next": 2}, f)
+        size = timing_tasks.inflate(path, 50, 200_000)
+        with open(path) as f:
+            got = json.load(f)
+        self.assertEqual(len(got["tasks"]), 50)
+        self.assertEqual(got["next"], 51)
+        self.assertEqual({t["state"] for t in got["tasks"]}, {"done"})
+        self.assertTrue(190_000 < size < 210_000, size)      # about what was asked
+        self.assertEqual(os.path.getsize(path), size)
+
+    def test_a_summary_is_nearest_rank_and_a_command_that_failed_is_no_fast_one(self):
+        self.assertEqual(timing_tasks.summary([10, 30, 20, None]), {"n": 3, "p50": 20, "p95": 30, "max": 30})
+        self.assertEqual(timing_tasks.summary([]), {"n": 0, "no sample": True})
+        self.assertEqual(timing_tasks.summary([None]), {"n": 0, "no sample": True})
+        vals, failed = timing_tasks.timed_each(3, mock.Mock(side_effect=[5.0, RuntimeError("no"), 7.0]))
+        self.assertEqual((vals, failed), ([5.0, 7.0], 1))
+
+
+class StoreWatching(unittest.TestCase):
+    def test_a_list_opened_and_one_moved_into_place_are_a_read_and_a_save_never_a_lock_or_a_copy(self):
+        import timing_flows as tf
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        watch = tf.StoreWatch(d)
+        self.addCleanup(setattr, watch, "stop", True)
+        a = tf.now()
+        with open(os.path.join(d, "list.json"), "w") as f:      # made: an open, no save
+            f.write("{}")
+        with open(os.path.join(d, ".list.json.lock"), "a"):
+            pass
+        with open(os.path.join(d, "list.json.9.tmp"), "w") as f:
+            f.write("{}")
+        os.replace(os.path.join(d, "list.json.9.tmp"), os.path.join(d, "list.json"))
+        with open(os.path.join(d, "list.json")) as f:
+            f.read()
+        time.sleep(0.6)
+        self.assertEqual(watch.between(a, tf.now() + 1), {"reads": 2, "saves": 1})
+
+
+class NewFlows(unittest.TestCase):
+    def test_every_new_flow_has_its_figures_and_the_fresh_install_adds_its_own(self):
+        import timing_flows as tf
+        for name in ("task completes", "pause everything", "review rounds"):
+            self.assertIn(name, tf.FLOWS)
+            self.assertIn("turns", tf.FIGURES[name])
+        self.assertEqual(tf.FRESH[:2], ("install", "service up"))
+        self.assertEqual(set(tf.FIGURES["review rounds"]) - {"turns"},
+                         {f"round {k} {w}" for k in (1, 2, 3) for w in ("received", "prompt chars", "result received")})
+
+    def test_a_prompt_size_per_round_is_a_size_and_a_round_never_reached_says_no_sample(self):
+        import timing_flows as tf
+        got = {"round 1 received": 900.0, "round 1 prompt chars": 3005, "round 1 result received": 800.0,
+               "round 2 received": None, "round 2 prompt chars": None, "round 2 result received": None, "turns": 3}
+        f = timing.figures([got], ["failed: round 2"], 150_000, None, tf.FIGURES["review rounds"])
+        self.assertEqual(f["round 1 prompt chars"], {"n": 1, "p50": 3005, "p95": 3005})
+        self.assertEqual(f["round 2 prompt chars"], {"n": 0, "no sample": True})
+        self.assertEqual(f["round 3 prompt chars"], {"n": 0, "no sample": True})      # never attempted
+        self.assertEqual(f["round 2 received"]["never"], 1)
+
+    def test_an_idle_hour_has_the_lists_read_and_the_load_beside_the_programs(self):
+        idle = {"seconds": 60, "bytes": 0, "turns": 0, "programs": {}, "from": {}, "store": {"reads": 4, "saves": 1},
+                "load": [3.0, 5.5]}
+        got = timing.per_hour(idle)
+        self.assertEqual(got["store"], {"reads": 240, "saves": 60})
+        self.assertEqual(got["load"], [3.0, 5.5])
 
 
 @unittest.skipUnless(os.environ.get("SHEPHERDR_REAL_CORE") == "1", "a real throwaway core and service: SHEPHERDR_REAL_CORE=1")

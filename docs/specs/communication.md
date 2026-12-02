@@ -1985,7 +1985,7 @@ with it loaded:
   - **So the scheduler's `ps` grows with each task at work.** It is the largest idle cost, and row 14's to cut.
     ("python3 gh" is the rig's fake `gh`, started by the scheduler.)
 - **What these counts miss:** they are programs seen in `/proc` (Linux only), so a read the service makes in its own
-  process is not counted. Layer 1's second part counts reads at the task store, with its cold read.
+  process is not counted. The last part's idle count, below, has the task store's reads and saves, from the kernel.
 
 **What the numbers say for later rows:**
 - **Where an agent waits by itself, it hears quickly.** A start takes about 270 ms, and a reviewer's end wakes its
@@ -2038,18 +2038,122 @@ with it loaded:
 - **An earlier run is corrected here.** It made Python compile its standard library too, and put the bridge at
   380 ms.
 
-**Not measured here, and why:**
-- **Layer 1's second part** ([rebuild.md](rebuild.md), layer 1's must-adds) takes these before-numbers:
-  - a fresh install's first task to completion;
-  - pause everything;
-  - the task store's cold read, one-task save and scheduler contention on the largest real list;
-  - the thin client's start.
+**Layer 1's last part** (#827; taken on 2 December 2026 afterwards, on the same machine and kind of rig, the load
+beside each run): rerun with `python3 test/timing.py fresh`, `store`, `thin` and `flows` (docs/develop.md, "The timing
+harness"). Each figure is p50 / p95 in ms unless it says otherwise.
+- **A fresh install's first task to done** (5 runs, each on a fresh `install.sh --root <scratch> --yes --no-hooks`; the
+  machine's load 6.4 to 9.7, and a flows run was going on the same machine):
+  - the install itself: 410 / 428;
+  - the service up from that folder, with its web app, its Assistant told its settings: 2 781 / 2 799 (the rig's own
+    start);
+  - the task added, on the page's socket: 412 / 419;
+  - started, the worker has its brief: 364 / 388;
+  - the worker's `ready` returns, with the pull request open: 563 / 584;
+  - checks pass and it merges, done on the socket, from `ready`'s end: 10 041 / 10 053;
+  - the whole way, add to done: 11 441 / 11 478. One agent turn per run, the worker's brief: `ready` and the merge cost
+    none.
+  - The done-wait was 10.0 s in every run here and 5.1 and 10.2 s in two runs on a checkout: a wait with a step of its
+    own, not a spread. Which poll it is was not traced.
+- **"Service answers after restart"** is the restart flow above, run again (4 runs, the rest of a run that was stopped
+  to save time, so a spread and no p95; load 7.1 to 10.6): the app is live again at 507 to 515, `/api/state` answers at 85
+  to 93, and the install's check passes at 2 002 to 2 043. The earlier table stands.
+- **Reconnect's "snapshot is current"** (#704, the reconnect flow's `current`; 10 runs, load 7.4 to 11.0): the first
+  snapshot after the network is back was **not current in 10 of 10**. It reaches a page 1.8 / 2.8 after it is open
+  again, and the snapshot that has the task added while away comes 31 / 59 after (the next push). The app shows the
+  row in 786 / 790. Row 11's resume by revision is what turns "not current" to "current".
+- **Pause everything** (3 runs, load 3.5 to 5.6; a space with three tasks at work and one schedule). Today it is `auto
+  pause --space --all` and one `stop` for each working task: four commands one after another, run through
+  `shepherdr-task` from the person's shell. From the first command's start: the four commands are done at 819 / 849,
+  the page's socket shows the schedule off at 331 / 332, and the
+  last agent's terminal has taken its interrupt at 794 / 821. **Agent turns: 0.** Nothing is typed into any agent
+  (`stop` sends an interrupt, which the stand-in notes), so a pause costs no tokens, and the person's wait is the
+  commands one after another, each a fresh Python start, about 0.2 s each. A real agent mid-turn would take its
+  own time to rest, which is not measured. **What the page shows of a stop is not in these figures:** in a try, the
+  row of a task stopped soon after it started still read Working 70 s later, though its record said stopped at once.
+  `core/tasks.js` counts a task as just started for 90 s (`STARTING_MS`), the likely cause; it was not confirmed.
+- **A review round as a flow** (3 runs of three rounds each on one task, no screen, load 5.0 to 5.8; a round is a
+  commit, `reviewed`, the reviewer's verdict, and `wait-for` and `reviewed` again). The reviewer has its prompt at 289 /
+  358, 309 / 351 and 299 / 308 in rounds 1, 2 and 3; the worker's `reviewed` has the verdict 944 / 965, 920 / 922 and
+  915 / 921 after the reviewer ends its turn. **The prompt's size per round:** 3 021, 3 538 and 3 698 characters (the
+  same each run): it grows by 517 and then 160. **Agent turns: 16 per run** for the three rounds and the task's start.
+- **The task store**, in a throwaway home, no core, load 13.4 to 14.4 (the machine was busy; each run keeps its
+  own figures in the JSON). The list is made as a busy project's: 220 tasks and 972 KB, and 634 tasks and 8.5 MB (#820's
+  largest real list); a long prompt and many small records on each task, so the parse is a list's, not one long
+  string's. The disk drops the file from the page cache, then it is read (`posix_fadvise`), 10 runs each:
 
-  Layer 1 stays open until they have them.
-- **A usage limit over, then resumed:** this needs a real agent's limit. rebuild.md takes it on layer 6's proof day
-  (U7).
+  | | 1 MB list | Largest real list |
+  |---|---|---|
+  | Read, cold, in the store's own code | 1.8 / 3.2 | 18.0 / 20.0 |
+  | Read, warm | 1.4 / 1.4 | 15.8 / 17.5 |
+  | `show`, cold, through the command | 257 / 276 | 411 / 479 |
+  | `show`, warm | 268 / 293 | 411 / 439 |
+  | `list --json`, warm (its output) | 236 / 258 (1.08 MB) | 357 / 375 (8.98 MB) |
+  | One-task save, in the store's code (the whole file rewritten) | 7.2 / 7.5 | 60.7 / 63.2 |
+  | One-task save, `edit` | 239 / 246 | 350 / 363 |
+  | `edit`, while another writer saves back to back | 235 / 239 | 348 / 372 |
+  | `show`, while it does | 268 / 309 | 402 / 421 |
+  | The lock held, of the time, by that writer (25 and 23 saves, none refused) | 15 % | 44 % |
+
+  - **The Python start is most of every command:** `shepherdr-task where` takes 214 / 224 on its own. The store's
+    own work is 1.4 ms to read a 1 MB list and 16 ms for 8.5 MB, and 7 ms and 61 ms to save one task, since a save
+    rewrites the whole file: it grows with the list, nine times the size, eight times the time.
+  - **A cold read costs little here:** 0.4 and 2.2 ms more. The disk is fast; a slow disk, or a file out of memory
+    for hours, shows more. What the number says is that the Storage choice is not made by a cold read on this
+    machine.
+  - **Contention:** a second writer saving back to back holds the lock 15 % of the time on the 1 MB list and 44 % on
+    the largest. No `edit` or `show` was refused (`Busy`), `edit`'s median did not move, and `show`'s p95 at 1 MB is
+    309 against 293 (readers take no lock; they read the file whole after its replacement). Back to back is the worst
+    case; the idle count below has the saves a real scheduler makes.
+  - **The 0.9 s `list` of the largest real list was not reproduced:** a fixture's `list --json` takes 357 ms there,
+    and the real list's records are what the fixture does not have.
+- **A thin client's start** (30 runs, load 10 to 13; a stand-in owner answering one line on a Unix socket at once, so
+  the owner's own work is not in it):
+
+  | Command | p50 / p95 |
+  |---|---|
+  | Python, an empty program (`-I -S`, the floor) | 3.9 / 4.7 |
+  | A thin client in Python (the standard library's `socket` alone) | 7.2 / 8.4 |
+  | Bun, an empty program (the floor) | 1.9 / 2.8 |
+  | A thin client as a Bun script (not compiled) | 8.0 / 9.7 |
+  | `shepherdr-task where` today | 214 / 224 |
+  | `shepherdr-task show` today, a list of one task | 232 / 243 |
+  | `shepherdr-task list` today, a list of one task | 212 / 229 |
+  | `show` today, the 1 MB list | 234 / 245 |
+  | `list` today, the 1 MB list | 215 / 224 |
+
+  A thin client starts in about 7 ms, 30 times faster than today's 214 ms: far inside "well under 0.2 s". The
+  figures leave out what the owner takes to answer. A Bun-compiled client was not measured (rebuild.md turns it
+  down until it beats this).
+- **Idle, with the lists counted** (the kernel's count of list files opened and saved, which `/proc` never sees):
+the throwaway's idle hour, taken after the flows (45 s of each case, load 5.3 to 7.6; the flows leave tasks at work, so these
+  follow "These counts follow the tasks at work" above):
+
+  | Per hour | Page open | No page | Page open, one task at work |
+  |---|---|---|---|
+  | Programs started | 3 200 | 3 760 | 4 080 |
+  | The page's bytes | 2.5 MB, 800 patches | 0 | 2.0 MB, 1 120 patches |
+  | Agent turns | 160 | 80 | 0 |
+  | Task lists opened (kernel) | 50 880 | 50 480 | 57 840 |
+  | Task lists saved (kernel) | 1 760 | 1 440 | 1 680 |
+
+  - **The service and the scheduler open a list file about 14 times a second and save one about every 2 s while
+    the tasks the flows left run.** Few of these are programs: the programs that read lists are about 1 400 an hour (each may
+    open several lists), so most reads are inside the service's own process, which `/proc` never showed. The reads do
+    not grow with a page open (50 880 against 50 480).
+  - A task at work adds about 7 000 reads and 900 programs an hour (page open, with and without); the page's bytes, which the earlier idle count put
+    at 4.7 MB, are 2.0 to 2.5 MB here with the flows' tasks resting.
+  - The earlier counts' note stands: these follow how many tasks are at work, and a quiet machine's would be lower. A
+    run with no task at work was not repeated here.
+- **Not run in this part:** the scheduler's own contention on the lists while real tasks run is the idle count
+  above, not a flow; the flows on the 8.5 MB list (only the 1 MB list's flows are in "The big list").
+
+**Not measured here, and why:**
+- **A usage limit over, then resumed:** left out. It needs a real agent's limit, and rebuild.md takes it on layer 6's
+  proof day (U7).
 - **The person's shell start, a real agent's thinking time and other machines:** the rig runs stand-ins on one
   machine. Row 12 times links.
+- **A cold read on a slow disk, a real scheduler on the 8.5 MB list and a compiled thin client:** the machine here
+  has a fast disk and the store measurements run without the scheduler.
 
 ### What each task builds
 

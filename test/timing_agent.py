@@ -12,6 +12,8 @@ It never calls a model.
 - At start: one line {"ev": "start", "at", "term", "argv"}: a brief comes as the last word of the argv, and starts a
   turn as a real agent's does.
 - Each line typed into its terminal: {"ev": "input", "at", "term", "text"}: one agent turn.
+- A lone Escape typed into its terminal (the person's Stop, `hc interrupt`): {"ev": "interrupt", "at", "term"}, its status
+  idle, no message and no turn (a real agent drops its turn).
 - Asks, one JSON line each, in <log dir>/do/<its terminal id> (looked at every 10 ms):
   {"run": [argv...], "id": "<the harness's>"}   runs it here, as this agent would (its terminal's environment):
                                                 {"ev": "ran", "id", "at" (its end), "began", "code", "out", "err"}
@@ -158,6 +160,10 @@ def main():
             got = os.read(fd, 65536)
             if not got:
                 return 0
+            if got == b"\x1b":    # a lone Escape: the person's Stop (hc interrupt), as Claude Code takes it, a turn dropped
+                note(ev="interrupt")
+                status("idle")
+                continue
             typed += got
         # one message is what comes before an Enter (\r) outside a paste: hc send pastes it (bracketed), then Enter
         while True:

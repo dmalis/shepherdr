@@ -342,8 +342,9 @@ class Service:
                 raise RuntimeError(f"127.0.0.1:{self.page_port} is taken: pick another --page")
             log = os.path.join(self.root, "page.log")
             with open(log, "w") as out:
+                # the page's proxy is the harness's own (this checkout's): a fresh install ships no web/demo
                 self.live = subprocess.Popen(["bun", "web/demo/live.ts", str(self.port), self.token_file(), str(self.page_port)],
-                                             cwd=self.tree, env=self.env(), stdin=subprocess.DEVNULL, stdout=out,
+                                             cwd=ROOT, env=self.env(), stdin=subprocess.DEVNULL, stdout=out,
                                              stderr=subprocess.STDOUT, start_new_session=True)
             until = time.time() + 20
             while not self._listens(self.page_port):
