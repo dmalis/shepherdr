@@ -296,33 +296,30 @@ def present(path):
         s.close()
 
 
-def open_checked(path):
-    """The socket at path, opened once without following a link: -> (fd, how hc reaches that very socket). Where the
-    system has O_PATH and /proc (Linux) it is the open file itself (`/proc/self/fd/<fd>`, for a child given the fd):
-    a link or another file put at path afterwards is never reached, and the path is checked to be where the open file
-    really is. Elsewhere (no fd to name) the path, checked to be a socket and no link a moment before; there the
-    fd is None. Raises OSError when what is at path is no socket or not where it should be."""
-    if hasattr(os, "O_PATH") and os.path.isdir("/proc/self/fd"):
-        fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
-        try:
-            if not stat.S_ISSOCK(os.fstat(fd).st_mode) or os.readlink(f"/proc/self/fd/{fd}") != path:
-                raise OSError("no longer the socket that was checked")
-        except BaseException:
-            os.close(fd)
-            raise
-        return fd, f"/proc/self/fd/{fd}"
-    if not stat.S_ISSOCK(os.lstat(path).st_mode):
-        raise OSError("no longer a socket")
-    return None, path
+def hold_socket(path, session, runtime, link):
+    """A name for the socket at path that a link put at path later can't redirect: a hard link to the socket itself,
+    in a folder only this run writes (dmalis/shepherdr#899), the same on Linux and macOS. It is made without following
+    a link, and kept only if it is a socket and path still passes run_sockets' check as the very same file; else
+    OSError, and nothing is held. -> link."""
+    os.link(path, link, follow_symlinks=False)
+    try:
+        held = os.lstat(link)
+        if not stat.S_ISSOCK(held.st_mode) or (path, session) not in run_sockets(runtime)[0] \
+                or not os.path.samestat(held, os.lstat(path)):
+            raise OSError("no longer the socket that was checked")
+    except BaseException:
+        os.unlink(link)
+        raise
+    return link
 
 
 def stop_run_cores(runtime):
     """At the run's end: each core that still listens in this run's own runtime folder is asked to stop through its own
-    socket (`hc server stop`, run with nothing but PATH, the session, that runtime folder, a HOME and XDG_CONFIG_HOME
-    that are empty folders inside it so no config of the person's is read, and HC_SOCKET set to the socket it checked,
-    opened once without following a link: open_checked) and given STOP_WAIT seconds to go. Nothing is looked up or
-    signalled by pid, no link is followed, and a socket outside the run's folder can't be reached this way, so a live
-    core never is.
+    socket and given STOP_WAIT seconds to go. `hc server stop` runs with nothing but PATH, the session, that runtime
+    folder, a HOME and XDG_CONFIG_HOME that are empty folders inside it (so no config of the person's is read), and
+    HC_SOCKET set to a hard link to the socket it checked (hold_socket), so neither a config nor a link swapped in at
+    the socket's path afterwards can send it to another core. Nothing is looked up or signalled by pid, no link is
+    followed, and a socket outside the run's folder can't be reached this way, so a live core never is.
     -> (the sockets it asked, the leftovers: those still there, or links and unreadable folders, what the stop said
     about each, also for one that was gone by the end)."""
     if not runtime or in_real_runtime(runtime):
@@ -330,32 +327,28 @@ def stop_run_cores(runtime):
     socks, odd = run_sockets(runtime)
     asked, said = [], {}
     hc = shutil.which("hc")
-    for path, session in socks:
-        if session and present(path):
+    for n, (path, session) in enumerate(socks):
+        try:
+            if not session or not present(path):
+                continue
             asked.append(path)
             if not hc:
                 said[path] = "no hc on PATH to ask it"
                 continue
-            fd = None
+            home = tempfile.mkdtemp(prefix="h", dir=runtime)
             try:
-                try:
-                    fd, target = open_checked(path)
-                except OSError as e:
-                    said[path] = f"{e}: not followed"
-                    continue
-                home = tempfile.mkdtemp(prefix="h", dir=runtime)
-                env = {"PATH": os.environ.get("PATH", ""), "HOME": home, "XDG_CONFIG_HOME": os.path.join(home, ".config"),
-                       "XDG_RUNTIME_DIR": runtime, "HC_SESSION": session, "HC_SOCKET": target}
-                r = subprocess.run([hc, "server", "stop"], env=env, stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, text=True,
-                                   pass_fds=(fd,) if fd is not None else ())
-                if r.returncode:
-                    said[path] = (r.stdout or f"hc server stop exited {r.returncode}").strip()[:300]
-            except (OSError, subprocess.SubprocessError) as e:
-                said[path] = f"hc server stop failed: {e}"
-            finally:
-                if fd is not None:
-                    os.close(fd)
+                link = hold_socket(path, session, runtime, os.path.join(home, f"s{n}.sock"))
+            except OSError as e:
+                said[path] = f"{e}: not followed"
+                continue
+            env = {"PATH": os.environ.get("PATH", ""), "HOME": home, "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+                   "XDG_RUNTIME_DIR": runtime, "HC_SESSION": session, "HC_SOCKET": link}
+            r = subprocess.run([hc, "server", "stop"], env=env, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, text=True)
+            if r.returncode:
+                said[path] = (r.stdout or f"hc server stop exited {r.returncode}").strip()[:300]
+        except (OSError, subprocess.SubprocessError) as e:
+            said[path] = f"hc server stop failed: {e}"
     deadline = time.time() + STOP_WAIT
     while time.time() < deadline and any(present(p) for p, _ in run_sockets(runtime)[0]):
         time.sleep(0.1)

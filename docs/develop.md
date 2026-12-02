@@ -98,9 +98,11 @@ name that class's new file (`test_task_delivery.TaskFlow`), never import the cla
   or `herdr-core` for a live session in the real runtime folder (Linux and macOS), and after every test fails it if a
   herdr-core appeared on a live session there and names its pid (Linux only: it reads `/proc`; it never stops it). At
   the run's end, each core still listening in the run's own runtime folder is asked to stop through its own socket
-  (`hc server stop` with that folder and session, in a clean environment: Linux and macOS) before the folders go. A
+  (`hc server stop` with that folder and session, in a clean environment: Linux and macOS, HC_SOCKET set to a hard
+  link to the socket it checked, HOME and XDG_CONFIG_HOME in empty folders of the run's own) before the folders go. A
   link in that folder is never followed. A socket that is still there, can't be probed, or whose stop the guard refused
-  is named, with the guard's words, and fails the run. Nothing in the guard ends a process by its pid (`test_repo.py`
+  is named, with the guard's words, and fails the run; a refusal whose socket is gone by the end is named too, and
+  doesn't. Nothing in the guard ends a process by its pid (`test_repo.py`
   checks), so a live core can't be hit. `LIVE_SESSIONS` is one list (`test/live_sessions.py`, read from `layout.py`).
 
 ## The test harness

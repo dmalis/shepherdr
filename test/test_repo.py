@@ -833,11 +833,11 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
         def swapped():   # the path of the checked socket is now a link to the other folder's core
             os.unlink(path)
             os.symlink(there, path)
-        real_present, real_run = home_guard.present, subprocess.run
+        real_checked, real_run = home_guard.run_sockets, subprocess.run
 
-        def present(p):
-            answer = real_present(p)
-            if swap == "before" and p == path and not os.path.islink(path):
+        def checked(rt):   # the check of the run's sockets: the swap comes right after the first one
+            answer = real_checked(rt)
+            if swap == "before" and not os.path.islink(path):
                 swapped()
             return answer
 
@@ -851,7 +851,7 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
                 os.unlink(path)
             return out
         with mock.patch.object(home_guard, "stop_run_cores", stopping), mock.patch.object(home_guard, "STOP_WAIT", 0.5), \
-                mock.patch.object(home_guard, "present", present), mock.patch.object(home_guard.subprocess, "run", the_stop), \
+                mock.patch.object(home_guard, "run_sockets", checked), mock.patch.object(home_guard.subprocess, "run", the_stop), \
                 mock.patch.dict(os.environ, {"HC_SOCKET": "/nonexistent/hc.sock"}), \
                 mock.patch.object(home_guard.socket, "socket", Silent if silent else home_guard.socket.socket), \
                 contextlib.redirect_stderr(io.StringIO()) as said:
@@ -938,7 +938,6 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
                 self.assertIsNotNone(left.wait(timeout=10))   # the checked core stopped; the other (asserted in the helper) did not
                 self.assertEqual(exits, [])
 
-    @unittest.skipUnless(hasattr(os, "O_PATH") and os.path.isdir("/proc/self/fd"), "Linux's /proc fd links")
     def test_a_link_swapped_in_after_the_check_is_not_followed(self):
         for nested in (True, False):
             for swap in ("before", "after"):
