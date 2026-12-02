@@ -152,7 +152,7 @@ test("order, words and keys", () => {
   expect(fit("one two three four five six seven eight nine ten eleven")).toBe("one two three four five six seven eight…");
 });
 
-// The same cases shepherdr-task's busy_again() passes (test/test_shepherdr_task.py).
+// The same cases shepherdr-task's busy_again() passes (test/test_task_agent_state.py).
 const back = JSON.parse(readFileSync(new URL("./back-to-work.cases.json", import.meta.url), "utf8"));
 
 describe("a Ready task back at work (as shepherdr-task's busy_again)", () => {
@@ -182,7 +182,7 @@ describe("a Ready task back at work (as shepherdr-task's busy_again)", () => {
 });
 
 // A task with a problem (failing checks) its agent is on: Working; nobody on it: Needs you (SHEP-8). The same
-// cases shepherdr-task's task_status() passes (test/test_shepherdr_task.py).
+// cases shepherdr-task's task_status() passes (test/test_task_agent_state.py).
 const onIt = JSON.parse(readFileSync(new URL("./on-it.cases.json", import.meta.url), "utf8"));
 const grace = JSON.parse(readFileSync(new URL("./grace.cases.json", import.meta.url), "utf8"));
 

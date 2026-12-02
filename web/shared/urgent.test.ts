@@ -1,5 +1,5 @@
 // dmalis/shepherdr#119 (docs/specs/urgent-tasks.md, slice 2): the one rule the service reads a task's urgency by, the
-// same table of cases as shepherdr-task's urgent_now (test/test_shepherdr_task.py Urgent.test_the_rule), and the order it gives
+// same table of cases as shepherdr-task's urgent_now (test/test_task_needs.py Urgent.test_the_rule), and the order it gives
 // Working and Up next. Made-up tasks only.
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
@@ -27,7 +27,7 @@ test("the rule: shepherdr-task's own table of cases", () => {
 
 test("pin: shepherdr-task's table is still the one this file copies", () => {
   // the Python table's lines this one mirrors; a change there must come here too
-  const py = readFileSync(join(import.meta.dir, '..', '..', 'test', 'test_shepherdr_task.py'), 'utf8')
+  const py = readFileSync(join(import.meta.dir, '..', '..', 'test', 'test_task_needs.py'), 'utf8')
   const at = py.indexOf('from shepherdr_task.urgent import urgent_now')
   const body = py.slice(at, py.indexOf('for t, want in cases', at))
   expect(at).toBeGreaterThan(0)

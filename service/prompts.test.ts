@@ -10,7 +10,7 @@ import type { AskEnd } from "./asks.ts";
 
 // fork #45 (dmalis/shepherdr): a task's waiting prompt (a permission, a guard's confirmation, a Codex approval) counts
 // everywhere Needs you counts, and its answer shows: a line in its chat, a word on its row, a news line to its
-// Assistant (test/test_shepherdr_task.py PromptAnswered). A failure in the last test means upstream changed a seam the patch
+// Assistant (test/test_task_delivery.py PromptAnswered). A failure in the last test means upstream changed a seam the patch
 // relies on.
 const root = join(import.meta.dir, "..");
 const src = (p: string) => readFileSync(join(root, p), "utf8");
