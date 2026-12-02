@@ -142,12 +142,13 @@ def standing(a, t=None):
                 and (t is None or STANDS_IN.get(t.get("state"))))
 
 
-def withdraw(t, a, at):
+def withdraw(t, a, at, how="withdrawn", into=None):
     """dmalis/shepherdr#882: landing.withdraw_stale: open decision request a no longer speaks for its task's commit and
-    base. It and its wait close as withdrawn, its Assistant told (ask_closed), never left open to answer."""
-    ask_closed.closed(t, a, "withdrawn", at)
+    base (how: withdrawn; retargeted: its pull request merges into branch `into` now). It and its wait close so, its
+    Assistant told (ask_closed), never left open to answer."""
+    ask_closed.closed(t, a, how, at, **({"into": into} if into else {}))
     if (w := open_wait(t)) and w["id"] == a["id"]:
-        w["outcome"] = {"how": "withdrawn", "at": at}
+        w["outcome"] = {"how": how, "at": at}
 
 
 def hide(t, at):

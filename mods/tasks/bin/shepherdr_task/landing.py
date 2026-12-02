@@ -690,8 +690,10 @@ def checks_done(s, t, v, word, missing=None):
     if ready is None:
         return None
     # a request for another commit or base than now's is withdrawn, and a new one asked once its checks finish (Working
-    # too: the decision was in progress)
-    asks = withdraw_stale(s, t) or ready
+    # too: the decision was in progress); none while its pull request merges into another branch (#730: a release)
+    asks = withdraw_stale(s, t, retarget(t, v)) or ready
+    if retarget(t, v):
+        return None
     head = v.get("headRefOid")
     rows = v.get("statusCheckRollup") or []
     none = not word and not rows and not missing
@@ -727,21 +729,46 @@ def checks_done(s, t, v, word, missing=None):
                    checks_word=said_word)
 
 
-REASK = "landing_reask"   # the request withdraw_stale withdrew (its id): a new one is owed once the checks finish
+RETARGETED = "retargeted"   # a request withdrawn because its pull request on GitHub merges into another branch now
 
 
-def withdraw_stale(s, t):
+def last_closed(t, how):
+    """The task's last ask when it closed so (withdraw_stale: withdrawn, RETARGETED), no newer request since; else {}."""
+    a = t.get("ask") if isinstance(t.get("ask"), dict) else {}
+    return a if (a.get("outcome") or {}).get("how") == how else {}
+
+
+def retarget(t, v):
+    """#730: the branch the pull request read now (v) merges into, when it isn't the one its landing is decided for: a
+    release, the developer's Accept (view_hold), never its Assistant's Merge. -> that branch, or None."""
+    into = (v or {}).get("baseRefName")
+    return into if into and into != base_of(t) else None
+
+
+def retargeted(t, head):
+    """The branch head's last decision request was withdrawn for (withdraw_stale: its pull request retargeted), while no
+    newer request replaced it and its base wasn't set to that branch since: merge_hold says the developer's Accept, never
+    its Assistant's decision. -> it, or None."""
+    a = last_closed(t, RETARGETED)
+    into = (a.get("outcome") or {}).get("into")
+    return into if a.get("landing") == head and into != base_of(t) else None
+
+
+def withdraw_stale(s, t, into=None):
     """dmalis/shepherdr#882: the open decision request no longer speaks for the task's commit and base now (a new commit
-    handed in, its pull request moved to another base, or the base moved under it in what it touches): withdrawn
-    (wait_record.withdraw), never left open to answer, and a new one is owed once the checks finish on what it is now,
-    Working too (REASK; open_landing settles it). -> whether one is owed."""
+    handed in, its base moved, or the base moved under it in what it touches): withdrawn (wait_record.withdraw), never
+    left open to answer, and asked again through the route that asked it: Merge's (landing_merge) once the checks
+    finish on what it is now, Working too (owed while it is the task's last ask), When review isn't fully green's at
+    once (at_ready). into: its pull request on GitHub merges into that branch now (retarget): withdrawn and never asked
+    again, its merge the developer's Accept (#730: a release). -> whether Merge's is owed."""
     a, head, base = wait_record.open_ask(t), t.get("head"), base_of(t)
-    if wait_record.standing(a) and not (head and (open_request(t, head, base, point(s, t, head), s)
-                                                  or open_carried(s, t, head, base))):
-        wait_record.withdraw(t, a, now())
-        t[REASK] = a["id"]
+    if wait_record.standing(a) and (into or not (head and (open_request(t, head, base, point(s, t, head), s)
+                                                           or open_carried(s, t, head, base)))):
+        wait_record.withdraw(t, a, now(), *((RETARGETED, into) if into else ()))
         s.dirty = True
-    return bool(t.get(REASK))
+        if not (into or a.get("landing_merge")):
+            at_ready(s, t, head, rounds_left=bool(a.get("landing_rounds_left")))
+    return bool(last_closed(t, "withdrawn").get("landing_merge"))
 
 
 def at_ready(s, t, head, carried=None, rounds_left=False):
@@ -887,7 +914,6 @@ def open_landing(s, t, ask):
     had = wait_record.open_ask(t)
     if had:
         had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
-    t.pop(REASK, None)   # the request withdraw_stale owed, asked now
     wait_record.new_ask(t, ask)
 
     def settings():
@@ -1410,6 +1436,9 @@ def merge_hold(s, t, head, accept=False):
             t.pop("auto_merge", None)
             t["waits_why"] = MOVED + "."
             return HELD
+    if head and retargeted(t, head):
+        # dmalis/shepherdr#882: its Assistant's decision was withdrawn for a merge into another branch: the developer's
+        return base_held(t, retargeted(t, head))
     if s is not None and head and undecided(s, t, head):
         t.pop("auto_merge", None)
         t["waits_why"] = UNBOUND + "."
@@ -1453,18 +1482,23 @@ BASE_COMMIT_MOVED = ("Waits for your Accept: its base on GitHub changed in a fil
                      "was decided")
 
 
+def base_held(t, into):
+    """#730: a merge into branch `into`, not the one its landing was decided for, waits for the developer's Accept."""
+    t.pop("auto_merge", None)
+    t["waits_why"] = f"{BASE_MOVED} ({base_of(t) or 'main'}, now {into})."
+    return HELD
+
+
 def view_hold(t, v, accept=False, s=None):
     """merge_guard.pr_merge, with the view it merges on (read now): a pull request GitHub shows into another base
     than the one its landing was decided (or the person's Accept given) for is held, and (SD-576) one whose base
     commit on GitHub (baseRefOid) moved under its decision in what it touches. -> the wait's words, or None."""
     if not new(t) or not isinstance(v, dict):
         return None
-    into = v.get("baseRefName")
-    if into and into != base_of(t):   # the person's Accept too: it was given for the base its card showed
-        t.pop("auto_merge", None)
+    into = retarget(t, v)
+    if into:   # the person's Accept too: it was given for the base its card showed
         t.pop("landing_accepted", None)
-        t["waits_why"] = f"{BASE_MOVED} ({base_of(t) or 'main'}, now {into})."
-        return HELD
+        return base_held(t, into)
     d = t.get("landing_decision")
     head, on = v.get("headRefOid") or t.get("head"), v.get("baseRefOid")
     if (s is not None and not accept and isinstance(d, dict) and d.get("answer") in LANDS

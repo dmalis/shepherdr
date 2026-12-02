@@ -40,10 +40,13 @@ WORKER_WHY = {"moved-on": "a message reached you after you asked, which Herdr co
 ASSISTANT_WHY = {"moved-on": "a message reached its worker after it asked", "replaced": "its worker asked a newer question",
                  # dmalis/shepherdr#882: a landing decision request for another commit or base than now's
                  # (landing.withdraw_stale)
-                 "withdrawn": "it was for another commit or base than the task's now"}
+                 "withdrawn": "it was for another commit or base than the task's now",
+                 "retargeted": "its pull request on GitHub now merges into another branch than it was asked for"}
 # what its Assistant does next, by how it closed (the rest: its worker was told)
 ASSISTANT_NEXT = {"replaced": "Its newer question comes as its own line.",
-                  "withdrawn": "Don't answer it: a new landing decision comes as its own line once its checks finish."}
+                  "withdrawn": "Don't answer it: a landing decision for what the task is now comes as its own line.",
+                  "retargeted": "Don't answer it: a merge into another branch is a release, so it waits for the "
+                                "developer's Accept."}
 
 
 # Ends each line of Herdr's own plain notices, with the hash of that line's words (so words before or after it are not
