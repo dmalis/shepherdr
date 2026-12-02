@@ -9,7 +9,6 @@ A receiver whose shepherdr-task is older (no _receive) is sent to as before (mac
 import json
 import os
 import subprocess
-import sys
 
 from .base import Fail, guard
 
@@ -106,16 +105,7 @@ def unhold(address, text):
 def ensure_runner():
     """held_pass runs in the scheduler. Shepherdr keeps one only where tasks, automations or the web app are
     (scheduler.ensure_scheduler): an Assistant's machine with none of them, reached over more than one hop (the web
-    app ticks only its direct links), would hold the message for good. So one is started here, the way
-    ensure_scheduler starts it; once running it keeps going. -> whether one runs (or was started)."""
-    from .base import ENTRY, HOME, hc_json, run
-    from .scheduler import SCHEDULER, ensure_scheduler
-    if ensure_scheduler(quiet=True).get("running"):
-        return True
-    k = hc_json("get", SCHEDULER)
-    if k:  # its program was lost (a restart left a shell): replace it, as ensure_scheduler does
-        run(["hc", "kill", SCHEDULER])
-        run(["hc", "rm", SCHEDULER])
-    r = run(["hc", "run", "--bg", "--json", "--keep", "--no-parent", "--no-notify", "--name", SCHEDULER, "--cwd", HOME,
-             "--", sys.executable, ENTRY, "scheduler"])
-    return r.returncode == 0
+    app ticks only its direct links), would hold the message for good. So one is wanted here (want=True: the one
+    start, dmalis/shepherdr#848); once running it keeps going. -> whether one runs (or was started)."""
+    from .scheduler import ensure_scheduler
+    return bool(ensure_scheduler(quiet=True, want=True).get("running"))

@@ -8,12 +8,22 @@ import sys
 import time
 import zipfile
 
-from .base import bundle, ENTRY, hc_json, HOME, run
+from .base import bundle, ENTRY, hc_json, HOME, LIVE_ENTRY, run
 from .store import read_list, store_files
 
 
-def script_hash():
-    return hashlib.sha1(bundle()).hexdigest()
+def script_hash(path=None):
+    """The hash of this shepherdr-task's code; path: of another entry's (LIVE_ENTRY: what a channel's `current`
+    names now)."""
+    return hashlib.sha1(bundle(path)).hexdigest()
+
+
+def follow(started):
+    """The entry the running scheduler re-execs into when the code it would start now differs from what it started
+    with (`started`, its own script_hash()), or None. Under a channel's root that is LIVE_ENTRY, the release `current`
+    names now, so a switch of `current` moves the scheduler within one round; on Stable LIVE_ENTRY is ENTRY, as
+    before."""
+    return LIVE_ENTRY if script_hash(LIVE_ENTRY) != started else None
 
 
 SCHEDULER = "shepherdr-automations"
@@ -206,16 +216,19 @@ def ensure_scheduler(quiet=False, want=False):
         # want: dmalis/shepherdr#783, a machine's own alert (machine_alert.py) shows on its terminal
         need = want or main_here()
     k = hc_json("get", SCHEDULER)
-    ok = bool(k and k.get("state") == "live" and "scheduler" in " ".join((k.get("foreground") or {}).get("argv") or k.get("argv") or []))
-    if ok or not need:
+    ok = bool(k and k.get("state") == "live" and "scheduler" in " ".join(argv := (k.get("foreground") or {}).get("argv") or k.get("argv") or []))
+    # moved: a channel's scheduler that runs a release by that release's own path, not through `current` (one an older
+    # release started), would never follow the next release: replaced. Never on Stable (LIVE_ENTRY is ENTRY there).
+    moved = ok and LIVE_ENTRY != ENTRY and LIVE_ENTRY not in argv
+    if (ok and not moved) or not need:
         return {"running": ok, "started": False, "needed": bool(need),
                 "note": "The scheduler is running." if ok else "Nothing at work here: no scheduler needed."}
     if k:
-        # Its program was lost (a restart left a shell): replace it.
+        # Its program was lost (a restart left a shell), or it runs a channel's release by its own path: replace it.
         run(["hc", "kill", SCHEDULER])
         run(["hc", "rm", SCHEDULER])
     r = run(["hc", "run", "--bg", "--json", "--keep", "--no-parent", "--no-notify", "--name", SCHEDULER, "--cwd", HOME,
-             "--", sys.executable, ENTRY, "scheduler"])
-    started = r.returncode == 0
-    return {"running": started, "started": started, "needed": True,
-            "note": "Started the scheduler." if started else f"Couldn't start the scheduler: {r.stderr.strip()}"}
+             "--", sys.executable, LIVE_ENTRY, "scheduler"])
+    started, done = r.returncode == 0, "Restarted the scheduler through current: an older release ran it." if moved else "Started the scheduler."
+    return {"running": started, "started": started, "needed": True, **({"restarted": True} if moved else {}),
+            "note": done if started else f"Couldn't start the scheduler: {r.stderr.strip()}"}

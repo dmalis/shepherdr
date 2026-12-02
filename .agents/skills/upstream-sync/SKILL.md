@@ -41,8 +41,17 @@ commands it prints. Stable stays on its install tag and is never updated by a ru
 - `health` reads the runner's outcome, `current` naming the candidate's release that passed its activation (its
   service answered as Insiders on its port), and Insiders' `shepherdr doctor`.
 - `rollback` asks again for the last healthy release (its installer already points `current` back when the
-  activation fails). A first install that failed has nothing to go back to: the candidate is quarantined and the
-  next merge installs again.
+  activation fails). It reads Insiders' own record (`installed.json`) again first: a run whose installer finished an
+  earlier release itself goes back to that one, and says "Insiders still runs: <its title>". Only when no release was
+  ever healthy is there nothing to go back to: the candidate is quarantined and the next merge installs again.
+- `baseline`: Insiders' own record is the one record of what it runs. A release its installer marked healthy, other than
+  the recorded baseline, is taken (`adopted`, with `says`) only when a recorded install run of Insiders activated it
+  and passed doctor on it, and it isn't quarantined or in the broken record (Insiders can mark it before the pipeline
+  saves its baseline). Otherwise `held`, saying what was found: "Insiders still runs <title>, which failed at <step>
+  and is quarantined", or "Insiders runs <title>, which no recorded install run activated and passed doctor". Find
+  out where it came from before adopting it.
+- Its scheduler runs through `current` and moves to a new release by itself; the activation's `scheduler --ensure`
+  replaces one an older release started by its own path. Never restart it by hand.
 - Its tags are `insiders-<version>-<n>`, counted among Insiders' own: a run never takes a number from Stable's
   `ours-*` sequence.
 - **It reports nothing to Stable.** Step 7.1's `tools/pipeline issues` and `tools/found installed` and step 7.2's

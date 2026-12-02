@@ -980,5 +980,130 @@ class OwnCore(Home):
             subprocess.run(["hc", "server", "stop"], env=channel_core.clean_env(self.root, env, self.home), capture_output=True)
 
 
+PROBE = """import json, sys
+sys.path.insert(0, sys.argv[1])
+from shepherdr_task import base, scheduler
+own = scheduler.script_hash()
+print(json.dumps({"entry": base.ENTRY, "live": base.LIVE_ENTRY, "own": own, "follow": scheduler.follow(own)}))
+"""
+
+
+class SchedulerFollowsCurrent(Home):
+    """dmalis/shepherdr#848: a channel's scheduler is started as, and re-execs into, its release's entry through the
+    root's `current`, so a switch of `current` moves it to the new release within one round; a scheduler an older
+    release started by its own path is replaced by the next ensure. Stable's start path is as it was."""
+
+    def release(self, rid, change=None):
+        """<root>/releases/<rid>: a copy of this checkout's shepherdr-task and its package; change: one more line in
+        its scheduler.py, so its code differs."""
+        bin_ = self.r("releases", rid, "mods", "tasks", "bin")
+        os.makedirs(bin_)
+        shutil.copy(TASK_CLI, bin_)
+        shutil.copytree(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task"),
+                        os.path.join(bin_, "shepherdr_task"), ignore=shutil.ignore_patterns("__pycache__"))
+        if change:
+            with open(os.path.join(bin_, "shepherdr_task", "scheduler.py"), "a") as f:
+                f.write(f"\n# {change}\n")
+        return bin_
+
+    def point(self, rid):
+        if os.path.lexists(self.r("current")):
+            os.remove(self.r("current"))
+        os.symlink(os.path.join("releases", rid), self.r("current"))
+
+    def probe(self, bin_):
+        """What a release's own code (imported from its folder, as its entry's resolved path imports it) says."""
+        path = os.path.join(self.home, "probe.py")
+        with open(path, "w") as f:
+            f.write(PROBE)
+        p = subprocess.run([sys.executable, path, bin_], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                           env=env_for(self.home, SHEPHERDR_ROOT=self.root), timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def setUp(self):
+        super().setUp()
+        layout.write_marker(self.root, "insiders")
+        self.a = self.release("aaaaaaaaaaaa")
+        self.b = self.release("bbbbbbbbbbbb", change="the next release")
+        self.point("aaaaaaaaaaaa")
+        self.live = self.r("current", "mods", "tasks", "bin", "shepherdr-task")
+
+    def test_a_release_names_its_entry_through_current(self):
+        a = self.probe(self.a)
+        self.assertEqual(a["entry"], os.path.join(os.path.realpath(self.a), "shepherdr-task"), "its own file")
+        self.assertEqual(a["live"], self.live, "started and re-exec'd through current, never the release's own path")
+        self.assertIsNone(a["follow"], "current names this release: nothing to follow")
+
+    def test_its_reexec_follows_currents_new_target(self):
+        """The scheduler started on release a keeps its hash; current switched to b, the code it would start now is
+        b's, so its next round re-execs into current, which runs b."""
+        a = self.probe(self.a)
+        b = self.probe(self.b)
+        self.assertNotEqual(a["own"], b["own"])
+        self.point("bbbbbbbbbbbb")
+        again = self.probe(self.a)     # a's code, still running, after the switch
+        self.assertEqual(again["own"], a["own"])
+        self.assertEqual(again["follow"], self.live)
+        self.assertEqual(os.path.realpath(again["follow"]), os.path.join(os.path.realpath(self.b), "shepherdr-task"))
+        self.assertIsNone(self.probe(self.b)["follow"], "on b, current's: it stays")
+
+    def test_through_current_leaves_every_other_path_as_it_is(self):
+        stable = self.p(".local", "share", "shepherdr", "mods", "tasks", "bin", "shepherdr-task")
+        self.assertEqual(layout.through_current(stable), stable)
+        self.assertEqual(layout.through_current(TASK_CLI), TASK_CLI, "a checkout")
+        os.remove(self.r("current"))
+        mine = os.path.join(self.a, "shepherdr-task")
+        self.assertEqual(layout.through_current(mine), mine, "no current yet: the release's own path")
+
+    def ensure(self, live, entry, argv):
+        """scheduler.ensure_scheduler with hc faked: (what it returned, the hc calls it made). argv: the running
+        scheduler's command line, or None when none runs."""
+        from shepherdr_task import scheduler
+        calls = []
+        k = {"state": "live", "foreground": {"argv": argv}} if argv else None
+        with mock.patch.object(scheduler, "hc_json", lambda *a: k), \
+                mock.patch.object(scheduler, "run", lambda c: (calls.append(c), types.SimpleNamespace(returncode=0, stderr=""))[1]), \
+                mock.patch.object(scheduler, "ENTRY", entry), mock.patch.object(scheduler, "LIVE_ENTRY", live), \
+                mock.patch.object(scheduler, "read_list", lambda p: {}), mock.patch.object(scheduler, "store_files", lambda: []):
+            out = scheduler.ensure_scheduler(want=True)
+        return out, calls
+
+    def test_ensure_starts_a_channels_scheduler_through_current(self):
+        own = os.path.join(self.a, "shepherdr-task")
+        out, calls = self.ensure(self.live, own, None)
+        self.assertTrue(out["started"])
+        self.assertEqual(calls[-1][-3:], [sys.executable, self.live, "scheduler"])
+
+    def test_ensure_replaces_a_scheduler_an_older_release_started_by_its_own_path(self):
+        """The 2026-12-02 run: the scheduler ran releases/<old>/…/shepherdr-task, so it never moved. The new release's
+        ensure (its activation's) replaces it with one through current, with no hand restart."""
+        old = os.path.join(self.a, "shepherdr-task")
+        out, calls = self.ensure(self.live, os.path.join(self.b, "shepherdr-task"), [sys.executable, old, "scheduler"])
+        self.assertEqual([c[:3] for c in calls[:2]], [["hc", "kill", "shepherdr-automations"],
+                                                       ["hc", "rm", "shepherdr-automations"]])
+        self.assertEqual(calls[2][-3:], [sys.executable, self.live, "scheduler"])
+        self.assertEqual((out["running"], out["started"], out.get("restarted")), (True, True, True))
+        self.assertIn("current", out["note"])
+        # one already through current is left running
+        out, calls = self.ensure(self.live, old, [sys.executable, self.live, "scheduler"])
+        self.assertEqual((calls, out["running"], out["started"]), ([], True, False))
+
+    def test_stables_start_path_is_unaffected(self):
+        """No root: LIVE_ENTRY is ENTRY itself, the scheduler starts and re-execs on it, and a running one is never
+        replaced for its path (here one an older install left at another path)."""
+        from shepherdr_task import base, scheduler
+        self.assertNotIn(layout.ROOT_VAR, os.environ)
+        self.assertEqual(base.LIVE_ENTRY, base.ENTRY)
+        stable = self.p(".local", "share", "shepherdr", "mods", "tasks", "bin", "shepherdr-task")
+        live = layout.through_current(stable)
+        out, calls = self.ensure(live, stable, None)
+        self.assertEqual(calls[-1][-3:], [sys.executable, stable, "scheduler"])
+        out, calls = self.ensure(live, stable, [sys.executable, "/elsewhere/shepherdr-task", "scheduler"])
+        self.assertEqual((calls, out["running"], out["started"]), ([], True, False))
+        with mock.patch.object(scheduler, "script_hash", lambda path=None: "h"):
+            self.assertIsNone(scheduler.follow("h"))
+
+
 if __name__ == "__main__":
     unittest.main()
