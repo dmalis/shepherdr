@@ -754,6 +754,19 @@ def retargeted(t, head):
     return into if a.get("landing") == head and into != base_of(t) else None
 
 
+def to_accept(s, t, into):
+    """withdraw_stale's retarget: a task Working only while its Assistant decided (to_decide's, or its ready refused for
+    the decision: review_out) is Ready again on the commit it handed in, its card saying #730's hold (base_held): the
+    developer's Accept, bound to that branch (merge_gate.cmd_accept: retargeted), lands it."""
+    back = t.get("back") or {}
+    if t["state"] == "running" and (t.pop("review_out", None) or back and not back.get("auto")):
+        from .agents import detail, fit, live_agents, ready_turns
+        t["state"], t["ready_turns"] = "ready", ready_turns([detail(k) for k in live_agents(s.key(t))])
+        t.pop("back", None)
+        t.pop("progress", None) if (t.get("progress") or {}).get("text") == fit(DECIDING) else None   # to_decide's
+    base_held(t, into)
+
+
 def withdraw_stale(s, t, into=None):
     """dmalis/shepherdr#882: the open decision request no longer speaks for the task's commit and base now (a new commit
     handed in, its base moved, or the base moved under it in what it touches): withdrawn (wait_record.withdraw), never
@@ -766,7 +779,9 @@ def withdraw_stale(s, t, into=None):
                                                            or open_carried(s, t, head, base)))):
         wait_record.withdraw(t, a, now(), *((RETARGETED, into) if into else ()))
         s.dirty = True
-        if not (into or a.get("landing_merge")):
+        if into:
+            to_accept(s, t, into)
+        elif not a.get("landing_merge"):
             at_ready(s, t, head, rounds_left=bool(a.get("landing_rounds_left")))
     return bool(last_closed(t, "withdrawn").get("landing_merge"))
 
@@ -1032,9 +1047,10 @@ def pending_fix(s, t, head):
 
 def open_carried(s, t, head, base):
     """The decision request still open for an earlier commit that head only adds tests or docs to: the same request,
-    never a second one."""
+    never a second one. Not Merge's (landing_merge, dmalis/shepherdr#882): it says its commit's checks, so a new commit
+    is a new request once its own checks finish."""
     a = wait_record.open_ask(t)
-    if not a or not a.get("landing") or a["landing"] == head or a.get("landing_base", base) != base:
+    if not a or not a.get("landing") or a.get("landing_merge") or a["landing"] == head or a.get("landing_base", base) != base:
         return None
     if base_moved(s, t, a.get("landing_base_at"), a["landing"]):
         return None   # SD-576: asked before the base moved in what it touches: a new request
@@ -1468,10 +1484,12 @@ def proof_missing(s, t):
     return proof_hold.WHY if not t.get("proof") and proof_hold.asked(s, t) else None
 
 
-def accepted(t, head):
-    """The person's Accept (merge_gate.cmd_accept's landing_accepted) is of head and the base its pull request has now."""
+def accepted(t, head, into=None):
+    """The person's Accept (merge_gate.cmd_accept's landing_accepted) is of head and the base its pull request has now:
+    into, the branch GitHub shows (view_hold), else the one its card showed (retargeted, or its own base)."""
     a = t.get("landing_accepted")
-    return bool(head) and isinstance(a, dict) and a.get("head") == head and a.get("base", "") == base_of(t)
+    to = into or retargeted(t, head) or base_of(t)
+    return bool(head) and isinstance(a, dict) and a.get("head") == head and a.get("base", "") == to
 
 
 BASE_MOVED = ("Waits for your Accept: its pull request on GitHub merges into another branch than the one Shepherdr "
@@ -1496,7 +1514,7 @@ def view_hold(t, v, accept=False, s=None):
     if not new(t) or not isinstance(v, dict):
         return None
     into = retarget(t, v)
-    if into:   # the person's Accept too: it was given for the base its card showed
+    if into and not accepted(t, v.get("headRefOid") or t.get("head"), into):   # an Accept is for the base its card showed
         t.pop("landing_accepted", None)
         return base_held(t, into)
     d = t.get("landing_decision")

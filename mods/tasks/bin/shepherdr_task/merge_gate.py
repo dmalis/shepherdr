@@ -635,8 +635,9 @@ def cmd_accept(args):
         # dmalis/shepherdr#730: who accepted (its landing record says), and the commit the person accepted: kept, so a
         # merge that first waits on its checks still merges it (landing.merge_hold), never another commit
         t["merge_by"] = "person" if vision_hold.by_person(args) else "agent"
-        if t["merge_by"] == "person" and (getattr(args, "head", None) or t.get("head")):
-            t["landing_accepted"] = {"head": getattr(args, "head", None) or t.get("head"), "base": landing.base_of(t)}
+        # #882: the branch its card shows (its pull request retargeted on GitHub: landing.retargeted), else its base
+        if t["merge_by"] == "person" and (h := getattr(args, "head", None) or t.get("head")):
+            t["landing_accepted"] = {"head": h, "base": landing.retargeted(t, h) or landing.base_of(t)}
         if not wt:
             # Worked in the folder itself: nothing to merge.
             finish(s, t)

@@ -1340,6 +1340,10 @@ class LandingDecisionStaysAnswerable(Base):
     def setUp(self):
         super().setUp()
         self.settings({})   # nothing set: Shepherdr's own defaults (Merge: Your Assistant decides)
+        from shepherdr_task import agents
+        live = mock.patch.object(agents, "live_agents", lambda key: [])   # its agents, as hc would list them
+        live.start()
+        self.addCleanup(live.stop)
 
     def track(self, v, wrote=False):
         """The news pass's wait tracking (news.news_pass -> wait_record.track) between the request and its answer."""
@@ -1446,13 +1450,83 @@ class LandingDecisionStaysAnswerable(Base):
             self.land(ask["id"])
         told = ask_closed.assistant_line(self.store, self.task, self.task["ask_closed"][-1])
         self.assertIn("a release, so it waits for the developer's Accept", told)
-        self.task["state"] = "ready"
+        self.assertEqual(self.task["state"], "ready", "Ready for the developer's Accept, on its own")
         self.assertIsNone(landing.checks_done(self.store, self.task, v, "passed"), "nor on a later pass, Ready")
         self.assertEqual(self.task["ask"]["id"], ask["id"], "no new request")
         self.assertFalse(self.merge(a, v=v), "its Assistant's Merge never lands a release")
         self.assertEqual(self.task["waits_why"], f"{landing.BASE_MOVED} (main, now release).")
         self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD, "held before GitHub is read too")
         self.assertEqual(self.task["waits_why"], f"{landing.BASE_MOVED} (main, now release).", "the developer's, said so")
+
+    def accept(self, v):
+        """The developer's own Accept on the task's card (merge_gate.cmd_accept from their own shell), its pull request
+        read as v; the seams that aren't landing's, the merge's or the checks' quiet. -> whether GitHub was asked to
+        merge it."""
+        from shepherdr_task import (cutoff, feedback_page, issue_link, launch, merge_gate, merge_guard, queue_owed,
+                                    triage_fix)
+        calls = []
+
+        def gh(*args):
+            calls.append(args)
+            return True, "", ""
+        args = argparse.Namespace(id="SHEP-1", folder=None, json=False, head=None, base=None, on_hold=None,
+                                  by_agent=False)
+        quiet = [(issue_link, "merge_hold", None), (queue_owed, "hold", None), (triage_fix, "queue_hold", None),
+                 (triage_fix, "merge_hold", None), (vision_hold, "merge_hold", None), (vision_hold, "refused", None),
+                 (vision_hold, "offer", None), (landing, "write", None), (launch, "caller_labels", lambda: {}),
+                 (feedback_page, "in_agent_terminal", lambda *a: False),
+                 (merge_gate, "open_store", lambda args, **k: contextlib.nullcontext(self.store)),
+                 (merge_gate, "live_agents", lambda key: []), (merge_gate, "say", None),
+                 (merge_gate, "finish", lambda s, t, **k: t.update(state="done")),
+                 (merge_gate, "pr_view", lambda t: v), (merge_gate, "gh", gh), (merge_gate, "merge_method", lambda r: "--squash"),
+                 (merge_gate, "expected_checks", lambda *x: None), (merge_guard, "read", lambda s, t, v: v),
+                 (cutoff, "read", lambda s, t, v, **k: v)]
+        with contextlib.ExitStack() as stack:
+            for obj, name, value in quiet:
+                stack.enter_context(mock.patch.object(obj, name, value or (lambda *x, **k: None)))
+            stack.enter_context(mock.patch("shepherdr_task.main_breaks.hold", lambda *x, **k: None))
+            stack.enter_context(contextlib.suppress(SystemExit))   # a hold says why and exits 1, as at their shell
+            merge_gate.cmd_accept(args)
+        return any(c[:2] == ("pr", "merge") for c in calls)
+
+    def retargeted_is_the_developers(self, ask):
+        """The tick's read of a Working task's pull request, GitHub showing it into release while its Assistant decides it
+        for main: Ready for the developer's Accept, which lands it there, and only there."""
+        from shepherdr_task import wait_record
+        a = ask["landing"]
+        self.assertEqual(self.task["state"], "running", "Working while its Assistant decides")
+        v = {"state": "OPEN", "headRefOid": a, "baseRefName": "release", "mergeable": "MERGEABLE",
+             "mergeStateStatus": "CLEAN",
+             "statusCheckRollup": [{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
+        self.task["pr"].update(checks="passed", checks_at={"head": a})
+        self.assertIsNone(landing.checks_done(self.store, self.task, v, "passed"))
+        self.assertEqual(ask["outcome"]["how"], "retargeted")
+        self.assertIsNone(wait_record.open_ask(self.task))
+        self.assertEqual(self.task["state"], "ready", "its card is up: Accept is the developer's to give")
+        self.assertNotIn("review_out", self.task)
+        self.assertNotEqual((self.task.get("progress") or {}).get("text"), landing.DECIDING, "nothing decides it now")
+        self.assertEqual(self.task["waits_why"], f"{landing.BASE_MOVED} (main, now release).", "its card says why")
+        self.assertFalse(self.merge(a, v=v), "Herdr's own merge never lands it")
+        self.assertIsNone(landing.checks_done(self.store, self.task, v, "passed"), "nothing asked on the next pass")
+        self.assertEqual(self.task["state"], "ready")
+        # its pull request moved again before the Accept's merge: what the card showed isn't what would merge
+        elsewhere = {**v, "baseRefName": "staging"}
+        self.assertFalse(self.accept(elsewhere), "an Accept for release never merges into staging")
+        self.assertIn("now staging", self.task["waits_why"])
+        self.assertEqual(self.task["state"], "ready", "a hold, never a failure sent to its worker")
+        self.assertNotIn("merge_failed", self.task)
+        self.assertTrue(self.accept(v), "the developer's Accept lands it, into the branch its card shows")
+        self.assertEqual(self.task["landing_accepted"], {"head": a, "base": "release"})
+
+    def test_a_retargeted_pull_request_goes_to_the_developer_whose_accept_lands_it(self):
+        self.retargeted_is_the_developers(self.asked())
+
+    def test_a_retargeted_review_request_goes_to_the_developer_too(self):
+        self.settings({"merge": "checks"})   # Merge on its own; When review isn't fully green: Your Assistant decides
+        self.round(MUST)
+        self.ready()
+        self.assertTrue(self.task.get("review_out"), "ready refused: its Assistant decides first")
+        self.retargeted_is_the_developers(self.task["ask"])
 
     def test_a_review_request_withdrawn_is_asked_again_through_its_own_route(self):
         self.settings({"merge": "checks"})   # Merge on its own; When review isn't fully green: Your Assistant decides
@@ -1477,6 +1551,25 @@ class LandingDecisionStaysAnswerable(Base):
         self.assertEqual(ask["outcome"]["how"], "withdrawn", "the old commit's request is over")
         again = self.checks("passed")
         self.assertEqual(again["landing"], b)
+        self.land(again["id"])
+        self.assertEqual(landing.decision(self.store, self.task, b)["answer"], "merge")
+
+    def test_a_tests_only_commit_is_a_new_merge_request_too(self):
+        """Merge's request says its commit's checks: one that only adds a test is asked again once its own checks
+        finish, never carried over (When review isn't fully green's is: AskedOnce)."""
+        ask = self.asked()
+        os.makedirs(os.path.join(self.wt, "tests"), exist_ok=True)
+        with open(os.path.join(self.wt, "tests", "login.test.js"), "w") as f:
+            f.write("the test\n")
+        self.git(self.wt, "add", "-A")
+        self.git(self.wt, "commit", "-q", "-m", "the test")
+        b = self.hand_in()
+        self.assertIsNone(self.checks("running"), "its new checks still run: nothing asked yet")
+        self.assertEqual(ask["outcome"]["how"], "withdrawn", "the old commit's request is over")
+        with self.assertRaises(Fail):
+            self.land(ask["id"])
+        again = self.checks("passed")
+        self.assertEqual((again["landing"], again["checks_word"]), (b, "passed"))
         self.land(again["id"])
         self.assertEqual(landing.decision(self.store, self.task, b)["answer"], "merge")
 
