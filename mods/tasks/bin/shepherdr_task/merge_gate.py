@@ -235,7 +235,9 @@ def merge_failed(s, t, why, args=None):
     msg = (f"Task {s.name(t)} couldn't be merged: {why}\n" + (f"{collision_words(c, s, t)}\n" if c else "") +
            f"Fix it in {wt}: for conflicts, rebase {br} onto {c['ref'] if c else base} (or merge it in) and resolve them; for failing "
            f"checks, find out why and fix them. Run the checks, commit, then run `shepherdr-task ready {t['id']} --folder "
-           f"{shlex.quote(main)}` to hand it in again" + (": the merge already asked for then goes through by itself." if t.get("merge_asked") else "."))
+           f"{shlex.quote(main)}` to hand it in again" + (   # #882: an Accept covers only its own commit (hand_in.finalize)
+               ": the person accepts the new commit on its card." if t.get("landing_accepted") else
+               ": the merge already asked for then goes through by itself." if t.get("merge_asked") else "."))
     t["fix_requested"] = t["handed_at"] = now()
     s.dirty = True
     try:
@@ -628,10 +630,14 @@ def cmd_accept(args):
         t = s.find(args.id)
         if t["state"] != "ready":
             raise Fail(f"{s.name(t)} isn't ready ({t['state']}); only a Ready task can be accepted.")
-        if landing.card_moved(t, args):   # dmalis/shepherdr#882: the record checked again under the lock it is saved under
-            raise Fail(f"{s.name(t)} isn't accepted. {landing.card_moved(t, args)}")
-        t.pop("attention", None)
         wt = t.get("worktree") if t.get("mode") == "worktree" else None
+        # dmalis/shepherdr#882: the record checked again under the lock it is saved under, with the pull request Accept
+        # finds now (its agent opened it, ready never knew) on record first: kept when it refuses (Stale), for its card
+        wt and not t.get("pr") and own_open_pr(s, t)
+        if landing.card_moved(t, args):
+            from .overrides import Stale
+            raise Stale(f"{s.name(t)} isn't accepted. {landing.card_moved(t, args)}")
+        t.pop("attention", None)
         t["accepted_at"] = now()
         s.dirty = True
         # dmalis/shepherdr#730: who accepted (its landing record says), and the commit the person accepted: kept, so a
@@ -644,7 +650,7 @@ def cmd_accept(args):
         if not wt:
             # Worked in the folder itself: nothing to merge.
             finish(s, t)
-        elif t.get("pr") or own_open_pr(s, t):
+        elif t.get("pr"):
             how = "github"
             t["merge_asked"] = now()  # SHEP-320: as cmd_merge
             vision_hold.offer(t, getattr(args, "head", None), getattr(args, "base", None))

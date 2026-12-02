@@ -1606,12 +1606,14 @@ class TaskFlow(unittest.TestCase):
 
     def test_ready_takes_its_pull_request_out_of_the_merge_queue_to_push(self):
         """#1215: GitHub locks a branch while its pull request sits in the merge queue (here: the remote refuses pushes
-        while it is queued). Ready takes it out first, pushes, and it goes back in once its checks pass."""
+        while it is queued). Ready takes it out first, pushes, and it goes back in once its checks pass when the
+        person's Merge put it there. Changed on purpose by #882: when their Accept did, the pushed commit is a new one
+        their Accept never covered, so it waits for their Accept of it, its card saying so."""
         import shepherdr_task.github as github
         wt, remote = self.task["worktree"], os.path.join(self.root, "remote.git")
         self.git(self.root, "init", "-q", "--bare", remote)
         self.git(self.main, "remote", "add", "origin", remote)
-        self.commit(wt, "work", "a.txt")
+        queued_at = self.commit(wt, "work", "a.txt")
         self.git(wt, "push", "-q", "origin", "task/1")
         queued = os.path.join(self.root, "queued")
         open(queued, "w").close()
@@ -1653,6 +1655,13 @@ class TaskFlow(unittest.TestCase):
         self.task.pop("auto_merge")
         self.commands.finalize(self.store, self.task)
         self.assertNotIn("auto_merge", self.task)
+        # the person's Accept put it in the queue (its record: the commit queued then): never back in on its word
+        self.task.update(dequeued=1, head=tip, landing_accepted={"head": queued_at, "base": "main"})
+        msg = self.commands.finalize(self.store, self.task)
+        self.assertNotIn("auto_merge", self.task)
+        self.assertNotIn("goes back in", msg)
+        self.assertEqual(self.task["waits_why"], f"Waits for you to merge it: your Accept was for commit {queued_at[:7]}, "
+                                                 f"and it is at {tip[:7]} now.")
 
     def test_a_queue_that_refuses_to_let_go_is_said(self):
         """#1215: GitHub refusing the dequeue: ready says why it couldn't push, nothing pushed."""
@@ -4098,8 +4107,9 @@ class ReadyAndPrFlow(unittest.TestCase):
 
 class ParallelCollisions(unittest.TestCase):
     """SHEP-320: tasks run in parallel, also on the same lines; a merge collision goes back to the later task's agent
-    fast, naming the files and the task that merged first, the card says why in one line, and the merge already asked
-    for goes through by itself once fixed. A real throwaway origin, clone and worktrees; gh and hc are faked."""
+    fast, naming the files and the task that merged first, the card says why in one line, and once fixed it is Ready
+    again in its place, its new commit the person's to accept (#882: an Accept covers only the commit it was given on).
+    A real throwaway origin, clone and worktrees; gh and hc are faked."""
 
     def setUp(self):
         from unittest import mock
@@ -4219,9 +4229,12 @@ class ParallelCollisions(unittest.TestCase):
         self.commands.cmd_ready(self.ready_args(n=3))
         self.assertEqual(self.said[-1][2], "SHEP-3 is ready.")
 
-    def test_a_merge_that_collides_goes_back_named_and_merges_without_a_second_ask(self):
+    def test_a_merge_that_collides_goes_back_named_and_its_fix_asks_for_its_own_accept(self):
+        """Changed on purpose by #882 (was: ..._merges_without_a_second_ask): the person's Accept was for the commit
+        that collided; the fix is a new commit, which their Accept never covered, so its card asks again and says so."""
         a, b = self.task(1, "A"), self.task(2, "B", state="ready")
         b["pr"] = {"number": 12, "repo": "o/r", "checked": 5, "url": "https://github.example/o/r/pull/12"}
+        b["head"] = collided = self.git(b["worktree"], "rev-parse", "HEAD").strip()
         self.merge_first(a)
         conflict = {"state": "OPEN", "mergeable": "CONFLICTING", "statusCheckRollup": [], "headRefOid": "abc"}
         self.patch(self.commands, "pr_view", lambda t: conflict)
@@ -4234,17 +4247,24 @@ class ParallelCollisions(unittest.TestCase):
         self.assertEqual(b["merge_failed"], "Conflicts with main after \"Task 1\" merged: its agent is rebasing")
         self.assertIn("Files that collide with origin/main: app.txt.", self.told[-1])
         self.assertIn("rebase task/2 onto origin/main", self.told[-1])
-        self.assertIn("the merge already asked for then goes through by itself", self.told[-1])
-        self.assertTrue(b["merge_asked"])
-        # fixed and handed in again: Settings say ask first, yet the merge it already had goes through once checks pass
+        self.assertIn("hand it in again: the person accepts the new commit on its card.", self.told[-1])
+        self.assertEqual(b["landing_accepted"]["head"], collided)
+        # fixed (a new commit) and handed in again: Settings say ask first, so it waits for the person's Accept of the
+        # fix, its card saying their Accept was for the commit that collided
         self.patch(self.commands, "github", lambda s: "o/r")
         self.patch(self.commands, "pr_open", lambda s, t, repo, summary: t["pr"])
         self.patch(self.commands, "merge_policy", lambda s, t: "ask")
+        self.write(b["worktree"], "app.txt", "title\nA and B\nend\n")
+        self.commit(b["worktree"], "the conflict resolved")
+        b["head"] = fix = self.git(b["worktree"], "rev-parse", "HEAD").strip()
         msg = self.commands.finalize(self.store, b)
-        self.assertEqual((b["state"], b["auto_merge"]), ("ready", "checks"))
-        self.assertIn("The person already asked to merge it: it merges by itself once its checks pass.", msg)
+        self.assertEqual(b["state"], "ready")
+        self.assertNotIn("auto_merge", b)
+        self.assertNotIn("already asked to merge it", msg)
+        self.assertNotIn("merge_asked", b)
+        self.assertEqual(b["waits_why"], f"Waits for you to merge it: your Accept was for commit {collided[:7]}, and it is "
+                                         f"at {fix[:7]} now.")
         # a task never asked to merge still waits for the person
-        b.pop("merge_asked")
         msg = self.commands.finalize(self.store, b)
         self.assertNotIn("auto_merge", b)
         self.assertIn("The person marks it as done on its card", msg)

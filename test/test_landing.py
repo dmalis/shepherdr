@@ -1390,9 +1390,9 @@ class LandingDecisionStaysAnswerable(Base):
                 mock.patch.object(asks, "worker_of", lambda s, t: None):
             asks.cmd_answer(args)
 
-    def scheduler(self, rows=(), unknown=False):
+    def scheduler(self, rows=(), unknown=False, auto="checks"):
         """One pass of the scheduler (tick.tick_turn) over this Ready task, Merge on its own once checks pass, its pull
-        request read with rows as its checks (unknown: GitHub couldn't list them). The seams that aren't landing's,
+        request read with rows as its checks (unknown: GitHub couldn't list them); auto: its auto_merge (None: as it is). The seams that aren't landing's,
         the merge's or the checks' are quiet. -> (whether GitHub was asked to merge it, what went to its worker)."""
         from shepherdr_task import (after_merge, cutoff, issue_link, merge_gate, merge_guard, queue_owed, tick,
                                     triage_fix)
@@ -1401,7 +1401,7 @@ class LandingDecisionStaysAnswerable(Base):
         gh = github_as(lambda: v, calls)
         v = {"state": "OPEN", "headRefOid": self.task["head"], "baseRefName": "main", "mergeable": "MERGEABLE",
              "mergeStateStatus": "CLEAN", "statusCheckRollup": list(rows), **({"checks_unknown": True} if unknown else {})}
-        self.task["auto_merge"] = "checks"
+        self.task.update(auto_merge=auto) if auto else None
         quiet = [(issue_link, "merge_hold", None), (queue_owed, "hold", None), (triage_fix, "queue_hold", None),
                  (triage_fix, "merge_hold", None), (vision_hold, "merge_hold", None), (landing, "write", None),
                  (after_merge, "unstick", None), (tick, "back_pass", None), (tick, "due_pass", None),
@@ -1771,20 +1771,29 @@ class OneApprovalRecord(Base):
 
     def test_a_failed_accept_never_lets_a_later_commit_through_a_policy_that_waits(self):
         """The other side: a's Accept is no yes for b either, when b's own policy waits for the developer: ready's hand-in
-        (hand_in.finalize) never carries a's ask over to b, and the scheduler never merges b."""
-        self.settings({"merge": "ask"})   # Merge: Ask the developer first
-        self.round(NONE)
-        a = self.handed_in("ask")
-        self.assertTrue(self.refused_merge(a))
-        self.assertTrue(self.task.get("merge_asked"), "a's Accept asked for a merge")
-        b = self.round(NONE, "the conflict resolved")
-        self.assertIsNone(self.ready())
-        said = self.finalized()
-        self.assertNotIn("already asked to merge it", said)
-        self.assertNotIn("auto_merge", self.task)
-        self.assertNotIn("merge_asked", self.task, "a's ask expired with b's hand-in")
-        self.assertFalse(landing.accepted(self.task, b), "a's Accept is not b's")
-        self.assertEqual(landing.card(self.task), {"head": b, "into": "main"}, "its card asks again, for b")
+        (hand_in.finalize) never carries a's ask over to b, and the scheduler never merges b. A task started before the
+        landing policy too."""
+        for older in (False, True):
+            with self.subTest(older=older):
+                self.setUp()
+                self.settings({"merge": "ask"})   # Merge: Ask the developer first
+                self.round(NONE)
+                a = self.handed_in("ask")
+                self.task.pop("landing_v") if older else None
+                self.assertTrue(self.refused_merge(a))
+                self.assertTrue(self.task.get("merge_asked"), "a's Accept asked for a merge")
+                b = self.round(NONE, "the conflict resolved")
+                self.assertIsNone(self.ready())
+                said = self.finalized()
+                self.assertNotIn("already asked to merge it", said)
+                self.assertNotIn("auto_merge", self.task)
+                self.assertNotIn("merge_asked", self.task, "a's ask expired with b's hand-in")
+                self.assertFalse(landing.accepted(self.task, b), "a's Accept is not b's")
+                self.assertEqual(landing.card(self.task), {"head": b, "into": "main"}, "its card asks again, for b")
+                self.assertEqual(self.task["waits_why"], f"Waits for you to merge it: your Accept was for commit {a[:7]}, "
+                                                         f"and it is at {b[:7]} now.")
+                self.assertEqual(self.scheduler([{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}],
+                                                auto=None), (False, []), "b waits for its own Accept")
 
     def finalized(self):
         """ready's hand-in (hand_in.finalize, as commands.cmd_ready ends it), its pull request #7 already open: its words."""
@@ -1870,6 +1879,39 @@ class OneApprovalRecord(Base):
         self.assertFalse(self.accept(self.view(a, "release"), commit=a, into="main", card=True))
         self.assertEqual(self.task["waits_why"], f"{landing.BASE_MOVED} (main, now release).")
         self.assertEqual(landing.card(self.task), {"head": a, "into": "release"})
+
+    def test_an_older_tasks_accept_never_merges_a_commit_pushed_outside_shepherdr(self):
+        """A task started before the landing policy, its pull request pushed to b outside Shepherdr (Shepherdr still
+        knows a): the card's Accept of a into main never merges b."""
+        self.settings({"merge": "ask"})
+        self.round(NONE)
+        a = self.handed_in("ask")
+        self.task.pop("landing_v", None)
+        b = "b" * 40   # GitHub's head now: pushed from elsewhere
+        self.assertFalse(self.accept(self.view(b), commit=a, into="main", card=True), "no merge of b")
+        self.assertEqual(self.task["state"], "ready")
+        self.assertNotIn("landing_accepted", self.task, "a's Accept is not b's")
+        self.assertTrue(self.task["waits_why"].startswith("Waits for your Accept"), self.task.get("waits_why"))
+
+    def test_an_old_cards_accept_is_refused_when_accept_finds_its_pull_request(self):
+        """No pull request on record (its agent opened it, ready never knew): Accept finds it (merge_gate.own_open_pr).
+        An Accept from the app that names no record is checked against the record once it is found: nothing accepted,
+        and the pull request is kept, so its card shows it."""
+        from shepherdr_task import merge_gate
+        self.settings({"merge": "ask"})
+        self.round(NONE)
+        b = self.handed_in("ask")
+        pr = self.task.pop("pr")
+        found = {"number": pr["number"], "url": pr["url"], "headRefOid": b}
+        with mock.patch.object(merge_gate, "github", lambda s: pr["repo"]), \
+                mock.patch.object(merge_gate, "pr_for_branch", lambda t, repo, strict=False: found), \
+                mock.patch.object(merge_gate, "branch_tip", lambda s, t: b), self.assertRaises(Fail) as e:
+            self.accept(self.view(b), card=True)
+        self.assertIn(f"it is commit {b[:7]} into main now: nothing accepted", str(e.exception))
+        self.assertNotIn("landing_accepted", self.task)
+        self.assertNotIn("merge_asked", self.task)
+        self.assertEqual(self.task["pr"]["number"], pr["number"], "the pull request it found is kept")
+        self.assertEqual(landing.card(self.task), {"head": b, "into": "main"}, "its card shows the record now")
 
     def test_the_merge_call_refuses_a_destination_github_changed_after_the_last_read(self):
         self.settings({"merge": "ask"})

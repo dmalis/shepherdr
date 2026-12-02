@@ -281,9 +281,14 @@ the commit, and the branch it merges into, the #730 hold's `landing_shown` when 
 - **An Accept binds only its own head.** An Accept kept from another commit (its merge failed, the task went back to
   its worker) is dropped at the next merge pass (`view_hold`): no yes for the new commit, and no hold on it either;
   the new commit's own Merge decides it. Ready's hand-in drops the earlier Accept's ask too (`merge_asked`,
-  `dequeued`, hand_in.finalize): under Ask me the new commit waits for its own Accept, never "already asked to
-  merge it". A task from before the landing policy keeps its head checks (merge_gate's), and gets the branch one:
-  an Accept given for main never merges into the branch GitHub retargeted it to.
+  `dequeued`, hand_in.finalize): under Ask me the new commit waits for its own Accept, its card saying "your Accept
+  was for commit A, and it is at B now", never "already asked to merge it". Changed on purpose: SHEP-320's fix of a
+  collision and #1215's push out of the merge queue used to merge on the earlier Accept; they keep the task's place
+  (Ready again, pushed, no collision), never the Accept. The Merge button's ask keeps no record and still carries.
+  Every task, older ones too, compares both the commit and the branch of its Accept with GitHub's.
+- **Accept finds a pull request before it checks the card.** One its agent opened that ready never knew
+  (`own_open_pr`) is recorded first, so an app's Accept that names no record is refused for it too, and the pull
+  request is kept for its card (`overrides.Stale` saves the list).
 - **The merge call pins the head and checks the base.** GitHub's merge (`PUT /pulls/{n}/merge`, `gh pr merge
   --match-head-commit`) pins only the head (`sha`). There is no parameter for the destination. So
   `github_port.GhCli.merge(base=)` reads the destination again right before the call, and one that changed is not

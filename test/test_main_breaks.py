@@ -666,9 +666,15 @@ class OnlyTheAccept(Base):
         self.assertNotIn("Accept", err)
 
     def test_an_accept_of_another_commit_waits(self):
+        """#882: it waits for the person's Accept of the commit it is at, before main's colour is even read (landing's
+        approval record holds it for any task, older ones too): no merge, no red merge on their word"""
         self.main_commit("broken", run("check", "FAILURE", 7))
         self.accept(head="0" * 40)   # accepted at an older commit: the one being merged isn't the person's
-        self.held(accept=True)
+        ok, err, held = self.merge(accept=True)
+        self.assertTrue(held, err)
+        self.assertTrue(err.startswith("Waits for your Accept"), err)
+        self.assertEqual(self.gh.merges(), [])
+        self.assertNotIn("red_merge", self.task)
 
     def test_no_task_grants_it_itself(self):
         """The fix-forward mark of the earlier draft is gone: a task's own fields grant nothing, and add refuses the flag"""

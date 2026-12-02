@@ -1565,9 +1565,8 @@ def view_hold(t, v, accept=False, s=None):
     commit on GitHub (baseRefOid) moved under its decision in what it touches. -> the wait's words, or None."""
     if not isinstance(v, dict):
         return None
-    # #882: an older task's Accept is compared with GitHub's branch too (its head as before: merge_gate's head checks)
-    a = t.get("landing_accepted") if isinstance(t.get("landing_accepted"), dict) else {}
-    into, to, at = retarget(t, v), v.get("baseRefName"), v.get("headRefOid") if new(t) else None
+    a = t.get("landing_accepted") if isinstance(t.get("landing_accepted"), dict) else {}   # #882: an older task's too
+    into, to, at = retarget(t, v), v.get("baseRefName"), v.get("headRefOid")
     if a and not accept and at and a.get("head") != at:
         # dmalis/shepherdr#882: an Accept binds only its own head. One of another commit (a merge that failed, an
         # earlier hand-in) is no yes for this one, nor a hold on it: dropped, and this commit's own policy decides
