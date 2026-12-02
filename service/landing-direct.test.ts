@@ -49,11 +49,43 @@ test("only the card's own answers, words where they are needed; a refusal is sai
   } finally { spy.mockRestore(); }
 });
 
-test("a landing handed up before its Assistant stopped: answered, then its hand-up taken back, only while it is that question", async () => {
-  const { ran, spy } = spawned("{}");
+// a fake shepherdr-task that answers each call in turn: [stdout, exit code]
+const answering = (...outs: [string, number][]) => {
+  const ran: string[][] = [];
+  const spy = spyOn(Bun, "spawn").mockImplementation(((argv: string[]) => {
+    ran.push(argv);
+    const [out, code] = outs.shift() ?? ["{}", 0];
+    return { stdout: new Blob([out]).stream(), stderr: new Blob([]).stream(), exited: Promise.resolve(code) } as any;
+  }) as any);
+  return { ran, spy, calls: () => ran.filter((a) => a[0] === "shepherdr-task").map((a) => a.slice(1, 7)) };
+};
+const group = () => {
+  const c = compat();
+  c.taskOf = (id: string) => (["AGEN-11", "AGEN-12"].includes(id) ? { ref: id, folder: "/srv/agen", machine: null } : null);
+  return c;
+};
+const landUp = (b: object = {}) => act({ terminals: new Map() } as any, { type: "task-land", chat: "AGEN-11/worker", wait: "bd11aa", how: "merge", up: ["AGEN-11", "AGEN-12"], ...b }, group());
+const ANSWER = ["answer", "AGEN-11", "--wait", "bd11aa", "--land", "merge"];
+const settle = (id: string) => ["alert", "--task", id, "--settled", "--wait", "bd11aa"];
+
+test("a landing handed up before its Assistant stopped: answered, then its hand-up taken back on every task it holds", async () => {
+  const f = answering();
+  try { expect(await landUp()).toEqual({ ok: true }); } finally { f.spy.mockRestore(); }
+  expect(f.calls()).toEqual([ANSWER, settle("AGEN-11"), settle("AGEN-12")]);
+});
+
+test("its hand-up not taken back (busy): said, and the same pick again takes it back instead of stopping at 'answered already'", async () => {
+  const busy: [string, number] = [JSON.stringify({ error: "The task list is busy: try again." }), 1];
+  let f = answering(["{}", 0], ["{}", 0], busy);
   try {
-    expect(await land({ how: "merge", up: true })).toEqual({ ok: true });
-  } finally { spy.mockRestore(); }
-  const calls = ran.filter((a) => a[0] === "shepherdr-task").map((a) => a.slice(1, 7));
-  expect(calls).toEqual([["answer", "AGEN-11", "--wait", "bd11aa", "--land", "merge"], ["alert", "--task", "AGEN-11", "--settled", "--wait", "bd11aa"]]);
+    expect(await landUp()).toEqual({ ok: false, error: "Answered, but its hand-up is still up on AGEN-12: try again." });
+  } finally { f.spy.mockRestore(); }
+  f = answering([JSON.stringify({ error: "That wait on Doc links is answered already: nothing sent again." }), 1]);
+  try { expect(await landUp()).toEqual({ ok: true }); } finally { f.spy.mockRestore(); }
+  expect(f.calls()).toEqual([ANSWER, settle("AGEN-11"), settle("AGEN-12")]);
+  // not handed up: answered already stays a no, said on the card
+  f = answering([JSON.stringify({ error: "That wait on Doc links is answered already: nothing sent again." }), 1]);
+  try {
+    expect(await landUp({ up: undefined })).toEqual({ ok: false, error: "That wait on Doc links is answered already: nothing sent again." });
+  } finally { f.spy.mockRestore(); }
 });

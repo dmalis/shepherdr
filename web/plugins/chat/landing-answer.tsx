@@ -7,7 +7,7 @@
 //   task's wait itself (the service's task-land, `answer --land`), never a draft to the stopped Shepherdr. Merge goes
 //   at once; a choice that takes words (the finding, the fix, why) opens a one-line box first, as a question card's
 //   "Other…" does (cards.tsx OtherBox: Enter sends, Escape cancels).
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { attempt, go } from '@client/kernel.ts'
 import { focusBox } from '@client/commands.ts'
 import { press, waiting } from '@client/pending.ts'
@@ -36,7 +36,7 @@ export function landingPlace(snap: Snapshot, task: string | undefined) {
 
 /** the landing's choices as chips: answered straight on the task's wait while its Shepherdr isn't running, else each
  *  opens its space's Shepherdr chat with that answer drafted */
-export function LandingAnswer({ snap, task, wait, choices, up }: { snap: Snapshot; task: string | undefined; wait: string; choices: string[]; up?: true }) {
+export function LandingAnswer({ snap, task, wait, choices, up }: { snap: Snapshot; task: string | undefined; wait: string; choices: string[]; up?: string[] }) {
   const at = landingPlace(snap, task)
   if (!at || !choices.length) return null
   if (assistantDown(snap, at.p.id)) return <LandDirect t={at.t} wait={wait} choices={choices} up={up} />
@@ -64,22 +64,24 @@ export function LandingAnswer({ snap, task, wait, choices, up }: { snap: Snapsho
 }
 
 /** the person's own landing answer, straight to the task's wait (the service's task-land); up: that wait was handed
- *  up, so the service takes the hand-up back once it is answered */
-export const landRun = (t: Pick<Task, 'id'>, wait: string, how: string, words?: string, up?: true) => () =>
+ *  up, holding these tasks, so the service takes the hand-up back on each once it is answered (and again on a retry) */
+export const landRun = (t: Pick<Task, 'id'>, wait: string, how: string, words?: string, up?: string[]) => () =>
   attempt({ type: 'task-land', chat: `${t.id}/worker`, wait, how, ...(words ? { words } : {}), ...(up ? { up } : {}) })
 
-function LandDirect({ t, wait, choices, up }: { t: Task; wait: string; choices: string[]; up?: true }) {
+function LandDirect({ t, wait, choices, up }: { t: Task; wait: string; choices: string[]; up?: string[] }) {
   const acts = useCardActs(`landing:${wait}`, wait)
   const [open, setOpen] = useState<string | null>(null)
   const [words, setWords] = useState('')
+  const input = useRef<HTMLInputElement>(null)
   const busy = waiting(acts.now)
   const which = open ? LANDING_HOW[open] : undefined
   const send = () => landRun(t, wait, which!.how, words.trim(), up)
-  // Cancel and Escape: back to the choices, focus on the one opened (as a menu's Escape returns to its button)
+  // Cancel and Escape: back to the choices, focus on the one opened (as a menu's Escape returns to its button), looked
+  // up only in this answer's own place (its tray row or its card), never the same choice elsewhere on the page
   const cancel = () => {
-    const c = open
+    const c = open, here = input.current?.closest('.qtray-p, .card')
     setOpen(null)
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-land="${CSS.escape(`${wait} ${c ?? ''}`)}"]`)?.focus())
+    requestAnimationFrame(() => here?.querySelector<HTMLElement>(`[data-land="${CSS.escape(`${wait} ${c ?? ''}`)}"]`)?.focus())
   }
   return (
     <>
@@ -97,6 +99,7 @@ function LandDirect({ t, wait, choices, up }: { t: Task; wait: string; choices: 
       ) : (
         <div className="oth">
           <input
+            ref={input}
             className="inp"
             name="landing"
             aria-label={`${open}: ${which.words}`}

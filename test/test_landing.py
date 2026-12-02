@@ -854,7 +854,7 @@ class LandedOnItsCardWithShepherdrStopped(Base):
     answer goes to the task's worker, never to the stopped Assistant."""
     must_fix_used = ShepherdrDecides.must_fix_used
 
-    def land(self, how, words):
+    def land(self, how, words, ok=True):
         from shepherdr_task import asks, cli, feedback_page, launch
         told = []
         argv = ["shepherdr-task", "answer", "SHEP-1", "--wait", self.task["ask"]["id"], "--land", how, f" {words}",
@@ -868,7 +868,10 @@ class LandedOnItsCardWithShepherdrStopped(Base):
                 mock.patch.object(asks, "say", lambda *x, **k: told.append(x)), \
                 mock.patch.object(asks, "worker_of", lambda s, t: None):
             code = cli.main()
-        self.assertIn(code, (0, None), out.getvalue())
+        if ok:
+            self.assertIn(code, (0, None), out.getvalue())
+        else:
+            self.assertEqual(code, 1, out.getvalue())
         return out.getvalue()
 
     def test_a_targeted_fix_is_the_persons_with_its_words(self):
@@ -886,6 +889,11 @@ class LandedOnItsCardWithShepherdrStopped(Base):
         self.land("follow-up", "The stale comment in the refund rules")
         d = self.task["landing_decision"]
         self.assertEqual((d["answer"], d["by"]), ("follow_up", "person"))
+        # the same pick again (its hand-up not taken back the first time): "answered already", which the service's
+        # task-land reads as "answered: take the hand-up back" (service/landing-direct.test.ts)
+        again = self.land("follow-up", "The stale comment in the refund rules", ok=False)
+        self.assertIn("answered already", again)
+        self.assertEqual(self.task["landing_decision"], d, "nothing decided twice")
 
     def test_merge(self):
         self.must_fix_used()

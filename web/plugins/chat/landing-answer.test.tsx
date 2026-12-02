@@ -125,6 +125,6 @@ test("#883 round 3: a handed-up landing answered on its card takes the hand-up b
   const sent: unknown[] = []
   const was = globalThis.fetch
   globalThis.fetch = (async (_url: string, init: RequestInit) => (sent.push(JSON.parse(String(init.body))), new Response('{"ok":true}'))) as typeof fetch
-  try { expect(await landRun({ id: 'AGEN-11' }, 'bd11aa', 'merge', undefined, true)()).toBeNull() } finally { globalThis.fetch = was }
-  expect(sent).toEqual([{ type: 'task-land', chat: 'AGEN-11/worker', wait: 'bd11aa', how: 'merge', up: true }])
+  try { expect(await landRun({ id: 'AGEN-11' }, 'bd11aa', 'merge', undefined, ['AGEN-11', 'AGEN-12'])()).toBeNull() } finally { globalThis.fetch = was }
+  expect(sent).toEqual([{ type: 'task-land', chat: 'AGEN-11/worker', wait: 'bd11aa', how: 'merge', up: ['AGEN-11', 'AGEN-12'] }])
 })

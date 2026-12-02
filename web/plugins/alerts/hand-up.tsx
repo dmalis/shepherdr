@@ -198,7 +198,7 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
       <div className="card" data-card={`handup:${u.lead}`} data-ask="">
         <span className="t">{tierLabel('person', u.what)}</span>
         {u.why && <span>{u.why}</span>}
-        <LandingAnswer snap={snap} task={t.id} wait={u.lead} choices={land.choices!} up />
+        <LandingAnswer snap={snap} task={t.id} wait={u.lead} choices={land.choices!} up={a.tasks?.length ? a.tasks : [t.id]} />
       </div>
     )
   }

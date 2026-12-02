@@ -1016,12 +1016,24 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       if (!/^[0-9a-f]{6,32}$/.test(wait) || !Object.hasOwn(LAND_HOWS, how)) throw new Error("Not a choice this card offers.");
       const words = str(b.words ?? "", 1500).trim();
       if (LAND_HOWS[how] && !words) throw new Error(`Say ${LAND_HOWS[how]} first.`);
+      // up: the tasks its hand-up holds, when the wait was handed up before its Shepherdr stopped (the card's group)
+      const up = Array.isArray(b.up) ? b.up.filter((x: unknown): x is string => typeof x === "string" && !!x).slice(0, 50) : [];
       const r = await task(["answer", ref, "--wait", wait, "--land", how, ` ${words || "Merge"}`], folder, machine);
       let out: any = null;
       try { out = JSON.parse(r.stdout); } catch {}
-      if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't go through." };
-      // a wait handed up before its Shepherdr stopped: taken back now it is answered, only while it is that question
-      if (b.up === true) await task(["alert", "--task", ref, "--settled", "--wait", wait], folder, machine).catch(() => null);
+      const error = r.code !== 0 || out?.error ? out?.error || r.stderr.trim().split("\n").pop() || "It didn't go through." : null;
+      // the same pick again after its answer was saved but its hand-up wasn't taken back: that cleanup is tried again
+      if (error && !(up.length && /answered already/i.test(error))) return { ok: false, error };
+      // taken back on every task the hand-up holds, only while it is that question (--wait: a newer one stays up)
+      const left: string[] = [];
+      for (const id of up) {
+        const h = compat.taskOf(id);
+        const s = h ? await task(["alert", "--task", h.ref, "--settled", "--wait", wait], h.folder, h.machine).catch(() => null) : null;
+        let said: any = null;
+        try { said = s && JSON.parse(s.stdout); } catch {}
+        if (h && (!s || s.code !== 0 || said?.error)) left.push(id);
+      }
+      if (left.length) return { ok: false, error: `Answered, but its hand-up is still up on ${left.join(", ")}: try again.` };
       return { ok: true };
     }
     // dmalis/shepherdr#730: an On hold task's card, One more review round: the person's own round (review-more), as

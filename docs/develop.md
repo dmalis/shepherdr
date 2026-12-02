@@ -272,6 +272,7 @@ bun web/demo/still-check.ts        # a still page does no work while pictures wa
 bun web/demo/motion-check.ts       # nothing moves with the device's reduced motion or Settings' Motion › Reduced alone (the same)
 bun web/demo/swipe-check.ts        # a task row's swipe to the left with real touch: open, close, Archive and Undo (the same)
 bun web/demo/fit-check.ts          # every card, row and bubble in a chat fits its column at 320 and 390 px (the same)
+bun web/demo/landing-check.ts      # with Shepherdr stopped, a landing pick in the tray answers its task, never Shepherdr's chat (the same)
 bun web/demo/shots.ts --self-check # the proof-shots helper fails loudly on a bad path, a blank page or a crash (the same)
 for f in install.sh bin/shepherdr-browser bin/shepherdr-desktop hooks/*.sh service/restart.sh; do bash -n "$f"; done
 python3 -m unittest discover -s test
