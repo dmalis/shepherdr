@@ -166,24 +166,26 @@ def cmd_alert(args):
 BUSY = "Not saved: busy, try again. The task list is busy right now, so nothing was changed. Try again in a moment."
 
 
+def task_lists():
+    """Every task list here whose folder is still there, read without their locks: what is written is read again in
+    its own list's lock."""
+    from . import store
+    return [d for d in filter(store.is_task_list, map(store.read_list, store.store_files())) if os.path.isdir(d["folder"])]
+
+
 def holders(q):
-    """Every task, {ref: folder}, whose own record holds the question q (its lead) unsettled, on every task list here,
-    read without their locks: each is read again in its own lock before it is written. A task's own record is what
-    says it holds a question, so a list kept elsewhere that missed it (a busy retry, a save that failed, a record from
-    before lists were kept) never leaves it holding the question after a take-back."""
-    from . import hand_up, store
-    return {f"{d.get('prefix')}-{x['id']}": d["folder"] for d in filter(store.is_task_list, map(store.read_list, store.store_files()))
-            if os.path.isdir(d["folder"]) for x in hand_up.holding(d["tasks"], q)}
+    """Every task, {ref: folder}, whose own record holds the question q (its lead) unsettled, on every task list. A
+    task's own record is what says it holds a question, so a list kept elsewhere that missed it (a busy retry, a save
+    that failed, a record from before lists were kept) never leaves it holding the question after a take-back."""
+    from . import hand_up
+    return {f"{d.get('prefix')}-{x['id']}": d["folder"] for d in task_lists() for x in hand_up.holding(d["tasks"], q)}
 
 
-def lead_home(lead, places):
-    """The question's lead task, (ref, folder): of places ({ref: folder}), the one whose own wait is the lead, read
-    without its lock. Its list's lock is the question's: a hand-up and a take-back meet there. None: none of them (its
-    lead moved on)."""
-    for r, f in places.items():
-        with contextlib.suppress(Fail), open_store(argparse.Namespace(folder=f, id=r), write=False) as s:
-            if any(s.ref(t) == r and (t.get("wait") or {}).get("id") == lead for t in s.data["tasks"]):
-                return r, f
+def lead_home(lead):
+    """The question's lead task, (ref, folder): the task whose own wait is the lead, answered or not, on every task
+    list. Its list's lock is the question's: a hand-up and a take-back meet there, and a hand-up finds it answered
+    there. None: no task's wait is the lead any more (it moved on)."""
+    return next(((f"{d.get('prefix')}-{t['id']}", d["folder"]) for d in task_lists() for t in d["tasks"] if (t.get("wait") or {}).get("id") == lead), None)
 
 
 def in_list(s, folder, ref):
@@ -211,14 +213,14 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
             seen += [w for w in [hand_up.handable(t, wait)] if w]
     if not seen:
         return [], [], list(where), []
-    found = lead_home(lead := hand_up.lead_of(seen), {**where, **holders(lead)})
+    found = lead_home(lead := hand_up.lead_of(seen))
     home, handed, fresh, missed, kept = found or next(iter(where.items())), [], [], [], []   # none found: the first named's lock
     try:
         with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=STATUS_WAIT) as s:
             h = s.find(home[0]).get("wait") or {}
             if found and (h.get("id") != lead or (h.get("up") or {}).get("settled")):
                 raise Busy
-            had = (h.get("up") or {}).get("tasks") or {}
+            had = {**holders(lead), **((h.get("up") or {}).get("tasks") or {})}   # its tasks so far, also one its list missed
             for one, folder in where.items():
                 try:
                     with in_list(s, folder, one) as o:
@@ -253,10 +255,10 @@ def hand_up_settle(args, refs):
             at = one
             with open_store(argparse.Namespace(folder=args.folder, id=one), write=False) as s:
                 mine, up = {s.ref(t := s.find(one)): s.loc["folder"]}, hand_up.up_of(t, hand_up.waits_of(wait), settled=True)
-            if not up:
+            q = (up or {}).get("lead") or (t.get("wait") or {}).get("id")
+            if not (up or wait and q in hand_up.waits_of(wait)):   # a lead whose own save failed still takes it back
                 continue
-            q = up.get("lead") or t["wait"]["id"]
-            home = lead_home(q, {**mine, **holders(q)}) or next(iter(mine.items()))   # none: the named task's list
+            home = lead_home(q) or next(iter(mine.items()))   # none: the named task's list
             with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=STATUS_WAIT) as s:
                 lead = next((hand_up.up_of(x, {q}, settled=True) for x in s.data["tasks"] if s.ref(x) == home[0]), None) or {}
                 group = {**(lead.get("tasks") or {}), **holders(q), **mine, home[0]: home[1]}

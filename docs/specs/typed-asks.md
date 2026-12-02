@@ -147,8 +147,10 @@ Run by the Assistant, for a reply wait, typed or inferred. Under the task list's
   choose on it or `alert --settled` settles it, for every task it holds (settling one task of a card over several
   would hide its siblings' card, Codex round 3). `alert --settled` takes it back on every task that holds it, also a
   wait its own prompt paused, never on a list a caller read off Needs you (which shows a task with its own prompt under
-  that prompt). It works in the lock of the question's lead's list, where `alert --task` adds a task to it too, so a
-  task handed up meanwhile is in or finds its lead answered (#883's follow-up). There it reads who holds the question:
+  that prompt). It works in the lock of the question's lead's list (the task whose own wait is the lead, found on every
+  task list, answered or not), where `alert --task` adds a task to it too, so a task handed up meanwhile is in or finds
+  its lead answered and is refused as busy (#883's follow-up). A lead whose own save failed still takes its question
+  back by its wait's id. There it reads who holds the question:
   every task whose own record names its lead, unsettled, on every task list (a list kept elsewhere can miss one: a busy
   retry, a save that failed, a record from before), and every task its lead's record lists (`up.tasks`,
   `{ref: folder}`: a hand-up's write in progress is waited for, never missed). Each is taken back in its own list's
