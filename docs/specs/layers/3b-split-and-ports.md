@@ -246,7 +246,29 @@ those into the adapter when it is rebuilt, and until then there is one reading, 
 
 ## 7. What it adds, what it deletes, and the ratchet
 
-(Filled in with the measured counts when built; see "Measured" below.)
+**Measured** (`python3 test/ratchet.py`, the ceiling the layer started at: 99,305 code lines, 560 duplicated):
+99,304 code lines and 560 duplicated at the end, so the layer opens no allowance and `--write` lowers the ceiling by
+one. The pure moves cost nothing (a function moved is counted once in each tree); what the layer adds is the two ports
+(`github_port.py` 41 lines, `herdr_core_port.py` 87), the two tables (`tick.PASSES`, `automations.ROUND_AFTER`) and
+`service/snapshot.ts` (5). What it deletes, named:
+- `tick.guarded()`: one block for the fifteen `try / except Exception: report[...]` blocks of the tick, the folders'
+  turn and the queue's loop, and `base.later()`, the one lazy step that the tick and the round each had.
+- `automations.ended_step`, which repeated `tick.ended_pass`; `HcCore.read` and `MemoryCore.read`, with no caller.
+- Dead code that no test or caller reached: `feedback.gh_with_body`, `issue_link.inside_marks`, `triage.check_worked`,
+  `takeover.here_state`, `settings.repo_key`; and the imports no file used (browsers, launch, leftovers, machines, news,
+  overdue, queues, review_risk, scheduler, settings, store, tick, triage, triage_public).
+- A function-local `from . import x` repeated in a file, hoisted to the top of it where that makes no cycle
+  (channel_run, ghbudget, issue_link, launch_gate, news, overrides, queue_owed, ready_again, review_decide,
+  review_records, review_slots, schedule_gate, space_resume, triage*, vision_start). **Not done:** a *name* import
+  (`from .x import y`) is never hoisted: it makes a cycle, and the tests that patch a name at call time stop working.
+
+**Timing** (`python3 test/timing.py flows task-start check --runs 3 --idle 0`, this checkout, against layer 1's baseline in
+communication.md): task start seen 277 / 307 / 308 ms (p50 307; baseline 407 / 438), received 173 ms (baseline 267 / 294);
+check seen 63.4-63.6 s, received 63.3-63.4 s (baseline 71.2 / 72.3 s and 71.0 / 72.1 s). No flow is slower. Three runs
+each, so the p95 is the slowest of three.
+
+Outside the layer's area, and so named for the hand-in: the dead functions and unused imports above are in files this
+layer otherwise only reads.
 
 ## 8. Proof, as the plan asks
 
