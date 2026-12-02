@@ -213,6 +213,7 @@ def cmd_update(args):
 
 
 STARTING_S = 120   # a "running" outcome whose child never wrote its pid this long after: that child never started
+SETTLE_S = 40   # a dead runner's restart, inside the 60 s the pipeline gives --status (fork/sync channel.update_status)
 
 
 def child_alive(pid):
@@ -245,7 +246,7 @@ def settle_dead(root):
     dead = ("the install's runner ended before it finished (the machine restarted, or it was stopped)")
     u.update(state="failed", done_at=now_ms(), code=None, started=[], tail=f"{dead}. Starting its service and scheduler again.")
     _write(outcome_path(root), u)
-    started = start_both(root, wait=0)
+    started = start_both(root, wait=0, deadline=time.monotonic() + SETTLE_S)
     u.update(started=started, tail=f"{dead}. Then: " + "; ".join(started))
     _write(outcome_path(root), u)
     return u
@@ -267,31 +268,41 @@ def stop_both(root):
         subprocess.run(["hc", "kill", SCHEDULER], capture_output=True, env=env)
 
 
-def boot(root, env=None):
+def boot(root, env=None, deadline=None):
     """The channel's core started if it never was (core-start's checks), before its service needs it: -> words, or
     None when it was already."""
     from . import channel_core
     if channel_core.recorded(root):
         return None
     try:
-        return channel_core.start(root, env=child_env(root) if env is None else env)
+        return channel_core.start(root, env=child_env(root) if env is None else env, deadline=deadline)
     except layout.RootRefused as e:
         return f"its core didn't start: {e}"    # health says so too: the service answers without its core
 
 
-def start_both(root, wait=45):
+def start_both(root, wait=45, deadline=None):
     """Both started again, in the channel's own environment (child_env, also when --status settles a dead runner from
     another terminal): the core first if it was never booted, then the service (it connects only to its own core),
-    then the scheduler (channel_core.scheduler, once the core checks out; wait: how long to wait to see it run). ->
-    what was done, in words, as it happened."""
+    then the scheduler (channel_core.scheduler, once the core checks out; wait: how long to wait to see it run). Every
+    step ends by deadline (time.monotonic()) when one is given; a step with no time left is not tried, and says so.
+    -> what was done, in words, as it happened."""
     from . import channel_core
     ch = layout.CHANNELS[layout.marker(root)]
     env = child_env(root)
-    said = [w for w in [boot(root, env)] if w]
-    r = subprocess.run(["systemctl", "--user", "start", ch["unit"]], capture_output=True, text=True)
-    said.append("its service started" if r.returncode == 0
-                else f"its service didn't start ({(r.stderr or '').strip()[-200:] or f'exit {r.returncode}'})")
-    said.append(channel_core.scheduler(root, env, wait=wait)[1])
+    late = "not tried: the status check's time ran out"
+    said = [w for w in [boot(root, env, deadline)] if w]
+    if channel_core.left(deadline, 30) <= 0:
+        return said + [f"its service {late}", f"its scheduler {late}"]
+    try:
+        r = subprocess.run(["systemctl", "--user", "start", ch["unit"]], capture_output=True, text=True,
+                           timeout=channel_core.left(deadline, 30))
+        said.append("its service started" if r.returncode == 0
+                    else f"its service didn't start ({(r.stderr or '').strip()[-200:] or f'exit {r.returncode}'})")
+    except subprocess.TimeoutExpired:
+        said.append("its service didn't answer in time")
+    if channel_core.left(deadline, 1) <= 0:
+        return said + [f"its scheduler {late}"]
+    said.append(channel_core.scheduler(root, env, wait=wait, deadline=deadline)[1])
     return said
 
 

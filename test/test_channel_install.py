@@ -632,7 +632,8 @@ class Allow(Home):
         calls = []
         with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root}), \
                 mock.patch.object(channel_run, "start_both",
-                                  lambda r, wait=45: calls.append((r, wait, json.loads(read(channel_run.outcome_path(r)))["state"]))
+                                  lambda r, wait=45, deadline=None: calls.append((r, wait, deadline is not None,
+                                                                 json.loads(read(channel_run.outcome_path(r)))["state"]))
                                   or ["its service started", "its scheduler is running"]):
             channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1", "pid": gone.pid,
                                                                      "at": channel_run.now_ms()})
@@ -645,7 +646,7 @@ class Allow(Home):
             self.assertIn("its service started; its scheduler is running", u["tail"])   # what start_both said it did
             # failed is written before anything starts (a stalled restart can't leave "running"), and the restart
             # takes one look, never waiting
-            self.assertEqual(calls, [(self.root, 0, "failed")])
+            self.assertEqual(calls, [(self.root, 0, True, "failed")])
             # a live child is left alone
             channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1", "pid": os.getpid(),
                                                                      "at": channel_run.now_ms()})
@@ -757,7 +758,7 @@ class OwnCore(Home):
         caller = dict(self.env, HC_SESSION="shepherdr", SHEPHERDR_SESSION="shepherdr", HC_TERMINAL_ID="t9",
                       HC_TERMINAL_SOCKET=stable, **{layout.ROOT_VAR: self.root})
         seen = {}
-        def sched(root, env=None, home=None, wait=45):
+        def sched(root, env=None, home=None, wait=45, **k):
             seen.update(env)
             return False, "its scheduler didn't start: no room"
         with mock.patch.dict(os.environ, caller, clear=True), \
@@ -836,6 +837,62 @@ class OwnCore(Home):
         self.assertIn("busy", words)
         self.assertIn("Stable's live session", channel_core.scheduler(
             self.root, dict(self.env, SHEPHERDR_SESSION="shepherdr"), self.home, wait=0)[1])
+
+    def test_the_scheduler_check_is_stables_own(self):
+        """A channel's health asks the one check Stable's install health asks (shepherdr-task's scheduler.record): what
+        it says decides, with no second reader of the record."""
+        from shepherdr_task import channel_core, scheduler
+        self.fake_release({"running": True, "needed": True})
+        self.recorded("core-1")
+        asked = []
+        def record(path):
+            asked.append(path)
+            return {"hash": "h1", "pid": 4321, "mtime": None, "alive": True}
+        with mock.patch.object(scheduler, "record", record):
+            self.assertEqual(channel_core.scheduler(self.root, self.env, self.home, wait=0),
+                             (True, "its scheduler is running the release's code"))
+        self.assertEqual(asked, [self.r("store", ".scheduler.json")])
+        with mock.patch.object(scheduler, "record", lambda p: dict(record(p), alive=False)):
+            self.assertFalse(channel_core.scheduler(self.root, self.env, self.home, wait=0)[0])
+
+    def test_a_dead_runners_restart_ends_inside_the_status_limit(self):
+        """--status settling a dead runner: "failed" is written first, and every restart step ends inside SETTLE_S
+        (the pipeline gives --status 60 s), whatever hangs: a step with no time left says so instead of running."""
+        from shepherdr_task import channel_core, channel_run
+        self.recorded("core-1")
+        fake = self.p("fakebin")
+        os.makedirs(fake, exist_ok=True)
+        hang = os.path.join(fake, "hang")
+        with open(hang, "w") as f:
+            f.write("#!/bin/sh\nexec sleep 30\n")
+        os.chmod(hang, 0o755)
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        def settle(systemctl):
+            with open(os.path.join(fake, "systemctl"), "w") as f:
+                f.write(f"#!/bin/sh\n{systemctl}\n")
+            os.chmod(os.path.join(fake, "systemctl"), 0o755)
+            channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1", "pid": dead.pid})
+            began = time.monotonic()
+            with mock.patch.dict(os.environ, dict(self.env, PATH=fake + os.pathsep + os.environ["PATH"],
+                                                  **{layout.ROOT_VAR: self.root})), \
+                    mock.patch.object(channel_run, "SETTLE_S", 2), \
+                    mock.patch.object(channel_core, "problem", lambda *a, **k: None):
+                u = channel_run.settle_dead(self.root)
+            return time.monotonic() - began, u
+        # the service hangs: it is cut off, and the scheduler isn't tried
+        took, u = settle(f'exec "{hang}"')
+        self.assertLess(took, 6)
+        self.assertEqual(u["state"], "failed")
+        self.assertEqual(u["started"], ["its service didn't answer in time",
+                                        "its scheduler not tried: the status check's time ran out"])
+        self.assertEqual(json.loads(read(channel_run.outcome_path(self.root)))["state"], "failed")
+        # the service starts, the scheduler's command hangs: cut off too
+        os.makedirs(self.r("bin"), exist_ok=True)
+        os.symlink(hang, self.r("bin", "shepherdr-task"))
+        took, u = settle("exit 0")
+        self.assertLess(took, 6)
+        self.assertEqual(u["started"], ["its service started", "its scheduler's check failed (TimeoutExpired)"])
 
     def test_a_callers_core_variable_is_refused(self):
         from shepherdr_task import channel_core

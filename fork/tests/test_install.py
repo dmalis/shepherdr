@@ -2017,6 +2017,20 @@ sys.exit(1 if cfg.get("doctor_fails") else 0)
 '''
 
 
+class OneSchedulerCheck(unittest.TestCase):
+    """dmalis/shepherdr#848: Stable's install health and a channel's ask the same scheduler check, shepherdr-task's
+    scheduler.record, never a copy (channel_core.scheduler asks it too: test_channel_install)."""
+
+    def test_stables_health_asks_shepherdr_tasks_scheduler_record(self):
+        sched = install.tasks_module("scheduler")
+        seen = {"hash": "h", "pid": 7, "mtime": None, "alive": True}
+        with mock.patch.object(sched, "record", lambda p: dict(seen, path=p)), \
+                mock.patch.object(sched, "alive", lambda pid: pid == 7):
+            self.assertEqual(install.scheduler_now("/x/.scheduler.json"), dict(seen, path="/x/.scheduler.json"))
+            self.assertTrue(install.scheduler_alive(7))
+            self.assertFalse(install.scheduler_alive(8))
+
+
 class ChannelInstall(unittest.TestCase):
     """`fork/bin/sync --channel insiders`: the same steps on the channel's own state, its candidate in its root's
     checkout, its own runner asked; Stable's install folder, record and state are never read or written."""

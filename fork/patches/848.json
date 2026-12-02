@@ -26,7 +26,8 @@
     "bin/shepherdr-desktop",
     "service/hub.ts",
     "service/model.ts",
-    "service/actions.ts"
+    "service/actions.ts",
+    "mods/tasks/bin/shepherdr_task/scheduler.py"
   ],
   "tests": [
     "test/test_channel.py",

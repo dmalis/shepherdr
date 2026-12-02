@@ -639,29 +639,23 @@ def assistants_back(had, now_):
     return len(now_) >= len(had)
 
 
+def tasks_module(name):
+    """One of this checkout's shepherdr-task modules (gate.TASKS_BIN), as kept_registrations loads layout."""
+    import importlib
+    if gate.TASKS_BIN not in sys.path:
+        sys.path.insert(0, gate.TASKS_BIN)
+    return importlib.import_module(names.package(gate.TASKS_BIN) + "." + name)
+
+
 def scheduler_now(path):
-    """What the scheduler's .scheduler.json says ({"hash", "pid", "mtime"}; empty when it can't be read), and
-    whether that pid is a running scheduler. shepherdr-task's scheduler writes the file once as it starts, so a re-exec
-    (os.execv: the same pid) rewrites it and nothing else does."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            rec = json.load(f)
-        mtime = os.stat(path).st_mtime
-    except (OSError, ValueError):
-        rec, mtime = {}, None
-    rec = rec if isinstance(rec, dict) else {}
-    pid = rec.get("pid")
-    return {"hash": rec.get("hash"), "pid": pid, "mtime": mtime, "alive": scheduler_alive(pid)}
+    """The scheduler's own record and whether its pid is a running scheduler: shepherdr-task's scheduler.record, the
+    one check, which a channel's health asks too (channel_core.scheduler)."""
+    return tasks_module("scheduler").record(path)
 
 
 def scheduler_alive(pid):
-    """Whether pid is a running shepherdr-task scheduler: its command line's words hold `scheduler` (it runs as
-    `<python> <shepherdr-task> scheduler`). `ps -ww -o command= -p` reads it whole on Linux and macOS (without -ww,
-    Linux's ps cuts it at the terminal's or $COLUMNS's width, and the last word goes first)."""
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-        return False
-    code, out, _ = run(["ps", "-ww", "-o", "command=", "-p", str(pid)], timeout=10)
-    return code == 0 and "scheduler" in out.split()
+    """Whether pid is a running shepherdr-task scheduler (shepherdr-task's scheduler.alive)."""
+    return tasks_module("scheduler").alive(pid)
 
 
 def scheduler_line(s, since=None, sleep=time.sleep):

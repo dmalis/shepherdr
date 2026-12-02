@@ -120,9 +120,9 @@ def clean_env(root, env=None, home=None):
     return out
 
 
-def start(root, env=None, home=None, wait=20):
+def start(root, env=None, home=None, wait=20, deadline=None):
     """`insiders core-start`: the checks, the core started from a clean environment, its id recorded. -> words.
-    A core already recorded and answering is left as it is."""
+    A core already recorded and answering is left as it is. deadline (time.monotonic()): it gives up by then."""
     env = dict(os.environ if env is None else env)
     session = env.get("SHEPHERDR_SESSION") or session_of(root)
     if session in layout.STABLE_SESSIONS:
@@ -137,11 +137,15 @@ def start(root, env=None, home=None, wait=20):
     if rec and rec.get("id") and core_id(session, env, home) == rec["id"]:
         return f"The core of {session} is already the channel's ({rec['id']})."
     ce = clean_env(root, env, home)
-    r = subprocess.run(["hc", "server", "start"], env=ce, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    try:
+        r = subprocess.run(["hc", "server", "start"], env=ce, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=left(deadline, 60) or 0.1)
+    except subprocess.TimeoutExpired:
+        raise layout.RootRefused("hc server start didn't answer in time")
     if r.returncode != 0:
         raise layout.RootRefused(f"hc server start failed: {(r.stderr or r.stdout).strip()[:300]}")
     cid = None
-    for _ in range(int(wait * 4)):
+    for _ in range(int(left(deadline, wait) * 4)):
         cid = core_id(session, ce, home)
         if cid:
             break
@@ -164,27 +168,19 @@ _PROBE = ("import json, sys; sys.path.insert(0, sys.argv[1]); from shepherdr_tas
           "print(json.dumps({'hash': scheduler.script_hash(), 'store': base.STORE}))")
 
 
-def _running(pid):
-    """Whether pid is a running shepherdr-task scheduler (`<python> <shepherdr-task> scheduler`), as fork/sync's
-    scheduler_alive tells."""
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-        return False
-    try:
-        with open(f"/proc/{pid}/cmdline", "rb") as f:
-            return "scheduler" in f.read().decode(errors="replace").split("\0")
-    except OSError:
-        pass
-    r = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
-    return r.returncode == 0 and "scheduler" in r.stdout.split()
+def left(deadline, most):
+    """Seconds a step may take: most, cut to what is left before deadline (time.monotonic()), never below 0."""
+    return most if deadline is None else max(0.0, min(most, deadline - time.monotonic()))
 
 
-def scheduler(root, env=None, home=None, wait=45, poll=1.0):
+def scheduler(root, env=None, home=None, wait=45, poll=1.0, deadline=None):
     """(ok, words): the channel's scheduler checked, and started when it is needed (`shepherdr-task scheduler --ensure`
     from the root's commands, in the core's clean environment), only once the core checks out. ok when nothing is at
     work yet (a fresh channel needs none), or once the scheduler's own record (.scheduler.json in the channel's store,
     written as it starts and again as it re-execs) names a live scheduler running the code of the release current
     names, as Stable's health asks (fork/sync install.scheduler_line): hc taking the launch isn't enough. wait: how
-    long to wait for it (0: one look, for a caller that mustn't block)."""
+    long to wait for it (0: one look, for a caller that mustn't block); deadline (time.monotonic()): every step ends
+    by then, for a caller with a time limit of its own (a dead runner's --status)."""
     env = os.environ if env is None else env
     ce = clean_env(root, env, home)
     if ce["HC_SESSION"] in layout.STABLE_SESSIONS:
@@ -197,7 +193,7 @@ def scheduler(root, env=None, home=None, wait=45, poll=1.0):
         return False, f"its scheduler wasn't checked: no shepherdr-task in {os.path.join(root, 'bin')}"
     try:
         r = subprocess.run([cli, "scheduler", "--ensure", "--json"], env=ce, stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, timeout=20)
+                           capture_output=True, text=True, timeout=left(deadline, 20) or 0.1)
         out = json.loads(r.stdout or "{}")
     except (subprocess.TimeoutExpired, OSError, ValueError) as e:
         return False, f"its scheduler's check failed ({e.__class__.__name__})"
@@ -205,23 +201,20 @@ def scheduler(root, env=None, home=None, wait=45, poll=1.0):
         return True, "nothing is at work yet: it needs no scheduler"
     try:
         p = subprocess.run([sys.executable, "-c", _PROBE, os.path.join(root, "current", "mods", "tasks", "bin")],
-                           env=ce, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+                           env=ce, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=left(deadline, 30) or 0.1)
         want = json.loads(p.stdout or "{}")
     except (subprocess.TimeoutExpired, OSError, ValueError):
         want = {}
     if not want.get("hash") or not want.get("store"):
         return False, "its scheduler wasn't checked: the release's shepherdr-task can't say its code's hash"
     rec_path = os.path.join(want["store"], ".scheduler.json")
-    end = time.monotonic() + wait
+    from . import scheduler as tasks_scheduler
+    end = time.monotonic() + left(deadline, wait)
     while True:
-        try:
-            with open(rec_path) as f:
-                rec = json.load(f)
-        except (OSError, ValueError):
-            rec = {}
-        rec = rec if isinstance(rec, dict) else {}
-        alive = _running(rec.get("pid"))
-        if alive and rec.get("hash") == want["hash"]:
+        rec = tasks_scheduler.record(rec_path)   # the one check, Stable's install health's too
+        alive = rec["alive"]
+        if alive and rec["hash"] == want["hash"]:
             return True, "its scheduler is running the release's code"
         if time.monotonic() >= end:
             break
