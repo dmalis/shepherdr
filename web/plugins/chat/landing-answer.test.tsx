@@ -6,8 +6,9 @@ import { allQuestions } from '@shared/open-questions.ts'
 import type { Snapshot, Task } from '@shared/types.ts'
 import { LandingAnswer, landingWords } from './landing-answer.tsx'
 
-// dmalis/shepherdr#799: a landing decision is its Assistant's until its deadline (one quiet line); past it, it is the
-// person's card with the same choices the Assistant had, answered through the space's Assistant (it takes --land).
+// dmalis/shepherdr#799: a landing decision is its Assistant's (one quiet line), its deadline passing or not (#883: late
+// then, a stall). With its Assistant not running it is the person's card with the same choices the Assistant had,
+// answered through the space's Assistant chat (it takes --land).
 const T0 = Date.now() - 60_000
 const CHOICES = ['Merge', 'Merge and file a follow-up', 'One targeted fix']
 // the task list's `ask` as shepherdr-task's landing.request writes it
@@ -19,8 +20,8 @@ const task = (ask = typedAskOf(raw, true)) => ({
   id: 'AGEN-11', name: 'Doc links', place: 'agen', status: 'need', agent: { chat: 'AGEN-11/worker' },
   wait: { id: 'bd11aa', gen: 1, kind: 'reply', first: T0, deadline: T0 + 600_000 }, ...(ask ? { typedAsk: ask } : {}),
 }) as unknown as Task
-const snap = (t: Task) => ({
-  places: [{ id: 'agen', name: 'agen', chat: 'agen/assistant', shepherdr: 'running' }], tasks: [t], alerts: [],
+const snap = (t: Task, shepherdr = 'running') => ({
+  places: [{ id: 'agen', name: 'agen', chat: 'agen/assistant', shepherdr }], tasks: [t], alerts: [],
   needs: [{ id: 'reply', chat: 'AGEN-11/worker', place: 'agen', task: 'AGEN-11', at: T0, assistantFirst: true }],
 }) as unknown as Snapshot
 
@@ -38,8 +39,10 @@ test("before its deadline it is the Assistant's: no card of the person's", () =>
   expect(allQuestions(snap(task()), T0 + 60_000)).toEqual([])
 })
 
-test("past its deadline it is the person's card, with the Assistant's choices, answered through the space's Assistant", () => {
-  const qs = allQuestions(snap(task()), T0 + 600_000)
+test("with its Assistant not running it is the person's card, with the Assistant's choices, answered through the space's Assistant", () => {
+  // past its deadline it is still the Assistant's (#883)
+  expect(allQuestions(snap(task()), T0 + 600_000)).toEqual([])
+  const qs = allQuestions(snap(task(), 'stopped'), T0 + 600_000)
   expect(qs).toHaveLength(1)
   expect(qs[0]).toMatchObject({ kind: 'typed', tasks: ['AGEN-11'], typed: { choices: CHOICES, landing: true } })
   const html = renderToStaticMarkup(<LandingAnswer snap={snap(task())} task="AGEN-11" choices={qs[0].typed!.choices!} />)

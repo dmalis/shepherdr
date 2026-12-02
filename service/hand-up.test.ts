@@ -1,5 +1,5 @@
-// fork "Needs you 6b: hand-up": a wait Shepherdr handles first becomes the person's once, at its deadline (Ask me after)
-// or at once (an explicit hand-up, no Shepherdr running), one question over several tasks is one card and one alert, and
+// fork "Needs you 6b: hand-up": a wait Shepherdr handles first becomes the person's once, at once (an explicit hand-up,
+// no Shepherdr running); at its deadline (Late after) it is only late, Shepherdr's still (#883); one question over several tasks is one card and one alert, and
 // a late or duplicate answer sends nothing more. The acceptance cases of docs/specs/needs-you.md's part 6b. Made-up data.
 import { expect, test } from "bun:test";
 import { attend, nextHandUp, wakeForHandUp } from "./attention.ts";
@@ -34,7 +34,7 @@ const at = (s: any, now = NOW, memo = new Map()) => {
   return { snap, alerts, pushes: [...alerts.values()].filter((a: any) => !a.muted && a.waits), count: needsCount(snap) };
 };
 
-test("before its deadline a wait is Shepherdr's, quiet; at its deadline it is the person's, once", () => {
+test("before its deadline a wait is Shepherdr's, quiet; at its deadline it is late, still Shepherdr's, sent nowhere (#883)", () => {
   const s = snapOf([task("SHOP-1")]);
   const early = at(s);
   expect([early.count, early.pushes.length]).toEqual([0, 0]);
@@ -42,17 +42,19 @@ test("before its deadline a wait is Shepherdr's, quiet; at its deadline it is th
   // the service wakes itself for it, so it isn't late by the next unrelated change
   expect(nextHandUp(attentionOf(early.snap).actions, early.snap.tasks)).toEqual({ at: NOW + 3 * min, machines: [] });
   const late = at(s, NOW + 3 * min);
-  expect([late.count, late.pushes.length]).toEqual([1, 1]);
-  expect(leadOf(attentionOf(late.snap), "SHOP-1")).toMatchObject({ owner: "you", up: "deadline", id: "wait:w-SHOP-1" });
-  // read again a minute on: the same action, nothing sent again
-  expect(pushChanges(late.alerts, at(s, NOW + 4 * min).alerts, 1)).toEqual([]);
+  expect([late.count, late.pushes.length]).toEqual([0, 0]);
+  expect(leadOf(attentionOf(late.snap), "SHOP-1")).toMatchObject({ owner: "shepherdr", late: true, id: "wait:w-SHOP-1" });
+  expect(leadOf(attentionOf(late.snap), "SHOP-1")!.up).toBeUndefined();
+  // late, it waits for nothing more: no wake for it
+  expect(nextHandUp(attentionOf(late.snap).actions, late.snap.tasks)).toBeUndefined();
+  expect(pushChanges(early.alerts, late.alerts, 1)).toEqual([]);
 });
 
 test("a reply, a held send or a busy Shepherdr never moves the deadline", () => {
   // the space's Shepherdr at work, a send of the person's waiting for it, its latest reply after the wait began
   const s = snapOf([task("SHOP-2", { needsAt: NOW + 2 * min })], { places: [place("p:box:root", "box", { home: true }), place("p:box:shop", "box", { status: "working", queued: 1 }), place("p:vm:shop", "vm")],
     last: { "p:box:shop": NOW + 2 * min } });
-  expect(leadOf(attentionOf(at(s, NOW + 3 * min).snap), "SHOP-2")).toMatchObject({ owner: "you", up: "deadline" });
+  expect(leadOf(attentionOf(at(s, NOW + 3 * min).snap), "SHOP-2")).toMatchObject({ owner: "shepherdr", late: true });
 });
 
 test("an explicit hand-up is the person's at once, with its ask, its choices and Reply to Shepherdr's chat", () => {
@@ -64,12 +66,14 @@ test("an explicit hand-up is the person's at once, with its ask, its choices and
   expect(x.pushes[0]).toMatchObject({ title: "Task · Task SHOP-3 · Needs you", body: "Choose a migration plan. Both are tested", reply: { chat: "p:box:shop" } });
 });
 
-test("a deadline escalation, then a hand-up of the same wait: still one alert", () => {
+test("late, then handed up: the one alert goes when Shepherdr hands it up, under the same id (#883)", () => {
   const s = snapOf([task("SHOP-4")]);
   const first = at(s, NOW + 4 * min);
+  expect(first.pushes).toHaveLength(0);
   const asked = at(snapOf([task("SHOP-4", { wait: rec("w-SHOP-4", { up: { at: NOW + 4 * min, what: "Pick one", lead: "w-SHOP-4" } }) })]), NOW + 5 * min);
   expect(leadOf(attentionOf(asked.snap), "SHOP-4")!.id).toBe(leadOf(attentionOf(first.snap), "SHOP-4")!.id);
-  expect(pushChanges(first.alerts, asked.alerts, 1)).toEqual([]);
+  expect(leadOf(attentionOf(asked.snap), "SHOP-4")).toMatchObject({ owner: "you", up: "asked" });
+  expect(pushChanges(first.alerts, asked.alerts, 1)).toHaveLength(1);
 });
 
 test("dmalis/shepherdr#598: a hand-up's notification shortened for a watch says where all of it is", () => {
@@ -99,7 +103,7 @@ test("one question over two tasks: one action, one card, one alert, both tasks u
   }
 });
 
-test("taken back (settled): Shepherdr's again, quiet, and its deadline no longer hands it up", () => {
+test("taken back (settled): Shepherdr's again, quiet, and its deadline no longer makes it late", () => {
   const up = { at: NOW - min, what: "Pick one", lead: "w-SHOP-7", settled: NOW };
   const x = at(snapOf([task("SHOP-7", { wait: rec("w-SHOP-7", { up }) })]), NOW + 10 * min);
   expect(leadOf(attentionOf(x.snap), "SHOP-7")).toMatchObject({ owner: "shepherdr" });
@@ -107,11 +111,12 @@ test("taken back (settled): Shepherdr's again, quiet, and its deadline no longer
   expect(x.pushes).toHaveLength(0);
 });
 
-test("a stopped or missing Shepherdr: the person's at once, whatever the deadline", () => {
+test("a stopped or missing Shepherdr: the person's at once, whatever the deadline, saying so (#883)", () => {
   for (const state of ["stopped", "none"]) {
     const s = snapOf([task("SHOP-8")], { places: [place("p:box:root", "box", { home: true }), place("p:box:shop", "box", { shepherdr: state }), place("p:vm:shop", "vm")] });
     const x = at(s);
     expect(leadOf(attentionOf(x.snap), "SHOP-8")).toMatchObject({ owner: "you", up: "no-shepherdr" });
+    expect(leadOf(attentionOf(x.snap), "SHOP-8")!.what).toStartWith("Shepherdr isn't running · ");
     expect(x.pushes).toHaveLength(1);
   }
 });
@@ -124,10 +129,11 @@ test("a machine that can't be read hands nothing up, its deadline passing or not
   expect(nextHandUp([{ id: "w", kind: "wait", owner: "shepherdr", stale: "Build box", deadline: NOW + min, since: 0, what: "", place: "", card: null } as any])).toBeUndefined();
 });
 
-test("Right away: the wait is the person's as soon as its record lands, not before", () => {
+test("Right away: the wait is late as soon as its record lands, not before, and stays Shepherdr's (#883)", () => {
   // shepherdr-task writes deadline == first for 0 minutes (wait_record.py ask_after_ms)
   const x = at(snapOf([task("SHOP-10", { wait: rec("w10", { first: NOW, deadline: NOW }) })]));
-  expect(leadOf(attentionOf(x.snap), "SHOP-10")).toMatchObject({ owner: "you", up: "deadline" });
+  expect(leadOf(attentionOf(x.snap), "SHOP-10")).toMatchObject({ owner: "shepherdr", late: true });
+  expect(x.pushes).toHaveLength(0);
   // its record not written yet (at most a tick): quiet, so it is told once under the id that lasts
   // (its task waited long before: the moment counts from when the service first saw it pending)
   const pending = at(snapOf([task("SHOP-10", { wait: undefined, waitPending: true, needsAt: NOW - 30 * min })]));
@@ -135,7 +141,7 @@ test("Right away: the wait is the person's as soon as its record lands, not befo
   // a record that never lands (its scheduler stopped) holds it quiet only a moment, and the service wakes for then
   expect(leadOf(attentionOf(pending.snap), "SHOP-10")).toMatchObject({ owner: "shepherdr", deadline: NOW + PENDING_MAX_MS });
   const still = at(snapOf([task("SHOP-10", { wait: undefined, waitPending: true, needsAt: NOW - 30 * min })]), NOW + PENDING_MAX_MS);
-  expect(leadOf(attentionOf(still.snap), "SHOP-10")).toMatchObject({ owner: "you", up: "deadline" });
+  expect(leadOf(attentionOf(still.snap), "SHOP-10")).toMatchObject({ owner: "shepherdr", late: true });
   expect([askAfterOf(0), askAfterOf("now"), askAfterOf(undefined), askAfterOf("soon")]).toEqual([0, 0, 5, 5]);
   expect([isAskAfter(0), isAskAfter(30), isAskAfter(7)]).toEqual([true, true, false]);
 });
@@ -195,7 +201,7 @@ test("one question over two tasks pushes once, whatever order its tasks come in,
   expect(tick(again, at(snapOf([b]), clock.now).snap)).toEqual([]);
 });
 
-test("escalated once, a wait never alerts again: no Shepherdr, then it is back, then its deadline", () => {
+test("escalated once, a wait never alerts again: no Shepherdr, then it is back, then late (#883: Shepherdr's)", () => {
   const clock = { now: NOW };
   const l = ledgerAt(clock);
   const t = task("SHOP-13", { wait: rec("w-SHOP-13", { deadline: NOW + 30 * min }) });
@@ -205,7 +211,7 @@ test("escalated once, a wait never alerts again: no Shepherdr, then it is back, 
   expect(tick(l, at(snapOf([t], { places: places("running") }), clock.now).snap)).toEqual([]);
   clock.now = NOW + 31 * min;
   const due = at(snapOf([t], { places: places("running") }), clock.now);
-  expect(leadOf(attentionOf(due.snap), "SHOP-13")).toMatchObject({ owner: "you", up: "deadline" });
+  expect(leadOf(attentionOf(due.snap), "SHOP-13")).toMatchObject({ owner: "shepherdr", late: true });
   expect(tick(l, due.snap)).toEqual([]);
 });
 

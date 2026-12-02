@@ -6,7 +6,7 @@
 // the facts shepherdr-task keeps on a task (its own --set, what its brief kept, its base, its launch). A value a task kept
 // whose level its record doesn't name shows as not recorded, today's value beside it. Nothing here is kept anywhere.
 import type { AgentPick, AppliesFrom, AppliesRow, AppliesWhen, Task, TaskSettingFacts, WaitOwner } from './types.ts'
-import { ASK_AFTER_DEFAULT, askAfterOf, askAfterWords } from './ask-after.ts'
+import { ASK_AFTER_DEFAULT, ASK_AFTER_LABEL, LATE_IS_NOT_YOURS, askAfterOf, askAfterWords } from './ask-after.ts'
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from './decides.ts'
 import { addedWords, type Field, whoSet } from './overrides.ts'
 import { ASK_FIRST_KEY, BAN, BAN_DEFAULT, BAN_KEY, BAN_LABEL, banOf, itemsOf, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf, type BanRisk, type NotGreen } from './landing.ts'
@@ -202,7 +202,7 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   row({ id: 'vision_changes', label: VISION_CHANGES_LABEL, value: visionChangesWords(vcv ?? VISION_CHANGES_DEFAULT), from: vcv ? vc.from : 'default', when: 'ready',
     ...(visionOff ? { note: 'Project vision is off here, so nothing is held' } : {}) })
   const aa = valueOf(l, 'tasks', 'ask_after')
-  row({ id: 'ask_after', label: 'Ask me after', value: askAfterWords(has(aa.v) ? askAfterOf(aa.v) : ASK_AFTER_DEFAULT), from: aa.from, when: 'wait' })
+  row({ id: 'ask_after', label: ASK_AFTER_LABEL, value: askAfterWords(has(aa.v) ? askAfterOf(aa.v) : ASK_AFTER_DEFAULT), from: aa.from, when: 'wait' })
   // fork #730 slice 4: the repo's Daily note (daily_note.py), read each morning
   const dn = valueOf(l, 'tasks', DAILY_NOTE_KEY)
   const dnv = dailyNoteOf(dn.v)
@@ -371,14 +371,15 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
   const vcHold = f.holds?.vision && t.status !== 'done' ? f.holds.vision : undefined
   push('vision_changes', vcOwn ? { value: visionChangesWords(vcOwn), from: 'task', note: 'Set for this task only; who set it isn’t recorded', ...(vcHold ? { hold: vcHold } : {}) }
     : vcHold ? { hold: vcHold } : null)
-  // Ask me after: an open wait keeps the time it opened with (its deadline); whose it is now, as Needs you counts it
-  // (owner: its action in attention.ts, the one projection: handed up, no Shepherdr in its space, or past its time)
+  // Late after: an open wait keeps the time it opened with (its deadline); whose it is now, as Needs you counts it
+  // (owner: its action in attention.ts, the one projection: handed up, or no Shepherdr in its space). Past its time it
+  // is late, Shepherdr's still (#883)
   const w = t.wait
   if (w && w.deadline > 0 && w.first > 0 && w.deadline >= w.first) {
     const mine = owner?.owner === 'you'
     const hold = mine ? (owner!.up === 'asked' ? 'Shepherdr handed it to you' : owner!.up === 'no-shepherdr' ? 'Yours now: no Shepherdr runs in its space' : 'This wait is yours now')
-      : owner?.deadline ? (owner.deadline > now ? `This wait is yours at ${clock(owner.deadline)}` : undefined) : undefined
-    const note = mine ? undefined : w.statement ? 'Its agent asked nothing, so its time hands nothing to you' : w.up?.settled ? 'Answered, so its time no longer counts' : undefined
+      : owner?.deadline ? (owner.late ? `Late since ${clock(owner.deadline)}` : owner.deadline > now ? `Late at ${clock(owner.deadline)} if Shepherdr hasn't settled it` : undefined) : undefined
+    const note = mine ? undefined : w.statement ? 'Its agent asked nothing, so it is never late' : w.up?.settled ? 'Answered, so its time no longer counts' : LATE_IS_NOT_YOURS
     push('ask_after', { value: askAfterWords(Math.round((w.deadline - w.first) / 60_000)), from: 'unknown', kept: true, ...(hold ? { hold } : {}), ...(note ? { note } : {}) })
   } else push('ask_after', null)
   // Task agent: the next start's pick (its own over the project's)
@@ -468,7 +469,7 @@ export function mergeHold(f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksW
 export const SLOW_OVER_MIN = 10
 export const SLOW_NONE_MIN = 30
 export const BUILT_IN: { label: string; words: string; issue?: number }[] = [
-  { label: 'Ask me after', words: `With nothing set, a wait is yours after ${ASK_AFTER_DEFAULT} minutes. A question only you can answer is yours at once.` },
+  { label: ASK_AFTER_LABEL, words: `With nothing set, a wait Shepherdr hasn't settled shows as late after ${ASK_AFTER_DEFAULT} minutes. ${LATE_IS_NOT_YOURS}` },
   { label: 'Slow checks', words: `A GitHub check is called slow at twice its usual time or ${SLOW_OVER_MIN} minutes past it, whichever is later; with no usual time, after ${SLOW_NONE_MIN} minutes.` },
   { label: 'Review rounds', words: `A task with review on and no count set gets ${ROUNDS_DEFAULT} rounds. Must fix is major and up unless set.` },
   { label: 'Proof', words: 'With Proof on and none yet, a merge that would happen on its own waits for you.' },

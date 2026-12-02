@@ -1,8 +1,9 @@
 """Shepherdr hands a wait up to the person (dmalis/shepherdr "Needs you 6b: hand-up"; the design: docs/specs/needs-you.md).
 
-An inferred wait (wait_record.py) is Shepherdr's first, quiet. It becomes the person's (red, one alert) once:
-- at its deadline, when it is still open (the service reads the clock: web/shared/attention.ts);
-- at once when Shepherdr hands it up: `shepherdr-task alert "<what>" --task <task> [--task <task>] [--choice "<a>" ...]`.
+An inferred wait (wait_record.py) is Shepherdr's first, quiet. Its deadline passing (Late after) makes it late, a stall
+that stays Shepherdr's (#883; the service reads the clock: web/shared/attention.ts). It becomes the person's (red, one
+alert) only:
+- when Shepherdr hands it up: `shepherdr-task alert "<what>" --task <task> [--task <task>] [--choice "<a>" ...]`.
   This writes the hand-up onto each named task's open wait, inside the task list's lock, so it never races the news
   pass that keeps the record:
 
@@ -14,7 +15,7 @@ An inferred wait (wait_record.py) is Shepherdr's first, quiet. It becomes the pe
 - at once when no Shepherdr chat runs in the task's space (a fresh read: the service's).
 
 `shepherdr-task alert --task <task> --settled [--wait <id>]` takes a hand-up back (Shepherdr got its answer, or the person picked a choice
-on its card): the wait is Shepherdr's again, quiet, and its deadline no longer hands it up.
+on its card): the wait is Shepherdr's again, quiet, and its deadline no longer makes it late.
 """
 
 from .base import Fail, now

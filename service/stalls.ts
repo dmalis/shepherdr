@@ -5,7 +5,7 @@
 //   on each linked one;
 // - and, in the same file, the overdue waits (dmalis/shepherdr#597, shepherdr_task/overdue.py): each wait shepherdr-task
 //   recorded, since when and its recorded cause or none. Each shows only past its kind's LIMITS (display only: no
-//   retry, retention or "Ask me after" reads them), and a read that sees one cross its limit counts as a change.
+//   retry, retention or "Late after" reads them), and a read that sees one cross its limit counts as a change.
 // Nothing new is worked out here. Both are cached snapshots, read from their files and never under a lock (each is
 // written by a rename, so a read sees a whole one), outside the scheduler's tick, and bounded: a file over its size is
 // skipped, a linked machine's read has a deadline, and a read never overlaps the last. Whatever can't be read (missing,
@@ -57,7 +57,7 @@ export function stallsOf(text: string, now = Date.now()): Map<string, TaskStall>
 }
 
 /** dmalis/shepherdr#597: how long each kind of wait goes before the overdue list shows it, in ms. Only what the list
- *  shows: never a retry, a retention, an alert or "Ask me after" (each keeps its own). A stall (quiet, late) is shown
+ *  shows: never a retry, a retention, an alert or "Late after" (each keeps its own). A stall (quiet, late) is shown
  *  as soon as shepherdr-task's news finds it: its own rules (QUIET_MS, the late estimate) already waited */
 export const LIMITS: Record<WaitKind, number> = {
   stopped: 0, quiet: 0, late: 0,

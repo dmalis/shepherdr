@@ -1,15 +1,17 @@
 """dmalis/shepherdr#799: a wait that is its Assistant's, worded as the Assistant's in `show` and `list`.
 
-A task waits on its space's Assistant first (wait_record.py): it is the person's only once handed up, past its deadline,
-or with no Assistant running in its space (web/shared/attention.ts says the same). Until then `show` and `list` say
-"With Shepherdr" and "the Assistant is on it", never "Needs you" or "needs the person". Who owns a wait and when it is
-handed up stay as they are: this only words it. Nothing it can't read is hidden: no record yet, or no Assistant found
-here, keeps today's words.
+A task waits on its space's Assistant first (wait_record.py): it is the person's only once handed up, or with no
+Assistant running in its space (web/shared/attention.ts says the same). Until then `show` and `list` say "With
+Shepherdr" and "the Assistant is on it", never "Needs you" or "needs the person". #883: past its deadline (Late after)
+it is still the Assistant's, only late, a stall: "With Shepherdr · late" and "the Assistant is on it, late". Who owns a
+wait and when it is handed up stay as they are: this only words it. Nothing it can't read is hidden: no record yet, or
+no Assistant found here, keeps today's words.
 """
 from . import wait_record
 from .base import now
 
 WORD = "With Shepherdr"  # the app's word for this tier (web/shared/needs-words.ts TIER_WORDS.shepherdr)
+LATE = "late"  # #883: past its Late after, still the Assistant's (web/shared/needs-words.ts lateWords)
 
 
 def _running(space):
@@ -31,9 +33,9 @@ def assistants(running=_running):
     return on
 
 
-def owns(t, v, on, at=None):
-    """True while this view's wait is its Assistant's: an inferred wait with an open record, not handed up, before its
-    deadline (a statement's deadline hands nothing up), with its space's Assistant running here."""
+def owns(t, v, on):
+    """True while this view's wait is its Assistant's: an inferred wait with an open record, not handed up, with its
+    space's Assistant running here. Its deadline passing never ends that (#883): it is late() then."""
     if not wait_record.inferred(v):
         return False
     w = wait_record.open_wait(t)
@@ -42,20 +44,31 @@ def owns(t, v, on, at=None):
     up = w.get("up")
     if isinstance(up, dict) and up and not up.get("settled"):
         return False
-    timed = not (isinstance(up, dict) and up.get("settled")) and not w.get("statement")
-    if timed and (now() if at is None else at) >= (w.get("deadline") or 0):
-        return False
     return bool(t.get("space")) and on(t["space"])
 
 
+def late(t, at=None):
+    """#883: its open wait is past its deadline, not taken back and not a statement (whose deadline means nothing)."""
+    w = wait_record.open_wait(t) or {}
+    up = w.get("up")
+    if (isinstance(up, dict) and up.get("settled")) or w.get("statement"):
+        return False
+    return (now() if at is None else at) >= (w.get("deadline") or 0)
+
+
 def word(t, v, on):
-    """The view worded as the Assistant's when its wait is (status_text, and `owner` for --json); else as it was."""
+    """The view worded as the Assistant's when its wait is (status_text, and `owner` for --json, `late` past its
+    deadline); else as it was."""
     if owns(t, v, on):
-        v["status_text"] = WORD
         v["owner"] = "assistant"
+        v["status_text"] = WORD
+        if late(t):
+            v["late"] = True
+            v["status_text"] = f"{WORD} · {LATE}"
     return v
 
 
 def why_line(v):
     """show's line for a waiting task's why."""
-    return f"the Assistant is on it: {v['why']}" if v.get("owner") == "assistant" else f"needs the person: {v['why']}"
+    late = f", {LATE}" if v.get("late") else ""
+    return f"the Assistant is on it{late}: {v['why']}" if v.get("owner") == "assistant" else f"needs the person: {v['why']}"

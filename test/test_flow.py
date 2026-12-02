@@ -1445,12 +1445,12 @@ CASES = {
     # the worker asks typed, its Assistant hears the wait's id and answers it by that id, the worker gets the answer
     "typed": (("add", "start", "round", "ask", "quiet", "told-waiting", "answer", "after"), None),
     # finding 7ba1845af7: a worker rests without ready, Shepherdr infers a reply wait and tells the Assistant. Main:
-    # the Assistant's no-reply closes nothing, so at its hand-up time (Ask me after: now) it is the person's.
+    # the Assistant's no-reply closes nothing, so at its Late after time (now) it is late, still Shepherdr's (#883).
     "old-incident": (("add", "start", "round", "quiet", "told-waiting", "after"), {"ask_after": 0}),
     # the branch: the Assistant settles that exact wait by its id, typed, and it stays Shepherdr's, quiet
     "incident": (("add", "start", "round", "quiet", "told-waiting", "settle", "after"), {"ask_after": 0}),
-    # Stalls 4b: a worker rests without ready on a plain statement. Main: Shepherdr's until its hand-up time (Ask me
-    # after: now), then the person's; the branch: its Assistant is told the same, and it stays Shepherdr's, quiet
+    # Stalls 4b: a worker rests without ready on a plain statement. Before 4b: Shepherdr's until its hand-up time (Ask
+    # me after: now), then the person's; since: its Assistant is told the same, and it stays Shepherdr's, quiet
     "old-statement": (("add", "start", "round", "said", "told-waiting", "after"), {"ask_after": 0}),
     "statement": (("add", "start", "round", "said", "told-waiting", "after"), {"ask_after": 0}),
     # feedback 5e26511521: the worker asks typed while a conflict it is on stands and its Assistant is in a long turn,
@@ -1659,6 +1659,9 @@ class FlowCheck(unittest.TestCase):
             runs.append(("break", broken(os.path.join(cls.dir, "break"))))
             # Stalls 2d's cases (CASES): the typed ask and answer on this branch, the stale-wait incident on both
             runs += [("typed", ROOT), ("incident", ROOT), ("old-incident", main), ("records", ROOT)]
+            # #883: main from before it hands a wait to the person at its deadline (once merged, main is this)
+            with open(os.path.join(main, "web", "shared", "needs-words.ts")) as f:
+                cls.before_883 = "NOT_RUNNING" not in f.read()
             # Stalls 4b's case on this tree, and on main while main is from before it (once merged, main is this)
             with open(os.path.join(pkg_dir(main), "wait_record.py")) as f:
                 cls.before_4b = "def statement(" not in f.read()
@@ -1873,6 +1876,10 @@ class FlowCheck(unittest.TestCase):
         return [(a["owner"], a.get("up"), a.get("what"), "deadline" in a)
                 for a in self.at(run, name)["actions"]["actions"] if a["kind"] == "wait"]
 
+    def late(self, run, name):
+        """#883: the step's wait actions that are late (past Late after, still Shepherdr's)."""
+        return [bool(a.get("late")) for a in self.at(run, name)["actions"]["actions"] if a["kind"] == "wait"]
+
     @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
     def test_a_typed_ask_and_its_answer(self):
         """The worker asks typed, its Assistant hears the wait's id, answers by it, the worker gets the answer as typed
@@ -1907,15 +1914,21 @@ class FlowCheck(unittest.TestCase):
     @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")
     def test_the_stale_wait_incident(self):
         """Finding 7ba1845af7: a worker rests without ready, Shepherdr infers a reply wait and tells its Assistant. On
-        main a no-reply closes nothing, and at its hand-up time it is the person's; on this branch the Assistant
-        settles that exact wait by its id, and it stays Shepherdr's, quiet, with nothing sent to the worker."""
+        main a no-reply closes nothing, and at its Late after time it is late, still Shepherdr's, never the person's
+        (#883); on this branch the Assistant settles that exact wait by its id, and it stays Shepherdr's, quiet, with
+        nothing sent to the worker."""
+        # at its deadline (Late after: now): the person's on main from before #883, late and Shepherdr's since
+        due = [("you", "deadline", "Waits for your reply", True)] if self.before_883 else [("shepherdr", None, "Waits for your reply", True)]
         for run in ("old-incident", "incident"):
             told = [x["text"] for x in self.raw[run] if x["to"] == "a1" and "shepherdr-news" in x["text"]]
             self.assertEqual(len(told), 1, run)
             self.assertIn('event="waiting" needs="reply" wait="', told[0], run)
-            self.assertEqual(self.waits(run, "told-waiting"), [("you", "deadline", "Waits for your reply", True)], run)
-        # main: the no-reply (nothing Shepherdr can bind to the wait) leaves it the person's
-        self.assertEqual(self.waits("old-incident", "after"), [("you", "deadline", "Waits for your reply", True)])
+            ours = run == "incident" or not self.before_883
+            self.assertEqual(self.waits(run, "told-waiting"), due if not ours else [("shepherdr", None, "Waits for your reply", True)], run)
+            if ours:
+                self.assertEqual(self.late(run, "told-waiting"), [True], run)
+        # the no-reply (nothing Shepherdr can bind to the wait) leaves it open: late, Shepherdr's still (#883)
+        self.assertEqual(self.waits("old-incident", "after"), due)
         settle = self.at("incident", "settle")
         self.assertEqual((settle["code"], settle["err"]), (0, ""), settle["out"])
         self.assertIn("settled. It stays with Shepherdr, quiet, until its agent moves on; nothing was sent.", settle["out"])
@@ -1923,6 +1936,7 @@ class FlowCheck(unittest.TestCase):
         self.assertIn(f'wait="{wid}"', told[0], "the news named the wait the answer settled")
         for name in ("settle", "after"):
             self.assertEqual(self.waits("incident", name), [("shepherdr", None, "Waits for your reply", False)], name)
+            self.assertEqual(self.late("incident", name), [False], name)
         self.assertEqual([x for x in self.raw["incident"] if x["to"] != "a1"], [], "an inferred wait's worker asked nothing: told nothing")
 
     @unittest.skipIf(REAL_CORE, "the slice cases run on the fakes only")

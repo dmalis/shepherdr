@@ -9,8 +9,8 @@
       "holds": ["vision", "ask-first", "merge-accept", "proof", "on-hold", "review-refused", "review-skipped", "review-without"]
     },
     "2": {
-      "words": "The Assistant handed it up and hasn't taken it back, its Ask me after deadline passed on a record of an action, no Assistant runs in its space, or a task waits and no source says whose it is",
-      "up": ["asked", "deadline", "no-shepherdr", "unclaimed"]
+      "words": "The Assistant handed it up and hasn't taken it back, no Assistant runs in its space, or a task waits and no source says whose it is. A deadline passing is never one: it makes the wait late, a stall that stays the Assistant's (#883)",
+      "up": ["asked", "no-shepherdr", "unclaimed"]
     },
     "3": {
       "words": "A decision the repo's settings don't let the Assistant settle (Who decides is person, its default). A guidance ask is not a decision"

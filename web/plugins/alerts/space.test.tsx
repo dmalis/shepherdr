@@ -1,6 +1,6 @@
 // fork "Needs you 3/6": Space alerts, On or Muted. A space's menu has Mute alerts (Unmute alerts while muted), and
 // Settings › Space has the row with Same as Everything, or Set here · Reset. Muted is the old Notify Off everywhere
-// notifyOf is read (push, the phone app, toasts, the list's unread). The page keeps a place for "Ask me after".
+// notifyOf is read (push, the phone app, toasts, the list's unread). The page keeps a place for "Late after".
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -42,8 +42,8 @@ test('pin: where the rows sit', () => {
   const read = (f: string) => readFileSync(join(root, f), 'utf8')
   expect(read('src/settings.tsx')).toContain("if (sec === 'Space') return <><IconRow snap={snap} id={place} /><SpaceAlertsRow snap={snap} place={place} /></>")
   expect(read('plugins/alerts/client.tsx')).toMatch(/reg\.spaceMenu\.push\(\{[\s\S]*?!isEverything\(snap, p\.id\) \? spaceAlertsRow\(/)
-  // the page: the device's choice, then the place for part 6's "Ask me after", then the bell
-  expect(read('plugins/alerts/page.tsx')).toMatch(/<Choice<Tell> label=\{WORDS\.reach\}[\s\S]*Ask me after[\s\S]*\{WORDS\.bell\}/)
+  // the page: the device's choice, then the place for part 6's "Late after", then the bell
+  expect(read('plugins/alerts/page.tsx')).toMatch(/<Choice<Tell> label=\{WORDS\.reach\}[\s\S]*Late after[\s\S]*\{WORDS\.bell\}/)
   // a machine's warning never toasts (fork Needs you 4/6: the service says on screen only what it pushes, never the
   // bell-only topics; a muted alert is never sent at all)
   expect(readFileSync(join(root, '../service/main.ts'), 'utf8')).toContain('if (!BELL_ONLY.includes(a.topic)) live.alert(eventOf(key, a));')

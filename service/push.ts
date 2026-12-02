@@ -67,8 +67,8 @@ export function needAlert(snap: any, n: any, whole = false): Out {
 }
 
 /** fork Needs you 6b: what a handed-up wait's alert says. Shepherdr's hand-up: its one-line ask, and Reply goes to
- *  Shepherdr's chat, which asked; one question over several tasks names the first, and its body the others. A wait whose
- *  deadline passed says why it waits, as before. */
+ *  Shepherdr's chat, which asked; one question over several tasks names the first, and its body the others. A wait with
+ *  no Shepherdr running says so and why it waits (its what). A wait past its deadline sends none (#883). */
 /** dmalis/shepherdr#598: the ref `shepherdr-task show` takes for a task of the snapshot ("" when its row has none) */
 const wholeIn = (snap: any, task: string) => String(snap.tasks?.find((t: any) => t.id === task)?.ref ?? "");
 

@@ -1,4 +1,5 @@
-// "Ask me after" (fork Needs you 6b): how long a wait Shepherdr handles first stays Shepherdr's before it is yours.
+// "Late after" (fork Needs you 6b; "Ask me after" before #883): how long a wait Shepherdr handles stays on time before
+// it shows as late. Late, it stays Shepherdr's: it is yours only once handed up, or with no Shepherdr running.
 // Everything's on Settings › Notifications; a repo's own on its Tasks page, with Same as Everything or Set here ·
 // Reset, as the rows beside it. The words and choices: web/shared/ask-after.ts. iOS's Auto-Lock and Slack's "notify me
 // after" pattern: one choice of a few fixed times, the value now on the row.

@@ -347,7 +347,7 @@ export interface WaitRecord {
   kind: 'reply' | 'attention' | 'stopped'
   /** when Herdr first confirmed it (ms) */
   first: number
-  /** when it is the person's if it is still open: first + Ask me after (ms) */
+  /** when it is late if it is still open: first + Late after (ms; never the person's by the clock, #883) */
   deadline: number
   /** Stalls 4b: a reply wait read from its worker's words that ask nothing (shepherdr_task/wait_record.py statement()):
    *  its deadline never makes it the person's; only a hand-up does, or no Shepherdr running in its space */
@@ -364,7 +364,7 @@ export interface TypedAsk {
   /** the question, one line */
   q: string
   choices?: string[]
-  /** when its wait opened, and when it is the person's if still open (first + Ask me after), ms */
+  /** when its wait opened, and when it is late if still open (first + Late after), ms */
   first: number
   deadline: number
   /** a later wait (a conflict, failing checks, a stop) holds the task's wait record meanwhile */
@@ -2129,8 +2129,8 @@ export interface LevelConfig {
   /** fork Needs you 3/6: Space alerts (a space's own "alerts" in the settings file): Muted lets only what needs you
    *  reach a device from it */
   alerts?: 'On' | 'Muted'
-  /** fork Needs you 6b: Ask me after (tasks.ask_after), minutes: how long a wait stays Shepherdr's before it is the
-   *  person's; 0: right away */
+  /** fork Needs you 6b: Late after (tasks.ask_after), minutes: how long a wait stays on time before it is late (#883:
+   *  still Shepherdr's); 0: right away */
   askAfter?: number
   /** fork #551: Who decides (tasks.decides): who answers a task's questions, the person (the default) or the Assistant */
   decides?: 'person' | 'assistant'
@@ -2282,7 +2282,7 @@ export interface TaskSettingFacts {
 }
 
 /** a task's open wait as Needs you counts it (web/shared/attention.ts): whose it is, why it is the person's, its deadline */
-export interface WaitOwner { owner: 'you' | 'shepherdr'; up?: string; deadline?: number }
+export interface WaitOwner { owner: 'you' | 'shepherdr'; up?: string; deadline?: number; late?: true }
 
 export interface RepoConfig extends LevelConfig {
   /** dmalis/shepherdr#602: What applies here, the values its tasks get, with their sources and timings */

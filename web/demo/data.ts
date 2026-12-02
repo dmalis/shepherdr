@@ -602,9 +602,10 @@ const handUpSentDay = (s: Snapshot): Snapshot => ({ ...s, handUpAnswers: [
   { lead: 'w-shop21', what: 'Rerun the image test, or skip it for now?', choice: 'Skip it for now', tasks: ['SHOP-21'], state: 'unknown', at: NOW - 5 * min },
 ] })
 
-// dmalis/shepherdr#592: ?case=pins, four questions wait on you in #shop at once, each from another source: #shop's
-// Shepherdr's own card, SHOP-14's question card, SHOP-21's typed ask (shepherdr-task ask) past its Ask me after time, and a
-// hand-up holding SHOP-24 and SHOP-25. ?case=pinstop: the same, with #shop's Shepherdr stopped
+// dmalis/shepherdr#592: ?case=pins, questions wait on you in #shop at once, each from another source: #shop's
+// Shepherdr's own card, SHOP-14's question card and a hand-up holding SHOP-24 and SHOP-25. SHOP-21's typed ask
+// (shepherdr-task ask) is past its Late after time: late, still its Shepherdr's (#883), so it is not one of them.
+// ?case=pinstop: the same, with #shop's Shepherdr stopped, so SHOP-21's ask is yours too
 export const PIN_OWN = 'q-ship'
 export const PIN_PLACE = P.shop
 const PIN_OWN_Q: Question = { id: PIN_OWN, title: 'Ship the checkout button today, or wait for the copy review?', kind: 'Question', choices: [{ label: 'Ship today' }, { label: 'Wait for the review' }], to: '' }
@@ -629,14 +630,31 @@ const pinsDay = (s: Snapshot, stopped: boolean): Snapshot => ({
     ...['SHOP-21', 'SHOP-25', 'SHOP-24'].map((id) => ({ id: 'attention', chat: `${id}/worker`, place: P.shop, task: id, at: NOW - 6 * min, text: PINS[id]!.report!.msg, assistantFirst: true as const }))],
 })
 
-// dmalis/shepherdr#799, ?case=landing: SHOP-21's landing decision is past its deadline, so it is the person's: its card in
-// #shop's tray carries the choices its Assistant had, each opening the Assistant's chat with that answer drafted
+// dmalis/shepherdr#799, ?case=landing: SHOP-21's landing decision waits and #shop's Shepherdr isn't running, so it is the
+// person's (#883: past its deadline alone it would stay Shepherdr's, late): its card in #shop's tray carries the choices
+// its Assistant had, each opening the Assistant's chat with that answer drafted
 export const LANDING_TYPED = { id: 'w-shop21l', q: 'Thumbnails on the product list: review isn’t fully green on 4c1d2e8 (1 finding left: a stale comment). Decide its landing.', choices: ['Merge', 'Merge and file a follow-up', 'One targeted fix'], first: NOW - 12 * min, deadline: NOW - 2 * min, landing: true as const }
 const landingDay = (s: Snapshot): Snapshot => ({
   ...s,
+  places: s.places.map((p) => (p.id === P.shop ? { ...p, shepherdr: 'stopped' as const } : p)),
   tasks: s.tasks.map((t) => (t.id === 'SHOP-21' ? { ...t, ...PINS['SHOP-21'], report: { msg: LANDING_TYPED.q }, typedAsk: LANDING_TYPED,
     wait: { id: LANDING_TYPED.id, gen: 1, kind: 'reply', first: LANDING_TYPED.first, deadline: LANDING_TYPED.deadline } } as Task : t)),
   needs: [...s.needs, { id: 'attention', chat: 'SHOP-21/worker', place: P.shop, task: 'SHOP-21', at: NOW - 6 * min, text: LANDING_TYPED.q, assistantFirst: true as const }],
+})
+
+// #883, ?case=late: SHOP-30's worker asked its Assistant a decision 14 minutes ago (shepherdr-task ask) and it is still
+// open, past its Late after (5 minutes): late, Shepherdr's still, never under Needs you. Its row says "Waiting for
+// Shepherdr since …" with the question, in amber, and the stall view lists it with its cause. ?case=latestop: the same
+// with #shop's Shepherdr stopped: then it is yours, and its row says Shepherdr isn't running
+export const LATE_ASK = { id: 'w-shop30', q: 'Gift wrap: on for everyone, or behind a setting?', choices: ['On for everyone', 'Behind a setting'], first: NOW - 14 * min, deadline: NOW - 9 * min }
+const lateDay = (s: Snapshot, stopped: boolean): Snapshot => ({
+  ...s,
+  places: s.places.map((p) => (p.id === P.shop && stopped ? { ...p, shepherdr: 'stopped' as const } : p)),
+  tasks: [...s.tasks, task('SHOP-30', 'Gift wrap at checkout', P.shop, 'need', { started: NOW - 40 * min, needsAt: LATE_ASK.first, repo: 'branch', worktree: true,
+    branch: 'task/gift-wrap-at-checkout', base: 'main', report: { msg: LATE_ASK.q, progress: 60 },
+    wait: { id: LATE_ASK.id, gen: 1, kind: 'reply', first: LATE_ASK.first, deadline: LATE_ASK.deadline }, typedAsk: LATE_ASK } as Partial<Task>)],
+  needs: [...s.needs, { id: 'attention', chat: 'SHOP-30/worker', place: P.shop, task: 'SHOP-30', at: LATE_ASK.first, text: LATE_ASK.q, assistantFirst: true as const }],
+  stalls: { held: [], waits: [{ id: `|wait:${LATE_ASK.id}`, kind: 'waiting', what: 'Gift wrap at checkout', since: LATE_ASK.first, cause: LATE_ASK.q, task: 'SHOP-30', place: P.shop }] },
 })
 
 // dmalis/shepherdr#756, ?case=personask: #shop's Assistant asked two things with shepherdr-task alert --ask and kept
@@ -651,7 +669,8 @@ export const PERSON_ASKS: PersonAsk[] = [
 ]
 const personAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: PERSON_ASKS })
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'landing' | 'insiders' = 'normal'): Snapshot {
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'landing' | 'insiders' | 'late' | 'latestop' = 'normal'): Snapshot {
+  if (mode === 'late' || mode === 'latestop') return lateDay(snapshot('normal'), mode === 'latestop')  // #883
   if (mode === 'insiders') return insidersDay(snapshot('normal'))  // dmalis/shepherdr#848
   if (mode === 'landing') return landingDay(snapshot('normal'))  // dmalis/shepherdr#799
   if (mode === 'personask') return personAskDay(snapshot('normal'))  // dmalis/shepherdr#756

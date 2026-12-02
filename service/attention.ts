@@ -5,25 +5,26 @@
 import { inOrder, projectAttention, withActions, type Action } from "../web/shared/attention.ts";
 import type { Snapshot } from "../web/shared/types.ts";
 
-/** fork Needs you 6b: when the next wait Shepherdr handles reaches its hand-up deadline (ms), and the machines of the
- *  waits due then; none: no wait has one. A deadline already passed while the wait still reads Shepherdr's (the snapshot
- *  was worked out a moment before it) counts too: it is due now. A wait on a machine that can't be read hands up nothing
- *  until it is read again. */
+/** fork Needs you 6b: when the next wait Shepherdr handles reaches its deadline (ms: Late after), and the machines of the
+ *  waits due then; none: no wait has one. #883: at its deadline a wait turns late, a stall on its task, never the
+ *  person's; one already late waits for nothing more. A deadline already passed while the wait still reads not late
+ *  (the snapshot was worked out a moment before it) counts too: it is due now. A wait on a machine that can't be read
+ *  turns nothing late until it is read again. */
 export function nextHandUp(actions: Action[], tasks: Pick<Snapshot["tasks"][number], "id" | "on">[] = []): { at: number; machines: string[] } | undefined {
   let at: number | undefined;
   const on = new Map(tasks.map((t) => [t.id, t.on]));
   for (const a of actions)
-    if (a.kind === "wait" && a.owner === "shepherdr" && !a.stale && typeof a.deadline === "number" && (at === undefined || a.deadline < at)) at = a.deadline;
+    if (a.kind === "wait" && a.owner === "shepherdr" && !a.stale && !a.late && typeof a.deadline === "number" && (at === undefined || a.deadline < at)) at = a.deadline;
   if (at === undefined) return undefined;
   const machines = new Set<string>();
-  for (const a of actions) if (a.kind === "wait" && a.owner === "shepherdr" && !a.stale && a.deadline === at && a.task && on.get(a.task)) machines.add(on.get(a.task)!);
+  for (const a of actions) if (a.kind === "wait" && a.owner === "shepherdr" && !a.stale && !a.late && a.deadline === at && a.task && on.get(a.task)) machines.add(on.get(a.task)!);
   return { at, machines: [...machines] };
 }
 
 let handUpTimer: ReturnType<typeof setTimeout> | null = null;
 let handUpAt: number | undefined;
-/** fork Needs you 6b: the snapshot is worked out again when the next deadline comes, so a wait still open then is the
- *  person's at that moment (its one alert goes then), not at the next unrelated change. Its machines' task lists are read
+/** fork Needs you 6b: the snapshot is worked out again when the next deadline comes, so a wait still open then shows
+ *  late at that moment (#883: on its task and in the stall view, never an alert), not at the next unrelated change. Its machines' task lists are read
  *  first (reread), so a wait closed there meanwhile (the task archived, moved on) is not handed up on an old read.
  *  rebuild: the model's. */
 export function wakeForHandUp(snap: Pick<Snapshot, "attention" | "tasks">, rebuild: () => void, now = Date.now(), reread: (machines: string[]) => Promise<unknown> = async () => {}) {

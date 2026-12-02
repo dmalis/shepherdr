@@ -21,10 +21,13 @@ const snapOf = (tasks: any[], needs: any[], x: any = {}): any => ({ name: '', ho
   machines: [{ id: 'm:box', machine: 'box', name: 'box', status: 'idle', here: true }],
   places: [place(ROOT, { home: true }), place(SHOP), place(BLOG)], tasks, needs, automations: {}, artifacts: [], asks: {}, settings: [], ...x })
 const ids = (s: any, scope: any, now = NOW) => openQuestions(s, scope, now).map((q) => q.id)
+/** #883: a typed ask is the person's only once handed up or while no Shepherdr runs in its space (late or not): the
+ *  space's Shepherdr stopped, so its typed asks are rows */
+const DOWN = { places: [place(ROOT, { home: true }), place(SHOP, { shepherdr: 'stopped' }), place(BLOG)] }
 
 test('two questions at once: both in the space, oldest first, each in its own task only', () => {
   const s = snapOf([task('SHOP-1', { status: 'need' }), asking('SHOP-2', rawAsk('w2'))], [
-    card('q1', 'SHOP-1/worker', NOW - 20 * min, question('q1', 'Which provider?'), 'SHOP-1'), inferred('SHOP-2')])
+    card('q1', 'SHOP-1/worker', NOW - 20 * min, question('q1', 'Which provider?'), 'SHOP-1'), inferred('SHOP-2')], DOWN)
   expect(ids(s, { place: SHOP })).toEqual(['need:SHOP-1/worker:q1', 'typed:w2'])
   expect(ids(s, { task: 'SHOP-1' })).toEqual(['need:SHOP-1/worker:q1'])
   expect(ids(s, { task: 'SHOP-2' })).toEqual(['typed:w2'])
@@ -71,26 +74,26 @@ test('answered from the other view: the card leaves the space and the task at on
 
 test('withdrawn or cancelled: a closed card, a typed ask answered or replaced, a task done or archived', () => {
   const ask = rawAsk('w5')
-  const open = snapOf([asking('SHOP-5', ask)], [inferred('SHOP-5')])
+  const open = snapOf([asking('SHOP-5', ask)], [inferred('SHOP-5')], DOWN)
   expect(ids(open, { place: SHOP })).toEqual(['typed:w5'])
   // the worker took it back or another answered it: shepherdr-task records its outcome, so the service sends none
   expect(typedAskOf({ ...ask, outcome: 'answered' }, true)).toBeUndefined()
-  expect(ids(snapOf([asking('SHOP-5', ask, { typedAsk: undefined, wait: undefined, status: 'work' })], []), { place: SHOP })).toEqual([])
+  expect(ids(snapOf([asking('SHOP-5', ask, { typedAsk: undefined, wait: undefined, status: 'work' })], [], DOWN), { place: SHOP })).toEqual([])
   // a new ask in its place: a new row, never the old one's id
-  expect(ids(snapOf([asking('SHOP-5', rawAsk('w6'))], [inferred('SHOP-5')]), { place: SHOP })).toEqual(['typed:w6'])
+  expect(ids(snapOf([asking('SHOP-5', rawAsk('w6'))], [inferred('SHOP-5')], DOWN), { place: SHOP })).toEqual(['typed:w6'])
   // its task done or archived
-  expect(ids(snapOf([asking('SHOP-5', ask, { status: 'done' })], [inferred('SHOP-5')]), { place: SHOP })).toEqual([])
-  expect(ids(snapOf([asking('SHOP-5', ask, { archived: NOW })], [inferred('SHOP-5')]), { place: SHOP })).toEqual([])
+  expect(ids(snapOf([asking('SHOP-5', ask, { status: 'done' })], [inferred('SHOP-5')], DOWN), { place: SHOP })).toEqual([])
+  expect(ids(snapOf([asking('SHOP-5', ask, { archived: NOW })], [inferred('SHOP-5')], DOWN), { place: SHOP })).toEqual([])
   // a card closed without an answer (Dismiss, talked over in the chat)
   const closed = snapOf([task('SHOP-1', { status: 'need' })], [card('q1', 'SHOP-1/worker', NOW, question('q1', 'Go?', { closed: 'Dismissed on the web' }), 'SHOP-1')])
   expect(allQuestions(closed, NOW)).toEqual([])
 })
 
-test("a typed ask is the worker's question to Shepherdr until its own deadline, or at once with no Shepherdr running", () => {
+test("a typed ask is the worker's question to Shepherdr, its deadline passing or not (#883); the person's at once with no Shepherdr running", () => {
   const ask = rawAsk('w7', { deadline: NOW + 3 * min })
   const s = snapOf([asking('SHOP-7', ask)], [inferred('SHOP-7')])
   expect(ids(s, { place: SHOP })).toEqual([])
-  expect(ids(s, { place: SHOP }, NOW + 3 * min)).toEqual(['typed:w7'])
+  expect(ids(s, { place: SHOP }, NOW + 3 * min)).toEqual([])
   const stopped = snapOf(s.tasks, s.needs, { places: [place(ROOT, { home: true }), place(SHOP, { shepherdr: 'stopped' }), place(BLOG)] })
   expect(ids(stopped, { place: SHOP })).toEqual(['typed:w7'])
   expect(assistantDown(stopped, SHOP)).toBe(true)
@@ -100,11 +103,14 @@ test("a typed ask is the worker's question to Shepherdr until its own deadline, 
   expect(assistantDown(far, SHOP)).toBe(false)
 })
 
-test('a typed ask hidden under a later wait stays a row by its own deadline; the later wait is its own', () => {
+test('a typed ask hidden under a later wait stays a row while no Shepherdr runs; the later wait is its own', () => {
   const ask = rawAsk('w8', { hidden: true })
-  // failing checks took the task's wait record after the ask: the ask's own times still count
-  const s = snapOf([asking('SHOP-8', ask, { wait: { id: 'w-checks', gen: 2, kind: 'attention', first: NOW - 2 * min, deadline: NOW + 3 * min } })], [inferred('SHOP-8')])
+  // failing checks took the task's wait record after the ask: the ask itself still counts
+  const later = { wait: { id: 'w-checks', gen: 2, kind: 'attention', first: NOW - 2 * min, deadline: NOW + 3 * min } }
+  const s = snapOf([asking('SHOP-8', ask, later)], [inferred('SHOP-8')], DOWN)
   expect(ids(s, { place: SHOP })).toEqual(['typed:w8'])
+  // its Shepherdr running: past its deadline, still Shepherdr's (#883)
+  expect(ids(snapOf([asking('SHOP-8', ask, later)], [inferred('SHOP-8')]), { place: SHOP })).toEqual([])
   expect(openQuestions(s, { task: 'SHOP-8' }, NOW)[0]?.typed).toMatchObject({ id: 'w8', hidden: true })
   // the ask handed up by Shepherdr: its hand-up row says it, not a second one
   const up = { at: NOW - min, what: 'Ask w8?', lead: 'w8' }
@@ -139,17 +145,17 @@ test('a machine out of reach: its rows stay, saying so, and nothing new is made 
   // one that was the person's at its machine's last read (the service stamps it: service/typed-kept.ts) stays, saying so
   const was = { ...s, tasks: s.tasks.map((t: any) => ({ ...t, typedAsk: { ...t.typedAsk, yours: true } })) }
   expect(openQuestions(was, { place: SHOP }, NOW + 2 * min)).toMatchObject([{ id: 'typed:w8', stale: 'vm' }])
-  // a typed ask under its own wait, the person's by its deadline: still a row once its machine drops (Needs you hands
-  // its wait back to Shepherdr then, quiet), and a row in its task's tray too
+  // a typed ask under its own wait, the person's with no Shepherdr running: still a row once its machine drops (Needs
+  // you hands its wait back to Shepherdr then, quiet), and a row in its task's tray too
   const mine = rawAsk('w9')
-  const reach = (m: any) => snapOf([asking('SHOP-9', mine, { on: 'vm' })], [inferred('SHOP-9')], m)
+  const reach = (m: any) => snapOf([asking('SHOP-9', mine, { on: 'vm' })], [inferred('SHOP-9')], { ...m, ...DOWN })
   expect(ids(reach({ machines: [...off.machines.slice(0, 1), { ...off.machines[1], status: 'idle' }] }), { task: 'SHOP-9' })).toEqual(['typed:w9'])
   const stamped = reach(off)
   stamped.tasks[0].typedAsk.yours = true
   expect(openQuestions(stamped, { task: 'SHOP-9' }, NOW)).toMatchObject([{ id: 'typed:w9', stale: 'vm' }])
   // a reload during the outage (a new page, nothing it showed): rebuilt from the service's Needs you, its last read
   // standing, where the wait was the person's; one the service last had as Shepherdr's is not made a row
-  const kept = (owner: 'you' | 'shepherdr') => ({ ...reach(off), attention: { at: NOW, actions: [{ id: 'wait:w9', owner, kind: 'wait', what: 'Ask w9?', since: mine.first, place: SHOP, task: 'SHOP-9', card: null, stale: 'vm', ...(owner === 'you' ? { up: 'deadline' } : {}) }] } })
+  const kept = (owner: 'you' | 'shepherdr') => ({ ...reach(off), attention: { at: NOW, actions: [{ id: 'wait:w9', owner, kind: 'wait', what: 'Ask w9?', since: mine.first, place: SHOP, task: 'SHOP-9', card: null, stale: 'vm', ...(owner === 'you' ? { up: 'no-shepherdr' } : {}) }] } })
   expect(openQuestions(kept('you'), { task: 'SHOP-9' }, NOW)).toMatchObject([{ id: 'typed:w9', stale: 'vm' }])
   expect(ids(kept('shepherdr'), { task: 'SHOP-9' })).toEqual([])
 })
@@ -175,7 +181,7 @@ test('rebuilt from what was kept: the same rows after a reload or a restart', ()
   // the service reads the task list again (shepherdr-task's own file) and the page gets a fresh snapshot
   const again = JSON.parse(JSON.stringify(kept))
   const build = (k: any) => snapOf([asking('SHOP-9', k.tasks[0].ask), task('SHOP-1', { status: 'need' })],
-    [inferred('SHOP-9'), card('q1', 'SHOP-1/worker', NOW - 20 * min, question('q1', 'Which provider?'), 'SHOP-1')])
+    [inferred('SHOP-9'), card('q1', 'SHOP-1/worker', NOW - 20 * min, question('q1', 'Which provider?'), 'SHOP-1')], DOWN)
   expect(openQuestions(build(again), { place: SHOP }, NOW)).toEqual(openQuestions(build(kept), { place: SHOP }, NOW))
   expect(ids(build(again), { place: SHOP })).toEqual(['need:SHOP-1/worker:q1', 'typed:w9'])
   // what the service sends: one line, its choices, no stray fields; nothing for a stopped or finished task

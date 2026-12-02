@@ -27,7 +27,7 @@ LOCK_WAIT = 5  # as status: a busy list fails loudly, never hangs the agent
 KEY, LABEL = "answers", "Answering a task's wait"
 TEXT = ("a task's waiting news with needs=\"reply\" carries its wait's id (wait=\"…\"). Answer it with `shepherdr-task answer "
         "<task> --wait <id> \"<the answer>\"`, which its worker gets as typed news, or `--settled` when nothing more is "
-        "needed; `<hc no-reply/>` alone leaves the wait open, and it goes to the person at its deadline. One with "
+        "needed; `<hc no-reply/>` alone leaves the wait open: past its deadline it shows as late, still yours to settle. One with "
         "ask=\"typed\" is the worker's own question (shepherdr-task ask): always answer it. Only the person can decide it: "
         "hand it up as before, then answer the wait with their words.")
 NOTICE = f"New in Shepherdr: {LABEL}: {TEXT}"

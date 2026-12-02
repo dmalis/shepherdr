@@ -224,7 +224,7 @@ test('pin: the bell sits in the list’s top row, and the check on Settings › 
   expect(readFileSync(join(root, 'src/settings-rows.tsx'), 'utf8')).toContain("['General', 'gear'], ['Notifications', 'bell']")
   // fork Needs you 3/6: the page is the alerts plugin's, ending on the device check
   expect(settings).toContain('const Notifications = NotificationsPage')
-  expect(readFileSync(join(root, 'plugins/alerts/page.tsx'), 'utf8')).toMatch(/{WORDS\.reach}[\s\S]*Ask me after[\s\S]*\{WORDS\.bell\}[\s\S]*<DeviceCheck now=\{now\} reread=\{read\} \/>/)
+  expect(readFileSync(join(root, 'plugins/alerts/page.tsx'), 'utf8')).toMatch(/{WORDS\.reach}[\s\S]*Late after[\s\S]*\{WORDS\.bell\}[\s\S]*<DeviceCheck now=\{now\} reread=\{read\} \/>/)
   expect(JSON.parse(readFileSync(join(root, 'plugins.json'), 'utf8')).plugins).toContain('inbox')
   // the service worker still shows a test alert while the app is on screen
   // (fork Needs you 4/6: and hands any other to the app on screen, which says it itself)

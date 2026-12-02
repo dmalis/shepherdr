@@ -20,6 +20,7 @@ import { GROUP_OVER } from './card-group.ts'
 import { asksYou } from './plain-ask.ts'
 import { askKey, askingPlaces, asksShown } from './person-asks.ts'
 import { askWords } from './overrides.ts'
+import { NOT_RUNNING } from './needs-words.ts'
 
 export type Alert = NonNullable<Snapshot['alerts']>[number]
 
@@ -54,13 +55,16 @@ export interface Action {
   card: string | null
   need?: Need
   alert?: Alert
-  /** a wait's generation and when it is the person's if still open (ms), as shepherdr-task keeps them (fork "Needs you
-   *  6a", web/shared/types.ts WaitRecord): a wait from a source that keeps none has neither */
+  /** a wait's generation and when it is late if still open (ms: Late after, `tasks.ask_after`), as shepherdr-task keeps
+   *  them (fork "Needs you 6a", web/shared/types.ts WaitRecord): a wait from a source that keeps none has neither */
   gen?: number
   deadline?: number
   /** a wait Shepherdr would handle that is yours, and why: no Shepherdr chat runs in its space; Shepherdr handed it up
-   *  (shepherdr-task alert --task); its deadline passed with it still open (Ask me after) (fork "Needs you 6b") */
-  up?: 'no-shepherdr' | 'asked' | 'deadline'
+   *  (shepherdr-task alert --task) (fork "Needs you 6b"). A deadline passing is never one (#883): see `late` */
+  up?: 'no-shepherdr' | 'asked'
+  /** #883: Shepherdr's own wait, still open past its deadline: a stall, never the person's. It stays Shepherdr's, quiet
+   *  and uncounted; its task says "Waiting for Shepherdr since …" and the stall view lists it with its cause */
+  late?: true
   /** fork "Needs you 6b": one question over several tasks: every task it holds (task is the first) */
   tasks?: string[]
   /** fork "Needs you 6b": the hand-up it is, its words and choices for its card */
@@ -83,7 +87,7 @@ export interface Action {
 
 /** what a task's own row, header and status say: its lead action (its oldest of yours that isn't a queued question,
  *  else Shepherdr's wait) */
-export type TaskAction = Pick<Action, 'id' | 'owner' | 'kind' | 'what' | 'since'> & Partial<Pick<Action, 'up' | 'stale'>>
+export type TaskAction = Pick<Action, 'id' | 'owner' | 'kind' | 'what' | 'since'> & Partial<Pick<Action, 'up' | 'late' | 'stale'>>
 
 export interface Attention {
   /** when it was worked out (ms) */
@@ -291,30 +295,37 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     const stale = staleOf(snap, t.on)
     const shepherds = !!n || !!t.stopped
     // fork "Needs you 6b": it is the person's at once when Shepherdr handed it up (its record keeps the hand-up, until
-    // taken back), when no Shepherdr chat runs in its space, or once its deadline passed with it still open (Ask me
-    // after: fixed when it was first confirmed; a reply, a held send or a busy Shepherdr never moves it). Its source
-    // keeps records and this one's hasn't landed yet (at most a tick): quiet until it has, so the person is told once,
-    // under the id that lasts. A machine that can't be read hands up nothing (its last read stands: service/attention.ts)
+    // taken back), or when no Shepherdr chat runs in its space. Its source keeps records and this one's hasn't landed
+    // yet (at most a tick): quiet until it has, so the person is told once, under the id that lasts. A machine that
+    // can't be read hands up nothing (its last read stands: service/attention.ts)
+    // #883, the developer's words: "if something is waiting on Shepherdr decision, then it doesn't need me per se …
+    // only when you can't handle it, then it needs me". Its deadline passing (Late after: fixed when it was first
+    // confirmed; a reply, a held send or a busy Shepherdr never moves it) makes it late, a stall that stays
+    // Shepherdr's, never the person's: Shepherdr hands it up itself when it can't settle it. Turned down: escalating on
+    // the clock, which put Shepherdr's own decisions under Needs you, worded as Shepherdr's.
     const ask = rec?.up && !rec.up.settled ? rec.up : undefined
-    // Stalls 4b (docs/specs/never-stalls.md, "What we build now", step 4): red only for a record of an action only the
-    // person can take. A worker's words that ask nothing (a statement) record none: its deadline never hands it up
+    // Stalls 4b (docs/specs/never-stalls.md, "What we build now", step 4): a worker's words that ask nothing (a
+    // statement) wait on no one: its deadline never makes it late
     const timed = !!rec && !rec.up?.settled && !rec.statement
     const due = timed && now >= rec.deadline
-    // a record that never lands (its scheduler stopped) holds it quiet a moment only: then it is the person's, as one
-    // whose deadline passed (the service wakes for that moment too)
+    // a record that never lands (its scheduler stopped) holds it quiet a moment only: then it is late, as one whose
+    // deadline passed (the service wakes for that moment too)
     // counted from when the service first saw it so (service/attention.ts stamps it), never from the task's own older
-    // times: a wait seen a moment before its record lands is always quiet, then told once under the id that lasts
-    const late = !rec && t.waitPending ? (typeof t.waitPending === 'number' ? t.waitPending : now) + PENDING_MAX_MS : undefined
-    const pending = late !== undefined && now < late
+    // times: a wait seen a moment before its record lands is always quiet
+    const landBy = !rec && t.waitPending ? (typeof t.waitPending === 'number' ? t.waitPending : now) + PENDING_MAX_MS : undefined
+    const pending = landBy !== undefined && now < landBy
     const up: Action['up'] = !shepherds || stale || pending ? undefined
-      : ask ? 'asked' : noShepherdr(snap, t.place) ? 'no-shepherdr' : due || late !== undefined ? 'deadline' : undefined
+      : ask ? 'asked' : noShepherdr(snap, t.place) ? 'no-shepherdr' : undefined
+    const late = !!shepherds && !up && !stale && !pending && (due || landBy !== undefined)
     // one question over several tasks is one action (its lead wait's id), holding each of them
     const id = ask ? `wait:${ask.lead}` : rec ? `wait:${rec.id}` : `wait:${t.id}:${since}`
     const had = out.get(id)
     if (had) { had.tasks = [...(had.tasks ?? [had.task!]), t.id]; continue }
-    add({ id, owner: !shepherds || up ? 'you' : 'shepherdr', kind: 'wait', what: ask?.what || waitWhat(t, n), since, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
+    // with no Shepherdr running, the need says so first: nobody else will settle it (VISION promise 6)
+    const what = ask?.what || waitWhat(t, n)
+    add({ id, owner: !shepherds || up ? 'you' : 'shepherdr', kind: 'wait', what: up === 'no-shepherdr' ? `${NOT_RUNNING} · ${what}` : what, since, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
       card: ask ? `handup:${ask.lead}` : t.stopped ? `stopped:${t.id}` : null, ...(n ? { need: n } : {}),
-      ...(rec ? { gen: rec.gen, ...(timed ? { deadline: rec.deadline } : {}) } : late !== undefined ? { deadline: late } : {}), ...(up ? { up } : {}), ...(ask ? { handUp: ask } : {}), ...(stale ? { stale } : {}) })
+      ...(rec ? { gen: rec.gen, ...(timed ? { deadline: rec.deadline } : {}) } : landBy !== undefined ? { deadline: landBy } : {}), ...(up ? { up } : {}), ...(late ? { late: true as const } : {}), ...(ask ? { handUp: ask } : {}), ...(stale ? { stale } : {}) })
   }
   // fork #235: Triage's yes cards (a held draft to post, an outside issue to start), each the person's, in its repo's
   // space's chat (Everything's when that space isn't here); its hash in the id, so a changed text is a new question.
@@ -421,7 +432,7 @@ export function withActions<S extends AttentionSnap>(snap: S, attention: Attenti
     const a = leadOf(attention, t.id)
     const { action: _old, ...rest } = t
     if (!a) return rest as Task
-    const action: TaskAction = { id: a.id, owner: a.owner, kind: a.kind, what: a.what, since: a.since, ...(a.up ? { up: a.up } : {}), ...(a.stale ? { stale: a.stale } : {}) }
+    const action: TaskAction = { id: a.id, owner: a.owner, kind: a.kind, what: a.what, since: a.since, ...(a.up ? { up: a.up } : {}), ...(a.late ? { late: a.late } : {}), ...(a.stale ? { stale: a.stale } : {}) }
     return { ...rest, action } as Task
   })
   return { ...snap, tasks, attention }

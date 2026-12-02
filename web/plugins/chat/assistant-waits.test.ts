@@ -10,7 +10,7 @@ import { waitsOnPerson } from '@shared/needs-you.ts'
 import { newsRow } from './news.ts'
 import { rowTheirs } from './wait-owner.ts'
 
-// dmalis/shepherdr#799: a wait that is the Assistant's (not handed up, before its deadline) is one collapsed line in its
+// dmalis/shepherdr#799: a wait that is the Assistant's (not handed up; late or not, #883) is one collapsed line in its
 // chat, never its question laid out with its choices, and never under Needs you. A handed-up one stays the person's card.
 const { person: Y, shepherdr: S } = TIER_WORDS
 const T0 = Date.now() - 60_000 // needsCount reads the clock: a minute into a 10-minute wait
@@ -46,7 +46,7 @@ test("the Assistant's landing ask is a short gist, its title not said again; all
   expect(long.label.endsWith('…')).toBe(true)
 })
 
-test("a handed-up wait (or one past its deadline) is the person's as today: its words and choices on the row", () => {
+test("a handed-up wait is the person's as today: its words and choices on the row", () => {
   // theirs: needs-you.ts waitsOnPerson, the hand-up's card under Needs you
   expect(newsRow(said(TYPED, { live: true }), 'Doc links', true)).toEqual({ label: `${Y} · Open the pull request now, or wait for the docs review? · Choices: Open it / Wait`, body: '' })
 })
@@ -65,7 +65,7 @@ test("the Assistant's wait is never under Needs you and its typed ask never in t
   expect(a.card).toBeNull()
   expect(needsCount({ ...s, attention: undefined } as Snapshot, 'agen')).toBe(0)
   expect(statusWord({ ...t, action: { owner: 'shepherdr' } } as Task).word).toBe(S)
-  expect(typedOwn(s, t, ask, attentionOf(s, T0 + 60_000).actions, T0 + 60_000)).toBe(false)
+  expect(typedOwn(s, t, ask, attentionOf(s, T0 + 60_000).actions)).toBe(false)
 })
 
 test('a handed-up wait is the card under Needs you, with its choices', () => {
@@ -75,8 +75,8 @@ test('a handed-up wait is the card under Needs you, with its choices', () => {
   expect(a.card).toBe('handup:bd11')
   expect(a.handUp?.choices).toEqual(['Merge', 'Hold'])
   expect(needsCount(snap(t), 'agen')).toBe(1)
-  // past its deadline, with no hand-up, it is the person's too
-  expect(attentionOf(snap(task({ wait: rec, typedAsk: ask })), T0 + 600_000).actions.find((x) => x.id === 'wait:bd11')!.owner).toBe('you')
+  // past its deadline, with no hand-up, it is late and still the Assistant's (#883)
+  expect(attentionOf(snap(task({ wait: rec, typedAsk: ask })), T0 + 600_000).actions.find((x) => x.id === 'wait:bd11')).toMatchObject({ owner: 'shepherdr', late: true })
 })
 
 test('the seams in the chat it relies on (client.tsx)', () => {

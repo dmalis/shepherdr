@@ -26854,10 +26854,10 @@ class MachineAlert(unittest.TestCase):
 
 
 class AssistantWaitWords(unittest.TestCase):
-    """dmalis/shepherdr#799: a wait that is its Assistant's (not handed up, before its deadline, its Assistant running)
-    reads as the Assistant's in show and list, never "Needs you" or "needs the person"; a handed-up one, one past its
-    deadline, or one with no Assistant running reads as the person's, as before. TypedAsks' real task list on disk; hc
-    and the space's Assistant are faked."""
+    """dmalis/shepherdr#799: a wait that is its Assistant's (not handed up, its Assistant running) reads as the
+    Assistant's in show and list, never "Needs you" or "needs the person"; a handed-up one, or one with no Assistant
+    running, reads as the person's, as before. #883: past its deadline it stays the Assistant's, said late. TypedAsks'
+    real task list on disk; hc and the space's Assistant are faked."""
     run_cmd, add, task = Scheduled.run_cmd, Scheduled.add, Scheduled.task
     edit, caller_now, ask, store_key = TypedAsks.edit, TypedAsks.caller_now, TypedAsks.ask, TypedAsks.store_key
 
@@ -26908,11 +26908,22 @@ class AssistantWaitWords(unittest.TestCase):
         self.assertIn("needs the person: Merge it, or one targeted fix?", self.shown())
         self.assertIn("Needs you", self.listed())
 
-    def test_past_its_deadline_or_with_no_assistant_it_is_the_persons(self):
+    def test_past_its_deadline_it_stays_the_assistants_said_late(self):
+        """#883: Late after makes a wait late, a stall, never the person's"""
         t = self.task(self.ref)
         self.edit(wait={**t["wait"], "deadline": 1})
-        self.assertIn("needs the person", self.shown())
-        self.edit(wait=t["wait"])
+        show, lst = self.shown(), self.listed()
+        self.assertIn("the Assistant is on it, late: Merge it, or one targeted fix?", show)
+        for text in (show, lst):
+            self.assertNotIn("needs the person", text)
+            self.assertNotIn("Needs you", text)
+            self.assertIn("With Shepherdr · late", text)
+        got = self.run_cmd(self.commands.cmd_show, id=self.ref, evidence=False)
+        self.assertEqual((got["status_text"], got["owner"], got["late"]), ("With Shepherdr · late", "assistant", True))
+
+    def test_with_no_assistant_running_it_is_the_persons(self):
+        t = self.task(self.ref)
+        self.edit(wait={**t["wait"], "deadline": 1})
         self.running = False
         self.assertIn("needs the person", self.shown())
         self.assertIn("Needs you", self.listed())

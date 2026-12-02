@@ -8,9 +8,9 @@
 // - card: an agent's question card (a hook ask, a Codex question answered in its terminal, a queued question), the
 //   Assistant's own or a task's. Permissions, trust and sign-in prompts and start screens are not questions here;
 // - handup: a wait Shepherdr handed up (shepherdr-task alert --task), once however many tasks it holds;
-// - typed: a worker's typed ask (shepherdr-task ask) once it is the person's: no Shepherdr runs in its space, or its Ask me
-//   after time passed. A later wait holding the task's wait record meanwhile (a conflict, failing checks) hides it from
-//   Needs you, never from here: the same rule, read from the ask's own times.
+// - typed: a worker's typed ask (shepherdr-task ask) once it is the person's: no Shepherdr runs in its space. Its Late
+//   after passing never makes it theirs (#883): it is late, Shepherdr's still. A later wait holding the task's wait
+//   record meanwhile (a conflict, failing checks) hides it from Needs you, never from here: the same rule.
 import { attentionOf, holds, inScope, noShepherdr, staleOf, type Action } from './attention.ts'
 import type { HandUp, Need, Question, Snapshot, Task, TypedAsk } from './types.ts'
 
@@ -48,21 +48,22 @@ const cardWhat = (q: Question, n?: Need, said?: string) =>
   q.parts?.[0]?.title || q.title || (q.kind === 'Plan' || q.plan ? 'A plan to approve' : '') || n?.text || said?.replace(/\s+/g, ' ').trim() || 'A question for you'
 
 /** is a typed ask the person's to answer now, read live: its task's wait handed it up or it is the task's wait the
- *  person owns (the wait's action), else, hidden under a later wait, by the same rule from its own times. The service
- *  keeps this for each ask at its machine's last read (service/typed-kept.ts) */
-export function typedOwn(snap: QuestionSnap, t: Task, a: TypedAsk, actions: Action[], now: number): boolean {
+ *  person owns (the wait's action), else, hidden under a later wait, by the same rule: no Shepherdr runs in its space
+ *  (its deadline passing is never one, #883). The service keeps this for each ask at its machine's last read
+ *  (service/typed-kept.ts) */
+export function typedOwn(snap: QuestionSnap, t: Task, a: TypedAsk, actions: Action[]): boolean {
   // its own wait record handed up (its hand-up row says it), or taken back (Shepherdr has the answer): not again here
   if (t.wait?.id === a.id && t.wait.up) return false
   const own = actions.find((x) => x.id === `wait:${a.id}`)
   if (own) return own.owner === 'you' && own.up !== 'asked'
-  return now >= a.deadline || noShepherdr(snap, t.place)
+  return noShepherdr(snap, t.place)
 }
 
 /** typedOwn as the service read it, the one read that shows a row and keeps it while its machine is out of reach: its
- *  wait's action (Needs you, kept from the last read), else the ask's own stamp (service/typed-kept.ts, made again when
- *  its Ask me after passes). Never the page's clock, so a row shown is a row kept. Without the service (no attention
+ *  wait's action (Needs you, kept from the last read), else the ask's own stamp (service/typed-kept.ts). Never the
+ *  page's clock, so a row shown is a row kept. Without the service (no attention
  *  sent with it) the live rule, and none newly theirs from a machine out of reach */
-function typedTheirs(snap: QuestionSnap, t: Task, a: TypedAsk, actions: Action[], now: number): boolean {
+function typedTheirs(snap: QuestionSnap, t: Task, a: TypedAsk, actions: Action[]): boolean {
   if (t.wait?.id === a.id && t.wait.up) return false
   const own = actions.find((x) => x.id === `wait:${a.id}`)
   if (own?.owner === 'you' && own.up !== 'asked') return true
@@ -70,7 +71,7 @@ function typedTheirs(snap: QuestionSnap, t: Task, a: TypedAsk, actions: Action[]
   // out of reach, a projection of the old read hands every wait back to Shepherdr: the stamp says what it was
   if (own && !stale) return false
   if (snap.attention || a.yours) return !!a.yours
-  return !stale && typedOwn(snap, t, a, actions, now)
+  return !stale && typedOwn(snap, t, a, actions)
 }
 
 /** the hand-ups standing, read from the tasks' own wait records: one per question (its lead wait), holding every open
@@ -114,7 +115,7 @@ export function allQuestions(snap: QuestionSnap, now = Date.now()): OpenQuestion
   out.push(...handUps(snap))
   for (const t of snap.tasks ?? []) {
     const ask = t.typedAsk
-    if (!ask || t.archived || t.status === 'done' || !typedTheirs(snap, t, ask, actions, now)) continue
+    if (!ask || t.archived || t.status === 'done' || !typedTheirs(snap, t, ask, actions)) continue
     const own = actions.find((x) => x.id === `wait:${ask.id}`)
     const stale = own?.stale ?? staleOf(snap, t.on)
     out.push({ id: `typed:${ask.id}`, kind: 'typed', what: ask.q, since: ask.first, place: t.place, tasks: [t.id], typed: ask, chat: t.agent?.chat ?? `${t.id}/worker`, ...(stale ? { stale } : {}) })
