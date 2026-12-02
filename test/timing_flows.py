@@ -90,7 +90,7 @@ def its_turns(log, flow, until=None):
     """The agent turns a flow caused, from its log of every agent's events. `flow` is what turns() gave: {"after": its
     change (ms), "about": the words that name its task (its id, its title), "terms": its agents' terminals}. A turn is
     the flow's when its agent is one of the flow's (its worker, or an agent whose brief names the task: its reviewer)
-    or its message names the task, at or after the change, however late; a flow with no task to name ("about" empty)
+    or its message names the task (in one of "to"'s terminals, when the flow names its notice's recipients), at or after the change, however late; a flow with no task to name ("about" empty)
     counts every turn from its change until it went quiet ("quiet")."""
     after, words = flow["after"], flow["about"]
     if not words:
@@ -98,8 +98,9 @@ def its_turns(log, flow, until=None):
     terms = set(flow.get("terms") or ())
     terms |= {e["term"] for e in log if e["ev"] == "start" and in_terminal(e) and e.get("argv") and e["at"] >= after
               and names_any(e["argv"][-1], words)}
+    to = set(flow.get("to") or ())   # a notice's recipients: its words count only there
     return {i for i, e in enumerate(log) if e["at"] >= after and (until is None or e["at"] < until) and is_turn(e)
-            and (e["term"] in terms or names_any(e.get("text", ""), words))}
+            and (e["term"] in terms or (names_any(e.get("text", ""), words) and (not to or e["term"] in to)))}
 
 
 class Page:
@@ -525,7 +526,7 @@ class Rig:
                                      stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
         return t0
 
-    def settle(self, t0, about=(), terms=()):
+    def settle(self, t0, about=(), terms=(), to=()):
         """Waits until no agent took a turn for SETTLE_S (at most 2 * SETTLE_S after t0), so the next flow starts on a quiet
         rig. -> the flow's turns, to count once the whole run is over (turns_of): a turn that comes late still goes
         to the flow that caused it."""
@@ -535,7 +536,8 @@ class Rig:
             if time.time() >= wake or time.time() > t0 / 1000 + 2 * SETTLE_S:
                 break
             time.sleep(min(1.0, max(0.05, wake - time.time())))
-        return {"after": t0, "about": [w for w in about if w], "terms": [t for t in terms if t], "quiet": now()}
+        return {"after": t0, "about": [w for w in about if w], "terms": [t for t in terms if t], "to": [t for t in to if t],
+                "quiet": now()}
 
 
 SAY_PAGE = "location.search + ' | ' + document.body.innerText.replace(/\\s+/g, ' ').slice(0, 700)"
@@ -639,7 +641,7 @@ def settings_change(rig, n):
     rig.screen.eval(CLOSE)
     rig.screen.until("!document.querySelector('[role=dialog]')")
     return {**seen, "received": since(t0, told and told["at"]),
-            "turns": rig.settle(t0, [told_as], [])}
+            "turns": rig.settle(t0, [told_as], [], to=[rig.assistant])}
 
 
 def reconnect(rig, n):

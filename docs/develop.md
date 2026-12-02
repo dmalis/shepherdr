@@ -133,7 +133,7 @@ row 1, keeps the baseline). Test fixtures only; nothing in the product reads the
   typed in, matched to the flow's task and counted once, at the end, so a late one still counts. A figure that never
   came, or whose attempt failed after the change, counts as the slowest: a percentile that lands on one reads ">"
   and how long it was watched (150 s, or a flow's own wait in `timing_flows.LIMITS`). A setup that failed before
-  the change timed nothing and is counted apart ("setup failed").
+  the change timed nothing and is counted apart ("setup failed"); a figure no attempt reached reads "no sample".
   Then the idle count: the programs started per hour, the page's bytes per hour and agent turns, with the page open
   and with none, each with what started it and the page's messages by type. Then, unless `--no-big`, the same with a
   220-task, 1 MB task list loaded. About 75 minutes for 10 runs. Each sample keeps the machine's 1-minute load

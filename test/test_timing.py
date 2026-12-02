@@ -168,6 +168,14 @@ class AgentTurns(unittest.TestCase):
                  for a, v in ((10, "off"), (100, "on"), (200, "off"))]
         self.assertEqual(turns_each(log, flows), [1, 1, 1])
 
+    def test_a_notice_counts_only_in_the_terminal_it_was_sent_to(self):
+        """A settings notice goes to the Assistant: the same words typed in another agent are not that change's turn."""
+        from timing_flows import turns_of
+        log = [{"ev": "input", "at": 20, "term": "a1", "text": '<shepherdr-setting name="proof" value="off">'},
+               {"ev": "input", "at": 30, "term": "w9", "text": 'quoting name="proof" value="off"'}]
+        flow = {"after": 10, "about": ['name="proof" value="off"'], "terms": [], "to": ["a1"], "quiet": 60}
+        self.assertEqual(turns_of(log, flow), 1)
+
     def test_a_turn_two_flows_could_claim_goes_to_the_later_one(self):
         from timing_flows import turns_each
         log = [{"ev": "input", "at": 20, "term": "a1", "text": "Proof changed"},
@@ -220,6 +228,15 @@ class FailedAttempts(unittest.TestCase):
         f = timing.figures(samples, [], limit_ms=150_000, limits={"result woken": 90_000})
         self.assertEqual(f["result woken"]["p95"], ">90000")
         self.assertEqual(f["seen"]["p95"], ">150000")
+
+
+class NoSample(unittest.TestCase):
+    def test_a_figure_no_attempt_measured_says_no_sample(self):
+        f = timing.figures([], ["setup failed: x", "setup failed: y"], limit_ms=1000)
+        self.assertEqual(f, {"samples": [], "failed": ["setup failed: x", "setup failed: y"], "setup failed": 2})
+        self.assertEqual(timing.timed([], 1000), {"n": 0, "no sample": True})
+        self.assertEqual(timing.figures([{"prompt chars": None}], [])["prompt chars"], {"n": 0, "no sample": True})
+        self.assertIn("no sample", timing.line({"n": 0, "no sample": True}))
 
 
 class ScratchStore(unittest.TestCase):

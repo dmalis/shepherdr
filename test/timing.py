@@ -225,7 +225,8 @@ def figures(samples, failed, limit_ms=None, limits=None):
             out[k] = {"min": min(nums), "max": max(nums)} if nums else None
         elif k.endswith(" chars"):      # a size, not a wait: the ones measured
             nums = [v for v in vals if v is not None]
-            out[k] = {"n": len(nums), "p50": percentile(nums, 50), "p95": percentile(nums, 95)}
+            out[k] = ({"n": len(nums), "p50": percentile(nums, 50), "p95": percentile(nums, 95)} if nums
+                      else {"n": 0, "no sample": True})
         elif any(isinstance(v, bool) for v in vals):
             out[k] = {"yes": sum(1 for v in vals if v), "of": len(vals)}
             if any(v is None for v in vals):
@@ -238,7 +239,10 @@ def figures(samples, failed, limit_ms=None, limits=None):
 
 
 def timed(vals, limit_ms):
-    """{n, p50, p95, max, never} over every attempt, a None one counted as over the limit."""
+    """{n, p50, p95, max, never} over every attempt, a None one counted as over the limit; {n: 0, "no sample"} when
+    no attempt reached it (never a percentile of nothing)."""
+    if not vals:
+        return {"n": 0, "no sample": True}
     over = f">{int(limit_ms)}" if limit_ms else ">limit"
     ranked = [math.inf if v is None else v for v in vals]
     show = lambda v: None if v is None else over if v == math.inf else round(v, 1)  # noqa: E731
@@ -260,6 +264,8 @@ def per_hour(idle):
 
 def line(v):
     """A figure's p50 / p95 / max and its count (a size has no max)."""
+    if v.get("no sample"):
+        return f"{'no sample':>29}   n=0"
     return (f"{v['p50']!s:>9} {v['p95']!s:>9} {v.get('max', '')!s:>9}   n={v['n']}"
             + (f" never={v['never']}" if v.get("never") else ""))
 
@@ -274,7 +280,7 @@ def print_flows(rep):
         for k, v in f.items():
             if k in ("samples", "failed", "setup failed"):
                 continue
-            if "p50" in v:
+            if "p50" in v or v.get("no sample"):
                 print(f"    {k:18} {line(v)}")
             else:
                 print(f"    {k:18} {v}")
@@ -286,7 +292,7 @@ def print_flows(rep):
         print(f"  big list ({rep['big']['tasks']} tasks, {rep['big']['list bytes']} bytes):")
         for name, f in rep["big"]["flows"].items():
             for k, v in f.items():
-                if isinstance(v, dict) and "p50" in v:
+                if isinstance(v, dict) and ("p50" in v or v.get("no sample")):
                     print(f"    {name}, {k:14} {line(v)}")
 
 

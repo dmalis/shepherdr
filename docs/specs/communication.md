@@ -1916,22 +1916,25 @@ Row 1's before numbers, which later rows compare against. Rerun them with `pytho
 `python3 test/timing.py bridge` (docs/develop.md, "The timing harness").
 
 **How they were taken.** The figures were measured on 2 December 2026, at night, on the dev VM (Linux, 32 cores),
-not on the serving machine. The 1-minute load average stayed between 1.0 and 4.0. The settings and review flows are
-from a rerun the same morning, after their turns were counted once each and the review's screen figure was renamed.
+not on the serving machine. The 1-minute load average stayed between 1.0 and 3.6. The settings and review flows are
+from a rerun the same morning (load 1.0 to 2.4), after their turns were counted once each and the review's screen
+figure was renamed.
 - **The setup:** one throwaway herdr-core and one throwaway service from this checkout. The built web app runs in a
   headless Chrome with its Tasks pane open, and a second page listens on the service's WebSocket.
 - **The agents:** stand-ins with Claude Code's name, status signals and session log (`test/timing_agent.py`). They
   take a turn in 50 ms and call no model.
 - **Samples:** 10 per flow, in ms from the change. A percentile counts every attempt that reached its change, a
   failed one too: a figure that never came is the slowest, shown as ">" and how long it was watched (150 s, or the
-  review's 90 s wait). A setup that failed before the change timed nothing; it is counted apart. None failed here.
+  review's 90 s wait). A setup that failed before the change timed nothing; it is counted apart. A figure no attempt
+  reached says "no sample", never a percentile. None failed here.
 - **Columns:**
   - *Seen*: the first frame that shows the change. Each flow checks the page itself on every frame (a look): a task
     row's status, its words, the reviewer in a task's thread, the Proof switch in Settings.
   - *Socket*: the message carrying it reaches a page's WebSocket.
   - *Received*: the agent's terminal or command gets it.
   - *Turns*: the agent turns the flow caused. That is each brief started and each message typed in, matched to the
-    flow's task by its agents and by the words that name it, however late, and each to one flow only.
+    flow's task by its agents and by the words that name it, however late, and each to one flow only. A notice
+    counts only in the terminal it is sent to: a settings change's in the Assistant's.
 
 | Flow | The change | Seen p50 / p95 | Socket p50 / p95 | Received p50 / p95 | Turns per run |
 |---|---|---|---|---|---|
@@ -1939,10 +1942,10 @@ from a rerun the same morning, after their turns were counted once each and the 
 | Answer | The Assistant runs `answer` | 5 099 / 16 549: the row stops showing the ask | 348 / 790 | 1 547 / 2 191: the asker's `wait-for` returns | 3.5, with the ask |
 | The ask before it | The worker runs `ask` | — | — | 31 079 / 31 682: the Assistant is told | — |
 | Prompt | A trust prompt on a worker's screen | 162 / 170: the row says Needs you | 156 / 157 | Nobody is told by Shepherdr; the Assistant gets herdr-core's notice | 1.0 |
-| Review | The worker runs `reviewed` | 714 / 1 286: the task's thread shows the reviewer | 423 / 436 | 285 / 308: the reviewer starts | 5.5, the whole round |
-| Reviewer done | The reviewer ends its turn with its verdict | 998 / 1 225: the thread shows the reviewer done, not the verdict | 1 028 / 1 052 | 16 / 17: the worker's `wait-for` returns; 891 / 916: the worker's `reviewed` has the verdict's own words | — |
+| Review | The worker runs `reviewed` | 449 / 1 082: the task's thread shows the reviewer | 408 / 437 | 284 / 297: the reviewer starts | 5.6, the whole round |
+| Reviewer done | The reviewer ends its turn with its verdict | 1 007 / 1 992: the thread shows the reviewer done, not the verdict | 1 032 / 1 702 | 17 / 18: the worker's `wait-for` returns; 895 / 1 565: the worker's `reviewed` has the verdict's own words | — |
 | Check | A check fails on GitHub (a fake `gh`) | 71 225 / 72 275: the row says it failed | 71 209 / 72 264 | 71 049 / 72 105: the worker is told | 4.9 |
-| Settings change | Proof switched, with Settings open | 166 / 167: the switch moves | 156 / 157 | 10 712 / 15 795: the Assistant is told | 1.1 |
+| Settings change | Proof switched, with Settings open | 166 / 166: the switch moves | 156 / 158 | 10 707 / 15 797: the Assistant is told | 1.1 |
 | Reconnect | The network goes away, a task is added, it comes back | 810 / 830: the app shows the new row, reconnecting by itself | 2.3 / 3.4: a page's first snapshot, without the new task in 10 of 10; 35 / 41 to the current state | — | 0 |
 | Restart | The service process restarts | 516 / 524: the app is live again | 499 / 500 | — | 0 |
 
@@ -1992,18 +1995,18 @@ with it loaded:
   showing the ask for 5 s at p50 and 17 s at p95, 20 s with the big list. The row's words come from another field,
   which the scheduler's round refreshes. Row 7's answer, and row 11's 250 ms, are measured on the screen.
 - **Elsewhere the screen follows the socket within about 10 to 20 ms,** except a review's reviewer, drawn from the
-  thread's own jobs about 0.3 to 0.8 s after the snapshot. The prompt (170) and the settings change (167) are inside
-  row 11's 250 ms at p95. A task start (438), a review (1 286), the reviewer done (1 225), a reconnect (830) and a
+  thread's own jobs, at p95 about 0.6 s after the snapshot. The prompt (170) and the settings change (166) are inside
+  row 11's 250 ms at p95. A task start (438), a review (1 082), the reviewer done (1 992), a reconnect (830) and a
   restart (524) are not.
-- **A review's verdict reaches the worker's `reviewed` in about 0.9 s.** The screen shows the reviewer done in
-  about 1 s, and never the verdict.
+- **A review's verdict reaches the worker's `reviewed` in about 0.9 s** (1.6 s at p95). The screen shows the
+  reviewer done in about 1 s (2 s at p95). It never shows the verdict, so when the developer sees one is not measured.
 - **A reconnect's first snapshot is stale** every time. The task added while away comes about 35 ms later, in the
   next push (#704). The app's own reconnect shows it 0.8 s after the network is back, most of that its own retry
   wait. Row 11's resume by revision fixes the stale snapshot.
 - **A restart shows the app live in about 0.5 s.** The install's check passes at 2 s, because of its retry step.
 - **Every flow with an agent spends turns that carry no decision.** A prompt and a review each start one or more
   turns from herdr-core's notices to the Assistant or the worker: a prompt shown, a reviewer exited. A review round
-  costs 5.5 turns in all, and a failing check 4.9. Row 8's token rules count these.
+  costs 5.6 turns in all, and a failing check 4.9. Row 8's token rules count these.
 
 **The bridge, on the dev VM: 243 ms p95. Its verdict is pending.**
 - **The rule decides only on the serving machine, so this is not proven here.** This run is on the dev VM, and a
