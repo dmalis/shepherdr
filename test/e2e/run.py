@@ -103,6 +103,7 @@ class Run:
         self.svc = throwaway.Service(tree=TREE, jobs=False)
         self.repo = repo or Scratch()
         self.work = slot.root
+        self.worktrees_before = slots.folders_in(slot.root)   # what was there before: only what the run made is tidied away
         self.clones = {}         # {folder: its starting commit}, the slot's clones this run reset: cleanup resets only these
         self.assistant_ids = set()   # the current Assistant's terminal (address and id): its cards are this setup's
         self.mine = []           # the current setup's folders (its clone, its tasks' worktrees): only its agents count
@@ -586,7 +587,7 @@ class Run:
                 except (slots.SlotError, subprocess.SubprocessError) as e:
                     log("a clone wasn't reset (the next run resets it):", e)
             try:
-                slots.tidy_worktrees(self.slot.root)
+                slots.tidy_worktrees(self.slot.root, self.worktrees_before)
             except slots.SlotError as e:
                 log("the worktrees folder wasn't tidied:", e)
 
@@ -654,6 +655,7 @@ def main(argv=None):
             r.go()
         finally:
             r.cleanup()
+            slots.retire_run(slot)   # the throwaway service and its agents are gone: nothing of this run is left to find
     finally:
         slot.release()
     log("report:", os.path.join(r.out, "report.md"))

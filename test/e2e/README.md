@@ -78,8 +78,16 @@ between jobs. One slot, `slot-1`, holds one clone of the scratch repo per setup:
   because two runs with different `SHEPHERDR_TEST_FOLDER`s still share the one GitHub repo. Both are kernel `flock`s: a
   killed run lets go of them. With no free slot it prints "waiting for a free slot" once and waits; it resets nothing and
   touches no GitHub until it has them;
-- **refuses a slot something still runs in**: if any process has its working folder inside the slot (Linux `/proc`; it
-  sees nothing elsewhere), the run stops naming the pids and resets nothing: stop them, then run again. The locks are the
+- **refuses what something still runs in**: if any process has its working folder inside what this run resets or uses
+  (the picked setups' clones, the slot's `worktrees/` folder, and the slot folder itself, where the run's own `tick` starts; Linux `/proc`, it sees nothing elsewhere), the run stops
+  naming the pids and resets nothing: stop them, then run again. A process in the clone of a setup this run did not
+  pick (a shell left in `e2e-main-breaks` during an `mvp` run) is named in one line, "left alone: … is in use", and does
+  not stop the run. The scratch repository's own pushes use a temporary clone, never a slot folder, so none is checked.
+  A slot folder that is a symlink is refused (nothing is made in what it links to). A run that goes on writes its slot's folder
+  next to the scratch repo's lock (`<lock>.run`) and takes it away when it ends normally (a trust stop writes none); a retry from another `SHEPHERDR_TEST_FOLDER` reads it and, since it
+  cannot know which setups the killed run picked, stops if anything runs anywhere in that old slot, before it resets
+  anything. At its end a run removes only the empty folders of `worktrees/` it made itself, never one that was there
+  before it started. The locks are the
   kernel's and held for the whole run, so a run killed hard (SIGKILL) frees them at once; its throwaway's agents may run
   on, which is what this check is for, and the scratch repo may still be in their use until you stop them;
 - **checks Claude Code's own record before any agent starts**: it reads `$HOME/.claude.json`, read only, the file the
