@@ -8,7 +8,7 @@ the service and shares the app on your tailnet. There is one kind of install.
 - macOS or Linux, with herdr-core 0.1.17 or newer (`hc --version`).
 - python3 3.8 or newer, git, and Claude Code or Codex, installed and signed in.
 - Tailscale, signed in: the app is shared on your tailnet only.
-- Bun runs the service and builds the app. The installer installs it from bun.sh when it is missing, at the version CI uses (`BUN_VERSION` in `bin/shepherdr`).
+- Bun runs the service and builds the app. The installer installs it when it is missing: the release at the version CI uses (`BUN_VERSION` in `bin/shepherdr`), from GitHub, checked against a checksum written in the installer before it is put in `~/.bun/bin`.
 - Optional: `gh` (pull requests), `jq` (question cards), an ElevenLabs key for voice and dictation (added in Settings › Voice), the Herdr app.
 
 ## Install

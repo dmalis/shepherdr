@@ -180,6 +180,37 @@ duplicate. Opening a layer is such a pull request too. The run after a merge has
 request brings both numbers to or below them, runs `--write` (which removes the entry and takes the new numbers), and
 without the entry the check is strict again.
 
+### The supply chain's checks
+
+Layer 1c of the rebuild (docs/specs/rebuild.md, "Dependencies"). The checks are one tool, `tools/supply-chain`, so CI and a
+developer run the same thing (`tools/supply-chain --help`); `.github/workflows/supply-chain.yml` runs them on every pull
+request and push to main (`check.yml`'s `check` waits for it) and by itself every Monday, because a new advisory on a
+package nobody touched has no pull request to arrive on. A failed Monday run shows in the Actions tab and in GitHub's mail
+to whoever last changed the schedule; it files nothing yet.
+- **Vulnerabilities:** `tools/supply-chain audit` runs `bun audit` and `tools/supply-chain osv --osv-scanner <binary>` runs
+  OSV-Scanner on `bun.lock`; either failing fails the check. The workflow downloads OSV-Scanner's release binary and
+  compares it with the checksum written in the workflow (the release's `osv-scanner_SHA256SUMS`) before running it.
+- **Accepted ones:** `osv-scanner.toml` is the one ignore file for both scanners. Each entry has a GHSA id, a reason that
+  starts with the day it was accepted (`YYYY-MM-DD: why`) and `effectiveUntil`, the day it is looked at again, at most a
+  year on. A malformed entry, or one whose date has passed, fails the check before either scanner runs.
+- **Actions:** every `uses:` is a full commit SHA with its version in a comment (`# v4.4.0`); `test/test_repo.py`'s
+  `SupplyChain` fails on a tag or a branch. Renovate keeps them current, SHA and comment together.
+- **Bun:** `bin/shepherdr` fetches Bun's own release zip for the machine, compares its SHA-256 with `BUN_SHA256`, and only
+  then writes it to `~/.bun/bin`; a mismatch writes and runs nothing. The script run on another machine asks the unpacked
+  installer for it (`shepherdr install-bun`). A new Bun is one hand-made change: `BUN_VERSION`, `bun-version:` in every
+  workflow, `@types/bun`, and `BUN_SHA256` (copy the lines of the release's `SHASUMS256.txt`; `tools/supply-chain bun-pins`
+  compares them online in CI). Renovate leaves those to it. `oven-sh/setup-bun` in CI still downloads Bun itself: the
+  installer's check doesn't reach that.
+- **Inventory:** `sbom.spdx.json` (SPDX 2.3: every package in `bun.lock`, with its checksum and what depends on what) and
+  `THIRD_PARTY_NOTICES.md` (the license texts of what ships: the production packages and what they need, and
+  `emojibase-data`, whose data is committed into the tree). After a lockfile change run `tools/supply-chain sbom --write` and,
+  with the packages installed (`bun install --frozen-lockfile`), `tools/supply-chain notices --write`; `--check` is what CI runs.
+- **Renovate** (`.github/renovate.json5`): one weekly window (Monday, UTC), packages and Actions each in one pull request,
+  the lockfile refreshed in the same window, a security update at once in a pull request of its own. **It does nothing until
+  the Renovate app is installed on dmalis/shepherdr.** Without the app: `npx --yes --package renovate --
+  renovate-config-validator --strict` checks the file (CI does, at the version in `supply-chain.yml`), and
+  `renovate --platform=local --dry-run=lookup` shows the branches it would open.
+
 ## Checks
 
 A task runs only the ones for what it touched (the test files for its area, plus a type check or build if its change
@@ -200,6 +231,8 @@ bun web/demo/fit-check.ts          # every card, row and bubble in a chat fits i
 bun web/demo/shots.ts --self-check # the proof-shots helper fails loudly on a bad path, a blank page or a crash (the same)
 for f in install.sh bin/shepherdr-browser bin/shepherdr-desktop hooks/*.sh service/restart.sh; do bash -n "$f"; done
 python3 -m unittest discover -s test
+python3 -m unittest discover -s test/tools   # the fork's own tools, tools/supply-chain among them
+tools/supply-chain audit && tools/supply-chain sbom --check && tools/supply-chain notices --check   # the supply chain's checks
 ```
 
 GitHub runs these on every pull request to main and after each merge (`.github/workflows/check.yml`), and then

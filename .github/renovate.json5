@@ -32,7 +32,7 @@
     {
       description: "Everything else the web app and service install, one pull request a week",
       matchManagers: ["bun"],
-      groupName: "packages (bun)",
+      groupName: "packages",
     },
     {
       description: "Every workflow's Actions, one pull request a week (each stays pinned to a full commit SHA)",
