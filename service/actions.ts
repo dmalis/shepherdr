@@ -242,6 +242,9 @@ function drain() {
         if (alive && !m.answer && !m.now && (st === "working" || st === "blocked")) continue;
         const i = held.indexOf(m);
         if (i < 0) continue;
+        // the ones ahead of it as it leaves: put back, it goes after those of its agent and before any sent since, wherever
+        // the line has moved meanwhile (another agent's taken back or gone in)
+        const ahead = new Set(held.slice(0, i));
         held.splice(i, 1);
         // one that can't go now is told to its page (Chat.failed: Not sent, with Retry), never dropped quietly
         if (alive) m.note?.();
@@ -258,7 +261,12 @@ function drain() {
         // (or its own dialog is open: not delivered, since the first look that saw it)
         if (r.code !== 0 && r.asking) { held.splice(Math.min(i, held.length), 0, { ...m, now: false, answer: m.answer || !!r.dialog, dialog: r.dialog ? m.dialog ?? Date.now() : undefined }); cleared.delete(m.addr); behind.add(m.addr); continue; }
         // its agent is still starting (dmalis/shepherdr#921): nothing was typed, back in its place until the start settles
-        if (stillStarting(r)) { held.splice(Math.min(i, held.length), 0, { ...m, starting: true }); behind.add(m.addr); continue; }
+        if (stillStarting(r)) {
+          const j = held.findIndex((h) => h.addr === m.addr && !ahead.has(h));
+          held.splice(j < 0 ? held.length : j, 0, { ...m, starting: true });
+          behind.add(m.addr);
+          continue;
+        }
         if (r.code !== 0 && m.cid) noteFailed(m.addr, m.cid, refusal(r).message, !!r.stuck);
         // it went: asked again with its id (a page that lost its answer, or checking on it), it says so, across a restart
         if (r.code === 0 && m.cid) noteWent(m.cid, at);

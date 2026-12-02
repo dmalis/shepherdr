@@ -59,9 +59,11 @@ function starting() {
     },
   };
   hub.terminals.set("t1", T);
+  // another space's Assistant, busy: a message held for its turn sits ahead in the same held line
+  hub.terminals.set("t2", { ...T, address: "t2", status: { state: "working", app: "codex" }, labels: { ...SPACE, "shepherdr.space": "sp2", "shepherdr.coordinator.space": "sp2" } });
   const compat = new Compat() as any;
   compat.spaceList = [{ id: "sp1", machine: null, folder: "/srv/shop", assistant: "t1" }];
-  compat.addrOf = (k: string) => (k === "p:sp1" ? "t1" : null);
+  compat.addrOf = (k: string) => (k === "p:sp1" ? "t1" : k === "p:sp2" ? "t2" : null);
   compat.tasksFor = () => [];
   compat.asks = { of: () => [], open: new Map() };
   return { hub, compat, sent, tries, settle: () => { settled = true; }, slow: (g: Promise<void>) => { gate = g; } };
@@ -124,6 +126,30 @@ test("a second message sent while the first's try is on its way still goes behin
   await Bun.sleep(200);
   expect(w.sent).toEqual([]);
   // hc's slow answer comes back "still starting": the first goes back in its place, then both go, in order
+  release();
+  expect(await second).toMatchObject({ waiting: true, waitsFor: "turn" });
+  await tick();
+  await tick();
+  expect(w.sent).toEqual(["first", "second"]);
+});
+
+// Review round 2: while the first's try is on its way, the held line moves (another agent's held message is taken back):
+// the first still goes back ahead of the second, never by its old place in the line.
+test("the line moving while the first's try is on its way never puts it behind the second", async () => {
+  const w = starting();
+  // held for the busy agent's turn, ahead of ours in the line
+  expect(await act(w.hub, { type: "send", chat: "p:sp2", text: "later", cid: "st-7", hold: true }, w.compat)).toMatchObject({ waiting: true, waitsFor: "turn" });
+  expect(await act(w.hub, { type: "send", chat: "p:sp1", text: "first", cid: "st-8" }, w.compat)).toMatchObject({ waiting: true, waitsFor: "turn" });
+  let release = () => {};
+  w.slow(new Promise<void>((r) => { release = r; }));
+  const tries = w.tries.length;
+  for (let i = 0; i < 30 && w.tries.length === tries; i++) await Bun.sleep(100);
+  expect(w.tries.length).toBe(tries + 1);
+  w.settle();
+  const second = act(w.hub, { type: "send", chat: "p:sp1", text: "second", cid: "st-9" }, w.compat);
+  await Bun.sleep(200);
+  // the busy agent's message is taken back (its ×): the line ahead of ours is shorter now
+  expect(await act(w.hub, { type: "held-drop", cid: "st-7" }, w.compat)).toMatchObject({ ok: true });
   release();
   expect(await second).toMatchObject({ waiting: true, waitsFor: "turn" });
   await tick();
