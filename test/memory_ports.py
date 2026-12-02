@@ -20,7 +20,7 @@ class MemoryCore:
         self.docs = {}         # (name, machine) -> {value, version}
         self.machine_rows = [dict(m) for m in machines]
         self.execs = dict(execs or {})   # (machine, argv...) -> (code, stdout bytes)
-        self.log = []          # the changes events() replays after its snapshot
+        self.log, self.cut = [], False   # the changes events() replays; cut: some were never sent
         for k in terminals:
             self.add(**k)
 
@@ -30,7 +30,7 @@ class MemoryCore:
                                  "labels": dict(labels or {}), **more}
         self.screens[address] = screen
         self.inbox.setdefault(address, [])
-        self.log.append({"event": "added", "address": address})
+        self.log.append({"type": "created", "terminal": address})
 
     def _find(self, ref):
         return next((k for k in self.records.values() if ref in (k["address"], k.get("name"))), None)
@@ -51,7 +51,7 @@ class MemoryCore:
             return False
         for key, v in labels.items():
             k["labels"].pop(key, None) if v is None else k["labels"].__setitem__(key, str(v))
-        self.log.append({"event": "labels", "address": k["address"], "labels": dict(k["labels"])})
+        self.log.append({"type": "labels", "terminal": k["address"], "data": {"labels": dict(k["labels"])}})
         return True
 
     def send(self, ref, text):
@@ -59,7 +59,7 @@ class MemoryCore:
         if not k or k["state"] == "finished" or k["status"]["state"] == "blocked":
             return False
         self.inbox[k["address"]].append(text)
-        self.log.append({"event": "sent", "address": k["address"], "text": text})
+        self.log.append({"type": "sent", "terminal": k["address"], "data": {"text": text}})
         return True
 
     def read(self, ref, lines=0):
@@ -71,15 +71,21 @@ class MemoryCore:
         if not k or k["state"] == "finished":
             return False
         k["state"] = "finished"
-        self.log.append({"event": "ended", "address": k["address"]})
+        self.log.append({"type": "finished", "terminal": k["address"]})
         return True
 
     def events(self, terminal=None):
-        """A snapshot of the live terminals, then each change since (this adapter's events end where the log does)."""
-        yield {"event": "snapshot", "terminals": self.terminals()}
+        """Each change since the log began, in order: `missed` first where the log was cut (forget())."""
+        if self.cut:
+            yield {"type": "missed"}
         for e in list(self.log):
-            if terminal is None or e.get("address") == terminal:
-                yield dict(e)
+            if terminal is None or e.get("terminal") == terminal:
+                yield copy.deepcopy(e)
+
+    def forget(self, n):
+        """The first n changes were never sent (a gap in the stream): what events() says first."""
+        del self.log[:n]
+        self.cut = True
 
     def doc_get(self, name, on=None):
         d = self.docs.get((name, on))
@@ -92,7 +98,7 @@ class MemoryCore:
         if len(repr(value)) > DOC_MAX:
             return {"error": {"kind": "too_large", "message": f"{name} is over {DOC_MAX} bytes"}}
         self.docs[(name, on)] = {"value": copy.deepcopy(value), "version": version + 1}
-        self.log.append({"event": "doc", "name": name, "version": version + 1})
+        self.log.append({"type": "doc", "data": {"name": name, "version": version + 1}})
         return {"version": version + 1}
 
     def machines(self):
@@ -107,48 +113,37 @@ class MemoryCore:
 
 
 class MemoryForge:
-    """GitHub in memory: GhCli's interface (mods/tasks/bin/shepherdr_task/github_port.py). Pull requests are dicts the way
-    `gh pr view --json` gives them: number, state, headRefName, headRefOid, baseRefName, url."""
+    """GitHub in memory: GhCli's interface (mods/tasks/bin/shepherdr_task/github_port.py), its answers in the shapes it
+    gives: a pull request as `gh pr view --json` has it (its statusCheckRollup, headRefOid, baseRefName, state ...)."""
 
-    def __init__(self, prs=(), checks=None, branches=None):
-        self.pull = {}                                  # (repo, number) -> pull request
-        for p in prs:
-            self.pull[(p["repo"], p["number"])] = {k: v for k, v in p.items() if k != "repo"}
-        self.check_rows = dict(checks or {})            # (repo, sha) -> [{name, status, conclusion}]
-        self.branch_tips = dict(branches or {})         # (repo, branch) -> sha
-        self.limited = False                            # GitHub's request limit ran out: every call answers nothing
-        self.merges = []                                # what was merged: (repo, number, head, method)
+    LIMIT = "HTTP 429: API rate limit exceeded"
 
-    def _of(self, repo, ref):
-        return next((p for (r, n), p in self.pull.items() if r == repo and ref in (n, str(n), p.get("headRefName"))), None)
+    def __init__(self, prs=(), checks=None, bases=None):
+        self.pull = {(p["repo"], p["number"]): {k: v for k, v in p.items() if k != "repo"} for p in prs}
+        self.check_rows = dict(checks or {})   # (repo, sha) -> (rows, whole)
+        self.base_reads = dict(bases or {})    # (repo, branch) -> {commits, required, seen_ci}
+        self.limited = False                   # GitHub's request limit is out: nothing answers
+        self.merges = []                       # what was merged: (repo, number, head, method)
 
-    def pr_view(self, repo, ref, fields):
-        p = None if self.limited else self._of(repo, ref)
-        return None if p is None else {k: p.get(k) for k in fields.split(",")}
-
-    def prs(self, repo, head=None, state="open", fields="number,url,state,headRefName,headRefOid,baseRefName"):
-        if self.limited:
-            return None
-        return [{k: p.get(k) for k in fields.split(",")} for (r, _), p in self.pull.items()
-                if r == repo and p.get("state", "OPEN").lower() == state and head in (None, p.get("headRefName"))]
+    def pr_view(self, repo, number):
+        p = None if self.limited else self.pull.get((repo, number))
+        return copy.deepcopy(p)
 
     def checks(self, repo, sha):
-        return None if self.limited else [dict(c) for c in self.check_rows.get((repo, sha), [])]
+        rows, whole = (self.check_rows.get((repo, sha)) or ([], False)) if not self.limited else ([], False)
+        return {"rows": copy.deepcopy(rows), "whole": whole, "limited": self.limited}
 
     def merge(self, repo, number, head, method="--squash"):
         p = self.pull.get((repo, number))
         if self.limited:
-            return False, "GitHub's request limit ran out"
-        if not p or p.get("state", "OPEN") != "OPEN":
-            return False, "the pull request isn't open"
+            return False, self.LIMIT
+        if not p or p.get("state") != "OPEN":
+            return False, "pull request is not open"
         if p.get("headRefOid") != head:
-            return False, "the head commit moved: GitHub merges only the one it was asked about"
+            return False, "Head branch was modified. Review the changes and try the merge again."
         p["state"] = "MERGED"
         self.merges.append((repo, number, head, method))
         return True, ""
 
     def base(self, repo, branch):
-        from shepherdr_task.github_port import check_state
-        sha = self.branch_tips.get((repo, branch))
-        found = self.checks(repo, sha) if sha else None
-        return None if found is None else {"sha": sha, "state": check_state(found)}
+        return None if self.limited else copy.deepcopy(self.base_reads.get((repo, branch)))

@@ -48,8 +48,10 @@ class HcCore:
         return run(["hc", "kill", ref]).returncode == 0
 
     def events(self, terminal=None):
-        """What changes, as it happens: a snapshot first, then each change in order (one record each), `missed` after a
-        gap; ends when herdr-core's stream does."""
+        """What changes, as `hc events --json` prints it: one record per change, in order, until herdr-core's stream ends
+        or the caller closes this. A caller holds no snapshot here: after the stream ends, or a record of type `missed`
+        (changes it didn't send), it reads terminals() again (service/hub.ts, which replaces its own list on `missed`, is
+        TypeScript and stays where it is)."""
         guard(["hc"])
         p = subprocess.Popen(["hc", "events", "--json", *(["--terminal", terminal] if terminal else [])],
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)

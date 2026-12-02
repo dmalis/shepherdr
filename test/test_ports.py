@@ -75,12 +75,13 @@ class MemoryCoreCases(CoreCases, unittest.TestCase):
         self.assertFalse(self.core.send("t2", "answer"))
         self.assertEqual(self.core.inbox["t2"], [])
 
-    def test_events_are_a_snapshot_then_each_change_in_order(self):
+    def test_events_are_each_change_in_order_and_a_gap_says_missed_first(self):
         self.core.label("t1", {"a": "b"})
         self.core.send("t1", "hi")
-        got = list(self.core.events())
-        self.assertEqual([e["event"] for e in got], ["snapshot", "added", "added", "labels", "sent"])
-        self.assertEqual([e["event"] for e in self.core.events(terminal="t1")], ["snapshot", "added", "labels", "sent"])
+        self.assertEqual([e["type"] for e in self.core.events()], ["created", "created", "labels", "sent"])
+        self.assertEqual([e["type"] for e in self.core.events(terminal="t1")], ["created", "labels", "sent"])
+        self.core.forget(2)
+        self.assertEqual([e["type"] for e in self.core.events()], ["missed", "labels", "sent"])
 
     def test_an_execs_output_is_cut_where_herdr_core_cuts_it_and_says_so(self):
         """#820: a task list over 8 MiB never reads whole, and is never taken for whole."""
@@ -119,7 +120,30 @@ class HcCoreCases(InThrowaway, CoreCases, unittest.TestCase):
         self.assertEqual([x for x in self.th.sends() if x.get("to") == "t1"][-1]["text"], "hello there")
 
 
-class FlowGhCases(InThrowaway, unittest.TestCase):
+class ForgeCases:
+    """What every adapter of the GitHub port does, with pull request 7 of flow/shop open at head HEAD."""
+
+    def test_a_pull_request_is_viewed_by_its_number(self):
+        v = self.forge.pr_view(REPO, self.number)
+        self.assertEqual((v["number"], v["state"], v["headRefOid"]), (self.number, "OPEN", self.head))
+        self.assertIsNone(self.forge.pr_view(REPO, 99))
+
+    def test_a_merge_goes_only_at_the_head_it_was_asked_about(self):
+        ok, err = self.forge.merge(REPO, self.number, "0" * 40)
+        self.assertFalse(ok)
+        self.assertIn("modified", err)
+        self.assertEqual(self.forge.pr_view(REPO, self.number)["state"], "OPEN")
+        self.assertTrue(self.forge.merge(REPO, self.number, self.head)[0])
+        self.assertEqual(self.forge.pr_view(REPO, self.number)["state"], "MERGED")
+
+    def test_a_commits_checks_say_whether_they_were_all_read(self):
+        got = self.forge.checks(REPO, self.head)
+        self.assertEqual(set(got), {"rows", "whole", "limited"})
+        self.assertFalse(got["limited"])
+        self.assertIsInstance(got["rows"], list)
+
+
+class FlowGhCases(InThrowaway, ForgeCases, unittest.TestCase):
     """GitHub's real adapter, on the flow check's stand-in for gh: a pull request it opened itself."""
 
     def setUp(self):
@@ -127,79 +151,48 @@ class FlowGhCases(InThrowaway, unittest.TestCase):
         self.addCleanup(self.th.close)
         repo = self.th.repo(github=True)
         self.use(self.th)   # after the repo: its env then names the fake GitHub's remote
-        self.sha = harness.subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True, env=self.th.env()).stdout.strip()
-        harness.subprocess.run(["git", "-C", repo, "checkout", "-q", "-b", "feature"], env=self.th.env(), check=True)
-        harness.subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "work"], env=self.th.env(), check=True)
-        harness.subprocess.run(["git", "-C", repo, "push", "-q", "origin", "feature"], env=self.th.env(), check=True)
+        env = self.th.env()
+        for args in (("checkout", "-q", "-b", "feature"), ("commit", "-q", "--allow-empty", "-m", "work"),
+                     ("push", "-q", "origin", "feature")):
+            harness.subprocess.run(["git", "-C", repo, *args], env=env, check=True)
+        self.head = harness.subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True, env=env).stdout.strip()
         self.forge = github_port.GhCli()
-        ok, out, err = github_port.gh("pr", "create", "--repo", REPO, "--head", "feature", "--base", "main", "--title", "t", "--body", "b")
+        ok, out, err = github.gh("pr", "create", "--repo", REPO, "--head", "feature", "--base", "main", "--title", "t", "--body", "b")
         self.assertTrue(ok, err)
         self.number = int(out.rsplit("/", 1)[1])
 
-    def test_a_pull_request_is_viewed_by_its_number_and_its_branch(self):
-        by_number = self.forge.pr_view(REPO, self.number, "number,state,headRefName")
-        self.assertEqual((by_number["number"], by_number["state"]), (self.number, "OPEN"))
-        self.assertIsNone(self.forge.pr_view(REPO, 99, "number"))
-
-    def test_the_open_pull_requests_of_a_branch(self):
-        self.assertEqual([p["number"] for p in self.forge.prs(REPO, head="feature")], [self.number])
-        self.assertEqual(self.forge.prs(REPO, head="other"), [])
-
-    def test_a_merge_at_another_head_is_refused_and_at_its_head_goes(self):
-        ok, why = self.forge.merge(REPO, self.number, "0" * 40)
-        self.assertFalse(ok)
-        self.assertIn("modified", why)
-        view = self.forge.pr_view(REPO, self.number, "headRefOid") or {}
-        head = view.get("headRefOid") or json.loads(github_port.gh("pr", "view", str(self.number), "--repo", REPO, "--json", "headRefOid")[1])["headRefOid"]
-        self.assertEqual(self.forge.merge(REPO, self.number, head), (True, ""))
+    def test_the_base_is_read_as_main_breaks_reads_it(self):
+        got = self.forge.base(REPO, "main")
+        self.assertEqual(set(got), {"commits", "required", "seen_ci"})
+        self.assertFalse(got["seen_ci"])    # the stand-in's base has no check on any commit
 
 
-class MemoryForgeCases(unittest.TestCase):
+class MemoryForgeCases(ForgeCases, unittest.TestCase):
     def setUp(self):
-        self.forge = MemoryForge(
-            prs=[{"repo": REPO, "number": 7, "state": "OPEN", "headRefName": "feature", "headRefOid": "aaa", "baseRefName": "main",
-                  "url": "https://github.com/flow/shop/pull/7"}],
-            checks={(REPO, "aaa"): [{"name": "check", "status": "completed", "conclusion": "success"}],
-                    (REPO, "bbb"): [{"name": "check", "status": "completed", "conclusion": "failure"}],
-                    (REPO, "ccc"): [{"name": "check", "status": "in_progress", "conclusion": None}],
-                    (REPO, "ddd"): []},
-            branches={(REPO, "main"): "aaa", (REPO, "red"): "bbb", (REPO, "run"): "ccc", (REPO, "bare"): "ddd"})
+        self.number, self.head = 7, "a" * 40
+        row = {"name": "check", "status": "COMPLETED", "conclusion": "SUCCESS"}
+        self.forge = MemoryForge(prs=[{"repo": REPO, "number": 7, "state": "OPEN", "headRefName": "feature", "headRefOid": self.head,
+                                       "baseRefName": "main", "statusCheckRollup": [row]}],
+                                 checks={(REPO, self.head): ([row], True), (REPO, "b" * 40): ([row], False)},
+                                 bases={(REPO, "main"): {"commits": [{"oid": "c" * 40}], "required": {"check"}, "seen_ci": True}})
 
-    def test_a_pull_request_is_viewed_by_its_number_and_its_branch(self):
-        self.assertEqual(self.forge.pr_view(REPO, 7, "number,state")["state"], "OPEN")
-        self.assertEqual(self.forge.pr_view(REPO, "feature", "number")["number"], 7)
-        self.assertIsNone(self.forge.pr_view(REPO, 99, "number"))
+    def test_a_partial_read_says_so_and_nothing_read_is_unavailable(self):
+        self.assertEqual(self.forge.checks(REPO, "b" * 40)["whole"], False)
+        none = self.forge.checks(REPO, "d" * 40)
+        self.assertEqual((none["rows"], none["whole"], none["limited"]), ([], False, False))
 
-    def test_the_open_pull_requests_of_a_branch(self):
-        self.assertEqual([p["number"] for p in self.forge.prs(REPO, head="feature")], [7])
-        self.assertEqual(self.forge.prs(REPO, head="other"), [])
+    def test_the_base_is_what_main_breaks_judges(self):
+        self.assertEqual(self.forge.base(REPO, "main")["required"], {"check"})
+        self.assertIsNone(self.forge.base(REPO, "other"))
 
-    def test_a_merge_goes_only_at_the_head_it_was_asked_about(self):
-        self.assertFalse(self.forge.merge(REPO, 7, "zzz")[0])
-        self.assertEqual(self.forge.pr_view(REPO, 7, "state")["state"], "OPEN")
-        self.assertEqual(self.forge.merge(REPO, 7, "aaa"), (True, ""))
-        self.assertEqual(self.forge.pr_view(REPO, 7, "state")["state"], "MERGED")
-        self.assertFalse(self.forge.merge(REPO, 7, "aaa")[0])   # no second time
-
-    def test_a_base_is_red_pending_green_or_has_no_checks(self):
-        states = {b: self.forge.base(REPO, b)["state"] for b in ("main", "red", "run", "bare")}
-        self.assertEqual(states, {"main": "green", "red": "red", "run": "pending", "bare": "none"})
-
-    def test_when_githubs_request_limit_ran_out_nothing_answers(self):
+    def test_when_githubs_request_limit_is_out_nothing_answers_and_it_says_so(self):
         self.forge.limited = True
-        self.assertIsNone(self.forge.pr_view(REPO, 7, "number"))
-        self.assertIsNone(self.forge.prs(REPO))
+        self.assertIsNone(self.forge.pr_view(REPO, 7))
         self.assertIsNone(self.forge.base(REPO, "main"))
-        self.assertFalse(self.forge.merge(REPO, 7, "aaa")[0])
-
-
-class CheckStateWords(unittest.TestCase):
-    def test_red_beats_pending_beats_green(self):
-        run, ok, bad = ({"status": "in_progress", "conclusion": None}, {"status": "completed", "conclusion": "success"},
-                        {"status": "completed", "conclusion": "failure"})
-        cases = [([], "none"), ([ok], "green"), ([ok, run], "pending"), ([run, bad], "red"), ([ok, bad], "red")]
-        for found, want in cases:
-            self.assertEqual(github_port.check_state(found), want, found)
+        self.assertTrue(self.forge.checks(REPO, self.head)["limited"])
+        ok, err = self.forge.merge(REPO, 7, self.head)
+        self.assertFalse(ok)
+        self.assertTrue(github_port.ghbudget.limited(err))
 
 
 if __name__ == "__main__":
