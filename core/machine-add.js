@@ -29,9 +29,6 @@ export const WORDS = {
   macOpened: "It's open on the Mac's screen.",
 };
 
-// The command that adds one, as a person runs it in a terminal.
-export const command = (target) => `hc machine add ${target}`;
-
 // Host entries people can pick: named ones, not patterns. [{ alias, aliases, hostname, user }]
 export function parseConfig(text) {
   const hosts = [];

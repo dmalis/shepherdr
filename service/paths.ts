@@ -65,7 +65,6 @@ export function otherSocks(data: string, uid = process.getuid?.() ?? 0, env: Rec
 export const SOCK = sockPath(DATA);
 export const OTHER_SOCKS = otherSocks(DATA);
 export const TOKEN = join(DATA, "token");         // local callers (the Herdr window, the CLI) show this
-export const LOG = join(DATA, "service.log");
 export const PORT = Number(process.env.SHEPHERDR_PORT || 7788);
 
 // dmalis/shepherdr#848 (docs/specs/channels.md): a channel's own install under its root (SHEPHERDR_ROOT, from its unit;

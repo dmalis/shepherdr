@@ -11,7 +11,6 @@ import { saveOrThrow } from "../saves.ts";
 
 export const EXTENSION = "io.modelcontextprotocol/ui";
 export const MIME = "text/html;profile=mcp-app";
-export const PROTOCOL = "2026-01-26";
 
 export type Csp = { connectDomains?: string[]; resourceDomains?: string[]; frameDomains?: string[]; baseUriDomains?: string[] };
 export type Permissions = { camera?: {}; microphone?: {}; geolocation?: {}; clipboardWrite?: {} };

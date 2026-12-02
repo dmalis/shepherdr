@@ -56,17 +56,11 @@ export const WORDS = {
 // ---- a session that is gone ------------------------------------------------------------------
 // Claude Code: "No conversation found with session ID: …". Codex: "ERROR: No saved session found with ID …".
 export const LOST = /\bno (?:saved )?(?:conversation|session|rollout)\b.*\bfound\b|\b(?:conversation|session)\b.*\bnot found\b/i;
-// What a new agent hears when its earlier session is gone (Shepherdr's words); the chat shows it as one quiet row.
-export const FRESH = "Your earlier session is gone, so this is a new one that remembers none of it. Check what is already here and preserve existing work.";
-// A word for a shell line, quoted when it needs it.
-export const shellWord = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${String(s).replace(/'/g, `'"'"'`)}'`);
 
 // "1 image", "3 images": images sent with a message whose files the chat can't show.
 export const imagesLine = (n) => (n === 1 ? "1 image" : `${n} images`);
 // Scrolled up: cards waiting below what shows ("1 question below"), else Latest.
 export const questionsBelow = (n) => (n === 1 ? "1 question below" : n ? `${n} questions below` : WORDS.latest);
-// An earlier publish of an artifact, as one quiet line; the latest one's card.
-export const published = (title, v) => `Published ${title} v${v}`;
 // m:ss, for the working line, a recording and a call.
 export const elapsed = (secs) => `${Math.floor(Math.max(0, secs) / 60)}:${String(Math.floor(Math.max(0, secs)) % 60).padStart(2, "0")}`;
 
@@ -96,9 +90,6 @@ export const doingWords = (conv, report) => conv?.doing ?? (report && !/^answer:
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-
-// The calendar day a time falls on, to tell where a new one starts.
-export const dayOf = (at) => dayStart(new Date(at));
 
 // A day's line between messages: Today, Yesterday, a weekday this week, else its date (and year, if not this one).
 export function dayLabel(at, now = new Date()) {

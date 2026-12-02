@@ -16,27 +16,12 @@ export const SECTIONS = [
   { id: "machines", title: "Machines", icon: "network" },
   { id: "web", title: "Web", icon: "globe" },
 ];
-// The window's title over its pages: Everywhere's, or a space's own.
-export const TITLE = "Settings";
 export const EVERYWHERE = "Everywhere";
 export const THIS_COMPUTER = "This computer";
 export const LOCAL = "local";
 export const machineLabel = (key) => (key === LOCAL || key == null ? THIS_COMPUTER : key);
 // A space's own settings, at their top: which space, and on which machine.
 export const onlyFor = (space, machine) => `Only for ${space} on ${machine}`;
-
-// ---- the level switch ------------------------------------------------------------------------------------------
-// At the top of each page a space can set its own of: what the page sets, Everywhere's or one space's, and a picker
-// to change it (Everywhere, then every space, by machine). A page that is one for every space says so instead.
-export const LEVEL = {
-  label: "Applies to",
-  everywhere: "Every space, unless it sets its own.",
-  space: (machine) => `Only this space, on ${machine}. What it doesn't set is inherited from Everywhere.`,
-  find: "Find a space…",
-  spaces: "Spaces",
-  none: "No space matches.",
-  global: "The same for every space.",
-};
 
 // ---- under a row -----------------------------------------------------------------------------------------------
 // In a space: "Set for this space · Reset" or "Inherited from Everywhere"; on Everywhere, the spaces that set their
@@ -344,12 +329,6 @@ export const TASK_ROWS = [
   ["tasks", "worktrees", "Worktrees", ONOFF],
   ["automations", "enabled", "Run automations", ONOFF],
 ];
-
-// A row's value now, Everywhere's (the file's "everywhere" layer, else the default).
-export function valueOf(file, section, field) {
-  const v = file?.everywhere?.[section]?.[field];
-  return v ?? DEFAULTS[section]?.[field] ?? null;
-}
 
 // A choice's words for its value, and back.
 export const wordFor = (choices, v) => (Array.isArray(choices) ? choices.find(([x]) => x === v)?.[1] ?? String(v) : String(v));

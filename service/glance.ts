@@ -12,7 +12,7 @@ import { REASONS } from "../core/needs.js";
 import { suggestsOfMessage, suggestionsOn } from "../web/shared/suggest.ts";
 import { GROUPS } from "../web/shared/types.ts";
 import { DEFAULT_LEVEL, LEVELS, OFF } from "../web/shared/reach.ts";
-import { ALERT_FRESH_MS, MEMORY_BACK_UNDER, alertStands, needsYou, unreadChats, waitingTasks } from "../web/shared/needs-you.ts";
+import { ALERT_FRESH_MS, alertStands, needsYou, unreadChats, waitingTasks } from "../web/shared/needs-you.ts";
 import { notifyOf, terminalQuestion, watchTitle } from "../web/shared/alerts.ts";
 import { kindWho, taskKind } from "../web/shared/kinds.ts";
 import { taskLine, waitingReport } from "../web/shared/view.ts";
@@ -106,7 +106,7 @@ export const WATCH_TITLE = 30, WATCH_BODY = 80, LABEL = 24, MAX_ITEMS = 40, TEXT
 /** SHEP-447: the most spaces listed, unread chats listed, and characters of a chat's newest words */
 export const MAX_SPACES = 30, MAX_CHATS = 10, CHAT_TEXT = 280;
 // the rule of what stands (an agent's alert while it lasts) is Needs you's own, shared with the web app
-export { ALERT_FRESH_MS, MEMORY_BACK_UNDER, alertStands };
+export { ALERT_FRESH_MS, alertStands };
 const clip = (s: string, n: number) => { const t = String(s ?? "").replace(/\s+/g, " ").trim(); return t.length <= n ? t : t.slice(0, n - 1).trimEnd() + "…"; };
 /** an item's full text: plain words (Markdown's marks, links' targets and code fences' backticks off), its paragraphs
  *  kept, cut at a word to n with "…" */

@@ -35,9 +35,6 @@ export function healthMeters(s) {
 
 // ---- what the numbers say: the machine details' words (the window's popup and Settings > Machines, the web's popup) --
 
-// ok: quiet; busy: over its start limit (new tasks wait); over: past its alert limit.
-const RANK = { ok: 0, busy: 1, over: 2 };
-export const worst = (levels) => levels.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), "ok");
 // "CPU 12% · Memory 40% · Disk 22%"
 export const healthWords = (s) => healthMeters(s).map((m) => `${m.name} ${m.pct}%`).join(" · ");
 // A meter's line under its bar: its numbers, and what its level means.
@@ -109,6 +106,5 @@ export function windowWords(w, now = Date.now()) {
 // A CLI with no numbers: why.
 export const whyWords = (read) =>
   read.state === "signed-out" ? "Not signed in on this machine." : read.state === "no-access" ? read.why ?? "" : read.state === "no-plan" ? "No plan limits: not signed in to a subscription." : `Unknown. ${read.why ?? ""}`;
-export const NO_USAGE = "No usage info.";
 // A machine header's red dot: its health couldn't be read.
 export const healthErrorWords = (error) => `Couldn't read its health: ${error}`;
