@@ -45,19 +45,37 @@ class Scratch:
     def gh(self, *args, check=True):
         return run(["gh", *args], check=check)
 
-    def view(self):
+    def look(self):
+        """The repo as GitHub has it ({visibility, ...}), or None when GitHub says it does not exist (its "Could not
+        resolve to a Repository", the one answer that means missing). Any other failure raises: never taken for missing."""
         r = self.gh("repo", "view", self.slug, "--json", "visibility,defaultBranchRef", check=False)
-        return json.loads(r.stdout) if r.returncode == 0 else None
+        if r.returncode == 0:
+            v = json.loads(r.stdout)
+            if v.get("visibility") != "PRIVATE":
+                raise RepoError(f"{self.slug} isn't private: the e2e run never uses a public repo")
+            return v
+        said = (r.stderr or "") + (r.stdout or "")
+        if "could not resolve to a repository" in said.lower():
+            return None
+        raise RepoError(f"gh repo view {self.slug}: {said.strip()[-300:]}")
+
+    def create(self):
+        self.gh("repo", "create", self.slug, "--private", "--description", "Scratch repo for Shepherdr's end-to-end run")
+
+    def create_if_missing(self):
+        """The repo, only when GitHub says it does not exist: made private, with main at the project's first commit.
+        An existing repo is never touched (no reset, no closed pull request, no deleted branch). -> True when made."""
+        if self.look() is not None:
+            return False
+        self.create()
+        self.reset_main()
+        return True
 
     def ensure(self):
         """The repo, private, with main at the project's first commit. -> what was done, in words."""
-        v = self.view()
-        made = v is None
+        made = self.look() is None
         if made:
-            self.gh("repo", "create", self.slug, "--private", "--description", "Scratch repo for Shepherdr's end-to-end run")
-            v = self.view()
-        if not v or v.get("visibility") != "PRIVATE":
-            raise RepoError(f"{self.slug} isn't private: the e2e run never uses a public repo")
+            self.create()
         closed = self.close_open_prs()
         self.reset_main()
         self.delete_branches()
@@ -100,9 +118,6 @@ class Scratch:
             return json.loads(r.stdout).get("message") or r.stderr.strip()
         except ValueError:
             return (r.stderr or r.stdout).strip()[-300:]
-
-    def clone(self, into):
-        run(["git", "clone", "-q", self.url, into], timeout=180)
 
     def push_main_change(self, message, files):
         """A commit straight on main (setup 6 makes main red, then green again): files {path: text}. -> its sha."""
