@@ -4,7 +4,7 @@ import type { Chat } from '@shared/types.ts'
 import { suggestsOfMessage } from '@shared/suggest.ts'
 import { HOLD_MS, SLOP } from './press.ts'
 
-export { MAX_SUGGESTS, MAX_OPTION_SUGGESTS, SUGGEST_CHARS, suggestsOfMessage, choicesOf, suggestionsOn } from '@shared/suggest.ts'
+export { SUGGEST_CHARS, suggestsOfMessage, suggestionsOn } from '@shared/suggest.ts'
 
 // The suggested replies to show: the agent's newest reply with words to the person, while it carries suggestions and
 // the person hasn't written after it. Messages between agents (another Assistant's message in, one this agent sent a

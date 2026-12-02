@@ -8,12 +8,7 @@
 import type { OverrideAsk, TaskSettingFacts } from './types.ts'
 import { MERGE_WORDS } from './merge-words.ts'   // never applies.ts: overrides.ts is on the first screen
 
-export const KEY = 'assistant_rounds'
 export const MAX = 3
-export const DEFAULT = 0
-
-/** the row's choices, as the settings file keeps them */
-export const CHOICES: [number, string][] = [[0, 'None'], [1, '1 round'], [2, '2 rounds'], [3, '3 rounds']]
 
 /** a value from the settings file as shepherdr-task reads it, or null when the file holds none */
 export function extraRoundsOf(v: unknown): number | null {

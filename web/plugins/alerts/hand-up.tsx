@@ -22,8 +22,6 @@ import { tierLabel } from '@shared/needs-words.ts'
 import { answerLine, answerOf, lostWords, retryable, type HandUpAnswer } from '@shared/hand-up-answer.ts'
 import type { Snapshot, Task } from '@shared/types.ts'
 
-export { answerText } from '@shared/hand-up-answer.ts'
-
 /** the task's open hand-up action, if it has one */
 export function handUpOf(snap: Snapshot, t: Pick<Task, 'id'>): (Action & { handUp: NonNullable<Action['handUp']> }) | null {
   const a = leadOf(attentionOf(snap), t.id)

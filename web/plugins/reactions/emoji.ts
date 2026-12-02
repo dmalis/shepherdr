@@ -11,8 +11,6 @@ export const fq = (s: string) => s.replace(/(\p{Emoji_Presentation})\uFE0F/gu, '
 /** tones 1-5 (light to dark) go after each person or hand in it; 0 is the yellow default */
 export const withTone = (s: string, tone: number) => (tone ? fq(s).replace(/(\p{Emoji_Modifier_Base})\uFE0F?/gu, `$1${String.fromCodePoint(0x1f3fa + tone)}`) : fq(s))
 
-export const TONES = ['✋', '✋🏻', '✋🏼', '✋🏽', '✋🏾', '✋🏿']
-
 export interface Emoji {
   e: string
   /** takes a skin tone */

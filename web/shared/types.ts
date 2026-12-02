@@ -225,19 +225,9 @@ export interface MachineHealth {
   at: string
 }
 
-/** The most characters a task's title may have: with its id it fits one line of the tasks list on a 390 px phone. */
-export const TITLE_MAX = 32
-
-/** The most characters an agent's status line may have: one line of a task row on a 375 px phone. */
-export const STATUS_MAX = 40
-
-/** The most characters a task's summary may have: what changed for the human, in two or three lines of its card on a
-    phone. More detail goes in its agent's chat or its proof, the facts (PR, commit, checks…) in the record, not on the card. */
-export const SUMMARY_MAX = 160
-
 /** What a task's agent last reported of its job (shepherdr status): a status line, how far through it is, the minutes left. */
 export interface Report {
-  /** at most STATUS_MAX characters: what it is doing right now */
+  /** at most 40 characters (one line of a task row on a 375 px phone): what it is doing right now */
   msg: string
   /** 0-100: how far through the whole task it is; none when its agent gave no % */
   progress?: number
@@ -815,17 +805,6 @@ export interface ArtifactPost {
   id: string
   v: number
 }
-
-/** an artifact posted with words becomes a message of its own right after them, as a file does; a question that came
- *  with it goes after it, the last thing the chat waits on */
-export const apart = (msgs: Message[]): Message[] =>
-  msgs.flatMap((m) => {
-    if (!m.artifact || !(m.text || m.question || m.file)) return [m]
-    const { artifact, question, ...words } = m
-    const card = { id: `${m.id}:art`, who: m.who, at: m.at, artifact }
-    if (!question) return [words, card]
-    return words.text || words.file ? [words, card, { id: `${m.id}:q`, who: m.who, at: m.at, question }] : [{ ...card, id: m.id }, { id: `${m.id}:q`, who: m.who, at: m.at, question }]
-  })
 
 export interface Reaction {
   emoji: string

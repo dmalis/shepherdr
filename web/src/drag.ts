@@ -45,8 +45,6 @@ const EASE = 'transform 160ms cubic-bezier(0.2, 0, 0, 1)'
 let active = false
 let touching = false
 
-/** a row is being dragged: what a held finger would do otherwise (a context menu) waits */
-export const dragging = () => active
 /** a finger is down on a row that can be dragged: Android's long-press context menu waits for it to go up */
 export const pressing = () => touching
 

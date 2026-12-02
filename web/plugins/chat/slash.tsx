@@ -126,6 +126,3 @@ export function useSlash(chatKey: string, text: string, setText: (t: string) => 
     },
   }
 }
-
-// for tests
-export const _commands = { known, asked }

@@ -7,8 +7,6 @@ import { useLayoutEffect, type RefObject } from 'react'
 
 /** iOS's curve for sheets and pushed screens: quick off the mark, a long soft landing */
 export const IOS = 'cubic-bezier(0.32, 0.72, 0, 1)'
-/** leaving: gone fast */
-export const AWAY = 'cubic-bezier(.4, 0, 1, 1)'
 
 /** a pushed screen and a sheet coming up: done many times a day, so near 300 ms (docs/design.md, Motion) */
 export const PUSH_MS = 300
@@ -22,13 +20,6 @@ export const calm = () => still() || (typeof document !== 'undefined' && documen
 
 /** a strong ease-out: what opens answers at once and lands softly (a menu, a dialog) */
 export const OUT = 'cubic-bezier(.23, 1, .32, 1)'
-
-let hushed = 0
-/** what changes this moment lands without moving: a swipe (the app's or the system's) already moved it */
-export function hush(ms = 150) {
-  hushed = performance.now() + ms
-}
-export const hushedNow = () => performance.now() < hushed
 
 /** where a fling comes to rest: where the finger let go, carried on by its speed (px per ms), like iOS projects it */
 export const project = (at: number, v: number) => at + v * 200
@@ -77,7 +68,6 @@ const shadeOf = (el: HTMLElement) => el.querySelector<HTMLElement>(':scope > .sc
 /** How a sheet, menu or dialog comes in (fork #109): a sheet slides up on iOS's curve, a menu grows out of its button
  *  (its transform-origin), a dialog grows a little in the middle; with less motion, a short fade. */
 function enter(el: HTMLElement, m: Motion) {
-  if (hushedNow()) return
   if (calm()) return void el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' })
   const p = panelOf(el)
   const shade = shadeOf(el)
@@ -151,7 +141,7 @@ export function useMotion(ref: RefObject<HTMLElement | null>, m: Motion, comesIn
     if (!el) return
     if (comesIn) enter(el, m)
     return () => {
-      if (el.hasAttribute('data-gone') || hushedNow() || !el.isConnected) return
+      if (el.hasAttribute('data-gone') || !el.isConnected) return
       const { copy, scrolled } = ghostOf(el)
       // React's strict mode takes a part down and up again in development, leaving it on screen: no ghost then
       queueMicrotask(() => {

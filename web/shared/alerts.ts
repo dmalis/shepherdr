@@ -2,7 +2,7 @@
 // worker and the screen. An iPhone shows no buttons on an alert, so its words alone must let you decide from the lock
 // screen: the title says the task and what it needs, the body the question or the card's choices.
 import { excerpt } from './excerpt.ts'
-import { machineName, taskChatId, type Alert, type Chat, type Message, type Question, type Snapshot } from './types.ts'
+import { machineName, taskChatId, type Alert, type Question, type Snapshot } from './types.ts'
 import * as T from '../../core/toasts.js'
 import { type NeedsSnap } from './needs-you.ts'
 import { yours } from './attention.ts'
@@ -53,27 +53,6 @@ const short = (q: Question, i: number) => q.choices[i].short ?? (q.noteRequiredF
 /** A question that the person answers directly in the agent's terminal. */
 export const terminalQuestion = (q: Question) => /^(scr-|cq:|cqa:)/.test(q.id) || !!q.trust || !!q.press || !!q.login
 
-type Card = Message & { question: Question }
-
-/** the cards the chat ends on, unanswered (a choice card, a plan, the CLI's own question or form, a menu): the agent
- *  waits on them. A card with words or a reply after it no longer counts (a plan answered by typing stays open). */
-export function openCards(chat: Chat | undefined): Card[] {
-  const out: Card[] = []
-  for (const m of [...(chat?.messages ?? [])].reverse()) {
-    // what you sent that waits for the menu to be answered
-    if (m.who === 'you' && m.waiting) continue
-    if (!m.question) break
-    if (m.question.sent === undefined) out.unshift(m as Card)
-  }
-  return out
-}
-
-/** the card an alert is about: the first one open (a form's first question unanswered, which the CLI asks first) */
-export const openCard = (chat: Chat | undefined): Card | undefined => openCards(chat)[0]
-
-/** the agent's last reply in a chat */
-export const lastReply = (chat: Chat | undefined) => chat?.messages.findLast((m) => m.who === 'agent' && m.text && !m.card)
-
 /* ---------- a push alert's buttons (SHEP-243): answered from the phone's or the watch's notification ---------- */
 
 /** what a watch shows of a push alert's title and body (Wear OS mirrors the phone's notifications) */
@@ -104,10 +83,10 @@ export const ACCEPT: PushAction = { action: 'accept', title: 'Mark as done' }
 export const RESTART_ALL: PushAction = { action: 'restart-all', title: 'Restart all' }
 
 /** a card answered from a button, as on its card: never a plan, a merge or a form, which stay a deliberate pick in the
- *  app (sendsOnTap's rule) */
+ *  app */
 const quick = (q: Question) => q.kind !== 'Plan' && !(q.parts && q.parts.length > 1) && !/^merge\b/i.test(q.title) && !(q as { evidence?: unknown }).evidence
 
-/** a question's button: its first choice a button may send (quickChoices' rule: not a pick of several, a note, a grant
+/** a question's button: its first choice a button may send (not a pick of several, a note, a grant
  *  for good or a terminal menu, so "Yes" on a permission); the other choices are a tap on the alert away */
 export function choiceButtons(q: Question): PushAction[] {
   if (!q?.choices?.length || terminalQuestion(q) || !quick(q) || q.multi || String(q.id ?? '').startsWith('menu:')) return []
