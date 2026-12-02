@@ -26,6 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.join(ROOT, "test")
 sys.path.insert(0, HERE)
 
+UNMEASURED = "unmeasured"   # timing_flows.UNMEASURED: a figure the browser could not give
 BRIDGE_LIMIT_MS = 250   # the rule: the bridge stays when its p95 from commit to render is within this
 
 
@@ -139,6 +140,7 @@ def flows_report(names, runs=10, idle_s=60, big=True, say=print):
     """Each flow `runs` times on one rig, then the idle count; with `big`, the big-list fixture loaded, the idle
     count, and the task start, answer, reconnect and restart again. Every sample keeps the machine's 1-minute load
     average as it ended ("load"): a busy machine's spread is not Shepherdr's.
+    `idle_s` 0: no idle count (a rerun of only the flows a correction touched).
     -> {"flows": {name: {figure: summary, "samples": [...]}}, "idle": ..., "big": ..., "cores": n}."""
     import time
     import timing_flows as tf
@@ -153,20 +155,23 @@ def flows_report(names, runs=10, idle_s=60, big=True, say=print):
             if name in tf.NEEDS:
                 rig.settings({})
                 time.sleep(tf.SETTLE_S)
-        say("  idle ...")
-        out["idle"] = tf.idle(rig, idle_s)
+        if idle_s:
+            say("  idle ...")
+            out["idle"] = tf.idle(rig, idle_s)
         if big:
             size = tf.big_list(rig)
             say(f"  big list: {size} bytes")
             time.sleep(tf.SETTLE_S)
-            out["big"] = {"list bytes": size, "tasks": tf.BIG_TASKS, "idle": tf.idle(rig, idle_s), "flows": {}}
+            out["big"] = {"list bytes": size, "tasks": tf.BIG_TASKS, "flows": {}}
+            if idle_s:
+                out["big"]["idle"] = tf.idle(rig, idle_s)
             for name in ("task start", "answer", "reconnect", "restart"):
                 raw[("big", name)] = run_flow(tf.FLOWS[name], rig, runs, 100,
                                               lambda n, got: say(f"  big list, {name} {n}/{runs}: {got}"))
         log = rig.log()
     counted([samples for samples, _ in raw.values()], log)
     for (where, name), (samples, failed) in raw.items():
-        got = figures(samples, failed, tf.LIMIT_S * 1000, tf.LIMITS.get(name))
+        got = figures(samples, failed, tf.LIMIT_S * 1000, tf.LIMITS.get(name), tf.FIGURES.get(name, ()))
         (out["flows"] if where == "flows" else out["big"]["flows"])[name] = got
     return out
 
@@ -209,10 +214,13 @@ def counted(runs, log):
     return runs
 
 
-def figures(samples, failed, limit_ms=None, limits=None):
+def figures(samples, failed, limit_ms=None, limits=None, names=()):
     """A flow's samples summed up: p50/p95/max of each timed figure over every attempt, the rest counted, the load's
     range. An attempt whose figure never came (None: not within the limit) is the slowest; a percentile that lands on
-    one is a lower bound, ">limit", never dropped so the ones that came look faster."""
+    one is a lower bound, ">limit", never dropped so the ones that came look faster. An attempt whose figure the browser
+    could not give ("unmeasured") is left out and counted apart, never taken for a slow one. `names`: the figures the
+    flow gives (timing_flows.FIGURES): one no attempt reached (every attempt failed in setup, so there is no sample at
+    all) says "no sample" like a figure no attempt measured."""
     out = {"samples": samples, "failed": failed}
     setup = sum(1 for f in failed if f.startswith("setup failed"))
     if setup:
@@ -220,7 +228,11 @@ def figures(samples, failed, limit_ms=None, limits=None):
     keys = [k for s in samples for k in s]
     for k in dict.fromkeys(keys):
         vals = [s.get(k) for s in samples]
-        if k == "turns":
+        unmeasured = sum(1 for v in vals if v == UNMEASURED)
+        vals = [v for v in vals if v != UNMEASURED]
+        if unmeasured and not vals:
+            out[k] = {"n": 0, "no sample": True}
+        elif k == "turns":
             nums = [v for v in vals if v is not None]
             out[k] = {"total": sum(nums), "per run": round(sum(nums) / len(nums), 2) if nums else None}
         elif k == "load":
@@ -238,6 +250,10 @@ def figures(samples, failed, limit_ms=None, limits=None):
             out[k] = sorted({v for v in vals if v is not None})
         else:
             out[k] = timed(vals, (limits or {}).get(k, limit_ms))
+        if unmeasured and isinstance(out[k], dict):
+            out[k]["unmeasured"] = unmeasured
+    for k in names:
+        out.setdefault(k, {"n": 0, "no sample": True})
     return out
 
 
@@ -270,7 +286,8 @@ def line(v):
     if v.get("no sample"):
         return f"{'no sample':>29}   n=0"
     return (f"{v['p50']!s:>9} {v['p95']!s:>9} {v.get('max', '')!s:>9}   n={v['n']}"
-            + (f" never={v['never']}" if v.get("never") else ""))
+            + (f" never={v['never']}" if v.get("never") else "")
+            + (f" unmeasured={v['unmeasured']}" if v.get("unmeasured") else ""))
 
 
 def print_flows(rep):
@@ -308,7 +325,7 @@ def main(argv=None):
     f = sub.add_parser("flows", help="the flows on a throwaway service (with your real HOME, as test/throwaway.py)")
     f.add_argument("names", nargs="*", help="which flows (all by default)")
     f.add_argument("--runs", type=int, default=10)
-    f.add_argument("--idle", type=int, default=60, help="seconds of each idle count")
+    f.add_argument("--idle", type=int, default=60, help="seconds of each idle count (0: none)")
     f.add_argument("--no-big", action="store_true", help="without the big-list fixture's runs")
     f.add_argument("--json")
     a = p.parse_args(argv)

@@ -184,6 +184,100 @@ class AgentTurns(unittest.TestCase):
         self.assertEqual(turns_each(log, flows), [1, 1])
 
 
+class Corrections(unittest.TestCase):
+    """The first part's numbers, corrected (the second part's)."""
+
+    def test_a_later_proof_off_notice_is_not_an_earlier_changes_turn(self):
+        """Proof off at 10, told at 20; a later change (another flow's setup) tells Proof off again at 900, long after
+        the first one's wait ended: that notice is not the first change's turn."""
+        from timing_flows import turns_each
+        told = lambda at: {"ev": "input", "at": at, "term": "a1",  # noqa: E731
+                           "text": '<shepherdr-setting name="proof" value="off" scope="everywhere">Proof is now off'}
+        log = [told(20), told(900)]
+        flow = {"after": 10, "about": ['name="proof" value="off"'], "terms": [], "to": ["a1"], "quiet": 60, "within": 60}
+        self.assertEqual(turns_each(log, [flow]), [1])
+        self.assertEqual(turns_each(log, [{k: v for k, v in flow.items() if k != "within"}]), [2])   # the old count
+
+    def test_a_settings_flow_counts_only_its_own_window(self):
+        import timing_flows
+        rig = timing_flows.Rig.__new__(timing_flows.Rig)
+        rig.log = lambda term=None: []
+        got = rig.settle(timing_flows.now() - 100_000, ["x"], [], to=["a1"], within=True)
+        self.assertEqual(got["within"], got["quiet"])
+        self.assertNotIn("within", rig.settle(timing_flows.now() - 100_000, ["x"], []))
+
+    def test_a_browser_that_failed_leaves_the_workers_figures(self):
+        """Chrome is gone after the change: the screen's figure is unmeasured, never "never", and the page's and the
+        worker's figures stay."""
+        import timing_flows as tf
+        rig = tf.Rig.__new__(tf.Rig)
+        rig.page = mock.Mock(wait=lambda test, after, timeout: 1120.0)
+        rig.screen = mock.Mock(dead=lambda: True, drawn=lambda look, timeout: None)
+        got = rig.seen(lambda s: True, 1000.0, "look1")
+        self.assertEqual(got["seen"], tf.UNMEASURED)
+        self.assertEqual(got["screen after socket"], tf.UNMEASURED)
+        self.assertEqual(got["on the socket"], 120.0)
+        self.assertIn("Chrome ended", got["screen error"])
+        rig.screen = mock.Mock(dead=lambda: False, drawn=mock.Mock(side_effect=RuntimeError("socket closed")))
+        self.assertIn("socket closed", rig.seen(lambda s: True, 1000.0, "look1")["screen error"])
+
+    def test_a_look_that_held_before_the_change_is_no_reason_to_drop_the_workers_timings(self):
+        import timing_flows as tf
+        rig = tf.Rig.__new__(tf.Rig)
+        rig.page = mock.Mock(wait=lambda test, after, timeout: 1120.0)
+        rig.screen = mock.Mock(dead=lambda: False, drawn=lambda look, timeout: 900.0)
+        got = rig.seen(lambda s: True, 1000.0, "look1")
+        self.assertEqual((got["seen"], got["on the socket"]), (tf.UNMEASURED, 120.0))
+        self.assertIn("before the change", got["screen error"])
+
+    def test_unmeasured_figures_are_left_out_and_counted_apart(self):
+        samples = [{"seen": 100.0, "received": 5.0}, {"seen": "unmeasured", "received": 6.0},
+                   {"seen": 300.0, "received": 7.0}]
+        f = timing.figures(samples, [], limit_ms=1000)
+        self.assertEqual(f["seen"], {"n": 2, "p50": 100.0, "p95": 300.0, "max": 300.0, "never": 0, "unmeasured": 1})
+        self.assertEqual(f["received"]["n"], 3)
+        every = timing.figures([{"seen": "unmeasured"}, {"seen": "unmeasured"}], [], limit_ms=1000)
+        self.assertTrue(every["seen"]["no sample"])
+        self.assertIn("unmeasured=1", timing.line(f["seen"]))
+
+    def test_a_metric_every_attempt_failed_in_setup_says_no_sample(self):
+        f = timing.figures([], ["setup failed: x", "setup failed: y"], 1000, None, ("seen", "turns"))
+        self.assertEqual(f["seen"], {"n": 0, "no sample": True})
+        self.assertEqual(f["turns"], {"n": 0, "no sample": True})
+        self.assertEqual(f["setup failed"], 2)
+        import io
+        import contextlib
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            timing.print_flows({"runs": 2, "cores": 4, "flows": {"review": f}})
+        self.assertIn("no sample", out.getvalue())
+
+    def test_every_flows_figures_are_named_for_the_report(self):
+        import timing_flows as tf
+        self.assertEqual(set(tf.FIGURES), set(tf.FLOWS))
+
+    def test_the_gap_comes_from_each_samples_own_pair(self):
+        """Socket: 400 nine times and 100 once; screen: 500 nine times and 1000 once. The p95s are 400 and 1000 (a gap
+        of 600 by subtraction) but no attempt's gap is above 900 (once) and the typical one is 100."""
+        import timing_flows as tf
+        pairs = [(400.0, 500.0)] * 8 + [(100.0, 1000.0), (400.0, 500.0)]
+        gaps = [tf.gap(a, b) for a, b in pairs]
+        self.assertEqual(timing.percentile(gaps, 50), 100.0)
+        self.assertEqual(timing.percentile(gaps, 95), 900.0)
+        self.assertEqual(timing.percentile([b for _, b in pairs], 95) - timing.percentile([a for a, _ in pairs], 95), 600.0)
+        self.assertIsNone(tf.gap(400.0, None))       # the screen never drew it: the slowest
+        self.assertEqual(tf.gap(None, 500.0), None)
+        self.assertEqual(tf.gap(400.0, tf.UNMEASURED), tf.UNMEASURED)
+
+    def test_seen_gives_the_gap_of_its_own_change(self):
+        import timing_flows as tf
+        rig = tf.Rig.__new__(tf.Rig)
+        rig.page = mock.Mock(wait=lambda test, after, timeout: 1400.0)
+        rig.screen = mock.Mock(dead=lambda: False, drawn=lambda look, timeout: 1530.0)
+        got = rig.seen(lambda s: True, 1000.0, "look1")
+        self.assertEqual(got, {"seen": 530.0, "on the socket": 400.0, "screen after socket": 130.0})
+
+
 class FailedAttempts(unittest.TestCase):
     """A flow that raises keeps its attempt: what it measured, the rest never came, the slowest in each percentile."""
 

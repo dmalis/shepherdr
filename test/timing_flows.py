@@ -40,8 +40,21 @@ def now():
     return time.time() * 1000
 
 
+# A figure the browser could not give (it failed, or its look held before the change): not a slow screen, so it is no
+# "never": figures() leaves it out of the percentiles and counts it apart.
+UNMEASURED = "unmeasured"
+
+
 def since(t0, t):
-    return None if t is None else round(t - t0, 1)
+    return t if t is None or t == UNMEASURED else round(t - t0, 1)
+
+
+def gap(socket, seen):
+    """How long after the message reached a page's socket the screen drew it, from this one sample's own pair (the
+    difference of two separately ranked p95s is not any attempt's gap). A figure that never came is the slowest."""
+    if UNMEASURED in (socket, seen):
+        return UNMEASURED
+    return None if socket is None or seen is None else round(seen - socket, 1)
 
 
 class FlowFailed(RuntimeError):
@@ -88,11 +101,15 @@ def turns_each(log, flows):
 
 def its_turns(log, flow, until=None):
     """The agent turns a flow caused, from its log of every agent's events. `flow` is what turns() gave: {"after": its
-    change (ms), "about": the words that name its task (its id, its title), "terms": its agents' terminals}. A turn is
+    change (ms), "about": the words that name its task (its id, its title), "terms": its agents' terminals, "within":
+    when to stop counting (ms: a flow named only by a notice's words, which a later change's notice shares, counts only
+    its own window)}. A turn is
     the flow's when its agent is one of the flow's (its worker, or an agent whose brief names the task: its reviewer)
     or its message names the task (in one of "to"'s terminals, when the flow names its notice's recipients), at or after the change, however late; a flow with no task to name ("about" empty)
     counts every turn from its change until it went quiet ("quiet")."""
     after, words = flow["after"], flow["about"]
+    within = flow.get("within")
+    until = within if until is None else until if within is None else min(until, within)
     if not words:
         return {i for i, e in enumerate(log) if after <= e["at"] < flow["quiet"] and is_turn(e)}
     terms = set(flow.get("terms") or ())
@@ -180,6 +197,10 @@ class Screen(Page):
         self.n = 0
         if not self.first(lambda m: m["type"] == "snapshot", 0, 60):
             raise RuntimeError("the web app in Chrome never got its snapshot (is web/dist built? `bun run build`)")
+
+    def dead(self):
+        """Whether Chrome (its program) has ended: a look that never comes is then no slow screen."""
+        return self.p.poll() is not None
 
     def look(self, expr):
         """Starts a look: `expr`, JavaScript over the page (timing_screen.ts's helpers: __row, __ring, __text). -> its
@@ -487,14 +508,39 @@ class Rig:
     def seen(self, test, after, look, timeout=LIMIT_S):
         """When the developer sees a change: -> {"seen": the frame the web app first showed it in (`look`, a
         Screen.look started before the change), "on the socket": when the message carrying it reached a page (`test`
-        on its snapshot)}, each in ms since `after`, None if not within the timeout."""
+        on its snapshot), "screen after socket": the screen's own wait after the socket's, of this one change}, each
+        in ms since `after`, None if not within the timeout. A browser that failed gives "seen" and the gap as
+        UNMEASURED and says why ("screen error"): the page's and the agent's figures are kept (`drawn`)."""
         sock = self.page.wait(test, after, timeout)
-        drawn = self.screen.drawn(look, max(1, timeout - (now() - after) / 1000))   # both watched to after + timeout
-        if drawn is not None and drawn < after - 20:
-            raise RuntimeError(f"the screen showed it before the change: its look is wrong ({look})")
+        drawn, why = self.drawn(look, max(1, timeout - (now() - after) / 1000), after)   # both watched to after + timeout
+        out = {"seen": since(after, drawn), "on the socket": since(after, sock)}
+        out["screen after socket"] = gap(out["on the socket"], out["seen"])
+        return {**out, "screen error": why} if why else out
+
+    def drawn(self, look, timeout=LIMIT_S, after=None):
+        """-> (when the browser drew `look`, ms since the epoch: None if not within the timeout, UNMEASURED if the
+        browser failed; why it failed, or None). Never raises for the browser: what the worker did stays measured."""
+        try:
+            drawn = self.screen.drawn(look, timeout)
+        except Exception as e:
+            return UNMEASURED, f"the browser failed: {str(e)[-300:]}"
+        if drawn is None and self.screen.dead():
+            return UNMEASURED, "Chrome ended before it drew the change"
         if drawn is None:
             print(f"    (not on screen; the rows say: {self.screen.eval(SAY_ROWS)})", file=sys.stderr)
-        return {"seen": since(after, drawn), "on the socket": since(after, sock)}
+        elif after is not None and drawn < after - 20:
+            return UNMEASURED, f"the screen showed it before the change: its look is wrong ({look})"
+        return drawn, None
+
+    def tidy(self, expr, until=None):
+        """A step on the screen after the change that only puts it back (closes a dialog): a browser that fails here
+        leaves what was measured as it is."""
+        try:
+            self.screen.eval(expr)
+            if until:
+                self.screen.until(until)
+        except Exception:
+            pass
 
     def ht(self, *args):
         """shepherdr-task's argv, as an agent's terminal runs it (the service's wrapper of this checkout's)."""
@@ -526,18 +572,19 @@ class Rig:
                                      stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
         return t0
 
-    def settle(self, t0, about=(), terms=(), to=()):
+    def settle(self, t0, about=(), terms=(), to=(), within=False):
         """Waits until no agent took a turn for SETTLE_S (at most 2 * SETTLE_S after t0), so the next flow starts on a quiet
         rig. -> the flow's turns, to count once the whole run is over (turns_of): a turn that comes late still goes
-        to the flow that caused it."""
+        to the flow that caused it. `within`: a flow named only by a notice's words counts only to the end of this wait."""
         while True:
             last = max([t0] + [e["at"] for e in self.log() if e["at"] >= t0 and is_turn(e)])
             wake = max(last / 1000 + SETTLE_S, t0 / 1000 + SETTLE_S)
             if time.time() >= wake or time.time() > t0 / 1000 + 2 * SETTLE_S:
                 break
             time.sleep(min(1.0, max(0.05, wake - time.time())))
-        return {"after": t0, "about": [w for w in about if w], "terms": [t for t in terms if t], "to": [t for t in to if t],
+        flow = {"after": t0, "about": [w for w in about if w], "terms": [t for t in terms if t], "to": [t for t in to if t],
                 "quiet": now()}
+        return {**flow, "within": flow["quiet"]} if within else flow
 
 
 SAY_PAGE = "location.search + ' | ' + document.body.innerText.replace(/\\s+/g, ' ').slice(0, 700)"
@@ -638,10 +685,10 @@ def settings_change(rig, n):
         raise FlowFailed(f"config: {st} {body[:300]}", {"seen": None, "on the socket": None, "received": None})
     seen = rig.seen(lambda s: ((s.get("config") or {}).get("all") or {}).get("proof") is value, t0, look)
     told = rig.event(rig.assistant, "input", t0, LIMIT_S, lambda e: names_any(e["text"], [told_as]))
-    rig.screen.eval(CLOSE)
-    rig.screen.until("!document.querySelector('[role=dialog]')")
+    rig.tidy(CLOSE, "!document.querySelector('[role=dialog]')")
+    # the notice of Proof off names no task: a later change's (another flow's setup, the next sample) is not this one's
     return {**seen, "received": since(t0, told and told["at"]),
-            "turns": rig.settle(t0, [told_as], [], to=[rig.assistant])}
+            "turns": rig.settle(t0, [told_as], [], to=[rig.assistant], within=True)}
 
 
 def reconnect(rig, n):
@@ -661,10 +708,11 @@ def reconnect(rig, n):
     rig.page.say("open")
     first = rig.page.first(lambda m: m["type"] == "snapshot", t0)
     current = rig.page.wait(lambda s: task_in(s, ref), t0)
-    drawn = rig.screen.drawn(look)
-    return {"seen": since(t0, drawn), "on the socket": since(t0, first and first["at"]),
-            "current": bool(first and task_in(first["snapshot"], ref)), "current on the socket": since(t0, current),
-            "turns": rig.settle(t0, [ref, title], [])}
+    drawn, why = rig.drawn(look, after=t0)
+    out = {"seen": since(t0, drawn), "on the socket": since(t0, first and first["at"]),
+           "current": bool(first and task_in(first["snapshot"], ref)), "current on the socket": since(t0, current),
+           "turns": rig.settle(t0, [ref, title], [])}
+    return {**out, "screen error": why} if why else out
 
 
 def restart(rig, n):
@@ -683,12 +731,14 @@ def restart(rig, n):
             break
         time.sleep(0.02)
     first = rig.page.first(lambda m: m["type"] == "snapshot", t0)
-    drawn = rig.screen.drawn(look)
+    drawn, why = rig.drawn(look, after=t0)
     while "at" not in health and now() - t0 < LIMIT_S * 1000:
         time.sleep(0.02)
     out = {"seen": since(t0, drawn), "on the socket": since(t0, first and first["at"]),
            "healthy": since(t0, health.get("at")) if "at" in health and not health.get("why") else None,
            "answers": since(t0, answered), "turns": rig.settle(t0)}
+    if why:
+        out["screen error"] = why
     if health.get("why") or "at" not in health:
         raise FlowFailed(f"the install's check: {health.get('why', 'never ended')}", out)
     return out
@@ -725,9 +775,12 @@ def open_task(rig, ref):
 def close_task(rig):
     """Back to the Tasks list, by its link."""
     t = now()
-    rig.screen.eval("(location.href = '/?pane=tasks', true)")
-    rig.screen.first(lambda m: m["type"] == "snapshot", t, 60)
-    rig.screen.until("document.querySelectorAll('[data-task-row]').length > 0")
+    try:
+        rig.screen.eval("(location.href = '/?pane=tasks', true)")
+        rig.screen.first(lambda m: m["type"] == "snapshot", t, 60)
+        rig.screen.until("document.querySelectorAll('[data-task-row]').length > 0")
+    except Exception:    # the browser failed after the change: what the worker did stays measured
+        pass
 
 
 # the task's thread's line of what runs in the background (web/plugins/chat/jobs.tsx), its words
@@ -762,7 +815,8 @@ def review(rig, n):
     name = re.search(r"wait-for (\S+)", (ran or {}).get("out", "") + (ran or {}).get("err", ""))
     out = {**seen, "received": since(t0, rv and rv["at"]),
            "prompt chars": len(rv["argv"][-1]) if rv and rv["argv"] else None,
-           "result woken": None, "result received": None, "reviewer done seen": None, "reviewer done on the socket": None}
+           "result woken": None, "result received": None, "reviewer done seen": None, "reviewer done on the socket": None,
+           "reviewer done screen after socket": None}
     turns = lambda: rig.settle(t0, [ref, title], [w, rv and rv["term"]])
     if not rv or not name:
         close_task(rig)
@@ -792,7 +846,9 @@ def reviewed_round(rig, n, ref, w, rv, wait, out, turns):
     shown = rig.seen(lambda s: any(x.get("ended") for x in (task_in(s, ref) or {}).get("subagents") or []), t1, finished)
     out.update({"result woken": since(t1, woke["at"] if woke and woke["code"] == 0 else None),
                 "result received": since(t1, recorded["at"]) if mark in said and "must fix" in said.lower() else None,
-                "reviewer done seen": shown["seen"], "reviewer done on the socket": shown["on the socket"]})
+                "reviewer done seen": shown["seen"], "reviewer done on the socket": shown["on the socket"],
+                "reviewer done screen after socket": shown["screen after socket"],
+                **({"screen error": shown["screen error"]} if shown.get("screen error") else {})})
     close_task(rig)
     out["turns"] = turns()
     if out["result received"] is None:
@@ -832,6 +888,17 @@ LIMITS = {"review": {"result woken": 90_000, "result received": 90_000}}  # the 
 
 FLOWS = {"task start": task_start, "answer": answer, "prompt": prompt, "review": review, "check": check,
          "settings change": settings_change, "reconnect": reconnect, "restart": restart}
+# the figures each flow gives: one every attempt failed to reach in setup still says "no sample" (timing.figures)
+SEEN = ("seen", "on the socket", "screen after socket")
+FIGURES = {"task start": SEEN + ("received", "turns"),
+           "answer": SEEN + ("received", "asked", "turns"),
+           "prompt": SEEN + ("turns",),
+           "review": SEEN + ("received", "prompt chars", "result woken", "result received", "reviewer done seen",
+                             "reviewer done on the socket", "reviewer done screen after socket", "turns"),
+           "check": SEEN + ("received", "turns"),
+           "settings change": SEEN + ("received", "turns"),
+           "reconnect": ("seen", "on the socket", "current", "current on the socket", "turns"),
+           "restart": ("seen", "on the socket", "healthy", "answers", "turns")}
 # what a flow needs set first (the settings file's tasks section), else none of these
 NEEDS = {"review": {"review": True, "review_rounds": 3, "proof": False},
          "check": {"proof": False, "merge": "ask"}}
