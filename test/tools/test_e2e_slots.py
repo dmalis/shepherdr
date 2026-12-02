@@ -666,6 +666,19 @@ class ScratchLock(unittest.TestCase):
         self.assertIn(str(service.pid), str(e.exception))
         self.assertNotIn(str(other.pid), str(e.exception), "a session of another runner's pid is not this one's")
 
+    def test_a_record_that_names_no_run_refuses_the_retry_and_says_so(self):
+        a = tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        lock = os.path.join(a.name, "owner-repo.lock")
+        with open(lock + ".run", "w") as f:
+            f.write("{not json")
+        with self.assertRaises(slots.SlotError) as e:
+            slots.prepare(a.name, ["mvp"], lambda *_: None, self._trusting(a), scratch_lock=lock)
+        self.assertIn(lock + ".run", str(e.exception))
+        self.assertIn("can't be found", str(e.exception))
+        os.remove(lock + ".run")   # no record at all is no earlier run: it goes on
+        slots.prepare(a.name, ["mvp"], lambda *_: None, self._trusting(a), scratch_lock=lock).release()
+
     def test_a_developers_shell_in_a_clone_this_retry_does_not_pick_is_named_and_does_not_stop_it(self):
         a = tempfile.TemporaryDirectory()
         self.addCleanup(a.cleanup)

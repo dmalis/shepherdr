@@ -199,8 +199,8 @@ def _by_session(pid):
 def survivors(scratch_lock):
     """{pid: its working folder, or its command} of the processes the last recorded run's throwaway started that still run,
     wherever they sit: its service, core and agents. Found by the throwaway's mark (test/throwaway.py's `marked`) from the
-    id in the record, or, in a record without one, by the session name made from the runner's pid in it. Nothing recorded,
-    nothing found. Read only: this never signals a process."""
+    id in the record, or, in a record without one, by the session name made from the runner's pid in it. No record:
+    nothing found. A record that names neither: SlotError, never a go-ahead. Read only: this never signals a process."""
     record = _record(scratch_lock)
     token, pid = record.get("token"), record.get("pid")
     if isinstance(token, str) and token:
@@ -211,6 +211,11 @@ def survivors(scratch_lock):
         procs = throwaway.marked(token)
     elif isinstance(pid, int) and pid > 0:
         procs = _by_session(pid)
+    elif os.path.exists(_record_path(scratch_lock)):
+        # a record is there but names neither the throwaway nor the runner: whose run it was can't be told, so nothing
+        # is known to be gone, and the reset must not go on
+        raise SlotError(f"{_record_path(scratch_lock)} names neither the last run's throwaway nor its runner, so what it "
+                        "left running can't be found: check that nothing of it runs, remove the file, then run again.")
     else:
         return {}
     found = {}
