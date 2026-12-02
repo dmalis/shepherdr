@@ -74,7 +74,7 @@ def _js_number(f):
         return "0"
     if not math.isfinite(f):
         raise ValueError("not a JSON number")
-    sign, digits, exp = decimal.Decimal(repr(abs(f))).normalize().as_tuple()
+    _, digits, exp = decimal.Decimal(repr(abs(f))).normalize().as_tuple()
     d = "".join(map(str, digits))
     k, n = len(d), len(d) + exp
     s = "-" if f < 0 else ""
@@ -474,7 +474,7 @@ class Conversations:
         self.profiles = dict(contract.builtin)
         for p in roles:
             self.profiles[p["role"]] = p
-        self.may_settle = may_settle or (lambda conversation, sender: True)
+        self.may_settle = may_settle or (lambda _conversation, _sender: True)
         self.messages = {}    # id -> {"print", "message", "answer"}
         self.convs = {}       # opener id -> {"kind", "message", "state", "holds", "revision"}
         self.states = {}      # id -> state: conversations, and superseded facts (kinds.json's re-on-inform)

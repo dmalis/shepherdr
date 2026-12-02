@@ -315,7 +315,7 @@ def adopted_words(s, seen):
             f"{title(s, seen.get('sha')) or 'its last healthy release'}. Taken as the baseline.")
 
 
-def before_checks(s, st, repo, sha, run_key, folder, env_=None, ours=False):
+def before_checks(s, st, repo, sha, run_key, folder, ours=False):
     """The channel's checks before anything moves: the quarantine, then (live) the runner says this run may ask."""
     q = state.quarantined(st, sha)
     if not q and ours:

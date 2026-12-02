@@ -1186,7 +1186,7 @@ def before_checks(s, st, repo, sha, run_key, folder, env=None, ours=False):
     the before-pictures for health. `ours`: our merges' policy, which has no trial and no main's checks gate; a
     commit whose shipped files are a quarantined one's stays out like that one."""
     if s.channel:
-        return channel.before_checks(s, st, repo, sha, run_key, folder, env, ours=ours)
+        return channel.before_checks(s, st, repo, sha, run_key, folder, ours=ours)
     # 1 the machine: site() checked it
     updater(s)                                                    # a scratch root names its own updater, or stops
     installed_cli(s)                                                                                  # 2
