@@ -214,13 +214,15 @@ def hand_up_settle(args, refs):
     --folder hands up across lists), each in its list's lock: one question is taken back whole, never only on the
     tasks a caller read off a screen (Needs you lists a task under its own prompt instead)."""
     from . import hand_up
-    wait = getattr(args, "wait", None)
-    done, named = [], []
+    wait, done, named = getattr(args, "wait", None), [], []
     # the other lists holding it, read first; each is read again in its lock (one settled already holds nothing then).
     # Every other task first, the question's own wait (its lead) last: a list busy on the way leaves its card up, with
-    # its Retry (landing-answer.tsx), never a question taken back only behind another task's prompt
-    others, own = [d["folder"] for d in map(read_list, store_files() if wait else []) if d and hand_up.holding(d.get("tasks") or [], wait)], hand_up.waits_of(wait) or set()
-    for one, folder, first in [(None, f, True) for f in others] + [(r, args.folder, False) for r in refs] + [(None, f, False) for f in others]:
+    # its Retry (landing-answer.tsx), never a question taken back only behind another task's prompt. The last pass
+    # opens only a list a fresh read still finds holding it: one already done is never locked again
+    lists, own = {p: d["folder"] for p, d in ((p, read_list(p)) for p in (store_files() if wait else [])) if d and hand_up.holding(d.get("tasks") or [], wait)}, hand_up.waits_of(wait) or set()
+    for one, folder, first, p in [(None, f, True, p) for p, f in lists.items()] + [(r, args.folder, False, None) for r in refs] + [(None, f, False, p) for p, f in lists.items()]:
+        if p and not first and not hand_up.holding((read_list(p) or {}).get("tasks") or [], wait):
+            continue
         try:
             with open_store(argparse.Namespace(folder=folder, id=one), wait=STATUS_WAIT) as s:
                 t = s.find(one) if one else None

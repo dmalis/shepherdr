@@ -258,6 +258,28 @@ class AlertCommand(unittest.TestCase):
         self.assertNotIn("settled", self.tasks["1"]["wait"]["up"], "its lead stays up: the card keeps its Retry")
         self.assertNotIn("settled", self.tasks["2"]["wait"]["up"])
 
+    def test_a_list_busy_after_its_part_was_saved_is_not_opened_again(self):
+        """#883's follow-up, review round 3: the other task's list is taken back, then gets busy (another writer). The
+        lead is taken back after it, and the list done already is never locked again: a success, never its question still up"""
+        self.alert("Pick one database for both", task=["SD-1", "SD-2"], wait=["w1", "w2"])
+        lists, opened = {"/a": FakeStore([self.tasks["1"]]), "/b": FakeStore([self.tasks["2"]])}, []
+
+        @contextlib.contextmanager
+        def busy_later(args, write=True, wait=None):
+            opened.append(args.folder or "/a")
+            if opened.count("/b") > 1:
+                raise Busy("busy")
+            yield lists[args.folder or "/a"]
+
+        with mock.patch.object(commands, "open_store", busy_later), \
+                mock.patch.object(commands, "store_files", lambda: ["a.json", "b.json"]), \
+                mock.patch.object(commands, "read_list", lambda p: {"folder": "/" + p[0], "tasks": lists["/" + p[0]].data["tasks"]}):
+            self.alert(task=["SD-1"], wait=["w1"], settled=True)
+        self.assertIn("settled", self.tasks["1"]["wait"]["up"])
+        self.assertIn("settled", self.tasks["2"]["wait"]["up"])
+        self.assertEqual(self.said[-1][0], {"settled": ["SD-2", "SD-1"]})
+        self.assertEqual(opened.count("/b"), 1, "the list done already isn't opened again")
+
     def test_wait_choice_or_settled_need_a_task(self):
         for kw in ({"wait": ["w1"]}, {"choice": ["a"]}, {"settled": True}):
             with self.assertRaises(Fail):

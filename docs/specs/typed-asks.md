@@ -149,7 +149,8 @@ Run by the Assistant, for a reply wait, typed or inferred. Under the task list's
   named task's list and in every other, by each one's own record of that question (`hand_up.holding`, #883's
   follow-up), also a wait its own prompt paused: never from a list a caller read off Needs you, which shows a task with
   its own prompt under that prompt instead. Every other holder goes first and the question's own wait (its lead) last,
-  each list in its own lock, so a busy list on the way leaves the lead's card up, with its Retry. So after a hand-up the Assistant settles the card first, then answers
+  each list in its own lock, so a busy list on the way leaves the lead's card up, with its Retry; the last pass opens
+  only a list a fresh read still finds holding it, so a list done already is never locked again (a success). So after a hand-up the Assistant settles the card first, then answers
   with the person's words. Else the record gets a settled hand-up, `up = {at, what, lead: <its id>, settled: at, by: "answer"}`:
   the state `alert --settled` leaves today, which the service reads as Shepherdr's, quiet, with no deadline
   (web/shared/attention.ts). The wait stays open, quiet, until the answer (or anyone's words after it) reached its
