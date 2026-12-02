@@ -263,8 +263,14 @@ places themselves stay in `layout.py`.
   the broken record says it failed, even after broken is cleared: Insiders can mark a release healthy at its
   activation, before doctor fails. Any other is held with what was found ("Insiders still runs <title>, which failed
   at <step> and is quarantined"; "… which no recorded install run activated and passed doctor"), never guessed to be
-  a hand install. A rollback refused before anything switched takes the failed candidate out of Insiders' record as
-  healthy (its `healthy` and the release's mark; `failed` names it).
+  a hand install. A release that failed or is quarantined is never the baseline, recorded or not: the run holds and
+  says what it found.
+- **A failed release is never run, adopted or fallen back to:** its update, health or doctor failing, or its
+  quarantine (a refused or broken rollback included), takes it out of Insiders' record as healthy at once, whatever
+  happens next: the release's mark goes, `healthy` stops naming it and `failed` lists it (`channel.unmark`; every
+  baseline step does the same for the whole quarantine). So the installer's own way back (`way_back`, whose
+  `last_healthy` the pipeline's rollback asks too, never a copy) takes only a release that passed doctor and isn't quarantined, and its next run's
+  recover never finishes (starts) a release `failed` lists: `current` goes back from it as from an incomplete one.
   "Nothing to go back to" only when no release was ever healthy. The person's words name the merged task, never a
   commit: "Rolled back: the install of <title> failed at <step>. Insiders still runs: <title>."
 - **Its scheduler follows `current`:** it is started as, and re-execs into, the release's `shepherdr-task` by its

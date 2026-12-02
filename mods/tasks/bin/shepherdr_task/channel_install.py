@@ -114,9 +114,7 @@ class Root:
         """(release, None) to go back to: the last healthy one that knows the data's layout; or (None, why) when there
         is none, or the last healthy one is older than the data (a rollback never starts code on data it can't read)."""
         back = self.last_healthy(but=but)
-        if not back:
-            return None, None
-        no = layout_problem(self, self.release(back))
+        no = back and layout_problem(self, self.release(back))
         return (None, no) if no else (back, None)
 
 
@@ -362,24 +360,29 @@ def activate(r, rid):
 
 def recover(r):
     """The next run's start: a release never marked complete is removed; one current names that never passed
-    activation is finished (its health again), else current goes back to the last healthy one."""
+    activation is finished (its health again), else current goes back to the last healthy one. One the pipeline found
+    failed (the record's `failed`, its mark taken away: tools/sync/channel.unmark) is never finished, so never started
+    again: current goes back from it as from an incomplete one, or stays on it when there is no way back
+    (dmalis/shepherdr#848)."""
     notes = []
     cur = r.current_id()
     for rid in r.ids():
         if not r.complete(rid) and rid != cur:
             shutil.rmtree(r.release(rid), ignore_errors=True)
             notes.append(f"removed the incomplete release {rid}")
-    if cur and r.complete(cur) and not r.healthy(cur):
+    gone = cur in (r.record().get("failed") or [])     # a list of ids (#901 wrote one id, which `in` matches too)
+    if cur and r.complete(cur) and not r.healthy(cur) and not gone:
         ok, why = activate(r, cur)
         notes.append(f"finished the release {cur}" if ok else f"the release {cur} didn't pass ({why})")
-    elif cur and not r.complete(cur):
+    elif cur and not r.healthy(cur):
         back, no = r.way_back(cur)
+        what = "a release that failed" if gone else "an incomplete release"
         if back:
             point(r, back)
             service(r, "restart")
-            notes.append(f"current named an incomplete release: back on {back}")
+            notes.append(f"current named {what}: back on {back}")
         elif no:
-            notes.append(f"current names the incomplete release {cur}, and it stays: {no}")
+            notes.append(f"current names {what}, {cur}, and it stays: {no}")
     return notes
 
 

@@ -22,7 +22,10 @@ here, each piece called from the one place in install.py that does Stable's:
   marked, other than the stored baseline, is taken (adopted, and said) only when a recorded install run of the
   channel activated it and passed doctor on it, and neither the quarantine nor the broken record says it failed
   (passed_by_a_run); else held, saying what was found (held_words), never a guess that it was installed by hand. A
-  rollback refused before anything switched takes the failed candidate out of the record as healthy (unmark).
+  release that failed or is quarantined is never the baseline, recorded or not (failed_words).
+- **A failure unmarks at once:** a release whose update, health or doctor failed, or that is quarantined, loses its
+  healthy mark and record at once, whatever happens next (unmark; unmark_quarantined at each baseline), so the
+  installer's own way back and its next run's recover never run it again.
 - **The words:** the merged tasks' titles, never a commit ("Insiders still runs: <title>")."""
 import json
 import os
@@ -103,15 +106,11 @@ def seen_release(s, rid, rec):
 
 
 def last_healthy(s, but):
-    """The newest release the channel's installer marked whole and healthy, other than `but` (channel_install's
-    Root.last_healthy: the one its activation points `current` back at), or None."""
-    rels = os.path.join(s.p.croot, "releases")
-    try:
-        ids = [d for d in os.listdir(rels) if not d.startswith(".") and d != but and
-               marked(s, d, COMPLETE) and marked(s, d, HEALTHY)]
-    except OSError:
-        return None
-    return max(ids, key=lambda d: os.path.getmtime(os.path.join(rels, d))) if ids else None
+    """The newest release the channel's installer marked whole and healthy, other than `but`, or None: the
+    installer's own decision (channel_install's Root.last_healthy, the one its activation points `current` back at),
+    asked, never a copy. A release that failed has no mark (unmark), so it is never this one."""
+    from .install import tasks_module
+    return tasks_module("channel_install").Root(s.p.croot, s.p.home).last_healthy(but=but)
 
 
 def own_healthy(s, seen):
@@ -127,15 +126,17 @@ def healthy_now(s, cand):
     """Insiders' own record read again at rollback: the healthy release it names (read_baseline's), when its own
     installer marked one that isn't the candidate. When it names the candidate (it passed its activation, then a
     later check failed), the last healthy release before it, as its activation would go back to. Else None: no
-    release other than the candidate was ever healthy, nothing to go back to."""
-    from .install import record
+    release other than the candidate was ever healthy, nothing to go back to. The candidate's own failure took it out
+    of the record (unmark), so a record naming no healthy release still looks for the one before it."""
+    from .install import record, same_path
+    rec = record(s) or {}
+    if not same_path(rec.get("source"), s.folder):
+        return None                 # not a record the channel's own installer wrote from its checkout
     seen = read_baseline(s)
-    if not own_healthy(s, seen):
-        return None
-    if seen["sha"] != cand:
+    if seen.get("sha") and seen["sha"] != cand:
         return seen
-    rid = last_healthy(s, but=seen.get("release"))
-    back = seen_release(s, rid, record(s) or {}) if rid else None
+    rid = last_healthy(s, but=release_of(cand))
+    back = seen_release(s, rid, rec) if rid else None
     return back if back and back.get("sha") and back["sha"] != cand else None
 
 
@@ -185,23 +186,54 @@ def held_words(s, st, seen):
     return None
 
 
-def unmark(s, sha):
-    """A rollback refused before anything switched leaves `current` on the candidate that failed: its record stops
-    naming it healthy (the record's `healthy` and the release's mark), so nothing reads it as a healthy release."""
-    from .install import record
-    rid = sha[:12]
+def unmark(p, sha):
+    """A release that failed (its update, health or doctor, or quarantined) stops being healthy at once, whatever
+    happens next (dmalis/shepherdr#848): its mark goes, its record stops naming it healthy, and the record's `failed`
+    lists it. So the installer's way back (channel_install.Root.way_back) never falls back to it, its next run's
+    recover never finishes (starts) it again, and the baseline step never reads it as what the channel runs. A
+    channel's only; nothing for Stable."""
+    rid = release_of(sha)
+    if not p.channel or not rid or not os.path.isdir(os.path.join(p.croot, "releases", rid)):
+        return      # no such release (never installed, or pruned): nothing to run or fall back to
     try:
-        os.remove(os.path.join(s.p.croot, "releases", rid, HEALTHY))
+        os.remove(os.path.join(p.croot, "releases", rid, HEALTHY))
     except OSError:
         pass
-    rec = record(s) or {}
+    path = os.path.join(p.croot, RECORD)
+    try:
+        with open(path) as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        return
+    if not isinstance(rec, dict):
+        return
+    was = rec.get("failed") or []
+    was = [was] if isinstance(was, str) else was    # #901 wrote one id
+    # the ids whose release is still there, this one last: the list ends with the releases themselves
+    failed = [x for x in was if x != rid and os.path.isdir(os.path.join(p.croot, "releases", x))] + [rid]
+    if rec.get("healthy") != rid and rec.get("failed") == failed:
+        return
+    rec.update(failed=failed)
     if rec.get("healthy") == rid:
         rec.pop("healthy")
-        tmp = s.record + f".tmp-{os.getpid()}"
-        with open(tmp, "w") as f:
-            json.dump(dict(rec, failed=rid), f, indent=1, sort_keys=True)
-            f.write("\n")
-        os.replace(tmp, s.record)
+    tmp = path + f".tmp-{os.getpid()}"
+    with open(tmp, "w") as f:
+        json.dump(rec, f, indent=1, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def unmark_quarantined(p, st):
+    """Every quarantined release unmarked (unmark): the quarantine is the one record of what failed, so a mark it
+    missed (a quarantine from before #848's fix, a run that died in between) never outlives it."""
+    for q in st.get("quarantine") or []:
+        unmark(p, q.get("sha"))
+
+
+def failed_words(s, st, seen):
+    """The baseline step's hold when the release the channel runs failed (quarantined, or the broken record names
+    it): recorded as the baseline or not, it is never taken (held_words' words); None when it didn't."""
+    return held_words(s, st, seen) if failed_at(st, seen.get("sha")) else None
 
 
 def adopted_words(s, seen):
@@ -345,10 +377,11 @@ def first_rollback(p, s, cand, ins):
     """A failed install with no release ever healthy (healthy_now found none): nothing to go back to. The candidate is
     quarantined; the channel stays as its installer left it (no `current`, or one never marked healthy, which nothing
     promotes)."""
+    from .install import quarantine
     titles = {"from": title(s, cand)}
     with state.locked(p) as st:
         step = (st.get("install") or {}).get("failed") or "health"
-        state.quarantine(st, cand, step)
+        quarantine(p, st, cand, step)
         st["rollback"] = {"sha": None, "from": cand, "at": state.stamp(), "first": True, "titles": titles}
         state.set_phase(st, "rolling-back")      # the phases' one way to rolled-back
         state.set_phase(st, "rolled-back")

@@ -1053,6 +1053,14 @@ def baseline(p, run_key, folder, capture=False, live=True, hostname=None, adopt=
     if phase in state.MOVING:
         raise Refused(f"the phase is {phase}: the install folder may have moved; resume that first", outcome="stop")
     seen = read_baseline(s)
+    if s.channel:
+        # a release that failed is never the baseline, recorded or not (Codex's check of #848): held, saying what was
+        # found; and the quarantine's releases are unmarked, so no way back ever takes one
+        with state.locked(p) as st:
+            why = channel.failed_words(s, st, seen)
+            channel.unmark_quarantined(p, st)
+        if why:
+            raise Refused(why, outcome="held", kind="pipeline", gate="baseline", seen=seen)
     if not have:
         if not capture and not s.channel:       # a channel's own record is the truth: taken as it is
             raise Refused("no baseline is recorded yet: the first run captures it (baseline --capture)",
@@ -1401,6 +1409,7 @@ def outcome(p, s, ask, now=time.time, sleep=time.sleep):
         ins = dict(st.get("install") or {}, update=seen)
         if got == "failed":
             ins["failed"] = "the update"
+            channel.unmark(p, ins.get("sha"))   # a channel's: at once, whatever happens next (#848)
         st["install"] = ins
         state.set_phase(st, "installed")
     if got == "failed":
@@ -1535,7 +1544,7 @@ def health(p, run_key, folder, repo, sha, live=True, hostname=None, tag=None, sl
     if failed and failed[0] == "hooks":
         with state.locked(p) as st:
             st["install"] = dict(st.get("install") or {}, health=words, broken="hooks")
-            state.quarantine(st, sha, "health: an agent's hook file changed")
+            quarantine(p, st, sha, "health: an agent's hook file changed")
             state.set_phase(st, "broken")
         raise Refused(f"an agent's hook file changed during the install ({failed[1]}): nothing undoes it; the person "
                       "looks", outcome="unknown", kind="hooks", alert=f"{failed[1]} during the Shepherdr install",
@@ -1544,6 +1553,7 @@ def health(p, run_key, folder, repo, sha, live=True, hostname=None, tag=None, sl
         with state.locked(p) as st:
             st["install"] = dict(st.get("install") or {}, health=words,
                                  failed=st.get("install", {}).get("failed") or f"health ({step_words(*failed)})")
+            channel.unmark(p, sha)    # a channel's: at once, before the rollback or whatever happens next (#848)
         raise Refused(f"health failed at {failed[0]}: {failed[1]}", outcome="rollback", next="rollback", lines=words)
     with state.locked(p) as st:
         st["install"] = dict(st.get("install") or {}, health=words, passed=True)
@@ -1672,8 +1682,7 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
                               outcome="stop")
         why = rollback_checks(s, run_key, folder, cand, base_sha, env)
         if why:
-            if s.channel and cand:
-                channel.unmark(s, cand)     # nothing switched: `current` stays on the candidate that failed
+            # nothing switched: `current` stays on the candidate, which broken's quarantine unmarks (a channel's)
             broken(p, cand, base_sha, f"rollback refused: {why}")
             raise Refused(f"the rollback can't start: {why}; nothing moved", outcome="broken")
         with state.locked(p) as st:
@@ -1739,7 +1748,7 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         step = (st.get("install") or {}).get("failed") or "health"
         st["rollback"] = dict(st.get("rollback") or {}, health=words, **({"titles": titles} if titles else {}),
                               **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}))
-        state.quarantine(st, cand, step)
+        quarantine(p, st, cand, step)
         state.set_phase(st, "rolled-back")
     return {"outcome": "rolled-back", "baseline": base_sha, "quarantined": cand, "lines": words,
             **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}),
@@ -1825,14 +1834,21 @@ def rollback_checks(s, run_key, folder, cand, base_sha, env=None):
     return None
 
 
+def quarantine(p, st, sha, step):
+    """A commit that failed, quarantined (state.quarantine); a channel's release also stops being healthy at once
+    (channel.unmark), so it is never run, taken as the baseline or fallen back to (dmalis/shepherdr#848)."""
+    state.quarantine(st, sha, step)
+    channel.unmark(p, sha)
+
+
 def broken(p, cand, base_sha, step, health=None, why=None):
     """Unknown: rollback failed. Both SHAs quarantined; the lease stays; only the person clears the phase. `why`: the
     update's own words, in fixed words, for finish's alert (#739 review)."""
     with state.locked(p) as st:
         if cand:
-            state.quarantine(st, cand, (st.get("install") or {}).get("failed") or step)
+            quarantine(p, st, cand, (st.get("install") or {}).get("failed") or step)
         if base_sha:
-            state.quarantine(st, base_sha, step)
+            quarantine(p, st, base_sha, step)
         st["rollback"] = dict(st.get("rollback") or {}, failed=step, **({"health": health} if health else {}),
                               **({"why": why} if why else {}))
         state.set_phase(st, "broken")
@@ -1971,7 +1987,7 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
                           "at": rec.get("at"), "whole": rec.get("whole"), "installed": state.stamp(),
                           "tag": rb.get("tag")}
         if left:
-            state.quarantine(st, left, RECOVER_STEP)
+            quarantine(p, st, left, RECOVER_STEP)
         r = st.get("run") or {}
         st["installs"] = (st.get("installs") or [])[-(state.KEEP - 1):] + [
             {"sha": target, "version": rec.get("version"), "at": state.stamp(), "tag": rb.get("tag"),
@@ -2045,8 +2061,8 @@ def recover_broken(p, left, target, step, health=None, why=None):
     the lease kept, and only the person clears the phase."""
     with state.locked(p) as st:
         if left:
-            state.quarantine(st, left, RECOVER_STEP)
-        state.quarantine(st, target, step)
+            quarantine(p, st, left, RECOVER_STEP)
+        quarantine(p, st, target, step)
         st["rollback"] = dict(st.get("rollback") or {}, failed=step, **({"health": health} if health else {}),
                               **({"why": why} if why else {}))
         state.set_phase(st, "broken")

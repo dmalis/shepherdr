@@ -371,6 +371,51 @@ class Recovery(Home):
         self.assertEqual(self.R.current_id(), "b")
         self.assertTrue(self.R.healthy("b"))
 
+    def failed(self, *rids):
+        """What the pipeline writes when a release fails (tools/sync/channel.unmark): its mark gone, its id in the
+        record's `failed`."""
+        self.R.save(dict(self.R.record(), failed=list(rids)))
+
+    def test_a_release_the_pipeline_found_failed_is_never_run_again(self):
+        """dmalis/shepherdr#848, Codex's check: c passed its activation, the pipeline's doctor failed on it and took
+        its mark away. The next run's start never finishes c (that would start it and mark it healthy again): current
+        goes back to the last healthy release, as for an incomplete one."""
+        self.release("a", age=1)
+        self.release("c", healthy=False, age=2)
+        channel_install.point(self.R, "c")
+        self.failed("c")
+        with mock.patch.object(channel_install, "health", side_effect=AssertionError("c was started again")), \
+                mock.patch.object(channel_install, "service") as svc:
+            notes = channel_install.recover(self.R)
+        self.assertEqual(self.R.current_id(), "a")
+        self.assertFalse(self.R.healthy("c"))
+        self.assertIn(mock.call(self.R, "restart"), svc.call_args_list, "started again on the healthy one")
+        self.assertTrue(any("failed" in n and "back on a" in n for n in notes), notes)
+
+    def test_a_failed_release_with_no_way_back_is_left_as_it_is(self):
+        self.release("c", healthy=False, age=2)
+        channel_install.point(self.R, "c")
+        self.failed("c")
+        with mock.patch.object(channel_install, "health", side_effect=AssertionError("c was started again")), \
+                mock.patch.object(channel_install, "service", side_effect=AssertionError("restarted")):
+            channel_install.recover(self.R)
+        self.assertEqual(self.R.current_id(), "c")
+        self.assertFalse(self.R.healthy("c"))
+
+    def test_a_failed_activation_falls_back_only_to_a_release_still_marked_healthy(self):
+        """The installer's own way back (way_back) takes the newest release still marked healthy: one the pipeline
+        unmarked (it failed doctor, or is quarantined) is skipped, newer or not."""
+        self.release("a", age=1)
+        self.release("c", healthy=False, age=2)
+        self.release("d", healthy=False, age=3)
+        self.failed("c")
+        channel_install.point(self.R, "d")
+        with mock.patch.object(channel_install, "health", return_value=(False, "no answer")), \
+                mock.patch.object(channel_install, "service"):
+            ok, why = channel_install.activate(self.R, "d")
+        self.assertFalse(ok)
+        self.assertEqual(self.R.current_id(), "a", why)
+
     def test_one_that_fails_its_health_goes_back_to_the_last_healthy(self):
         self.release("a", age=1)
         self.release("b", healthy=False, age=2)
