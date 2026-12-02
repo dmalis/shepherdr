@@ -143,6 +143,52 @@ def checks_of(t):
     return {"state": "passed", "text": f"All {len(rows)} passed"}
 
 
+def branch_work(main, t):
+    """A branch task's own work, past where it meets its base: exactly what Accept merges. (commits [[sha, subject]],
+    files {path: [added, removed]} or None (git failed), changed {path: "A" | "M"}, tip, base)."""
+    ok, tip, _ = git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{t['branch']}")
+    tip = tip if ok and tip else t.get("head")
+    base = t.get("base") or "main"
+    since = base if git(main, "rev-parse", "--verify", "--quiet", base)[0] else t.get("start")
+    commits, files, changed = [], {}, {}
+    if tip and since:
+        ok, log, _ = git(main, "log", "--format=%h%x09%s", f"{since}..{tip}")
+        commits = [line.split("\t", 1) for line in log.splitlines() if "\t" in line] if ok else []
+        ok, diff, _ = git(main, "diff", "--numstat", f"{since}...{tip}")
+        if ok:
+            numstat(diff, files)
+        else:
+            files = None
+        ok, names, _ = git(main, "diff", "--name-status", "--no-renames", f"{since}...{tip}")
+        if ok:
+            name_status(names, changed)
+    return commits, files, changed, tip, base
+
+
+def shaped(commits, files):
+    """The card's commits {count, list} and diff {files, added, removed, list} (None: git failed)."""
+    return ({"count": len(commits), "list": [{"sha": c[0], "subject": c[1]} for c in commits[:FEW]]},
+            None if files is None else {
+                "files": len(files), "added": sum(v[0] for v in files.values()), "removed": sum(v[1] for v in files.values()),
+                "list": [{"path": p, "added": v[0], "removed": v[1]} for p, v in sorted(files.items(), key=lambda x: -(x[1][0] + x[1][1]))[:FEW]]})
+
+
+def keep_hand_in(s, t):
+    """dmalis/shepherdr#898: the record of what a branch task's hand-in did, kept on the task at ready
+    (hand_in.finalize): its commits and files as its card showed them, its Markdown files to read, and the commit
+    they are read at. Once merged its record keeps its hand-in, and a fast-forward leaves base...tip empty, so
+    evidence() reads this record then, never works it out again. A later hand-in writes over it."""
+    if s.loc.get("kind") != "repo" or t.get("mode") != "worktree" or not t.get("branch"):
+        return
+    commits, files, changed, tip, _ = branch_work(s.loc["folder"], t)
+    if not tip or not commits:
+        t.pop("handed_in", None)
+        return
+    c, d = shaped(commits, files)
+    t["handed_in"] = {"head": tip, "commits": c, "diff": d, "docs": {p: k for p, k in changed.items() if MARKDOWN.search(p)},
+                      "only": bool(changed) and all(MARKDOWN.search(p) for p in changed)}
+
+
 def evidence(s, t):
     """What an Accept card shows: {summary, details, commits: {count, list}, diff: {files, added, removed,
     list} or None, docs (its Markdown files to read: docs_of) or None, git (False: not a git folder), scope, checks,
@@ -150,38 +196,19 @@ def evidence(s, t):
     base; the button says so)}."""
     main, out = s.loc["folder"], {"summary": t.get("summary"), "details": t.get("details"), "proof": t.get("proof") or find_proof(s, t)}
     out["artifacts"] = task_artifacts(s, t, out["proof"])
-    commits, files, changed, rev, landed = [], {}, {}, None, False
+    commits, files, changed, rev, only, kept = [], {}, {}, None, None, None
     fmt = "--format=%h%x09%s"
     if s.loc["kind"] != "repo":
         out.update(git=False, commits={"count": 0, "list": []}, diff=None, checks=checks_of(t), merges=False)
         return out
     if t.get("mode") == "worktree" and t.get("branch"):
-        # Its branch past where it meets its base: exactly what Accept merges.
-        ok, tip, _ = git(main, "rev-parse", "--verify", "--quiet", f"refs/heads/{t['branch']}")
-        tip = tip if ok and tip else t.get("head")
-        base = t.get("base") or "main"
-        since = base if git(main, "rev-parse", "--verify", "--quiet", base)[0] else t.get("start")
-        # dmalis/shepherdr#898: merged by a fast-forward, its base now holds its tip and base...tip is empty. Its
-        # record keeps its hand-in, so what it did is read from where it started (start, kept at each restack:
-        # launch.py, stack.py). Nothing is left to merge.
-        start = t.get("start")
-        landed = bool(t.get("merged") and tip and start and since == base and start != tip
-                      and git(main, "merge-base", "--is-ancestor", tip, base)[0]
-                      and git(main, "merge-base", "--is-ancestor", start, tip)[0])
-        if landed:
-            since = start
-        if tip and since:
-            ok, log, _ = git(main, "log", fmt, f"{since}..{tip}")
-            commits = [line.split("\t", 1) for line in log.splitlines() if "\t" in line] if ok else []
-            ok, diff, _ = git(main, "diff", "--numstat", f"{since}...{tip}")
-            if ok:
-                numstat(diff, files)
-            else:
-                files = None
-            ok, names, _ = git(main, "diff", "--name-status", "--no-renames", f"{since}...{tip}")
-            if ok:
-                name_status(names, changed)
-            rev = tip
+        # dmalis/shepherdr#898: merged, what it did is its hand-in's record (keep_hand_in), never base...tip again
+        kept = t.get("handed_in") if t.get("merged") else None
+        if kept:
+            changed, rev, only, base = kept.get("docs") or {}, kept["head"], kept.get("only"), t.get("base") or "main"
+        else:
+            commits, files, changed, tip, base = branch_work(main, t)
+            rev = tip  # nothing changed (no since): docs_of finds no file to read
         out["scope"] = f"{t['branch']} into {base}"
     else:
         # In the folder itself: the commits made here while it worked (other work committed here
@@ -203,13 +230,11 @@ def evidence(s, t):
         rev = "HEAD"
         out["scope"] = "committed here while it worked"
     out["git"] = True
-    out["commits"] = {"count": len(commits), "list": [{"sha": c[0], "subject": c[1]} for c in commits[:FEW]]}
-    out["diff"] = None if files is None else {
-        "files": len(files), "added": sum(v[0] for v in files.values()), "removed": sum(v[1] for v in files.values()),
-        "list": [{"path": p, "added": v[0], "removed": v[1]} for p, v in sorted(files.items(), key=lambda x: -(x[1][0] + x[1][1]))[:FEW]]}
-    out["docs"] = docs_of(main, rev, changed, bool(changed) and all(MARKDOWN.search(p) for p in changed)) if rev else None
+    out["commits"], out["diff"] = (kept["commits"], kept["diff"]) if kept else shaped(commits, files)
+    only = only if kept else bool(changed) and all(MARKDOWN.search(p) for p in changed)
+    out["docs"] = docs_of(main, rev, changed, only) if rev else None
     out["checks"] = checks_of(t)
     # What Accept does (cmd_accept): a worktree task's branch with work of its own is merged first; else only done.
-    out["merges"] = bool(t.get("mode") == "worktree" and t.get("branch") and not landed and (t.get("pr") or commits)
+    out["merges"] = bool(t.get("mode") == "worktree" and t.get("branch") and not kept and (t.get("pr") or commits)
                          and not (t.get("pr") or {}).get("closed"))  # #1106: closed on GitHub, Accept merges nothing
     return out

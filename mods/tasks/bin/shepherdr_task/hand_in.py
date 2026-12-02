@@ -18,7 +18,7 @@ from .github import (
 from .launch import own_path
 from .merge_gate import archived_pr, in_base, local_merge_msg, merge_now, merge_waits, note_merge_failed, restack, take_pr
 from .output import say, view
-from .proof import find_proof
+from .proof import find_proof, keep_hand_in
 from .review_ledger import carried_over, review_refusal, unchanged_folder
 from .sessions import refresh_sessions
 from .settings import merge_policy, task_settings
@@ -561,6 +561,7 @@ def finalize(s, t):
         # leaves a hand-in without review, or a must-fix moved to a follow-up, out of Ready (so out of Accept) until its
         # pull request says so
         raise Unsaid(f"{failed.rstrip()}\nIt isn't Ready until its pull request says {says}: {again_words(failed)}")
+    keep_hand_in(s, t)  # dmalis/shepherdr#898: what it did, kept for its record once merged (proof.py)
     t["state"], t["ready_at"] = "ready", now()
     from .wait_record import leave_working
     leave_working(t, t["ready_at"])  # feedback 5e26511521: a hidden ask ends with Ready, never back after it

@@ -12,7 +12,8 @@
     "web/src/card-group.tsx",
     "web/src/kernel.ts",
     "docs/design.md",
-    "mods/tasks/bin/shepherdr_task/proof.py"
+    "mods/tasks/bin/shepherdr_task/proof.py",
+    "mods/tasks/bin/shepherdr_task/hand_in.py"
   ],
   "tests": [
     "web/shared/chat-lines.test.ts",
