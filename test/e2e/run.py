@@ -97,14 +97,14 @@ def red_hold_built(tree=TREE):
 
 
 class Run:
-    def __init__(self, picked, out, slot, keep=False, reviewer=None):
+    def __init__(self, picked, out, slot, keep=False, reviewer=None, repo=None):
         import throwaway
         self.picked, self.out, self.keep, self.slot = picked, out, keep, slot
         self.reviewer = reviewer or dict(EVERYWHERE["reviewer"])   # one-reviewer setups' reviewer (--reviewer)
         self.svc = throwaway.Service(tree=TREE, jobs=False)
-        self.repo = Scratch()
+        self.repo = repo or Scratch()
         self.work = slot.root
-        self.clones = []         # the slot's clone folders this run used: cleanup resets these, nothing else
+        self.clones = {}         # {folder: its starting commit}, the slot's clones this run reset: cleanup resets only these
         self.assistant_ids = set()   # the current Assistant's terminal (address and id): its cards are this setup's
         self.mine = []           # the current setup's folders (its clone, its tasks' worktrees): only its agents count
         self.held_since = {}     # {terminal address: when it was first seen held}, for HELD_S
@@ -182,8 +182,8 @@ class Run:
             o.result = setups.BY_NAME[setup["name"]]["judge"](o)
             return o
         folder = self.slot.clone(setup["name"])   # the setup's fixed folder: the one the developer trusted
-        self.clones.append(folder)
         start = slots.ready_clone(folder, self.repo.url)   # reset to the starting commit, nothing of an earlier run left
+        self.clones[folder] = start   # only a clone that passed that check: a refused folder is never reset again
         log(f"{setup['name']}: {folder} reset to {start[:9]}")
         o.folder = os.path.basename(folder)
         self.mine = observe.setup_folders(folder, [self.slot.worktrees,
@@ -574,20 +574,15 @@ class Run:
         report.write(self.out, self.results, self.notes, self.repo.slug, self.source)
 
     def cleanup(self):
-        """What this run left, by exact names: its slot's worktrees folder, the folder named after each clone under the
-        account's worktrees folder (its tasks' worktrees), and each clone reset to the starting commit. The clone
-        folders themselves stay: they are the ones the developer trusted. Nothing matched by a pattern."""
+        """What this run left, by exact names: its slot's worktrees folder (the throwaway's own `tasks.worktree_root`,
+        nothing outside the slot) and each clone it reset, back to its starting commit (not the remote main its landed
+        tasks moved on). The clone folders stay: they are the trusted ones."""
         if not self.keep:
-            wt = os.path.join(os.path.expanduser("~"), ".local", "share", "shepherdr", "worktrees")
-            for folder in self.clones:
-                p = os.path.join(wt, os.path.basename(folder))
-                if os.path.isdir(p) and not os.path.islink(p):
-                    shutil.rmtree(p, True)
             shutil.rmtree(self.slot.worktrees, True)
-            for folder in self.clones:
+            for folder, start in self.clones.items():
                 try:
-                    slots.reset_clone(folder)
-                except slots.SlotError as e:
+                    slots.reset_clone(folder, self.repo.url, start)
+                except (slots.SlotError, subprocess.SubprocessError) as e:
                     log("a clone wasn't reset (the next run resets it):", e)
 
 
@@ -599,17 +594,24 @@ def reviewer_arg(text):
     return {"agent": parts[0], "model": parts[1], **({"effort": parts[2]} if len(parts) == 3 and parts[2] else {})}
 
 
-def make_clones(folders):
-    """The folders a trust stop names must exist, so the developer can run `claude` in each: clone the ones that are
-    missing (the scratch repo is made first if there is none). Starts no agent and writes no trust."""
+def make_clones(folders, repo):
+    """The folders a trust stop names must exist, so the developer can run `claude` in each: clone the missing ones. The
+    scratch repo is made only when there is none; an existing one is never reset or touched here. Starts no agent and
+    writes no trust. The caller holds the slot's lock meanwhile."""
     try:
-        repo = Scratch()
-        repo.ensure()
+        if repo.view() is None:
+            repo.ensure()
         for f in folders:
             if not os.path.isdir(os.path.join(f, ".git")):
                 slots.ready_clone(f, repo.url)
     except Exception as e:  # the stop above already said what to trust: this only helps
         print(f"(the folders could not be cloned for you: {type(e).__name__}: {e})", file=sys.stderr)
+
+
+def scratch_lock(slug):
+    """The lock file of one scratch repository: every run on it, whatever its test folder, takes it (slots.py)."""
+    home = os.environ.get("HOME") or os.path.expanduser("~")
+    return os.path.join(home, ".cache", "e2e-locks", slug.replace("/", "-") + ".lock")
 
 
 def main(argv=None):
@@ -625,15 +627,23 @@ def main(argv=None):
     def stop(signum, frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
-    record = slots.claude_record(os.environ, os.path.expanduser("~"))
+    home = os.environ.get("HOME") or os.path.expanduser("~")   # the throwaway gives its agents this home (throwaway.py)
+    repo = Scratch()
     try:
-        slot = slots.prepare(TEST_FOLDER, [s["name"] for s in picked], log, record)   # waits for a free slot, then reads the record
+        slot = slots.prepare(TEST_FOLDER, [s["name"] for s in picked], log, slots.claude_record(home),
+                             scratch_lock=scratch_lock(repo.slug))   # waits for a free slot, then reads the record
     except slots.TrustStop as e:
+        try:
+            print(e, file=sys.stderr)
+            make_clones(e.folders, repo)   # under the slot's lock
+        finally:
+            e.slot.release()
+        return 2
+    except slots.SlotError as e:
         print(e, file=sys.stderr)
-        make_clones(e.folders)
         return 2
     try:
-        r = Run(picked, os.path.abspath(a.out), slot, a.keep, a.reviewer)
+        r = Run(picked, os.path.abspath(a.out), slot, a.keep, a.reviewer, repo)
         try:
             r.go()
         finally:

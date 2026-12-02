@@ -74,16 +74,25 @@ between jobs. One slot, `slot-1`, holds one clone of the scratch repo per setup:
 ```
 
 (`slot-1/worktrees/` is the throwaway's `tasks.worktree_root`; the runner empties it each run.) Each run:
-- **takes the slot under a lock** (`e2e/slot-1.lock`, a kernel `flock`: a killed run lets go of it). With no free slot it
-  prints "waiting for a free slot" once and waits; it resets nothing and touches no GitHub until it has the slot;
-- **checks Claude Code's own record before any agent starts**: it reads `~/.claude.json` (`CLAUDE_CONFIG_DIR/.claude.json`
-  when that is set), read only, for each picked setup's folder. When one isn't trusted it stops at once with
-  "trust these folders first:" and the exact folders, rather than meeting the prompt in the middle of a run. A trust stop
-  also clones any of those folders that don't exist yet, so you can run `claude` in each. The runner never writes trust;
-- **resets each clone to the starting commit** when its setup starts, and again at the end (not with `--keep`): `git
-  fetch`, then `checkout -B main` and `reset --hard` to the remote main (which the run's scratch-repo reset has just
-  made), `git clean -ffdx` (files, ignored files, nested repositories), its other branches and its extra worktrees
-  removed, stashes cleared. A folder that is not the scratch repo's clone is refused and left alone, never wiped.
+- **takes the slot under two locks**: the slot's (`e2e/slot-1.lock`) and the scratch repo's (`~/.cache/e2e-locks/<owner>-<repo>.lock`),
+  because two runs with different `SHEPHERDR_TEST_FOLDER`s still share the one GitHub repo. Both are kernel `flock`s: a
+  killed run lets go of them. With no free slot it prints "waiting for a free slot" once and waits; it resets nothing and
+  touches no GitHub until it has them;
+- **refuses a slot something still runs in**: a run killed hard (SIGKILL) can leave its throwaway's agents running
+  while the lock is gone. If any process has its working folder inside the slot (Linux `/proc`), the run stops naming
+  the pids and resets nothing: stop them, then run again;
+- **checks Claude Code's own record before any agent starts**: it reads `$HOME/.claude.json`, read only, the file the
+  throwaway's agents read (they start with `HOME` and no `CLAUDE_CONFIG_DIR`), for each picked setup's folder. When one
+  isn't trusted it stops at once with "trust these folders first:" and the exact folders, rather than meeting the prompt
+  in the middle of a run. While it still holds the slot, that stop clones any of those folders that don't exist yet (it
+  makes the scratch repo only if there is none, and never resets an existing one), so you can run `claude` in each. The
+  runner never writes trust;
+- **resets each clone to the starting commit** when its setup starts: `git fetch`, then `checkout -B main` and `reset
+  --hard` to the remote main (which the run's scratch-repo reset has just made), `git clean -ffdx` (files, ignored
+  files, nested repositories), its other branches and extra worktrees removed, stashes cleared. At the end of the run
+  (not with `--keep`) each clone goes back to that same starting commit, not to a main its landed tasks moved on. The
+  reset checks first that the folder is a clone of the scratch repo; one that isn't is refused and left alone, never
+  wiped.
 
 **The developer's step, once, in each agent's own configuration:**
 
@@ -129,9 +138,9 @@ Each setup uses its own fixed clone of the scratch repo, in the slot (`~/develop
 reset to the starting commit, and adds it as a space. Its task worktrees go in the slot's `worktrees/` folder (the
 throwaway's `tasks.worktree_root`). The run watches only the agents working in a setup's clone or that worktrees folder:
 an earlier setup's agent left on a screen is never the next setup's wait. At the end the run empties the slot's
-worktrees folder, removes the folder named after each clone under Shepherdr's own worktrees folder, and resets each clone,
-by exact names, never anything matched by a pattern. The clone folders stay (they are the trusted ones); `--keep` leaves
-them as the run left them, for you to look at, and the next run resets them.
+worktrees folder and resets the clones it reset, by exact names, never anything matched by a pattern and nothing under
+Shepherdr's own worktrees folder, which belongs to the live Shepherdr. The clone folders stay (they are the trusted
+ones); `--keep` leaves them as the run left them, for you to look at, and the next run resets them.
 
 ## How it plays the person
 

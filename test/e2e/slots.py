@@ -7,9 +7,9 @@ keeps a small pool of fixed slots instead, as CI runners keep a work folder and 
     <test folder>/e2e/slot-<n>/worktrees/         the throwaway's tasks.worktree_root, emptied each run
     <test folder>/e2e/slot-<n>.lock               the slot's lock
 
-The developer trusts each clone once (README.md). A run takes a free slot under a lock, resets each clone to the starting
-commit (`ready_clone`), and checks Claude Code's own record before any agent starts (`untrusted`, read only). This module
-never writes trust, never answers a prompt and never starts an agent."""
+The developer trusts each clone once (README.md). A run takes a free slot under a lock, makes sure nothing still runs in
+it, resets each clone to the starting commit (`ready_clone`), and checks Claude Code's own record before any agent starts
+(`untrusted`, read only). This module never writes trust, never answers a prompt and never starts an agent."""
 import fcntl
 import json
 import os
@@ -22,21 +22,22 @@ BRANCH = "main"
 
 
 class SlotError(RuntimeError):
-    """A slot folder that isn't what the runner made: refused, never wiped."""
+    """A slot folder that isn't what the runner made, or one in use: refused, never wiped."""
 
 
 class TrustStop(Exception):
-    """A slot's folders that Claude Code's record doesn't trust. The text is the stop's own words."""
+    """A slot's folders that Claude Code's record doesn't trust. The text is the stop's own words. The slot stays held
+    (`slot`) so the caller can finish what it does for the developer; it releases it."""
 
-    def __init__(self, folders):
-        self.folders = list(folders)
+    def __init__(self, folders, slot=None):
+        self.folders, self.slot = list(folders), slot
         super().__init__(trust_stop(folders))
 
 
 # ---- the slots and their lock ---------------------------------------------------------------------------------------
 class Slot:
-    def __init__(self, n, root, lock_fd):
-        self.n, self.root, self._fd = n, root, lock_fd
+    def __init__(self, n, root, lock_fds):
+        self.n, self.root, self._fds = n, root, list(lock_fds)
 
     @property
     def worktrees(self):
@@ -47,33 +48,65 @@ class Slot:
         return os.path.join(self.root, f"e2e-{setup}")
 
     def release(self):
-        if self._fd is not None:
-            os.close(self._fd)   # closing drops the flock
-            self._fd = None
+        for fd in self._fds:
+            os.close(fd)   # closing drops the flock
+        self._fds = []
 
 
-def take_slot(test_folder, say, count=SLOTS, poll_s=5):
+def _try_lock(path):
+    """The fd of `path`, flocked; None when another holds it."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def take_slot(test_folder, say, count=SLOTS, poll_s=5, scratch_lock=None):
     """A free slot, locked until `release` (or until this process ends: the kernel drops a flock, so a killed run holds
-    nothing). With none free it says so once through `say(...)` and waits."""
+    nothing). `scratch_lock` is a lock file named after the scratch repository, held too: two runs with different test
+    folders still share that one GitHub repo, so they never overlap. With none free it says so once through
+    `say(...)` and waits."""
     base = os.path.join(test_folder, "e2e")
-    os.makedirs(base, exist_ok=True)
     told = False
     while True:
-        for n in range(1, count + 1):
-            fd = os.open(os.path.join(base, f"slot-{n}.lock"), os.O_RDWR | os.O_CREAT, 0o600)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                os.close(fd)
-                continue
-            root = os.path.join(base, f"slot-{n}")
-            os.makedirs(root, exist_ok=True)
-            return Slot(n, root, fd)
+        shared = _try_lock(scratch_lock) if scratch_lock else None
+        if not scratch_lock or shared is not None:
+            for n in range(1, count + 1):
+                fd = _try_lock(os.path.join(base, f"slot-{n}.lock"))
+                if fd is not None:
+                    root = os.path.join(base, f"slot-{n}")
+                    os.makedirs(root, exist_ok=True)
+                    return Slot(n, root, [fd] + ([shared] if shared is not None else []))
+            if shared is not None:
+                os.close(shared)
         if not told:
             told = True
             say(f"waiting for a free slot: another run holds {'the slot' if count == 1 else 'every one of the ' + str(count) + ' slots'}"
-                f" under {base}")
+                f" under {base}" + (" or the scratch repository" if scratch_lock else ""))
         time.sleep(poll_s)
+
+
+def busy(root):
+    """The processes (other than this one) whose working folder is inside `root`: [(pid, cwd)]. A run that was killed
+    hard can leave its throwaway's agents there while the kernel lets go of its lock; the next run must not reset
+    folders under them. Linux (/proc) only: elsewhere nothing is seen."""
+    found, root = [], os.path.realpath(root)
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit() and int(p) != os.getpid()]
+    except OSError:
+        return found
+    for pid in pids:
+        try:
+            cwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            continue
+        if cwd == root or cwd.startswith(root + os.sep):
+            found.append((int(pid), cwd))
+    return found
 
 
 # ---- a slot's clone -------------------------------------------------------------------------------------------------
@@ -89,21 +122,24 @@ def ready_clone(folder, url):
     the scratch repo's reset has just made it). Files, ignored files, nested repositories, other branches, worktrees
     and stashes a run left are removed. A folder that is not this repository's clone is refused and left as it is.
     -> the starting commit."""
-    if os.path.isdir(os.path.join(folder, ".git")):
-        origin = git(folder, "remote", "get-url", "origin", check=False)
-        if origin != url:
-            raise SlotError(f"{folder} is a clone of {origin or 'no remote'}, not of {url}: not touched")
-    else:
+    if not os.path.isdir(os.path.join(folder, ".git")):
         if os.path.lexists(folder) and (not os.path.isdir(folder) or os.listdir(folder)):
             raise SlotError(f"{folder} exists and is not the scratch repository's clone: not touched")
         os.makedirs(os.path.dirname(folder), exist_ok=True)
         r = subprocess.run(["git", "clone", "-q", url, folder], capture_output=True, text=True, timeout=180)
         if r.returncode != 0:
             raise SlotError(f"git clone {url}: {(r.stderr or r.stdout).strip()[-300:]}")
-    return reset_clone(folder)
+    return reset_clone(folder, url)
 
 
-def reset_clone(folder):
+def reset_clone(folder, url, to=None):
+    """`folder` reset to `to` (a commit; the remote main as it is now when none), after checking that it is a clone of
+    `url`: the check is here, at the destructive step, so no caller can reset a folder that isn't the runner's."""
+    if not os.path.isdir(os.path.join(folder, ".git")):
+        raise SlotError(f"{folder} is not a clone: not touched")
+    origin = git(folder, "remote", "get-url", "origin", check=False)
+    if origin != url:
+        raise SlotError(f"{folder} is a clone of {origin or 'no remote'}, not of {url}: not touched")
     rows = [line[len("worktree "):] for line in git(folder, "worktree", "list", "--porcelain").splitlines()
             if line.startswith("worktree ")]
     for path in rows[1:]:   # the first row is the clone itself
@@ -111,8 +147,9 @@ def reset_clone(folder):
         shutil.rmtree(path, True)   # one git could not remove (a folder a run left behind)
     git(folder, "worktree", "prune")
     git(folder, "fetch", "-q", "--prune", "--force", "origin")
-    git(folder, "checkout", "-q", "-f", "-B", BRANCH, f"origin/{BRANCH}")
-    git(folder, "reset", "-q", "--hard", f"origin/{BRANCH}")
+    target = to or f"origin/{BRANCH}"
+    git(folder, "checkout", "-q", "-f", "-B", BRANCH, target)
+    git(folder, "reset", "-q", "--hard", target)
     git(folder, "clean", "-q", "-ffdx")
     for name in git(folder, "for-each-ref", "refs/heads", "--format=%(refname:short)").splitlines():
         if name != BRANCH:
@@ -122,9 +159,11 @@ def reset_clone(folder):
 
 
 # ---- the trust check ------------------------------------------------------------------------------------------------
-def claude_record(environ, home):
-    """Claude Code's own record of trusted folders: its config file, in its config folder when one is set."""
-    return os.path.join(environ.get("CLAUDE_CONFIG_DIR") or home, ".claude.json")
+def claude_record(home):
+    """Claude Code's own record of trusted folders: the config file in the home the run's agents get. The throwaway's
+    agents start with a clean environment (test/throwaway.py's `env`: HOME, no CLAUDE_CONFIG_DIR), so this reads the
+    file they read, never another profile."""
+    return os.path.join(home, ".claude.json")
 
 
 def untrusted(folders, record):
@@ -155,16 +194,21 @@ def trust_stop(folders):
             "The runner never answers it for you.")
 
 
-def prepare(test_folder, setup_names, say, record, poll_s=5):
-    """What a run does before anything starts: take a free slot (waiting, and saying so), then check that Claude Code's
-    record trusts every clone folder of the picked setups. -> the slot, held; raises TrustStop (the slot let go) naming
-    the folders when any isn't trusted."""
-    slot = take_slot(test_folder, say, poll_s=poll_s)
+def prepare(test_folder, setup_names, say, record, poll_s=5, scratch_lock=None):
+    """What a run does before anything starts: take a free slot (waiting, and saying so), make sure nothing still runs
+    in it, then check that Claude Code's record trusts every clone folder of the picked setups. -> the slot, held.
+    Raises SlotError (the slot let go) when something runs in the slot, and TrustStop naming the folders when any isn't
+    trusted: that one keeps the slot held, in `.slot`, until its catcher releases it."""
+    slot = take_slot(test_folder, say, poll_s=poll_s, scratch_lock=scratch_lock)
     try:
+        running = busy(slot.root)
+        if running:
+            raise SlotError("something still runs in " + slot.root + " (a run that was killed?): "
+                            + ", ".join(f"pid {p} in {c}" for p, c in running[:5]) + ". Stop it, then run again.")
         missing = untrusted([slot.clone(n) for n in setup_names], record)
-        if missing:
-            raise TrustStop(missing)
     except BaseException:
         slot.release()
         raise
+    if missing:
+        raise TrustStop(missing, slot)
     return slot
