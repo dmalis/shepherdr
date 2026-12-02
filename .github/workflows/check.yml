@@ -183,6 +183,7 @@ jobs:
         run: |
           case "$RATCHET_BASE" in ''|0000000000000000000000000000000000000000) exit 0 ;; esac
           python3 test/ratchet.py --not-above "$RATCHET_BASE"
+          python3 test/ratchet.py   # the counts per tree beside the ceiling, and how far above an open layer is
       - name: the flow check
         working-directory: test
         env:

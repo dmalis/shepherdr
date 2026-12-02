@@ -24,6 +24,7 @@ import urllib.error
 import urllib.request
 
 import throwaway
+import timing
 
 ROOT = throwaway.ROOT
 HERE = os.path.join(ROOT, "test")
@@ -40,9 +41,9 @@ def now():
     return time.time() * 1000
 
 
-# A figure the browser could not give (it failed, or its look held before the change): not a slow screen, so it is no
-# "never": figures() leaves it out of the percentiles and counts it apart.
-UNMEASURED = "unmeasured"
+# A figure the browser could not give (it failed, or its look held before the change), or a pair that is not whole: not
+# a slow screen, so it is no "never": figures() leaves it out of the percentiles and counts it apart.
+UNMEASURED = timing.UNMEASURED
 
 
 def since(t0, t):
@@ -51,10 +52,11 @@ def since(t0, t):
 
 def gap(socket, seen):
     """How long after the message reached a page's socket the screen drew it, from this one sample's own pair (the
-    difference of two separately ranked p95s is not any attempt's gap). A figure that never came is the slowest."""
-    if UNMEASURED in (socket, seen):
+    difference of two separately ranked p95s is not any attempt's gap). Without both of a pair (one never came, or the
+    browser failed) there is no gap: UNMEASURED, counted apart. The figure that never came shows in its own row."""
+    if socket is None or seen is None or UNMEASURED in (socket, seen):
         return UNMEASURED
-    return None if socket is None or seen is None else round(seen - socket, 1)
+    return round(seen - socket, 1)
 
 
 class FlowFailed(RuntimeError):
@@ -517,17 +519,27 @@ class Rig:
         out["screen after socket"] = gap(out["on the socket"], out["seen"])
         return {**out, "screen error": why} if why else out
 
+    def watch(self, expr):
+        """A look on the screen (Screen.look), started before the change -> its id, or None if the browser failed: the
+        flow goes on, its screen figure unmeasured, so the worker's action and timings are not lost."""
+        try:
+            return self.screen.look(expr)
+        except Exception:
+            return None
+
     def drawn(self, look, timeout=LIMIT_S, after=None):
         """-> (when the browser drew `look`, ms since the epoch: None if not within the timeout, UNMEASURED if the
         browser failed; why it failed, or None). Never raises for the browser: what the worker did stays measured."""
+        if look is None:
+            return UNMEASURED, "the browser failed before the change: its look was never started"
         try:
             drawn = self.screen.drawn(look, timeout)
+            if drawn is None and not self.screen.dead():
+                print(f"    (not on screen; the rows say: {self.screen.eval(SAY_ROWS)})", file=sys.stderr)
         except Exception as e:
             return UNMEASURED, f"the browser failed: {str(e)[-300:]}"
         if drawn is None and self.screen.dead():
             return UNMEASURED, "Chrome ended before it drew the change"
-        if drawn is None:
-            print(f"    (not on screen; the rows say: {self.screen.eval(SAY_ROWS)})", file=sys.stderr)
         elif after is not None and drawn < after - 20:
             return UNMEASURED, f"the screen showed it before the change: its look is wrong ({look})"
         return drawn, None
@@ -602,7 +614,7 @@ def task_start(rig, n):
     says it works."""
     title = f"Start {n}"
     ref = rig.add(title)
-    look = rig.screen.look(AT_WORK.format(js(title)))
+    look = rig.watch(AT_WORK.format(js(title)))
     t0, e = rig.start(ref)
     seen = rig.seen(lambda s: (task_in(s, ref) or {}).get("state") == "working", t0, look)
     return {**seen, "received": since(t0, e["at"]), "turns": rig.settle(t0, [ref, title], [e["term"]])}
@@ -634,7 +646,7 @@ def answer(rig, n):
     asking = f"(__text({js(title)}) || '').includes('Which colour')"
     if not rig.screen.until(asking, LIMIT_S):
         raise RuntimeError(f"{title}'s row never showed its ask: {rig.screen.eval(f'[__ring({js(title)}), __text({js(title)})]')}")
-    look = rig.screen.look(f"__row({js(title)}) !== null && !{asking}")
+    look = rig.watch(f"__row({js(title)}) !== null && !{asking}")
     t0 = now()
     rig.in_agent(rig.assistant, rig.ht("answer", ref, "--wait", wait, "Red"))
     got = waited()
@@ -650,7 +662,7 @@ def prompt(rig, n):
     title = f"Prompt {n}"
     ref, w = started(rig, title)
     time.sleep(1)
-    look = rig.screen.look(f"(__ring({js(title)}) || '').startsWith('Needs you')")
+    look = rig.watch(f"(__ring({js(title)}) || '').startsWith('Needs you')")
     rig.tell(w, {"show": TRUST, "blocked": "permission"})
     t0 = rig.event(w, "shown", 0, 30)["at"]
     seen = rig.seen(lambda s: any(x.get("task") == ref or ref in str(x.get("chat", "")) for x in s.get("needs") or [])
@@ -678,7 +690,7 @@ def settings_change(rig, n):
     rig.screen.eval(SETTINGS_TASKS)
     if not rig.screen.until(f"{PROOF} !== null"):
         raise RuntimeError("Settings never showed its Proof switch")
-    look = rig.screen.look(f"{PROOF}?.getAttribute('aria-checked') === {js(str(value).lower())}")
+    look = rig.watch(f"{PROOF}?.getAttribute('aria-checked') === {js(str(value).lower())}")
     t0 = now()
     st, body = rig.action({"type": "config", "place": "all", "key": "proof", "value": value})
     if st != 200 or not json.loads(body).get("ok"):
@@ -702,9 +714,9 @@ def reconnect(rig, n):
     time.sleep(0.5)
     r = rig.task("add", title, "--space", SPACE, "--json")
     ref = json.loads(r.stdout)["ref"]
-    look = rig.screen.look(f"__row({js(title)}) !== null")
+    look = rig.watch(f"__row({js(title)}) !== null")
     t0 = now()
-    rig.screen.eval("(window.__away = false, true)")
+    rig.tidy("(window.__away = false, true)")
     rig.page.say("open")
     first = rig.page.first(lambda m: m["type"] == "snapshot", t0)
     current = rig.page.wait(lambda s: task_in(s, ref), t0)
@@ -721,7 +733,7 @@ def restart(rig, n):
     ("answers"), and until the web app, reconnecting on its own, shows the list live again ("seen": a frame after its
     new socket's first message, no "Last known" on the page)."""
     t0 = rig.restart_service()
-    look = rig.screen.look(f"(window.__lastMessage || 0) > {t0} && !document.body.innerText.includes('Last known')")
+    look = rig.watch(f"(window.__lastMessage || 0) > {t0} && !document.body.innerText.includes('Last known')")
     health = {}
     threading.Thread(target=lambda: health.update(why=web_served(rig.svc), at=now()), daemon=True).start()
     answered = None
@@ -803,7 +815,7 @@ def review(rig, n):
     known = {e["term"] for e in rig.log()}
     hold = os.path.join(rig.logs, "hold")
     open(hold, "w").close()      # the reviewer stays at its review (timing_agent.py)
-    look = rig.screen.look(f"/review/i.test({JOBS}) && !/finished|\\bdone\\b/i.test({JOBS})")
+    look = rig.watch(f"/review/i.test({JOBS}) && !/finished|\\bdone\\b/i.test({JOBS})")
     try:
         t0 = now()
         ran = rig.in_agent(w, rig.ht("reviewed", ref))
@@ -836,7 +848,7 @@ def reviewed_round(rig, n, ref, w, rv, wait, out, turns):
     time.sleep(2)
     mark = f"timing mark {n}-{random.randrange(1 << 30):x}"
     # one job's line says its state ("done"), several say "finished"; an ended one may also leave the line
-    finished = rig.screen.look(f"!/review/i.test({JOBS}) || /finished|\\bdone\\b/i.test({JOBS})")
+    finished = rig.watch(f"!/review/i.test({JOBS}) || /finished|\\bdone\\b/i.test({JOBS})")
     rig.tell(rv["term"], {"done": True, "say": f"Must fix:\n\n- **Blocker.** {mark}: a finding the harness made.\n\nVerdict: must fix"})
     t1 = rig.event(rv["term"], "done", 0, 30)["at"]
     woke = waited()
@@ -868,7 +880,7 @@ def check(rig, n):
         raise RuntimeError(f"ready: {ready}")
     if not rig.page.wait(lambda s: ((task_in(s, ref) or {}).get("pr") or {}).get("checks") == "passed", 0):
         raise RuntimeError(f"{ref}'s pull request never showed as passing")
-    look = rig.screen.look(f"/fail/i.test((__ring({js(title)}) || '') + ' ' + (__text({js(title)}) || ''))")
+    look = rig.watch(f"/fail/i.test((__ring({js(title)}) || '') + ' ' + (__text({js(title)}) || ''))")
     checks = os.path.join(rig.svc.root, "gh", "checks.json")
     t0 = now()
     with open(checks + ".tmp", "w") as f:

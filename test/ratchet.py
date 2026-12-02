@@ -82,8 +82,9 @@ def files():
     return sorted({p for p in got.split("\0") if p and os.path.isfile(os.path.join(ROOT, p))})
 
 
-def count(paths=None):
-    """-> {tree: {"code": n, "duplicated": n}, "total": {...}}."""
+def count(paths=None, root=None):
+    """-> {tree: {"code": n, "duplicated": n}, "total": {...}}, of the files `paths` under `root` (this repo's)."""
+    root = root or ROOT
     paths = files() if paths is None else paths
     out = {t: {"code": 0, "duplicated": 0} for t in TREES}
     for tree in TREES:
@@ -93,7 +94,7 @@ def count(paths=None):
             kind = counted(p)
             if not kind or not p.startswith(tree + "/"):
                 continue
-            with open(os.path.join(ROOT, p), encoding="utf-8", errors="replace") as f:
+            with open(os.path.join(root, p), encoding="utf-8", errors="replace") as f:
                 text = f.read()
             if GENERATED.search("\n".join(text.splitlines()[:3])):
                 continue
@@ -136,44 +137,44 @@ def show(now, ceil):
 
 def verdict(now, data):
     """The check: -> (passes, what to say). Without an open layer it is strict: either total above the ceiling fails. An
-    open layer (its name, and the numbers it started at, which are the ceiling) may stand above them, shown by how
-    much per tree, until its last pull request removes the entry, when the strict check applies again."""
+    open layer (its name, the numbers it started at, which are the ceiling, and its budget: the most it may stand above
+    them, per total) may run above, shown by how much per tree, until its last pull request removes the entry, when the
+    strict check applies again."""
     ceil, opened = data["ceiling"], data.get("open")
     if not opened:
         up = above(now, ceil)
         return not up, show(now, ceil) + (f"\nAbove the ceiling by {up}: delete code, the ceiling never rises." if up else "")
     if opened.get("started") != ceil:
         return False, f"The open layer {opened.get('layer')!r} must start at the ceiling, not above it."
+    budget = opened.get("budget") or {"code": 0, "duplicated": 0}
     far = {t: {k: now[t][k] - ceil[t][k] for k in ("code", "duplicated")} for t in (*TREES, "total")}
-    return True, (f"Layer {opened['layer']} is open: above its starting numbers by {far}.\n{show(now, ceil)}\n"
-                  "Its last pull request brings both numbers back to or below them and removes `open`.")
+    over = {k: far["total"][k] - budget[k] for k in budget if far["total"][k] > budget[k]}
+    say = (f"Layer {opened['layer']} is open: above its starting numbers by {far['total']} in all (its budget {budget}); "
+           f"per tree {far}.\n{show(now, ceil)}\nIts last pull request brings both numbers back to or below them and removes `open`.")
+    return not over, say + (f"\nOver its budget by {over}: the layer deletes as it adds, or is built smaller." if over else "")
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="ratchet.py", description=__doc__.split("\n\n")[0])
     p.add_argument("--write", action="store_true", help="the ceiling is the counts now (never up from the file's); an open layer is closed")
-    p.add_argument("--open", metavar="LAYER", help="opens a layer at the ceiling (one at a time)")
+    p.add_argument("--open", metavar="LAYER", help="opens a layer at the ceiling (one at a time), with --budget")
+    p.add_argument("--budget", metavar="CODE,DUPLICATED", help="the most lines an open layer may stand above its start")
     p.add_argument("--not-above", metavar="REF", help="this branch's ceiling isn't above REF's (git show REF:test/ratchet.json)")
     a = p.parse_args(argv)
     if a.not_above:
-        got = subprocess.run(["git", "show", f"{a.not_above}:test/ratchet.json"], cwd=ROOT, capture_output=True, text=True)
-        if got.returncode != 0:
-            print(f"{a.not_above} has no ceiling yet: nothing to be above.")
-            return 0
-        old = json.loads(got.stdout)
-        raised = above(ceiling(), old["ceiling"])
-        print(f"The ceiling against {a.not_above}: " + (f"raised by {raised}" if raised else "not raised"))
-        two = bool(old.get("open")) and bool(load().get("open")) and old["open"]["layer"] != load()["open"]["layer"]
-        if two:
-            print("Only one layer is open at a time: the base's is still open.")
-        return 1 if raised or two else 0
+        return not_above(a.not_above)
     now = count()
     data = load() if os.path.exists(FILE) else None
     if a.open:
         if not data or data.get("open"):
             print("Refused: a layer is open already (or no ceiling yet).", file=sys.stderr)
             return 1
-        data["open"] = {"layer": a.open, "started": data["ceiling"]}
+        try:
+            code, dup = (int(x) for x in (a.budget or "").split(","))
+        except ValueError:
+            print("Refused: an open layer needs its budget, --budget CODE,DUPLICATED.", file=sys.stderr)
+            return 1
+        data["open"] = {"layer": a.open, "started": data["ceiling"], "budget": {"code": code, "duplicated": dup}}
         save(data)
         return 0
     if a.write:
@@ -187,6 +188,36 @@ def main(argv=None):
     ok, say = verdict(now, data) if data else (True, show(now, None))
     print(say)
     return 0 if ok else 1
+
+
+def not_above(ref):
+    """This branch's file against `ref`'s: the ceiling not raised, an open layer's budget not raised, one layer open at a
+    time. Where `ref` has no file yet (the one that introduces it) the ceiling must be `ref`'s counts exactly."""
+    import tempfile
+    mine = load()
+    got = subprocess.run(["git", "show", f"{ref}:test/ratchet.json"], cwd=ROOT, capture_output=True, text=True)
+    if got.returncode != 0:
+        with tempfile.TemporaryDirectory() as d:
+            here = [t for t in TREES if subprocess.run(["git", "ls-tree", "-d", ref, t], cwd=ROOT, capture_output=True,
+                                                       text=True).stdout.strip()]
+            tar = subprocess.run(["git", "archive", ref, *here], cwd=ROOT, capture_output=True, check=True).stdout
+            subprocess.run(["tar", "-x", "-C", d], input=tar, check=True)
+            there = count([os.path.relpath(os.path.join(dp, f), d) for dp, _, fs in os.walk(d) for f in fs], d)
+        ok = mine["ceiling"] == there
+        print(f"{ref} has no ceiling yet: the first one " + ("is its counts." if ok else f"must be its counts, which are:\n{show(there, mine['ceiling'])}"))
+        return 0 if ok else 1
+    old = json.loads(got.stdout)
+    raised = above(mine["ceiling"], old["ceiling"])
+    o, m = old.get("open"), mine.get("open")
+    bad = []
+    if raised:
+        bad.append(f"the ceiling is raised by {raised}")
+    if o and m and o["layer"] != m["layer"]:
+        bad.append(f"only one layer is open at a time: {o['layer']!r} still is")
+    if o and m and o["layer"] == m["layer"] and any(m["budget"][k] > o["budget"][k] for k in o["budget"]):
+        bad.append(f"layer {m['layer']!r}'s budget is raised ({o['budget']} to {m['budget']})")
+    print(f"The file against {ref}: " + ("; ".join(bad) if bad else "the ceiling and the open layer's budget are not raised"))
+    return 1 if bad else 0
 
 
 def save(data):

@@ -4,6 +4,7 @@ import home_guard  # noqa: F401  (first: a throwaway HOME)
 
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -118,12 +119,20 @@ class TheVerdict(unittest.TestCase):
         self.assertFalse(ratchet.verdict(self.at(101), data)[0])
 
     def test_an_open_layer_may_run_above_and_is_shown(self):
-        data = {"ceiling": self.at(100), "open": {"layer": "2", "started": self.at(100)}}
+        data = {"ceiling": self.at(100), "open": {"layer": "2", "started": self.at(100), "budget": {"code": 50, "duplicated": 5}}}
         ok, say = ratchet.verdict(self.at(130, 14), data)
         self.assertTrue(ok)
         self.assertIn("Layer 2 is open", say)
         self.assertIn("'code': 30", say)
         self.assertIn("'duplicated': 4", say)
+
+    def test_an_open_layer_stays_within_its_budget(self):
+        data = {"ceiling": self.at(100), "open": {"layer": "2", "started": self.at(100), "budget": {"code": 50, "duplicated": 5}}}
+        self.assertTrue(ratchet.verdict(self.at(150, 15), data)[0])
+        ok, say = ratchet.verdict(self.at(151, 15), data)
+        self.assertFalse(ok)
+        self.assertIn("Over its budget by {'code': 1}", say)
+        self.assertFalse(ratchet.verdict(self.at(120, 16), data)[0])
 
     def test_an_open_layer_starts_at_the_ceiling(self):
         data = {"ceiling": self.at(100), "open": {"layer": "2", "started": self.at(150)}}
@@ -132,7 +141,7 @@ class TheVerdict(unittest.TestCase):
     def test_closing_above_where_it_started_fails_and_at_or_below_sets_the_ceiling(self):
         import contextlib
         import io
-        data = {"ceiling": self.at(100), "open": {"layer": "2", "started": self.at(100)}}
+        data = {"ceiling": self.at(100), "open": {"layer": "2", "started": self.at(100), "budget": {"code": 50, "duplicated": 5}}}
         closed = {"ceiling": data["ceiling"]}                           # the entry removed
         self.assertFalse(ratchet.verdict(self.at(130), closed)[0])      # closing above: fails
         d = tempfile.mkdtemp()
@@ -159,17 +168,76 @@ class TheVerdict(unittest.TestCase):
         with mock.patch.object(ratchet, "FILE", path), contextlib.redirect_stdout(io.StringIO()), \
                 contextlib.redirect_stderr(io.StringIO()):
             ratchet.save({"ceiling": self.at(100)})
-            self.assertEqual(ratchet.main(["--open", "2"]), 0)
-            self.assertEqual(ratchet.main(["--open", "3"]), 1)
-            self.assertEqual(ratchet.load(path)["open"]["layer"], "2")
+            self.assertEqual(ratchet.main(["--open", "2"]), 1)                       # no budget: refused
+            self.assertEqual(ratchet.main(["--open", "2", "--budget", "50,5"]), 0)
+            self.assertEqual(ratchet.main(["--open", "3", "--budget", "50,5"]), 1)
+            self.assertEqual(ratchet.load(path)["open"], {"layer": "2", "started": self.at(100), "budget": {"code": 50, "duplicated": 5}})
+
+
+class AgainstTheBase(unittest.TestCase):
+    """CI holds the file itself to the pull request's base (--not-above): the first ceiling is the base's counts exactly,
+    and later neither the ceiling nor an open layer's budget goes up."""
+
+    def setUp(self):
+        import contextlib
+        import io
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        for cmd in (["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"]):
+            subprocess.run(["git", *cmd], cwd=self.dir, check=True)
+        os.makedirs(os.path.join(self.dir, "service"))
+        with open(os.path.join(self.dir, "service", "a.ts"), "w") as f:
+            f.write("export const a = 1\nexport const b = 2\n")
+        self.commit("base")
+        patches = [mock.patch.object(ratchet, "ROOT", self.dir), mock.patch.object(ratchet, "FILE", os.path.join(self.dir, "test", "ratchet.json")),
+                   mock.patch.object(ratchet, "files", lambda: ["service/a.ts"]),
+                   contextlib.redirect_stdout(io.StringIO())]
+        for pt in patches:
+            pt.__enter__()
+            self.addCleanup(pt.__exit__, None, None, None)
+        os.makedirs(os.path.join(self.dir, "test"))
+
+    def commit(self, why):
+        subprocess.run(["git", "add", "-A"], cwd=self.dir, check=True)
+        subprocess.run(["git", "commit", "-q", "-m", why], cwd=self.dir, check=True)
+
+    def test_the_first_ceiling_is_the_bases_counts_exactly(self):
+        ratchet.save({"ceiling": ratchet.count()})
+        self.assertEqual(ratchet.not_above("HEAD"), 0)
+        low = ratchet.count()
+        low["service"]["code"] -= 1
+        low["total"]["code"] -= 1
+        ratchet.save({"ceiling": low})            # main lost a line before this introduced the file
+        self.assertEqual(ratchet.not_above("HEAD"), 1)
+
+    def test_a_raised_ceiling_or_budget_or_a_second_open_layer_fails(self):
+        now = ratchet.count()
+        ratchet.save({"ceiling": now, "open": {"layer": "2", "started": now, "budget": {"code": 10, "duplicated": 2}}})
+        self.commit("file")
+        self.assertEqual(ratchet.not_above("HEAD"), 0)
+        data = ratchet.load()
+        data["open"]["budget"]["code"] = 11
+        ratchet.save(data)
+        self.assertEqual(ratchet.not_above("HEAD"), 1)
+        data["open"]["budget"]["code"] = 10
+        data["open"]["layer"] = "3"
+        ratchet.save(data)
+        self.assertEqual(ratchet.not_above("HEAD"), 1)
+        higher = ratchet.count()
+        higher["total"]["code"] += 1
+        ratchet.save({"ceiling": higher})
+        self.assertEqual(ratchet.not_above("HEAD"), 1)
+        ratchet.save({"ceiling": now})            # closed, same ceiling
+        self.assertEqual(ratchet.not_above("HEAD"), 0)
 
 
 class TheRatchet(unittest.TestCase):
     def test_code_lines_and_duplicated_lines_are_at_or_below_the_ceiling(self):
         """The check (rebuild.md, Layer 1): fails when either number goes up past the ceiling, unless a layer is open
-        (then it shows how far). Lower them by deleting code, never by raising the ceiling; a layer's last pull request
-        removes `open` and lowers the ceiling with `python3 test/ratchet.py --write`."""
+        (then it shows how far, within its budget). Lower them by deleting code, never by raising the ceiling; a layer's
+        last pull request removes `open` and lowers the ceiling with `python3 test/ratchet.py --write`."""
         ok, say = ratchet.verdict(ratchet.count(), ratchet.load())
+        print("\n" + say)      # CI's log shows the counts and, with a layer open, how far above, when it passes too
         self.assertTrue(ok, "\n" + say)
 
 

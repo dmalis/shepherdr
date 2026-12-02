@@ -265,9 +265,30 @@ class Corrections(unittest.TestCase):
         self.assertEqual(timing.percentile(gaps, 50), 100.0)
         self.assertEqual(timing.percentile(gaps, 95), 900.0)
         self.assertEqual(timing.percentile([b for _, b in pairs], 95) - timing.percentile([a for a, _ in pairs], 95), 600.0)
-        self.assertIsNone(tf.gap(400.0, None))       # the screen never drew it: the slowest
-        self.assertEqual(tf.gap(None, 500.0), None)
-        self.assertEqual(tf.gap(400.0, tf.UNMEASURED), tf.UNMEASURED)
+        # a pair that is not whole has no gap: counted apart, never the slowest (the figure that never came shows in its own row)
+        for pair in ((400.0, None), (None, 480.0), (400.0, tf.UNMEASURED)):
+            self.assertEqual(tf.gap(*pair), tf.UNMEASURED)
+        f = timing.figures([{"screen after socket": tf.gap(None, 480.0)}, {"screen after socket": tf.gap(400.0, 520.0)}], [], 150_000)
+        self.assertEqual(f["screen after socket"], {"n": 1, "p50": 120.0, "p95": 120.0, "max": 120.0, "never": 0, "unmeasured": 1})
+
+    def test_one_marker_for_unmeasured(self):
+        import timing_flows as tf
+        self.assertIs(tf.UNMEASURED, timing.UNMEASURED)
+
+    def test_a_browser_that_breaks_while_watching_or_diagnosing_keeps_the_workers_figures(self):
+        import timing_flows as tf
+        rig = tf.Rig.__new__(tf.Rig)
+        rig.screen = mock.Mock(look=mock.Mock(side_effect=BrokenPipeError()))
+        self.assertIsNone(rig.watch("1"))
+        rig.page = mock.Mock(wait=lambda test, after, timeout: 1120.0)
+        got = rig.seen(lambda s: True, 1000.0, None)         # its look was never started
+        self.assertEqual((got["seen"], got["on the socket"]), (tf.UNMEASURED, 120.0))
+        # the diagnostic read after a look that never came breaks the pipe
+        rig.screen = mock.Mock(dead=lambda: False, drawn=lambda look, timeout: None,
+                               eval=mock.Mock(side_effect=BrokenPipeError()))
+        got = rig.seen(lambda s: True, 1000.0, "look1")
+        self.assertEqual((got["seen"], got["on the socket"]), (tf.UNMEASURED, 120.0))
+        self.assertIn("browser failed", got["screen error"])
 
     def test_seen_gives_the_gap_of_its_own_change(self):
         import timing_flows as tf

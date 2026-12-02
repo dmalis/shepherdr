@@ -26,7 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.join(ROOT, "test")
 sys.path.insert(0, HERE)
 
-UNMEASURED = "unmeasured"   # timing_flows.UNMEASURED: a figure the browser could not give
+UNMEASURED = "unmeasured"   # a figure the browser could not give, or a pair that is not whole (timing_flows uses this one)
 BRIDGE_LIMIT_MS = 250   # the rule: the bridge stays when its p95 from commit to render is within this
 
 
@@ -332,6 +332,9 @@ def main(argv=None):
     if a.cmd == "flows":
         import timing_flows
         names = [n.replace("-", " ") for n in a.names] or list(timing_flows.FLOWS)
+        # the settings change first: the flows that set settings by file leave the Assistant's last-told state behind,
+        # and their reset's notice can swallow the first sample's (the first of 10 never reached it, twice)
+        names.sort(key=lambda n: n != "settings change")
         unknown = [n for n in names if n not in timing_flows.FLOWS]
         if unknown:
             print(f"No flow {unknown}: {list(timing_flows.FLOWS)}", file=sys.stderr)
