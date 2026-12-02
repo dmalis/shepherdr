@@ -106,6 +106,9 @@ class FakeStore:
     def ref(self, t):
         return f"SD-{t['id']}"
 
+    def save(self):
+        pass
+
 
 class AlertCommand(unittest.TestCase):
     def setUp(self):
@@ -114,12 +117,17 @@ class AlertCommand(unittest.TestCase):
 
         @contextlib.contextmanager
         def open_store(args, write=True, wait=None):
-            s = FakeStore([t for k, t in self.tasks.items() if k == args.id.split("-")[-1]])
+            s = FakeStore(list(self.tasks.values()))   # one folder, one list, as a real one is
             self.stores.append(s)
             yield s
 
+        def lead_home(q):
+            """the one fake list's task that keeps q taken back, or whose own wait is q"""
+            return next(((f"SD-{t['id']}", "/f") for t in self.tasks.values()
+                         if q in (t.get("taken_back") or ()) or (t.get("wait") or {}).get("id") == q), None)
+
         self.said = []
-        for name, value in (("open_store", open_store), ("caller_labels", lambda: {"shepherdr.role": "coordinator"}),
+        for name, value in (("open_store", open_store), ("lead_home", lead_home), ("caller_labels", lambda: {"shepherdr.role": "coordinator"}),
                             ("run", lambda argv, **k: self.labels.append(argv) or mock.Mock(returncode=0, stdout="", stderr="")),
                             ("say", lambda args, data, text: self.said.append((data, text)))):
             p = mock.patch.object(commands, name, value)
@@ -195,7 +203,7 @@ class AlertCommand(unittest.TestCase):
         self.alert("Choose", task=["SD-1"])
         self.alert(task=["SD-1"], settled=True)
         self.assertIn("settled", self.tasks["1"]["wait"]["up"])
-        self.assertEqual(self.said[-1][0], {"settled": ["SD-1"]})
+        self.assertEqual(self.said[-1][0]["settled"], ["SD-1"])
 
     def test_settled_by_its_question_takes_it_back_on_every_task_its_records_hold(self):
         """#883's follow-up: the person's landing answer takes its hand-up back by naming the task that asked and the
@@ -220,7 +228,7 @@ class AlertCommand(unittest.TestCase):
         self.assertIn("settled", self.tasks["2"]["wait"]["up"], "the sibling the caller didn't name")
         self.assertEqual(self.tasks["2"]["wait"]["outcome"], paused, "its prompt stays the person's")
         self.assertNotIn("settled", self.tasks["3"]["wait"]["up"], "another question stays up")
-        self.assertEqual(self.said[-1][0], {"settled": ["SD-1", "SD-2"]})
+        self.assertEqual(self.said[-1][0]["settled"], ["SD-2", "SD-1"], "its lead last")
 
     def test_wait_choice_or_settled_need_a_task(self):
         for kw in ({"wait": ["w1"]}, {"choice": ["a"]}, {"settled": True}):
@@ -241,7 +249,7 @@ class RealLists(unittest.TestCase):
     def setUp(self):
         tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, tmp, True)
-        self.shop, self.blog = os.path.join(tmp, "shop"), os.path.join(tmp, "blog")
+        self.shop, self.blog, self.cafe = os.path.join(tmp, "shop"), os.path.join(tmp, "blog"), os.path.join(tmp, "cafe")
         self.said = []
         for owner, name, value in ((store, "STORE", os.path.join(tmp, "tasks")), (commands, "STATUS_WAIT", 0.5),
                                    (commands, "caller_labels", lambda: {"shepherdr.role": "coordinator"}),
@@ -251,7 +259,7 @@ class RealLists(unittest.TestCase):
             p = mock.patch.object(owner, name, value)
             p.start()
             self.addCleanup(p.stop)
-        for folder, prefix, n, w in ((self.shop, "SHOP", 1, "w1"), (self.blog, "BLOG", 1, "w2")):
+        for folder, prefix, n, w in ((self.shop, "SHOP", 1, "w1"), (self.blog, "BLOG", 1, "w2"), (self.cafe, "CAFE", 1, "w3")):
             os.makedirs(folder)
             with store.Store(store.locate(folder)) as s:
                 s.data["prefix"] = prefix
@@ -270,8 +278,27 @@ class RealLists(unittest.TestCase):
     def path(self, folder):
         return store.store_path(store.locate(folder)["folder"])[1]
 
+    def task_of(self, folder, n=1):
+        return next(t for t in store.read_list(self.path(folder))["tasks"] if t["id"] == n)
+
     def wait(self, folder, n=1):
-        return next(t for t in store.read_list(self.path(folder))["tasks"] if t["id"] == n)["wait"]
+        return self.task_of(folder, n)["wait"]
+
+    def lead_save_failed(self):
+        """BLOG-1 saved the question, its lead SHOP-1's save failed: SHOP-1's wait holds no hand-up"""
+        d = store.read_list(self.path(self.shop))
+        del d["tasks"][0]["wait"]["up"]
+        store.write_list(self.path(self.shop), d)
+
+    def refused_busy(self, **how):
+        with self.assertRaises(Fail) as no:
+            self.alert(**how)
+        self.assertTrue(str(no.exception).startswith("Not saved: busy"), no.exception)
+
+    def still_up(self, lead="w1"):
+        """every task, in any of the lists, whose saved record holds the question `lead` unsettled"""
+        return [f"{d['prefix']}-{t['id']}" for d in (store.read_list(self.path(f)) for f in (self.shop, self.blog, self.cafe))
+                for t in d["tasks"] if (t.get("wait") or {}).get("up", {}).get("lead") == lead and "settled" not in t["wait"]["up"]]
 
     @contextlib.contextmanager
     def locked(self, folder):
@@ -285,7 +312,7 @@ class RealLists(unittest.TestCase):
         self.back()
         self.assertIn("settled", self.wait(self.blog)["up"])
         self.assertIn("settled", self.wait(self.shop)["up"])
-        self.assertEqual(self.said[-1], {"settled": ["BLOG-1", "SHOP-1"]}, "the asker's own wait last")
+        self.assertEqual(self.said[-1]["settled"], ["BLOG-1", "SHOP-1"], "the asker's own wait last")
 
     def test_a_sibling_list_locked_keeps_the_question_up_on_its_lead(self):
         """busy before the lead is touched: refused, so the card keeps the saved pick and its Retry"""
@@ -316,7 +343,7 @@ class RealLists(unittest.TestCase):
 
         with mock.patch.object(commands, "open_store", then_a_new_sibling):
             self.back()
-        self.assertEqual(self.said[-1], {"settled": ["BLOG-1", "SHOP-1"]})
+        self.assertEqual(self.said[-1]["settled"], ["BLOG-1", "SHOP-1"])
 
     def test_a_sibling_write_in_progress_isnt_missed(self):
         """the hand-up's write on BLOG-1 is in progress (its list locked, the record not on disk yet): the take-back
@@ -341,6 +368,180 @@ class RealLists(unittest.TestCase):
         th.join()
         self.assertIn("settled", self.wait(self.blog)["up"], "the sibling whose write was in progress")
         self.assertIn("settled", self.wait(self.shop)["up"])
+
+    def test_a_member_added_while_it_is_taken_back_never_holds_it_open(self):
+        """the group's list is read under its lead's lock: a hand-up that adds CAFE-1 to the question while the take-back
+        is under way either lands before that read (CAFE-1 is taken back with it) or after the lead is settled (a new
+        question of its own), never in between, where the take-back would say done with CAFE-1 still holding it"""
+        real, added, outcome = commands.open_store, [], []
+
+        def add():
+            try:
+                self.alert("Pick one database for all", task=["SHOP-1", "CAFE-1"], wait=["w1", "w3"])
+                outcome.append("saved")
+            except Fail as e:
+                outcome.append(str(e))
+
+        @contextlib.contextmanager
+        def and_a_new_member(args, write=True, wait=None):
+            with real(args, write, wait) as s:
+                if write and s.loc["folder"] == self.blog and not added:
+                    added.append(threading.Thread(target=add))
+                    added[0].start()
+                    added[0].join(0.2)
+                yield s
+
+        with mock.patch.object(commands, "open_store", and_a_new_member):
+            self.back()
+        added[0].join(5)
+        self.assertFalse(added[0].is_alive(), "the hand-up finished")
+        self.assertTrue(outcome == ["saved"] or outcome[0].startswith("Not saved: busy"), outcome)
+        self.assertEqual(self.still_up(), [], "no task holds the question its take-back said was settled")
+
+    def extended_after_its_take_back(self, then=lambda: None, tasks=("BLOG-1", "CAFE-1"), waits=("w2", "w3")):
+        """CAFE-1 handed up with a task of the question, read while the question is open; then it is taken back (and
+        `then`) before the hand-up goes on: refused as busy, never CAFE-1 holding the settled question"""
+        real, once = hand_up.lead_of, []
+
+        def taken_back_first(*a):
+            if not once:
+                once.append(1)
+                self.back()
+                then()
+            return real(*a)
+
+        with mock.patch.object(hand_up, "lead_of", taken_back_first):
+            self.refused_busy(title="Pick one database for all", task=list(tasks), wait=list(waits))
+        self.assertNotIn("up", self.wait(self.cafe))
+        self.assertEqual(self.still_up(), [])
+
+    def next_wait(self):
+        """the lead's task moves on: it waits on something new"""
+        with store.Store(store.locate(self.shop)) as s:
+            s.data["tasks"][0]["wait"] = task(1, "w9")["wait"]
+            s.dirty = True
+
+    def test_an_extension_read_before_its_question_was_taken_back_never_reopens_it(self):
+        self.extended_after_its_take_back()
+
+    def test_an_extension_after_its_lead_moved_on_never_reopens_it(self):
+        self.extended_after_its_take_back(self.next_wait)
+
+    def test_an_extension_naming_its_lead_after_the_lead_moved_on_never_reopens_it(self):
+        """SHOP-1 was read still waiting on w1, the question's lead; by the hand-up's lock it waits on w9"""
+        self.extended_after_its_take_back(self.next_wait, tasks=("SHOP-1", "CAFE-1"), waits=("w1", "w3"))
+        self.assertEqual(self.task_of(self.shop)["taken_back"], ["w1"], "kept taken back on its lead's task, whatever it waits on")
+
+    def test_an_older_group_extended_keeps_every_task_on_its_leads_list(self):
+        for folder in (self.shop, self.blog):
+            d = store.read_list(self.path(folder))
+            del d["tasks"][0]["wait"]["up"]["tasks"]
+            store.write_list(self.path(folder), d)
+        self.alert("Pick one database for all", task=["SHOP-1", "CAFE-1"], wait=["w1", "w3"])
+        self.assertEqual(self.wait(self.shop)["up"]["tasks"], {"SHOP-1": self.shop, "BLOG-1": self.blog, "CAFE-1": self.cafe})
+
+    def taken_back_by_a_lead_whose_save_failed(self, **how):
+        """taken back by SHOP-1 while BLOG-1's list is busy, then asked again, and again: the question is kept taken
+        back on SHOP-1 before any task is, the retry finishes BLOG-1, a third says the question with nothing left, and
+        the hand-up asked again is refused"""
+        self.lead_save_failed()
+        take_back = dict(task=["SHOP-1"], settled=True, folder=self.shop, **how)
+        with self.locked(self.blog), self.assertRaises(Fail):
+            self.alert(**take_back)
+        self.assertEqual(self.task_of(self.shop)["taken_back"], ["w1"], "saved first, kept though a task was busy")
+        self.assertEqual(self.still_up(), ["BLOG-1"])
+        self.alert(**take_back)
+        self.assertEqual(self.said[-1], {"settled": ["BLOG-1"], "questions": {"w1": ["BLOG-1"]}})
+        self.assertEqual(self.still_up(), [])
+        self.assertNotIn("up", self.wait(self.shop), "its lead's wait, never saved as handed up, isn't marked")
+        self.alert(**take_back)
+        self.assertEqual(self.said[-1], {"settled": [], "questions": {"w1": []}}, "nothing left open, said per question")
+        self.refused_busy(title="Pick one database for both", task=["SHOP-1", "BLOG-1"], wait=["w1", "w2"])
+        self.assertEqual(self.still_up(), [], "a question taken back isn't handed up again")
+
+    def test_a_lead_whose_own_save_failed_takes_its_question_back_by_its_wait(self):
+        self.taken_back_by_a_lead_whose_save_failed(wait="w1")
+
+    def test_a_lead_whose_own_save_failed_takes_its_question_back_without_naming_it(self):
+        self.taken_back_by_a_lead_whose_save_failed()
+
+    def test_an_extension_after_a_lead_whose_own_save_failed_was_answered_never_reopens_it(self):
+        self.lead_save_failed()
+        self.extended_after_its_take_back()
+
+    def test_a_take_back_over_several_tasks_leaves_a_wait_never_handed_up_alone(self):
+        """SHOP-1's question taken back with CAFE-1, whose wait was never handed up: CAFE-1 is left as it was, and can
+        still be handed up"""
+        self.alert(task=["SHOP-1", "CAFE-1"], wait=["w1", "w3"], settled=True)
+        self.assertEqual(self.said[-1], {"settled": ["BLOG-1", "SHOP-1"], "questions": {"w1": ["BLOG-1", "SHOP-1"]}})
+        self.alert(task=["SHOP-1", "CAFE-1"], settled=True)
+        self.assertEqual(self.said[-1], {"settled": [], "questions": {"w1": []}})
+        self.assertNotIn("taken_back", self.task_of(self.cafe))
+        self.assertNotIn("up", self.wait(self.cafe))
+        self.alert("Which cache?", task=["CAFE-1"], wait="w3")
+        self.assertEqual(self.still_up("w3"), ["CAFE-1"])
+
+    def test_a_busy_retry_keeps_its_tasks(self):
+        """the hand-up asked again while BLOG-1's list is busy: BLOG-1 still holds the question, so it is taken back too"""
+        with self.locked(self.blog):
+            self.alert("Pick one database for both", task=["SHOP-1", "BLOG-1"], wait=["w1", "w2"])
+        self.back()
+        self.assertEqual(self.still_up(), [])
+        self.assertEqual(self.said[-1]["settled"], ["BLOG-1", "SHOP-1"])
+
+    def test_a_task_its_leads_list_misses_is_taken_back_too(self):
+        """CAFE-1's record holds the question but its lead's list doesn't name it (the lead's save failed after CAFE-1's,
+        or an older group was extended): its own record decides"""
+        with store.Store(store.locate(self.cafe)) as s:
+            s.data["tasks"][0]["wait"]["up"] = {"at": 1, "what": "Pick one database for all", "lead": "w1", "tasks": {"CAFE-1": self.cafe}}
+            s.dirty = True
+        self.back()
+        self.assertEqual(self.still_up(), [])
+
+    def test_taken_back_without_naming_its_wait_on_every_task(self):
+        self.alert(task=["SHOP-1"], settled=True, folder=self.shop)
+        self.assertEqual(self.still_up(), [])
+
+    def test_a_task_that_never_joined_never_holds_it_back(self):
+        """BLOG-1's copy of the list names CAFE-1, which never took the question (its list was busy), and CAFE-1's list is
+        busy now: the take-back doesn't wait on it"""
+        with store.Store(store.locate(self.blog)) as s:
+            s.data["tasks"][0]["wait"]["up"]["tasks"]["CAFE-1"] = self.cafe
+            s.dirty = True
+        with self.locked(self.cafe):
+            self.alert(task=["BLOG-1"], wait="w2", settled=True, folder=self.blog)
+        self.assertEqual(self.still_up(), [])
+
+    def test_a_busy_task_keeps_the_named_wait_up_too(self):
+        """taken back through BLOG-1 with CAFE-1's list busy: refused before BLOG-1's own wait, so its card keeps its Retry"""
+        self.alert("Pick one database for all", task=["BLOG-1", "CAFE-1"], wait=["w2", "w3"])
+        with self.locked(self.cafe), self.assertRaises(Fail):
+            self.alert(task=["BLOG-1"], wait="w2", settled=True, folder=self.blog)
+        self.assertEqual(self.still_up(), ["SHOP-1", "BLOG-1", "CAFE-1"])
+
+    def test_a_group_extended_through_a_member_is_taken_back_whole(self):
+        """SHOP-1 and BLOG-1 handed up, then BLOG-1 and CAFE-1: one question, and its lead's list holds CAFE-1 too"""
+        self.alert("Pick one database for all", task=["BLOG-1", "CAFE-1"], wait=["w2", "w3"])
+        self.assertEqual(self.wait(self.cafe)["up"]["lead"], "w1", "the same question")
+        self.back()
+        self.assertEqual(self.still_up(), [])
+        self.assertEqual(self.said[-1]["settled"], ["BLOG-1", "CAFE-1", "SHOP-1"], "its lead last")
+
+    def test_taken_back_through_a_member_by_its_own_wait(self):
+        """the landing answer names the task that asked and its own wait, which need not be the question's lead"""
+        self.alert(task=["BLOG-1"], wait="w2", settled=True, folder=self.blog)
+        self.assertEqual(self.still_up(), [])
+        self.assertEqual(self.said[-1]["settled"], ["BLOG-1", "SHOP-1"], "its lead last")
+
+    def test_a_record_from_before_its_list_is_taken_back_by_its_shared_lead(self):
+        """a hand-up written before records kept their "tasks": every task in any list whose record shares its lead"""
+        for folder in (self.shop, self.blog):
+            d = store.read_list(self.path(folder))
+            del d["tasks"][0]["wait"]["up"]["tasks"]
+            store.write_list(self.path(folder), d)
+        self.back()
+        self.assertEqual(self.still_up(), [])
+        self.assertEqual(self.said[-1]["settled"], ["BLOG-1", "SHOP-1"])
 
 
 if __name__ == "__main__":

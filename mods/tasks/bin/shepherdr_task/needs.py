@@ -1,6 +1,7 @@
 """Needs: what a task's agent says about itself (its status line) and what it needs the person for (alert)."""
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -162,76 +163,121 @@ def cmd_alert(args):
             "Kept in the bell (an alert about no task never buzzes: name its task with --task to hand it up).")
 
 
+BUSY = "Not saved: busy, try again. The task list is busy right now, so nothing was changed. Try again in a moment."
+
+
+def task_lists():
+    """Every task list here whose folder is still there, read without their locks: what is written is read again in
+    its own list's lock."""
+    from . import store
+    return [d for d in filter(store.is_task_list, map(store.read_list, store.store_files())) if os.path.isdir(d["folder"])]
+
+
+def holders(q):
+    """Every task, {ref: folder}, whose own record holds the question q (its lead) unsettled, on every task list. A
+    task's own record is what says it holds a question, so a list kept elsewhere that missed it (a busy retry, a save
+    that failed, a record from before lists were kept) never leaves it holding the question after a take-back."""
+    from . import hand_up
+    return {f"{d.get('prefix')}-{x['id']}": d["folder"] for d in task_lists() for x in hand_up.holding(d["tasks"], q)}
+
+
+def lead_home(q):
+    """The question q's home, (ref, folder), on every task list: the task that keeps it taken back (hand_up.py), else
+    the one whose own wait is its lead, answered or not. Its list's lock is the question's: a hand-up and a take-back
+    meet there, and a hand-up finds it answered there. None: neither (its lead moved on before it was taken back)."""
+    return next(((f"{d.get('prefix')}-{t['id']}", d["folder"]) for d in task_lists() for t in d["tasks"]
+                 if q in (t.get("taken_back") or ()) or (t.get("wait") or {}).get("id") == q), None)
+
+
+def in_list(s, folder, ref):
+    """ref's list in its lock: s itself when ref is in s's list (its lock is held here already, and a second open would
+    wait on it), else its own."""
+    return contextlib.nullcontext(s) if folder == s.loc["folder"] else open_store(argparse.Namespace(folder=folder, id=ref), wait=STATUS_WAIT)
+
+
 def hand_up_mark(args, refs, alert_id, title, body, choices):
     """--task: each named task's open wait handed up as one question (hand_up.py). Every task is found and its wait
     read first, so a name that fits nothing fails before anything is written, and the question's lead is the same
-    whatever order its tasks were named in. Then each is written inside its list's lock (read again there: a wait over
-    by then is left out). Returns (the waits handed up, the waits not handed up before, the tasks' refs, the refs of
-    the tasks whose wait it holds now)."""
-    from . import hand_up
-    wait = getattr(args, "wait", None)
-    seen, named, where = [], [], {}
+    whatever order its tasks were named in. Then, in its lead's lock, each is written inside its own list's lock (read
+    again there: a wait over by then is left out), and the lead's record lists them (one whose list was busy is left
+    off, unless it was there already): a take-back, in that same lock, reads who holds the question before them or
+    after, never between. A question taken back meanwhile, or whose lead can't be found or moved on: busy, nothing
+    written (asked again with a new wait, it is a question of its own). Returns (the waits handed up, the waits not
+    handed up before, the tasks' refs, the refs of the tasks whose wait it holds now)."""
+    from . import hand_up, review_slots
+    wait, seen, where, handed, fresh, missed, kept = getattr(args, "wait", None), [], {}, [], [], [], []
     for one in refs:
-        try:
-            with open_store(argparse.Namespace(folder=args.folder, id=one), write=False, wait=STATUS_WAIT) as s:
-                t = s.find(one)
-                named.append(s.ref(t))
-                where[s.ref(t)] = s.loc["folder"]
-                from . import review_slots  # dmalis/shepherdr#775: a card tells its review as recorded, or isn't sent
-                wrong = review_slots.told_wrong(t, s.ref(t), [title, body], choices)
-                if wrong:
-                    raise Fail(wrong)
-                w = hand_up.handable(t, wait)
-                if w:
-                    seen.append(w)
-        except Busy:
-            raise Fail("Not saved: busy, try again. The task list is busy right now, so nothing was changed. Try again in a moment.")
+        with open_store(argparse.Namespace(folder=args.folder, id=one), write=False) as s:
+            where[s.ref(t := s.find(one))] = s.loc["folder"]
+            # dmalis/shepherdr#775: a card tells its review as recorded, or isn't sent
+            if wrong := review_slots.told_wrong(t, s.ref(t), [title, body], choices):
+                raise Fail(wrong)
+            seen += [w for w in [hand_up.handable(t, wait)] if w]
     if not seen:
-        return [], [], named, []
-    lead = hand_up.lead_of(seen)
-    handed, fresh, missed, kept = [], [], [], []
-    for one, ref in zip(refs, named):
-        try:
-            with open_store(argparse.Namespace(folder=args.folder, id=one), wait=STATUS_WAIT) as s:
-                got, new = hand_up.mark([s.find(one)], alert_id, title, body, choices, wait=wait, lead=lead, where=where)
-                if got:
-                    handed += got
-                    fresh += new
-                    kept.append(ref)
-                    s.dirty = True
-        except Busy:
-            missed.append(ref)
+        return [], [], list(where), []
+    if not (home := lead_home(lead := hand_up.lead_of(seen))):
+        raise Fail(BUSY)
+    try:
+        with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=STATUS_WAIT) as s:
+            h = (x := s.find(home[0])).get("wait") or {}
+            if lead in (x.get("taken_back") or ()) or h.get("id") != lead or (h.get("up") or {}).get("settled"):
+                raise Busy
+            had = {**holders(lead), **((h.get("up") or {}).get("tasks") or {})}   # its tasks so far, also one its list missed
+            for one, folder in where.items():
+                try:
+                    with in_list(s, folder, one) as o:
+                        got, new = hand_up.mark([o.find(one)], alert_id, title, body, choices, wait=wait, lead=lead, where={**had, **where})
+                        if got:
+                            handed, fresh, kept, o.dirty = handed + got, fresh + new, kept + [one], True
+                except Busy:
+                    missed.append(one)
+            if (h.get("up") or {}).get("lead") == lead:
+                h["up"]["tasks"], s.dirty = {r: f for r, f in {**had, **where}.items() if r in had or r not in missed}, True
+    except Busy:
+        missed = list(where)
     if missed and handed:
         print(f"{', '.join(missed)}: its task list was busy, so this question doesn't hold it. Hand it up again for it.", file=sys.stderr)
     elif missed:
-        raise Fail("Not saved: busy, try again. The task list is busy right now, so nothing was changed. Try again in a moment.")
-    return handed, fresh, named, kept
+        raise Fail(BUSY)
+    return handed, fresh, list(where), kept
 
 
 def hand_up_settle(args, refs):
     """--task … --settled [--wait <id>]: the hand-up taken back; the wait is Shepherdr's again (hand_up.py). With
-    --wait only that wait: a newer question on the task stays handed up. #883's follow-up: with --wait, also every task
-    the question's hand-up recorded (its "tasks", hand_up.mark), each in its own list's lock and first, the named
-    task's own wait last: a busy list on the way stops before it, so its card keeps its Retry (landing-answer.tsx),
-    and once the lead is saved nothing is read again. (A hand-up from before it recorded its tasks: the named task's
-    list, every task there holding it.)"""
+    --wait only that question (named by its lead or a wait's own id; without, the one on the task's open wait): a newer
+    one on the task stays handed up. A task the question was never handed up on, by its own record or any other task's,
+    is left alone: no wait is marked that wasn't handed up. It is taken back in its lead's lock: there the question is
+    first kept taken back on the lead's task (saved at once, never removed: a hand-up of it again is refused, whatever
+    its lead's wait is by then), then every task whose own record holds it (holders) and every task its lead's record
+    lists is taken back in its own list's lock: the other lists first, the named task after them, the lead last. A busy
+    list on the way stops before the named task and the lead, so its card keeps its Retry (landing-answer.tsx); asked
+    again, it finishes the tasks still open. A question whose lead moved on before: in the named task's lock, kept
+    taken back there. Says the tasks taken back, and each question with its own."""
     from . import hand_up
-    wait, done, leads, recorded = getattr(args, "wait", None), [], [], {}
-    for one in refs if wait else []:
-        with open_store(argparse.Namespace(folder=args.folder, id=one), write=False, wait=STATUS_WAIT) as s:
-            leads.append(s.ref(t := s.find(one)))
-            recorded.update((hand_up.up_of(t, hand_up.waits_of(wait)) or {}).get("tasks") or {})
-    for one, folder, sibling in [(r, f, True) for r, f in recorded.items() if r not in leads and os.path.isdir(f)] + [(r, args.folder, False) for r in refs]:
-        try:
-            with open_store(argparse.Namespace(folder=folder, id=one), wait=STATUS_WAIT) as s:
-                t = next((x for x in s.data["tasks"] if s.ref(x) == one), None) if sibling else s.find(one)
-                for x in [*([t] if t else []), *([] if sibling else hand_up.holding(s.data.get("tasks") or [], wait))]:
-                    if s.ref(x) not in done and hand_up.settle([x], wait=wait):
-                        done.append(s.ref(x))
-                        s.dirty = True
-        except Busy:
-            # dmalis/shepherdr#599: only this task's change is refused; the ones before it are saved
-            raise Fail(f"Not saved: busy, try again. {one}'s task list is busy right now, so {one} wasn't taken back"
-                       + (f"; {', '.join(done)} {'was' if len(done) == 1 else 'were'} taken back already" if done else "")
-                       + ". Try again in a moment.")
-    say(args, {"settled": done}, f"Taken back: {', '.join(done)}." if done else f"Nothing handed up on {', '.join(refs)}.")
+    wait, done, asked, at = getattr(args, "wait", None), [], {}, refs[0]
+    try:
+        for at in refs:
+            with open_store(argparse.Namespace(folder=args.folder, id=at), write=False) as s:
+                mine, up = {s.ref(t := s.find(at)): s.loc["folder"]}, hand_up.up_of(t, hand_up.waits_of(wait), settled=True)
+            q = (up or {}).get("lead") or (t.get("wait") or {}).get("id")
+            if not up and (q not in (hand_up.waits_of(wait) or {q}) or not (holders(q) or q in (t.get("taken_back") or ()))):   # no question on it: left alone
+                continue
+            home, asked[q] = lead_home(q) or next(iter(mine.items())), asked.get(q, [])   # none: the named task's list
+            with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=STATUS_WAIT) as s:
+                if q not in (lead := s.find(home[0])).setdefault("taken_back", []):
+                    lead["taken_back"].append(q)
+                    s.save()
+                group = {**((hand_up.up_of(lead, {q}, settled=True) or {}).get("tasks") or {}), **holders(q), **mine, home[0]: home[1]}
+                for r, f in sorted(((r, f) for r, f in group.items() if f == home[1] or os.path.isdir(f)),
+                                   key=lambda m: (m[1] == home[1], m[0] == home[0], m[0] in mine)):
+                    at = r
+                    with in_list(s, f, r) as o:
+                        if hand_up.settle([x for x in o.data["tasks"] if o.ref(x) == r], wait=q):
+                            done, asked[q], o.dirty = done + [r], asked[q] + [r], True
+    except Busy:
+        # dmalis/shepherdr#599: only this task's change is refused; the ones before it are saved
+        raise Fail(f"Not saved: busy, try again. {at}'s task list is busy right now, so {at} wasn't taken back"
+                   + (f"; {', '.join(done)} {'was' if len(done) == 1 else 'were'} taken back already" if done else "")
+                   + ". Try again in a moment.")
+    say(args, {"settled": done, "questions": asked}, f"Taken back: {', '.join(done)}." if done else
+        f"Taken back already: {', '.join(refs)}." if asked else f"Nothing handed up on {', '.join(refs)}.")

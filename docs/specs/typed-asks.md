@@ -145,13 +145,25 @@ Run by the Assistant, for a reply wait, typed or inferred. Under the task list's
   (a stale card), never a success.
 - **It settles the wait, quiet.** A hand-up standing on the wait is left as it is: its card is the person's until they
   choose on it or `alert --settled` settles it, for every task it holds (settling one task of a card over several
-  would hide its siblings' card, Codex round 3). With `--wait`, `alert --settled` takes it back on the tasks the hand-up
-  recorded (its `up.tasks`, `{ref: folder}`, written by `alert --task`: #883's follow-up), also a wait its own prompt
-  paused, never on a list a caller read off Needs you (which shows a task with its own prompt under that prompt). Two
-  phases: each recorded task first, in its own list's lock, read there (a hand-up's write in progress is waited for,
-  never missed); a busy list stops it before the named task's own wait, so its card keeps the saved pick and Retry.
-  Then the named task's wait (and any task in its list holding it: a hand-up from before `up.tasks`), and nothing is
-  read again, so a list busy or handed up anew afterwards never turns a success into a failure. So after a hand-up the Assistant settles the card first, then answers
+  would hide its siblings' card, Codex round 3). `alert --settled` takes it back on every task that holds it, also a
+  wait its own prompt paused, never on a list a caller read off Needs you (which shows a task with its own prompt under
+  that prompt). A question's id is its lead's wait id (`up.lead`, on every task's record). The take-back works in the
+  lock of the question's home list: the task that keeps it taken back (`task.taken_back`, a list of question ids), else
+  the task whose own wait is its lead, found on every task list. There it first keeps the question taken back on that
+  task and saves it, before any task is taken back; that mark is never removed. `alert --task` adds a task in the
+  same lock and is refused as busy when the question is marked taken back, when its lead's wait is answered or is no
+  longer the lead (it moved on), or when no home is found, so nothing is ever added to a question taken back, whatever
+  its lead's wait is by then (#883's follow-up, Codex's checks of #907 and of this change). A lead whose own save
+  failed still takes its question back, by its wait's id or without `--wait`; a task named that no question holds (no
+  hand-up on its own record, none holding its wait, no mark) is left alone. A take-back asked again finishes the tasks
+  still open and says each question with the tasks it took back (`{"settled": [...], "questions": {lead: [...]}}`).
+  There it reads who holds the question:
+  every task whose own record names its lead, unsettled, on every task list (a list kept elsewhere can miss one: a busy
+  retry, a save that failed, a record from before), and every task its lead's record lists (`up.tasks`,
+  `{ref: folder}`: a hand-up's write in progress is waited for, never missed). Each is taken back in its own list's
+  lock, the other lists first, then the named task's wait, the lead's last: a busy list stops it before those two, so
+  its card keeps the saved pick and Retry, and nothing is read again after the lead, so a list busy or handed up anew
+  afterwards never turns a success into a failure. So after a hand-up the Assistant settles the card first, then answers
   with the person's words. Else the record gets a settled hand-up, `up = {at, what, lead: <its id>, settled: at, by: "answer"}`:
   the state `alert --settled` leaves today, which the service reads as Shepherdr's, quiet, with no deadline
   (web/shared/attention.ts). The wait stays open, quiet, until the answer (or anyone's words after it) reached its

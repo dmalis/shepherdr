@@ -11,8 +11,17 @@ alert) only:
                   "lead": "<the first named wait's id>", "alert": "<the alert's id>",
                   "tasks": {"<ref>": "<its list's folder>", ...}}   # + "settled": <ms> once answered
 
-  "tasks" is every task the question was handed up on (#883's follow-up): taking it back settles each in its own
-  list's lock, the lead's last, never from a list read off a screen or without its lock.
+  The question's id is its lead, kept on every record: a wait leads one question at most, and a wait taken back is
+  never handed up again. A task holds the question when its own record names the lead, unsettled; "tasks" is the
+  tasks the question was handed up on, kept on the lead's record too (#883's follow-up). Adding a task, reading who
+  holds the question and taking it back all happen in the lead's list's lock, so a take-back never misses a task
+  handed up meanwhile; each task is settled in its own list's lock, the lead last. Taken back, the question's id is
+  first kept on the lead's task itself, never removed, and saved before any task is settled:
+
+    task["taken_back"] = ["<lead>", ...]
+
+  so it stays answered whatever its lead's wait is by then: moved on, or never saved as handed up. A hand-up of it
+  again is refused there (needs.hand_up_mark, needs.hand_up_settle, needs.holders, needs.lead_home).
 
   One question over several tasks shares its lead, so it is one action, one card and one alert. A hand-up for a wait
   that is over or was replaced by a new question is late: nothing is written or sent.
@@ -48,20 +57,16 @@ def choices_of(raw):
 
 def waits_of(raw):
     """--wait as given: one id, or several (one per task); none: any open wait."""
-    if not raw:
-        return None
-    return {raw} if isinstance(raw, str) else {str(w) for w in raw if w}
+    return None if not raw else {raw} if isinstance(raw, str) else {str(w) for w in raw if w}
 
 
 def handable(t, wait=None):
     """The task's open wait this hand-up may write: open, the one named (when --wait names any), and not answered
     already (a settled hand-up is final for that wait: a retry after it is late, not a new alert)."""
-    w = wait_record.open_wait(t)
-    waits = waits_of(wait)
+    w, waits = wait_record.open_wait(t), waits_of(wait)
     if not w or (waits is not None and w["id"] not in waits):
         return None
-    up = w.get("up")
-    return None if isinstance(up, dict) and up.get("settled") else w
+    return None if isinstance(w.get("up"), dict) and w["up"].get("settled") else w
 
 
 def lead_of(waits):
@@ -83,13 +88,9 @@ def mark(tasks, alert_id, what, why="", choices=(), wait=None, at=None, lead=Non
         return [], []
     lead = lead or lead_of(open_)
     # the card keeps the words whole: it is where the person reads them (dmalis/shepherdr#598)
-    up = {"at": at, "what": " ".join(str(what or "").split()), "lead": lead, "alert": alert_id, **({"tasks": dict(where)} if where else {})}
-    why = " ".join(str(why or "").split())
-    if why:
-        up["why"] = why
-    picks = choices_of(choices)
-    if picks:
-        up["choices"] = picks
+    why, picks = " ".join(str(why or "").split()), choices_of(choices)
+    up = {"at": at, "what": " ".join(str(what or "").split()), "lead": lead, "alert": alert_id, **({"tasks": dict(where)} if where else {}),
+          **({"why": why} if why else {}), **({"choices": picks} if picks else {})}
     fresh = []
     for w in open_:
         # a second hand-up of the same wait keeps its lead, time and alert: the same one action, no second alert
@@ -108,13 +109,13 @@ def holding(tasks, wait):
     return [t for t in tasks if wait and isinstance(t, dict) and up_of(t, waits_of(wait))]
 
 
-def up_of(t, waits):
-    """t's wait's hand-up, unsettled (its "tasks": every task it was handed up on, mark's where), when it is the question waits names, also while that wait is closed (a prompt of
-    the agent's own pauses it with outcome person, and it comes back with its hand-up: #883's follow-up); with none
-    named (None), its open wait's"""
-    w = t.get("wait") if isinstance(t.get("wait"), dict) and t["wait"].get("id") else None
+def up_of(t, waits, settled=False):
+    """t's wait's hand-up, unsettled (or either, settled=True), when it is the question waits names, also while that
+    wait is closed (a prompt of the agent's own pauses it with outcome person, and it comes back with its hand-up:
+    #883's follow-up); with none named (None), its open wait's"""
+    w = t.get("wait") if isinstance(t, dict) and isinstance(t.get("wait"), dict) and t["wait"].get("id") else None
     up = w.get("up") if w and (waits or not w.get("outcome")) else None
-    return up if isinstance(up, dict) and not up.get("settled") and (waits is None or w["id"] in waits or up.get("lead") in waits) else None
+    return up if isinstance(up, dict) and (settled or not up.get("settled")) and (waits is None or w["id"] in waits or up.get("lead") in waits) else None
 
 
 def settle(tasks, at=None, wait=None):
@@ -122,8 +123,7 @@ def settle(tasks, at=None, wait=None):
     settles a newer question; a wait named by its own id or by its question's lead). Returns the ids settled."""
     waits, out = waits_of(wait), []
     for t in tasks:
-        up = up_of(t, waits)
-        if up:
+        if up := up_of(t, waits):
             up["settled"] = at or now()
             out.append(t["wait"]["id"])
     return out
