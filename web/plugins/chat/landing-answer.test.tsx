@@ -4,11 +4,11 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { typedAskOf } from '../../../service/typed-ask.ts'
 import { allQuestions } from '@shared/open-questions.ts'
 import type { Snapshot, Task } from '@shared/types.ts'
-import { LandingAnswer, landingWords } from './landing-answer.tsx'
+import { LandingAnswer, landingWords, landRun } from './landing-answer.tsx'
 
 // dmalis/shepherdr#799: a landing decision is its Assistant's (one quiet line), its deadline passing or not (#883: late
 // then, a stall). With its Assistant not running it is the person's card with the same choices the Assistant had,
-// answered through the space's Assistant chat (it takes --land).
+// answered straight on the task's wait (--land), never drafted to the stopped Assistant (VISION promise 6).
 const T0 = Date.now() - 60_000
 const CHOICES = ['Merge', 'Merge and file a follow-up', 'One targeted fix']
 // the task list's `ask` as shepherdr-task's landing.request writes it
@@ -39,21 +39,53 @@ test("before its deadline it is the Assistant's: no card of the person's", () =>
   expect(allQuestions(snap(task()), T0 + 60_000)).toEqual([])
 })
 
-test("with its Assistant not running it is the person's card, with the Assistant's choices, answered through the space's Assistant", () => {
+const chips = (html: string) => [...html.matchAll(/<button type="button" class="chip"[^>]*>([^<]*)<\/button>/g)].map((m) => m[1])
+
+test("with its Assistant not running it is the person's card, with the Assistant's choices, answered straight on the task's wait", () => {
   // past its deadline it is still the Assistant's (#883)
   expect(allQuestions(snap(task()), T0 + 600_000)).toEqual([])
-  const qs = allQuestions(snap(task(), 'stopped'), T0 + 600_000)
+  const down = snap(task(), 'stopped')
+  const qs = allQuestions(down, T0 + 600_000)
   expect(qs).toHaveLength(1)
-  expect(qs[0]).toMatchObject({ kind: 'typed', tasks: ['AGEN-11'], typed: { choices: CHOICES, landing: true } })
-  const html = renderToStaticMarkup(<LandingAnswer snap={snap(task())} task="AGEN-11" choices={qs[0].typed!.choices!} />)
-  expect([...html.matchAll(/<button type="button" class="chip">([^<]*)<\/button>/g)].map((m) => m[1])).toEqual(CHOICES)
-  expect(html).toContain('agen’s Assistant')
-  // a tap drafts the answer in the Assistant's box, naming the task, for the person to finish and send
+  expect(qs[0]).toMatchObject({ kind: 'typed', tasks: ['AGEN-11'], typed: { id: 'bd11aa', choices: CHOICES, landing: true } })
+  const html = renderToStaticMarkup(<LandingAnswer snap={down} task="AGEN-11" wait={qs[0].typed!.id} choices={qs[0].typed!.choices!} />)
+  expect(chips(html)).toEqual(CHOICES)
+  expect(html).toContain('Your pick goes straight to Doc links.')
+  expect(html).not.toContain('Assistant')
+})
+
+test("#883: a pick with its Assistant stopped answers the task's wait itself (task-land: answer --land), never a draft to the Assistant", async () => {
+  const sent: unknown[] = []
+  const was = globalThis.fetch
+  globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)))
+    return new Response(JSON.stringify({ ok: true }))
+  }) as typeof fetch
+  try {
+    const t = { id: 'AGEN-11' }
+    expect(await landRun(t, 'bd11aa', 'merge')()).toBeNull()
+    expect(await landRun(t, 'bd11aa', 'fix', 'Round the refund down, not up')()).toBeNull()
+  } finally { globalThis.fetch = was }
+  expect(sent).toEqual([
+    { type: 'task-land', chat: 'AGEN-11/worker', wait: 'bd11aa', how: 'merge' },
+    { type: 'task-land', chat: 'AGEN-11/worker', wait: 'bd11aa', how: 'fix', words: 'Round the refund down, not up' },
+  ])
+  // the choices' answers are shepherdr-task's own (landing.ANSWERS: --land merge, follow-up, fix, hold)
+  const py = readFileSync(new URL('../../../mods/tasks/bin/shepherdr_task/landing.py', import.meta.url), 'utf8')
+  expect(py).toContain('ANSWERS = {"merge": "Merge", "follow_up": "Merge and file a follow-up", "fix": "One targeted fix", "hold": "Put it on hold"}')
+})
+
+test("with its Assistant running (a kept row of the person's) a pick drafts the answer in Shepherdr's box", () => {
+  const html = renderToStaticMarkup(<LandingAnswer snap={snap(task())} task="AGEN-11" wait="bd11aa" choices={CHOICES} />)
+  expect(chips(html)).toEqual(CHOICES)
+  expect(html).toContain('send it to Shepherdr in agen')
+  expect(html).not.toContain('Assistant')
+  // a tap drafts the answer in Shepherdr's box, naming the task, for the person to finish and send
   expect(landingWords({ id: 'AGEN-11', name: 'Doc links' }, 'One targeted fix')).toBe('AGEN-11 Doc links, landing: One targeted fix. ')
 })
 
-test("the tray's typed answer gives a landing to the space's Assistant (tray.tsx)", () => {
+test("the tray's typed answer gives a landing its card, with its wait (tray.tsx)", () => {
   const src = readFileSync(new URL('./tray.tsx', import.meta.url), 'utf8')
   expect(src).toContain("import { LandingAnswer, landingPlace } from './landing-answer.tsx'")
-  expect(src).toContain('if (q.typed?.landing && picks?.length && landingPlace(snap, q.tasks[0])) return <LandingAnswer snap={snap} task={q.tasks[0]} choices={picks} />')
+  expect(src).toContain('if (q.typed?.landing && picks?.length && landingPlace(snap, q.tasks[0])) return <LandingAnswer snap={snap} task={q.tasks[0]} wait={q.typed.id} choices={picks} />')
 })

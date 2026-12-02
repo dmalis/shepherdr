@@ -847,6 +847,42 @@ class OnHoldWhyKeepsItsLines(Base):
         self.assertEqual(landing.answer_words("a\nb", None), "a b", "an ordinary answer: one line, as before")
 
 
+class LandedOnItsCardWithShepherdrStopped(Base):
+    """#883 (VISION promise 6): with its Assistant not running, the person's pick on a landing decision's card is the
+    service's task-land: `answer <task> --wait <id> --land <how> " <words>"` from no terminal. That argv, as
+    service/actions.ts builds it, through shepherdr-task's own parser: the decision is kept as the person's, and the
+    answer goes to the task's worker, never to the stopped Assistant."""
+    must_fix_used = ShepherdrDecides.must_fix_used
+
+    def land(self, how, words):
+        from shepherdr_task import asks, cli, feedback_page, launch
+        told = []
+        argv = ["shepherdr-task", "answer", "SHEP-1", "--wait", self.task["ask"]["id"], "--land", how, f" {words}",
+                "--folder", "/srv/shep", "--json"]   # its store is this test's (open_store)
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out), \
+                mock.patch.object(feedback_page, "in_agent_terminal", lambda: False), \
+                mock.patch.object(launch, "caller_labels", lambda: {}), \
+                mock.patch.object(asks, "open_store", lambda args, write=True, wait=None: self.store), \
+                mock.patch.object(asks, "caller", lambda: {}), \
+                mock.patch.object(asks, "say", lambda *x, **k: told.append(x)), \
+                mock.patch.object(asks, "worker_of", lambda s, t: None):
+            code = cli.main()
+        self.assertIn(code, (0, None), out.getvalue())
+        return out.getvalue()
+
+    def test_a_targeted_fix_is_the_persons_with_its_words(self):
+        self.must_fix_used()
+        self.land("fix", "-1 off the refund: round it down")
+        d = self.task["landing_decision"]
+        self.assertEqual((d["answer"], d["by"], d["words"]), ("fix", "person", "-1 off the refund: round it down"))
+
+    def test_merge(self):
+        self.must_fix_used()
+        self.land("merge", "Merge")
+        self.assertEqual((self.task["landing_decision"]["answer"], self.task["landing_decision"]["by"]), ("merge", "person"))
+
+
 class OldTasksAndRetiredKeys(Base):
 
     def test_a_task_briefed_before_keeps_its_old_path(self):

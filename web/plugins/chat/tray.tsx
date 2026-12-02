@@ -177,8 +177,9 @@ function HandUpAnswer({ snap, q, parts: { HandUpCard, handUpOf } }: { snap: Snap
 /** a worker's typed ask: its choices, answered in its task's chat (a message of yours there answers it) */
 function TypedAnswer({ snap, q, thread }: { snap: Snapshot; q: OpenQuestion; thread: Thread }) {
   const picks = q.typed?.choices
-  // dmalis/shepherdr#799: a landing decision is answered through its space's Assistant (--land), not in its task's chat
-  if (q.typed?.landing && picks?.length && landingPlace(snap, q.tasks[0])) return <LandingAnswer snap={snap} task={q.tasks[0]} choices={picks} />
+  // dmalis/shepherdr#799: a landing decision is answered by --land, not in its task's chat: through its space's
+  // Shepherdr, or straight on its wait while that isn't running (#883)
+  if (q.typed?.landing && picks?.length && landingPlace(snap, q.tasks[0])) return <LandingAnswer snap={snap} task={q.tasks[0]} wait={q.typed.id} choices={picks} />
   return <InChat snap={snap} task={q.tasks[0]} thread={thread} words={picks?.length ? `Choices: ${picks.join(' / ')}` : undefined} />
 }
 
