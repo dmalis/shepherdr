@@ -1660,8 +1660,8 @@ class TaskFlow(unittest.TestCase):
         msg = self.commands.finalize(self.store, self.task)
         self.assertNotIn("auto_merge", self.task)
         self.assertNotIn("goes back in", msg)
-        self.assertEqual(self.task["waits_why"], f"Waits for you to merge it: your Accept was for commit {queued_at[:7]}, "
-                                                 f"and it is at {tip[:7]} now.")
+        self.assertEqual(self.task["waits_why"], f"Waits for you to merge it: your Accept was for commit {queued_at[:7]} "
+                                                 f"into main, and it is commit {tip[:7]} into main now.")
 
     def test_a_queue_that_refuses_to_let_go_is_said(self):
         """#1215: GitHub refusing the dequeue: ready says why it couldn't push, nothing pushed."""
@@ -4262,8 +4262,8 @@ class ParallelCollisions(unittest.TestCase):
         self.assertNotIn("auto_merge", b)
         self.assertNotIn("already asked to merge it", msg)
         self.assertNotIn("merge_asked", b)
-        self.assertEqual(b["waits_why"], f"Waits for you to merge it: your Accept was for commit {collided[:7]}, and it is "
-                                         f"at {fix[:7]} now.")
+        self.assertEqual(b["waits_why"], f"Waits for you to merge it: your Accept was for commit {collided[:7]} into main, "
+                                         f"and it is commit {fix[:7]} into main now.")
         # a task never asked to merge still waits for the person
         msg = self.commands.finalize(self.store, b)
         self.assertNotIn("auto_merge", b)

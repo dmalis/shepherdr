@@ -281,8 +281,9 @@ the commit, and the branch it merges into, the #730 hold's `landing_shown` when 
 - **An Accept binds only its own head.** An Accept kept from another commit (its merge failed, the task went back to
   its worker) is dropped at the next merge pass (`view_hold`): no yes for the new commit, and no hold on it either;
   the new commit's own Merge decides it. Ready's hand-in drops the earlier Accept's ask too (`merge_asked`,
-  `dequeued`, hand_in.finalize): under Ask me the new commit waits for its own Accept, its card saying "your Accept
-  was for commit A, and it is at B now", never "already asked to merge it". Changed on purpose: SHEP-320's fix of a
+  `dequeued`, hand_in.finalize) when its commit or its branch is another: under Ask me it waits for its own Accept,
+  its card saying "your Accept was for commit A into main, and it is commit B into main now", never "already asked
+  to merge it". Changed on purpose: SHEP-320's fix of a
   collision and #1215's push out of the merge queue used to merge on the earlier Accept; they keep the task's place
   (Ready again, pushed, no collision), never the Accept. The Merge button's ask keeps no record and still carries.
   Every task, older ones too, compares both the commit and the branch of its Accept with GitHub's.

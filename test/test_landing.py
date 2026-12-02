@@ -1790,8 +1790,8 @@ class OneApprovalRecord(Base):
                 self.assertNotIn("merge_asked", self.task, "a's ask expired with b's hand-in")
                 self.assertFalse(landing.accepted(self.task, b), "a's Accept is not b's")
                 self.assertEqual(landing.card(self.task), {"head": b, "into": "main"}, "its card asks again, for b")
-                self.assertEqual(self.task["waits_why"], f"Waits for you to merge it: your Accept was for commit {a[:7]}, "
-                                                         f"and it is at {b[:7]} now.")
+                self.assertEqual(self.task["waits_why"], f"Waits for you to merge it: your Accept was for commit {a[:7]} "
+                                                         f"into main, and it is commit {b[:7]} into main now.")
                 self.assertEqual(self.scheduler([{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}],
                                                 auto=None), (False, []), "b waits for its own Accept")
 
@@ -1934,6 +1934,25 @@ class OneApprovalRecord(Base):
                 self.assertNotIn("auto_merge", self.task)
                 self.assertEqual(self.scheduler([{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}],
                                                 auto=None), (False, []), "it waits for its own Accept")
+
+    def test_an_accept_ends_with_its_destination_too(self):
+        """Accept of a into main, its merge refused; the same commit handed in again while its card shows staging (a
+        #730 hold since): the Accept and the merge it asked for end, it asks again under Ask me, nothing merges."""
+        self.settings({"merge": "ask"})
+        self.round(NONE)
+        a = self.handed_in("ask")
+        self.assertTrue(self.refused_merge(a))
+        self.task[landing.SHOWN] = "staging"
+        self.assertIsNone(self.ready())
+        said = self.finalized()
+        self.assertNotIn("already asked to merge it", said)
+        self.assertNotIn("auto_merge", self.task)
+        self.assertNotIn("merge_asked", self.task)
+        self.assertNotIn("landing_accepted", self.task)
+        self.assertEqual(self.task["waits_why"], f"Waits for you to merge it: your Accept was for commit {a[:7]} into "
+                                                 f"main, and it is commit {a[:7]} into staging now.")
+        self.assertEqual(self.scheduler([{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}], auto=None),
+                         (False, []))
 
     def test_an_old_cards_accept_never_merges_here_when_its_pull_request_goes_elsewhere(self):
         """No pull request on record, and the one GitHub lists for its branch merges into release, not its base: an
