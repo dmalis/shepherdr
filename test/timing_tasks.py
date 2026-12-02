@@ -32,28 +32,32 @@ SIZES = ((220, 1_000_000, "1 MB list"), (634, 8_700_000, "largest real list"))  
 UNIX_PATH_MAX = 100
 
 
-def summary(vals):
-    """{"n", "p50", "p95", "max"} of the ms measured (nearest rank), or "no sample"."""
-    vals = [v for v in vals if v is not None]
+def summary(vals, loads=None):
+    """{"n", "p50", "p95", "max", "samples": [[ms, the machine's 1-minute load as it ended], ...]} of the ms measured
+    (nearest rank), or "no sample". Every run's figure stays, with its load, so a later comparison can tell a busy
+    machine's spread from the store's."""
+    pairs = [(v, (loads or [None] * len(vals))[i]) for i, v in enumerate(vals) if v is not None]
+    vals = [v for v, _ in pairs]
     if not vals:
         return {"n": 0, "no sample": True}
     return {"n": len(vals), "p50": round(timing.percentile(vals, 50), 1), "p95": round(timing.percentile(vals, 95), 1),
-            "max": round(max(vals), 1)}
+            "max": round(max(vals), 1), "samples": [[round(v, 1), l] for v, l in pairs]}
 
 
 def inflate(path, tasks, size):
-    """A task list file made as big as a busy project's: `tasks` done tasks holding about `size` bytes in all (their
-    prompts), kept as the list's own first task has them, under the list's lock. -> the file's size in bytes."""
-    lock = os.path.join(os.path.dirname(path), "." + os.path.basename(path) + ".lock")
-    with open(lock, "a") as lk:
+    """A task list made as big as a busy project's: `tasks` done tasks added to the ones it has, holding about `size`
+    bytes in all (their prompts and notes), written as the store writes a list (its lock, its atomic replace), so the
+    tasks it already has keep running. -> the file's size in bytes."""
+    store = store_code()
+    with open(store.lock_path(path), "a") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         with open(path) as f:
             d = json.load(f)
-        one = d["tasks"][0]
-        d["tasks"] = [{**one, "id": i + 1, "title": f"Done task {i + 1}", "prompt": "", "state": "done",
+        one = dict(d["tasks"][0])
+        first = d.get("next") or len(d["tasks"]) + 1
+        bare_tasks = [{**one, "id": first + i, "title": f"Done task {first + i}", "prompt": "", "state": "done",
                        "done_at": one.get("created")} for i in range(tasks)]
-        d["next"] = tasks + 1
-        bare = len(json.dumps(d, separators=(",", ":")))
+        bare = len(json.dumps({**d, "tasks": d["tasks"] + bare_tasks}, separators=(",", ":")))
         words = "A paragraph of a brief, as a busy project's tasks carry them. "
         each = max(0, (size - bare) // tasks)
         prompt = (words * (each // len(words) + 1))[:each // 2]
@@ -61,12 +65,11 @@ def inflate(path, tasks, size):
         # is mostly small objects), the parse cost a real list has
         note = {"at": 1796198400000, "kind": "status", "text": "Working on the change, tests run, nothing yet to report."}
         records = [dict(note, at=note["at"] + i) for i in range(max(0, (each - len(prompt)) // len(json.dumps(note))))]
-        for t in d["tasks"]:
+        for t in bare_tasks:
             t["prompt"], t["notes"] = prompt, records
-        tmp = f"{path}.{os.getpid()}.tmp"
-        with open(tmp, "w") as f:
-            json.dump(d, f, separators=(",", ":"))
-        os.replace(tmp, path)
+        d["tasks"] = d["tasks"] + bare_tasks
+        d["next"] = first + tasks
+        store.write_list(path, d)
     return os.path.getsize(path)
 
 
@@ -116,20 +119,23 @@ class Home:
 
 def store_code():
     """The store's own functions (shepherdr_task.store of this checkout): read_list, write_list, lock_path."""
-    sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+    bin_dir = os.path.join(ROOT, "mods", "tasks", "bin")
+    if bin_dir not in sys.path:
+        sys.path.insert(0, bin_dir)
     from shepherdr_task import store
     return store
 
 
 def timed_each(n, fn):
-    """fn() n times -> (the ms of each, how many raised)."""
-    out, failed = [], 0
+    """fn() n times -> (the ms of each, how many raised, the load as each ended)."""
+    out, failed, loads = [], 0, []
     for _ in range(n):
         try:
             out.append(fn())
+            loads.append(round(os.getloadavg()[0], 1))
         except Exception:
             failed += 1
-    return out, failed
+    return out, failed, loads
 
 
 def measure(runs, tasks, size, say=print):
@@ -193,9 +199,9 @@ def measure(runs, tasks, size, say=print):
             if not can:
                 out[name] = {"n": 0, "no sample": True, "why": f"the page cache can't be dropped on {out['file system']}"}
                 continue
-            vals, failed = timed_each(runs, fn)
-            out[name] = {**summary(vals), **({"failed": failed} if failed else {})}
-            say(f"    {name}: {out[name]}")
+            vals, failed, loads = timed_each(runs, fn)
+            out[name] = {**summary(vals, loads), **({"failed": failed} if failed else {})}
+            say(f"    {name}: { {k: v for k, v in out[name].items() if k != 'samples'} }")
         out["list output bytes"] = len(home.run("list", "--json")[1].stdout)
         out["contention"] = contention(home, runs, say)
         load.append(os.getloadavg()[0])
@@ -205,15 +211,47 @@ def measure(runs, tasks, size, say=print):
         home.close()
 
 
+class LockWatch:
+    """How much of the time a list's lock is held by someone: a poll every ms for a shared lock without waiting (LOCK_SH
+    | LOCK_NB), a refusal is "held". It sees every holder, the harness's own commands too, so it is read only over a
+    window where nothing but the writer under study runs."""
+
+    def __init__(self, lock):
+        self.lock, self.held, self.all, self.stop = lock, 0, 0, threading.Event()
+        self.thread = threading.Thread(target=self._poll, daemon=True)
+
+    def _poll(self):
+        with open(self.lock, "a") as lk:
+            while not self.stop.is_set():
+                try:
+                    fcntl.flock(lk, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    fcntl.flock(lk, fcntl.LOCK_UN)
+                except BlockingIOError:
+                    self.held += 1
+                self.all += 1
+                time.sleep(0.001)
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop.set()
+        self.thread.join(10)
+
+    def share(self):
+        """The share of polls that found it held, in per cent (None: no poll)."""
+        return round(100 * self.held / self.all, 1) if self.all else None
+
+
 def contention(home, runs, say=print):
-    """Another writer saves a task back to back (a scheduler's round, as often as it can: the worst case) while `edit`
-    saves a task and `show` reads one, `runs` of each. -> their figures, the writer's saves and how long the list's lock
-    was held, as a share of polls (a poll every ms: LOCK_SH, no wait)."""
+    """Another writer saves a task back to back (as often as it can: the worst case, which no scheduler is) while `edit`
+    saves a task and `show` reads one, `runs` of each. The lock's held share is read over 3 s with only that writer
+    running, before any command of the harness's own. -> their figures, the writer's saves, and the held share. The
+    real scheduler against active tasks is scheduler_on_list's (timing_flows)."""
     store = store_code()
-    lock = store.lock_path(home.path)
     stop = threading.Event()
     bg = {"saves": 0, "failed": 0}
-    polls = {"held": 0, "all": 0}
 
     def writer():
         i = 0
@@ -223,40 +261,30 @@ def contention(home, runs, say=print):
             bg["saves"] += 1
             bg["failed"] += r.returncode != 0
 
-    def watch():
-        with open(lock, "a") as lk:
-            while not stop.is_set():
-                try:
-                    fcntl.flock(lk, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                    fcntl.flock(lk, fcntl.LOCK_UN)
-                except BlockingIOError:
-                    polls["held"] += 1
-                polls["all"] += 1
-                time.sleep(0.001)
-
-    threads = [threading.Thread(target=writer, daemon=True), threading.Thread(target=watch, daemon=True)]
-    for t in threads:
-        t.start()
+    thread = threading.Thread(target=writer, daemon=True)
+    thread.start()
     time.sleep(1)
     out = {}
     try:
-        for name, args in (("edit, while another saves", ("edit", "1", "--title", "Contended")),
-                           ("show, while another saves", ("show", "1", "--json"))):
-            vals, failed = [], 0
+        with LockWatch(store.lock_path(home.path)) as watch:
+            time.sleep(3)
+        out["lock held by that writer alone"] = watch.share()
+        for name, args in (("edit, while another saves", "edit"), ("show, while another saves", "show")):
+            vals, failed, why = [], 0, ""
+            loads = []
             for i in range(runs):
-                ms, r = home.run(*(args if args[0] == "show" else (*args[:3], f"Contended {i}")))
+                ms, r = home.run(*(("edit", "1", "--title", f"Contended {i}") if args == "edit" else ("show", "1", "--json")))
                 if r.returncode == 0:
                     vals.append(ms)
+                    loads.append(round(os.getloadavg()[0], 1))
                 else:
-                    failed += 1
-            out[name] = {**summary(vals), **({"failed": failed, "why": r.stderr.strip()[-200:]} if failed else {})}
-            say(f"    {name}: {out[name]}")
+                    failed, why = failed + 1, r.stderr.strip()[-200:]
+            out[name] = {**summary(vals, loads), **({"failed": failed, "why": why} if failed else {})}
+            say(f"    {name}: { {k: v for k, v in out[name].items() if k != 'samples'} }")
     finally:
         stop.set()
-        for t in threads:
-            t.join(10)
+        thread.join(30)
     out["the other writer"] = {"saves": bg["saves"], "failed": bg["failed"]}
-    out["lock held"] = round(100 * polls["held"] / polls["all"], 1) if polls["all"] else None
     return out
 
 
@@ -341,9 +369,9 @@ def thin_report(runs=30, say=print):
             return one
 
         def run(label, fn):
-            vals, failed = timed_each(runs, fn)
-            out[label] = {**summary(vals), **({"failed": failed} if failed else {})}
-            say(f"    {label}: {out[label]}")
+            vals, failed, loads = timed_each(runs, fn)
+            out[label] = {**summary(vals, loads), **({"failed": failed} if failed else {})}
+            say(f"    {label}: { {k: v for k, v in out[label].items() if k != 'samples'} }")
 
         load = [os.getloadavg()[0]]
         say("  thin client ...")

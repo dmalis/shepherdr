@@ -140,22 +140,31 @@ row 1, keeps the baseline). Test fixtures only; nothing in the product reads the
   figure is "unmeasured" (left out and counted apart, never a slow screen), and the page's and the agent's figures
   of that attempt stay. "screen after socket" is each change's own pair (its frame minus its message), never two
   separately ranked p95s subtracted.
-  Then the idle count: the programs started per hour, the page's bytes per hour and agent turns, with the page open
-  and with none, then with one task at work, each with what started it, the page's messages by type, the task lists
-  read and saved (the kernel's count, inotify: a read the service makes in its own process shows only there) and the
-  load at its start and end. Then, unless `--no-big`, the same with a 220-task, 1 MB task list loaded. About 75 minutes
+  "Pause everything" holds three agents in a turn for longer than a task counts as just started (95 s), then runs the
+  commands and times, beside the commands, when every row of the web app says Paused. Then the idle count, on
+  rigs of their own that no flow has used, so the tasks at work are the ones it names (none, none, one): the programs
+  started per hour, the page's bytes per hour and agent turns, with the page open and with none, then with one task at
+  work, each with what started it, the page's messages by type, the task lists read and saved and the bytes the reads
+  opened (the kernel's count, inotify, task lists only: a read the service makes in its own process shows only there)
+  and the load at its start and end. "Bytes" is the one page's socket traffic, so none with no page; the lists' own
+  traffic is the read bytes. Then, unless `--no-big`, the same with a 220-task, 1 MB task list loaded. About 75 minutes
   for 10 runs. Each sample keeps the machine's 1-minute load
   average: run it when the machine is quiet (other agents at rest), or a busy machine's spread reads as Shepherdr's.
 - `python3 test/timing.py fresh [--runs N] [--json FILE]`: a fresh install (`install.sh --root <scratch> --yes
   --no-hooks`, never the real home), its service started from that folder, and a task taken the whole way (added,
   started, committed, `ready`, its checks pass, merged, done): the install's time, the service up, and each step's own
-  wait. One install per run, so a few minutes for 5.
+  wait. One install per run, so a few minutes for 5. Every attempted install is a sample: one that fails after the
+  install keeps the steps it measured, the figures it never reached read as the slowest, and "reached done" says how
+  many got there.
 - `python3 test/timing.py store [--runs N] [--json FILE]`: the task store on a 220-task, 1 MB list and on the largest
   real list (634 tasks, 8.7 MB, dmalis/shepherdr#820), in a throwaway home with no core or service: the cold read
   (the file dropped from the page cache first; "no sample" on tmpfs) and the warm one, in the store's own code and
   through `show` and `list`; the one-task save (a whole-file rewrite) in the store's code and through `edit`; and a
-  save and a read while a second writer saves back to back, with the share of time the list's lock was held. The
-  Storage choice (rebuild.md) waits on these.
+  save and a read while a second writer saves back to back (the worst case, which no scheduler is), with the share of time
+  the list's lock was held by that writer alone. Then, on a throwaway service, the real scheduler beside each list with
+  three tasks at work (it skips a list with none): the lock's held share over 45 s with nothing else running, the
+  lists read and saved and the programs started in that time, and `show` and `edit` of an active task as it runs. Every
+  run's figure is kept in the JSON with the load it ended in. The Storage choice (rebuild.md) waits on these.
 - `python3 test/timing.py thin [--runs N] [--json FILE]`: a command's start through a thin client (one line over a
   Unix socket to a stand-in owner: Python with the standard library only, and a Bun script) beside `shepherdr-task`'s
   `where`, `show` and `list` today, and the interpreters' own floors.

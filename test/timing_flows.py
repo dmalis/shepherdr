@@ -310,9 +310,11 @@ class Procs:
 
 
 class StoreWatch:
-    """The task store's own reads and saves, counted by the kernel (inotify, Linux only): a list file opened is a read, a
-    list file moved into place is a save. Procs sees only the programs a read starts; the service's own process reads
-    the lists too, and this is the count that has those. Its lock files and half-written copies are not counted."""
+    """The task store's own reads and saves, counted by the kernel (inotify, Linux only): a task list opened is a read
+    (with the file's size then: the bytes it can take to read), one moved into place is a save. Procs sees only the
+    programs a read starts; the service's own process reads the lists too, and this is the count that has those. Only the
+    task lists count: not the lock files, the half-written copies or the scheduler's own files (`.seen.json`,
+    `.scheduler.json`: a name with a dot first)."""
     IN_ACCESS, IN_MODIFY, IN_MOVED_TO, IN_OPEN = 0x1, 0x2, 0x80, 0x20
     HEAD = struct.Struct("iIII")
 
@@ -321,7 +323,8 @@ class StoreWatch:
         self.fd = libc.inotify_init1(os.O_CLOEXEC)
         if self.fd < 0 or libc.inotify_add_watch(self.fd, folder.encode(), self.IN_OPEN | self.IN_MOVED_TO) < 0:
             raise RuntimeError(f"inotify on {folder}: {os.strerror(ctypes.get_errno())}")
-        self.events = []      # (when, "open" | "save", file name)
+        self.folder = folder
+        self.events = []      # (when, "open" | "save", file name, the file's size at the time)
         self.stop = False
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -335,13 +338,19 @@ class StoreWatch:
                 _, mask, _, n = self.HEAD.unpack_from(buf, i)
                 name = buf[i + self.HEAD.size:i + self.HEAD.size + n].rstrip(b"\0").decode(errors="replace")
                 i += self.HEAD.size + n
-                if name.endswith(".json"):
-                    self.events.append((at, "save" if mask & self.IN_MOVED_TO else "open", name))
+                if name.endswith(".json") and not name.startswith("."):
+                    try:
+                        size = os.stat(os.path.join(self.folder, name)).st_size
+                    except OSError:
+                        size = 0
+                    self.events.append((at, "save" if mask & self.IN_MOVED_TO else "open", name, size))
 
     def between(self, a, b):
-        """{"reads": list files opened, "saves": list files saved} between two times (ms)."""
+        """{"reads": task lists opened, "read bytes": their sizes together, "saves": task lists saved} between two times
+        (ms)."""
         got = [e for e in list(self.events) if a <= e[0] < b]
-        return {"reads": sum(1 for e in got if e[1] == "open"), "saves": sum(1 for e in got if e[1] == "save")}
+        return {"reads": sum(1 for e in got if e[1] == "open"), "read bytes": sum(e[3] for e in got if e[1] == "open"),
+                "saves": sum(1 for e in got if e[1] == "save")}
 
 
 def what(argv):
@@ -970,21 +979,32 @@ def complete(rig, n):
 
 
 PAUSED = 3        # the working tasks "pause everything" stops
+STOP_LIMIT_S = 90  # how long the rows are watched for showing the stop
 
 
 def pause_everything(rig, n):
     """The person's pause everything, as the commands make it today: every schedule of the space stops (`auto pause
     --space --all`) and each working task is stopped (`stop`: its agent is interrupted, and the task says why it
-    stopped). A space of PAUSED working tasks and one schedule. "commands done": from the first command to the last
-    one's end (PAUSED + 1 commands, one after another); "paused on the socket": to the page's socket showing the schedule
-    off; "interrupts reached": to the last agent's terminal taking its interrupt. The turns it costs agents are the
-    count, 0 if nothing wrote to any of them."""
+    stopped). A space of PAUSED tasks at work, each agent held in a turn (the hold file: a turn that does not end by
+    itself), a one-hour schedule, and STARTING_MS (the 90 s a task counts as just started) gone by. From the first
+    command's start: "commands done" (all PAUSED + 1 commands, one after another, returned), "paused on the socket" (the
+    page's socket shows the schedule off), "interrupts reached" (the last agent's terminal took its interrupt) and
+    "rows show stopped" (the web app's rows, drawn: every task's status icon says Paused, what a stopped task's row shows;
+    None if one still says anything else after STOP_LIMIT_S).
+    The turns it costs agents are the count (0 if nothing wrote to any of them)."""
     name = f"Look around {n}"
     r = rig.task("auto", "add", name, "--space", SPACE, "--when", "every 1h", "--prompt", "look around", "--json")
     if r.returncode != 0:
         raise RuntimeError(f"auto add: {r.stderr or r.stdout}")
-    workers = [started(rig, f"Pause {n}.{k}") for k in range(PAUSED)]
-    rig.settle(now(), [], [w for _, w in workers])   # their starts' own turns settle first
+    hold = os.path.join(rig.logs, "hold")
+    open(hold, "w").close()
+    try:
+        workers = [started(rig, f"Pause {n}.{k}") for k in range(PAUSED)]
+    finally:
+        os.remove(hold)
+    time.sleep(95)    # core/tasks.js's STARTING_MS: a task started less than 90 s ago reads Working whatever it does
+    titles = [f"Pause {n}.{k}" for k in range(PAUSED)]
+    looks = [rig.screen.look(f"(__ring({js(t)}) || '') === 'Paused'") for t in titles]
     t0 = now()
     cmds = [("auto", "pause", "--space", SPACE, "--all")] + [("stop", ref) for ref, _ in workers]
     codes = [rig.task(*c).returncode for c in cmds]
@@ -992,12 +1012,17 @@ def pause_everything(rig, n):
     paused = rig.page.wait(lambda s: any(a["name"] == name and not a["on"] for v in (s.get("automations") or {}).values()
                                          for a in v), t0)
     reached = [rig.event(w, "interrupt", t0, 30) for _, w in workers]
+    drawn = [rig.screen.drawn(look, STOP_LIMIT_S) for look in looks]
+    stopped = max(drawn) if all(drawn) else None
     out = {"commands done": since(t0, ended), "paused on the socket": since(t0, paused),
            "interrupts reached": since(t0, max(e["at"] for e in reached)) if all(reached) else None,
+           "rows show stopped": since(t0, stopped),
            "turns": rig.settle(t0, [], [w for _, w in workers])}
-    if any(codes) or not all(reached) or paused is None:
-        raise FlowFailed(f"pause everything: commands {codes}, interrupts {[bool(e) for e in reached]}, "
-                         f"schedule off on the socket {paused is not None}", out)
+    for _, w in workers:
+        rig.tell(w, {"exit": 0})
+    if any(codes) or not all(reached) or paused is None or stopped is None:
+        raise FlowFailed(f"pause everything: commands {codes}, interrupts {[bool(e) for e in reached]}, schedule off on "
+                         f"the socket {paused is not None}, every row drawn stopped {stopped is not None}", out)
     return out
 
 
@@ -1055,50 +1080,90 @@ def review_rounds(rig, n):
     return out
 
 
-def fresh_install(runs, say=print, keep=False):
+def fresh_install(runs, say=print):
     """A fresh install, the way a person gets Shepherdr (install.sh --root <scratch> --yes --no-hooks, into a folder
     of its own, never the real home), then its service started from that folder and a task taken the whole way
     (complete): per run, "install" (install.sh's own time), "service up" (from the service started to the rig's web app
-    answering and its Assistant told its settings: everything up to the first flow), and the complete flow's own
-    figures. -> (its samples, its failures), as timing.run_flow."""
+    answering and its Assistant told its settings: everything up to the first flow), the complete flow's own figures,
+    and "reached done" (whether the task got to done). Every attempted install is one sample: a step that failed leaves
+    what the steps before it measured, and every figure it never reached counts as the slowest (timing.figures), never
+    dropped. -> (its samples, its failures), as timing.run_flow."""
     import timing
     samples, failed = [], []
     for n in range(runs):
         root = tempfile.mkdtemp(prefix="shep-fresh-")
+        got = {name: None for name in FRESH if name != "turns"}
+        got["reached done"] = False
+        why = None
         try:
             t0 = now()
             r = subprocess.run([os.path.join(ROOT, "install.sh"), "--root", root, "--yes", "--no-hooks"], cwd=ROOT,
                                capture_output=True, text=True, timeout=300)
-            installed = now()
+            got["install"] = since(t0, now()) if r.returncode == 0 else None
             if r.returncode != 0:
-                raise RuntimeError(f"install.sh: {(r.stderr or r.stdout)[-400:]}")
-            tree = os.path.join(root, ".local", "share", "shepherdr")
+                raise RuntimeError(f"install.sh: {(r.stderr or r.stdout)[-300:]}")
             t1 = now()
-            with Rig(tree=tree) as rig:
-                up = now()
+            with Rig(tree=os.path.join(root, ".local", "share", "shepherdr")) as rig:
+                got["service up"] = since(t1, now())
                 rig.settings(NEEDS["task completes"])
                 time.sleep(SETTLE_S)
                 try:
-                    got = complete(rig, n)
+                    got.update(complete(rig, n))
+                    got["reached done"] = True
                 except FlowFailed as e:
-                    failed.append(f"failed: {str(e)[-400:]}")
-                    got = dict(e.got or {}, failed=True)
-                timing.counted([[got]], rig.log())
-            got.update({"install": since(t0, installed), "service up": since(t1, up),
-                        "load": round(os.getloadavg()[0], 1)})
-            samples.append(got)
-            say(f"  fresh install {n + 1}/{runs}: {failed[-1] if got.get('failed') else got}")
+                    why = str(e)
+                    got.update(e.got or {})
+                except Exception as e:      # a step after the install's: the attempt stays, as far as it got
+                    why = f"{type(e).__name__}: {e}"
+                if isinstance(got.get("turns"), dict):
+                    timing.counted([[got]], rig.log())
         except Exception as e:
-            failed.append(f"setup failed: {str(e)[-400:]}")
-            say(f"  fresh install {n + 1}/{runs}: {failed[-1]}")
-        finally:
-            shutil.rmtree(root, True)
-    keys = {k for x in samples for k in x if k not in ("failed", "load")}
-    for x in samples:
-        if x.pop("failed", None):
-            for k in keys:
-                x.setdefault(k, None)
+            why = why or str(e)
+        got["load"] = round(os.getloadavg()[0], 1)
+        if why:
+            failed.append(f"failed: {why[-400:]}")
+        samples.append(got)
+        say(f"  fresh install {n + 1}/{runs}: {failed[-1] if why else got}")
+        shutil.rmtree(root, True)
     return samples, failed
+
+
+def scheduler_on_list(tasks, size, runs=10, active=3, window=45, say=print):
+    """The real scheduler against a big list with tasks at work (the scheduler skips a list with none): a rig, `active`
+    tasks started, the list of their folder made `tasks` and `size` big (timing_tasks.inflate, under the store's lock),
+    then over `window` seconds with nothing else running the lock's held share (the scheduler's and the service's
+    own; timing_tasks.LockWatch), the lists read and saved (StoreWatch) and the programs started; then `runs` of `show`
+    and `edit` of an active task, the person's commands with the scheduler running. -> {"list bytes", "tasks", "active",
+    "lock held": %, "reads", "read bytes", "saves", "programs", "show", "edit", "load"}."""
+    with Rig() as rig:
+        refs = [started(rig, f"Active {k}")[0] for k in range(active)]
+        lists = [f for f in os.listdir(rig.svc.store) if f.endswith(".json") and not f.startswith(".")]
+        path = os.path.join(rig.svc.store, lists[0])
+        out = {"tasks": tasks, "active": active, "list bytes": timing_tasks.inflate(path, tasks, size)}
+        time.sleep(SETTLE_S)
+        lock = timing_tasks.store_code().lock_path(path)
+        load = [os.getloadavg()[0]]
+        with timing_tasks.LockWatch(lock) as watch:
+            a = now()
+            time.sleep(window)
+            b = now()
+        out.update({"seconds": window, "lock held": watch.share(), **rig.store.between(a, b),
+                    "programs": sum(rig.procs.between(a, b).values()), "turns": rig.turns(a, b)})
+        say(f"    the scheduler on {out['list bytes']} bytes: {out}")
+        for name, cmd in (("show", ("show", refs[0], "--json")), ("edit", ("edit", refs[0], "--title", None))):
+            def one(cmd=cmd, k=[0]):
+                k[0] += 1
+                t0 = time.perf_counter()
+                r = rig.task(*[f"Active edited {k[0]}" if c is None else c for c in cmd])
+                if r.returncode != 0:
+                    raise RuntimeError(r.stderr)
+                return (time.perf_counter() - t0) * 1000
+            vals, bad, loads = timing_tasks.timed_each(runs, one)
+            out[name] = {**timing_tasks.summary(vals, loads), **({"failed": bad} if bad else {})}
+            say(f"    {name}: { {k: v for k, v in out[name].items() if k != 'samples'} }")
+        load.append(os.getloadavg()[0])
+        out["load"] = [round(min(load), 1), round(max(load), 1)]
+        return out
 
 
 LIMITS = {"review": {"result woken": 90_000, "result received": 90_000}}  # the worker's wait-for --timeout 90
@@ -1118,11 +1183,12 @@ FIGURES = {"task start": SEEN + ("received", "turns"),
            "reconnect": ("seen", "on the socket", "current", "current on the socket", "turns"),
            "restart": ("seen", "on the socket", "healthy", "answers", "turns"),
            "task completes": ("added on the socket", "worker received", "ready command", "done on the socket", "total", "turns"),
-           "pause everything": ("commands done", "paused on the socket", "interrupts reached", "turns"),
+           "pause everything": ("commands done", "paused on the socket", "interrupts reached",
+                                "rows show stopped", "turns"),
            "review rounds": tuple(f"round {k} {w}" for k in range(1, ROUNDS + 1)
                                   for w in ("received", "prompt chars", "result received")) + ("turns",)}
 # a fresh install's own figures, and those of the flow it ends with
-FRESH = ("install", "service up") + FIGURES["task completes"]
+FRESH = ("install", "service up", "reached done") + FIGURES["task completes"]
 # what a flow needs set first (the settings file's tasks section), else none of these
 NEEDS = {"review": {"review": True, "review_rounds": 3, "proof": False},
          "check": {"proof": False, "merge": "ask"},
@@ -1145,7 +1211,7 @@ def big_list(rig):
     if r.returncode != 0:
         raise RuntimeError(f"add: {r.stderr or r.stdout}")
     path = next(os.path.join(rig.svc.store, f) for f in os.listdir(rig.svc.store)
-                if f.endswith(".json") and folder in open(os.path.join(rig.svc.store, f)).read())
+                if f.endswith(".json") and not f.startswith(".") and folder in open(os.path.join(rig.svc.store, f)).read())
     return timing_tasks.inflate(path, BIG_TASKS, BIG_BYTES)
 
 
@@ -1154,9 +1220,12 @@ def idle(rig, seconds=60):
     load. First with the page open (the web app in Chrome and a page on its socket, the bytes counted on that one),
     then with no page at all (both gone), then with the page open and one task at work (its agent mid-turn). -> {"page
     open": {...}, "no page": {...}, "task at work": {...}}, each {"seconds", "programs": {name: count}, "from", "bytes",
-    "messages", "turns", "store": {"reads", "saves"}, "load": [at its start, at its end]}. The programs are what /proc
-    shows (Procs): a read the service makes in its own process is not one, so the lists' own count is the kernel's
-    (StoreWatch)."""
+    "messages", "turns", "tasks at work" (how many: none, none, one), "store": {"reads", "read bytes", "saves"},
+    "load": [at its start, at its end]}. Run it on a rig no flow has used, so the count is the tasks it names. The programs
+    are what /proc shows (Procs): a read the service makes in its own process is not one, so the lists' own count is the
+    kernel's (StoreWatch). "bytes" is the one page's incoming socket traffic, none with no page: the traffic of the
+    machine's own (hc exec output, git, gh) is not counted, and "read bytes" is the lists' sizes at each open, the most
+    a read can take."""
     out = {}
     held = None
     for case in ("page open", "no page", "task at work"):
@@ -1179,7 +1248,7 @@ def idle(rig, seconds=60):
         a, load = now(), os.getloadavg()[0]
         time.sleep(seconds)
         b = now()
-        out[case] = {"seconds": seconds, "programs": rig.procs.between(a, b),
+        out[case] = {"seconds": seconds, "tasks at work": 1 if held else 0, "programs": rig.procs.between(a, b),
                      "from": rig.procs.parents(a, b), "bytes": rig.page.bytes_between(a, b),
                      "messages": rig.page.kinds_between(a, b),
                      "turns": rig.turns(a, b), "store": rig.store.between(a, b),

@@ -495,18 +495,39 @@ class StoreFixtures(unittest.TestCase):
         size = timing_tasks.inflate(path, 50, 200_000)
         with open(path) as f:
             got = json.load(f)
-        self.assertEqual(len(got["tasks"]), 50)
-        self.assertEqual(got["next"], 51)
-        self.assertEqual({t["state"] for t in got["tasks"]}, {"done"})
+        self.assertEqual(len(got["tasks"]), 51)                 # the task it had, and 50 done ones after it
+        self.assertEqual((got["tasks"][0]["id"], got["tasks"][0]["state"]), (1, "todo"))
+        self.assertEqual(got["next"], 52)
+        self.assertEqual({t["state"] for t in got["tasks"][1:]}, {"done"})
+        self.assertEqual([t["id"] for t in got["tasks"]], list(range(1, 52)))
         self.assertTrue(190_000 < size < 210_000, size)      # about what was asked
         self.assertEqual(os.path.getsize(path), size)
 
     def test_a_summary_is_nearest_rank_and_a_command_that_failed_is_no_fast_one(self):
-        self.assertEqual(timing_tasks.summary([10, 30, 20, None]), {"n": 3, "p50": 20, "p95": 30, "max": 30})
+        self.assertEqual(timing_tasks.summary([10, 30, 20, None]),
+                         {"n": 3, "p50": 20, "p95": 30, "max": 30, "samples": [[10, None], [30, None], [20, None]]})
         self.assertEqual(timing_tasks.summary([]), {"n": 0, "no sample": True})
         self.assertEqual(timing_tasks.summary([None]), {"n": 0, "no sample": True})
-        vals, failed = timing_tasks.timed_each(3, mock.Mock(side_effect=[5.0, RuntimeError("no"), 7.0]))
-        self.assertEqual((vals, failed), ([5.0, 7.0], 1))
+        with mock.patch("os.getloadavg", return_value=(2.5, 0, 0)):
+            vals, failed, loads = timing_tasks.timed_each(3, mock.Mock(side_effect=[5.0, RuntimeError("no"), 7.0]))
+        self.assertEqual((vals, failed, loads), ([5.0, 7.0], 1, [2.5, 2.5]))
+
+    def test_every_run_keeps_its_figure_and_the_load_it_ended_in(self):
+        got = timing_tasks.summary([10.0, 30.0], [1.5, 9.0])
+        self.assertEqual(got["samples"], [[10.0, 1.5], [30.0, 9.0]])
+
+    def test_the_lock_watch_sees_a_held_lock_and_a_free_one(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        lock = os.path.join(d, ".l.lock")
+        with timing_tasks.LockWatch(lock) as free:
+            time.sleep(0.3)
+        self.assertEqual(free.share(), 0.0)
+        import fcntl
+        with open(lock, "a") as held_by, timing_tasks.LockWatch(lock) as held:
+            fcntl.flock(held_by, fcntl.LOCK_EX)
+            time.sleep(0.3)
+        self.assertEqual(held.share(), 100.0)
 
 
 class StoreWatching(unittest.TestCase):
@@ -527,7 +548,23 @@ class StoreWatching(unittest.TestCase):
         with open(os.path.join(d, "list.json")) as f:
             f.read()
         time.sleep(0.6)
-        self.assertEqual(watch.between(a, tf.now() + 1), {"reads": 2, "saves": 1})
+        self.assertEqual(watch.between(a, tf.now() + 1), {"reads": 2, "read bytes": 4, "saves": 1})
+
+    def test_the_schedulers_own_files_are_not_a_task_list(self):
+        import timing_flows as tf
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        watch = tf.StoreWatch(d)
+        self.addCleanup(setattr, watch, "stop", True)
+        a = tf.now()
+        for name in (".seen.json", ".scheduler.json"):
+            with open(os.path.join(d, name + ".1.tmp"), "w") as f:
+                f.write("{}")
+            os.replace(os.path.join(d, name + ".1.tmp"), os.path.join(d, name))
+            with open(os.path.join(d, name)) as f:
+                f.read()
+        time.sleep(0.6)
+        self.assertEqual(watch.between(a, tf.now() + 1), {"reads": 0, "read bytes": 0, "saves": 0})
 
 
 class NewFlows(unittest.TestCase):
@@ -536,7 +573,8 @@ class NewFlows(unittest.TestCase):
         for name in ("task completes", "pause everything", "review rounds"):
             self.assertIn(name, tf.FLOWS)
             self.assertIn("turns", tf.FIGURES[name])
-        self.assertEqual(tf.FRESH[:2], ("install", "service up"))
+        self.assertEqual(tf.FRESH[:3], ("install", "service up", "reached done"))
+        self.assertIn("rows show stopped", tf.FIGURES["pause everything"])
         self.assertEqual(set(tf.FIGURES["review rounds"]) - {"turns"},
                          {f"round {k} {w}" for k in (1, 2, 3) for w in ("received", "prompt chars", "result received")})
 
@@ -550,11 +588,47 @@ class NewFlows(unittest.TestCase):
         self.assertEqual(f["round 3 prompt chars"], {"n": 0, "no sample": True})      # never attempted
         self.assertEqual(f["round 2 received"]["never"], 1)
 
+    def test_an_install_that_got_no_task_to_done_stays_a_sample_with_what_it_measured(self):
+        import timing_flows as tf
+
+        class FakeRig:
+            def __init__(self, tree=None):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def settings(self, tasks):
+                pass
+
+            def log(self):
+                return ""
+
+        def broken(rig, n):
+            raise RuntimeError("commit: nothing to commit")
+
+        done = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(tf.subprocess, "run", return_value=done), mock.patch.object(tf, "Rig", FakeRig), \
+                mock.patch.object(tf, "complete", broken), mock.patch.object(tf, "SETTLE_S", 0):
+            samples, failed = tf.fresh_install(1, lambda *_: None)
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(len(failed), 1)
+        self.assertIn("commit: nothing to commit", failed[0])
+        self.assertIsNotNone(samples[0]["install"])
+        self.assertIsNotNone(samples[0]["service up"])
+        self.assertFalse(samples[0]["reached done"])
+        f = timing.figures(samples, failed, 150_000, None, tf.FRESH)
+        self.assertEqual(f["reached done"], {"yes": 0, "of": 1})
+        self.assertEqual(f["total"]["never"], 1)        # the figure it never reached counts as the slowest
+
     def test_an_idle_hour_has_the_lists_read_and_the_load_beside_the_programs(self):
-        idle = {"seconds": 60, "bytes": 0, "turns": 0, "programs": {}, "from": {}, "store": {"reads": 4, "saves": 1},
-                "load": [3.0, 5.5]}
+        idle = {"seconds": 60, "bytes": 0, "turns": 0, "programs": {}, "from": {},
+                "store": {"reads": 4, "read bytes": 400, "saves": 1}, "load": [3.0, 5.5]}
         got = timing.per_hour(idle)
-        self.assertEqual(got["store"], {"reads": 240, "saves": 60})
+        self.assertEqual(got["store"], {"reads": 240, "read bytes": 24_000, "saves": 60})
         self.assertEqual(got["load"], [3.0, 5.5])
 
 
