@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CatalogAgent, CatalogModel } from '@shared/types.ts'
 import { everything, machineLabel, spaceName, spacesOf, unreachable } from '@shared/view.ts'
-import { levelName } from '@core/agents.js'
 import { getState, useChat } from './kernel.ts'
 import { openDialog } from './overlay.tsx'
 import { Btn, I, Logo, Row } from './ui.tsx'

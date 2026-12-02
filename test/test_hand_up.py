@@ -199,6 +199,8 @@ class AlertCommand(unittest.TestCase):
         self.tasks["3"] = task(3, "w3")
         self.alert("Pick one database for both", task=["SD-1", "SD-2"], wait=["w1", "w2"])
         self.alert("Something else", task=["SD-3"], wait=["w3"])
+        # the sibling's own permission prompt pauses its wait (wait_record: outcome person); it comes back with its hand-up
+        self.tasks["2"]["wait"]["outcome"] = paused = {"how": "person", "at": 2000}
         whole = FakeStore(list(self.tasks.values()))
 
         @contextlib.contextmanager
@@ -210,7 +212,28 @@ class AlertCommand(unittest.TestCase):
             self.alert(task=["SD-1"], wait=["w1"], settled=True)
         self.assertIn("settled", self.tasks["1"]["wait"]["up"])
         self.assertIn("settled", self.tasks["2"]["wait"]["up"], "the sibling the caller didn't name")
+        self.assertEqual(self.tasks["2"]["wait"]["outcome"], paused, "its prompt stays the person's")
         self.assertNotIn("settled", self.tasks["3"]["wait"]["up"], "another question stays up")
+        self.assertEqual(self.said[-1][0], {"settled": ["SD-1", "SD-2"]})
+
+    def test_settled_by_its_question_takes_it_back_in_every_task_list_that_holds_it(self):
+        """#883's follow-up: alert without --folder hands one question up over tasks of two lists (each by its prefix);
+        taking it back by the task that asked finds the other list's task by its own record, in that list's lock"""
+        self.alert("Pick one database for both", task=["SD-1", "SD-2"], wait=["w1", "w2"])
+        lists = {"/a": FakeStore([self.tasks["1"]]), "/b": FakeStore([self.tasks["2"]])}
+
+        @contextlib.contextmanager
+        def by_folder(args, write=True, wait=None):
+            s = lists[args.folder or "/a"]
+            self.stores.append(s)
+            yield s
+
+        with mock.patch.object(commands, "open_store", by_folder), \
+                mock.patch.object(commands, "store_files", lambda: ["a.json", "b.json"]), \
+                mock.patch.object(commands, "read_list", lambda p: {"folder": "/" + p[0], "tasks": lists["/" + p[0]].data["tasks"]}):
+            self.alert(task=["SD-1"], wait=["w1"], settled=True)
+        self.assertIn("settled", self.tasks["2"]["wait"]["up"], "the other list's task")
+        self.assertTrue(lists["/b"].dirty, "written in its own list")
         self.assertEqual(self.said[-1][0], {"settled": ["SD-1", "SD-2"]})
 
     def test_wait_choice_or_settled_need_a_task(self):

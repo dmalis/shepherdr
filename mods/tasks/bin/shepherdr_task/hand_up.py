@@ -98,28 +98,28 @@ def mark(tasks, alert_id, what, why="", choices=(), wait=None, at=None, lead=Non
 
 
 def holding(tasks, wait):
-    """The tasks whose open wait holds the question --wait names (by its lead, or a wait's own id) unsettled: read off
-    their own records, whatever else holds each task now. None named: none."""
+    """The tasks whose record holds the question --wait names (by its lead, or a wait's own id) unsettled, whatever
+    else holds each task now (#883's follow-up). None named: none."""
     waits = waits_of(wait)
-    return [t for t in tasks if waits and _up(t, waits)]
+    return [t for t in tasks if waits and isinstance(t, dict) and _up(t, waits)]
 
 
 def _up(t, waits):
-    """t's open wait's hand-up, unsettled, when it is the question waits names (None: any), else None"""
-    w = wait_record.open_wait(t)
-    up = w.get("up") if w else None
+    """t's wait's hand-up, unsettled, when it is the question waits names, also while that wait is closed (a prompt of
+    the agent's own pauses it with outcome person, and it comes back with its hand-up: #883's follow-up); with none
+    named (None), its open wait's"""
+    w = t.get("wait") if isinstance(t.get("wait"), dict) and t["wait"].get("id") else None
+    up = w.get("up") if w and (waits or not w.get("outcome")) else None
     return up if isinstance(up, dict) and not up.get("settled") and (waits is None or w["id"] in waits or up.get("lead") in waits) else None
 
 
 def settle(tasks, at=None, wait=None):
-    """Take back the hand-up of these tasks' open waits (only the ones named, when --wait names any: an old card never
+    """Take back the hand-up of these tasks' waits (only the ones named, when --wait names any: an old card never
     settles a newer question; a wait named by its own id or by its question's lead). Returns the ids settled."""
-    at = at or now()
-    waits = waits_of(wait)
-    out = []
+    waits, out = waits_of(wait), []
     for t in tasks:
         up = _up(t, waits)
         if up:
-            up["settled"] = at
+            up["settled"] = at or now()
             out.append(t["wait"]["id"])
     return out

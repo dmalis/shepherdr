@@ -1293,19 +1293,21 @@ def keep_decision(s, t, head, base, at_point, how, words, by, wid, checks_seen, 
     s.dirty = True
 
 
-def answered_again(t, wid, how, name):
+def answered_again(args, t, name):
     """#883's follow-up: `answer --wait <wid> --land <how>` on a wait answered already, judged by the decision saved on
-    it. The same choice -> (its --land word, the words saying so): a success that sends and decides nothing again (the
-    person's card retries what came after it: its hand-up taken back). Another choice: Fail naming the one saved, so a
-    stale card never reports success. None: no decision of this wait's saved (answered another way)."""
-    d = t.get("landing_decision") if isinstance(t.get("landing_decision"), dict) else None
-    saved, asked = (d or {}).get("answer"), ANSWER_OF.get(str(how or "").strip().lower())
-    if not d or d.get("wait") != wid or saved not in ANSWERS:
-        return None
+    it. The same choice: said as a success that sends and decides nothing again (the person's card retries what came
+    after it: its hand-up taken back), True. Another choice: Fail naming the one saved, so a stale card never reports
+    success. False: no decision of this wait's saved (answered another way, or not yet)."""
+    d, how = t.get("landing_decision") if isinstance(t.get("landing_decision"), dict) else {}, getattr(args, "land", None)
+    saved, asked = d.get("answer"), ANSWER_OF.get(str(how or "").strip().lower())
+    if how is None or d.get("wait") != args.wait or saved not in ANSWERS:
+        return False
     if asked != saved:
-        raise Fail(f"That wait on {name} is answered already with “{ANSWERS[saved]}”, so "
-                   f"“{ANSWERS.get(asked, how)}” wasn’t saved. Nothing was sent again.")
-    return saved.replace("_", "-"), f"{name}: wait {wid} is answered already with “{ANSWERS[saved]}”: nothing was sent or decided again."
+        raise Fail(f"That wait on {name} is answered already with “{ANSWERS[saved]}”, so “{ANSWERS.get(asked, how)}” wasn’t saved. Nothing was sent again.")
+    from .output import say
+    say(args, {"wait": args.wait, "how": "answered", "sent": False, "already": True, "land": saved.replace("_", "-")},
+        f"{name}: wait {args.wait} is answered already with “{ANSWERS[saved]}”: nothing was sent or decided again.")
+    return True
 
 
 def answer(s, t, wid, how, words, by):

@@ -11,7 +11,6 @@ import { homedir } from "node:os";
 import { sendBody, messageBody, feedbackLine, refusal, reactionLine, mentionedIn, taskTag, inFront, NOT_TYPED } from "../core/send.js";
 import { askingWords, WAITS_ANSWER } from "../core/asking.js";
 import { kindOf } from "../core/chat-reader.js";
-import { WORDS } from "../core/chat-view.js";
 import { settle } from "../core/pending.js";
 import * as SCREENS_ from "../core/screens.js";
 const SCREENS = SCREENS_ as any;

@@ -11,7 +11,7 @@ from .agents import detail, fit, LINE_MAX, live_agents, STATUSES
 from .base import Fail, now, own_core_check, run, STORE
 from .launch import caller_labels
 from .output import minutes, say, view
-from .store import Busy, open_store, queue_progress
+from .store import Busy, open_store, queue_progress, read_list, store_files
 
 
 def parse_left(text):
@@ -209,25 +209,27 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
 
 def hand_up_settle(args, refs):
     """--task … --settled [--wait <id>]: the hand-up taken back; the wait is Shepherdr's again (hand_up.py). With
-    --wait only that wait: a newer question on the task stays handed up. #883's follow-up: with --wait, also every
-    other task in the named task's list whose own record holds that question (hand_up.holding), in the same lock: one
-    question over several tasks is taken back whole, never only on the tasks a caller read off a screen (Needs you
-    lists a task under its own prompt instead)."""
+    --wait only that wait: a newer question on the task stays handed up. #883's follow-up: with --wait, also every task
+    whose own record holds that question (hand_up.holding), in the named task's list and in any other (alert without
+    --folder hands up across lists), each in its list's lock: one question is taken back whole, never only on the
+    tasks a caller read off a screen (Needs you lists a task under its own prompt instead)."""
     from . import hand_up
     wait = getattr(args, "wait", None)
     done, named = [], []
-    for one in refs:
+    # the other lists holding it, read first; each is read again in its lock (one settled already holds nothing then)
+    others = [d["folder"] for d in map(read_list, store_files() if wait else []) if d and hand_up.holding(d.get("tasks") or [], wait)]
+    for one, folder in [(r, args.folder) for r in refs] + [(None, f) for f in others]:
         try:
-            with open_store(argparse.Namespace(folder=args.folder, id=one), wait=STATUS_WAIT) as s:
-                t = s.find(one)
-                named.append(s.ref(t))
-                for x in [t, *(hand_up.holding(s.data.get("tasks") or [], wait) if wait else [])]:
+            with open_store(argparse.Namespace(folder=folder, id=one), wait=STATUS_WAIT) as s:
+                t = s.find(one) if one else None
+                named += [s.ref(t)] if t else []
+                for x in [*([t] if t else []), *hand_up.holding(s.data.get("tasks") or [], wait)]:
                     if s.ref(x) not in done and hand_up.settle([x], wait=wait):
                         done.append(s.ref(x))
                         s.dirty = True
         except Busy:
             # dmalis/shepherdr#599: only this task's change is refused; the ones before it are saved
-            raise Fail(f"Not saved: busy, try again. {one}'s task list is busy right now, so {one} wasn't taken back"
+            raise Fail(f"Not saved: busy, try again. {one or 'Another'}'s task list is busy right now, so {one or 'a task there'} wasn't taken back"
                        + (f"; {', '.join(done)} {'was' if len(done) == 1 else 'were'} taken back already" if done else "")
                        + ". Try again in a moment.")
     say(args, {"settled": done}, f"Taken back: {', '.join(done)}." if done else f"Nothing handed up on {', '.join(named)}.")

@@ -16,22 +16,6 @@ export type Status = 'need' | 'ready' | 'merging' | 'work' | 'idle' | 'queued' |
 /** A chat's final segment is its role; the task ID may itself contain a machine qualifier. */
 export function taskChatId(chat: string) { const at = chat.lastIndexOf('/'); return at < 0 ? undefined : chat.slice(0, at) }
 
-/** the longest name a space can be given, as Slack's channels */
-export const NAME_MAX = 80
-
-/** a space's name as Slack's channel rules have it: lowercase letters, numbers, hyphens and underscores, no spaces.
- *  What was typed, turned into one ("My Project" → "my-project"); '' when nothing of it is left */
-export function slugify(name: string) {
-  return name
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/-{2,}/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, NAME_MAX)
-    .replace(/-+$/, '')
-}
 
 /** A space: a folder on a machine with a name and its own coordinator, as herdr's spaces. A machine's home space (its
  *  home folder, ~) is a space like any other: renamed, grouped, archived or removed (New space at ~ brings it back);
@@ -347,12 +331,6 @@ export interface TypedAsk {
   yours?: true
 }
 
-/** a landing decision saved on wait `wait`: how it lands (shepherdr-task answer --land's word) */
-export interface Landed {
-  wait: string
-  how: 'merge' | 'follow-up' | 'fix' | 'hold'
-}
-
 /** fork "Needs you 6b": a hand-up, as shepherdr-task keeps it on the wait it is about */
 export interface HandUp {
   /** when it was handed up (ms) */
@@ -438,7 +416,7 @@ export interface Task {
   typedAsk?: TypedAsk
   /** #883's follow-up: its landing decision as saved on its wait (shepherdr-task's landing_decision; service/landing-ask.ts
    *  landedOf): a landing card whose question is still up shows this pick and its Retry (landing-answer.tsx) */
-  landed?: Landed
+  landed?: { wait: string; how: 'merge' | 'follow-up' | 'fix' | 'hold' }
   /** its source keeps wait records and this wait's hasn't landed yet: it stays Shepherdr's, quiet, until it does */
   waitPending?: true | number
   /** 3.2, facts the status is worked out from (web/shared/view.ts), never guessed from a screen: */

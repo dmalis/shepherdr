@@ -210,6 +210,12 @@ def cmd_answer(args):
             # a task's own agents (any task's worker, reviewer or helper) never answer: the Assistant does, or the person
             if me.get("shepherdr.role") != "coordinator" and (me.get("shepherdr.task") or me.get("shepherdr.role") in ("reviewer", "helper")):
                 raise Fail(f"Only {name}'s Assistant answers its waits: ask yours with shepherdr-task ask instead.")
+            # #883's follow-up: a landing answer again (a retry, or a stale card) is judged by the choice saved on this
+            # wait, before whether it could take a new one (Ready, stopped): the same is a success that sends and
+            # decides nothing again, another is refused naming the one saved
+            from .landing import answered_again
+            if answered_again(args, t, name):
+                return
             hidden = wait_record.open_ask(t)
             # feedback 5e26511521: a crash or a usage limit (not the person's Stop) leaves its typed ask answerable: the
             # answer is kept for the task's next agent
@@ -239,15 +245,7 @@ def cmd_answer(args):
                     fix = "shepherdr-task fix" if w.get("kind") == "attention" else "a restart (shepherdr-task resume)"
                     raise Fail(f"{name} doesn't wait on a reply but on {w.get('kind')}: nothing sent. That takes {fix}.")
                 if wait_record.answered(w):
-                    # #883's follow-up: a landing answer again (a retry, or a stale card) is judged by the choice saved
-                    # on this wait: the same one is a success that sends and decides nothing again, another is refused
-                    from .landing import answered_again
-                    again = answered_again(t, args.wait, land, name) if land is not None else None
-                    if not again:
-                        raise Fail(f"That wait on {name} is answered already: nothing sent again.")
-                    saved, words = again
-                    say(args, {"wait": args.wait, "how": "answered", "sent": False, "already": True, "land": saved}, words)
-                    return
+                    raise Fail(f"That wait on {name} is answered already: nothing sent again.")
             notice, want = None, (None, None)
             # dmalis/shepherdr#617: the decision (a round's grant, or the cap's hand-up; Final check the person's) is
             # checked and kept before the wait is answered: a refusal leaves it open and answerable

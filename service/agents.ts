@@ -103,13 +103,6 @@ export class Agents {
     this.onSettings?.();
   }
 
-  private remember(addr: string, t: any, report: AgentReport) {
-    const old = this.reports.get(addr);
-    this.reports.set(addr, { terminalAt: t?.created_ms, at: Date.now(), report: {
-      ...(old && old.terminalAt === t?.created_ms ? old.report : {}), ...report,
-    } });
-  }
-
   /** The person's pinned and recent models (core/agents.js PICKS_FILE), as the window's model menu keeps them here */
   // where it is now: the layout's move can happen while the service runs (paths.ts where()), and the old path is then
   // a link to the new one, which a save writes through (dmalis/shepherdr#599, saves.ts)
