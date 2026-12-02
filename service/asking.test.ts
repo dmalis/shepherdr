@@ -18,6 +18,8 @@ setDefaultTimeout(30_000);
 function world(card: boolean, status = "blocked", refuses = true) {
   const sent: string[] = [], calls: string[] = [];
   let asks = true, refuseNext = 0;
+  /** tests waiting for the n-th message to go in (wentIn): woken by the send itself, never by a clock */
+  const waiting: { n: number; go: () => void }[] = [];
   /** a send that takes this long to go in (hc typing a long message, a busy machine) */
   let slow = 0;
   const t: any = { address: "t1", state: "live", argv: ["codex"], foreground: { name: "codex" }, status: { state: status }, labels: { ...SPACE } };
@@ -31,6 +33,7 @@ function world(card: boolean, status = "blocked", refuses = true) {
       if ((asks && refuses) || (refuseNext > 0 && refuseNext--)) return { code: 1, stdout: "", stderr: JSON.stringify({ error: { kind: "blocked", message: "terminal is blocked" } }) };
       if (slow) await Bun.sleep(slow);
       sent.push(text);
+      for (const w of waiting.filter((x) => sent.length >= x.n)) w.go();
       return { code: 0, stdout: "{}", stderr: "" };
     },
   };
@@ -44,7 +47,14 @@ function world(card: boolean, status = "blocked", refuses = true) {
   compat.noteSend = (_a: string, s: { cid: string }) => noted.push(s.cid);
   /** answered: its turn goes on (working), or the answer ended it (idle) */
   const answer = (then = "working") => { asks = false; open = []; t.status = { state: then }; };
-  return { hub, compat, sent, calls, noted, answer, t, refuse: (n: number) => { refuseNext = n; }, slowly: (ms: number) => { slow = ms; } };
+  /** resolves once n messages went in: the event a test means, however slow the machine or its disk. It only fails
+   *  (naming what went in) when they never do. */
+  const wentIn = (n: number, limit = 20_000) => new Promise<void>((done, fail) => {
+    if (sent.length >= n) return done();
+    const timer = setTimeout(() => fail(new Error(`${n} messages should have gone in, only ${JSON.stringify(sent)} did`)), limit);
+    waiting.push({ n, go: () => { clearTimeout(timer); done(); } });
+  });
+  return { hub, compat, sent, calls, noted, answer, t, wentIn, refuse: (n: number) => { refuseNext = n; }, slowly: (ms: number) => { slow = ms; } };
 }
 
 beforeEach(() => { forgetAll(); forgetHeld(true); });
@@ -136,11 +146,15 @@ test("a card open while it says working: no send goes, Ctrl+Enter's and Send now
 
 test("one sent right after the answer never overtakes one that waited for it", async () => {
   const w = world(true);
+  // each send takes a while to go in (a busy machine, a slow disk): the order and the wait hold whatever the clock does
+  w.slowly(700);
   await act(w.hub, { type: "send", chat: "p:sp1", text: "A", cid: "asking-o1" }, w.compat);
   w.answer();
   // before the held line's next look
   expect(await act(w.hub, { type: "send", chat: "p:sp1", text: "B", cid: "asking-o2" }, w.compat)).toMatchObject({ waitsFor: WAITS_ANSWER });
-  await tick();
+  // the held line takes two looks before A goes (one at the question's end, one to send) and B follows it in the same
+  // pass: wait for both to have gone in, not for a time that fits those looks only on a quick machine
+  await w.wentIn(2);
   expect(w.sent).toEqual(["A", "B"]);
 });
 
