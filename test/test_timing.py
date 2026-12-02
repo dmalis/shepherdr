@@ -67,6 +67,20 @@ class Figures(unittest.TestCase):
         self.assertEqual(f["current"], {"yes": 1, "of": 2, "never": 1})
 
 
+class Report(unittest.TestCase):
+    def test_a_report_with_a_size_a_count_and_a_timeout_prints(self):
+        import contextlib
+        import io
+        samples = [{"seen": 10.0, "prompt chars": 3005, "current": True, "turns": 2, "load": 1.0},
+                   {"seen": None, "prompt chars": None, "current": False, "turns": 1, "load": 1.2}]
+        rep = {"runs": 2, "cores": 4, "flows": {"review": timing.figures(samples, ["failed: x"], 1000)}}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            timing.print_flows(rep)
+        self.assertIn("prompt chars", out.getvalue())
+        self.assertIn(">1000", out.getvalue())
+
+
 class StandInAgent(unittest.TestCase):
     """What the stand-in counts as one agent turn: one message typed in, as hc send types it."""
 

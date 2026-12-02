@@ -248,6 +248,12 @@ def per_hour(idle):
     return out
 
 
+def line(v):
+    """A figure's p50 / p95 / max and its count (a size has no max)."""
+    return (f"{v['p50']!s:>9} {v['p95']!s:>9} {v.get('max', '')!s:>9}   n={v['n']}"
+            + (f" never={v['never']}" if v.get("never") else ""))
+
+
 def print_flows(rep):
     print(f"The flows, ms from the change (p50 / p95 / max; never: didn't come within the limit), {rep['runs']} runs each; "
           f"load: the 1-minute load average as each sample ended, on {rep.get('cores')} cores")
@@ -257,7 +263,7 @@ def print_flows(rep):
             if k in ("samples", "failed"):
                 continue
             if "p50" in v:
-                print(f"    {k:18} {v['p50']!s:>9} {v['p95']!s:>9} {v['max']!s:>9}   n={v['n']}" + (f" never={v['never']}" if v["never"] else ""))
+                print(f"    {k:18} {line(v)}")
             else:
                 print(f"    {k:18} {v}")
     for label, idle in (("idle", rep.get("idle")), ("idle, big list", (rep.get("big") or {}).get("idle"))):
@@ -269,7 +275,7 @@ def print_flows(rep):
         for name, f in rep["big"]["flows"].items():
             for k, v in f.items():
                 if isinstance(v, dict) and "p50" in v:
-                    print(f"    {name}, {k:14} {v['p50']!s:>9} {v['p95']!s:>9} {v['max']!s:>9}   n={v['n']}")
+                    print(f"    {name}, {k:14} {line(v)}")
 
 
 def main(argv=None):
@@ -293,10 +299,10 @@ def main(argv=None):
             print(f"No flow {unknown}: {list(timing_flows.FLOWS)}", file=sys.stderr)
             return 1
         rep = flows_report(names, a.runs, a.idle, not a.no_big, say=lambda s: print(s, flush=True))
-        print_flows(rep)
-        if a.json:
+        if a.json:     # first: a report that can't print is still kept
             with open(a.json, "w") as out:
                 json.dump(rep, out, indent=1)
+        print_flows(rep)
         return 0
     if a.cmd == "bridge":
         if not chrome():

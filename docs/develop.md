@@ -127,9 +127,11 @@ row 1, keeps the baseline). Test fixtures only; nothing in the product reads the
   answer, prompt, review, check, settings change, reconnect, restart; a name with a space takes a dash, `task-start`)
   on one throwaway real service (`Service()` above, so your real HOME), with this checkout's built web app in a
   headless Chrome. Build it first (`bun run build`); it needs a Chrome, as the bridge does. For each flow: p50, p95
-  and max in ms from the change to the frame the web app drew it in ("seen"), to the message reaching a page's socket
-  ("on the socket") and to what the agent has ("received"), and the agent turns it cost (each brief started and each
-  message typed in). An attempt that never came counts as the slowest: a percentile that lands on one reads ">150000".
+  and max in ms from the change to the first frame that shows it ("seen": a look at the page itself, such as a task
+  row's status or the Proof switch, checked on every frame), to the message reaching a page's socket ("on the
+  socket") and to what the agent has ("received"). Also the agent turns it cost: each brief started and each message
+  typed in, matched to the flow's task, and counted at the end so a late one still counts. An attempt that never came,
+  or failed partway, counts as the slowest: a percentile that lands on one reads ">150000".
   Then the idle count: the programs started per hour, the page's bytes per hour and agent turns, with the page open
   and with none, each with what started it and the page's messages by type. Then, unless `--no-big`, the same with a
   220-task, 1 MB task list loaded. About 75 minutes for 10 runs. Each sample keeps the machine's 1-minute load
@@ -138,12 +140,13 @@ row 1, keeps the baseline). Test fixtures only; nothing in the product reads the
   SQLite store (`test/timing_store.py`) read four ways, each from a commit to a headless Chrome's render: a fresh
   shepherdr-task process as installed (its package compiled on each start, as the installed one keeps no bytecode),
   the same with its bytecode made first, a Python that imports only sqlite3, and bun:sqlite in the service's process.
-  Then the rule's verdict on the first (the bridge stays when its p95 is within 250 ms). Needs a Chrome:
+  Then the rule on the first (the bridge stays when its p95 is within 250 ms), which decides only when run on the
+  machine that serves the web app. Needs a Chrome:
   agent-browser's, one on PATH, or `SHEPHERDR_TEST_CHROME`.
 - Its parts: `test/timing_flows.py` (the rig and each flow), `test/timing_agent.py` (a stand-in agent run under the
   name `claude` in the throwaway core's terminals: it reports its status as Claude Code does, logs what reaches it,
   keeps a session log as Claude Code does in the rig's own `CLAUDE_CONFIG_DIR`, and runs commands from inside its
-  terminal), `test/timing_screen.ts` (the web app in Chrome, timing each message to the frame after it),
+  terminal), `test/timing_screen.ts` (the web app in Chrome, with the Tasks pane open, and its looks),
   `test/timing_page.ts` (a page on the service's WebSocket, which applies patches as the app does),
   `test/timing_bridge.ts`. `cd test && python3 -m unittest test_timing` checks them; `bunx tsc` type-checks the
   TypeScript ones.
