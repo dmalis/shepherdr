@@ -15,16 +15,6 @@ export const READ_LISTS = SH + 'cd "${SHEPHERDR_TASK_STORE:-$SHEP_TASKS}" 2>/dev
 
 export const isTaskList = (d) => !!d && typeof d === "object" && !Array.isArray(d) && typeof d.folder === "string" && Array.isArray(d.tasks);
 
-// One of READ_LISTS's files by its name (".autopilot.json": that machine's Autopilot), parsed; null when it isn't there.
-export function fileIn(stdout, name) {
-  for (const x of (stdout ?? "").split("\n@@shepherdr-task-list@@\n")) {
-    const nl = x.indexOf("\n");
-    if (x.slice(0, nl) !== name) continue;
-    try { return JSON.parse(x.slice(nl + 1)); } catch { return null; }
-  }
-  return null;
-}
-
 // ---- the window's panels (#1175) ----------------------------------------------------------------------------------
 // Herdr caps an exec's output at 8 MiB and the window's script runtime stops ("interrupted") on a big string: a busy
 // machine's lists (hundreds of archived tasks, each with its whole prompt) left the Tasks panel empty with no word.

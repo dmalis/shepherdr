@@ -25,7 +25,6 @@ export const GROUP_ROWS: [TaskGroup, AppliesRow['id'][]][] = [
   ['landing', ['merge', 'main_breaks', 'ask_first', 'ban_risk', 'vision_changes']],
   ['telling', ['ask_after', 'daily_note']],
 ]
-export const groupOf = (id: AppliesRow['id']): TaskGroup => GROUP_ROWS.find(([, ids]) => ids.includes(id))?.[0] ?? 'working'
 
 /** rows in the order of their groups and each group's list; empty groups left out */
 export function grouped<T extends { id: AppliesRow['id'] }>(rows: T[]): [TaskGroup, T[]][] {

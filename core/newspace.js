@@ -37,9 +37,6 @@ export const SHOWN = 5;
 export const NEW_REPO = [["init", "-q", "--initial-branch=main"],
   ["-c", "user.useConfigOnly=false", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "First commit"]];
 
-// A folder's subfolders, hidden ones left out, sorted (sh -c SUBFOLDERS x <dir>).
-export const SUBFOLDERS = 'cd "$1" 2>/dev/null || exit 1; for d in */; do [ -d "$d" ] && printf "%s\\n" "${d%/}"; done; true';
-
 // Folders as their repo's top folder (sh -c REPO_TOPS x <paths…>), one per line.
 export const REPO_TOPS = 'for d; do [ -d "$d" ] || continue; git -C "$d" rev-parse --show-toplevel 2>/dev/null || echo "$d"; done';
 

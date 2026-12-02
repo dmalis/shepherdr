@@ -5,7 +5,7 @@ import os
 import shlex
 import sys
 
-from . import after_merge, brief_rounds, ghbudget, issue_link, merge_guard, pr_body_file, proof_hold, stack, triage_fix
+from . import after_merge, brief_rounds, ghbudget, issue_link, merge_guard, pr_body_file, pre_ready, proof_hold, stack, triage_fix
 from .agent_state import back_to_work
 from .agents import clear_stopped, fit, job_names, live_agents, own_jobs, ready_turns, summary_length, SUMMARY_MAX
 from .base import Fail, git, now, own_core_check
@@ -230,13 +230,17 @@ def cmd_ready(args):
             # feedback a76d11cd87: a repo that requires it refuses a pull request naming no issue, before anything is pushed
             unlinked = None if collides or unmoved or holds or merged_pr or (t.get("start") and in_base(s, t)) else \
                 issue_link.refusal(s, t, github(s), shlex.quote(s.loc["folder"]), gh)
+            # dmalis/shepherdr#897: the repo's own pre-ready checks (its code-size ceiling, its first screen's budget), the
+            # ones GitHub runs on the pull request: told here, before any review round is spent on code that must change
+            sized = None if collides or unmoved or holds or unlinked or merged_pr or not t.get("start") or in_base(s, t) \
+                else pre_ready.refusal(s, t, wt)
             if unlinked:
                 # A4 round 5: refused for naming no issue, it keeps the description it had (which may be what named it)
                 for k in ("pr_title", "pr_title_new", "pr_body", "pr_body_new", "pr_draft"):
                     t.pop(k, None)
                 t.update(words_before)
         else:
-            collides = unmoved = holds = unlinked = undo_issues = None
+            collides = unmoved = holds = unlinked = sized = undo_issues = None
             if getattr(args, "pr", None):
                 if not wt:
                     raise Fail("--pr is for tasks in a worktree; this one works in the folder itself.")
@@ -263,7 +267,7 @@ def cmd_ready(args):
         # dmalis/shepherdr#678: its --proof, for its reviewer's packet, refused too; #882: and for its landing decision
         from .review_proof import remember
         remember(s, t, getattr(args, "proof", None))
-        refused = unmoved or collides or holds or unlinked or vision.ready_refusal(
+        refused = unmoved or collides or holds or unlinked or sized or vision.ready_refusal(
             s, t, getattr(args, "vision", None), own_path(), shlex.quote(s.loc["folder"])) or (
             review_records.refusal(s, t, wt, review_refusal, carried_over) if review_records.on(t) else review_refusal(s, t, wt)
         ) or landing.merge_at_ready(s, t, carried_over)   # dmalis/shepherdr#882: Merge is Your Assistant decides
