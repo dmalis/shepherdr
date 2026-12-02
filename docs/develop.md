@@ -125,7 +125,8 @@ row 1, keeps the baseline). Test fixtures only; nothing in the product reads the
 
 - `python3 test/timing.py flows [FLOW ...] [--runs N] [--idle S] [--no-big] [--json FILE]` (`--idle 0`: no idle
   count, to rerun only the flows a change touched): the flows (task start,
-  answer, prompt, review, check, settings change, reconnect, restart; a name with a space takes a dash, `task-start`)
+  answer, prompt, review, check, settings change, reconnect, restart, task completes, pause everything, review rounds; a
+  name with a space takes a dash, `task-start`)
   on one throwaway real service (`Service()` above, so your real HOME), with this checkout's built web app in a
   headless Chrome. Build it first (`bun run build`); it needs a Chrome, as the bridge does. For each flow: p50, p95
   and max in ms from the change to the first frame that shows it ("seen": a look at the page itself, such as a task
@@ -139,10 +140,41 @@ row 1, keeps the baseline). Test fixtures only; nothing in the product reads the
   figure is "unmeasured" (left out and counted apart, never a slow screen), and the page's and the agent's figures
   of that attempt stay. "screen after socket" is each change's own pair (its frame minus its message), never two
   separately ranked p95s subtracted.
-  Then the idle count: the programs started per hour, the page's bytes per hour and agent turns, with the page open
-  and with none, each with what started it and the page's messages by type. Then, unless `--no-big`, the same with a
-  220-task, 1 MB task list loaded. About 75 minutes for 10 runs. Each sample keeps the machine's 1-minute load
+  "Pause everything" holds three agents in a turn for longer than a task counts as just started (95 s), then runs the
+  commands and times, beside the commands, when every row of the web app says Paused. Then the idle count, on
+  rigs of their own that no flow has used, so the tasks at work are the ones it names (none, none, one): the programs
+  started per hour, the page's bytes per hour and agent turns, with the page open and with none, then with one task at
+  work, each with what started it, the page's messages by type, the task lists read and saved and the bytes the reads
+  opened (the kernel's count, inotify, task lists only: a read the service makes in its own process shows only there)
+  and the load at its start and end. "Bytes" is the one page's socket traffic, so none with no page; the read bytes are
+  what the opens could read, and what a machine's list read puts on the wire is the `store` report's transfer figures,
+  with the service's own list reads (programs) counted here beside it. Then, unless `--no-big`, the same with a 220-task, 1 MB task list loaded. About 75 minutes
+  for 10 runs. Each sample keeps the machine's 1-minute load
   average: run it when the machine is quiet (other agents at rest), or a busy machine's spread reads as Shepherdr's.
+- `python3 test/timing.py fresh [--runs N] [--json FILE]`: a fresh install (`install.sh --root <scratch> --yes
+  --no-hooks`, never the real home), its service started from that folder, and a task taken the whole way (added,
+  started, committed, `ready`, its checks pass, merged, done): the install's time, the service up, and each step's own
+  wait. One install per run, so a few minutes for 5. Every attempted install is a sample: one that fails after the
+  install keeps the steps it measured, the figures it never reached read as the slowest, and "reached done" says how
+  many got there.
+- `python3 test/timing.py store [--runs N] [--json FILE]`: the task store on a 220-task, 1 MB list and on the largest
+  real list (634 tasks, 8.7 MB, dmalis/shepherdr#820), in a throwaway home with no core or service: the cold read
+  (the file dropped from the page cache first; "no sample" on tmpfs) and the warm one, in the store's own code and
+  through `show` and `list`; the one-task save (a whole-file rewrite) in the store's code and through `edit`; and a
+  save and a read while a second writer saves back to back (the worst case, which no scheduler is), with the share of time
+  the list's lock was held by that writer alone. Then, on a throwaway service, the real scheduler beside each list with
+  three tasks at work (it skips a list with none): the lock's held share over 45 s with nothing else running, the
+  lists read and saved and the programs started in that time, and `show` and `edit` of an active task as it runs. Also what
+  the service's own list read (core/tasklists.js's program) puts on the wire for a first read, a read when nothing changed
+  and one when a task changed. Every attempt is kept in the JSON, failures too, with its outcome and the load it ended in. The Storage choice (rebuild.md) waits on these.
+- `python3 test/timing.py idle [--seconds N] [--json FILE]` (default 600 s per case, about an hour in all): the idle count on
+  a 1 MB list and on the largest real one, with a tap on the service's link to herdr-core (`test/timing_tap.py`: the
+  service starts it as its `hc`, it runs the real `hc connect` and counts each list-read poll in whole frames, both ways).
+  Each case reports the window's own sums (polls, bytes sent, bytes answered, by machine) and the hour scaled from them;
+  a rig made without `tap=True` says "no sample". The tap adds one program to the link, so only this run uses it.
+- `python3 test/timing.py thin [--runs N] [--json FILE]`: a command's start through a thin client (one line over a
+  Unix socket to a stand-in owner: Python with the standard library only, and a Bun script) beside `shepherdr-task`'s
+  `where`, `show` and `list` today, and the interpreters' own floors.
 - `python3 test/timing.py bridge [--runs N] [--json FILE]`: the conversation store's bridge measurement, a scratch
   SQLite store (`test/timing_store.py`) read four ways, each from a commit to a headless Chrome's render: a fresh
   shepherdr-task process as installed (its package compiled on each start, as the installed one keeps no bytecode),
@@ -155,7 +187,8 @@ row 1, keeps the baseline). Test fixtures only; nothing in the product reads the
   keeps a session log as Claude Code does in the rig's own `CLAUDE_CONFIG_DIR`, and runs commands from inside its
   terminal), `test/timing_screen.ts` (the web app in Chrome, with the Tasks pane open, and its looks),
   `test/timing_page.ts` (a page on the service's WebSocket, which applies patches as the app does),
-  `test/timing_bridge.ts`. `cd test && python3 -m unittest test_timing` checks them; `bunx tsc` type-checks the
+  `test/timing_bridge.ts`, `test/timing_tasks.py` (the store and thin-client measurements, and the big list's
+  fixture), `test/timing_transfer.ts` (the service's own list read, every call and both directions counted), `test/timing_tap.py` (the link's byte count). `cd test && python3 -m unittest test_timing` checks them; `bunx tsc` type-checks the
   TypeScript ones.
 - What it leaves out: the person's own shell start (the rig sets `SHELL=/bin/sh`), a real agent's thinking time,
   and other machines: a figure from one machine is not another's, and the bridge's rule decides on the machine that

@@ -13,12 +13,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import types
 import unittest
 from unittest import mock
 
 import timing
 import timing_store
 import timing_agent
+import timing_tasks
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -458,6 +461,313 @@ class BridgeEndToEnd(unittest.TestCase):
                     self.assertLessEqual(r["woken"], r["read"])
                     self.assertLessEqual(r["read"], r["sent"])
                     self.assertLess(r["sent"], r["rendered"])
+
+
+class StandInInterrupt(unittest.TestCase):
+    """The person's Stop reaches a stand-in as a lone Escape (hc interrupt): it notes an interrupt and rests."""
+
+    def test_a_lone_escape_is_an_interrupt_and_no_message(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        master, slave = __import__("pty").openpty()
+        p = subprocess.Popen([sys.executable, os.path.join(ROOT, "test", "timing_agent.py"), d], stdin=slave,
+                             stdout=slave, stderr=subprocess.DEVNULL, env={**os.environ, "HC_TERMINAL_ID": "t9"})
+        self.addCleanup(p.kill)
+        log = os.path.join(d, "t9.jsonl")
+        deadline = time.time() + 20
+        while not os.path.exists(log) and time.time() < deadline:
+            time.sleep(0.05)
+        os.write(master, b"\x1b")
+        events = []
+        while time.time() < deadline and "interrupt" not in [e["ev"] for e in events]:
+            time.sleep(0.05)
+            with open(log) as f:
+                events = [json.loads(x) for x in f if x.strip()]
+        self.assertEqual([e["ev"] for e in events], ["start", "interrupt"])    # no "input": Escape is not a message
+
+
+class StoreFixtures(unittest.TestCase):
+    def test_a_list_is_made_as_big_as_asked_and_stays_a_list(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "list.json")
+        with open(path, "w") as f:
+            json.dump({"tasks": [{"id": 1, "title": "One", "state": "todo", "created": 5}], "next": 2}, f)
+        size = timing_tasks.inflate(path, 50, 200_000)
+        with open(path) as f:
+            got = json.load(f)
+        self.assertEqual(len(got["tasks"]), 51)                 # the task it had, and 50 done ones after it
+        self.assertEqual((got["tasks"][0]["id"], got["tasks"][0]["state"]), (1, "todo"))
+        self.assertEqual(got["next"], 52)
+        self.assertEqual({t["state"] for t in got["tasks"][1:]}, {"done"})
+        for t in got["tasks"][1:]:          # settled, with a history of their own: nothing for the scheduler to end or tidy
+            self.assertTrue(t["ended_at"] > t["done_at"] > t["created"])
+            self.assertNotIn("worktree", t)
+            self.assertNotIn("agents", t)
+        self.assertEqual([t["id"] for t in got["tasks"]], list(range(1, 52)))
+        self.assertTrue(190_000 < size < 210_000, size)      # about what was asked
+        self.assertEqual(os.path.getsize(path), size)
+
+    def test_a_summary_is_nearest_rank_and_a_command_that_failed_is_no_fast_one(self):
+        self.assertEqual(timing_tasks.summary([10, 30, 20, None]),
+                         {"n": 3, "p50": 20, "p95": 30, "max": 30, "samples": [[10, None], [30, None], [20, None]]})
+        self.assertEqual(timing_tasks.summary([]), {"n": 0, "no sample": True})
+        self.assertEqual(timing_tasks.summary([None]), {"n": 0, "no sample": True})
+        with mock.patch("os.getloadavg", return_value=(2.5, 0, 0)):
+            vals, failed, loads, tries = timing_tasks.timed_each(3, mock.Mock(side_effect=[5.0, RuntimeError("no"), 7.0]))
+        self.assertEqual((vals, failed, loads), ([5.0, 7.0], 1, [2.5, 2.5]))
+        self.assertEqual(tries, [[5.0, "ok", 2.5], [None, "RuntimeError: no", 2.5], [7.0, "ok", 2.5]])   # each attempt
+
+    @unittest.skipUnless(shutil.which("bun"), "bun runs the service's own reader out of core/tasklists.js")
+    def test_the_service_reads_a_list_in_a_marker_when_nothing_changed_and_the_request_is_counted_too(self):
+        home = timing_tasks.Home()
+        self.addCleanup(home.close)
+        home.make(30, 150_000)
+        got = timing_tasks.transfer(home)
+        self.assertGreater(got["first read"]["response"], 100_000)        # the whole list, once
+        self.assertLess(got["nothing changed"]["response"], 1000)          # a marker
+        self.assertLess(got["one task changed"]["response"], 20_000)       # the changed task, the rest by their hashes
+        # a poll carries the script and the tasks it has, whatever came back: the request is the bigger side
+        self.assertGreater(got["nothing changed"]["request"], 10 * got["nothing changed"]["response"])
+        for step in got.values():
+            self.assertEqual(step["request"], sum(c["request"] for c in step["calls"]))      # every call counted
+
+    def test_a_summary_is_nearest_rank_and_a_command_that_failed_is_no_fast_one(self):
+        self.assertEqual(timing_tasks.summary([10, 30, 20, None]),
+                         {"n": 3, "p50": 20, "p95": 30, "max": 30, "samples": [[10, None], [30, None], [20, None]]})
+        self.assertEqual(timing_tasks.summary([]), {"n": 0, "no sample": True})
+        self.assertEqual(timing_tasks.summary([None]), {"n": 0, "no sample": True})
+        with mock.patch("os.getloadavg", return_value=(2.5, 0, 0)):
+            vals, failed, loads, tries = timing_tasks.timed_each(3, mock.Mock(side_effect=[5.0, RuntimeError("no"), 7.0]))
+        self.assertEqual((vals, failed, loads), ([5.0, 7.0], 1, [2.5, 2.5]))
+        self.assertEqual(tries, [[5.0, "ok", 2.5], [None, "RuntimeError: no", 2.5], [7.0, "ok", 2.5]])   # each attempt
+
+    def test_every_run_keeps_its_figure_and_the_load_it_ended_in(self):
+        got = timing_tasks.summary([10.0, 30.0], [1.5, 9.0])
+        self.assertEqual(got["samples"], [[10.0, 1.5], [30.0, 9.0]])
+
+    def test_the_lock_watch_sees_a_held_lock_and_a_free_one(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        lock = os.path.join(d, ".l.lock")
+        with timing_tasks.LockWatch(lock) as free:
+            time.sleep(0.3)
+        self.assertEqual(free.share(), 0.0)
+        import fcntl
+        with open(lock, "a") as held_by, timing_tasks.LockWatch(lock) as held:
+            fcntl.flock(held_by, fcntl.LOCK_EX)
+            time.sleep(0.3)
+        self.assertEqual(held.share(), 100.0)
+
+
+class StoreWatching(unittest.TestCase):
+    def _watch(self):
+        import timing_flows as tf
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        watch = tf.StoreWatch(d)
+        self.addCleanup(setattr, watch, "stop", True)
+        return tf, d, watch
+
+    def _write(self, d, name, data):
+        tmp = os.path.join(d, name + ".1.tmp")
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, os.path.join(d, name))
+
+    def test_a_task_list_opened_and_one_moved_into_place_are_a_read_and_a_save_never_a_lock_or_a_copy(self):
+        tf, d, watch = self._watch()
+        a = tf.now()
+        self._write(d, "list.json", {"folder": d, "tasks": []})     # made: a save
+        with open(os.path.join(d, ".list.json.lock"), "a"):
+            pass
+        with open(os.path.join(d, "list.json")) as f:
+            size = len(f.read())
+        time.sleep(0.6)
+        self.assertEqual(watch.between(a, tf.now() + 1), {"reads": 1, "read bytes": size, "saves": 1})
+
+    def test_the_store_says_what_a_task_list_is_so_a_dotted_list_counts_and_a_dotted_helper_file_does_not(self):
+        tf, d, watch = self._watch()
+        a = tf.now()
+        self._write(d, ".config-x.json", {"folder": d, "tasks": []})     # a real list: its slug starts with a dot
+        self._write(d, ".seen.json", {"_heard": {}})                     # the scheduler's own file
+        self._write(d, ".scheduler.json", {"pid": 1})
+        for n in (".config-x.json", ".seen.json", ".scheduler.json"):
+            with open(os.path.join(d, n)) as f:
+                f.read()
+        time.sleep(0.6)
+        got = watch.between(a, tf.now() + 1)
+        self.assertEqual((got["reads"], got["saves"]), (1, 1))
+
+
+class WireCount(unittest.TestCase):
+    """timing_tap.py counts the service's list-read polls as they go over its link to herdr-core (whole frames, both ways)."""
+
+    def frame(self, obj, kind=0, channel=0):
+        import timing_tap
+        b = json.dumps(obj).encode()
+        return timing_tap.HEADER.pack(channel, kind, len(b)) + b
+
+    def tap(self):
+        import timing_tap
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        log = os.path.join(d, "tap.jsonl")
+        t = timing_tap.Tap(log)
+        t.feed("up", b'{"id":1,"method":"hello","params":{}}\n')
+        t.feed("down", b'{"id":1,"result":{"framed":true}}\n')
+        return t, log
+
+    def lines(self, log):
+        return [json.loads(x) for x in open(log).read().splitlines()] if os.path.exists(log) else []
+
+    def test_a_poll_is_counted_with_its_whole_request_and_its_whole_answer_even_when_cut_across_reads(self):
+        t, log = self.tap()
+        poll = self.frame({"id": 7, "method": "machine.exec", "params": {"argv": ["sh", "-c", "import hashlib"], "on": "m1"}})
+        other = self.frame({"id": 8, "method": "terminal.list"})
+        answer = self.frame({"id": 7, "result": {"code": 0, "stdout": "PQ=="}})
+        t.feed("up", other + poll[:5])
+        t.feed("up", poll[5:])
+        t.feed("down", answer[:11])
+        t.feed("down", answer[11:] + self.frame({"id": 8, "result": {}}))
+        got = self.lines(log)
+        self.assertEqual(len(got), 1)                         # the other call is no poll
+        self.assertEqual((got[0]["on"], got[0]["request"], got[0]["response"]), ("m1", len(poll), len(answer)))
+
+    def test_a_poll_here_has_no_machine_name_and_an_unanswered_poll_is_not_logged(self):
+        t, log = self.tap()
+        t.feed("up", self.frame({"id": 3, "method": "machine.exec", "params": {"argv": ["sh", "-c", "import hashlib"]}}))
+        self.assertEqual(self.lines(log), [])
+        t.feed("down", self.frame({"id": 3, "result": {}}))
+        self.assertEqual(self.lines(log)[0]["on"], "local")
+
+    def test_every_other_call_runs_the_real_hc_as_it_is(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        real = os.path.join(d, "hc")
+        with open(real, "w") as f:
+            f.write('#!/bin/sh\necho "real hc: $*"\n')
+        os.chmod(real, 0o755)
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "timing_tap.py"), "label", "t1", "a=b"],
+                           env={"PATH": "/usr/bin:/bin", "HOME": d, "TIMING_REAL_HC": real, "TIMING_TAP_LOG": os.path.join(d, "x")},
+                           capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stdout.strip(), "real hc: label t1 a=b")
+
+    def test_a_window_sums_its_polls_in_both_directions_by_machine(self):
+        import timing_flows as tf
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        log = os.path.join(d, "tap.jsonl")
+        with open(log, "w") as f:
+            for at, on, req, res in ((100, "local", 8000, 106), (200, "local", 8000, 5193), (250, "mac", 5000, 100), (900, "local", 8000, 106)):
+                f.write(json.dumps({"at": at, "on": on, "request": req, "response": res}) + "\n")
+        got = tf.wire_between(log, 150, 300)
+        self.assertEqual((got["polls"], got["request bytes"], got["response bytes"]), (2, 13000, 5293))
+        self.assertEqual(got["by machine"]["mac"], {"polls": 1, "request bytes": 5000, "response bytes": 100})
+        self.assertEqual(tf.wire_between(os.path.join(d, "none"), 0, 1000)["polls"], 0)
+
+    def test_a_rig_without_a_tap_has_no_sample_and_the_hour_scales_the_measured_window(self):
+        import timing
+        import timing_flows as tf
+        self.assertTrue(tf.Rig.wire(types.SimpleNamespace(tap=False), 0, 1)["no sample"])
+        w = {"polls": 10, "request bytes": 80_000, "response bytes": 1_060, "by machine": {"local": {"polls": 10, "request bytes": 80_000, "response bytes": 1_060}}}
+        ph = timing.per_hour({"seconds": 600, "programs": {}, "bytes": 0, "turns": 0, "wire": w})["wire"]
+        self.assertEqual(ph["per hour"], {"polls": 60, "request bytes": 480_000, "response bytes": 6_360})
+        self.assertEqual(ph["window seconds"], 600)
+
+
+class NewFlows(unittest.TestCase):
+    def test_a_frame_past_the_deadline_counts_as_never_whether_the_page_sent_an_integer_or_a_float(self):
+        import timing_flows as tf
+        t0 = 1_700_000_000_000
+        for late in (t0 + 90_001, float(t0 + 90_001), t0 + 90_500.5, t0 + 600_000):
+            self.assertIsNone(tf.within(late, t0, 90), late)
+        for early in (t0 + 90_000, float(t0 + 1200), t0 + 5):
+            self.assertEqual(tf.within(early, t0, 90), early, early)
+        # no time, a failure of the browser and a bool are not times: kept as they are
+        self.assertIsNone(tf.within(None, t0, 90))
+        self.assertEqual(tf.within(tf.UNMEASURED, t0, 90), tf.UNMEASURED)
+
+    def test_every_new_flow_has_its_figures_and_the_fresh_install_adds_its_own(self):
+        import timing_flows as tf
+        for name in ("task completes", "pause everything", "review rounds"):
+            self.assertIn(name, tf.FLOWS)
+            self.assertIn("turns", tf.FIGURES[name])
+        self.assertEqual(tf.FRESH[:3], ("install", "service up", "reached done"))
+        self.assertIn("rows show stopped", tf.FIGURES["pause everything"])
+        self.assertEqual(set(tf.FIGURES["review rounds"]) - {"turns"},
+                         {f"round {k} {w}" for k in (1, 2, 3) for w in ("received", "prompt chars", "result received")})
+
+    def test_a_prompt_size_per_round_is_a_size_and_a_round_never_reached_says_no_sample(self):
+        import timing_flows as tf
+        got = {"round 1 received": 900.0, "round 1 prompt chars": 3005, "round 1 result received": 800.0,
+               "round 2 received": None, "round 2 prompt chars": None, "round 2 result received": None, "turns": 3}
+        f = timing.figures([got], ["failed: round 2"], 150_000, None, tf.FIGURES["review rounds"])
+        self.assertEqual(f["round 1 prompt chars"], {"n": 1, "p50": 3005, "p95": 3005})
+        self.assertEqual(f["round 2 prompt chars"], {"n": 0, "no sample": True})
+        self.assertEqual(f["round 3 prompt chars"], {"n": 0, "no sample": True})      # never attempted
+        self.assertEqual(f["round 2 received"]["never"], 1)
+
+    def test_an_install_whose_commit_fails_keeps_every_stage_it_got_through(self):
+        import timing_flows as tf
+
+        class FakePage:
+            def wait(self, test, after, timeout=0):
+                return tf.now()
+
+        class FakeRig:
+            def __init__(self, tree=None):
+                self.page, self.workers = FakePage(), {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def settings(self, tasks):
+                pass
+
+            def log(self):
+                return ""
+
+            def add(self, title):
+                return "TIMI-1"
+
+            def start(self, ref):
+                self.workers[ref] = "t9"
+                return tf.now(), {"at": tf.now()}
+
+            def settle(self, *a):
+                return {"after": 0, "about": [], "terms": ["t9"], "to": [], "quiet": 0}
+
+        def no_commit(rig, w, n):
+            raise RuntimeError("commit: nothing to commit")
+
+        done = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(tf.subprocess, "run", return_value=done), mock.patch.object(tf, "Rig", FakeRig), \
+                mock.patch.object(tf, "commit_in", no_commit), mock.patch.object(tf, "SETTLE_S", 0):
+            samples, failed = tf.fresh_install(1, lambda *_: None)
+        self.assertEqual((len(samples), len(failed)), (1, 1))
+        self.assertIn("commit: nothing to commit", failed[0])
+        got = samples[0]
+        for stage in ("install", "service up", "added on the socket", "worker received"):
+            self.assertIsNotNone(got[stage], stage)             # what it measured before the commit stays
+        self.assertIsNotNone(got["turns"])                        # and so do the turns it cost
+        self.assertIsNone(got["ready command"])
+        self.assertFalse(got["reached done"])
+        f = timing.figures(samples, failed, 150_000, None, tf.FRESH)
+        self.assertEqual(f["reached done"], {"yes": 0, "of": 1})
+        self.assertEqual(f["total"]["never"], 1)        # the figure it never reached counts as the slowest
+        self.assertEqual(f["install"]["never"], 0)
+
+    def test_an_idle_hour_has_the_lists_read_and_the_load_beside_the_programs(self):
+        idle = {"seconds": 60, "bytes": 0, "turns": 0, "programs": {}, "from": {},
+                "store": {"reads": 4, "read bytes": 400, "saves": 1}, "service list reads": 2, "load": [3.0, 5.5]}
+        got = timing.per_hour(idle)
+        self.assertEqual(got["store"], {"reads": 240, "read bytes": 24_000, "saves": 60})
+        self.assertEqual(got["service list reads"], 120)
+        self.assertEqual(got["load"], [3.0, 5.5])
 
 
 @unittest.skipUnless(os.environ.get("SHEPHERDR_REAL_CORE") == "1", "a real throwaway core and service: SHEPHERDR_REAL_CORE=1")
