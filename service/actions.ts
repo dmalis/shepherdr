@@ -8,7 +8,7 @@ import { assistantRefused } from "./channel.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { save } from "./saves.ts";
 import { homedir } from "node:os";
-import { sendBody, messageBody, feedbackLine, refusal, reactionLine, mentionedIn, taskTag, inFront, NOT_TYPED } from "../core/send.js";
+import { sendBody, messageBody, feedbackLine, refusal, stillStarting, reactionLine, mentionedIn, taskTag, inFront, NOT_TYPED } from "../core/send.js";
 import { askingWords, WAITS_ANSWER } from "../core/asking.js";
 import { kindOf } from "../core/chat-reader.js";
 import { settle } from "../core/pending.js";
@@ -108,11 +108,14 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   const cid = typeof b.cid === "string" ? b.cid.slice(0, 80) : undefined;
   // once it goes: the chat knows it again by its words (its id and files), so the page sees it went in
   const note = () => { if (cid) compat.noteSend?.(a, { cid, text, files: sent, at: Date.now() }); };
-  if (b.hold && (st === "working" || st === "blocked")) {
-    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a) });
+  // starting: hc said its agent is still starting (dmalis/shepherdr#921): held the same way, tried again by the held
+  // line until the start settles
+  const forTurn = (starting = false) => {
+    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), ...(starting ? { starting } : {}) });
     drain();
     return { ok: true, waiting: true, waitsFor: "turn" };
-  }
+  };
+  if (b.hold && (st === "working" || st === "blocked")) return forTurn();
   // dmalis/shepherdr#59: its agent asks something (a card in its chat, or its own menu): nothing is typed and no key
   // closes it, so the message waits until it is answered and then goes by itself, never refused. One sent after
   // another that waits so goes after it, never before
@@ -124,6 +127,8 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
     return { ok: true, waiting: true, waitsFor: WAITS_ANSWER, ...(dialog ? { dialogSince: dialog } : {}) };
   };
   if (asks() || held.some((h) => h.addr === a && h.answer) || inFlight.has(a)) return afterAnswer();
+  // one waits for its agent's start: this one goes behind it, never ahead
+  if (held.some((h) => h.addr === a && h.starting) || startingIn.has(a)) return forTurn(true);
   // when it began to go in, by this clock: the page knows it again in the chat by it (web/src/outbox.ts sameAs)
   const at = Date.now();
   // what it was, so the chat knows it again while it waits in the CLI's queue
@@ -131,6 +136,8 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   const r: any = await sendFromChat(io, a, kindOf(t) ?? "", body, again);
   // it began to ask meanwhile (hc saw its question before its status said so): it waits for the answer too
   if (r.code !== 0 && r.asking) return afterAnswer(r.dialog ? Date.now() : undefined);
+  // its agent is still starting: nothing was typed, so it waits its turn as a busy one's does
+  if (stillStarting(r)) return forTurn(true);
   // (stuck: it stayed in Claude Code's box; sent again with this id it gets only its Enter: send-once.ts)
   if (r.code !== 0) throw Object.assign(new Error(refusal(r).message), { stuck: !!r.stuck });
   return { ok: true, at };
@@ -158,7 +165,7 @@ const said = (v: string) => v.replace(/\s+/g, " ").trim();
 // asks: its agent asks something now (dmalis/shepherdr#59): none goes then, Send now or not, as it would be typed into
 // its question. answer: one sent while it asked: it waits only while that is so, then goes at once (a working agent
 // takes it mid-turn, as any message; an answer that ended its turn gets it as the next message)
-type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean; dialog?: number; again?: boolean };
+type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean; dialog?: number; again?: boolean; starting?: boolean };
 const held: Held[] = [];
 /** agents whose question went at the last look: what waited for its answer may go now (dmalis/shepherdr#59) */
 const cleared = new Set<string>();
@@ -209,6 +216,8 @@ export function sendState(cid: string) {
 }
 /** agents a held message is going to right now: a new send waits behind it (dmalis/shepherdr#59) */
 const inFlight = new Set<string>();
+/** agents a message held for their start is going to right now (dmalis/shepherdr#921): a new send waits behind it */
+const startingIn = new Set<string>();
 /** the ids of held messages going in right now (dmalis/shepherdr#671): asked about meanwhile, they say so */
 const onItsWay = new Set<string>();
 let draining: ReturnType<typeof setInterval> | null = null, busy = false;
@@ -233,20 +242,31 @@ function drain() {
         if (alive && !m.answer && !m.now && (st === "working" || st === "blocked")) continue;
         const i = held.indexOf(m);
         if (i < 0) continue;
+        // the ones ahead of it as it leaves: put back, it goes after those of its agent and before any sent since, wherever
+        // the line has moved meanwhile (another agent's taken back or gone in)
+        const ahead = new Set(held.slice(0, i));
         held.splice(i, 1);
         // one that can't go now is told to its page (Chat.failed: Not sent, with Retry), never dropped quietly
         if (alive) m.note?.();
         if (alive && m.answer) inFlight.add(m.addr);
+        if (alive && m.starting) startingIn.add(m.addr);
         if (m.cid) onItsWay.add(m.cid);
         const at = Date.now();
         const r: any = alive
-          ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: m.asks }, m.addr, m.kind, m.body, !!m.again).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); })
+          ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: m.asks }, m.addr, m.kind, m.body, !!m.again).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); if (m.starting) startingIn.delete(m.addr); })
           : { code: 1, stderr: "That agent isn't running." };
         // (what follows is noted before anything else runs: back in the held line, failed, or went in)
         if (m.cid) onItsWay.delete(m.cid);
         // it asks again (a next question right after the answer): back in its place, waiting for that answer too
         // (or its own dialog is open: not delivered, since the first look that saw it)
         if (r.code !== 0 && r.asking) { held.splice(Math.min(i, held.length), 0, { ...m, now: false, answer: m.answer || !!r.dialog, dialog: r.dialog ? m.dialog ?? Date.now() : undefined }); cleared.delete(m.addr); behind.add(m.addr); continue; }
+        // its agent is still starting (dmalis/shepherdr#921): nothing was typed, back in its place until the start settles
+        if (stillStarting(r)) {
+          const j = held.findIndex((h) => h.addr === m.addr && !ahead.has(h));
+          held.splice(j < 0 ? held.length : j, 0, { ...m, starting: true });
+          behind.add(m.addr);
+          continue;
+        }
         if (r.code !== 0 && m.cid) noteFailed(m.addr, m.cid, refusal(r).message, !!r.stuck);
         // it went: asked again with its id (a page that lost its answer, or checking on it), it says so, across a restart
         if (r.code === 0 && m.cid) noteWent(m.cid, at);
