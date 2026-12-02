@@ -45,7 +45,7 @@ jobs:
           python-version: '3.12'
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.5
       - name: the web app's build
         run: |
           bun install --frozen-lockfile
@@ -84,7 +84,7 @@ jobs:
           node-version: '22'
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.5
       - name: the helpers carry layout.py's paths (the SHEP block)
         run: python3 bin/sync-shared --check
       - name: the protocol's generated modules match protocol/ (bin/protocol-gen; docs/specs/communication.md, Closed sets)
@@ -135,7 +135,7 @@ jobs:
           node-version: '22'
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.5
       - name: the web app's packages, and its build from the build job (the installer tests install it)
         run: |
           bun install --frozen-lockfile
@@ -171,7 +171,7 @@ jobs:
           python-version: '3.12'
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.5
       - name: the service's packages
         run: |
           bun install --frozen-lockfile
@@ -268,7 +268,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.2
+          bun-version: 1.4.5
       - name: the web app's packages
         run: bun install --frozen-lockfile
       - uses: actions/download-artifact@v4

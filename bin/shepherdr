@@ -75,6 +75,8 @@ import time
 
 VERSION = "3.2.31"
 HC_MIN = "0.1.17"
+# The Bun the installer fetches when none is there: the one CI builds and tests with (test_repo.py checks they match)
+BUN_VERSION = "1.4.5"
 
 APP, BIN, TPL, HERDR = ".config/herdr-app", ".local/bin", ".config/herdr-core/templates", ".herdr"
 SHARE = ".local/share/shepherdr"   # everything Shepherdr runs: the service, the web app, the helpers
@@ -722,8 +724,8 @@ def web_stale(src):
 
 def install_bun():
     """Bun's own installer (https://bun.sh/install, into ~/.bun), as Serve from does on another machine."""
-    say("  installing Bun (https://bun.sh/install, into ~/.bun)")
-    subprocess.run(["sh", "-c", "curl -fsSL https://bun.sh/install | bash"], capture_output=True)
+    say(f"  installing Bun {BUN_VERSION} (https://bun.sh/install, into ~/.bun)")
+    subprocess.run(["sh", "-c", f"curl -fsSL https://bun.sh/install | bash -s bun-v{BUN_VERSION}"], capture_output=True)
     return bun_path()
 
 
@@ -2693,15 +2695,15 @@ export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$P
 command -v python3 >/dev/null || { echo "python3 isn't installed there" >&2; exit 3; }
 command -v hc >/dev/null || { echo "herdr-core (hc) isn't installed there" >&2; exit 3; }
 if ! command -v bun >/dev/null; then
-  echo "installing Bun (bun.sh) there"
-  curl -fsSL https://bun.sh/install | bash >/dev/null 2>&1 || { echo "couldn't install Bun there (https://bun.sh)" >&2; exit 4; }
+  echo "installing Bun BUN_VERSION (bun.sh) there"
+  curl -fsSL https://bun.sh/install | bash -s bun-vBUN_VERSION >/dev/null 2>&1 || { echo "couldn't install Bun there (https://bun.sh)" >&2; exit 4; }
 fi
 d="$HOME/.local/share/shepherdr-src"
 rm -rf "$d.new"; mkdir -p "$d.new"; tar xzf - -C "$d.new"
 rm -rf "$d"; mv "$d.new" "$d"
 python3 "$d/bin/shepherdr" install --yes --source "$d" FLAGS
 python3 "$d/bin/shepherdr" doctor || echo "doctor found something to fix there (above)"
-"""
+""".replace("BUN_VERSION", BUN_VERSION)
 
 
 def install_args(**kw):
