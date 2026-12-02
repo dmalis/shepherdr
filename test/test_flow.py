@@ -1324,11 +1324,12 @@ def normal(value, flow):
     and commit ids."""
     marks = []
     for path, mark in ((flow.root, "<run>"), (os.path.realpath(flow.root), "<run>"), (flow.tree, "<tree>"),
-                       (os.environ["HOME"], "<home>"), (flow.session, "<session>"), (str(flow.port), "<port>")):
+                       (os.environ["HOME"], "<home>"), (flow.session, "<session>")):
         marks.append((path, mark))
         # a folder as a task list's slug names it (var-tmp-...-flowshop-1)
         marks.append((re.sub(r"[^A-Za-z0-9._-]+", "-", path.strip("/")).strip("-"), mark.replace(">", "-slug>")))
     marks.sort(key=lambda m: -len(m[0]))
+    port = re.compile(r"(?<![0-9A-Za-z])" + re.escape(str(flow.port)) + r"(?![0-9A-Za-z])")
 
     def words(s):
         for path, mark in marks:
@@ -1336,6 +1337,9 @@ def normal(value, flow):
         # 3.2.27 renamed Shepherdr's own herdr- names (rename.py): main from before it says the same in the older ones
         s = _today(s)
         s = re.sub(r"\b[0-9a-f]{7,40}\b", "<sha>", s)
+        # the port last, and only as a whole token: a commit id (or a time) that holds its digits is already gone, and
+        # one that is still there never has them cut out of it (dmalis/shepherdr#868)
+        s = port.sub("<port>", s)
         # a time in ms or s, also inside a link's escapes (%3A1795…)
         s = re.sub(r"(?<!\d)\d{10,13}(?!\d)", "<t>", s)
         # a task's own temp folder (task_tmp.py: a random name under the store's .tmp)
@@ -2692,6 +2696,24 @@ def differs(key, ref, theirs):
 
 class TheComparison(unittest.TestCase):
     """How two runs' facts are told apart, and which main they are compared with: no flow run needed."""
+
+    def test_the_port_is_a_whole_token_and_a_commit_id_holding_its_digits_is_still_a_commit_id(self):
+        """dmalis/shepherdr#868: two runs differ in their port, so the port is taken out of a transcript, and a commit id
+        that happens to hold its digits became "179618<port>27" in the run that had them: 32 comparisons failed with
+        nothing wrong. Commit ids go first, and the port goes only where it stands alone."""
+        f = Flow.__new__(Flow)
+        f.root, f.tree, f.session, f.port = "/scratch/run", "/scratch/run/tree", "flow-s", 43211
+        sha = "17961843211a27"
+        said = {"url": "http://127.0.0.1:43211/api/ws", "wait": f"(wait {sha})", "log": f"at {sha}: serving on 43211, not 432110",
+                "ref": "tip=1796184321127", sha: "key"}
+        self.assertEqual(normal(said, f), {
+            "url": "http://127.0.0.1:<port>/api/ws", "wait": "(wait <sha>)", "log": "at <sha>: serving on <port>, not 432110",
+            "ref": "tip=<sha>", "<sha>": "key"})
+        # the same run on another port reads the same, which is what the comparison needs
+        g = Flow.__new__(Flow)
+        g.root, g.tree, g.session, g.port = f.root, f.tree, f.session, 51987
+        self.assertEqual(normal({"url": "http://127.0.0.1:51987/api/ws", "wait": "(wait 17961851987a27)"}, g),
+                         normal({"url": "http://127.0.0.1:43211/api/ws", "wait": f"(wait {sha})"}, f))
 
     def test_differences_are_one_file_per_pull_request(self):
         """Tasks built side by side each add their own file, so none conflicts with another on rebase; a main from
