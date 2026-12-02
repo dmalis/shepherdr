@@ -709,12 +709,12 @@ class EndRunStopsARealCore(unittest.TestCase):
         self.addCleanup(run_hc, "server", "stop")
         self.assertEqual(run_hc("server", "start").returncode, 0)
         sock = os.path.join(rt, "herdr-core", f"{session}.sock")
-        self.assertTrue(home_guard.answers(sock))
+        self.assertTrue(home_guard.present(sock))
         with mock.patch.dict(os.environ, {"PATH": env["PATH"]}), contextlib.redirect_stderr(io.StringIO()) as said:
             home_guard.end_run(run, shared, set(), os.getpid(), exit=lambda c: self.fail(f"exit {c}"), runtime=rt)
         self.assertIn("stopped at the run's end", said.getvalue())
         self.assertFalse(os.path.exists(rt))
-        self.assertFalse(home_guard.answers(sock))
+        self.assertFalse(home_guard.present(sock))
 
 
 if __name__ == "__main__":

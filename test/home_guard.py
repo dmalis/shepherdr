@@ -253,53 +253,82 @@ STOP_WAIT = 10.0   # seconds a core gets to go after its `server stop`
 
 
 def run_sockets(runtime):
-    """The sockets in the run's own runtime folder: [(path, session)]; session is None for a holder's socket (it goes
-    with its core)."""
+    """The sockets in the run's own runtime folder: ([(path, session)], [paths that are not what they seem]).
+    A socket counts only when it is itself in <runtime>/herdr-core, with no link on the way (its realpath is its own
+    path): a link, which could lead to a live core's socket, is never followed, only reported. session is None for
+    a holder's socket (it goes with its core)."""
+    top = os.path.realpath(runtime)
     d = os.path.join(runtime, "herdr-core")
+    if not os.path.lexists(d):
+        return [], []
+    if os.path.realpath(d) != os.path.join(top, "herdr-core"):
+        return [], [d]
+    socks, odd = [], []
     try:
         names = sorted(os.listdir(d))
     except OSError:
-        return []
-    return [(os.path.join(d, n), None if ".holder." in n else n[:-len(".sock")]) for n in names if n.endswith(".sock")]
+        return [], [d]
+    for n in names:
+        if not n.endswith(".sock"):
+            continue
+        p = os.path.join(d, n)
+        if os.path.realpath(p) != os.path.join(top, "herdr-core", n):
+            odd.append(p)
+        else:
+            socks.append((p, None if ".holder." in n else n[:-len(".sock")]))
+    return socks, odd
 
 
-def answers(path):
-    """Whether something listens on the unix socket."""
+def present(path):
+    """Whether the socket may still be answering: false only when it is plainly gone (no such file, or nothing
+    listens: connection refused). A timeout or any other error can't tell, so it counts as there."""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(2)
     try:
         s.connect(path)
         return True
-    except OSError:
+    except (FileNotFoundError, ConnectionRefusedError):
         return False
+    except OSError:
+        return True
     finally:
         s.close()
 
 
 def stop_run_cores(runtime):
     """At the run's end: each core that still listens in this run's own runtime folder is asked to stop through its own
-    socket (`hc server stop` with that runtime folder and its session), and given STOP_WAIT seconds to go. Nothing is
-    looked up or signalled by pid: a socket outside the run's folder can't be reached this way, so a live core never
-    is. -> (the sockets it asked, the sockets that still answer afterwards)."""
+    socket (`hc server stop`, run with nothing but PATH, HOME, that runtime folder and the session, so no HC_SOCKET or
+    pin of the person's reaches it) and given STOP_WAIT seconds to go. Nothing is looked up or signalled by pid, no
+    link is followed, and a socket outside the run's folder can't be reached this way, so a live core never is.
+    -> (the sockets it asked, the leftovers: those still there, or links and unreadable folders, what the stop said
+    about each)."""
     if not runtime or in_real_runtime(runtime):
-        return [], []
-    asked = []
+        return [], [], {}
+    socks, odd = run_sockets(runtime)
+    asked, said = [], {}
     hc = shutil.which("hc")
-    for path, session in run_sockets(runtime):
-        if session and hc and answers(path):
+    env_of = lambda session: {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", ""),
+                              "XDG_RUNTIME_DIR": runtime, "HC_SESSION": session}
+    for path, session in socks:
+        if session and present(path):
             asked.append(path)
+            if not hc:
+                said[path] = "no hc on PATH to ask it"
+                continue
             try:
-                subprocess.run([hc, "server", "stop"], env={**os.environ, "HC_SESSION": session, "XDG_RUNTIME_DIR": runtime},
-                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-            except (OSError, subprocess.SubprocessError):
-                pass
-    if not asked:
-        left = [p for p, _ in run_sockets(runtime) if answers(p)]
-        return [], left
+                r = subprocess.run([hc, "server", "stop"], env=env_of(session), stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, text=True)
+                if r.returncode:
+                    said[path] = (r.stdout or f"hc server stop exited {r.returncode}").strip()[:300]
+            except (OSError, subprocess.SubprocessError) as e:
+                said[path] = f"hc server stop failed: {e}"
     deadline = time.time() + STOP_WAIT
-    while time.time() < deadline and any(answers(p) for p, _ in run_sockets(runtime)):
+    while time.time() < deadline and any(present(p) for p, _ in run_sockets(runtime)[0]):
         time.sleep(0.1)
-    return asked, [p for p, _ in run_sockets(runtime) if answers(p)]
+    socks, odd = run_sockets(runtime)
+    for p in odd:
+        said.setdefault(p, "a link or an unreadable folder, not followed")
+    return asked, [p for p, _ in socks if present(p)] + odd, said
 
 
 def _guarded_run(run):
@@ -463,10 +492,12 @@ def end_run(run, shared, before, pid, exit=os._exit, shared_with=False, runtime=
     if os.getpid() != pid:
         return None
     if runtime:   # the run's runtime folder (short_runtime): its cores are stopped before either folder goes
-        asked, still = stop_run_cores(runtime)
+        asked, still, said = stop_run_cores(runtime)
         if asked or still:
+            what = ("; ".join(f"{p}" + (f" ({said[p]})" if said.get(p) else "") for p in still)
+                    or "stopped at the run" + chr(39) + "s end")
             sys.stderr.write(f"\nA test left herdr-core running in the run's runtime folder ({', '.join(asked + still)}): "
-                             f"{'still answering after its stop: ' + ', '.join(still) if still else 'stopped at the run' + chr(39) + 's end'}. "
+                             f"{'still there after its stop: ' + what if still else what}. "
                              "Stop what a test starts when it ends (test/home_guard.py).\n")
             sys.stderr.flush()
     shutil.rmtree(run, ignore_errors=True)

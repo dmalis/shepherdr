@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import time
 import unittest
@@ -757,7 +758,8 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
         self.log = os.path.join(self.bin, "log")
         self.obeys = {}
         with open(os.path.join(self.bin, "hc"), "w") as f:
-            f.write(f'#!/bin/sh\necho "$HC_SESSION $XDG_RUNTIME_DIR $*" >> {self.log}\n'
+            f.write(f'#!/bin/sh\necho "$HC_SESSION $XDG_RUNTIME_DIR $* socket=${{HC_SOCKET-unset}}" >> {self.log}\n'
+                    f'[ -e "{self.bin}/refuse" ] && {{ cat "{self.bin}/refuse" >&2; exit 77; }}\n'
                     f'[ -e "$XDG_RUNTIME_DIR/herdr-core/$HC_SESSION.obey" ] && kill "$(cat "$XDG_RUNTIME_DIR/herdr-core/$HC_SESSION.pid")"\n'
                     "exit 0\n")
         os.chmod(os.path.join(self.bin, "hc"), 0o755)
@@ -770,7 +772,7 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
         open(path[:-5] + ".obey", "w").close()
         return p, path
 
-    def end_a_run_with_a_core_left(self, nested, obeys=True):
+    def end_a_run_with_a_core_left(self, nested, obeys=True, refuse=None, link=False, silent=False):
         """end_run on a run whose runtime folder is inside its own folder (the fallback) or beside it, with a core a
         test left in it and another elsewhere. -> what was seen at the stop, what end_run said, whether it exited."""
         import tempfile
@@ -786,13 +788,33 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
         self.addCleanup(shutil.rmtree, mine, True)
         left, path = (self.an_obedient if obeys else self.socket_core)(mine, "th123x1")
         elsewhere, there = self.an_obedient(os.environ["XDG_RUNTIME_DIR"], "th123x2")   # beside the run's folder: not its core
+        if refuse:
+            with open(os.path.join(self.bin, "refuse"), "w") as f:
+                f.write(refuse)
+        if link:   # a socket of the run's folder that is a link to the other folder's core
+            os.symlink(there, os.path.join(mine, "herdr-core", "evil.sock"))
         order, exits = [], []
         real_stop = home_guard.stop_run_cores
 
         def stopping(runtime):   # what exists when the cores are stopped: both folders, still
             order.append((os.path.exists(run), os.path.exists(mine)))
             return real_stop(runtime)
+
+        class Silent:   # a socket that can't be probed: it times out
+            def __init__(self, *a, **k):
+                pass
+
+            def settimeout(self, t):
+                pass
+
+            def connect(self, path):
+                raise socket.timeout("timed out")
+
+            def close(self):
+                pass
         with mock.patch.object(home_guard, "stop_run_cores", stopping), mock.patch.object(home_guard, "STOP_WAIT", 0.5), \
+                mock.patch.dict(os.environ, {"HC_SOCKET": "/nonexistent/hc.sock"}), \
+                mock.patch.object(home_guard.socket, "socket", Silent if silent else home_guard.socket.socket), \
                 contextlib.redirect_stderr(io.StringIO()) as said:
             home_guard.end_run(run, shared, set(), os.getpid(), exit=exits.append, runtime=mine)
         self.assertEqual(order, [(True, True)])
@@ -800,13 +822,15 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
         self.assertFalse(os.path.exists(mine))
         self.assertIsNone(elsewhere.poll())      # the other folder's core was never asked
         with open(self.log) as f:
-            self.assertEqual(f.read().splitlines(), [f"th123x1 {mine} server stop"])
+            self.logged = f.read().splitlines()
         return left, path, said.getvalue(), exits
 
     def test_a_core_left_in_the_runs_runtime_folder_is_stopped_through_its_socket_before_the_folders_go(self):
         for nested in (True, False):
             with self.subTest(nested=nested):
                 left, path, said, exits = self.end_a_run_with_a_core_left(nested)
+                # asked once, through that folder and session, and HC_SOCKET (set in this process) did not reach it
+                self.assertEqual(self.logged, [f"th123x1 {os.path.dirname(os.path.dirname(path))} server stop socket=unset"])
                 self.assertIsNotNone(left.wait(timeout=10))
                 self.assertIn("stopped at the run's end", said)
                 self.assertEqual(exits, [])
@@ -815,9 +839,51 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
         for nested in (True, False):
             with self.subTest(nested=nested):
                 left, path, said, exits = self.end_a_run_with_a_core_left(nested, obeys=False)
-                self.assertIn(f"still answering after its stop: {path}", said)
+                self.assertIn(f"still there after its stop: {path}", said)
                 self.assertEqual(exits, [1])
                 self.assertIsNone(left.poll())   # no signal by pid: it runs on
+
+    def test_a_link_in_the_runs_socket_folder_is_not_followed_but_reported(self):
+        for nested in (True, False):
+            with self.subTest(nested=nested):
+                left, path, said, exits = self.end_a_run_with_a_core_left(nested, link=True)
+                self.assertEqual(len(self.logged), 1)               # th123x1 only: never evil, never the other folder's core
+                self.assertIn("evil.sock (a link or an unreadable folder, not followed)", said)
+                self.assertEqual(exits, [1])
+
+    def test_a_socket_that_cannot_be_probed_is_a_leftover_never_skipped(self):
+        for nested in (True, False):
+            with self.subTest(nested=nested):
+                left, path, said, exits = self.end_a_run_with_a_core_left(nested, silent=True)
+                self.assertIn(f"still there after its stop: {path}", said)
+                self.assertEqual(exits, [1])
+
+    def test_only_a_socket_plainly_gone_is_gone(self):
+        for error, gone in ((FileNotFoundError, True), (ConnectionRefusedError, True), (socket.timeout, False),
+                            (PermissionError, False), (OSError, False)):
+            class Fake:
+                def __init__(self, *a, **k):
+                    pass
+
+                def settimeout(self, t):
+                    pass
+
+                def connect(self, path):
+                    raise error("x")
+
+                def close(self):
+                    pass
+            with self.subTest(error=error.__name__), mock.patch.object(home_guard.socket, "socket", Fake):
+                self.assertEqual(home_guard.present("/any"), not gone)
+
+    def test_a_stop_the_guard_refuses_is_a_leftover_with_the_guards_words(self):
+        for nested in (True, False):
+            with self.subTest(nested=nested):
+                left, path, said, exits = self.end_a_run_with_a_core_left(
+                    nested, refuse="shepherdr-task: server stop on the protected session is refused")
+                self.assertIn(f"{path} (shepherdr-task: server stop on the protected session is refused)", said)
+                self.assertEqual(exits, [1])
+                self.assertIsNone(left.poll())
 
     def test_nothing_in_the_guard_ends_a_process_by_its_pid(self):
         with open(os.path.join(ROOT, "test", "home_guard.py")) as f:
@@ -826,7 +892,7 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
 
     def test_the_real_runtime_folder_is_never_asked_to_stop(self):
         self.fake_hc()
-        self.assertEqual(home_guard.stop_run_cores(home_guard.REAL_RUNTIME), ([], []))
+        self.assertEqual(home_guard.stop_run_cores(home_guard.REAL_RUNTIME), ([], [], {}))
         self.assertFalse(os.path.exists(self.log))
 
     def test_a_killed_runs_runtime_folder_goes_with_the_next_run_but_a_live_ones_stays(self):
