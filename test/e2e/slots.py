@@ -13,7 +13,9 @@ it, resets each clone to the starting commit (`ready_clone`), and checks Claude 
 import fcntl
 import json
 import os
+import re
 import subprocess
+import sys
 import time
 
 SLOTS = 1   # one slot: every run shares the scratch repo's main, which each run resets, so two runs never overlap
@@ -144,12 +146,85 @@ def _record_path(scratch_lock):
 def previous_run(scratch_lock):
     """The slot root the last run on this scratch repository recorded (`record_run`), or None. Read under the scratch
     repository's lock, so it is the last run that held it."""
+    root = _record(scratch_lock).get("slot")
+    return root if isinstance(root, str) and root else None
+
+
+def _record(scratch_lock):
     try:
         with open(_record_path(scratch_lock), encoding="utf-8") as f:
-            root = json.load(f).get("slot")
-    except (OSError, ValueError, AttributeError):
-        return None
-    return root if isinstance(root, str) and root else None
+            record = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def _write_record(scratch_lock, record):
+    path = _record_path(scratch_lock)
+    tmp = f"{path}.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(record, f)
+    os.replace(tmp, path)
+
+
+def record_throwaway(slot, token):
+    """Adds the throwaway's id (test/throwaway.py's `Service.token`, the value of MARK in everything it starts) to this run's
+    record, so a retry finds what the run started wherever it sits. No-op without the scratch lock."""
+    if slot.scratch_lock:
+        _write_record(slot.scratch_lock, {**_record(slot.scratch_lock), "token": token})
+
+
+def _by_session(pid):
+    """{pid: argv} of the processes whose environment names a throwaway session `ts<pid><4 hex>`, as test/throwaway.py
+    names its own after the process that made it: what a record from before the throwaway's id was kept (it holds only the
+    runner's pid) can still say. Linux (/proc) only."""
+    want = re.compile(rb"SHEPHERDR_SESSION=ts%d[0-9a-f]{4}$" % pid)
+    found = {}
+    try:
+        names = [n for n in os.listdir("/proc") if n.isdigit() and int(n) != os.getpid()]
+    except OSError:
+        return found
+    for name in names:
+        try:
+            with open(f"/proc/{name}/environ", "rb") as f:
+                if not any(want.match(row) for row in f.read().split(b"\0")):
+                    continue
+            with open(f"/proc/{name}/cmdline", "rb") as f:
+                found[int(name)] = [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
+        except OSError:
+            continue
+    return found
+
+
+def survivors(scratch_lock):
+    """{pid: its working folder, or its command} of the processes the last recorded run's throwaway started that still run,
+    wherever they sit: its service, core and agents. Found by the throwaway's mark (test/throwaway.py's `marked`) from the
+    id in the record, or, in a record without one, by the session name made from the runner's pid in it. No record:
+    nothing found. A record that names neither: SlotError, never a go-ahead. Read only: this never signals a process."""
+    record = _record(scratch_lock)
+    token, pid = record.get("token"), record.get("pid")
+    if isinstance(token, str) and token:
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # test/, where throwaway.py is
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import throwaway
+        procs = throwaway.marked(token)
+    elif isinstance(pid, int) and pid > 0:
+        procs = _by_session(pid)
+    elif os.path.exists(_record_path(scratch_lock)):
+        # a record is there but names neither the throwaway nor the runner: whose run it was can't be told, so nothing
+        # is known to be gone, and the reset must not go on
+        raise SlotError(f"{_record_path(scratch_lock)} names neither the last run's throwaway nor its runner, so what it "
+                        "left running can't be found: check that nothing of it runs, remove the file, then run again.")
+    else:
+        return {}
+    found = {}
+    for p, argv in procs.items():
+        try:
+            found[p] = os.readlink(f"/proc/{p}/cwd")
+        except OSError:
+            found[p] = " ".join(argv)[:80]
+    return found
 
 
 def record_run(slot):
@@ -158,11 +233,7 @@ def record_run(slot):
     the scratch lock."""
     if not slot.scratch_lock:
         return
-    path = _record_path(slot.scratch_lock)
-    tmp = f"{path}.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"slot": os.path.realpath(slot.root), "pid": os.getpid()}, f)   # absolute: another checkout reads it
-    os.replace(tmp, path)
+    _write_record(slot.scratch_lock, {"slot": os.path.realpath(slot.root), "pid": os.getpid()})   # absolute: another checkout reads it
 
 
 def retire_run(slot):
@@ -349,7 +420,8 @@ def trust_stop(folders):
 def prepare(test_folder, setup_names, say, record, poll_s=5, scratch_lock=None):
     """What a run does before anything starts: take a free slot (waiting, and saying so), make sure nothing still runs
     in what this run resets or uses (the picked setups' clones and the slot's worktrees folder; a process in another
-    setup's clone is named, "left alone", and does not stop the run), then check that Claude Code's record trusts every clone folder of the picked setups. -> the slot, held.
+    setup's clone is named, "left alone", and does not stop the run), and that nothing the last recorded run's throwaway
+    started still runs, wherever it sits (`survivors`), then check that Claude Code's record trusts every clone folder of the picked setups. -> the slot, held.
     Raises SlotError (the slot let go) when something runs in what the run touches, and TrustStop naming the folders when any isn't
     trusted: that one keeps the slot held, in `.slot`, until its catcher releases it."""
     slot = take_slot(test_folder, say, poll_s=poll_s, scratch_lock=scratch_lock)
@@ -361,14 +433,19 @@ def prepare(test_folder, setup_names, say, record, poll_s=5, scratch_lock=None):
                             + " (a run that was killed?): "
                             + ", ".join(f"pid {p} in {c}" for p, c in running[:5]) + ". Stop it, then run again.")
         old = previous_run(slot.scratch_lock) if slot.scratch_lock else None
-        if old and os.path.realpath(old) != os.path.realpath(slot.root):
-            # the last run on this scratch repository used another test folder's slot (a run killed hard, its agents may
-            # run on, in the scratch repo): it cannot be told which setups it picked, so anything in that slot counts
+        if old and (os.path.realpath(old) != os.path.realpath(slot.root) or not _record(slot.scratch_lock).get("token")):
+            # the last run on this scratch repository used another test folder's slot, or left no throwaway id (a record
+            # from before it was kept): a run killed hard may have left agents in the scratch repo, and nothing tells
+            # them from a developer's shell or says which setups it picked, so anything in that slot counts
             running = busy(old)
             if running:
                 raise SlotError("something still runs in " + old + ", the slot of the last run on the scratch repository "
                                 "(a run that was killed?): " + ", ".join(f"pid {p} in {c}" for p, c in running[:5])
                                 + ". Stop it, then run again.")
+        alive = survivors(slot.scratch_lock) if slot.scratch_lock else {}
+        if alive:   # whatever the throwaway of the last run started still runs: it may use the scratch repository this run resets
+            raise SlotError("something the last run on the scratch repository started still runs (a run that was killed?): "
+                            + ", ".join(f"pid {p} in {c}" for p, c in list(alive.items())[:5]) + ". Stop it, then run again.")
         for clone in untouched_clones(slot, setup_names):   # not this run's to reset: named, never a stop
             pids = [pid for pid, _cwd in busy(clone)]
             if pids:
