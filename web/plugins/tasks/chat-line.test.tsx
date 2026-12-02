@@ -7,9 +7,10 @@ import { snapshot } from '../../demo/data.ts'
 // changed and what to do. No hand-in card, proof, files or status cards there: the task's record at the top of its page
 // holds them, folded, and a decision of the developer's own is pinned with its choices. Read as the developer sees it.
 
-const { getState } = await import('@client/kernel.ts')
+const { getState, has, installPlugins } = await import('@client/kernel.ts')
+const pluginList = (await import('../../plugins.json')).default
 const tasksPlugin = (await import('./client.tsx')).default
-const { DecisionCard } = await import('./client.tsx')
+const { DecisionCard, HandInFiles } = await import('./client.tsx')
 
 ;(globalThis as { location?: unknown }).location ??= new URL('http://127.0.0.1/')
 afterEach(() => void Object.assign(getState(), { snap: null }))
@@ -81,8 +82,11 @@ test("every task line's link lands somewhere: the top of its task's page, with o
   expect(buttons(html)).toEqual(['Done and merged'])
   const top = render(<views.taskTop task={t} />)
   expect(top).toContain('data-card="record:BLOG-6"')
-  // nothing to fold away: no record, only its status
-  expect(text(top)).not.toContain('Hand-in and status')
+  // a run that handed in nothing (found nothing to do): no record, only its status, and its link still lands there
+  const none = { ...t, merged: false, pr: undefined, summary: undefined, details: undefined, proof: undefined } as Task
+  const bare = render(<views.taskTop task={none} />)
+  expect(bare).toContain('data-card="record:BLOG-6"')
+  expect(text(bare)).not.toContain('Hand-in and status')
 })
 
 test("merged: the task's record still holds what it did and its proof, with no choices left", () => {
@@ -98,8 +102,36 @@ test("merged: the task's record still holds what it did and its proof, with no c
     expect(text(top)).toContain(t.summary!)
     expect(buttons(top)).not.toContain('Merge into main')
     expect(text(top)).not.toContain('Merge its changes into main?')
+    // archived after it: the same record, still with no choices
+    const put = { ...t, archived: Date.now() } as Task
+    const kept = render(<views.taskTop task={put} />)
+    expect(text(kept)).toContain('Hand-in and status')
+    expect(text(kept)).toContain(t.summary!)
+    expect(buttons(kept)).not.toContain('Merge into main')
+    // handed in with no words or proof of its own (an older task): its record stays, saying nothing it didn't
+    const bare = { ...t, summary: undefined, details: undefined, proof: undefined } as Task
+    const plain = render(<views.taskTop task={bare} />)
+    expect(text(plain)).toContain('Hand-in and status')
+    expect(text(plain)).not.toContain('Ready for you to look at')
   } finally {
     Object.assign(getState().ui, { jump: null })
+  }
+})
+
+test("a hand-in's files open in Changes while it waits; once merged they are words, as Changes holds no finished task", () => {
+  const s = day()
+  const t = s.tasks.find((x) => x.id === 'SHOP-12')!
+  const files = [{ path: 'search.py', added: 12, removed: 3 }]
+  // the Diff viewer on, the rest as they were
+  const was = (pluginList as { plugins: string[] }).plugins.filter(has)
+  installPlugins([], [...was, 'diff'])
+  try {
+    expect(buttons(render(<HandInFiles t={t} files={files} />))).toEqual(['search.py +12 −3'])
+    const merged = render(<HandInFiles t={{ ...t, status: 'done', merged: true } as Task} files={files} />)
+    expect(buttons(merged)).toEqual([])
+    expect(text(merged)).toBe('search.py +12 −3')
+  } finally {
+    installPlugins([], was)
   }
 })
 

@@ -1377,7 +1377,7 @@
   "projectAttention: t.status === 'ready'": 1
  },
  "web/shared/chat-lines.ts": {
-  "ended: tstate(t) === 'done'": 1,
+  "ended: tstate({ ...t, archived: undefined }) === 'done'": 1,
   "reviewerWaits: s === 'ask'": 1,
   "reviewerWaits: s === 'working'": 1,
   "stoppedOnItsOwn: tstate(t) === 'ask'": 1

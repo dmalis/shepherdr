@@ -319,7 +319,6 @@ class MergedOnlyWithOwnWork(unittest.TestCase):
         """dmalis/shepherdr#898: the task's record keeps its hand-in once merged. A fast-forward puts its tip on its
         base, so base...tip is empty: what it did is the record its hand-in kept (proof.keep_hand_in at ready), read
         after a fresh load, with nothing left to merge."""
-        import json
         from unittest import mock
         import shepherdr_task.proof as proof
         wt = self.task["worktree"]
@@ -335,8 +334,12 @@ class MergedOnlyWithOwnWork(unittest.TestCase):
         self.assertEqual(self.task["state"], "ready")
         self.git(self.main, "merge", "-q", "--ff-only", "task/1")
         self.task.update(state="done", merged=True)
-        # a fresh load: the task as the list keeps it on disk
-        self.store.data["tasks"][0] = self.task = json.loads(json.dumps(self.task))
+        # a fresh load: the list saved to disk as the store saves it, then read back
+        from shepherdr_task.store import read_list, write_list
+        saved = os.path.join(self.root, "tasks.json")
+        write_list(saved, self.store.data)
+        self.store.data = read_list(saved)
+        self.task = self.store.data["tasks"][0]
         with mock.patch.object(proof, "artifacts_of", lambda folder: []):
             got = proof.evidence(self.store, self.task)
             self.assertEqual([x["path"] for x in got["diff"]["list"]], ["search.py"])

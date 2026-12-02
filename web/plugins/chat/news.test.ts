@@ -28,7 +28,10 @@ test('started, ready and done draw nothing; every other event is one row', () =>
 })
 
 test('an earlier merge queue entry to check is said once: by the task’s own line, never a news row as well', () => {
-  expect(newsRow(said('queue-entry', '"Research" queue-entry: an earlier merge queue entry may still be active'), 'Research')).toBeNull()
+  const n = said('queue-entry', '"Research" queue-entry: an earlier merge queue entry may still be active')
+  expect(newsRow(n, 'Research', false, true)).toBeNull()
+  // no line says it (its task out of the snapshot, or checked): the row stays, as it always was
+  expect(newsRow(n, 'Research')?.label).toBe('Queue entry: an earlier merge queue entry may still be active')
 })
 
 

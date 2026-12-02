@@ -363,6 +363,20 @@ function useEvidence(t: Task): Evidence | undefined {
  *  waits for you; its buttons say what they do (ready-words.ts). Pinned, it is only that: why it waits, its choices and
  *  a link to the task for the detail, as Slack's and Linear's notifications link to the item that holds it.
  *  "Not now" leaves it under Needs you; what you type next in that task goes to its agent. */
+/** A hand-in's changed files. With the Diff viewer on, a file opens its changes in the Changes pane; once its task
+ *  ended they are plain words, as on main: Changes holds no finished task (dmalis/shepherdr#898) */
+export function HandInFiles({ t, files }: { t: Task; files: { path: string; added: number; removed: number }[] }) {
+  const links = has('diff') && !taskEnded(t)
+  return (
+    <div className="files">
+      {files.map((f) => {
+        const n = <>{f.path}<em>{[f.added ? `+${f.added}` : '', f.removed ? `−${f.removed}` : ''].filter(Boolean).join(' ')}</em></>
+        return links ? <button type="button" key={f.path} onClick={() => setUI({ pane: 'diff', task: null, art: null, artWide: false, diff: { src: `task:${t.id}`, file: f.path } })}>{n}</button> : <span key={f.path}>{n}</span>
+      })}
+    </div>
+  )
+}
+
 export function ReviewCard({ t, ctx }: { t: Task; ctx: 'thread' | 'pin' }) {
   const snap = useSnap()
   const ev = useEvidence(t)
@@ -412,7 +426,7 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'thread' | 'pin' }) {
       {/* dmalis/shepherdr#616: the exact pair a vision hold is for; its Accept below sends it */}
       {t.visionHeld && <span className="s">{visionPairWords(t.visionHeld)}</span>}
       {!pin && <span className="s">{where}</span>}
-      {!pin && <span>{said.summary || 'Ready for you to look at.'}</span>}
+      {!pin && (said.summary || !ended) && <span>{said.summary || 'Ready for you to look at.'}</span>}
       {!pin && t.reviewerNotice && <span className="s">{t.reviewerNotice}</span>}
       {!pin && said.details && (
         <button type="button" className="fold" aria-expanded={more} onClick={() => setMore(!more)}>
@@ -428,15 +442,7 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'thread' | 'pin' }) {
           {foldWords}
         </button>
       )}
-      {!pin && fold && (
-        <div className="files">
-          {files.map((f) => {
-            const n = <>{f.path}<em>{[f.added ? `+${f.added}` : '', f.removed ? `−${f.removed}` : ''].filter(Boolean).join(' ')}</em></>
-            // with the Diff viewer on, a file opens its changes in the Changes pane
-            return has('diff') ? <button type="button" key={f.path} onClick={() => setUI({ pane: 'diff', task: null, art: null, artWide: false, diff: { src: `task:${t.id}`, file: f.path } })}>{n}</button> : <span key={f.path}>{n}</span>
-          })}
-        </div>
-      )}
+      {!pin && fold && <HandInFiles t={t} files={files} />}
       {t.mergeFailed && <span className="s c-red">{t.mergeFailed}</span>}
       {!hw && !ended && later.has(t.id) && <span className="s">It stays under Needs you until you answer. Say what to change in the box below.</span>}
       {ended ? null : down ? (
@@ -631,8 +637,9 @@ function TaskRecord({ t }: { t: Task }) {
   const linked = useUI((u) => u.jump === recordCard(t))
   const [open, setOpen] = useState(linked)
   useLayoutEffect(() => { if (linked) setOpen(true) }, [linked])
-  // its hand-in stays once it merged or closed: what it did and its proof, with no choices left
-  const ended = taskEnded(t) && !!(t.summary || t.details || t.proof)
+  // its hand-in stays once it merged or closed, archived too: what it did and its proof, with no choices left, from
+  // whatever it handed in (its words, its proof, its pull request or merge: their files and commits are its record)
+  const ended = taskEnded(t) && !!(t.summary || t.details || t.proof || t.pr || t.merged)
   const handIn = tstate(t) === 'ready' || t.status === 'merging' || !!t.accepting || onHoldCard(t) || ended
   const cards = [
     handIn && <ReviewCard key="review" t={t} ctx="thread" />,

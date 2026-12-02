@@ -40,7 +40,7 @@ const stopWhy = (t: Task) => t.stopped?.why || (t.stopped?.by === 'limit' ? 'it 
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/[.\s]+$/, '')
 
 /** merged, closed or done: nothing left to decide, what it did stays */
-export const ended = (t: Task) => tstate(t) === 'done'
+export const ended = (t: Task) => tstate({ ...t, archived: undefined }) === 'done'  // archived after too
 
 /** stopped by an error or its plan's limit (a stop of the developer's own says nothing new) */
 export const stoppedOnItsOwn = (t: Task) => tstate(t) === 'ask' && !!t.stopped && t.stopped.by !== 'you'
