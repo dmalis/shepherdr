@@ -137,7 +137,7 @@ class MemoryForge:
         rows, whole = (self.check_rows.get((repo, sha)) or ([], False)) if not self.limited else ([], False)
         return {"rows": copy.deepcopy(rows), "whole": whole, "limited": self.limited}
 
-    def merge(self, repo, number, head, method="--squash", author_email=None):
+    def merge(self, repo, number, head, author_email, method="--squash"):
         p = self.pull.get((repo, number))
         if self.limited:
             return False, self.LIMIT

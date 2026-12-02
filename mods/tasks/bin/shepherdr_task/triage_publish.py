@@ -514,7 +514,6 @@ def waiting_rows():
 # ---- the filing gate (filing_gate.py): before each post, being fixed, open, fixed before, new -----------------------
 
 COMMENT_GAP_MS = 24 * 3600000   # one Triage comment per issue a day: more copies of it are covered by that comment
-HOLDS = ("held", "maybe")
 
 
 def quiet_ok(p):

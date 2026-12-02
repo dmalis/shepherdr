@@ -88,7 +88,6 @@ class Reading(Base):
             self.addCleanup(os.chmod, p, 0o644)
             self.assertEqual(vision.read(self.wt, "locked.md")["state"], "unreadable")
         self.off()
-        self.assertEqual(vision.state_of(self.wt, "VISION.md"), {"path": "VISION.md", "state": "off"})
 
     def test_a_path_or_a_link_out_of_the_project_is_outside(self):
         out = self.put(self.root, "secret.md", "not the project's")
@@ -143,7 +142,6 @@ class TheSetting(Base):
         self.put(self.wt, "VISION.md", TEXT)
         self.use({"repos": {self.main: {"tasks": {"vision": False}}}})
         self.assertEqual(vision.path_of(s, t), (None, "repo"))
-        self.assertEqual(vision.state_of(self.wt, None), {"path": "VISION.md", "state": "off", "here": True})
         t.update(state="todo", started=0, agents=[])
         self.assertIsNone(vision.take(s, t))
         self.assertNotIn("vision", t)
@@ -155,13 +153,6 @@ class TheSetting(Base):
         self.use({})
         self.settings_mod.set_task(t, "vision", "off")
         self.assertEqual(vision.path_of(s, t), (None, "task"))
-
-    def test_the_state_has_its_size_and_when_it_last_changed(self):
-        p = self.put(self.wt, "VISION.md", TEXT)
-        os.utime(p, (1_700_000_000, 1_700_000_000))
-        got = vision.state_of(self.wt, "VISION.md")
-        self.assertEqual((got["state"], got["bytes"], got["changed"]), ("used", len(TEXT.encode()), 1_700_000_000))
-        self.assertNotIn("text", got)
 
     def test_show_names_path_source_and_state_and_a_brief_says_nothing_without_a_file(self):
         self.task.update(started=0, agents=[])

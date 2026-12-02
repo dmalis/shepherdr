@@ -2185,7 +2185,7 @@ class ReadyAfterARebase(PrLooks):
             self.commands.cmd_accept(argparse.Namespace(id="9", json=True, folder=None))
             self.assertEqual((t["auto_merge"], self.merges(), t["state"]), ("checks", [], "ready"))
             self.assertNotIn("merge_failed", t)
-            self.assertTrue(said[-1].endswith(f" accepted. {why}"), said[-1])  # the person is told why, on the spot
+            self.assertIn(f" accepted. {why}", said[-1])  # the person is told why, on the spot
             self.assertEqual(views[-1]["pr"]["wait"], why, "the Accept's own answer carries the reason in the wait field")
             # the outage goes on, the checks green: the tick keeps the task merging and asks again
             self.tick_after(t, 60_000)

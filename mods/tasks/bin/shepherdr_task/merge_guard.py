@@ -149,11 +149,6 @@ NO_REPLY = re.compile(r"^[^@\s]+@users\.noreply\.github\.com$", re.I)
 # The words of the wait when no no-reply address can be found. They start "Couldn't reach", so commands.merge_waits() reads
 # them as a wait (never its agent's merge failure); Accept and Merge keep the task merging (auto_merge) and the tick tries again.
 AUTHOR_WAIT = "Couldn't reach a GitHub no-reply address"
-NO_REPLY_OF_ACCOUNT = r'"\(.id)+\(.login)@users.noreply.github.com"'   # gh's --jq, the account's address
-
-
-def author_waits(err):
-    return str(err or "").startswith(AUTHOR_WAIT)
 
 
 def author_email(t, s, call):
@@ -163,11 +158,8 @@ def author_email(t, s, call):
     (`gh api user`: <id>+<login>@users.noreply.github.com). Neither: (None, why) and the merge waits (pr_merge)."""
     folder = t.get("worktree") or (s.loc.get("folder") if s is not None else None)
     email = git(folder, "config", "user.email")[1] if folder else ""
-    ok, out, err = (True, email, "") if NO_REPLY.match(email) else call("api", "user", "--jq", NO_REPLY_OF_ACCOUNT)
-    if ok and NO_REPLY.match(out):
-        return out, None
-    return None, (f"{AUTHOR_WAIT} to name as the merge's author (the repo's git email isn't one, and GitHub's answer for the "
-                  f"account was: {err or 'no address'}): it merges once it can.")
+    ok, out, err = (True, email, "") if NO_REPLY.match(email) else call("api", "user", "--jq", r'"\(.id)+\(.login)@users.noreply.github.com"')
+    return (out, None) if ok and NO_REPLY.match(out) else (None, f"{AUTHOR_WAIT} to name as the merge's author ({err or 'its git email is not one'}): it merges once it can.")
 
 
 def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False, forge=None):
@@ -228,8 +220,7 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     if why:
         return False, why, True   # a leak is worse than a wait: GitHub is never asked to merge without an author named
     from .github_port import GhCli
-    forge = forge or GhCli(call)   # the GitHub port: the one door's one call
-    ok, err = forge.merge(t["pr"]["repo"], t["pr"]["number"], head, method, author_email=email)
+    ok, err = (forge or GhCli(call)).merge(t["pr"]["repo"], t["pr"]["number"], head, email, method)   # the GitHub port: the one door's one call
     return ok, err, False
 
 

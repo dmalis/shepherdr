@@ -197,13 +197,6 @@ def listed(qs, after=0):
     return s if s.endswith((".", "?", "!")) else s + "."
 
 
-def state_of(folder, rel):
-    """The project's vision now, as Settings shows it: off, or read(folder, rel) without its text."""
-    got = look(folder, rel)
-    got.pop("text", None)
-    return got
-
-
 # ---- kept with the task ------------------------------------------------------------------------------------------
 
 def checkout(s, t):
