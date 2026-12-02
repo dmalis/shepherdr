@@ -674,8 +674,8 @@ WENT = ("take", "install-main", "install-merged")     # paths whose phase select
 SYNCED = ("take", "install-main")                      # a release sync's paths (the issue cursor moves on theirs)
 
 
-def rolled_back_words(q, candidate, base, channel=None):
-    if channel and not base.get("sha"):       # a channel's first install: no release to be back on (channel.first_rollback)
+def rolled_back_words(q, candidate, base, channel=None, first=False):
+    if channel and first:       # a channel's first install, as its rollback recorded it: no release to be back on
         return channel_mod.first_failed_words(channel, q.get("sha") or candidate, q.get("step") or "health")
     return (f"Rolled back: the install of {str(q.get('sha') or candidate or '')[:12]} failed at "
             f"{q.get('step') or 'health'}; back on {base.get('version') or 'the last healthy install'}.")
@@ -688,7 +688,7 @@ def earlier_round(snap, rnd, channel=None):
         return "installed", None, path
     if phase == "rolled-back":
         return "rolled-back", rolled_back_words(rnd.get("quarantined") or {}, rnd.get("candidate"),
-                                                rnd.get("baseline") or {}, channel), path
+                                                rnd.get("baseline") or {}, channel, rnd.get("first")), path
     if phase == "held" and held_by.get("new"):
         # only a hold still recorded: a later healthy install that carries its release cleared it (passed), so it is
         # over and telling it would be stale
@@ -776,7 +776,8 @@ def finish(p, run, folder, repo, says=None, cfg_hostname=None, wait_ci=False):
         now = ("installed", None)
     elif went and phase == "rolled-back":
         now = ("rolled-back", rolled_back_words((snap.get("quarantine") or [{}])[-1], snap.get("candidate"),
-                                                snap.get("baseline") or {}, p.channel))
+                                                snap.get("baseline") or {}, p.channel,
+                                                (snap.get("rollback") or {}).get("first")))
     elif not went:
         now = ("nothing", None)
     else:

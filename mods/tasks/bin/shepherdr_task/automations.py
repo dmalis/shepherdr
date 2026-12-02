@@ -27,7 +27,7 @@ from .queues import queue_reason
 from .launch import own_path
 from .archive import archive_pass
 from .output import say
-from .scheduler import ensure_scheduler, script_hash
+from .scheduler import ensure_scheduler, process_start, script_hash
 from .commands import begin, Held
 from .start_after import nap
 from .news import news_pass
@@ -1222,7 +1222,8 @@ def cmd_scheduler(args):
     on_layout = WHERE.migrated
     test = bool(os.environ.get("SHEPHERDR_TASK_STORE"))
     with open(os.path.join(STORE, ".scheduler.json"), "w") as f:
-        json.dump({"pid": os.getpid(), "hash": started, "at": now(), "terminal": os.environ.get("HC_TERMINAL_ID")}, f)
+        json.dump({"pid": os.getpid(), "hash": started, "at": now(), "terminal": os.environ.get("HC_TERMINAL_ID"),
+                   "started": process_start(os.getpid())}, f)     # when this process began: what a reused pid isn't
     print(f"shepherdr-automations: watching {STORE} every 15 s.", flush=True)
     while True:
         report = {"started": [], "done": [], "attention": [], "fired": []}

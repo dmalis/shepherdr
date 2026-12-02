@@ -35,9 +35,9 @@ commands it prints. Stable stays on its install tag and is never updated by a ru
 - `install` clones the fork into Insiders' root the first time, checks the candidate out there and asks the
   candidate's own runner (`update-shepherdr <run> --channel insiders --source <it>`). A `held` with kind
   `permission` means the person hasn't allowed this schedule for Insiders: they run it themselves, from a terminal of
-  their own (`shepherdr insiders allow "Install each merge" --folder <this space's folder>`; before Insiders exists, with
-  the candidate's own executable, as "The first Insiders install" below says, since Stable's `shepherdr` has no
-  `insiders` command); hold it ([Held](#held)) and never run that command for them.
+  their own, with the candidate's own executable, never a bare `shepherdr` (it may be Stable's, which has no
+  `insiders` command): `python3 <a checkout of main's tip>/bin/shepherdr insiders allow "Install each merge" --folder
+  <this space's folder>`; hold it ([Held](#held)) and never run that command for them.
 - `health` reads the runner's outcome, `current` naming the candidate's release that passed its activation (its
   service answered as Insiders on its port), and Insiders' `shepherdr doctor`.
 - `rollback` asks again for the last healthy release (its installer already points `current` back when the

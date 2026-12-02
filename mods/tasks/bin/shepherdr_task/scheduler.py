@@ -35,12 +35,13 @@ def record(path, budget=10, entry=None):
         rec, mtime = {}, None
     rec = rec if isinstance(rec, dict) else {}
     pid = rec.get("pid")
-    look = _look(pid, mtime, budget, entry)
+    look = _look(pid, mtime, budget, entry, rec.get("started"))
     return {"hash": rec.get("hash"), "pid": pid, "mtime": mtime, **look}
 
 
 ENTRY_NAME = "shepherdr-task"
 START_SLACK_S = 0.25    # a process's start from /proc (to 1/100 s): the scheduler writes its record after it starts
+IDENTITY_S = 0.05       # a scheduler's own record names when its process began (`started`): the same clock, read twice
 PS_START_SLACK_S = 1.5  # ... and from ps's elapsed time, which is whole seconds (it floors: up to a second late)
 
 
@@ -85,7 +86,7 @@ def _proc_argv(pid):
         return None
 
 
-def _started(pid):
+def process_start(pid):
     """When the process began (epoch seconds, to 1/100 s), from /proc where there is one; else None."""
     try:
         with open(f"/proc/{pid}/stat", "rb") as f:
@@ -127,7 +128,9 @@ def script_of(argv, program=None):
     else:
         script = " ".join(argv[1:-1]) if (os.path.basename(program).lower().startswith("python") and len(argv) >= 3 and
                                           argv[-1] == "scheduler" and not set(argv[:-2]) & {"-c", "-m"}) else None
-    return script if script and real_entry(script) else None
+    # an absolute path: what ensure_scheduler starts and the scheduler re-execs as; a relative one means whichever
+    # folder the reader is in
+    return script if script and os.path.isabs(script) and real_entry(script) else None
 
 
 def same_file(a, b):
@@ -149,7 +152,7 @@ def alive(pid, since=None, budget=10, entry=None):
     return _look(pid, since, budget, entry)["ours"]
 
 
-def _look(pid, since, budget, entry):
+def _look(pid, since, budget, entry, started=None):
     """{"alive": a scheduler's command line begun no later than since, "ours": and, when entry is given, running that
     entry; "cut": a look the budget cut short}."""
     no = {"alive": False, "ours": False, "cut": False}
@@ -175,12 +178,14 @@ def _look(pid, since, budget, entry):
     script = script_of(argv, program)
     if not script:
         return dict(no, cut=cut["hit"])
-    if since is not None:
-        began = _started(pid)
-        if began is not None and began <= time.time() + 1:
+    if since is not None or started is not None:
+        began = process_start(pid)
+        if began is not None and started is not None and abs(began - started) > IDENTITY_S:
+            return no       # the record names another process's start: this pid was taken by one begun later
+        if since is not None and began is not None and began <= time.time() + 1:
             if began > since + START_SLACK_S:
                 return no
-        else:
+        elif since is not None:
             age = _etime_seconds(ps("etime") or "")
             if age is None or time.time() - age > since + PS_START_SLACK_S:
                 return dict(no, cut=cut["hit"])

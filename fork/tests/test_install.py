@@ -1722,8 +1722,8 @@ class WhichProcessIsTheScheduler(unittest.TestCase):
         p = a_scheduler(self)
         time.sleep(2.2)
         two_before = time.time() - 2.2 - 2      # two seconds before it began
-        for where, started in (("/proc", tasks_scheduler()._started), ("ps", lambda pid: None)):
-            with self.subTest(where=where), mock.patch.object(tasks_scheduler(), "_started", started):
+        for where, started in (("/proc (a record without `started`)", tasks_scheduler().process_start), ("ps", lambda pid: None)):
+            with self.subTest(where=where), mock.patch.object(tasks_scheduler(), "process_start", started):
                 self.assertTrue(install.scheduler_alive(p.pid, time.time()), "its own record, written after it began")
                 self.assertFalse(install.scheduler_alive(p.pid, two_before), "a record from before it began")
 
@@ -1831,10 +1831,44 @@ class BusyScheduler(unittest.TestCase):
             self.write(own.pid, self.NEW)
             self.assertIsNone(self.line(), "the installed shepherdr-task's own scheduler passes")
 
+    def test_a_relative_script_path_is_no_proof_of_the_installed_one(self):
+        """Review round 3: `python ./shepherdr-task scheduler` run from another install's folder passes where the
+        checker stands in the install, if the path were resolved from the checker's folder: the launcher's absolute path
+        is the only form."""
+        installed, other = (tempfile.mkdtemp(prefix="relative-") for _ in range(2))
+        for folder in (installed, other):
+            self.addCleanup(shutil.rmtree, folder, True)
+        self.entry = fake_scheduler.make_entry(installed)
+        fake_scheduler.make_entry(other)
+        p = subprocess.Popen([sys.executable, "./shepherdr-task", "scheduler"], cwd=other, stdin=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        self.write(p.pid, self.NEW)
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(installed)             # the checker stands in the installed folder, where ./shepherdr-task is the entry
+        self.time = FakeTime()
+        with mock.patch.object(install, "clock", self.time.clock, create=True):
+            self.assertFalse(install.scheduler_alive(p.pid))
+            self.assertIsNotNone(self.line(), "another install's scheduler passed the installed one's check")
+
+    def test_the_record_names_the_start_of_its_own_process(self):
+        """A scheduler's record says when its process began; the same pid begun 0.1 s later (a reused pid) isn't it,
+        by that identity, where the file's date alone would let it pass."""
+        p = a_scheduler(self)
+        began = tasks_scheduler().process_start(p.pid)
+        self.assertIsNotNone(began, "this test reads the process's start from /proc")
+        for started, passes in ((began, True), (began - 0.1, False), (began + 0.1, False)):
+            with self.subTest(started=started - began):
+                with open(os.path.join(self.store, ".scheduler.json"), "w") as f:
+                    json.dump({"pid": p.pid, "hash": self.NEW, "started": started}, f)
+                self.time = FakeTime()
+                with mock.patch.object(install, "clock", self.time.clock, create=True):
+                    self.assertEqual(self.line() is None, passes)
+
     def test_a_record_dated_before_the_process_began_never_passes(self):
         p = a_scheduler(self)
         self.write(p.pid, self.NEW)
-        began = tasks_scheduler()._started(p.pid)
+        began = tasks_scheduler().process_start(p.pid)
         self.assertIsNotNone(began, "this test reads the process's start from /proc")
         record = os.path.join(self.store, ".scheduler.json")
         os.utime(record, (began - 0.5, began - 0.5))        # half a second before: the pid was reused
