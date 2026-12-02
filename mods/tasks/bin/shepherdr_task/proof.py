@@ -150,7 +150,7 @@ def evidence(s, t):
     base; the button says so)}."""
     main, out = s.loc["folder"], {"summary": t.get("summary"), "details": t.get("details"), "proof": t.get("proof") or find_proof(s, t)}
     out["artifacts"] = task_artifacts(s, t, out["proof"])
-    commits, files, changed, rev = [], {}, {}, None
+    commits, files, changed, rev, landed = [], {}, {}, None, False
     fmt = "--format=%h%x09%s"
     if s.loc["kind"] != "repo":
         out.update(git=False, commits={"count": 0, "list": []}, diff=None, checks=checks_of(t), merges=False)
@@ -161,6 +161,15 @@ def evidence(s, t):
         tip = tip if ok and tip else t.get("head")
         base = t.get("base") or "main"
         since = base if git(main, "rev-parse", "--verify", "--quiet", base)[0] else t.get("start")
+        # dmalis/shepherdr#898: merged by a fast-forward, its base now holds its tip and base...tip is empty. Its
+        # record keeps its hand-in, so what it did is read from where it started (start, kept at each restack:
+        # launch.py, stack.py). Nothing is left to merge.
+        start = t.get("start")
+        landed = bool(t.get("merged") and tip and start and since == base and start != tip
+                      and git(main, "merge-base", "--is-ancestor", tip, base)[0]
+                      and git(main, "merge-base", "--is-ancestor", start, tip)[0])
+        if landed:
+            since = start
         if tip and since:
             ok, log, _ = git(main, "log", fmt, f"{since}..{tip}")
             commits = [line.split("\t", 1) for line in log.splitlines() if "\t" in line] if ok else []
@@ -201,6 +210,6 @@ def evidence(s, t):
     out["docs"] = docs_of(main, rev, changed, bool(changed) and all(MARKDOWN.search(p) for p in changed)) if rev else None
     out["checks"] = checks_of(t)
     # What Accept does (cmd_accept): a worktree task's branch with work of its own is merged first; else only done.
-    out["merges"] = bool(t.get("mode") == "worktree" and t.get("branch") and (t.get("pr") or commits)
+    out["merges"] = bool(t.get("mode") == "worktree" and t.get("branch") and not landed and (t.get("pr") or commits)
                          and not (t.get("pr") or {}).get("closed"))  # #1106: closed on GitHub, Accept merges nothing
     return out

@@ -61,11 +61,12 @@ export function decisionsOf(snap: QuestionSnap, now = Date.now()): Set<string> {
 export function taskLines(t: Task, theirs: boolean): ChatLine[] {
   const line = (kind: LineKind, at: number | undefined, what: string, todo?: string, act?: LineAct): ChatLine =>
     ({ key: `${kind}:${t.id}`, kind, task: t.id, ...(at !== undefined ? { at } : {}), what, ...(todo ? { todo } : {}), ...(act ? { act } : {}) })
-  // archived: put away, nothing more to say
-  if (t.archived) return []
   // an earlier merge queue entry nobody can name (dmalis/shepherdr#576): only the developer can look on GitHub, and
-  // only their "I checked GitHub" clears it, after a merge too. Said once: by this line, never a news row as well
+  // only their "I checked GitHub" clears it, after a merge and once archived too. Said once: by this line, never a
+  // news row as well
   const queue = t.queueUnsure ? [line('queue', t.needsAt ?? t.at, 'Merge queue', 'An earlier entry may still be active: look on GitHub, then say you checked.', 'checked')] : []
+  // archived: put away, nothing more to say but that
+  if (t.archived) return queue
   if (ended(t)) {
     // a schedule's run that had nothing to do, or only something to say, said it in its own words already
     if (t.quiet) return queue

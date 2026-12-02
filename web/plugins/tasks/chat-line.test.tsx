@@ -64,7 +64,10 @@ test("a task's own chat: a decision's line links to its record, and is where a l
   const t = s.tasks.find((x) => x.id === 'SHOP-12')!
   const html = render(setup().cards(s, own(t)).find((c) => c.key === 'decision:SHOP-12')!.node)
   expect(buttons(html)).toEqual(['Waits for you'])
-  expect(html).toContain('<span class="kline"><button type="button" class="lk chlw" aria-label="Waits for you: see its hand-in and status">')
+  // its name for a screen reader starts with the words it shows, then says where it goes
+  expect(html).toMatch(/<button[^>]* aria-label="Waits for you: see its hand-in and status"/)
+  // and it is the first thing on the line, before what to do, so the line wraps as words do
+  expect(html).toMatch(/<span class="kline"><button[^>]*>Waits for you<\/button><span class="kw">/)
   // Needs you, a push and the Glance link to review:<task>
   expect(html).toContain('data-card="review:SHOP-12"')
 })

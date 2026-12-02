@@ -60,6 +60,8 @@ test('merged: one line, with what came after, and a follow-up to start', () => {
   const after = task('SHOP-18', { status: 'done', state: 'done', doneAt: NOW - 3 * min, merged: true, queueUnsure: true })
   expect(said(after)).toEqual(['Done and merged', 'Merge queue · An earlier entry may still be active: look on GitHub, then say you checked.'])
   expect(taskLines(after, false)[1]!.act).toBe('checked')
+  // archived on its own after the merge: the warning still stands until checked
+  expect(said({ ...after, archived: NOW })).toEqual(['Merge queue · An earlier entry may still be active: look on GitHub, then say you checked.'])
 })
 
 test('stopped: why, and the restart that is the developer’s', () => {
