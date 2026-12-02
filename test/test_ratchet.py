@@ -230,6 +230,27 @@ class AgainstTheBase(unittest.TestCase):
         ratchet.save({"ceiling": now})            # closed, same ceiling
         self.assertEqual(ratchet.not_above("HEAD"), 0)
 
+    def test_while_a_layer_is_open_only_its_own_pull_requests_may_add(self):
+        now = ratchet.count()
+        ratchet.save({"ceiling": now, "open": {"layer": "2", "started": now, "budget": {"code": 10, "duplicated": 2}}})
+        self.commit("opens layer 2")
+        with open(os.path.join(self.dir, "service", "a.ts"), "a") as f:
+            f.write("export const c = 3\n")                       # one more code line
+        self.assertEqual(ratchet.not_above("HEAD", "task/other-fix Fix the thing"), 1)
+        self.assertEqual(ratchet.not_above("HEAD", "task/layer-2-the-first Layer 2: the first part"), 0)
+        self.assertEqual(ratchet.not_above("HEAD", "task/layer-20-x Layer 20"), 1)       # another layer's name
+        with open(os.path.join(self.dir, "service", "a.ts"), "w") as f:
+            f.write("export const a = 1\n")                       # an unrelated one that deletes
+        self.assertEqual(ratchet.not_above("HEAD", "task/other-fix"), 0)
+
+    def test_opening_a_layer_needs_the_layers_own_pull_request(self):
+        now = ratchet.count()
+        ratchet.save({"ceiling": now})
+        self.commit("first ceiling")
+        ratchet.save({"ceiling": now, "open": {"layer": "3", "started": now, "budget": {"code": 5, "duplicated": 1}}})
+        self.assertEqual(ratchet.not_above("HEAD", "task/something"), 1)
+        self.assertEqual(ratchet.not_above("HEAD", "task/layer-3 Layer 3: opens"), 0)
+
 
 class TheRatchet(unittest.TestCase):
     def test_code_lines_and_duplicated_lines_are_at_or_below_the_ceiling(self):

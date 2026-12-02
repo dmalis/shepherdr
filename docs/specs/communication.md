@@ -2004,7 +2004,7 @@ with it loaded:
 - **Elsewhere the screen follows the socket within about 10 to 20 ms,** except a review's reviewer, drawn from the
   thread's own jobs: change by change it is drawn 112 ms (p50) and 569 ms (p95) after the snapshot, and the reviewer
   done 416 and 431 ms after. The settings change's is 10.6 and 12.0 ms, paired; the others' (a task start, a prompt,
-  a check) are differences of p95s, 7 to 13 ms. The prompt (170) and the settings change (166) are inside row 11's
+  a check) are differences of p95s, 7 to 13 ms. The prompt (170) and the settings change (167) are inside row 11's
   250 ms at p95. A task start (438), a review (1 035), the reviewer done (1 007), a reconnect (830) and a restart
   (524) are not.
 - **A review's verdict reaches the worker's `reviewed` in about 0.44 s** (0.46 s at p95). The screen shows the

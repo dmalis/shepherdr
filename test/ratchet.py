@@ -4,7 +4,7 @@ tree (mods/tasks, service, core, web), which may only go down. Counts only; test
     python3 test/ratchet.py                  the counts, per tree and in all, beside the ceiling
     python3 test/ratchet.py --write          the ceiling: the counts now (refused where it would go up); closes an open layer
     python3 test/ratchet.py --open LAYER     opens a layer at the ceiling (one at a time): it may stand above, shown
-    python3 test/ratchet.py --not-above REF  this branch's ceiling is not above REF's (a pull request's base)
+    python3 test/ratchet.py --not-above REF [--pr NAME]  this branch's ceiling is not above REF's (a pull request's base)
 
 The words: *code lines* are the non-blank lines that are not comments (a Python docstring is a comment). *Duplicated
 lines* are the code lines inside a window of WINDOW code lines, at least MIN_CHARS characters in all, that occurs
@@ -160,9 +160,11 @@ def main(argv=None):
     p.add_argument("--open", metavar="LAYER", help="opens a layer at the ceiling (one at a time), with --budget")
     p.add_argument("--budget", metavar="CODE,DUPLICATED", help="the most lines an open layer may stand above its start")
     p.add_argument("--not-above", metavar="REF", help="this branch's ceiling isn't above REF's (git show REF:test/ratchet.json)")
+    p.add_argument("--pr", metavar="NAME", default="", help="with --not-above: the pull request's branch and title; while a layer is open "
+                   "only one that names it (\"Layer 2\") may stand above REF's counts")
     a = p.parse_args(argv)
     if a.not_above:
-        return not_above(a.not_above)
+        return not_above(a.not_above, a.pr)
     now = count()
     data = load() if os.path.exists(FILE) else None
     if a.open:
@@ -190,19 +192,31 @@ def main(argv=None):
     return 0 if ok else 1
 
 
-def not_above(ref):
-    """This branch's file against `ref`'s: the ceiling not raised, an open layer's budget not raised, one layer open at a
-    time. Where `ref` has no file yet (the one that introduces it) the ceiling must be `ref`'s counts exactly."""
+def counts_at(ref):
+    """The counts of the trees as `ref` (a commit) has them."""
     import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        here = [t for t in TREES if subprocess.run(["git", "ls-tree", "-d", ref, t], cwd=ROOT, capture_output=True,
+                                                   text=True).stdout.strip()]
+        tar = subprocess.run(["git", "archive", ref, *here], cwd=ROOT, capture_output=True, check=True).stdout
+        subprocess.run(["tar", "-x", "-C", d], input=tar, check=True)
+        return count([os.path.relpath(os.path.join(dp, f), d) for dp, _, fs in os.walk(d) for f in fs], d)
+
+
+def belongs_to(layer, name):
+    """Whether a pull request's name (its branch and title) says it is the open layer's: "layer-2", "layer 2" or "Layer 2"."""
+    return bool(re.search(rf"\blayer[ _-]{re.escape(str(layer))}(?![0-9a-z])", name or "", re.I))
+
+
+def not_above(ref, name=""):
+    """This branch's file against `ref`'s: the ceiling not raised, an open layer's budget not raised, one layer open at a
+    time. Where `ref` has no file yet (the one that introduces it) the ceiling must be `ref`'s counts exactly. While a
+    layer is open at `ref`, only a pull request named for it (`name`: branch and title) may stand above `ref`'s own
+    counts: any other may not add a line or a duplicate, so the layer's budget is the layer's."""
     mine = load()
     got = subprocess.run(["git", "show", f"{ref}:test/ratchet.json"], cwd=ROOT, capture_output=True, text=True)
     if got.returncode != 0:
-        with tempfile.TemporaryDirectory() as d:
-            here = [t for t in TREES if subprocess.run(["git", "ls-tree", "-d", ref, t], cwd=ROOT, capture_output=True,
-                                                       text=True).stdout.strip()]
-            tar = subprocess.run(["git", "archive", ref, *here], cwd=ROOT, capture_output=True, check=True).stdout
-            subprocess.run(["tar", "-x", "-C", d], input=tar, check=True)
-            there = count([os.path.relpath(os.path.join(dp, f), d) for dp, _, fs in os.walk(d) for f in fs], d)
+        there = counts_at(ref)
         ok = mine["ceiling"] == there
         print(f"{ref} has no ceiling yet: the first one " + ("is its counts." if ok else f"must be its counts, which are:\n{show(there, mine['ceiling'])}"))
         return 0 if ok else 1
@@ -216,6 +230,13 @@ def not_above(ref):
         bad.append(f"only one layer is open at a time: {o['layer']!r} still is")
     if o and m and o["layer"] == m["layer"] and any(m["budget"][k] > o["budget"][k] for k in o["budget"]):
         bad.append(f"layer {m['layer']!r}'s budget is raised ({o['budget']} to {m['budget']})")
+    if m and not o and (not belongs_to(m["layer"], name)):
+        bad.append(f"opens layer {m['layer']!r}, which this pull request's name does not carry (e.g. \"Layer {m['layer']}: ...\")")
+    if o and not belongs_to(o["layer"], name):
+        grown = above(count(), counts_at(ref))
+        if grown:
+            bad.append(f"this pull request is not layer {o['layer']!r}'s (its name must say \"Layer {o['layer']}\") and adds {grown} "
+                       f"to {ref}'s counts: only the open layer's own pull requests may")
     print(f"The file against {ref}: " + ("; ".join(bad) if bad else "the ceiling and the open layer's budget are not raised"))
     return 1 if bad else 0
 

@@ -540,7 +540,7 @@ class Rig:
             return UNMEASURED, f"the browser failed: {str(e)[-300:]}"
         if drawn is None and self.screen.dead():
             return UNMEASURED, "Chrome ended before it drew the change"
-        elif after is not None and drawn < after - 20:
+        elif drawn is not None and after is not None and drawn < after - 20:
             return UNMEASURED, f"the screen showed it before the change: its look is wrong ({look})"
         return drawn, None
 
@@ -828,7 +828,7 @@ def review(rig, n):
     out = {**seen, "received": since(t0, rv and rv["at"]),
            "prompt chars": len(rv["argv"][-1]) if rv and rv["argv"] else None,
            "result woken": None, "result received": None, "reviewer done seen": None, "reviewer done on the socket": None,
-           "reviewer done screen after socket": None}
+           "reviewer done screen after socket": UNMEASURED}   # a review that ends early has no pair: not the slowest
     turns = lambda: rig.settle(t0, [ref, title], [w, rv and rv["term"]])
     if not rv or not name:
         close_task(rig)

@@ -199,8 +199,8 @@ def run_flow(flow, rig, runs, first, said):
     keys = {k for x in samples for k in x if k not in ("failed", "load")}
     for x in samples:
         if x.pop("failed", None):
-            for k in keys:
-                x.setdefault(k, None)
+            for k in keys:    # what the attempt never reached never came; a gap needs both of its pair: unmeasured
+                x.setdefault(k, UNMEASURED if k.endswith("screen after socket") else None)
     return samples, failed
 
 
@@ -284,7 +284,7 @@ def per_hour(idle):
 def line(v):
     """A figure's p50 / p95 / max and its count (a size has no max)."""
     if v.get("no sample"):
-        return f"{'no sample':>29}   n=0"
+        return f"{'no sample':>29}   n=0" + (f" unmeasured={v['unmeasured']}" if v.get("unmeasured") else "")
     return (f"{v['p50']!s:>9} {v['p95']!s:>9} {v.get('max', '')!s:>9}   n={v['n']}"
             + (f" never={v['never']}" if v.get("never") else "")
             + (f" unmeasured={v['unmeasured']}" if v.get("unmeasured") else ""))

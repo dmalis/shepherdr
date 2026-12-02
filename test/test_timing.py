@@ -271,6 +271,27 @@ class Corrections(unittest.TestCase):
         f = timing.figures([{"screen after socket": tf.gap(None, 480.0)}, {"screen after socket": tf.gap(400.0, 520.0)}], [], 150_000)
         self.assertEqual(f["screen after socket"], {"n": 1, "p50": 120.0, "p95": 120.0, "max": 120.0, "never": 0, "unmeasured": 1})
 
+    def test_a_screen_that_timed_out_on_a_live_browser_keeps_the_workers_figures(self):
+        import timing_flows as tf
+        rig = tf.Rig.__new__(tf.Rig)
+        rig.page = mock.Mock(wait=lambda test, after, timeout: 1120.0)
+        rig.screen = mock.Mock(dead=lambda: False, drawn=lambda look, timeout: None, eval=lambda expr: ["a row"])
+        got = rig.seen(lambda s: True, 1000.0, "look1")
+        self.assertEqual((got["seen"], got["on the socket"]), (None, 120.0))      # never drawn: the slowest
+        self.assertEqual(got["screen after socket"], tf.UNMEASURED)               # but no pair, so no gap
+
+    def test_a_review_that_ends_early_has_no_gap_never_the_slowest(self):
+        import timing_flows as tf
+
+        def flow(rig, n):
+            if n == 9:
+                raise tf.FlowFailed("the reviewer never started", {"seen": 500.0, "on the socket": 380.0})
+            return {"seen": 500.0, "on the socket": 380.0, "screen after socket": 120.0}
+        samples, failed = timing.run_flow(flow, None, 10, 0, lambda n, got: None)
+        f = timing.figures(samples, failed, 150_000)
+        self.assertEqual(f["screen after socket"], {"n": 9, "p50": 120.0, "p95": 120.0, "max": 120.0, "never": 0, "unmeasured": 1})
+        self.assertEqual(f["seen"]["never"], 0)
+
     def test_one_marker_for_unmeasured(self):
         import timing_flows as tf
         self.assertIs(tf.UNMEASURED, timing.UNMEASURED)
