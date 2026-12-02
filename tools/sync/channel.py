@@ -409,21 +409,35 @@ def update_status(s, task, folder, code=None):
     return v if isinstance(v, dict) else None
 
 
+def own_code():
+    """The checkout this pipeline runs from: its runner is the installing one, with this fix's stop."""
+    return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
 def stop_failed(s, task, folder):
-    """A release the record lists failed, still at `current`, stopped by its own runner's --status
-    (channel_run.settle_failed: stopped and seen stopped, or moved back to a release that passed doctor), whatever the
-    channel's checkout holds now (Codex's third review: a doctor that failed, even with no rollback, stops it).
+    """A release the record lists failed, still at `current`, stopped by the installing runner's --status
+    (channel_run.settle_failed: stopped and seen stopped, or moved back to a release that passed doctor). Never the
+    failed release's own runner, nor the channel checkout's (a rollback moves it to the baseline): an older runner can
+    say it stopped, or start it (the Assistant's check of 0786f21). Asked even with no rollback (Codex's third review).
     -> (stopped: True when it was stopped here, the runner's outcome or None, None or why it may still run)."""
     cur = current_id(s)
     if not cur or cur not in (root(s.p).record().get("failed") or []):
         return False, None, None
-    u = update_status(s, task, folder, code=os.path.join(s.p.croot, "releases", cur))
+    u = update_status(s, task, folder, code=own_code())
     said = [str(w) for w in (u or {}).get("started") or []]
     if current_id(s) != cur or (said and said[0].startswith("nothing started")):
         return current_id(s) == cur, u, None
     who = title(s, seen_release(s, cur, {}).get("sha")) or f"the release {cur}"
     return False, u, f"{who} failed and may still run: " + ("; ".join(w.replace(cur, who) for w in said)
                                                            or "its runner didn't say it stopped")
+
+
+def unresolved(p, why):
+    """A rollback held, its phase still moving (installed or rolling-back): its words kept in the state until the phase
+    moves (state.set_phase) or its ask goes on (install.ask_once), so finish tells them (gate.finish). -> why."""
+    with state.locked(p) as st:
+        st["unresolved"] = why
+    return why
 
 
 def held_stopping(s, task, folder, why):
@@ -485,10 +499,10 @@ def first_rollback(p, s, cand, ins):
         quarantine(p, st, cand, step)
     ask = (ins or {}).get("ask") or {}
     _, u, why = stop_failed(s, ask.get("task"), ask.get("folder"))
-    if why:
-        raise Refused(f"The {s.p.channel.capitalize()} install of {title(s, cand) or MERGED} failed at {step}, "
-                      f"with nothing to go back to, but {why}: held for the person", outcome="held",
-                      kind="pipeline", gate="rollback")
+    if why:     # the phase stays installed: finish tells these words, and a retry asks again
+        raise Refused(unresolved(p, f"The {s.p.channel.capitalize()} install of {title(s, cand) or MERGED} failed "
+                                    f"at {step}, with nothing to go back to, but {why}: held for the person"),
+                      outcome="held", kind="pipeline", gate="rollback")
     started = (u or (ins or {}).get("update") or {}).get("started") or []
     good = [x for x in root(p).record().get("passed") or [] if x != release_of(cand)]
     titles = {"from": title(s, cand), "stopped": any(str(w).startswith("nothing started") for w in started),

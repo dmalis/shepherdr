@@ -32,6 +32,7 @@ TIMEOUT_S = 30 * 60
 TAIL_CHARS = 1200
 FINISHED = ("done",)   # a task's finished state in Stable's list
 SCHEDULER = "shepherdr-automations"   # scheduler.SCHEDULER, named here so this module imports no hc-calling code
+SYSTEMD_STOPPED = frozenset(("inactive", "failed"))     # systemd's unit states that mean stopped (`is-active`)
 
 
 def allow_path(root):
@@ -273,23 +274,23 @@ def stop_both(root, timeout=None, confirm=False):
         subprocess.run(["hc", "kill", SCHEDULER], capture_output=True, env=env, timeout=timeout)
     if not confirm:
         return None
-    # seen stopped only on a positive answer: systemd saying inactive or failed, and hc's list with no live scheduler
-    # in it (a finished terminal stays listed); an error or no answer is "can't be seen stopped" (Codex's 3rd review)
+    # seen stopped only on a positive answer (the Assistant's check of 0786f21): systemd's not-running exit with
+    # inactive or failed, and hc's list (live terminals only) with no scheduler; any other answer is not stopped
     r = subprocess.run(["systemctl", "--user", "is-active", ch["unit"]], capture_output=True, text=True, timeout=timeout)
-    if r.stdout.strip() in ("active", "activating", "reloading", "deactivating"):
-        still = ["its service still runs"]
-    else:   # exit 3 with a state: systemd's "not running" (inactive or failed); anything else is no answer
-        still = [] if r.returncode == 3 and r.stdout.strip() else ["its service can't be seen stopped"]
+    still = [] if r.returncode == 3 and r.stdout.strip() in SYSTEMD_STOPPED else [
+        "its service still runs" if r.returncode == 0 else "its service can't be seen stopped"]
     if booted:
         r = subprocess.run(["hc", "ls", "--json"], capture_output=True, text=True, env=env, timeout=timeout)
         try:
             ks = json.loads(r.stdout).get("terminals") if r.returncode == 0 else None
-        except (ValueError, AttributeError):
-            ks = None
-        if not isinstance(ks, list):
+            rows = [k for k in ks if not isinstance(k, dict) or k.get("name") == SCHEDULER]
+        except (ValueError, AttributeError, TypeError):
+            rows = None
+        if rows:
+            still.append("its scheduler still runs" if any(isinstance(k, dict) and k.get("state") == "live" for k in rows)
+                         else "its scheduler can't be seen stopped")
+        elif rows is None:
             still.append("its scheduler can't be seen stopped")
-        elif any(isinstance(k, dict) and k.get("name") == SCHEDULER and k.get("state") == "live" for k in ks):
-            still.append("its scheduler still runs")
     return "; ".join(still) or None
 
 

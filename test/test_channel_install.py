@@ -502,8 +502,10 @@ class Recovery(Home):
 
     def test_both_are_seen_stopped_only_on_a_positive_answer(self):
         """Codex's third review: with the service manager and the core unreachable, the stop check took the errors for
-        "stopped" and the runner moved current and started. Now only systemd saying inactive or failed, and hc's list
-        with no live scheduler in it, count as stopped; anything else is said, and start_safe moves and starts nothing."""
+        "stopped" and the runner moved current and started. Now only systemd's not-running exit saying inactive or
+        failed, and hc's list (live terminals only) with no scheduler in it, count as stopped (the Assistant's check of
+        0786f21: an unknown state, a row with no state, an error are not); anything else is said, and start_safe moves
+        and starts nothing."""
         from shepherdr_task import channel_core, channel_run
         fake = os.path.join(self.home, "fakebin")
         os.makedirs(fake)
@@ -518,12 +520,23 @@ class Recovery(Home):
                     mock.patch.object(channel_core, "problem", lambda *a, **k: None):
                 return channel_run.stop_both(self.root, timeout=10, confirm=True)
         unreachable = "echo 'Failed to connect to bus' >&2; exit 1"
-        listed = lambda state: f"""echo '{{"terminals": [{{"name": "shepherdr-automations", "state": "{state}"}}]}}'"""
-        self.assertIsNone(stop("echo inactive; exit 3", listed("exited")), "a finished scheduler is stopped")
-        self.assertIsNone(stop("echo failed; exit 3", "echo '{\"terminals\": []}'"))
-        self.assertEqual(stop(unreachable, unreachable),
-                         "its service can't be seen stopped; its scheduler can't be seen stopped")
-        self.assertEqual(stop("echo active", listed("live")), "its service still runs; its scheduler still runs")
+        listed = lambda row: f"""echo '{{"terminals": [{row}]}}'"""
+        sched = lambda state: '{"name": "shepherdr-automations"' + (f', "state": "{state}"' if state else "") + "}"
+        down, none = "echo inactive; exit 3", listed('{"name": "another", "state": "live"}')
+        self.assertIsNone(stop(down, none), "inactive, and no scheduler listed: stopped")
+        self.assertIsNone(stop("echo failed; exit 3", listed("")))
+        for active, ls, said in (("echo unknown; exit 3", none, "its service can't be seen stopped"),
+                                 ("exit 3", none, "its service can't be seen stopped"),
+                                 ("echo inactive; exit 4", none, "its service can't be seen stopped"),
+                                 (down, listed(sched(None)), "its scheduler can't be seen stopped"),
+                                 (down, listed(sched("exited")), "its scheduler can't be seen stopped"),
+                                 (down, listed('"x"'), "its scheduler can't be seen stopped"),
+                                 (down, "echo '{\"terminals\": 3}'", "its scheduler can't be seen stopped"),
+                                 (unreachable, unreachable,
+                                  "its service can't be seen stopped; its scheduler can't be seen stopped"),
+                                 ("echo active", listed(sched("live")), "its service still runs; its scheduler still runs")):
+            with self.subTest(active=active, ls=ls):
+                self.assertEqual(stop(active, ls), said)
         self.release("a", age=1)
         self.release("d", healthy=False, age=2)
         channel_install.point(self.R, "d")

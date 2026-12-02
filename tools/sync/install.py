@@ -892,10 +892,12 @@ def ask_once(p, s, key, run_key, folder):
     # first, before the ask is recorded: the baseline's installer may be older than #848's fix, so current is moved
     # off a release that isn't healthy, or nothing is asked (held: a retry checks again)
     why = channel.off_unhealthy(s) if s.channel else None
-    if why:
-        raise Refused(channel.held_stopping(s, run_key, folder, why), outcome="held", kind="pipeline", gate=key)
+    if why:     # kept for finish (channel.unresolved): the phase is rolling-back
+        raise Refused(channel.unresolved(p, channel.held_stopping(s, run_key, folder, why)), outcome="held",
+                      kind="pipeline", gate=key)
     ask = {"task": run_key, "folder": folder, "asked": int(time.time() * 1000), "sent": False}
     with state.locked(p) as st:
+        st.pop("unresolved", None)
         st[key] = dict(st.get(key) or {}, ask=ask)
     ask_update(s, run_key, folder)
     ask = dict(ask, sent=True)

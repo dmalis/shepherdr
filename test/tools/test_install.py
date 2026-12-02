@@ -27,7 +27,7 @@ from unittest import mock  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fake_scheduler  # noqa: E402  (test/)
 from installworld import World, git, store_key  # noqa: E402
-from sync import gate, install, public, state  # noqa: E402
+from sync import channel, gate, install, public, state  # noqa: E402
 from sync.state import Refused  # noqa: E402
 
 real_probe = install.probe
@@ -2161,9 +2161,13 @@ if "--status" in a:
     u = json.load(open(out)) if os.path.exists(out) else {}
     rec = json.load(open(os.path.join(root, "installed.json"))) if os.path.exists(os.path.join(root, "installed.json")) else {}
     cur = os.path.basename(os.readlink(os.path.join(root, "current"))) if os.path.islink(os.path.join(root, "current")) else None
-    # `older` plays the baseline's installer; a release's own runner (its folder the source) is this fix's
-    older = cfg.get("older") and os.sep + "releases" + os.sep not in src
-    if not older and u.get("state") != "running" and cur in (rec.get("failed") or []):
+    # `older` plays any runner but the pipeline's own (FAKE_OURS, its checkout the source): it says the release stopped
+    # and starts it (the Assistant's check of 0786f21)
+    if cfg.get("older") and src != os.environ["FAKE_OURS"] and cur in (rec.get("failed") or []):
+        with open(cfg["log"], "a") as f:
+            f.write(json.dumps(["older started", cur]) + "\n")
+        u["started"] = ["its service started"]
+    elif u.get("state") != "running" and cur in (rec.get("failed") or []):
         sys.path.insert(0, os.environ["FAKE_TASKS_BIN"])    # as channel_run.settle_failed: stopped, never left running
         from shepherdr_task.channel_install import Root
         back = Root(root, os.path.expanduser("~")).last_healthy(but=cur)
@@ -2296,6 +2300,7 @@ class ChannelInstall(unittest.TestCase):
         self.cfg = {"log": self.log, "plan": []}
         self.save()
         env = mock.patch.dict(os.environ, {"FAKE_CH": self.cfg_path, "FORK_SYNC_CHANNEL_RUNNER": self.fake,
+                                           "FAKE_OURS": channel.own_code(),
                                            "FAKE_TASKS_BIN": os.path.join(ROOT, "mods", "tasks", "bin"),
                                            "GIT_CONFIG_GLOBAL": gitconfig, "FORK_SYNC_POLL_S": "0",
                                            "FORK_SYNC_CALL_WAIT_S": "0", "FORK_SYNC_UPDATE_POLL_S": "0"})
@@ -2635,6 +2640,11 @@ class ChannelInstall(unittest.TestCase):
         self.assertIn("its service still runs", back["refused"])
         self.assertNoHash(back["refused"])
         self.assertNotEqual(state.load(self.p).get("phase"), "rolled-back")
+        # the Assistant's check of 0786f21: the hold's reason reaches the hand-in, and the lease stays for the retry
+        done = gate.finish(self.p, self.RUN, self.space, self.wt)
+        self.assertEqual(done["told"], back["refused"] + ". Nothing installs until it is looked at.")
+        self.assertTrue(done["keeps_lease"])
+        self.assertEqual(shlex.split(done["command"])[-2:], ["--told", done["told"]])
         self.cfg = json.load(open(self.cfg_path))
         self.cfg["still_runs"] = False
         self.save()
@@ -2864,7 +2874,9 @@ class ChannelInstall(unittest.TestCase):
         """Codex's second review: when current can't be moved off the failed candidate first (no release that passed
         doctor to go back to: here the baseline's mark is gone), the older installer would still find the candidate
         and finish it. The rollback asks for no update and holds, saying so; current and the marks stay as they were.
-        Codex's third review: the failed candidate is stopped all the same, by its own runner's --status."""
+        Codex's third review: the failed candidate is stopped all the same, by the installing runner's --status, never
+        the baseline's older one, which says it stopped and starts it (the Assistant's check of 0786f21). The hold's
+        reason reaches the hand-in."""
         self.plan("ok")
         self.go(self.B)
         self.plan("ok", "ok", doctor_fails=True, older=True)
@@ -2883,10 +2895,44 @@ class ChannelInstall(unittest.TestCase):
         calls = self.calls()[asked:]
         self.assertEqual([c for c in calls if "--no-wait" in c], [], "no update asked")
         self.assertIn(["stopped", self.C[:12]], calls)
-        self.assertIn(os.path.join(self.croot, "releases", self.C[:12]), calls[0], "by C's own runner")
+        self.assertEqual(calls[0][calls[0].index("--source") + 1], channel.own_code(), "by the installing runner")
+        self.assertNotIn(["older started", self.C[:12]], calls)
         self.assertEqual(self.current(), self.C[:12])
         self.assertFalse(self.marked(self.C))
         self.assertIsNone((state.load(self.p).get("rollback") or {}).get("ask"))
+        self.assertEqual(state.load(self.p).get("phase"), "rolling-back")
+        self.assertEqual(gate.finish(self.p, self.RUN, self.space, self.wt)["told"],
+                         back["refused"] + ". Nothing installs until it is looked at.")
+
+    def test_a_failed_release_is_stopped_by_the_installing_runner_never_an_older_one(self):
+        """The Assistant's check of 0786f21: the failed release's own runner, or the channel checkout's (a rollback
+        moves it to the baseline), may be older than this fix: it can say the release stopped, or start it. Real
+        runner paths here (no runner override): an older runner under releases/ and in the checkout never runs; the
+        pipeline's own checkout stops it."""
+        self.plan("ok", doctor_fails=True)
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.B)
+        install.install(self.p, self.RUN, self.space, self.wt, self.B, live=False)
+        got = self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.B, live=False, tag=False)
+        self.assertEqual((got.get("outcome"), self.current()), ("rollback", self.B[:12]), got)
+        older = ("import json, os, sys\n"
+                 "open(json.load(open(os.environ['FAKE_CH']))['log'], 'a').write(json.dumps(['older ran', __file__]) + '\\n')\n"
+                 "print(json.dumps({'state': 'ok', 'started': ['its service started']}))\n")
+        ours = os.path.join(self.tmp, "ours")       # the pipeline's own checkout: this fix's runner
+        for top, body in ((os.path.join(self.croot, "releases", self.B[:12]), older),
+                          (install.site(self.p, False).folder, older), (ours, FAKE_RUNNER)):
+            os.makedirs(os.path.join(top, os.path.dirname(channel.RUNNER)), exist_ok=True)
+            with open(os.path.join(top, channel.RUNNER), "w") as f:
+                f.write(body)
+        os.makedirs(os.path.join(ours, "bin"))
+        shutil.copy(os.path.join(self.croot, "releases", self.B[:12], "bin", "shepherdr"), os.path.join(ours, "bin"))
+        with mock.patch.dict(os.environ, {"FAKE_OURS": ours}), mock.patch.object(channel, "own_code", lambda: ours, create=True):
+            os.environ.pop("FORK_SYNC_CHANNEL_RUNNER")
+            back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual(back.get("outcome"), "rolled-back", back)
+        self.assertIn("Insiders stays stopped", back["report"])
+        self.assertEqual([c for c in self.calls() if c[0] == "older ran"], [])
+        self.assertIn(["stopped", self.B[:12]], self.calls())
 
     def test_a_recorded_baseline_meeting_a_release_no_install_run_made_holds_saying_what_was_found(self):
         """A stored healthy baseline (B) and Insiders' record naming C healthy, which no recorded install run of this

@@ -284,8 +284,8 @@ class Walk:
                 return self.agent("6. Install (rolled back)", out,
                                   f"comment its `report` (after public-check) on the open `pipeline` issue, or open "
                                   f"one ({SKILL}'s step 6.3)", **self.to_finish())
-            if out.get("outcome") in ("unknown", "broken"):
-                return self.finish()
+            if out.get("outcome") in ("unknown", "broken", "held"):
+                return self.finish()    # held: a first rollback that can't see the failed release stopped (its words)
             return self.agent("6. Install (rollback)", out, f"{SKILL}'s Calling tools/pipeline table")
         if step == "issues":
             return self.issues(cand)

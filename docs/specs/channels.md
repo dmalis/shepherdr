@@ -214,8 +214,9 @@ places themselves stay in `layout.py`.
   service and scheduler again on a release that passed doctor (`channel_run.start_safe`, as after any failed install:
   both stopped first and seen stopped, since the failed release's activation may have started it, then `current` if
   the record lists it passed, else the installer's way back pointed at first, else nothing starts and its outcome
-  says so; seen stopped only on a positive answer, systemd saying inactive or failed and hc's list with no live
-  scheduler, so one still running or that can't be seen stopped is said, and nothing moves or starts) in the
+  says so; seen stopped only on a positive answer, systemd's not-running exit saying inactive or failed and `hc ls`,
+  which lists live terminals only, with no scheduler row; an unknown state, a row with no state or an error is not,
+  so one still running or that can't be seen stopped is said, and nothing moves or starts) in the
   channel's own environment (the detached runner's, whatever terminal asked),
   taking one look, every step ending within 40 s (the pipeline gives `--status` 60), and adds what really started. A restart that stalls or a `--status` cut off can't leave "running":
   the pipeline rolls back (its install of the last healthy release recovers the root first). A run that died
@@ -290,10 +291,13 @@ places themselves stay in `layout.py`.
   which may be older than this rule. When there is no way back to move to, nothing is asked: the rollback holds,
   saying so. With no release that passed doctor there is nothing to go back to: Insiders stays stopped, and the words
   say so, naming its last good release by title when one is listed but can't be gone back to. A release the record
-  lists failed is never left running: its own runner's `--status` (never `--check`, which stays read-only) stops it
-  when no install runs (`channel_run.settle_failed`). The pipeline asks it (`channel.stop_failed`) at every hold
-  of the baseline step or a rollback's, whose words then say it is stopped or why it may still run, and at a first
-  failure, which stays unresolved, held with the runner's words, until the release is seen stopped. So a first
+  lists failed is never left running: a runner's `--status` (never `--check`, which stays read-only) stops it
+  when no install runs (`channel_run.settle_failed`). The pipeline asks it (`channel.stop_failed`) of the installing
+  runner, its own checkout's (`channel.own_code`), never the failed release's or the channel checkout's: either may be
+  older, and say it stopped or start it. It asks at every hold of the baseline step or a rollback's, whose words then
+  say it is stopped or why it may still run, and at a first failure, which stays unresolved, held with the runner's
+  words, until the release is seen stopped. A rollback's hold keeps its words in the state (`channel.unresolved`, gone
+  once the phase moves or the ask goes on), and finish tells them, keeping the lease for the retry. So a first
   install that passed activation and then failed doctor stops too. The person's words name the merged task, never a
   commit: "Rolled back: the install of <title> failed at <step>. Insiders still runs: <title>."
 - **Its scheduler follows `current`:** it is started as, and re-execs into, the release's `shepherdr-task` by its

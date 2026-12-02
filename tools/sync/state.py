@@ -278,6 +278,8 @@ def set_phase(st, phase, now=None):
     cur = st.get("phase")
     if phase != cur and cur not in AFTER[phase]:
         raise Refused(f"phase {cur or 'none'} can't go to {phase}", outcome="stop")
+    if phase != cur:
+        st.pop("unresolved", None)      # a rollback's held words (channel.unresolved) end when its phase moves
     st["phase"] = phase
     st["phase_at"] = stamp(now)
 

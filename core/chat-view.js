@@ -67,8 +67,6 @@ export const shellWord = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${String(s).
 export const imagesLine = (n) => (n === 1 ? "1 image" : `${n} images`);
 // Scrolled up: cards waiting below what shows ("1 question below"), else Latest.
 export const questionsBelow = (n) => (n === 1 ? "1 question below" : n ? `${n} questions below` : WORDS.latest);
-// A message that didn't go: why, and that a press sends it again.
-export const notSent = (why) => `Not sent: ${String(why ?? "").replace(/\.$/, "")}. Click to try again.`;
 // An earlier publish of an artifact, as one quiet line; the latest one's card.
 export const published = (title, v) => `Published ${title} v${v}`;
 // m:ss, for the working line, a recording and a call.
@@ -126,16 +124,6 @@ export function clock(at, now = new Date()) {
 export function bandActs(side, text, { from = null, fork = true } = {}) {
   if (side === "user") return ["reply", "copy"];
   return ["reply", "copy", ...(fork ? ["fork"] : [])];
-}
-
-// The whole band, in order from left to right (DECISIONS, Chat > Message actions): the reaction pills flush under the
-// bubble's outer edge with the smiley beside them, each side the other's mirror. Yours: the time, its actions, the
-// smiley, then the pills furthest right; the agent's: the pills furthest left, the smiley, its actions reversed and
-// the time at the inner end. `acts`: bandActs(); `time` false leaves the time out, `react` false the smiley.
-export function bandOrder(side, acts, { time = true, react = true } = {}) {
-  const lead = [...(time ? ["time"] : []), ...acts];
-  const smiley = react ? ["react"] : [];
-  return side === "user" ? [...lead, ...smiley, "pills"] : ["pills", ...smiley, ...lead.reverse()];
 }
 
 // A message another agent sent with hc often names its sender in its first words ("From HERD-76 (t12u?): …", "From
@@ -236,8 +224,6 @@ export function selfName({ assistant = false, task = null, kind = null } = {}) {
   return { claude: "Claude", codex: "Codex" }[kind] ?? "Agent";
 }
 
-// A name's initial for its avatar: its first letter or digit.
-export const initialOf = (name) => (String(name ?? "").trim().match(/[A-Za-z0-9]/)?.[0] ?? "?").toUpperCase();
 
 // The session's first message: the first user item, not items[0] (#589: lines read out of it, like task news, come
 // before it). -1: none.
