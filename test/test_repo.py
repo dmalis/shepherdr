@@ -1296,3 +1296,149 @@ class OneBunVersion(unittest.TestCase):
         with open(J("bin", "shepherdr"), encoding="utf-8") as f:
             installer = re.search(r'^BUN_VERSION = "([^"]+)"', f.read(), re.M).group(1)
         self.assertEqual({installer}, ci)
+
+
+# A home path with a name in it. A `<user>`, `${user}`, `...` or `~/` is generic and never matches.
+HOME_PATH = re.compile(r"(?<![\w.-])/(?:home|Users)/([A-Za-z0-9_][A-Za-z0-9_.-]*)")
+# The files that hold a home path on purpose, each with the made-up user names it uses (never a real person's) and,
+# per group, the reason. In any other file, or with any other name, a named home path fails, so a new one (a record, a
+# log, a doc) is seen. A test that needs a made-up path lists itself and its names here; a real name is written
+# `~/` or `<home>`.
+FIXTURE_FILES = {
+    "a made-up path in a test of what must be hidden, refused or kept out of public text": {
+        "service/feedback.test.ts": {"sam"},
+        "test/test_feedback_check.py": {"localuser"},
+        "test/test_feedback_report.py": {"sam"},
+        "test/test_triage.py": {"someone"},
+        "test/tools/test_finish.py": {"someone"},
+        "test/tools/test_merged.py": {"someone"},
+        "test/tools/test_public.py": {"someone", "x"},
+        "web/plugins/feedback/report.test.tsx": {"sam"},
+    },
+    "a made-up folder in the demo's fictional day": {
+        "web/demo/data.ts": {"sam"},
+        "web/demo/radar.ts": {"sam"},
+        "web/demo/serve.ts": {"sam"},
+    },
+    "a made-up folder, home or process path in a test of how paths, folders, spaces, machines or trust are read or shown": {
+        "core/chat-log.test.js": {"me"},
+        "core/screens.test.js": {"me"},
+        "service/agent-menu.test.ts": {"me"},
+        "service/carry-over.test.ts": {"someone"},
+        "service/ended-assistant.test.ts": {"me"},
+        "service/list-reads.test.ts": {"dev"},
+        "service/mcp/wrap.test.ts": {"x"},
+        "service/next.test.ts": {"x", "y"},
+        "service/only-terminal.test.ts": {"me"},
+        "service/own-spaces.test.ts": {"someone"},
+        "service/repo-settings.test.ts": {"u"},
+        "service/settings-keeper.test.ts": {"p"},
+        "service/space-folder.test.ts": {"someone"},
+        "service/trust-asker.test.ts": {"me"},
+        "service/trust-card.test.ts": {"me"},
+        "service/trust-tip.test.ts": {"me"},
+        "service/watch.test.ts": {"me"},
+        "test/test_harness.py": {"x"},
+        "test/test_install.py": {"u", "x"},
+        "test/test_leftovers.py": {"demo"},
+        "test/test_running_cmd.py": {"u"},
+        "test/test_shepherdr_browser_libs.py": {"someone"},
+        "test/test_shepherdr_task.py": {"demo", "jane", "me", "x"},
+        "test/test_task_tmp.py": {"someone-else", "x"},
+        "test/tools/test_e2e.py": {"p"},
+        "web/plugins/tasks/from-space.test.tsx": {"sam"},
+        "web/plugins/tasks/repo-line.test.tsx": {"sam"},
+        "web/plugins/tasks/where.test.tsx": {"sam"},
+        "web/plugins/triage/triage.test.tsx": {"sam"},
+        "web/shared/view.test.ts": {"sam"},
+        "web/shared/where.test.ts": {"me"},
+        "web/src/list.test.tsx": {"sam"},
+        "web/src/where.test.tsx": {"sam"},
+    },
+}
+FIXTURE_NAMES = {path: set(names) for group in FIXTURE_FILES.values() for path, names in group.items()}
+
+
+
+def home_path_names(text, made_up=frozenset()):
+    """The names in the text's home paths that aren't in `made_up`, as [(line number, name)]."""
+    return [(n, m.group(1)) for n, line in enumerate(text.split("\n"), 1) for m in HOME_PATH.finditer(line)
+            if m.group(1).strip(".") and m.group(1) not in made_up]
+
+
+def tracked_texts(path):
+    """What Git tracks at a path, as the texts to read: a symlink's target; else the file's bytes read as UTF-8 with
+    any that aren't replaced (so what follows them is still read), and, where it holds NULs, as UTF-16 too (a Windows
+    export). [] for a missing path."""
+    if os.path.islink(path):
+        return [os.readlink(path)]
+    if not os.path.isfile(path):
+        return []
+    with open(path, "rb") as f:
+        raw = f.read()
+    texts = [raw.decode("utf-8", errors="replace").replace("\0", "\n")]
+    if b"\0" in raw:
+        texts += [raw.decode(codec, errors="replace") for codec in ("utf-16-le", "utf-16-be")]
+    return texts
+
+
+class NoHomePathsInTrackedFiles(unittest.TestCase):
+    """Everything here is public (AGENTS.md): a tracked file never holds a path into someone's home folder. A review
+    record with one reached main once (#874)."""
+
+    def test_no_tracked_file_has_a_real_home_path(self):
+        raw = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, stdout=subprocess.PIPE).stdout
+        bad = []
+        for rel in filter(None, raw.decode("utf-8").split("\0")):
+            names = FIXTURE_NAMES.get(rel, frozenset())
+            bad += [f"{rel}:{n}" for text in tracked_texts(J(rel)) for n, _ in home_path_names(text, names)]
+        self.assertEqual(bad, [], "a home path with a real name, or a made-up one in a file FIXTURE_FILES doesn't list: "
+                                  "write `~/` or `<home>`, or list the file there with its reason")
+
+    def test_every_listed_fixture_file_exists_and_needs_its_place(self):
+        raw = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, stdout=subprocess.PIPE).stdout
+        tracked = set(filter(None, raw.decode("utf-8").split("\0")))
+        self.assertEqual(sorted(set(FIXTURE_NAMES) - tracked), [], "a listed file that isn't tracked")
+        used = {rel: {name for t in tracked_texts(J(rel)) for _, name in home_path_names(t)} for rel in FIXTURE_NAMES}
+        self.assertEqual({rel: sorted(names) for rel, names in used.items() if names != FIXTURE_NAMES[rel]}, {},
+                         "a listed file's names are the ones it holds: take off what it no longer has")
+
+    def test_it_sees_a_review_record_like_the_leaked_one(self):
+        record = "### Must fix\n- **Blocker.** [Ownership check](" + "/home/" + "alice/.local/share/shepherdr/test/x.py#L9)\n"
+        self.assertEqual(home_path_names(record), [(2, "alice")])
+        self.assertEqual(home_path_names("see " + "/Users/" + "alice/dev/shop"), [(1, "alice")])
+
+    def test_a_made_up_name_passes_only_in_its_own_file(self):
+        """A listed file allows the names it lists, no other: `sam` added to a file that lists `x` is seen."""
+        path = "see " + "/home/" + "sam/dev/shop"
+        self.assertEqual(home_path_names(path, FIXTURE_NAMES["service/feedback.test.ts"]), [])
+        self.assertEqual(home_path_names(path, FIXTURE_NAMES["test/tools/test_public.py"]), [(1, "sam")])
+        self.assertEqual(home_path_names(path, FIXTURE_NAMES.get("test/test_new_thing.py", frozenset())), [(1, "sam")])
+        for rel in (".review-last.md", "docs/develop.md", "service/next.ts", "test/test_new_thing.py"):
+            self.assertNotIn(rel, FIXTURE_NAMES)
+
+    def test_generic_forms_pass_everywhere(self):
+        text = "\n".join(["~/dev/shop", "<home>/dev", "/home/<user>/x", "/Users/${user}/x", "`/home/...`", "web/home/x"])
+        self.assertEqual(home_path_names(text), [])
+
+    def test_a_symlink_target_nuls_and_non_utf8_bytes_do_not_hide_a_path(self):
+        import tempfile
+        path = "/home/" + "alice/dev"
+        with tempfile.TemporaryDirectory() as d:
+            made = {"link": None, "odd.txt": b"caf\xe9\nsee " + path.encode(), "capture.txt": b"\0\x01\nsee " + path.encode(),
+                    "export.txt": ("see " + path).encode("utf-16"), "export-be.txt": ("see " + path).encode("utf-16-be")}
+            for name, data in made.items():
+                if data is None:
+                    os.symlink(path, os.path.join(d, name))
+                else:
+                    with open(os.path.join(d, name), "wb") as f:
+                        f.write(data)
+            for name in made:
+                with self.subTest(name):
+                    found = [hit for t in tracked_texts(os.path.join(d, name)) for hit in home_path_names(t)]
+                    self.assertTrue(found and all(h[1] == "alice" for h in found), found)
+            self.assertEqual(tracked_texts(os.path.join(d, "missing")), [])
+
+    def test_a_review_record_is_ignored(self):
+        out = subprocess.run(["git", "check-ignore", "-q", ".review-last.md"], cwd=ROOT)
+        self.assertEqual(out.returncode, 0, ".review-last.md is in .gitignore")
