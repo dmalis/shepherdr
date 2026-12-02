@@ -127,7 +127,7 @@ class MemoryForge:
         self.check_rows = dict(checks or {})   # (repo, sha) -> (rows, whole)
         self.base_reads = dict(bases or {})    # (repo, branch) -> {commits, required, seen_ci}
         self.limited = False                   # GitHub's request limit is out: nothing answers
-        self.merges = []                       # what was merged: (repo, number, head, method)
+        self.merges = []                       # what was merged: (repo, number, head, method, author_email)
 
     def pr_view(self, repo, number):
         p = None if self.limited else self.pull.get((repo, number))
@@ -137,7 +137,7 @@ class MemoryForge:
         rows, whole = (self.check_rows.get((repo, sha)) or ([], False)) if not self.limited else ([], False)
         return {"rows": copy.deepcopy(rows), "whole": whole, "limited": self.limited}
 
-    def merge(self, repo, number, head, method="--squash"):
+    def merge(self, repo, number, head, method="--squash", author_email=None):
         p = self.pull.get((repo, number))
         if self.limited:
             return False, self.LIMIT
@@ -146,7 +146,7 @@ class MemoryForge:
         if p.get("headRefOid") != head:
             return False, "Head branch was modified. Review the changes and try the merge again."
         p["state"] = "MERGED"
-        self.merges.append((repo, number, head, method))
+        self.merges.append((repo, number, head, method, author_email))
         return True, ""
 
     def base(self, repo, branch):

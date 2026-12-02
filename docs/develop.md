@@ -60,6 +60,14 @@ name that class's new file (`test_task_delivery.TaskFlow`), never import the cla
 - The app never says Assistant, worker or coordinator. It says Shepherdr, Everything, space, task, schedule.
 - Nothing personal: no absolute home paths, no machine or account names. `test/test_repo.py` checks.
 - Version: `VERSION` in `bin/shepherdr`, `package.json`, the top of `CHANGELOG.md` and the README say the same.
+- A squash merge or merge commit never publishes a personal email as its author. GitHub, given no author, names the
+  account's primary email on the commit it creates, public on every merge. So Shepherdr's one merge path
+  (`merge_guard.pr_merge`) always passes `--author-email`: the repo's `git config user.email` when it is a GitHub
+  no-reply address (`…@users.noreply.github.com`), else the account's own (`<id>+<login>@users.noreply.github.com`,
+  read with `gh api user`). With neither, the merge waits (Accept and Merge keep it merging by itself) and says why;
+  it never goes out with the author unnamed. A rebase merge keeps the authors of the branch's own commits, so those
+  use the repo's no-reply email (`git config user.email`). `test/test_merge_author.py` tests the merge. Defence in depth, on GitHub: turn on **Keep my email addresses private** (Settings › Emails), and **Block
+  command line pushes that expose my email**, so a personal address can't reach a public repo by another route.
 
 ## Where data lives
 

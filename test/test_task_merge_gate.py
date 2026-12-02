@@ -2165,6 +2165,38 @@ class ReadyAfterARebase(PrLooks):
         self.tick_after(t, 60_000)
         self.assertEqual((self.merges(), t["state"]), ([self.NEW], "done"))
 
+    def test_accept_while_no_no_reply_author_can_be_found_merges_by_itself_once_one_can(self):
+        """dmalis/shepherdr#889: the merge names a no-reply address as its author. With none to be found the person's
+        Accept still stands: nothing is merged, the task keeps merging by itself, and the same Accept lands once the lookup
+        works again (never a failed merge sent back to its agent, never an Accept the person must give twice)."""
+        import argparse
+        from shepherdr_task import merge_guard
+        t, _ = self.ready_again()
+        t["set"], t["state"] = {"merge": "ask"}, "ready"
+        t.pop("auto_merge", None)
+        self.github_says(self.NEW, [self.check(self.BUILD), self.check("lint")])
+        said, views = [], []
+        why = f"{merge_guard.AUTHOR_WAIT} to name as the merge's author (HTTP 502): it merges once it can."
+        lookup = {"now": (None, why)}
+        with unittest.mock.patch.object(merge_guard, "author_email", lambda t, s, call: lookup["now"]), \
+                unittest.mock.patch.object(self.commands, "open_store", lambda args, write=True, wait=None: self.store), \
+                unittest.mock.patch.object(self.commands, "view", lambda s, t, live=None, helpers=(): dict(t)), \
+                unittest.mock.patch.object(self.commands, "say", lambda args, v, text: (said.append(text), views.append(v))):
+            self.commands.cmd_accept(argparse.Namespace(id="9", json=True, folder=None))
+            self.assertEqual((t["auto_merge"], self.merges(), t["state"]), ("checks", [], "ready"))
+            self.assertNotIn("merge_failed", t)
+            self.assertTrue(said[-1].endswith(f" accepted. {why}"), said[-1])  # the person is told why, on the spot
+            self.assertEqual(views[-1]["pr"]["wait"], why, "the Accept's own answer carries the reason in the wait field")
+            # the outage goes on, the checks green: the tick keeps the task merging and asks again
+            self.tick_after(t, 60_000)
+            self.assertEqual((t["state"], t["auto_merge"], self.merges()), ("ready", "checks", []))
+            lookup["now"] = ("1+dev@users.noreply.github.com", None)
+            self.tick_after(t, 60_000)
+        self.assertEqual((self.merges(), t["state"]), ([self.NEW], "done"))
+        with open(self.gh_log) as f:
+            [merge] = [json.loads(x) for x in f if json.loads(x)[:2] == ["pr", "merge"]]
+        self.assertEqual(merge[merge.index("--author-email") + 1], "1+dev@users.noreply.github.com")
+
     def test_a_refusal_with_no_checks_listed_yet_is_a_wait(self):
         t, _ = self.ready_again()
         green = {"state": "OPEN", "mergeable": "MERGEABLE", "headRefOid": self.NEW, "mergeStateStatus": "CLEAN",

@@ -26,10 +26,12 @@ class GhCli:
         rows, whole = github.check_rows(repo, sha)
         return {"rows": rows, "whole": whole, "limited": bool(ghbudget.held(("api",)))}
 
-    def merge(self, repo, number, head, method="--squash"):
-        """Merges the pull request exactly at `head` (--match-head-commit), never deleting its branch: (ok, err). err
-        says GitHub's refusal, or its request limit (ghbudget.limited(err))."""
-        ok, _, err = (self.call or github.gh)("pr", "merge", str(number), "--repo", repo, method, "--match-head-commit", head or "")
+    def merge(self, repo, number, head, method="--squash", author_email=None):
+        """Merges the pull request exactly at `head` (--match-head-commit), never deleting its branch, the merge commit's
+        author `author_email` (GitHub's no-reply address: given none, GitHub names the account's personal one, #889): (ok,
+        err). err says GitHub's refusal, or its request limit (ghbudget.limited(err))."""
+        named = ["--author-email", author_email] if author_email else []
+        ok, _, err = (self.call or github.gh)("pr", "merge", str(number), "--repo", repo, method, "--match-head-commit", head or "", *named)
         return ok, err
 
     def base(self, repo, branch):

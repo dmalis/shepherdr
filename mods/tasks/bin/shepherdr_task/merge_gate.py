@@ -657,6 +657,11 @@ def cmd_accept(args):
             elif main_breaks.waits(error):
                 # dmalis/shepherdr#730: accepted while its base is red or unchecked: it merges by itself once that is green
                 t["auto_merge"], how, held, error = "checks", "base", error, None
+            elif merge_guard.author_waits(error):
+                # dmalis/shepherdr#889: accepted while no no-reply address could be found to name as the merge's author: the
+                # Accept stays, and it merges by itself once one can
+                t["auto_merge"], how, held, error = "checks", "author", error, None
+                t["pr"]["wait"] = held   # its answer says why
             elif error == triage_fix.PAUSED:
                 # dmalis/shepherdr#235: accepted while Triage is paused: it merges on Resume if its checks still pass
                 t["auto_merge"], how, error = "checks", "paused", None
@@ -711,6 +716,7 @@ def cmd_accept(args):
                                                  "its agent's ready adds it)."),
             "limit": f"{s.name(t)} accepted: {(t.get('pr') or {}).get('wait')}, by itself.",
             "base": f"{s.name(t)} accepted. {held}; it merges by itself once that is green.",
+            "author": f"{s.name(t)} accepted. {held}",
             "queue": f"{s.name(t)} accepted: pull request #{(t.get('pr') or {}).get('number')} is in GitHub's merge queue; done once GitHub merges it.",
             "agent": f"{s.name(t)} accepted: merge asked of {sent}" + (" (a new agent)" if started else "")}[how]
     say(args, {**v, "accepted": how, "terminal": sent, "new_agent": started}, text)
