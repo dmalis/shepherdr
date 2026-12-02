@@ -1915,105 +1915,107 @@ P and slices 1 to 15.
 Row 1's before numbers, which later rows compare against. Rerun them with `python3 test/timing.py flows` and
 `python3 test/timing.py bridge` (docs/develop.md, "The timing harness").
 
-**How they were taken.** The figures were measured on 2 December 2026 on the dev VM (Linux, 32 cores), not on the
-serving machine. The 1-minute load average stayed between 1.2 and 4.8 during the run.
+**How they were taken.** The figures were measured on 2 December 2026, at night, on the dev VM (Linux, 32 cores),
+not on the serving machine. The 1-minute load average stayed between 1.0 and 3.6, except for one spike to 79 from
+other agents during the settings flow; its p95 stayed within 30 ms of its p50.
 - **The setup:** one throwaway herdr-core and one throwaway service from this checkout. The built web app runs in a
-  headless Chrome, and a second page listens on the service's WebSocket.
+  headless Chrome with its Tasks pane open, and a second page listens on the service's WebSocket.
 - **The agents:** stand-ins with Claude Code's name, status signals and session log (`test/timing_agent.py`). They
   take a turn in 50 ms and call no model.
-- **Samples:** 10 per flow, in ms from the change. A percentile counts every attempt: one that never came within
-  150 s is the slowest, shown as ">150000".
+- **Samples:** 10 per flow, in ms from the change. A percentile counts every attempt, a failed one too: one that
+  never came within 150 s is the slowest, shown as ">150000".
 - **Columns:**
-  - *Seen*: the web app draws the change. This is the frame after the app took in the message carrying it.
-  - *Socket*: that message reaches a page's WebSocket.
+  - *Seen*: the first frame that shows the change. Each flow checks the page itself on every frame (a look): a task
+    row's status, its words, the reviewer in a task's thread, the Proof switch in Settings.
+  - *Socket*: the message carrying it reaches a page's WebSocket.
   - *Received*: the agent's terminal or command gets it.
-  - *Turns*: agent turns the flow set off, counting every agent's: each brief started and each message typed in.
-
-An earlier run with other agents busy on the machine (load up to 22) matched these within a few ms at p50. Only the
-slow ends moved.
+  - *Turns*: the agent turns the flow caused. That is each brief started and each message typed in, matched to the
+    flow's task by its agents and by the words that name it, however late.
 
 | Flow | The change | Seen p50 / p95 | Socket p50 / p95 | Received p50 / p95 | Turns per run |
 |---|---|---|---|---|---|
-| Task start | Start on the page | 376 / 397 | 369 / 386 | 240 / 258: the worker starts | 1.4 |
-| Answer | The Assistant runs `answer` | 369 / 382: the ask leaves Needs you | 364 / 369 | 838 / 2 128: the asker's `wait-for` returns | 1.0 |
-| The ask before it | The worker runs `ask` | — | — | 11 420 / 28 646: the Assistant is told | — |
-| Prompt | A trust prompt on a worker's screen | 182 / 192: Needs you | 157 / 160 | Nobody is told by Shepherdr; the Assistant gets herdr-core's notice | 1.5 |
-| Review | The worker runs `reviewed` | 396 / 438: the reviewer shows | 391 / 427 | 254 / 285: the reviewer starts | 5.5, the whole round |
-| Its result | The reviewer ends its turn with its verdict | 508 / 1 429: the task shows changes asked | 503 / 1 419 | 17 / 20: the worker's `wait-for` returns; 372 / 1 290: the worker's `reviewed` has the verdict's own words | — |
-| Check | A check fails on GitHub (a fake `gh`) | 71 043 / 72 235 | 71 039 / 72 224 | 70 953 / 72 063: the worker is told | 2.0 |
-| Settings change | Proof switched on the page | 167 / 178 | 160 / 163 | 12 660 / >150 000: the Assistant is told; 1 of 10 not within 150 s | 1.2 |
-| Reconnect | A page's socket drops, a task is added, the socket opens | — | 1.0 / 1.1: the first snapshot, without the new task in 10 of 10; 143 / 146 to the current state | — | 0 |
-| Restart | The service process restarts | 525 / 533: the web app redraws, reconnecting on its own | 499 / 500 | — | 0 |
+| Task start | Start on the page | 407 / 438: the row says Working | 402 / 431 | 267 / 294: the worker starts | 2.0 |
+| Answer | The Assistant runs `answer` | 5 099 / 16 549: the row stops showing the ask | 348 / 790 | 1 547 / 2 191: the asker's `wait-for` returns | 3.5, with the ask |
+| The ask before it | The worker runs `ask` | — | — | 31 079 / 31 682: the Assistant is told | — |
+| Prompt | A trust prompt on a worker's screen | 162 / 170: the row says Needs you | 156 / 157 | Nobody is told by Shepherdr; the Assistant gets herdr-core's notice | 1.0 |
+| Review | The worker runs `reviewed` | 685 / 1 221: the task's thread shows the reviewer | 436 / 891 | 296 / 852: the reviewer starts | 6.0, the whole round |
+| Its result | The reviewer ends its turn with its verdict | 995 / 1 229: the thread shows the reviewer done | 1 058 / 1 061 | 19 / 21: the worker's `wait-for` returns; 921 / 926: the worker's `reviewed` has the verdict's own words | — |
+| Check | A check fails on GitHub (a fake `gh`) | 71 225 / 72 275: the row says it failed | 71 209 / 72 264 | 71 049 / 72 105: the worker is told | 4.9 |
+| Settings change | Proof switched, with Settings open | 166 / 189: the switch moves | 160 / 179 | 15 672 / >150 000: the Assistant is told; 1 of 10 not within 150 s | 5.4 |
+| Reconnect | The network goes away, a task is added, it comes back | 810 / 830: the app shows the new row, reconnecting by itself | 2.3 / 3.4: a page's first snapshot, without the new task in 10 of 10; 35 / 41 to the current state | — | 0 |
+| Restart | The service process restarts | 516 / 524: the app is live again | 499 / 500 | — | 0 |
 
-**Restart in detail:** the install's own health check (`fork/sync/install.py`'s service page) passes at 106 / 107,
-when `/api/state` answers too. That is well inside the 5 s the install's try allows.
+**Restart in detail:** `/api/state` answers at 106 / 127. The install's own check, `tools/sync/install.py`'s
+`web_served` with its retries run against the throwaway, passes at 2 002 / 2 016. Its first try comes while the
+service is still down, and its next try is 2 s later. That is well inside the 30 s it allows.
 
 **The review prompt:** 3 005 characters, the reviewer's whole brief for a one-line change.
 
 **The big list:** 220 tasks, 988 KB in one task list. The task-start, answer, reconnect and restart flows ran again
 with it loaded:
-- the task start: seen 408 / 420, received 258 / 296;
-- the answer: seen 389 / 398, received 827 / 2 234;
-- the ask reaching the Assistant: 17 496 / 18 670, up from 11 420 at p50;
-- reconnect: 1.2 / 1.5, then 148 / 151 to the current state;
-- restart: 520 / 532, healthy at 106 / 108.
+- the task start: seen 443 / 1 295, received 289 / 1 241;
+- the answer: seen 20 432 / 21 278, on the socket 1 694 / 2 374, received 2 267 / 3 761;
+- the ask reaching the Assistant: 36 961 / 37 955;
+- reconnect: seen 816 / 821;
+- restart: seen 523 / 532, healthy at 2 002.
 
 **Idle, per hour:**
-- With a page open, the throwaway started about 15 000 programs. About 10 800 were `ps`, about 1 900 were `gh` and
-  about 1 700 were the service's task-list read.
-- The page got about 5.3 MB, in about 1 000 patches.
+- With a page open, the throwaway started about 18 000 programs. About 12 800 were `ps`, about 2 900 were `gh` and
+  about 1 600 were the service's task-list read.
+- The page got about 4.7 MB, in about 900 patches.
 - No agent turns were started.
-- With no page open, about 20 000 programs started. With the big list loaded, about 15 000 to 19 000 started, and
-  the page got 6.1 MB.
+- With no page open (both pages gone), about 16 000 programs started. With the big list loaded, about 16 000 to
+  20 000 started, and the page got 4.7 MB.
 - **These counts follow the tasks at work.** They were taken after the flows, which leave dozens of tasks at work.
-  - **With none at work,** the service started about 2 000 programs an hour and sent the page 130 KB. About 1 300 of
-    those programs were the service's task-list read (`core/tasklists.js`'s READ_CHANGES). It runs through
-    `hc exec`, about every 3 s. There were no `ps` or `gh` calls.
+  - **With none at work** (an earlier run), the service started about 2 000 programs an hour and sent the page
+    130 KB. About 1 300 of those programs were the service's task-list read (`core/tasklists.js`'s READ_CHANGES). It
+    runs through `hc exec`, about every 3 s. There were no `ps` or `gh` calls.
   - **With three tasks at work,** the scheduler started 600 to 1 200 `ps` an hour, and the page got 740 KB.
   - **So the scheduler's `ps` grows with each task at work.** It is the largest idle cost, and row 14's to cut.
     ("python3 gh" is the rig's fake `gh`, started by the scheduler.)
-- **What these counts miss:** a read that starts no program, such as the service reading a file itself, is not
-  counted. Layer 1's second part counts reads at the task store, with its cold read.
+- **What these counts miss:** they are programs seen in `/proc` (Linux only), so a read the service makes in its own
+  process is not counted. Layer 1's second part counts reads at the task store, with its cold read.
 
 **What the numbers say for later rows:**
-- **Where an agent waits by itself, it hears quickly.** A start takes about 250 ms, and a reviewer's end wakes its
+- **Where an agent waits by itself, it hears quickly.** A start takes about 270 ms, and a reviewer's end wakes its
   worker in about 20 ms. Where a poll stands between, it hears slowly:
-  - An answer's spread, 0.4 to 2.2 s, is `wait-for`'s 2 s poll. Row 7's `wait-for` by id.
-  - An ask reaches the Assistant in 11 to 29 s: the news outbox's 5 s settle plus a scheduler round. Row 8's
-    wakeups.
-  - A settings change reaches the Assistant in 13 s at p50, and one time in ten not within 150 s: its 60 s look.
+  - An answer's spread, 1.5 to 2.2 s, is `wait-for`'s 2 s poll. Row 7's `wait-for` by id.
+  - An ask reaches the Assistant in about 31 s: the news outbox's settle plus scheduler rounds. Row 8's wakeups.
+  - A settings change reaches the Assistant in 16 s at p50, and one time in ten not within 150 s: its 60 s look.
     Row 13's target.
   - A failing check reaches the page and the worker in about 71 s: the next GitHub look. Row 6's target.
-- **The developer sees a change 160 to 530 ms after it** where nothing polls GitHub. The web app draws it 5 to 30 ms
-  after its message arrives, so nearly all of that time is before the socket. At p95, only the prompt and the
-  settings change are inside row 11's 250 ms target. A task start, an answer, a review and its result, and a
-  restart are not.
-- **A review result reaches the worker's `reviewed` in about 370 ms and the screen in about 510 ms,** with a slow
-  end of 1.3 to 1.4 s.
-- **A reconnect's first snapshot is stale** every time. The task added while away came about 145 ms later, in the
-  next push (#704). Row 11's resume by revision fixes this.
-- **A restart redraws the app in about 0.5 s,** well inside the 5 s the install's try allows.
+- **What the developer sees can lag the socket by seconds.** An answer is on the socket in 0.35 s, but the row keeps
+  showing the ask for 5 s at p50 and 17 s at p95, 20 s with the big list. The row's words come from another field,
+  which the scheduler's round refreshes. Row 7's answer, and row 11's 250 ms, are measured on the screen.
+- **Elsewhere the screen follows the socket within about 10 to 20 ms.** The prompt (170) and the settings change
+  (189) are inside row 11's 250 ms at p95. A task start (438), a review (1 221), its result (1 229), a reconnect (830)
+  and a restart (524) are not.
+- **A review's result reaches the worker's `reviewed` in about 0.9 s** and the screen in about 1 s.
+- **A reconnect's first snapshot is stale** every time. The task added while away comes about 35 ms later, in the
+  next push (#704). The app's own reconnect shows it 0.8 s after the network is back, most of that its own retry
+  wait. Row 11's resume by revision fixes the stale snapshot.
+- **A restart shows the app live in about 0.5 s.** The install's check passes at 2 s, because of its retry step.
 - **Every flow with an agent spends turns that carry no decision.** A prompt and a review each start one or more
   turns from herdr-core's notices to the Assistant or the worker: a prompt shown, a reviewer exited. A review round
-  costs 5.5 turns in all. Row 8's token rules count these.
+  costs 6 turns in all, and a failing check 4.9. Row 8's token rules count these.
 
-**The bridge:** the rule's verdict is that **the bridge stays,** with 7 ms to spare. Row 11's run on the serving
-machine decides it again.
-- **The bridge path is just inside 250 ms.** A fresh `shepherdr-task` process, as installed, read the changed rows
-  from a scratch store of a real day's size. The whole path from commit to render took 228 ms at p50 and 243 ms at
-  p95 (40 runs).
-  - Starting Python and importing `shepherdr_task` took 218 / 228 ms of that. The installed copy keeps no bytecode
-    of its own package (`sys.dont_write_bytecode`): 26 of its 145 modules had any here. So each start compiles the
-    rest.
-  - The wake, the patch and the render took about 17 ms.
+**The bridge, on the dev VM: 243 ms p95. Its verdict is pending.**
+- **The rule decides only on the serving machine.** This run is on the dev VM. Row 11 runs it there.
+- **What was timed:** a fresh `shepherdr-task` process, with its package as installed, read the changed rows from a
+  scratch store of a real day's size. The whole path from commit to render took 231 ms at p50 and 243 ms at p95 (40
+  runs). That is 7 ms inside 250 on this machine. A slower serving machine would go over.
+  - **Starting Python and importing `shepherdr_task`** took 221 / 230 ms of that. This includes the modules its entry
+    point loads first, but not their checks of the person's data. The installed copy keeps no bytecode of its own
+    package (`sys.dont_write_bytecode`): 26 of its 145 modules had any here. So each start compiles the rest.
+  - **The wake, the patch and the render** took about 17 ms.
 - **Other ways, for comparison:**
-  - the same process with its package's bytecode made first: 68 / 84 ms;
-  - a lean Python reader with sqlite3 alone: 35 / 44 ms;
-  - the direct read with `bun:sqlite`: 9 / 17 ms.
-- **The margin is thin.** On a slower serving machine the bridge would go over. Making the bytecode at install
-  would give it about 160 ms of room.
-- **An earlier run said otherwise.** It made Python compile its standard library too, and put the bridge at 380 ms.
-  That was wrong, and is corrected here.
+  - the same process with its package's bytecode made first: 66 / 74 ms;
+  - a lean Python reader with sqlite3 alone: 33 / 41 ms;
+  - the direct read with `bun:sqlite`: 10 / 17 ms.
+
+  Making the bytecode at install would give the bridge about 175 ms of room.
+- **An earlier run is corrected here.** It made Python compile its standard library too, and put the bridge at
+  380 ms.
 
 **Not measured here, and why:**
 - **Layer 1's second part** ([rebuild.md](rebuild.md), layer 1's must-adds) takes these before-numbers:
