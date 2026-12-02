@@ -249,9 +249,7 @@ def record_for(s, t, head, carried=None):
 
 
 def review_on(s, t):
-    if not review_records.on(t):
-        return False
-    return bool(review_limits(s, t)[0])
+    return bool(review_records.on(t) and review_limits(s, t)[0])
 
 
 def result(s, t, head, carried=None):
@@ -416,9 +414,7 @@ BAN_LANDED = "landed on the Assistant's decision"
 
 def ban_landed(d):
     """The reviewer's ban-risk line a landing decision d (merge or follow-up) settled, else None."""
-    if isinstance(d, dict) and d.get("ban_risk") and d.get("answer") in LANDS:
-        return d["ban_risk"]
-    return None
+    return d["ban_risk"] if isinstance(d, dict) and d.get("ban_risk") and d.get("answer") in LANDS else None
 
 
 def ban_said(s, t):
@@ -478,9 +474,7 @@ def decision(s, t, head, carried=None):
         return d
     # dmalis/shepherdr#730, asked once: an answer binds to the findings it answered, so commits since that add or change
     # only tests or docs keep it; one that changes product code asks again. A fix asked for always gets its own decision.
-    if d.get("answer") in CARRIES and same_product(s, t, d.get("head"), head, d.get("product")):
-        return d
-    return None
+    return d if d.get("answer") in CARRIES and same_product(s, t, d.get("head"), head, d.get("product")) else None
 
 
 def base_at(s, t):
@@ -508,9 +502,7 @@ def base_moved(s, t, was, head, now_at=None):
         return True   # rewritten, or the old commit isn't here: nothing says it lands the same
     ok_moved, moved, _ = git(wt, "diff", "--name-only", was, now_at)
     ok_mine, mine, _ = git(wt, "diff", "--name-only", f"{was}...{head}")
-    if not (ok_moved and ok_mine):
-        return True
-    return bool(set(moved.split("\n")) & set(mine.split("\n")) - {""})
+    return not (ok_moved and ok_mine) or bool(set(moved.split("\n")) & set(mine.split("\n")) - {""})
 
 
 def base_ref(s, t):
@@ -546,9 +538,7 @@ def open_request(t, head, base=None, at=None, s=None):
         return None
     if at and a.get("landing_point") and a["landing_point"] != at:
         return None
-    if s is not None and base_moved(s, t, a.get("landing_base_at"), head):
-        return None
-    return a
+    return None if s is not None and base_moved(s, t, a.get("landing_base_at"), head) else a
 
 
 def merge_decides(s, t):
@@ -699,17 +689,24 @@ def checks_done(s, t, v, word, missing=None):
     ready = DECIDING_STATES.get(t.get("state"))
     if ready is None:
         return None
+    # a request for another commit or base than now's is withdrawn, and a new one asked once its checks finish (Working
+    # too: the decision was in progress); none while its pull request merges into another branch (#730: a release)
+    into = retarget(t, v)
+    asks = withdraw_stale(s, t, into) or ready
+    if into:
+        # a #730 card says where GitHub shows it now, a second retarget too: the Accept is for it
+        return base_held(t, into) and None if t.get(SHOWN, into) != into else None
     head = v.get("headRefOid")
     rows = v.get("statusCheckRollup") or []
     none = not word and not rows and not missing
     if not head or head != t.get("head") or not (word in CHECKS_FINISHED or none):
         return None
-    from .github import pr_pending
+    from .github import BAD, pr_pending
     if v.get("checks_unknown") or missing or pr_pending(v):
         return None   # settled and read only: checks it can't see are no "none", and one still running isn't finished
     said_word = str(word or NONE_COMING)
     had = open_request(t, head, base_of(t), point(s, t, head), s)   # one asked for another base is asked again
-    if not had and not ready:
+    if not had and not asks:
         return None
     d = decision(s, t, head)
     if had and d and d.get("wait") == had.get("id"):
@@ -719,7 +716,7 @@ def checks_done(s, t, v, word, missing=None):
     if had and had.get("checks_word") == said_word:
         return None
     # an answer to another request (When review isn't fully green) is no answer to this one
-    if (not had and (not ready or (d and d.get("merge")))) or not merge_asks(s, t, head):
+    if (not had and (not asks or (d and d.get("merge")))) or not merge_asks(s, t, head):
         return None
     from .github import BAD
     red = CHECKS_FINISHED.get(word)
@@ -732,6 +729,53 @@ def checks_done(s, t, v, word, missing=None):
     said = f"{word} on {head[:7]}" if word else f"none ran on {head[:7]}, and none are coming"
     return request(s, t, head, result(s, t, head), bool(ban_flags(s, t)), has_rounds_left(s, t), merge=True, checks=said,
                    checks_word=said_word)
+
+
+RETARGETED = "retargeted"   # a request withdrawn because its pull request on GitHub merges into another branch now
+
+
+def last_closed(t, how):
+    """The task's last ask when it closed so (withdraw_stale: withdrawn, RETARGETED), no newer request since; else {}."""
+    a = t.get("ask") if isinstance(t.get("ask"), dict) else {}
+    return a if (a.get("outcome") or {}).get("how") == how else {}
+
+
+def retarget(t, v):
+    """#730: the branch the pull request read now (v) merges into, when it isn't the one its landing is decided for: a
+    release, the developer's Accept (view_hold), never its Assistant's Merge. -> that branch, or None."""
+    return into if (into := (v or {}).get("baseRefName")) and into != base_of(t) else None
+
+
+def to_accept(s, t, into):
+    """withdraw_stale's retarget: a task Working only while its Assistant decided (to_decide's, or its ready refused for
+    the decision: review_out) is Ready again on the commit it handed in, its card saying #730's hold (base_held): the
+    developer's Accept, bound to that branch (merge_gate.cmd_accept: shown), lands it."""
+    back = t.get("back") or {}
+    if t["state"] == "running" and (t.pop("review_out", None) or back and not back.get("auto")):
+        from .agents import detail, fit, live_agents, ready_turns
+        t["state"], t["ready_turns"] = "ready", ready_turns([detail(k) for k in live_agents(s.key(t))])
+        t.pop("back", None)
+        t.pop("progress", None) if (t.get("progress") or {}).get("text") == fit(DECIDING) else None   # to_decide's
+    base_held(t, into)
+
+
+def withdraw_stale(s, t, into=None):
+    """dmalis/shepherdr#882: the open decision request no longer speaks for the task's commit and base now (a new commit
+    handed in, its base moved, or the base moved under it in what it touches): withdrawn (wait_record.withdraw), never
+    left open to answer, and asked again through the route that asked it: Merge's (landing_merge) once the checks
+    finish on what it is now, Working too (owed while it is the task's last ask), When review isn't fully green's at
+    once (at_ready). into: its pull request on GitHub merges into that branch now (retarget): withdrawn and never asked
+    again, its merge the developer's Accept (#730: a release). -> whether Merge's is owed."""
+    a, head, base = wait_record.open_ask(t), t.get("head"), base_of(t)
+    if wait_record.standing(a) and (into or not (head and (open_request(t, head, base, point(s, t, head), s)
+                                                           or open_carried(s, t, head, base)))):
+        wait_record.withdraw(t, a, now(), *((RETARGETED, into) if into else ()))
+        s.dirty = True
+        if into:
+            to_accept(s, t, into)
+        elif not a.get("landing_merge"):
+            at_ready(s, t, head, rounds_left=bool(a.get("landing_rounds_left")))
+    return bool(last_closed(t, "withdrawn").get("landing_merge"))
 
 
 def at_ready(s, t, head, carried=None, rounds_left=False):
@@ -798,10 +842,8 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
     if a and (not ban or ban_covers(s, t, a)) and (not checks_word or a.get("checks_word") == checks_word):
         return a   # checks_word: asked with their result now (checks_done), else a new request replaces it
     base_now = base_at(s, t)
-    from .review_records import records
     from . import review_slots
-    recs = records(t)
-    last = recs[-1] if recs else {}
+    last = (review_records.records(t) or [{}])[-1]
     prev = decided_before(t, head)
     if prev:
         # asked once: what its last answer settled isn't asked again; only what changed since, never the old findings
@@ -880,6 +922,7 @@ def open_landing(s, t, ask):
     if had:
         had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
     wait_record.new_ask(t, ask)
+    t.pop(SHOWN, None)   # its Assistant decides again: no #730 card
 
     def settings():
         from .settings import settings_for
@@ -997,9 +1040,10 @@ def pending_fix(s, t, head):
 
 def open_carried(s, t, head, base):
     """The decision request still open for an earlier commit that head only adds tests or docs to: the same request,
-    never a second one."""
+    never a second one. Not Merge's (landing_merge, dmalis/shepherdr#882): it says its commit's checks, so a new commit
+    is a new request once its own checks finish."""
     a = wait_record.open_ask(t)
-    if not a or not a.get("landing") or a["landing"] == head or a.get("landing_base", base) != base:
+    if not a or not a.get("landing") or a.get("landing_merge") or a["landing"] == head or a.get("landing_base", base) != base:
         return None
     if base_moved(s, t, a.get("landing_base_at"), a["landing"]):
         return None   # SD-576: asked before the base moved in what it touches: a new request
@@ -1351,9 +1395,7 @@ def policy(s, t, merge):
 
 def card_words(t):
     """The card's why while a hold is the person's, else None."""
-    if not new(t):
-        return review_risk.card_words(t)
-    return (t.get("landing_held") or {}).get("why")
+    return review_risk.card_words(t) if not new(t) else (t.get("landing_held") or {}).get("why")
 
 
 UNDECIDED = "its Assistant couldn't decide its landing"
@@ -1403,6 +1445,10 @@ def merge_hold(s, t, head, accept=False):
             t.pop("auto_merge", None)
             t["waits_why"] = MOVED + "."
             return HELD
+    if shown(t) != base_of(t):
+        # #730, dmalis/shepherdr#882: its card shows a merge into another branch (its Assistant's decision withdrawn for
+        # it too): the developer's Accept, never Herdr's own merge, before GitHub is read
+        return base_held(t, shown(t))
     if s is not None and head and undecided(s, t, head):
         t.pop("auto_merge", None)
         t["waits_why"] = UNBOUND + "."
@@ -1432,10 +1478,11 @@ def proof_missing(s, t):
     return proof_hold.WHY if not t.get("proof") and proof_hold.asked(s, t) else None
 
 
-def accepted(t, head):
-    """The person's Accept (merge_gate.cmd_accept's landing_accepted) is of head and the base its pull request has now."""
+def accepted(t, head, into=None):
+    """The person's Accept (merge_gate.cmd_accept's landing_accepted) is of head and the base its pull request has now:
+    into, the branch GitHub shows (view_hold), else the one its card shows (shown)."""
     a = t.get("landing_accepted")
-    return bool(head) and isinstance(a, dict) and a.get("head") == head and a.get("base", "") == base_of(t)
+    return bool(head) and isinstance(a, dict) and a.get("head") == head and a.get("base", "") == (into or shown(t))
 
 
 BASE_MOVED = ("Waits for your Accept: its pull request on GitHub merges into another branch than the one Shepherdr "
@@ -1446,18 +1493,37 @@ BASE_COMMIT_MOVED = ("Waits for your Accept: its base on GitHub changed in a fil
                      "was decided")
 
 
+SHOWN = "landing_shown"   # the branch a #730 hold's card shows (base_held): the developer's Accept is for it
+
+
+def shown(t):
+    """The branch the task's card shows its pull request merging into: a #730 hold's (SHOWN), else its base."""
+    return t.get(SHOWN) or base_of(t)
+
+
+def base_held(t, into, was=None, why=None):
+    """#730: a merge into branch `into`, not the one its landing was decided (was: the person's Accept given) for,
+    waits for the developer's Accept, its card showing that branch (SHOWN). why: other words (view_hold: its head)."""
+    t.pop("auto_merge", None)
+    t[SHOWN], t["waits_why"] = into, why or f"{BASE_MOVED} ({was or base_of(t) or 'main'}, now {into})."
+    return HELD
+
+
 def view_hold(t, v, accept=False, s=None):
     """merge_guard.pr_merge, with the view it merges on (read now): a pull request GitHub shows into another base
     than the one its landing was decided (or the person's Accept given) for is held, and (SD-576) one whose base
     commit on GitHub (baseRefOid) moved under its decision in what it touches. -> the wait's words, or None."""
     if not new(t) or not isinstance(v, dict):
         return None
-    into = v.get("baseRefName")
-    if into and into != base_of(t):   # the person's Accept too: it was given for the base its card showed
-        t.pop("auto_merge", None)
+    a = t.get("landing_accepted") if isinstance(t.get("landing_accepted"), dict) else {}
+    into, to, at = retarget(t, v), v.get("baseRefName"), v.get("headRefOid")
+    # the person's Accept is for the head and the branch its card showed: both compared with GitHub's now, every time
+    # (its base again too); any difference holds, and its card shows what GitHub shows
+    moved = bool(a and at and a.get("head") != at and a.get("base", to) == to)
+    if to and a.get("base", to) != to or moved or into and not accepted(t, at or t.get("head"), into):
         t.pop("landing_accepted", None)
-        t["waits_why"] = f"{BASE_MOVED} ({base_of(t) or 'main'}, now {into})."
-        return HELD
+        return base_held(t, to, a.get("base"), MOVED + "." if moved else None)
+    t.pop(SHOWN, None) if not into else None   # GitHub shows its own base: no #730 card
     d = t.get("landing_decision")
     head, on = v.get("headRefOid") or t.get("head"), v.get("baseRefOid")
     if (s is not None and not accept and isinstance(d, dict) and d.get("answer") in LANDS
@@ -1496,28 +1562,32 @@ def view_hold(t, v, accept=False, s=None):
     return None
 
 
-CHECKS_UNREAD = "Waits: its checks can't be read on GitHub now, and its Assistant's Merge merges only on checks read green"
+# a merge on its Assistant's Merge that waits for its checks to settle: a wait the merge tries again
+# (merge_gate.merge_waits), never its worker's to fix; its card says so
+CHECKS_WAIT = "Waiting for checks"
+CHECKS_UNREAD = CHECKS_WAIT + ": they can't be read on GitHub now, and its Assistant's Merge merges only on checks read green"
+CHECKS_RUNNING = CHECKS_WAIT + ": some still run, and its Assistant's Merge merges once they all passed"
+CHECKS_UNSETTLED = CHECKS_WAIT + ": none read green yet ({word}), and its Assistant's Merge merges only on checks read green"
 CHECKS_NOT_GREEN = "Waits: its checks aren't all green now ({word}), and its Assistant's Merge merges only on checks read green"
 
 
 def checks_now_hold(t, v, d):
     """dmalis/shepherdr#882: Merge is Your Assistant decides and its Assistant answered Merge: at the merge, its checks
     read now must be complete and green (every row passed, none running, all readable), or none at all when it was
-    decided on none coming. Unreadable or not green: the wait's words (the merge tries again; a red one also goes back
-    to its Assistant, ghnews.red_reopen). -> words, or None."""
+    decided on none coming. Unreadable, running or not yet read green: a wait (CHECKS_WAIT), tried again once they
+    settle. Only a red one is a failure: its worker's to fix, and it goes back to its Assistant too
+    (ghnews.red_reopen). -> words, or None."""
     from .github import checks_state, pr_pending
     v = {**v, "statusCheckRollup": v.get("all_checks") or v.get("statusCheckRollup") or []}
-    if v.get("checks_unknown"):
-        return CHECKS_UNREAD + "."
-    if pr_pending(v):
-        from .merge_guard import RUNNING
-        return RUNNING
+    if v.get("checks_unknown") or pr_pending(v):
+        return (CHECKS_UNREAD if v.get("checks_unknown") else CHECKS_RUNNING) + "."
     word = checks_state(v)
     if CHECKS_FINISHED.get(word) is False:
         return None   # passed
     if not v["statusCheckRollup"] and d.get("checks") == NONE_COMING:
         return None   # decided on none coming, and none came
-    return CHECKS_NOT_GREEN.format(word=word or "none read") + "."
+    # red (a finished word) is a failure; anything else not yet read green is a wait
+    return (CHECKS_NOT_GREEN if CHECKS_FINISHED.get(word) else CHECKS_UNSETTLED).format(word=word or "none read") + "."
 
 
 def ready_answerable(s, t, wid):
@@ -1594,9 +1664,7 @@ def current(s, t, head):
             return UNBOUND
     if merge_undecided(s, t, head):
         return MERGE_UNBOUND
-    if ban_open(s, t, head):
-        return ban_held(s, t, head) or BAN_UNBOUND
-    return None
+    return ban_held(s, t, head) or BAN_UNBOUND if ban_open(s, t, head) else None
 
 
 def refused(s, t, args):
@@ -1713,10 +1781,8 @@ BY_WORDS = {"person": "the person", "agent": "an agent's Merge (nothing in it wa
 
 def text(rec):
     lines = ["## Landing", "", f"- Review: {REVIEW_WORDS.get(rec['review'], rec['review'])}"]
-    if rec.get("deferred"):
-        lines.append("- Deferred: " + "; ".join(deferred_words(d) for d in rec["deferred"]))
-    else:
-        lines.append("- Deferred: nothing")
+    lines.append("- Deferred: " + ("; ".join(deferred_words(d) for d in rec["deferred"]) if rec.get("deferred")
+                                   else "nothing"))
     if rec.get("ban_risk"):
         lines.append(f"- Ban risk flagged: {rec['ban_risk']}; {BAN_LANDED}")
     lines.append("- Merged by: " + BY_WORDS.get(rec.get("by"), "Shepherdr"))
@@ -1775,7 +1841,7 @@ def record(s, t, head, accept=False):
     if not new(t):
         return None
     by = merged_by(t, accept)
-    rec = {"head": head, "base": base_of(t), "review": review_kind(s, t, head, by == "person"), "deferred": deferred(t),
+    rec = {"head": head, "base": shown(t), "review": review_kind(s, t, head, by == "person"), "deferred": deferred(t),
            "by": by, "at": now()}
     ban = ban_landed(decision(s, t, head)) if by != "person" else None
     if ban:

@@ -28,7 +28,7 @@ import time
 
 from . import ghbudget
 from . import triage_public as public
-from .base import GH, now, STORE
+from .base import GH, now, STORE, json_dict
 
 STATE = os.path.join(STORE, ".triage-gh.json")
 LOCK = STATE + ".lock"
@@ -59,12 +59,7 @@ def sleep(ms):
 
 
 def _read():
-    try:
-        with open(STATE) as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return json_dict(STATE)
 
 
 def _write(d):

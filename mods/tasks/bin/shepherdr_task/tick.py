@@ -37,6 +37,7 @@ from .output import progress_clock, say
 from .agent_state import back_to_work, workers
 from .start_gate import begin, Held
 from .merge_gate import merge_failed, merge_now, merge_waits, MERGE_FAILED, restack
+from .landing import CHECKS_WAIT
 from . import stack
 from .news import news_pass
 from .ghnews import held_by_base, main_pass, pr_deliver, pr_news, PR_NEWS_EVERY, resting
@@ -630,6 +631,8 @@ def tick_turn(s, report):
                 elif not merge_waits(err):
                     # 3.2 (step 37): a merge that fails goes back to its agent, in every mode
                     report.setdefault("merge_failed", []).append({"task": s.ref(t), "why": err, "to": merge_failed(s, t, err)})
+                elif str(err).startswith(CHECKS_WAIT):
+                    t["pr"]["wait"] = err   # dmalis/shepherdr#882: its row says it (agents.ready_wait, core's readyWait)
             t.pop("_pr_fresh", None)
     due_pass(s, report)
     queued = sorted((t for t in s.data["tasks"] if t["state"] == "queued"), key=lambda t: t.get("queued_at") or 0)

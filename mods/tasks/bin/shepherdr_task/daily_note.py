@@ -23,7 +23,7 @@ import time
 import types
 from datetime import date, datetime, timedelta
 
-from .base import STORE, now
+from .base import STORE, now, json_dict
 
 KEY = "daily_note"
 DEFAULT = True
@@ -169,12 +169,7 @@ def mark_of(folder, day):
 
 
 def read_state():
-    try:
-        with open(STATE) as f:
-            got = json.load(f)
-        return got if isinstance(got, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return json_dict(STATE)
 
 
 def write_state(st):

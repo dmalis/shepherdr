@@ -19,7 +19,7 @@ import re
 import socket
 import subprocess
 
-from .base import HOME, hc_json, now, STORE
+from .base import HOME, hc_json, now, STORE, json_dict
 from .feedback import task_keys
 
 DAY_MS = 24 * 3600000
@@ -52,12 +52,7 @@ def _words_ok(words, keep=()):
 
 
 def _read(path):
-    try:
-        with open(path) as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return json_dict(path)
 
 
 def _write_private(path, d):

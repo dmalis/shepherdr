@@ -208,6 +208,7 @@ def merge_waits(err):
     return err in (IN_QUEUE, CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP, PAUSED, RISK, ASKS, HELD, VISION_HELD,
                    landing.HELD) \
         or str(err).startswith("Couldn't reach") or str(err).startswith(landing.RECORD_WAITS) \
+        or str(err).startswith(landing.CHECKS_WAIT) \
         or ghbudget.limited(err) \
         or issue_link.waits(err) \
         or main_breaks.waits(err)  # dmalis/shepherdr#201: GitHub's request limit; #298: its issue lines (it merges once
@@ -634,8 +635,9 @@ def cmd_accept(args):
         # dmalis/shepherdr#730: who accepted (its landing record says), and the commit the person accepted: kept, so a
         # merge that first waits on its checks still merges it (landing.merge_hold), never another commit
         t["merge_by"] = "person" if vision_hold.by_person(args) else "agent"
+        # #882: the branch its card shows (a #730 hold's, landing.shown: its pull request retargeted), else its base
         if t["merge_by"] == "person" and (getattr(args, "head", None) or t.get("head")):
-            t["landing_accepted"] = {"head": getattr(args, "head", None) or t.get("head"), "base": landing.base_of(t)}
+            t["landing_accepted"] = {"head": getattr(args, "head", None) or t.get("head"), "base": landing.shown(t)}
         if not wt:
             # Worked in the folder itself: nothing to merge.
             finish(s, t)

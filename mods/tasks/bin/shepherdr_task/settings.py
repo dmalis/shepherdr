@@ -11,7 +11,7 @@ import subprocess
 import time
 
 from . import layout
-from .base import Fail, HOME, WHERE
+from .base import Fail, HOME, json_dict, WHERE
 from . import flags as FLAGS
 from . import review_sandbox
 from .reply_note import SETTINGS_ON
@@ -68,12 +68,7 @@ LOCAL_MACHINE = "local"
 
 def read_settings():
     """The settings file as it is ({} when there is none or it can't be read)."""
-    try:
-        with open(SETTINGS) as f:
-            d = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    return d if isinstance(d, dict) else {}
+    return json_dict(SETTINGS)
 
 
 def reactions_on(space=None, d=None):
