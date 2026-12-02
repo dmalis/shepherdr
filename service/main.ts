@@ -37,7 +37,7 @@ import { checkFlags } from "./flags.ts";
 import { watchOldNames } from "./old-names.ts";
 import { keepBefore } from "./settings-before.ts";
 import type { Snapshot } from "../web/shared/types.ts";
-import { buildSnapshot, type Stage } from "./snapshot.ts";
+import { buildSnapshot, stagesOf } from "./snapshot.ts";
 import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats, withForeground } from "./chats.ts";
@@ -605,13 +605,6 @@ const withTriage = (snap: Snapshot): Snapshot => {
   if (folders !== triageFolders) { triageFolders = folders; void triageView.read(); }
   return pluginOn("triage") && triageView.last ? { ...snap, triage: triageView.last } : snap;
 };
-// dmalis/shepherdr#756: the Assistants' own open questions (service/person-asks.ts), each a Needs you card, joined before
-// the open actions are worked out (alertNewAnd), so they count and push as any other; Question cards off stops only new
-// ones (shepherdr-task alert --ask), never one already asked
-const withAsks = (snap: Snapshot, b: { personAsks?: Snapshot["personAsks"] }): Snapshot => {
-  const personAsks = b.personAsks ?? [];
-  return personAsks.length ? { ...snap, personAsks } : snap;
-};
 setInterval(() => void triageView.read(), 120_000);
 const triageOn = (folder: string) => triageWhy(folder, JSON.parse(triageFolders), triageView.last);
 // the quiet stall view (plugin stalls, dmalis/shepherdr#488): held installs and the stalls shepherdr-task's news found, from
@@ -624,7 +617,7 @@ stalls.start();
 live.onFirstPage(() => void stalls.read());
 // what each module adds to the snapshot, in this order: Triage's cards and the open questions reach Needs you before alertNewAnd
 // counts the alerts; the stall view goes on after them so it never counts or pushes; Feedback last (service/snapshot.ts)
-const STAGES: Stage<Parameters<NonNullable<typeof model.onBuild>>[0]>[] = [withNext, withTriage, withAsks, alertNewAnd, (snap, b) => stalls.apply(snap, b.rows), withFeedback];
+const STAGES = stagesOf<Parameters<NonNullable<typeof model.onBuild>>[0]>({ next: withNext, triage: withTriage, alerts: alertNewAnd, stalls, feedback: withFeedback });
 const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live.setSnapshot(buildSnapshot(compat.snapshot({
   host: me?.host ?? "this machine", user: me?.name ?? "You", spaces: b.spaces, sections: b.sections, rows: b.rows, artifacts: artifacts.list, automations: b.automations,
   settings: [...settings.sections(webNow ?? ownLink(), b.spaces.map((s: any) => ({ id: s.id, name: s.name, machine: s.machine ?? null, repo: spaceRepo(s) })), b.machines, me?.host ?? "this machine"),

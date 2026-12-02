@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildSnapshot, type Stage } from "./snapshot.ts";
+import { buildSnapshot, stagesOf, type Stage } from "./snapshot.ts";
+import { Stalls } from "./stalls.ts";
 
 const snap = (x: Record<string, unknown> = {}) => ({ ...x }) as any;
 
@@ -18,14 +19,31 @@ test("no stages is the model's snapshot as it is", () => {
   expect(buildSnapshot(base, [], {})).toBe(base);
 });
 
-test("main.ts lists the stages in the order that keeps its rules: Triage and questions before the alerts, stalls after, Feedback last", () => {
+test("Triage's cards and the open questions reach the alert count; the stall view is put on after it and never counts", () => {
+  const stalls = new Stalls(() => true);
+  (stalls as any).here = { stalls: new Map([["s#7", { words: "silent for 3 h", since: 1 }]]), waits: [], at: Date.now() };
+  let counted: any = null;
+  const tri = { cards: [{ id: "c1" }] } as any;
+  const stages = stagesOf<{ rows: any[]; personAsks?: any[] }>({
+    next: (s) => s,
+    triage: (s) => ({ ...s, triage: tri }),
+    alerts: (s) => { counted = JSON.parse(JSON.stringify(s)); return s; },   // what alert counting is given
+    stalls,
+    feedback: (s) => ({ ...s, feedback: { rows: [] } as any }),
+  });
+  const base = snap({ tasks: [{ id: "t1", status: "work" }] });
+  const got = buildSnapshot(base, stages, { rows: [{ ref: "t1", slug: "s", id: 7 }], personAsks: [{ id: "q1" }] }) as any;
+  expect(counted.triage).toEqual(tri);
+  expect(counted.personAsks).toEqual([{ id: "q1" }]);
+  expect(counted.tasks[0].stall).toBeUndefined();          // not yet: it never counts, cards or pushes
+  expect(got.tasks[0].stall).toEqual({ words: "silent for 3 h", since: 1 });
+  expect(got.feedback).toEqual({ rows: [] });
+});
+
+test("main.ts makes the snapshot once, through buildSnapshot and the stages it hands to stagesOf in this order", () => {
   const main = readFileSync(join(import.meta.dir, "main.ts"), "utf8");
-  // the one place the snapshot is made: through the list, from the model's snapshot, the build as its last argument
   expect(main).toContain("live.setSnapshot(buildSnapshot(compat.snapshot({");
   expect(main).toContain("}), STAGES, b));");
   expect(main.match(/live\.setSnapshot\(/g)?.length).toBe(1);
-  const list = /const STAGES[^=]*= \[([^\]]*\)[^\]]*)\];/.exec(main)?.[1] ?? "";
-  const names = ["withNext", "withTriage", "withAsks", "alertNewAnd", "stalls.apply", "withFeedback"].map((n) => list.indexOf(n));
-  expect(names.every((i) => i >= 0)).toBe(true);
-  expect([...names].sort((a, b) => a - b)).toEqual(names);
+  expect(main).toContain("stagesOf<Parameters<NonNullable<typeof model.onBuild>>[0]>({ next: withNext, triage: withTriage, alerts: alertNewAnd, stalls, feedback: withFeedback })");
 });

@@ -3,3 +3,10 @@
 import type { Snapshot } from "../web/shared/types.ts";
 export type Stage<B> = (snap: Snapshot, b: B) => Snapshot;
 export const buildSnapshot = <B>(base: Snapshot, stages: readonly Stage<B>[], b: B): Snapshot => stages.reduce((snap, stage) => stage(snap, b), base);
+
+// dmalis/shepherdr#756: the Assistants' own open questions, each a Needs you card, joined before the alerts are counted
+export const withAsks = (snap: Snapshot, b: { personAsks?: Snapshot["personAsks"] }): Snapshot => (b.personAsks?.length ? { ...snap, personAsks: b.personAsks } : snap);
+/** The stages in the order that keeps the rules: Triage's cards and the open questions reach Needs you before the alerts
+ *  are counted; the stall view goes on after them so it never counts or pushes; Feedback last. main.ts hands in its own. */
+type Parts<B> = { next: Stage<B>; triage: Stage<B>; alerts: Stage<B>; stalls: { apply: (snap: Snapshot, rows: any[]) => Snapshot }; feedback: Stage<B> };
+export const stagesOf = <B extends { rows: any[]; personAsks?: Snapshot["personAsks"] }>(p: Parts<B>): Stage<B>[] => [p.next, p.triage, withAsks, p.alerts, (snap, b) => p.stalls.apply(snap, b.rows), p.feedback];

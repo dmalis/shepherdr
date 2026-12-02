@@ -147,21 +147,30 @@ class HcCoreCases(InThrowaway, CoreCases, unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
-    def test_a_truncated_exec_says_so_as_herdr_core_reports_it(self):
-        """The same case MemoryCore holds: herdr-core's cut output (its `truncated`) is never taken for whole."""
-        import base64
-        reply = {"code": 0, "stdout": base64.b64encode(b"x" * 10).decode(), "stderr": "", "truncated": True}
-        with mock.patch.object(herdr_core_port, "rpc", return_value=[reply]):
-            got = self.core.exec(["cat", "big"])
-        self.assertEqual((got["stdout"], got["truncated"], got["code"]), ("x" * 10, True, 0))
+    def asked(self, method):
+        return [c[2] for c in self.th.calls() if c[:2] == ["connect", method]]
 
-    def test_events_pass_a_missed_record_on_and_skip_what_is_not_json(self):
-        class P:
-            stdout = iter(['{"type": "created", "terminal": "t1"}\n', "garbage\n", '{"type": "missed"}\n'])
-            def kill(self): pass
-            def wait(self): pass
-        with mock.patch.object(herdr_core_port.subprocess, "Popen", return_value=P()):
-            self.assertEqual([e["type"] for e in self.core.events()], ["created", "missed"])
+    def test_a_truncated_exec_says_so_as_herdr_core_reports_it(self):
+        """The same case MemoryCore holds, at the hc boundary: herdr-core's cut output (its `truncated`) is never taken for whole."""
+        with mock.patch.dict(os.environ, {"FLOW_EXEC_CAP": "10"}):
+            big = self.core.exec(["printf", "x" * 25])
+        small = self.core.exec(["printf", "ok"])
+        self.assertEqual((big["stdout"], big["truncated"], big["code"]), ("x" * 10, True, 0))
+        self.assertEqual((small["stdout"], small["truncated"]), ("ok", False))
+        self.assertEqual([p["argv"][0] for p in self.asked("machine.exec")], ["printf", "printf"])
+
+    def test_documents_go_to_doc_get_and_doc_set_by_name_and_version(self):
+        self.assertEqual(self.core.doc_set("shepherdr.cases", {"n": 1}, 0), {"version": 1})
+        self.core.doc_get("shepherdr.cases")
+        self.assertEqual(self.asked("doc.set"), [{"name": "shepherdr.cases", "value": {"n": 1}, "version": 0}])
+        self.assertEqual(self.asked("doc.get"), [{"name": "shepherdr.cases"}])
+
+    def test_events_ask_hc_for_json_and_pass_a_missed_record_on_skipping_what_is_not_json(self):
+        records = [{"type": "created", "terminal": "t1"}, {"type": "missed"}]
+        with mock.patch.dict(os.environ, {"FLOW_EVENTS": json.dumps(records)}):
+            got = list(self.core.events())
+        self.assertEqual([e["type"] for e in got], ["created", "missed"])
+        self.assertIn(["events", "--json"], [c for c in self.th.calls() if c[:1] == ["events"]])
 
     def test_the_guards_refusal_is_raised_with_its_reason_and_is_no_missing_answer(self):
         with mock.patch.object(herdr_core_port, "guard", side_effect=base.Fail("refused: another session's herdr-core")):

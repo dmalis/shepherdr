@@ -247,8 +247,8 @@ those into the adapter when it is rebuilt, and until then there is one reading, 
 ## 7. What it adds, what it deletes, and the ratchet
 
 **Measured** (`python3 test/ratchet.py`, the ceiling the layer started at: 99,305 code lines, 560 duplicated):
-99,300 code lines and 560 duplicated at the end, so the layer opens no allowance and `--write` lowers the ceiling by
-five. The pure moves cost nothing (a function moved is counted once in each tree); what the layer adds is the two ports
+99,299 code lines and 560 duplicated at the end, so the layer opens no allowance and `--write` lowers the ceiling by
+six. The pure moves cost nothing (a function moved is counted once in each tree); what the layer adds is the two ports
 (`github_port.py` 41 lines, `herdr_core_port.py` 87), the two tables (`tick.PASSES`, `automations.ROUND_AFTER`) and
 `service/snapshot.ts` (5). What it deletes, named:
 - `tick.guarded()`: one block for the fifteen `try / except Exception: report[...]` blocks of the tick, the folders'
