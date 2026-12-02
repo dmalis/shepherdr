@@ -1,8 +1,6 @@
 // The Accept card's words and its summary and details as read: what the person approves before a Ready task merges.
-// mods/accept-card draws it in the window, web/src/screens/Accept.tsx in the web app; both read the same words and
-// the same reading of `shepherdr-task show --evidence` from here.
-// Shared core: the source is core/accept.js; bin/sync-shared copies it into the mods in lib/COPIES. Edit it here,
-// never a copy.
+// The web app's tasks plugin (web/plugins/tasks) reads its summary and details from here. The window's own card
+// (mods/accept-card) is retired, and with it the words only it used (#848's cut).
 
 // The card's words, as the window shows them.
 export const ACCEPT = {
@@ -32,25 +30,6 @@ export const ACCEPT = {
   accepting: "Accepting…",
   noTask: "No task to accept.",
 };
-
-// The Accept button's words (SHEP-225, #1046): what pressing it will do. shepherdr-task's evidence says `merges` when its
-// branch has work to merge (whatever the Merge setting, Accept merges that first); plain Accept when it only marks the
-// task done (it worked in the folder itself, or nothing is left to merge), and while the card is still being read.
-export const acceptLabel = (e) => (e?.merges ? ACCEPT.acceptMerge : ACCEPT.accept);
-
-export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-// "3 commits", "12 files changed", "And 4 more"
-export const commitsLine = (n) => plural(n, "commit");
-export const filesLine = (n) => `${plural(n, "file")} changed`;
-export const moreLine = (n) => `And ${n} more`;
-// A proof artifact's title without its task's ref ("HERD-4: Login works" -> "Login works").
-export const proofTitle = (title) => String(title ?? "").replace(/^[A-Z]+-\d+:\s*/, "");
-
-// Its Markdown documents (SHEP-273, #1150: a plan's or an email draft's task), each folded under its path; a task
-// that changed only Markdown opens its first, as that is what the person reviews. docs = evidence.docs.
-export const docOpen = (docs, i) => Boolean(docs?.only && i === 0);
-// "And 2 more" under the ones shown, when it changed more than the card carries.
-export const docsMore = (docs) => Math.max(0, (docs?.count ?? 0) - (docs?.list?.length ?? 0));
 
 // Where a task no longer Ready is now, calmly: x = { state, accepted_at?, status_text? }.
 export function whereNow(x) {

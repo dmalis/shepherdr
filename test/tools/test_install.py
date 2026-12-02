@@ -27,7 +27,7 @@ from unittest import mock  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fake_scheduler  # noqa: E402  (test/)
 from installworld import World, git, store_key  # noqa: E402
-from sync import gate, install, public, state  # noqa: E402
+from sync import channel, gate, install, public, state  # noqa: E402
 from sync.state import Refused  # noqa: E402
 
 real_probe = install.probe
@@ -2158,7 +2158,27 @@ if "--check" in a:
         sys.exit(1)
     sys.exit(0)
 if "--status" in a:
-    print(json.dumps(json.load(open(out)) if os.path.exists(out) else {}))
+    u = json.load(open(out)) if os.path.exists(out) else {}
+    rec = json.load(open(os.path.join(root, "installed.json"))) if os.path.exists(os.path.join(root, "installed.json")) else {}
+    cur = os.path.basename(os.readlink(os.path.join(root, "current"))) if os.path.islink(os.path.join(root, "current")) else None
+    # `older` plays any runner but the pipeline's own (FAKE_OURS, its checkout the source): it says the release stopped
+    # and starts it (the Assistant's check of 0786f21)
+    if cfg.get("older") and src != os.environ["FAKE_OURS"] and cur in (rec.get("failed") or []):
+        with open(cfg["log"], "a") as f:
+            f.write(json.dumps(["older started", cur]) + "\n")
+        u["started"] = ["its service started"]
+    elif u.get("state") != "running" and cur in (rec.get("failed") or []):
+        sys.path.insert(0, os.environ["FAKE_TASKS_BIN"])    # as channel_run.settle_failed: stopped, never left running
+        from shepherdr_task.channel_install import Root
+        back = Root(root, os.path.expanduser("~")).last_healthy(but=cur)
+        if back and not cfg.get("still_runs"):
+            point(back)
+        u["started"] = ([f"{cur} wasn't started again, but its service still runs"] if cfg.get("still_runs") else
+                        ["its service started"] if back else [f"nothing started: {cur} didn't pass"])
+        save(out, u)
+        with open(cfg["log"], "a") as f:
+            f.write(json.dumps(["stopped", cur]) + "\n")
+    print(json.dumps(u))
     sys.exit(0)
 how = cfg["plan"].pop(0)
 json.dump(cfg, open(cfg_path, "w"))
@@ -2169,15 +2189,25 @@ os.makedirs(os.path.join(rel, "bin"), exist_ok=True)
 with open(os.path.join(src, "bin", "shepherdr")) as f, open(os.path.join(rel, "bin", "shepherdr"), "w") as g:
     g.write(f.read())
 os.chmod(os.path.join(rel, "bin", "shepherdr"), 0o755)
+lay = os.path.join(rel, "mods", "tasks", "bin", "shepherdr_task")      # as a real release: its data layout known
+os.makedirs(lay, exist_ok=True)
+with open(os.path.join(os.environ["FAKE_TASKS_BIN"], "shepherdr_task", "layout.py")) as f, open(os.path.join(lay, "layout.py"), "w") as g:
+    g.write(f.read())
 open(os.path.join(rel, ".complete"), "w").write("1\n")
 rec_path = os.path.join(root, "installed.json")
 rec = json.load(open(rec_path)) if os.path.exists(rec_path) else {}
-if cfg.get("finish"):        # the installer's recover(): the release current names, never activated, finished first
-    fin = cfg.pop("finish")
+cur = os.path.basename(os.readlink(os.path.join(root, "current"))) if os.path.islink(os.path.join(root, "current")) else None
+if cfg.get("older") and cur and not os.path.isfile(os.path.join(root, "releases", cur, ".healthy")):
+    with open(cfg["log"], "a") as f:     # an installer from before #848's fix: its recover finishes what current
+        f.write(json.dumps(["finished", cur]) + "\n")     # names, blind to the record's `failed`
+    open(os.path.join(root, "releases", cur, ".healthy"), "w").write("1\n")
+    rec.update(healthy=cur)
+if cfg.get("finish"):        # the installer's recover(): the release current names, never activated, finished first,
+    fin = cfg.pop("finish")  # unless the pipeline found it failed (the record's `failed`): never started again
     json.dump(cfg, open(cfg_path, "w"))
-    open(os.path.join(root, "releases", fin, ".healthy"), "w").write("1\n")
-    rec.update(healthy=fin, channel="insiders", source=src)
-before = rec.get("healthy")
+    if fin not in (rec.get("failed") or []):
+        open(os.path.join(root, "releases", fin, ".healthy"), "w").write("1\n")
+        rec.update(healthy=fin, channel="insiders", source=src)
 point(rid)
 os.makedirs(os.path.join(root, "bin"), exist_ok=True)
 if not os.path.lexists(os.path.join(root, "bin", "shepherdr")):
@@ -2185,11 +2215,18 @@ if not os.path.lexists(os.path.join(root, "bin", "shepherdr")):
 if how == "ok":
     open(os.path.join(rel, ".healthy"), "w").write("1\n")
     rec.update(healthy=rid, channel="insiders", source=src)
-elif before:
-    point(before)            # activation failed: current back on the last healthy release
+else:                        # activation failed: current back where the installer's own way back takes it
+    sys.path.insert(0, os.environ["FAKE_TASKS_BIN"])
+    from shepherdr_task.channel_install import Root
+    back = Root(root, os.path.expanduser("~")).last_healthy(but=rid)
+    if back:
+        point(back)
 save(rec_path, rec)
 now = int(time.time() * 1000)
-save(out, {"state": "ok" if how == "ok" else "failed", "at": now, "done_at": now + 1, "release": rid})
+# as channel_run.start_safe: after a failed install, nothing starts unless current passed doctor or was pointed back
+stopped = how != "ok" and os.path.basename(os.readlink(os.path.join(root, "current"))) not in (rec.get("passed") or [])
+save(out, {"state": "ok" if how == "ok" else "failed", "at": now, "done_at": now + 1, "release": rid,
+           "started": [f"nothing started: {rid} didn't pass"] if stopped else ["its service started"]})
 sys.exit(75)
 '''
 
@@ -2263,6 +2300,8 @@ class ChannelInstall(unittest.TestCase):
         self.cfg = {"log": self.log, "plan": []}
         self.save()
         env = mock.patch.dict(os.environ, {"FAKE_CH": self.cfg_path, "FORK_SYNC_CHANNEL_RUNNER": self.fake,
+                                           "FAKE_OURS": channel.own_code(),
+                                           "FAKE_TASKS_BIN": os.path.join(ROOT, "mods", "tasks", "bin"),
                                            "GIT_CONFIG_GLOBAL": gitconfig, "FORK_SYNC_POLL_S": "0",
                                            "FORK_SYNC_CALL_WAIT_S": "0", "FORK_SYNC_UPDATE_POLL_S": "0"})
         env.start()
@@ -2415,8 +2454,9 @@ class ChannelInstall(unittest.TestCase):
         self.assertIn("nothing to go back to", out[2][1]["report"])
         self.assertTrue(state.quarantined(state.load(self.p), self.B))
         told = gate.finish(self.p, self.RUN, self.space, self.wt)["told"]
-        self.assertIn("The first Insiders install of v3.2.31 failed at", told)
-        self.assertIn("nothing to go back to", told)
+        self.assertIn("The Insiders install of v3.2.31 failed at", told)
+        self.assertIn("nothing to go back to, no release that passed doctor", told)
+        self.assertIn("Insiders stays stopped until a merge installs and passes", told, "its runner started nothing")
         self.assertNotIn("last healthy", told, "no release was ever healthy to be back on")
         self.assertNoHash(told)
 
@@ -2425,57 +2465,193 @@ class ChannelInstall(unittest.TestCase):
             for n in (7, 12, 40):
                 self.assertNotIn(sha[:n], words, "the person's words name the merged task, never a commit")
 
-    def test_after_its_own_recovery_a_failed_install_rolls_back_to_that_release(self):
-        """dmalis/shepherdr#848, the 2026-12-02 run: the first install of B failed (no healthy release, the recorded
-        baseline empty). The next run's installer first finished B (marked it healthy), then C failed and current went
-        back on B. The pipeline reads Insiders' own record again: it rolls back to B and says so, never "nothing to go
-        back to"; the person hears the merged tasks' titles."""
+    def after_a_failed_first_install_a_hand_install_died(self):
+        """B's first install failed (quarantined, never healthy: the recorded baseline stays empty); then a hand install
+        of C died before its activation (whole, current, never healthy, never tried by the pipeline). -> D, the next
+        merge, in the space's checkout."""
         self.plan("failed")
         self.go(self.B, then=("health", "rollback"))
-        self.plan("failed", "ok", finish=self.B[:12])
-        out = self.go(self.C, then=("health", "rollback"))
-        self.assertEqual(out[0][1].get("outcome"), "failed", out)
-        back = out[2][1]
-        self.assertEqual((back.get("outcome"), back.get("baseline")), ("rolled-back", self.B), out)
-        self.assertNotIn("nothing to go back to", back.get("report") or "")
-        st = state.load(self.p)
-        self.assertEqual((st["phase"], st["baseline"]["sha"]), ("rolled-back", self.B), "one record: Insiders' own")
-        self.assertTrue(state.quarantined(st, self.C))
-        self.assertEqual(self.current(), self.B[:12])
-        self.assertIn(["doctor", ["doctor"], self.croot], self.calls(), "verified healthy on B")
-        told = gate.finish(self.p, self.RUN, self.space, self.wt)["told"]
-        self.assertIn("v3.2.32", told)
-        self.assertIn("Insiders still runs: v3.2.31", told)
-        self.assertNotIn("nothing to go back to", told)
-        self.assertNoHash(told)
-        # the next run's baseline is that release, as recorded: it passes
-        with state.locked(self.p) as st:
-            state.take_lease(st, self.RUN, self.space, owner=lambda *a: "done")
-        self.assertEqual(install.baseline(self.p, self.RUN, self.space, live=False)["baseline"]["sha"], self.B)
+        rel = os.path.join(self.croot, "releases", self.C[:12])
+        os.makedirs(os.path.join(rel, "bin"))
+        with open(os.path.join(rel, "bin", "shepherdr"), "w") as f:
+            f.write(git(self.dev, "show", f"{self.C}:bin/shepherdr") + "\n")
+        os.chmod(os.path.join(rel, "bin", "shepherdr"), 0o755)
+        open(os.path.join(rel, ".complete"), "w").write("1\n")
+        os.symlink(os.path.join("releases", self.C[:12]), os.path.join(self.croot, ".current.new"))
+        os.replace(os.path.join(self.croot, ".current.new"), os.path.join(self.croot, "current"))
+        D = self.commit("3.2.33")
+        git(self.dev, "push", "-q", "origin", "main")
+        git(self.wt, "fetch", "-q", "origin")
+        git(os.path.join(self.croot, "source"), "fetch", "-q", "fork", "main")
+        return D
 
-    def test_a_candidate_that_passed_activation_but_fails_health_goes_back_to_the_release_before_it(self):
-        """The reviewer's repro: the run's installer finished B, then C passed its activation (Insiders' record now
-        names C healthy) and the pipeline's doctor failed on C. The rollback goes back to B, the last healthy release
-        other than the candidate, never "nothing to go back to"."""
-        self.plan("failed")
-        self.go(self.B, then=("health", "rollback"))
-        self.plan("ok", "ok", finish=self.B[:12], doctor_fails=True)
+    def test_a_release_the_installer_only_finished_is_never_gone_back_to(self):
+        """Codex's review of #848, the Assistant's call, reversing #901's: the run's installer first finished C itself
+        (its recover activated it: marked healthy, never doctor), then D failed. The way back takes only a release
+        that passed doctor, so neither the installer nor the rollback goes back to C: nothing to go back to, and
+        Insiders stays stopped, saying so in the merged tasks' titles. (The 2026-12-02 run's B, whose first install
+        failed, is quarantined: never finished nor gone back to.)"""
+        D = self.after_a_failed_first_install_a_hand_install_died()
+        self.assertIn(self.B[:12], self.record().get("failed"), "B's own installer never finishes it again")
+        self.plan("failed", "ok", finish=self.C[:12])
+        out = self.go(D, then=("health", "rollback"))
+        self.assertEqual(out[0][1].get("outcome"), "failed", out)
+        self.assertTrue(self.marked(self.C), "C passed its activation")
+        self.assertNotIn(self.C[:12], self.record().get("passed") or [], "and never doctor")
+        back = out[2][1]
+        self.assertEqual((back.get("outcome"), back.get("baseline")), ("rolled-back", None), out)
+        self.assertEqual(self.current(), D[:12], "never pointed at C")
+        self.assertTrue(state.quarantined(state.load(self.p), D))
+        self.assertFalse(self.marked(D))
+        told = gate.finish(self.p, self.RUN, self.space, self.wt)["told"]
+        self.assertIn("The Insiders install of v3.2.33 failed at", told)
+        self.assertIn("nothing to go back to, no release that passed doctor", told)
+        self.assertIn("Insiders stays stopped until a merge installs and passes", told)
+        self.assertNoHash(told)
+
+    def test_a_candidate_that_passed_activation_then_failed_doctor_never_goes_back_to_a_release_only_finished(self):
+        """The same rule when D passed its activation and the pipeline's doctor failed on it (which took D out of the
+        record at once): C, which the run's installer only finished, is not a way back. Its runner started D (its
+        install passed); Codex's second review: D then kept running. The rollback asks the runner's --status, which
+        stops a release the record lists failed (channel_run.settle_failed), and the words say Insiders stays stopped."""
+        D = self.after_a_failed_first_install_a_hand_install_died()
+        self.plan("ok", "ok", finish=self.C[:12], doctor_fails=True)
         install.baseline(self.p, self.RUN, self.space, live=False)
-        self.settled(self.C)
-        install.install(self.p, self.RUN, self.space, self.wt, self.C, live=False)
-        self.assertEqual(self.current(), self.C[:12], "C passed its activation")
-        got = self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.C, live=False, tag=False)
+        self.settled(D)
+        install.install(self.p, self.RUN, self.space, self.wt, D, live=False)
+        self.assertEqual(self.current(), D[:12], "D passed its activation")
+        got = self.attempt(install.health, self.p, self.RUN, self.space, self.wt, D, live=False, tag=False)
         self.assertEqual(got.get("outcome"), "rollback", got)
+        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual((back.get("outcome"), back.get("baseline")), ("rolled-back", None), back)
+        self.assertNotEqual(self.current(), self.C[:12])
+        self.assertFalse(self.marked(D))
+        self.assertIn(["stopped", D[:12]], self.calls(), "its runner stopped D")
+        told = gate.finish(self.p, self.RUN, self.space, self.wt)["told"]
+        self.assertIn("nothing to go back to, no release that passed doctor", told)
+        self.assertIn("Insiders stays stopped until a merge installs and passes", told)
+        self.assertNoHash(told)
+
+    def test_a_passed_release_is_the_way_back_and_its_install_record_fills_the_list(self):
+        """A release whose health (doctor too) passed is listed in Insiders' record as passed, the only way back; the
+        pipeline's installs from before the list existed are listed at the next baseline step (settle_record)."""
+        self.plan("ok")
+        self.go(self.B)
+        self.assertEqual(self.record().get("passed"), [self.B[:12]])
+        rec = self.record()
+        rec.pop("passed")
+        with open(os.path.join(self.croot, "installed.json"), "w") as f:
+            json.dump(rec, f)
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.assertEqual(self.record().get("passed"), [self.B[:12]], "from the pipeline's recorded installs")
+
+    def only_activated(self, saved=False):
+        """B installed and activated (marked healthy) with no health, as an older pipeline left it; `saved`: its
+        baseline saved too, as that pipeline's capture did. -> doctor's call count so far."""
+        self.plan("ok")
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.B)
+        install.install(self.p, self.RUN, self.space, self.wt, self.B, live=False)
+        seen = install.channel.read_baseline(install.site(self.p, False))
+        with state.locked(self.p) as st:
+            st["baseline"] = dict(seen, captured=state.stamp()) if saved else None
+            st["phase"], st["installs"], st["install"] = "settled", [], None
         self.cfg = json.load(open(self.cfg_path))
-        self.cfg["doctor_fails"] = False
+        return self.doctors()
+
+    def doctors(self):
+        return sum(1 for c in self.calls() if c[0] == "doctor")
+
+    def test_a_baseline_only_activated_is_taken_once_doctor_passes_on_it(self):
+        """Codex's reviews: the step took a release only activated, with no doctor, whether it saved the baseline then
+        (a first one) or an older pipeline had (a saved one). Now doctor runs on it first: passing, it is taken and
+        listed passed, and doctor isn't asked again."""
+        for saved in (False, True):
+            with self.subTest(saved=saved):
+                self.setUp()
+                before = self.only_activated(saved)
+                self.assertTrue(self.pipeline("baseline")["ok"])
+                self.assertEqual(self.doctors(), before + 1)
+                self.assertEqual(state.load(self.p)["baseline"]["sha"], self.B)
+                self.assertEqual(self.record().get("passed"), [self.B[:12]])
+                self.assertTrue(self.pipeline("baseline")["ok"])
+                self.assertEqual(self.doctors(), before + 1, "listed passed: doctor isn't asked again")
+
+    def test_a_baseline_whose_doctor_fails_is_failed_and_every_retry_holds(self):
+        """Codex's second review: a baseline doctor that failed only held the call, leaving the release marked and
+        not listed failed, so the next call, doctor passing then, took it. Now it fails the release as an install's
+        health does (unmarked, listed failed), and every retry holds, saying so, whatever doctor says next. Codex's
+        third review: it went on running; now its own runner's --status stops it at each hold, and the words say so."""
+        for saved in (False, True):
+            with self.subTest(saved=saved):
+                self.setUp()
+                self.only_activated(saved)
+                self.cfg["doctor_fails"] = True
+                self.save()
+                out = self.pipeline("baseline")
+                self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
+                self.assertIn("which no install run passed doctor on, and its doctor doesn't pass now", out["why"])
+                self.assertIn("; it is stopped", out["why"])
+                self.assertNoHash(out["why"])
+                self.assertIn(["stopped", self.B[:12]], self.calls())
+                self.assertFalse(self.marked(self.B))
+                self.assertIn(self.B[:12], self.record().get("failed"))
+                self.cfg["doctor_fails"] = False
+                self.save()
+                out = self.pipeline("baseline")
+                self.assertEqual((out["ok"], out["outcome"]), (False, "held"), out)
+                self.assertIn("v3.2.31, whose doctor failed: held until it is settled", out["why"])
+                self.assertIn("; it is stopped", out["why"])
+                self.assertNoHash(out["why"])
+                self.assertNotIn(self.B[:12], self.record().get("passed") or [])
+
+    def test_a_baseline_current_has_moved_off_is_held_never_failed_without_doctor(self):
+        """Codex's third review: a saved baseline only activated (B) with current on a newer release whose switch was
+        cut short (C, whole, never activated): the step marked B failed without running doctor. Now it holds on the
+        mismatch, saying so, with no doctor run and nothing recorded: B keeps its mark and isn't listed failed."""
+        before = self.only_activated(saved=True)
+        rel = os.path.join(self.croot, "releases", self.C[:12])
+        shutil.copytree(os.path.join(self.croot, "releases", self.B[:12]), rel)
+        os.remove(os.path.join(rel, ".healthy"))
+        os.symlink(os.path.join("releases", self.C[:12]), os.path.join(self.croot, ".current.new"))
+        os.replace(os.path.join(self.croot, ".current.new"), os.path.join(self.croot, "current"))
+        out = self.pipeline("baseline")
+        self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
+        self.assertIn("v3.2.31, which no install run passed doctor on, while current names another release", out["why"])
+        self.assertNoHash(out["why"])
+        self.assertEqual(self.doctors(), before)
+        self.assertTrue(self.marked(self.B))
+        self.assertNotIn(self.B[:12], self.record().get("failed") or [])
+
+    def test_a_first_failure_whose_release_may_still_run_stays_unresolved_saying_why(self):
+        """Codex's third review: when the runner couldn't stop the failed first install (here its service still
+        runs), the rollback still said rolled back, and the hand-in hid it. Now it holds, unresolved, with the
+        runner's words; a retry once it stops rolls back, saying Insiders stays stopped."""
+        self.plan("ok", doctor_fails=True, still_runs=True)
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.B)
+        install.install(self.p, self.RUN, self.space, self.wt, self.B, live=False)
+        got = self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.B, live=False, tag=False)
+        self.assertEqual(got.get("outcome"), "rollback", got)
+        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual((back.get("outcome"), back.get("gate")), ("held", "rollback"), back)
+        self.assertIn("The Insiders install of v3.2.31 failed at", back["refused"])
+        self.assertIn("v3.2.31 failed and may still run: ", back["refused"])
+        self.assertIn("its service still runs", back["refused"])
+        self.assertNoHash(back["refused"])
+        self.assertNotEqual(state.load(self.p).get("phase"), "rolled-back")
+        # the Assistant's check of 0786f21: the hold's reason reaches the hand-in, and the lease stays for the retry
+        done = gate.finish(self.p, self.RUN, self.space, self.wt)
+        self.assertEqual(done["told"], back["refused"] + ". Nothing installs until it is looked at.")
+        self.assertTrue(done["keeps_lease"])
+        self.assertEqual(shlex.split(done["command"])[-2:], ["--told", done["told"]])
+        self.cfg = json.load(open(self.cfg_path))
+        self.cfg["still_runs"] = False
         self.save()
         back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
-        self.assertEqual((back.get("outcome"), back.get("baseline")), ("rolled-back", self.B), back)
-        self.assertEqual(self.current(), self.B[:12])
-        self.assertEqual(state.load(self.p)["baseline"]["sha"], self.B)
+        self.assertEqual((back.get("outcome"), back.get("baseline")), ("rolled-back", None), back)
         told = gate.finish(self.p, self.RUN, self.space, self.wt)["told"]
-        self.assertIn("Insiders still runs: v3.2.31", told)
-        self.assertNoHash(told)
+        self.assertIn("Insiders stays stopped until a merge installs and passes", told)
 
     def test_a_failed_install_with_a_healthy_baseline_tells_what_insiders_still_runs(self):
         self.plan("ok")
@@ -2577,6 +2753,186 @@ class ChannelInstall(unittest.TestCase):
         self.assertEqual((out["ok"], out["outcome"]), (False, "held"), out)
         self.assertIn("failed at", out["why"])
         self.assertEqual(state.load(self.p)["baseline"]["sha"], self.B, "never adopted")
+
+    def marked(self, sha):
+        return os.path.exists(os.path.join(self.croot, "releases", sha[:12], ".healthy"))
+
+    def record(self):
+        with open(os.path.join(self.croot, "installed.json")) as f:
+            return json.load(f)
+
+    def test_a_release_that_failed_doctor_loses_its_mark_at_once_and_is_never_fallen_back_to(self):
+        """dmalis/shepherdr#848, Codex's check of the activation fix: C passed its activation, the pipeline's doctor
+        failed on it and the rollback to B went well, yet C kept its healthy mark, so D's failed activation fell back
+        to C. The failure takes C's mark away at once, before the rollback, and D's failed activation goes back to B,
+        by the installer's own way back."""
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("ok", "ok", doctor_fails=True)
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.C)
+        install.install(self.p, self.RUN, self.space, self.wt, self.C, live=False)
+        self.assertTrue(self.marked(self.C), "C passed its activation")
+        got = self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.C, live=False, tag=False)
+        self.assertEqual(got.get("outcome"), "rollback", got)
+        self.assertFalse(self.marked(self.C), "at once, whatever happens next")
+        self.assertNotEqual(self.record().get("healthy"), self.C[:12])
+        self.assertIn(self.C[:12], self.record().get("failed"))
+        self.cfg = json.load(open(self.cfg_path))
+        self.cfg["doctor_fails"] = False
+        self.save()
+        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual((back.get("outcome"), back.get("baseline")), ("rolled-back", self.B), back)
+        self.assertFalse(self.marked(self.C), "still not healthy once B is back")
+        D = self.commit("3.2.33")
+        git(self.dev, "push", "-q", "origin", "main")
+        git(self.wt, "fetch", "-q", "origin")
+        self.plan("failed", "ok")
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(D)
+        self.attempt(install.install, self.p, self.RUN, self.space, self.wt, D, live=False)
+        self.assertEqual(self.current(), self.B[:12], "D's failed activation falls back to B, never to C")
+
+    def test_a_rollback_whose_checkout_fails_never_leaves_the_candidate_healthy(self):
+        """The run died before it read C's outcome (C passed its activation, so its installer marked it healthy), and
+        the rollback's checkout fails: broken, and C is no longer healthy in Insiders' record."""
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("ok")
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.C)
+        install.install(self.p, self.RUN, self.space, self.wt, self.C, live=False)
+        with state.locked(self.p) as st:      # as the run left it: installing, its ask recorded, no outcome read
+            st["phase"] = "installing"
+            st["install"] = dict(st["install"], update=None)
+        self.assertTrue(self.marked(self.C))
+        with mock.patch.object(install, "checkout", return_value=False):
+            back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual(back.get("outcome"), "broken", back)
+        self.assertFalse(self.marked(self.C))
+        self.assertNotEqual(self.record().get("healthy"), self.C[:12])
+        self.assertIn(self.C[:12], self.record().get("failed"))
+
+    def test_with_no_baseline_recorded_a_quarantined_release_is_held_never_taken(self):
+        """Codex's check: with no saved baseline, the step took what installed.json names unchecked. A quarantined
+        release (here still marked healthy, as a quarantine before this fix left it) is never the baseline: held,
+        saying what was found, and its mark goes."""
+        self.plan("ok")
+        self.go(self.B)
+        with state.locked(self.p) as st:
+            st["baseline"] = None
+            state.quarantine(st, self.B, "health (doctor)")
+        self.assertTrue(self.marked(self.B))
+        out = self.pipeline("baseline")
+        self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
+        self.assertIn("which failed at health (doctor)", out["why"])
+        self.assertNoHash(out["why"])
+        self.assertIsNone(state.load(self.p).get("baseline"), "nothing captured")
+        self.assertFalse(self.marked(self.B), "a quarantined release is never left marked healthy")
+        self.assertEqual(self.current(), self.B[:12], "Insiders still runs it")
+        again = self.pipeline("baseline")       # the record no longer names it healthy; current still does
+        self.assertEqual((again["ok"], again["outcome"], again["why"]), (False, "held", out["why"]), again)
+        self.assertIsNone(state.load(self.p).get("baseline"), "never an empty first baseline captured over it")
+
+    def test_a_recorded_baseline_that_failed_is_held_never_passed(self):
+        """Codex's check: a saved baseline that matches what Insiders runs passed unchecked. Once it failed (here the
+        quarantine names it), the step holds, saying so."""
+        self.plan("ok")
+        self.go(self.B)
+        with state.locked(self.p) as st:
+            state.quarantine(st, self.B, "health on the baseline (doctor)")
+        out = self.pipeline("baseline")
+        self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
+        self.assertIn("which failed at health on the baseline (doctor)", out["why"])
+        self.assertNoHash(out["why"])
+        again = self.pipeline("baseline")
+        self.assertEqual((again["ok"], again["outcome"], again["why"]), (False, "held", out["why"]), again)
+
+    def test_a_rollback_through_an_older_installer_never_starts_the_failed_candidate_again(self):
+        """Codex's review: the rollback's update runs the baseline's own installer, which may be older than this fix.
+        Its recover, blind to the record's `failed`, finishes (starts and marks healthy) a whole release `current`
+        names that isn't healthy: the candidate whose mark the failure took. Before the update is asked, current is
+        moved to the installer's way back, so it never finds one."""
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("ok", "ok", doctor_fails=True, older=True)
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.C)
+        install.install(self.p, self.RUN, self.space, self.wt, self.C, live=False)
+        got = self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.C, live=False, tag=False)
+        self.assertEqual((got.get("outcome"), self.current()), ("rollback", self.C[:12]), got)
+        self.cfg = json.load(open(self.cfg_path))
+        self.cfg["doctor_fails"] = False
+        self.save()
+        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual((back.get("outcome"), back.get("baseline")), ("rolled-back", self.B), back)
+        self.assertNotIn(["finished", self.C[:12]], self.calls(), "the older installer never started C again")
+        self.assertFalse(self.marked(self.C))
+        self.assertEqual(self.current(), self.B[:12])
+
+    def test_a_rollback_with_no_way_back_first_never_asks_an_older_installer(self):
+        """Codex's second review: when current can't be moved off the failed candidate first (no release that passed
+        doctor to go back to: here the baseline's mark is gone), the older installer would still find the candidate
+        and finish it. The rollback asks for no update and holds, saying so; current and the marks stay as they were.
+        Codex's third review: the failed candidate is stopped all the same, by the installing runner's --status, never
+        the baseline's older one, which says it stopped and starts it (the Assistant's check of 0786f21). The hold's
+        reason reaches the hand-in."""
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("ok", "ok", doctor_fails=True, older=True)
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.C)
+        install.install(self.p, self.RUN, self.space, self.wt, self.C, live=False)
+        got = self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.C, live=False, tag=False)
+        self.assertEqual((got.get("outcome"), self.current()), ("rollback", self.C[:12]), got)
+        os.remove(os.path.join(self.croot, "releases", self.B[:12], ".healthy"))
+        asked = len(self.calls())
+        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual((back.get("outcome"), back.get("gate")), ("held", "rollback"), back)
+        self.assertIn("v3.2.32, which isn't healthy, and has no release that passed doctor to go back to", back["refused"])
+        self.assertIn("; it is stopped", back["refused"])
+        self.assertNoHash(back["refused"])
+        calls = self.calls()[asked:]
+        self.assertEqual([c for c in calls if "--no-wait" in c], [], "no update asked")
+        self.assertIn(["stopped", self.C[:12]], calls)
+        self.assertEqual(calls[0][calls[0].index("--source") + 1], channel.own_code(), "by the installing runner")
+        self.assertNotIn(["older started", self.C[:12]], calls)
+        self.assertEqual(self.current(), self.C[:12])
+        self.assertFalse(self.marked(self.C))
+        self.assertIsNone((state.load(self.p).get("rollback") or {}).get("ask"))
+        self.assertEqual(state.load(self.p).get("phase"), "rolling-back")
+        self.assertEqual(gate.finish(self.p, self.RUN, self.space, self.wt)["told"],
+                         back["refused"] + ". Nothing installs until it is looked at.")
+
+    def test_a_failed_release_is_stopped_by_the_installing_runner_never_an_older_one(self):
+        """The Assistant's check of 0786f21: the failed release's own runner, or the channel checkout's (a rollback
+        moves it to the baseline), may be older than this fix: it can say the release stopped, or start it. Real
+        runner paths here (no runner override): an older runner under releases/ and in the checkout never runs; the
+        pipeline's own checkout stops it."""
+        self.plan("ok", doctor_fails=True)
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.B)
+        install.install(self.p, self.RUN, self.space, self.wt, self.B, live=False)
+        got = self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.B, live=False, tag=False)
+        self.assertEqual((got.get("outcome"), self.current()), ("rollback", self.B[:12]), got)
+        older = ("import json, os, sys\n"
+                 "open(json.load(open(os.environ['FAKE_CH']))['log'], 'a').write(json.dumps(['older ran', __file__]) + '\\n')\n"
+                 "print(json.dumps({'state': 'ok', 'started': ['its service started']}))\n")
+        ours = os.path.join(self.tmp, "ours")       # the pipeline's own checkout: this fix's runner
+        for top, body in ((os.path.join(self.croot, "releases", self.B[:12]), older),
+                          (install.site(self.p, False).folder, older), (ours, FAKE_RUNNER)):
+            os.makedirs(os.path.join(top, os.path.dirname(channel.RUNNER)), exist_ok=True)
+            with open(os.path.join(top, channel.RUNNER), "w") as f:
+                f.write(body)
+        os.makedirs(os.path.join(ours, "bin"))
+        shutil.copy(os.path.join(self.croot, "releases", self.B[:12], "bin", "shepherdr"), os.path.join(ours, "bin"))
+        with mock.patch.dict(os.environ, {"FAKE_OURS": ours}), mock.patch.object(channel, "own_code", lambda: ours, create=True):
+            os.environ.pop("FORK_SYNC_CHANNEL_RUNNER")
+            back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual(back.get("outcome"), "rolled-back", back)
+        self.assertIn("Insiders stays stopped", back["report"])
+        self.assertEqual([c for c in self.calls() if c[0] == "older ran"], [])
+        self.assertIn(["stopped", self.B[:12]], self.calls())
 
     def test_a_recorded_baseline_meeting_a_release_no_install_run_made_holds_saying_what_was_found(self):
         """A stored healthy baseline (B) and Insiders' record naming C healthy, which no recorded install run of this

@@ -39,6 +39,9 @@ elif a[:1] in (["send"], ["run"]):
     if a[:1] == ["run"]:
         if os.path.exists(os.path.join(d, "run-fails")):
             sys.exit(1)
+        if os.path.exists(os.path.join(d, "run-fails-once")):     # a transient launch failure: the next one starts
+            os.remove(os.path.join(d, "run-fails-once"))
+            sys.exit(1)
         print(json.dumps({"address": "t9", "state": "live"}))
 else:
     sys.exit(1)
@@ -161,12 +164,30 @@ class HeldOnAnotherMachine(unittest.TestCase):
             held_there.cmd_receive(argparse.Namespace(address="t3", text="hi"))
         self.assertEqual(json.loads(out.getvalue()), {"got": "held", "why": None})
 
+    def test_a_hold_on_a_machine_that_needs_a_scheduler_retries_a_launch_that_failed(self):
+        """dmalis/shepherdr#848, Codex's check of the activation fix: where tasks are at work (the scheduler is needed),
+        one launch that fails for a moment no longer drops the held message: the launch is tried again, as main did."""
+        os.makedirs(self.store)
+        with open(os.path.join(self.store, "work.json"), "w") as f:
+            json.dump({"folder": self.tmp, "tasks": [{"key": "W-1", "state": "running"}]}, f)
+        open(os.path.join(self.bin, "run-fails-once"), "w").close()
+        r = self.tell()
+        self.assertTrue(r["held"], r)
+        runs = self.sent("run")
+        self.assertEqual(len(runs), 2, "the failed launch, then the one that started it")
+        self.assertEqual(runs[-1][-1], "scheduler")
+        with open(os.path.join(self.store, ".held.json")) as f:
+            self.assertEqual(len(json.load(f).get("t3") or []), 1, "the message stays held there")
+        self.state("idle")
+        self.held_pass()
+        self.assertEqual(len(self.sent()), 1, "and is delivered once that Assistant is free")
+
     def test_a_hold_with_no_scheduler_to_send_it_is_taken_back_and_said_not_kept(self):
         open(os.path.join(self.bin, "run-fails"), "w").close()
         with self.assertRaises(machines.Fail) as e:
             self.tell()
         self.assertEqual(str(e.exception), held_there.NO_RUNNER)
-        self.assertEqual(len(self.sent("run")), 1, "it tried to start one")
+        self.assertEqual(len(self.sent("run")), 2, "it tried to start one, and once more")
         with open(os.path.join(self.store, ".held.json")) as f:
             self.assertEqual(json.load(f), {}, "nothing left held there")
         self.state("idle")

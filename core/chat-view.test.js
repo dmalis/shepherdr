@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { WORDS, clock, bandActs, bandOrder, senderName, briefLabel, newsWords, newsTimeline, resolveArtifacts, fitThumbs, dayLabel, imagesLine, questionsBelow, notSent, unsigned, elapsed, reportMsg, doingWords, ownWords, outsideTerminal, fromName, sentTo, selfName, initialOf, literal, firstUser, firstKeys } from "./chat-view.js";
+import { WORDS, clock, bandActs, senderName, briefLabel, newsWords, newsTimeline, resolveArtifacts, fitThumbs, dayLabel, imagesLine, questionsBelow, unsigned, elapsed, reportMsg, doingWords, ownWords, outsideTerminal, fromName, sentTo, selfName, literal, firstUser, firstKeys } from "./chat-view.js";
 
 const ROOT = join(import.meta.dir, "..");
 const read = (p) => readFileSync(join(ROOT, p), "utf8");
@@ -47,12 +47,6 @@ describe("rows", () => {
     expect(senderName("box/t99", "", { find, machine: "vm", here: "m3" })).toBe("Another agent on box");
     expect(senderName("box/t99", "From the person's Assistant on m3 (t10v): the key", { find, machine: "vm", here: "m3" })).toBe("Assistant on m3");
     expect(unsigned("From the person's Assistant on m3 (t10v): the key")).toBe("the key");
-  });
-  test("the band: each side the other's mirror, pills at the bubble's outer edge", () => {
-    expect(bandOrder("user", ["reply", "copy", "rewind"])).toEqual(["time", "reply", "copy", "rewind", "react", "pills"]);
-    expect(bandOrder("agent", ["reply", "copy", "fork"])).toEqual(["pills", "react", "fork", "copy", "reply", "time"]);
-    expect(bandOrder("agent", ["reply", "copy"], { time: false, react: false })).toEqual(["pills", "copy", "reply"]);
-    expect(bandOrder("user", ["reply", "copy"], { react: false })).toEqual(["time", "reply", "copy", "pills"]);
   });
   test("a brief's label", () => {
     expect(briefLabel({ from: "t1", text: "x" }, 4, { sender: () => "Reviewer" })).toBe("Message from Reviewer");
@@ -125,7 +119,6 @@ describe("rows", () => {
     expect(imagesLine(3)).toBe("3 images");
     expect(questionsBelow(0)).toBe("Latest");
     expect(questionsBelow(2)).toBe("2 questions below");
-    expect(notSent("Busy.")).toBe("Not sent: Busy. Click to try again.");
     expect(elapsed(75)).toBe("1:15");
   });
 });
@@ -201,8 +194,6 @@ describe("agent to agent as a group chat (SHEP-27)", () => {
     expect(selfName({ assistant: true })).toBe("Assistant");
     expect(selfName({ task: "SHEP-4" })).toBe("SHEP-4");
     expect(selfName({ kind: "codex" })).toBe("Codex");
-    expect(initialOf("SHEP-4")).toBe("S");
-    expect(initialOf("Assistant on Mac mini · Home")).toBe("A");
   });
 });
 

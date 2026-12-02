@@ -745,16 +745,18 @@ def finish(p, run, folder, repo, says=None, cfg_hostname=None, wait_ci=False):
         # another run owns the lease (preflight ended this one --nothing), or none does
         branch_problem(repo, None)
         return {"outcome": "nothing", "before": [], "command": ready_cmd(run, folder)}
-    if phase in ("installing", "rolling-back", "broken"):
+    # a channel's first rollback held on a failed release it can't see stopped (channel.first_rollback): its own words
+    held = snap.get("unresolved") if phase in ("installed", "rolling-back") else None
+    if phase in ("installing", "rolling-back", "broken") or held:
         # unknown: the lease and the phase stay, so the next run resumes (or, broken, waits for the person)
-        what = "Rollback failed" if phase == "broken" else "Update outcome unknown"
+        what = "Rollback failed" if phase == "broken" else "Rollback held" if held else "Update outcome unknown"
         if phase == "broken" and (snap.get("install") or {}).get("broken") == "hooks":
             what = "An agent's hook file changed during the install"
         rel = ((snap.get("release") or {}).get("tag")) or "the candidate"
         # #739 review: why it broke, when the update's own outcome said it (fixed words, install.broken's `why`)
         why = (snap.get("rollback") or {}).get("why") if phase == "broken" else None
-        told = (f"{what}: {rel} ({(snap.get('candidate') or '')[:12]})" + (f"; {why}" if why else "") +
-                ". Nothing installs until it is looked at.")
+        told = (f"{held}." if held else f"{what}: {rel} ({(snap.get('candidate') or '')[:12]})" +
+                (f"; {why}" if why else "")) + " Nothing installs until it is looked at."
         # the same checks as every --told: a merged branch fetched, the worktree in a state the command accepts
         if (r or {}).get("merged"):
             fetch_for_finish(repo)

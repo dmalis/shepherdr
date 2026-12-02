@@ -339,7 +339,12 @@ class Recovery(Home):
         for name in channel_install.COMMANDS:
             os.symlink(os.path.join(self.R.current, channel_install.COMMANDS[name]), os.path.join(self.R.bin, name))
 
-    def release(self, rid, complete=True, healthy=True, age=0, knows=layout.LAYOUT):
+    def release(self, rid, complete=True, healthy=True, age=0, knows=layout.LAYOUT, passed=None):
+        """A release on disk; a healthy one also passed the pipeline's doctor (the record's `passed`) unless passed
+        says otherwise."""
+        if healthy if passed is None else passed:
+            rec = self.R.record()
+            self.R.save(dict(rec, passed=(rec.get("passed") or []) + [rid]))
         d = self.R.release(rid)
         os.makedirs(d)
         for name in channel_install.COMMANDS.values():
@@ -370,6 +375,192 @@ class Recovery(Home):
         channel_install.recover(self.R)
         self.assertEqual(self.R.current_id(), "b")
         self.assertTrue(self.R.healthy("b"))
+
+    def failed(self, *rids):
+        """What the pipeline writes when a release fails (tools/sync/channel.unmark): its mark gone, its id in the
+        record's `failed`."""
+        self.R.save(dict(self.R.record(), failed=list(rids)))
+
+    def test_a_release_the_pipeline_found_failed_is_never_run_again(self):
+        """dmalis/shepherdr#848, Codex's check: c passed its activation, the pipeline's doctor failed on it and took
+        its mark away. The next run's start never finishes c (that would start it and mark it healthy again): current
+        goes back to the last healthy release, as for an incomplete one."""
+        self.release("a", age=1)
+        self.release("c", healthy=False, age=2)
+        channel_install.point(self.R, "c")
+        self.failed("c")
+        with mock.patch.object(channel_install, "health", side_effect=AssertionError("c was started again")), \
+                mock.patch.object(channel_install, "service") as svc:
+            notes = channel_install.recover(self.R)
+        self.assertEqual(self.R.current_id(), "a")
+        self.assertFalse(self.R.healthy("c"))
+        self.assertIn(mock.call(self.R, "restart"), svc.call_args_list, "started again on the healthy one")
+        self.assertTrue(any("failed" in n and "back on a" in n for n in notes), notes)
+
+    def test_a_failed_release_with_no_way_back_is_left_as_it_is(self):
+        self.release("c", healthy=False, age=2)
+        channel_install.point(self.R, "c")
+        self.failed("c")
+        with mock.patch.object(channel_install, "health", side_effect=AssertionError("c was started again")), \
+                mock.patch.object(channel_install, "service", side_effect=AssertionError("restarted")):
+            channel_install.recover(self.R)
+        self.assertEqual(self.R.current_id(), "c")
+        self.assertFalse(self.R.healthy("c"))
+
+    def test_a_failed_activation_falls_back_only_to_a_release_still_marked_healthy(self):
+        """The installer's own way back (way_back) takes the newest release still marked healthy: one the pipeline
+        unmarked (it failed doctor, or is quarantined) is skipped, newer or not."""
+        self.release("a", age=1)
+        self.release("c", healthy=False, age=2)
+        self.release("d", healthy=False, age=3)
+        self.failed("c")
+        channel_install.point(self.R, "d")
+        with mock.patch.object(channel_install, "health", return_value=(False, "no answer")), \
+                mock.patch.object(channel_install, "service"):
+            ok, why = channel_install.activate(self.R, "d")
+        self.assertFalse(ok)
+        self.assertEqual(self.R.current_id(), "a", why)
+
+    def test_a_failed_activation_never_falls_back_to_a_release_only_activated(self):
+        """Codex's review of #848, the Assistant's call: the way back takes only a release the pipeline's doctor passed
+        (the record's `passed`). b passed its activation (marked healthy) but never doctor, newer or not: skipped for a;
+        with no release that passed, current stays and says why."""
+        self.release("a", age=1)
+        self.release("b", age=2, passed=False)
+        self.release("d", healthy=False, age=3)
+        channel_install.point(self.R, "d")
+        with mock.patch.object(channel_install, "health", return_value=(False, "no answer")), \
+                mock.patch.object(channel_install, "service"):
+            ok, why = channel_install.activate(self.R, "d")
+            self.assertEqual((ok, self.R.current_id()), (False, "a"), why)
+            self.R.save(dict(self.R.record(), passed=[]))
+            channel_install.point(self.R, "d")
+            ok, why = channel_install.activate(self.R, "d")
+        self.assertEqual((ok, self.R.current_id()), (False, "d"), why)
+
+    def test_after_a_failed_install_the_runner_starts_only_a_release_that_passed_doctor(self):
+        """Codex's review of #848: after an install that failed or died, the runner started its service and scheduler
+        on whatever current named, the failed release too. Now (channel_run.start_safe) it starts only a release that
+        passed doctor: current, or the installer's way back, pointed at first; with neither, nothing starts, and its
+        words say so. A passed install starts what it installed. Codex's second review: the failed release's own
+        activation may have started it, so both are stopped first and seen stopped, also before a way back starts
+        (a plain start would leave the failed one serving); one still running is said, and nothing else starts."""
+        from shepherdr_task import channel_run
+        self.release("a", age=1)
+        self.release("d", healthy=False, age=2)
+        did, still = [], [None]
+        stop = lambda r, timeout=None, confirm=False: did.append(("stop", self.R.current_id(), confirm)) or still[0]
+        with mock.patch.object(channel_run, "start_both", lambda r, **kw: did.append(("start", self.R.current_id()))
+                               or ["ok"]), mock.patch.object(channel_run, "stop_both", stop):
+            channel_install.point(self.R, "d")
+            self.assertEqual(channel_run.start_safe(self.root, ok=True), ["ok"])
+            self.assertEqual(did, [("start", "d")], "a passed install: started as it is")
+            channel_install.point(self.R, "d")
+            self.assertEqual(channel_run.start_safe(self.root), ["ok"])
+            self.assertEqual(did[1:], [("stop", "d", True), ("start", "a")], "a failed install: stopped, back on a")
+            still[0] = "its service still runs"
+            channel_install.point(self.R, "d")
+            said = channel_run.start_safe(self.root)
+            self.assertEqual(did[3:], [("stop", "d", True)])
+            self.assertEqual((said, self.R.current_id()), (["d wasn't started again, but its service still runs"], "d"))
+            still[0] = None
+            self.R.save(dict(self.R.record(), passed=[]))
+            said = channel_run.start_safe(self.root)
+        self.assertEqual(did[4:], [("stop", "d", True)], "nothing started")
+        self.assertEqual(self.R.current_id(), "d")
+        self.assertEqual(len(said), 1)
+        self.assertTrue(said[0].startswith("nothing started: d didn't pass"), said)
+
+    def test_a_status_stops_a_release_the_record_lists_failed(self):
+        """Codex's second review: a first install whose runner passed and started it, then whose doctor failed in the
+        pipeline (which lists it failed), kept running. The runner's --status settles it as after a failed install:
+        stopped, and its outcome says nothing started; a release not listed failed is left alone. Codex's third review:
+        only --status settles it; what --check and an update read first (settle_dead) stays as it was."""
+        from shepherdr_task import channel_run
+        self.release("d", healthy=False, age=2)
+        channel_install.point(self.R, "d")
+        channel_run._write(channel_run.outcome_path(self.root), {"state": "ok", "started": ["its service started"]})
+        args = types.SimpleNamespace(channel="insiders", source=ROOT, status=True, json=True, id="7", folder=None,
+                                     check=False, no_wait=False)
+        did = []
+
+        def status():
+            with contextlib.redirect_stdout(io.StringIO()):
+                channel_run.cmd_update(args)
+            return json.loads(read(channel_run.outcome_path(self.root)))
+        with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root}), \
+                mock.patch.object(channel_run, "stop_both", lambda r, **kw: did.append("stop")), \
+                mock.patch.object(channel_run, "start_both", side_effect=AssertionError("started d")):
+            self.assertEqual(status()["started"], ["its service started"])
+            self.assertEqual(did, [], "not listed failed: left alone")
+            self.R.save(dict(self.R.record(), failed=["d"]))
+            self.assertEqual(channel_run.settle_dead(self.root)["started"], ["its service started"])
+            self.assertEqual(did, [], "--check's and an update's first read: never a stop")
+            u = status()
+        self.assertEqual(did, ["stop"])
+        self.assertTrue(u["started"][0].startswith("nothing started: d didn't pass"), u)
+
+    def test_both_are_seen_stopped_only_on_a_positive_answer(self):
+        """Codex's third review: with the service manager and the core unreachable, the stop check took the errors for
+        "stopped" and the runner moved current and started. Now only systemd's not-running exit saying inactive or
+        failed, and hc's list (live terminals only) with no scheduler in it, count as stopped (the Assistant's check of
+        0786f21: an unknown state, a row with no state, an error are not); anything else is said, and start_safe moves
+        and starts nothing."""
+        from shepherdr_task import channel_core, channel_run
+        fake = os.path.join(self.home, "fakebin")
+        os.makedirs(fake)
+
+        def stop(active, ls):
+            for name, body in (("systemctl", f'case "$*" in *is-active*) {active};; esac'), ("hc", f'[ "$1" = ls ] && {ls}')):
+                with open(os.path.join(fake, name), "w") as f:
+                    f.write(f"#!/bin/sh\n{body}\nexit 0\n")
+                os.chmod(os.path.join(fake, name), 0o755)
+            with mock.patch.dict(os.environ, {"PATH": fake + os.pathsep + os.environ["PATH"]}), \
+                    mock.patch.object(channel_core, "recorded", lambda r: True), \
+                    mock.patch.object(channel_core, "problem", lambda *a, **k: None):
+                return channel_run.stop_both(self.root, timeout=10, confirm=True)
+        unreachable = "echo 'Failed to connect to bus' >&2; exit 1"
+        listed = lambda row: f"""echo '{{"terminals": [{row}]}}'"""
+        sched = lambda state: '{"name": "shepherdr-automations"' + (f', "state": "{state}"' if state else "") + "}"
+        down, none = "echo inactive; exit 3", listed('{"name": "another", "state": "live"}')
+        self.assertIsNone(stop(down, none), "inactive, and no scheduler listed: stopped")
+        self.assertIsNone(stop("echo failed; exit 3", listed("")))
+        for active, ls, said in (("echo unknown; exit 3", none, "its service can't be seen stopped"),
+                                 ("exit 3", none, "its service can't be seen stopped"),
+                                 ("echo inactive; exit 4", none, "its service can't be seen stopped"),
+                                 (down, listed(sched(None)), "its scheduler can't be seen stopped"),
+                                 (down, listed(sched("exited")), "its scheduler can't be seen stopped"),
+                                 (down, listed('"x"'), "its scheduler can't be seen stopped"),
+                                 (down, "echo '{\"terminals\": 3}'", "its scheduler can't be seen stopped"),
+                                 (unreachable, unreachable,
+                                  "its service can't be seen stopped; its scheduler can't be seen stopped"),
+                                 ("echo active", listed(sched("live")), "its service still runs; its scheduler still runs")):
+            with self.subTest(active=active, ls=ls):
+                self.assertEqual(stop(active, ls), said)
+        self.release("a", age=1)
+        self.release("d", healthy=False, age=2)
+        channel_install.point(self.R, "d")
+        with mock.patch.object(channel_run, "stop_both", lambda r, **kw: "its service can't be seen stopped"), \
+                mock.patch.object(channel_run, "start_both", side_effect=AssertionError("started")):
+            said = channel_run.start_safe(self.root)
+        self.assertEqual((said, self.R.current_id()), (["d wasn't started again, but its service can't be seen stopped"], "d"))
+
+    def test_a_child_whose_install_failed_leaves_a_failed_release_stopped(self):
+        """The child's `finally` (cmd_child) goes through start_safe: an install that failed with no release that
+        passed doctor leaves the channel stopped, and its outcome says so."""
+        from shepherdr_task import channel_run
+        self.release("d", healthy=False, age=2)
+        channel_install.point(self.R, "d")
+        channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1"})
+        with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root}), \
+                mock.patch.object(channel_run, "stop_both", lambda r, **kw: None), \
+                mock.patch.object(channel_run, "boot", lambda r: None), \
+                mock.patch.object(channel_run, "start_both", side_effect=AssertionError("started d")), \
+                mock.patch.object(channel_run, "install", return_value=(1, "health failed")):
+            channel_run.cmd_child(mock.Mock(run="k#1", source=ROOT))
+        u = json.loads(read(channel_run.outcome_path(self.root)))
+        self.assertEqual(u["state"], "failed")
+        self.assertTrue(u["started"][0].startswith("nothing started: d didn't pass"), u)
 
     def test_one_that_fails_its_health_goes_back_to_the_last_healthy(self):
         self.release("a", age=1)
