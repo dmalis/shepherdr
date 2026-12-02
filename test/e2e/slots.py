@@ -35,16 +35,8 @@ class TrustStop(Exception):
 
 # ---- the slots and their lock ---------------------------------------------------------------------------------------
 class Slot:
-    def __init__(self, n, root, lock_fds, previous=(), scratch_fd=None):
+    def __init__(self, n, root, lock_fds):
         self.n, self.root, self._fds = n, root, list(lock_fds)
-        self.previous = [p for p in previous if p != root]   # slot folders of the last holder(s) of the scratch lock
-        self._scratch_fd = scratch_fd
-
-    def claim(self):
-        """Record this slot as the scratch lock's last holder. Only after the previous holder's leftovers were checked
-        (`prepare`): a run refused for them leaves the record as it was, so the next try is refused too."""
-        if self._scratch_fd is not None:
-            _write_holder(self._scratch_fd, self.root)
 
     @property
     def worktrees(self):
@@ -87,8 +79,7 @@ def take_slot(test_folder, say, count=SLOTS, poll_s=5, scratch_lock=None):
                 if fd is not None:
                     root = os.path.join(base, f"slot-{n}")
                     os.makedirs(root, exist_ok=True)
-                    return Slot(n, root, [fd] + ([shared] if shared is not None else []),
-                                _read_holder(shared) if shared is not None else (), shared)
+                    return Slot(n, root, [fd] + ([shared] if shared is not None else []))
             if shared is not None:
                 os.close(shared)
         if not told:
@@ -96,19 +87,6 @@ def take_slot(test_folder, say, count=SLOTS, poll_s=5, scratch_lock=None):
             say(f"waiting for a free slot: another run holds {'the slot' if count == 1 else 'every one of the ' + str(count) + ' slots'}"
                 f" under {base}" + (" or the scratch repository" if scratch_lock else ""))
         time.sleep(poll_s)
-
-
-def _read_holder(fd):
-    """The scratch lock file's record: the slot folder(s) of whoever held it last. A run killed hard leaves its
-    throwaway running while its lock goes, so the next holder, in any test folder, looks for that one's leftovers."""
-    os.lseek(fd, 0, os.SEEK_SET)
-    return [p for p in os.read(fd, 4096).decode("utf-8", "replace").split("\n") if p.strip()]
-
-
-def _write_holder(fd, root):
-    os.ftruncate(fd, 0)
-    os.lseek(fd, 0, os.SEEK_SET)
-    os.write(fd, root.encode())
 
 
 def busy(root):
@@ -163,16 +141,50 @@ def worktrees_root(slot_root):
     return real
 
 
+def registered_worktrees(slot_root):
+    """The worktrees git lists under each clone of the slot (the clone itself left out), as real paths."""
+    found = []
+    for name in sorted(os.listdir(slot_root)) if os.path.isdir(slot_root) else []:
+        clone = os.path.join(slot_root, name)
+        if name.startswith("e2e-") and os.path.isdir(os.path.join(clone, ".git")) and not os.path.islink(clone):
+            rows = git(clone, "worktree", "list", "--porcelain", check=False).splitlines()
+            found += [os.path.realpath(r[len("worktree "):]) for r in rows if r.startswith("worktree ")][1:]
+    return found
+
+
+def strays(slot_root):
+    """What is in the slot's worktrees folder that is not a worktree git lists under one of the slot's clones, as paths:
+    a link anywhere, a file, a folder with something in it. Empty folders are not strays. Raises SlotError when the
+    folder itself is a link or resolves outside the slot. The runner proves what it made before it removes anything,
+    and stops, naming these, for a person to look at what it did not."""
+    root = worktrees_root(slot_root)
+    ours = registered_worktrees(slot_root)
+    found = []
+    for here, dirs, files in os.walk(root, followlinks=False):
+        real = os.path.realpath(here)
+        if any(real == w or real.startswith(w + os.sep) for w in ours):
+            dirs[:] = []   # inside a registered worktree: git's to remove
+            continue
+        for name in list(dirs):
+            if os.path.islink(os.path.join(here, name)):
+                found.append(os.path.join(here, name))
+                dirs.remove(name)
+        found += [os.path.join(here, f) for f in files]
+    return found
+
+
 def tidy_worktrees(slot_root):
-    """The empty folders of the slot's worktrees folder removed, and nothing else: the checkouts of a run's tasks are
-    removed by git, each clone's reset (`reset_clone`); a folder with anything in it is somebody's and stays."""
+    """The empty folders of the slot's worktrees folder, removed with a plain rmdir (it refuses a folder with anything in
+    it). Raises SlotError naming the strays (`strays`) when there are any: nobody's the runner can prove."""
+    left = strays(slot_root)
+    if left:
+        raise SlotError("not made by this runner, left for you to look at: " + ", ".join(left[:5]))
     root = worktrees_root(slot_root)
     for here, dirs, files in os.walk(root, topdown=False, followlinks=False):
-        if not os.path.islink(here):
-            try:
-                os.rmdir(here)
-            except OSError:
-                pass
+        try:
+            os.rmdir(here)
+        except OSError:
+            pass
 
 
 def reset_clone(folder, url, to=None):
@@ -180,13 +192,16 @@ def reset_clone(folder, url, to=None):
     `url`: the check is here, at the destructive step, so no caller can reset a folder that isn't the runner's."""
     if not os.path.isdir(os.path.join(folder, ".git")):
         raise SlotError(f"{folder} is not a clone: not touched")
+    for p in (os.path.dirname(folder), folder):
+        if os.path.islink(p) or os.path.realpath(p) != os.path.join(os.path.realpath(os.path.dirname(p)), os.path.basename(p)):
+            raise SlotError(f"{p} is a link or resolves elsewhere: not touched")
     origin = git(folder, "remote", "get-url", "origin", check=False)
     if origin != url:
         raise SlotError(f"{folder} is a clone of {origin or 'no remote'}, not of {url}: not touched")
     rows = [line[len("worktree "):] for line in git(folder, "worktree", "list", "--porcelain").splitlines()
             if line.startswith("worktree ")]
     own = worktrees_root(os.path.dirname(folder))
-    foreign = [p for p in rows[1:] if not os.path.realpath(p).startswith(own + os.sep)]
+    foreign = [p for p in rows[1:] if os.path.islink(p) or not os.path.realpath(p).startswith(own + os.sep)]
     if foreign:   # a worktree somebody made elsewhere is theirs: refused before anything is removed
         raise SlotError(f"{folder} has a worktree outside {own}: {', '.join(foreign)}: not touched")
     for path in rows[1:]:   # the first row is the clone itself
@@ -252,13 +267,11 @@ def prepare(test_folder, setup_names, say, record, poll_s=5, scratch_lock=None):
     trusted: that one keeps the slot held, in `.slot`, until its catcher releases it."""
     slot = take_slot(test_folder, say, poll_s=poll_s, scratch_lock=scratch_lock)
     try:
-        for root in [slot.root, *slot.previous]:   # this slot, and the slot the scratch repo's last holder used
-            running = busy(root)
-            if running:
-                raise SlotError("something still runs in " + root + " (a run that was killed?): "
-                                + ", ".join(f"pid {p} in {c}" for p, c in running[:5]) + ". Stop it, then run again.")
+        running = busy(slot.root)
+        if running:
+            raise SlotError("something still runs in " + slot.root + " (a run that was killed?): "
+                            + ", ".join(f"pid {p} in {c}" for p, c in running[:5]) + ". Stop it, then run again.")
         missing = untrusted([slot.clone(n) for n in setup_names], record)
-        slot.claim()   # nothing of an earlier run is left: this one is the last holder now
     except BaseException:
         slot.release()
         raise

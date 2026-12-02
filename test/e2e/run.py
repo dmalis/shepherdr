@@ -543,7 +543,9 @@ class Run:
     # ---- the whole run --------------------------------------------------------------------------------------------
     def go(self):
         os.makedirs(self.out, exist_ok=True)
-        slots.tidy_worktrees(self.slot.root)   # empty folders of an earlier run (each clone's reset removes its worktrees)
+        left = slots.strays(self.slot.root)   # anything in the slot's worktrees folder that git doesn't list under a clone
+        if left:
+            raise slots.SlotError("not made by this runner, left for you to look at: " + ", ".join(left[:5]))
         log("scratch repo:", self.repo.ensure())
         why = self.repo.require_check()
         if why:

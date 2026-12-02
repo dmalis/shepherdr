@@ -193,13 +193,48 @@ class Clone(unittest.TestCase):
             slots.tidy_worktrees(os.path.join(self.tmp.name, "slot-1"))
         self.assertEqual(read(os.path.join(theirs, "work.txt")), "a developer's work\n")
 
+    def test_an_unrelated_folder_or_link_in_the_worktrees_folder_stops_the_run_and_stays(self):
+        root = os.path.join(self.tmp.name, "slot-1")
+        slots.ready_clone(self.folder, self.remote.url)
+        os.makedirs(os.path.join(root, "worktrees", "someone"))
+        write(os.path.join(root, "worktrees", "someone"), "theirs.txt", "not made by the runner\n")
+        os.symlink(self.tmp.name, os.path.join(root, "worktrees", "a-link"))
+        found = slots.strays(root)
+        self.assertEqual(sorted(os.path.basename(p) for p in found), ["a-link", "theirs.txt"])
+        with self.assertRaises(slots.SlotError) as e:
+            slots.tidy_worktrees(root)
+        self.assertIn("theirs.txt", str(e.exception))
+        self.assertEqual(read(os.path.join(root, "worktrees", "someone", "theirs.txt")), "not made by the runner\n")
+        self.assertTrue(os.path.islink(os.path.join(root, "worktrees", "a-link")))
+        self.assertTrue(os.path.isdir(self.tmp.name))
+
+    def test_a_registered_worktree_is_not_a_stray(self):
+        root = os.path.join(self.tmp.name, "slot-1")
+        slots.ready_clone(self.folder, self.remote.url)
+        wt = os.path.join(root, "worktrees", "e2e-careful", "task-1")
+        git(self.folder, "worktree", "add", "-q", "-b", "task/x", wt)
+        write(wt, "work.txt")
+        self.assertEqual(slots.strays(root), [])
+
+    def test_a_slot_that_is_a_link_is_refused_by_the_reset(self):
+        real = os.path.join(self.tmp.name, "real-slot")
+        slots.ready_clone(os.path.join(real, "e2e-careful"), self.remote.url)
+        write(os.path.join(real, "e2e-careful"), "left.txt")
+        os.symlink(real, os.path.join(self.tmp.name, "slot-1"))
+        with self.assertRaises(slots.SlotError):
+            slots.reset_clone(self.folder, self.remote.url)
+        self.assertTrue(os.path.exists(os.path.join(real, "e2e-careful", "left.txt")))
+
     def test_tidying_removes_empty_folders_only(self):
         root = os.path.join(self.tmp.name, "slot-1")
         os.makedirs(os.path.join(root, "worktrees", "e2e-careful", "empty"))
         os.makedirs(os.path.join(root, "worktrees", "e2e-mvp"))
-        write(os.path.join(root, "worktrees", "e2e-mvp"), "keep.txt")
         slots.tidy_worktrees(root)
-        self.assertFalse(os.path.exists(os.path.join(root, "worktrees", "e2e-careful")))
+        self.assertFalse(os.path.exists(os.path.join(root, "worktrees")), "nothing but empty folders: all of them go")
+        os.makedirs(os.path.join(root, "worktrees", "e2e-mvp"))
+        write(os.path.join(root, "worktrees", "e2e-mvp"), "keep.txt")
+        with self.assertRaises(slots.SlotError):
+            slots.tidy_worktrees(root)
         self.assertTrue(os.path.exists(os.path.join(root, "worktrees", "e2e-mvp", "keep.txt")))
 
     # the destructive step checks what it resets, whoever calls it, and goes back to the commit it was given
@@ -324,31 +359,40 @@ class ScratchLock(unittest.TestCase):
         self.assertEqual(len(got), 1)
         got[0].release()
 
-    def test_a_killed_run_in_another_test_folder_still_holds_the_scratch_repository(self):
-        """A run killed hard drops its locks while its throwaway's agents run on in its slot, still using the shared
-        scratch repo. The next run, from any test folder, finds them through the scratch lock and stops."""
-        a, b = tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
-        self.addCleanup(a.cleanup)
-        self.addCleanup(b.cleanup)
+    def test_two_retries_wait_while_an_old_run_holds_the_locks_and_only_one_goes_after(self):
+        """The locks are the kernel's, held for the whole run: while the old run lives, two retries from two other test
+        folders both wait and neither proceeds; once it dies one of them takes the slot, the other still waits."""
+        a, b, c = (tempfile.TemporaryDirectory() for _ in range(3))
+        for d in (a, b, c):
+            self.addCleanup(d.cleanup)
         lock = os.path.join(a.name, "locks", "owner-repo.lock")
-        old = slots.take_slot(a.name, lambda *_: None, scratch_lock=lock)
-        old.claim()   # what a run's prepare does once it has passed the checks
-        agent = subprocess.Popen(["sleep", "60"], cwd=old.root)
-        self.addCleanup(agent.wait)
-        self.addCleanup(agent.kill)
-        old.release()   # the kernel's drop of a killed process's locks
-        with self.assertRaises(slots.SlotError) as e:
-            slots.prepare(b.name, ["careful"], lambda *_: None, os.path.join(b.name, "none.json"), scratch_lock=lock)
-        self.assertIn(str(agent.pid), str(e.exception))
-        self.assertIn(old.root, str(e.exception))
-        with self.assertRaises(slots.SlotError) as again:   # a second try is refused too: the record was not overwritten
-            slots.prepare(b.name, ["careful"], lambda *_: None, os.path.join(b.name, "none.json"), scratch_lock=lock)
-        self.assertIn(old.root, str(again.exception))
-        agent.kill()
-        agent.wait()
-        with self.assertRaises(slots.TrustStop) as t:   # the leftovers are gone: on to the trust check
-            slots.prepare(b.name, ["careful"], lambda *_: None, os.path.join(b.name, "none.json"), scratch_lock=lock)
-        t.exception.slot.release()
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import slots; "
+                "slots.take_slot(sys.argv[2], lambda *a: None, scratch_lock=sys.argv[3]); print('held', flush=True); "
+                "import time; time.sleep(60)")
+        old = subprocess.Popen([sys.executable, "-I", "-c", code, os.path.join(ROOT, "test", "e2e"), a.name, lock],
+                               stdout=subprocess.PIPE, text=True)
+        self.addCleanup(old.stdout.close)
+        self.addCleanup(old.kill)
+        self.assertEqual(old.stdout.readline().strip(), "held")
+        got = []
+        threads = [threading.Thread(daemon=True, target=lambda d=d: got.append(slots.take_slot(
+            d.name, lambda *_: None, poll_s=0.02, scratch_lock=lock))) for d in (b, c)]
+        for th in threads:
+            th.start()
+        time.sleep(0.3)
+        self.assertEqual(got, [], "neither retry proceeds while the old run holds the locks")
+        old.kill()
+        old.wait()
+        deadline = time.time() + 5
+        while not got and time.time() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.3)
+        self.assertEqual(len(got), 1, "one retry goes, the other waits for it")
+        got[0].release()
+        for th in threads:
+            th.join(5)
+        self.assertEqual(len(got), 2)
+        got[1].release()
 
     def test_releasing_a_slot_lets_both_locks_go(self):
         a = tempfile.TemporaryDirectory()

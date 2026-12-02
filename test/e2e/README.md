@@ -78,11 +78,10 @@ between jobs. One slot, `slot-1`, holds one clone of the scratch repo per setup:
   because two runs with different `SHEPHERDR_TEST_FOLDER`s still share the one GitHub repo. Both are kernel `flock`s: a
   killed run lets go of them. With no free slot it prints "waiting for a free slot" once and waits; it resets nothing and
   touches no GitHub until it has them;
-- **refuses a slot something still runs in**: a run killed hard (SIGKILL) can leave its throwaway's agents running
-  while the locks are gone. The scratch lock file remembers the slot folder of whoever held it last, so the next run,
-  from any test folder, looks at its own slot and at that one: if any process has its working folder inside either (Linux
-  `/proc`; it sees nothing elsewhere), the run stops naming the pids and resets nothing: stop them, then run again. The
-  record is written only after that check passes, so a refused run is refused again until they are gone;
+- **refuses a slot something still runs in**: if any process has its working folder inside the slot (Linux `/proc`; it
+  sees nothing elsewhere), the run stops naming the pids and resets nothing: stop them, then run again. The locks are the
+  kernel's and held for the whole run, so a run killed hard (SIGKILL) frees them at once; its throwaway's agents may run
+  on, which is what this check is for, and the scratch repo may still be in their use until you stop them;
 - **checks Claude Code's own record before any agent starts**: it reads `$HOME/.claude.json`, read only, the file the
   throwaway's agents read (they start with `HOME` and no `CLAUDE_CONFIG_DIR`), for each picked setup's folder. When one
   isn't trusted it stops at once with "trust these folders first:" and the exact folders, rather than meeting the prompt
@@ -95,8 +94,11 @@ between jobs. One slot, `slot-1`, holds one clone of the scratch repo per setup:
   (not with `--keep`) each clone goes back to that same starting commit, not to a main its landed tasks moved on. The
   reset checks first that the folder is a clone of the scratch repo, that the slot's `worktrees/` is a real folder of
   the slot (not a link) and that every worktree of the clone sits in it; a folder that fails is refused and left alone,
-  never wiped. A task's worktrees are removed by git (`git worktree remove`), never by deleting folders: a folder that
-  replaced one is left as it is.
+  never wiped. The runner deletes only what it can prove it made: a task's worktrees are removed by `git worktree
+  remove` for the worktrees git lists under that clone and inside the slot, then `git worktree prune`, never by deleting
+  folders. A link (the slot, a clone, the worktrees folder or anything in it), or a path that resolves outside the slot,
+  is refused; anything in `worktrees/` that git does not list under a clone stops the run with its path named, for you
+  to look at, and is left in place.
 
 **The developer's step, once, in each agent's own configuration:**
 
