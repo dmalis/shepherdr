@@ -13,16 +13,19 @@ export interface ReadyWords {
   busy: string
   /** the other button: it stays here until you answer */
   later: string
+  /** what the main button does, as a fact for readers that aren't the card (dmalis/shepherdr#861): merges its branch,
+   *  closes a task that changed nothing, or marks one done that worked in the folder itself */
+  does: 'merge' | 'close' | 'done'
 }
 
 export const LATER = 'Not now, keep it here'
 
 export function readyWords(t: Task): ReadyWords {
-  if (t.nothingToMerge && t.leftFiles?.length) return { ask: "It committed nothing, but left new files it didn't commit. Close it and delete them?", go: 'Close, delete its files', busy: 'Closing…', later: LATER }
-  if (t.nothingToMerge) return { ask: "This task changed nothing, so there's nothing to merge. Close it?", go: 'Close, nothing changes', busy: 'Closing…', later: LATER }
-  if (onBranch(t)) return { ask: t.base ? `Merge its changes into ${t.base}?` : 'Merge its changes?', go: t.base ? `Merge into ${t.base}` : 'Merge it', busy: 'Merging…', later: LATER }
-  if (t.repo === 'folder') return { ask: 'Its changes are already in the folder. Mark it as done?', go: 'Mark as done', busy: 'Marking as done…', later: LATER }
-  return { ask: 'It is finished. Mark it as done?', go: 'Mark as done', busy: 'Marking as done…', later: LATER }
+  if (t.nothingToMerge && t.leftFiles?.length) return { ask: "It committed nothing, but left new files it didn't commit. Close it and delete them?", go: 'Close, delete its files', busy: 'Closing…', later: LATER, does: 'close' }
+  if (t.nothingToMerge) return { ask: "This task changed nothing, so there's nothing to merge. Close it?", go: 'Close, nothing changes', busy: 'Closing…', later: LATER, does: 'close' }
+  if (onBranch(t)) return { ask: t.base ? `Merge its changes into ${t.base}?` : 'Merge its changes?', go: t.base ? `Merge into ${t.base}` : 'Merge it', busy: 'Merging…', later: LATER, does: 'merge' }
+  if (t.repo === 'folder') return { ask: 'Its changes are already in the folder. Mark it as done?', go: 'Mark as done', busy: 'Marking as done…', later: LATER, does: 'done' }
+  return { ask: 'It is finished. Mark it as done?', go: 'Mark as done', busy: 'Marking as done…', later: LATER, does: 'done' }
 }
 
 /** dmalis/shepherdr#730: an On hold task's card (its Assistant answered its landing with --land hold "<why>"): the hold

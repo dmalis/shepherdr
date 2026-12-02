@@ -21,6 +21,7 @@ import home_guard  # noqa: E402,F401  (first: a throwaway HOME)
 
 sys.path.insert(0, os.path.join(ROOT, "test", "e2e"))
 import observe  # noqa: E402
+from shepherdr_task import landing  # noqa: E402  (on the path observe puts it on)
 import person as person_mod  # noqa: E402
 import report  # noqa: E402
 import run  # noqa: E402
@@ -63,6 +64,7 @@ class World:
         self.ls_calls = 0
         self.fail_with = ("", 1)                # what a failing hc ls gives: (stdout, exit code)
         self.hc_calls, self.api, self.task, self.raw = [], [], None, {}
+        self.accept = {}   # the snapshot's asked.accept (snapshot.ts: Needs' acceptOf), {task id: {holds, does}}
         self.slot_root = os.path.join(self.tmp, "slot")
         self.clone = os.path.join(self.slot_root, "e2e-" + name)
         os.makedirs(self.clone)
@@ -93,7 +95,10 @@ class World:
         self.raw = {"id": 1, "mode": "worktree"}   # a task on its own branch: the Accept is a merge
         self.write_raw()
 
-    def update(self, raw=None, **kw):
+    def update(self, raw=None, accept=None, **kw):
+        """`accept`: what the Needs module answers for the task's Accept ({holds, does}); False takes it away."""
+        if accept is not None:
+            self.accept = {"E-1": accept} if accept else {}
         self.task.update(kw)
         self.raw.update(raw or {})
         self.write_raw()
@@ -151,7 +156,8 @@ class World:
             r = run.Run([self.setup], self.tmp, slot, repo=repo)
         r.person = person_mod.Person(1, "tok", app)
         r.person.call = self.person_call
-        r.task, r.snapshot = self.tasks_cmd, lambda: {"tasks": [{"id": "E-1"}] if self.task else [], "needs": self.needs}
+        r.task, r.snapshot = self.tasks_cmd, lambda: {"tasks": [{"id": "E-1"}] if self.task else [], "needs": self.needs,
+                                                      "asked": {"accept": dict(self.accept) if self.task else {}}}
         return r
 
     def play(self, setup=None):
@@ -267,7 +273,8 @@ class TheCardThatNamesThePrompt(unittest.TestCase):
     def findings(self, o):
         return [p["what"] for p in o.problems if "Needs you" in p["what"] or "didn't name" in p["what"]]
 
-    TRUSTED = dict(trust={"cli": "Claude Code", "folder": "@clone", "waits": "Claude Code won't start until you trust this folder."},
+    TRUSTED = dict(trust={"cli": "Claude Code", "folder": "@clone", "matched": "@clone",
+                          "waits": "Claude Code won't start until you trust this folder."},
                    choices=[{"label": "Yes, I trust this folder"}, {"label": "No, exit"}])
 
     def test_a_card_linked_to_this_terminal_is_enough(self):
@@ -294,62 +301,74 @@ class TheCardThatNamesThePrompt(unittest.TestCase):
         self.assertEqual(self.findings(o), [])
 
     def test_a_trust_card_that_names_another_folder_is_no_card_for_this_terminal(self):
-        other = dict(self.TRUSTED, trust={**self.TRUSTED["trust"], "folder": "/somewhere/else"})
+        # the service matched it to none of its asker's folders: no `matched`
+        other = dict(self.TRUSTED, trust={k: v for k, v in self.TRUSTED["trust"].items() if k != "matched"} | {"folder": "/somewhere/else"})
         o = self.stopped_with(self.card("scr-t7-1", "Trust this folder?", **other))
         self.assertEqual(len(self.findings(o)), 1)
 
+    def test_a_trust_card_counts_by_the_folder_the_service_matched_it_to_never_by_a_path_the_runner_reads(self):
+        """dmalis/shepherdr#861: Codex in a small terminal shortens its folder in the middle (<home>/…/shop/fix-the-cart);
+        trust-tip's matcher places it in full (trust.matched), and that is what the runner compares with the terminal's."""
+        shortened = lambda matched: dict(self.TRUSTED, trust={**self.TRUSTED["trust"], "matched": matched,
+                                                             "folder": "/t…/slot/e2e-hands-off"})
+        self.assertEqual(self.findings(self.stopped_with(self.card("scr-t7-1", "Trust this folder?", **shortened("@clone")))), [])
+        # the service placed it in another folder of the same name: not this terminal's, however its shown path ends
+        self.assertEqual(len(self.findings(self.stopped_with(self.card("scr-t7-1", "Trust this folder?",
+                                                                       **shortened("/other/slot/e2e-hands-off"))))), 1)
+        self.assertFalse(hasattr(observe, "same_folder"), "the runner has no path matcher of its own")
+
     SIGN_IN = "  Sign in with ChatGPT\n  Sign in with an API key\n"
 
-    def signed_out(self, *cards, own=False):
-        """t7 shows Codex's sign-in screen; the service's sign-in card links its terminal in question.login.terminal."""
+    @staticmethod
+    def sign_in(address, terminal=None, chat="p:sp1"):
+        """The service's sign-in card: its own terminal (login.address), and what it opens (login.terminal): that terminal
+        (t:<address>), or its own chat's key while the service routes that chat to it (compat.ts loginQuestion)."""
+        return {"id": f"login-{address}", "chat": chat, "task": "E-1", "question": {"title": "Sign in to Codex", "login": {
+            "how": "Choose how to sign in from its terminal.", "terminal": terminal or f"t:{address}", "address": address}}}
+
+    def signed_out(self, *cards):
+        """t7 shows Codex's sign-in screen, with these cards in the service's snapshot."""
         w = World("hands-off")
         w.needs = [json.loads(json.dumps(c)) for c in cards]
-        w.at(15, lambda w: (w.add_task(state="need"), w.update(raw={"agents": [{"address": "t7"}]} if own else {})))
+        w.at(15, lambda w: w.add_task(state="need"))
         w.at(20, lambda w: w.terminal("t7", screen=self.SIGN_IN, status="blocked"))
         o, r = w.play()
         return o
 
     def test_a_sign_in_card_links_its_terminal_in_its_login_data(self):
-        card = lambda terminal, chat="p:sp1": {"id": "login-1f2e", "chat": chat, "task": "E-1", "question": {
-            "title": "Sign in to Codex", "login": {"how": "Choose how to sign in from its terminal.", "terminal": terminal}}}
-        self.assertEqual(self.findings(self.signed_out(card("t:t7"))), [])
-        self.assertEqual(len(self.findings(self.signed_out(card("t:t8")))), 1, "another terminal's sign-in")
-        # in its own chat the link is that chat's key; the chat's own terminals are the task's agents (the store)
-        self.assertEqual(self.findings(self.signed_out(card("E-1/worker", "E-1/worker"), own=True)), [])
-        self.assertEqual(len(self.findings(self.signed_out(card("E-1/worker", "E-1/worker")))), 1, "a chat no terminal of this run is in")
+        self.assertEqual(self.findings(self.signed_out(self.sign_in("t7"))), [])
+        self.assertEqual(len(self.findings(self.signed_out(self.sign_in("t8")))), 1, "another terminal's sign-in")
+        # in its own chat: the service set the chat's key because it routes that chat to t7 now
+        self.assertEqual(self.findings(self.signed_out(self.sign_in("t7", "E-1/worker", "E-1/worker"))), [])
+        self.assertEqual(len(self.findings(self.signed_out(self.sign_in("t8", "E-1/worker", "E-1/worker")))), 1,
+                         "the chat is routed to another terminal")
+        # a card that names no terminal of its own links none, whatever chat it is in
+        bare = self.sign_in("t7", "E-1/worker", "E-1/worker")
+        del bare["question"]["login"]["address"]
+        self.assertEqual(len(self.findings(self.signed_out(bare))), 1)
 
-    def test_a_trust_card_for_the_same_folder_name_in_another_slot_is_no_card_for_this_terminal(self):
-        other = dict(self.TRUSTED, trust={**self.TRUSTED["trust"], "folder": "/other/slot/e2e-hands-off"})
-        o = self.stopped_with(self.card("scr-t7-1", "Trust this folder?", **other))
-        self.assertEqual(len(self.findings(o)), 1)
-
-    def test_a_worker_chats_sign_in_card_counts_for_the_terminal_the_service_routes_it_to(self):
-        """Both t7 and t8 are in the task's history; the chat is routed to the live agent that is blocked, else the first."""
-        card = {"id": "login-1", "chat": "E-1/worker", "task": "E-1", "question": {
-            "title": "Sign in to Codex", "login": {"how": "Choose how to sign in", "terminal": "E-1/worker"}}}
-
-        def run_with(blocked, live):
+    def test_a_worker_chats_sign_in_card_counts_for_the_terminal_the_service_routes_it_to_now(self):
+        """dmalis/shepherdr#861: t7 was the task's worker and is back at a shell, its chat routed to t8 now. The task's
+        history (both in its agents) says nothing of where the chat goes: the card's own terminal does."""
+        def run_with(card):
             w = World("hands-off")
             w.needs = [card]
             w.at(15, lambda w: (w.add_task(state="need"), w.update(raw={"agents": [{"address": "t7"}, {"address": "t8"}]})))
-            for addr in live:
-                w.at(20, lambda w, addr=addr: w.terminal(addr, screen=self.SIGN_IN if addr == blocked else BUSY,
-                                                         status="blocked" if addr == blocked else "working"))
-            return self.findings(w.play()[0])
-        self.assertEqual(run_with("t7", ["t7", "t8"]), [], "t7 is the blocked one: its chat is routed there")
-        self.assertEqual(len(run_with("t7", ["t8", "t7"])), 0)
-        # t8 (not t7) is where the chat goes when t7 is gone: t7's prompt is then no terminal at all; and with t8 blocked,
-        # a sign-in screen on t7 is not what the card is for
-        w = World("hands-off")
-        w.needs = [card]
-        w.at(15, lambda w: (w.add_task(state="need"), w.update(raw={"agents": [{"address": "t7"}, {"address": "t8"}]})))
-        w.at(20, lambda w: (w.terminal("t8", screen=BUSY, status="blocked"), w.terminal("t7", screen=self.SIGN_IN, status="working")))
-        self.assertEqual(len(self.findings(w.play()[0])), 1)
+            # t7 listed first and a plain shell now; t8 on Codex's sign-in screen, not yet reported blocked
+            w.at(20, lambda w: (w.terminal("t7", screen="$ ", status="idle", foreground={"name": "bash"}),
+                                w.terminal("t8", screen=self.SIGN_IN, status="working")))
+            return w.play()[0]
+        o = run_with(self.sign_in("t8", "E-1/worker", "E-1/worker"))
+        self.assertIn("t8", o.stopped_on_prompt["where"])
+        self.assertEqual(self.findings(o), [], "the card for the terminal its chat goes to now")
+        # a card the service made for t7, the former worker: no credit for t8's prompt
+        self.assertEqual(len(self.findings(run_with(self.sign_in("t7", "E-1/worker", "E-1/worker")))), 1)
+        self.assertFalse(hasattr(run.Run, "chats_of"), "the runner works out no chat's route itself")
 
     def test_the_assistants_own_sign_in_card_counts_though_the_prompt_came_before_its_address_was_known(self):
         w = World("hands-off")
         w.needs = [{"id": "login-9", "chat": "p:sp1", "question": {"title": "Sign in to Claude Code", "login": {
-            "how": "Run /login in its terminal", "terminal": "p:sp1"}}}]
+            "how": "Run /login in its terminal", "terminal": "p:sp1", "address": "t1"}}}]
         w.terminal("t1", "assistant", assistant=True, screen=self.SIGN_IN, status="blocked")   # signed out from its first moment
         o, r = w.play()
         self.assertEqual(verdict(o), "STOPPED ON A PROMPT")
@@ -369,8 +388,10 @@ class NoScriptedAccept(unittest.TestCase):
         w.at(15, lambda w: w.add_task())
         w.at(30, lambda w: w.update(raw={"reviews": [{"round": 1, "verdict": "passed"}]}, state="review", status_text="Review"))
         w.at(50, lambda w: w.update(state="ready", status="ready", status_text="Ready", needs="Waits for your Accept",
-                                    raw={"waits_why": "Merge = ask the developer first"}))
+                                    raw={"waits_why": "Merge = ask the developer first"}, accept=self.MERGE))
         return w
+
+    MERGE = {"holds": ["merge-accept"], "does": "merge"}   # Needs' answer: the developer's merge hold, an Accept that merges
 
     def test_careful_ends_at_the_card_and_accepts_nothing(self):
         w = self.careful()
@@ -386,7 +407,7 @@ class NoScriptedAccept(unittest.TestCase):
         w.at(15, lambda w: w.add_task())
         w.at(30, lambda w: w.update(raw={"reviews": [{"round": 1, "verdict": "passed"}]}, state="review", status_text="Review"))
         w.at(50, lambda w: w.update(state="ready", status="ready", status_text="Ready", needs="Waits for your Accept",
-                                    raw={"waits_why": "Ask me first: the change matches division"}))
+                                    raw={"waits_why": "Ask me first: the change matches division"}, accept=self.MERGE))
         o, r = w.play()
         self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
         self.assertNotIn("accept", w.action_types())
@@ -394,14 +415,15 @@ class NoScriptedAccept(unittest.TestCase):
     def test_ask_first_with_no_review_recorded_is_no_such_verdict(self):
         w = World("ask-first")
         w.at(15, lambda w: w.add_task())
-        w.at(50, lambda w: w.update(state="ready", status="ready", status_text="Ready", raw={"waits_why": "Ask me first: division"}))
+        w.at(50, lambda w: w.update(state="ready", status="ready", status_text="Ready", raw={"waits_why": "Ask me first: division"},
+                                    accept=self.MERGE))
         o, r = w.play()
         self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
         self.assertIn("no review", o.result[1])
 
     def test_a_stored_ready_that_the_card_still_shows_as_working_is_not_the_accept(self):
-        """The task's stored state can be ready while its card shows Working (checks pending): that card is not yet one the
-        developer's Accept moves on."""
+        """The task's stored state can be ready while its card shows Working (checks pending): Needs answers no Accept for
+        it, whatever its saved words say."""
         w = self.careful()
         w.events[-1][1] = lambda w: w.update(state="ready", status="working", status_text="Working", needs="Waits for your Accept",
                                              raw={"waits_why": "Merge = ask the developer first"})
@@ -409,22 +431,33 @@ class NoScriptedAccept(unittest.TestCase):
         self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
         self.assertIsNone(o.reached_accept)
 
+    def test_a_branch_waiting_on_its_assistants_landing_decision_is_not_the_developers_accept(self):
+        """dmalis/shepherdr#861: a Ready-looking branch whose saved words say it waits (its Assistant's landing decision,
+        Merge = Your Assistant decides): the wait's owner is read from Needs, and it holds no Ready card of the developer's."""
+        w = self.careful()
+        w.events[-1][1] = lambda w: w.update(state="ready", status="ready", status_text="Ready", needs="Waits for a decision",
+                                             raw={"waits_why": landing.MERGE_UNBOUND}, accept=False)
+        o, r = w.play()
+        self.assertIsNone(o.reached_accept)
+        self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
+        self.assertFalse(hasattr(observe, "at_developers_accept"), "the runner has no Accept rule of its own")
+
     def test_a_ready_card_for_marking_a_task_done_in_the_folder_is_not_the_accept(self):
         w = self.careful()
-        w.events[0][1] = lambda w: (w.add_task(), w.update(raw={"mode": "here"}))   # no branch: its card says Mark as done
+        # no branch: Needs holds its Ready card for the developer, and its Accept marks it done (ready-words.ts)
+        w.events[-1][1] = lambda w: w.update(state="ready", status="ready", status_text="Ready", needs="Waits for your Accept",
+                                             accept={"holds": ["merge-accept"], "does": "done"})
         o, r = w.play()
         self.assertIsNone(o.reached_accept)
         self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
 
     def test_a_ready_card_for_closing_a_task_that_changed_nothing_is_not_the_accept(self):
-        for extra in ({"nothing_to_merge": True}, {"nothing_to_merge": True, "left_files": ["x.txt"]}, {"closed_alone": "auto"}):
-            w = self.careful()
-            w.events[-1][1] = lambda w, extra=extra: w.update(
-                state="ready", status="ready", status_text="Ready", needs="Waits for you to close it",
-                raw={"waits_why": "Merge = ask the developer first", **extra})
-            o, r = w.play()
-            self.assertIsNone(o.reached_accept, extra)
-            self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT", extra)
+        w = self.careful()
+        w.events[-1][1] = lambda w: w.update(state="ready", status="ready", status_text="Ready", needs="Waits for you to close it",
+                                             raw={"nothing_to_merge": True}, accept={"holds": ["merge-accept"], "does": "close"})
+        o, r = w.play()
+        self.assertIsNone(o.reached_accept)
+        self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
 
     def test_a_ready_card_with_no_hold_of_the_developers_is_not_the_accept(self):
         w = self.careful()

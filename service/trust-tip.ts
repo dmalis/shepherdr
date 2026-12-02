@@ -45,6 +45,28 @@ export function addDirFolder(all: string | null | undefined): string | null {
   return /^(\/|~\/|[A-Z]:\\)/.test(folder) && !folder.includes("…") ? folder : null;
 }
 
+const bare = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
+const names = (p: string) => p.split("/").filter(Boolean);
+
+/** Which of its asker's own folders a trust screen names, in full (dmalis/shepherdr#861): the one matcher for it, read
+ *  by the tip below and put on the trust card (`trust.matched`) for any reader that compares it with a terminal's
+ *  folder, which never matches paths itself. `own`: the asker's folders, where it works first (a task's worktree, then
+ *  its repo's main checkout; an Assistant's space folder). -> the folder in full, else null.
+ *  - a path in full: itself, when it is one of them or inside one (an agent started in a subfolder works there);
+ *  - a path the terminal wrapped (trustOf's folder is cut at the wrap): the one it is the start of;
+ *  - a path the screen shortened with "…" (Codex in a small terminal: "<home>/…/shop/fix-the-cart"): the one that
+ *    starts with what comes before the "…" and ends with every name after it. Never by the last name alone: the same
+ *    name in another folder is another folder;
+ *  - else one of them printed in full on a line of its own (Codex prints the repository root its trust applies to). */
+export function trustFolder(screen: string | null | undefined, own: (string | null | undefined)[], all?: string | null): string | null {
+  const mine = own.filter((p): p is string => !!p).map(bare), shown = new Set((all ?? "").split("\n").map((l) => bare(l.trim())));
+  const s = bare((screen ?? "").trim()), cut = s.indexOf("…"), tail = names(s.slice(cut + 1));
+  const ends = (p: string) => names(p).length > tail.length && names(p).slice(-tail.length).join("/") === tail.join("/");
+  const hit = cut >= 0 ? (tail.length ? mine.find((p) => p.startsWith(s.slice(0, cut)) && ends(p)) : undefined)
+    : s && mine.some((p) => under(s, p)) ? s : s.length >= 8 ? mine.find((p) => p.startsWith(s)) : undefined;
+  return hit || mine.find((p) => shown.has(p)) || null;
+}
+
 /** The folder to trust once, on the task's machine: the folder Claude Code's --add-dir screen names when that is what
  *  asks, else the repo's main checkout for a task in a worktree of it. null when answering the screen itself already
  *  covers the repo's next tasks (a task in the main checkout), when it isn't a task's repo (a folder, a plain chat), or
@@ -56,14 +78,8 @@ export function tipFolder(screen: string | null | undefined, row: Row | null | u
     return folder ? { folder, extra: true } : null;
   }
   if (!row || row.kind !== "repo" || !row.folder || !row.worktree || row.worktree === row.folder) return null;
-  // a screen that names another folder than this task's (its agent moved): no tip for a folder we can't place. A
-  // path cut where the terminal wrapped it still counts when it is the start of the task's own; so does a screen
-  // that shows the task's folder or its repo's on a line of its own (Codex shortens a long folder with "…" but prints
-  // the repository root its trust applies to in full).
-  const cut = (p: string) => !!screen && screen.length >= 8 && p.startsWith(screen);
-  const shown = new Set((all ?? "").split("\n").map((l) => l.trim().replace(/\/+$/, "")));
-  if (screen && !under(screen, row.worktree) && !under(screen, row.folder) && !cut(row.worktree)
-    && !shown.has(row.folder.replace(/\/+$/, "")) && !shown.has(row.worktree.replace(/\/+$/, ""))) return null;
+  // a screen that names another folder than this task's (its agent moved): no tip for a folder we can't place
+  if (screen && !trustFolder(screen, [row.worktree, row.folder], all)) return null;
   return { folder: row.folder, extra: false };
 }
 

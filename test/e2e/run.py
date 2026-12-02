@@ -243,7 +243,7 @@ class Run:
         rec = self.person.send(chat, setup["words"])   # the space's first message starts its Assistant
         o.sends.append({"cid": rec["cid"], "answer": rec["answer"], "text": setup["words"]})
         o.event("the person asked: " + setup["words"], "person")
-        assistant = self.wait_assistant(o, space, folder)
+        assistant = self.wait_assistant(o, space)
         if not assistant:
             o.result = setup["judge"](o) if o.stopped_on_prompt else (False, "the space's Assistant never started")
             return o
@@ -256,7 +256,7 @@ class Run:
             self.tick()
             where = self.prompt_now(o)
             if where:
-                self.stop_on_prompt(o, where, folder)
+                self.stop_on_prompt(o, where)
                 break
             t = self.find_task(folder, started)
             if t and not o.task:
@@ -298,15 +298,19 @@ class Run:
                         person_wait = {"from": o.at(), "on": "person", "why": why, "kind": kind}
                         o.waits.append(person_wait)
                         o.event(f"waits for the person{' (the run infers it)' if kind == 'inferred' else ''}: {why}")
-                    if setup.get("accept") and kind == "card" and not o.reached_accept \
-                            and observe.at_developers_accept(t, raw):
-                        # the story needs the developer's Accept, and the card the person sees is Ready with the
-                        # developer's own hold: the run ends here and never accepts for them
-                        o.reached_accept = {"at": o.at(), "why": why}
-                        o.event(f"reached the developer's Accept, which the run never gives: {why[:160]}", "shepherdr")
                 elif waited_since:
                     person_wait["to"] = o.at()
                     waited_since = None
+                if setup.get("accept") and not o.reached_accept and t.get("state") == "ready":
+                    # the story needs the developer's Accept: asked of the Needs module over the service's snapshot (its
+                    # Ready card held by a need of the developer's, and an Accept that merges), never of the task's words.
+                    # The run ends there and never accepts for them
+                    snap = self.snapshot()
+                    accept = observe.developers_accept(snap, observe.task_row_id(snap.get("tasks"), o.task))
+                    if accept:
+                        what = ", ".join(accept.get("holds") or []) or "its Accept"
+                        o.reached_accept = {"at": o.at(), "why": why or what, "holds": accept.get("holds") or []}
+                        o.event(f"reached the developer's Accept ({what}), which the run never gives", "shepherdr")
                 if t.get("state") in ("ready", "review", "checks", "landing") and not raw.get("merged") \
                         and now - evidence_at > EVIDENCE_EVERY_S:
                     evidence_at = now
@@ -375,13 +379,13 @@ class Run:
             rows = []
         return next((x for x in rows if x.get("state") == "live"), None)
 
-    def wait_assistant(self, o, space, folder, wait=180):
+    def wait_assistant(self, o, space, wait=180):
         """The space's Assistant (its first message starts it: actions.ts startFresh), once it runs."""
         until = time.time() + wait
         while time.time() < until:
             where = self.prompt_now(o)
             if where:
-                self.stop_on_prompt(o, where, folder)
+                self.stop_on_prompt(o, where)
                 return None
             x = self.assistant_of(space)
             if x:
@@ -447,7 +451,7 @@ class Run:
         for_s = time.time() - self.held_since.setdefault(x["address"], time.time())
         return f"a screen it is held on for {int(for_s)} s" if for_s > HELD_S else None
 
-    def stop_on_prompt(self, o, prompt, folder):
+    def stop_on_prompt(self, o, prompt):
         """The setup ends here: "stopped on a prompt", never a pass (setups.py). The prompt shows for the developer, so
         the service's snapshot is read for up to PROMPT_CARD_S: a Needs you card linked to this terminal should be there,
         and name this prompt."""
@@ -458,7 +462,7 @@ class Run:
         while time.time() < until and not shown:
             snap = self.snapshot()   # the cards a page gets: each Needs you card carries its terminal as data
             if "needs" in snap:      # a snapshot that couldn't be read says nothing of the card
-                c = observe.card_on_screen_wait(snap, prompt, self.chats_of(o, folder, snap))
+                c = observe.card_on_screen_wait(snap, prompt)
                 if c not in o.stopped_on_prompt["cards"]:
                     o.stopped_on_prompt["cards"].append(c)
                 shown = bool(c["needs_you"] and c["names_prompt"] and c["says_where"])
@@ -467,26 +471,6 @@ class Run:
         if o.stopped_on_prompt["cards"]:
             for line in observe.screen_prompt_findings({"cards": o.stopped_on_prompt["cards"]}):
                 o.problem(*line)
-
-    def chats_of(self, o, folder, snap):
-        """{chat key: the one terminal that is its own}: where the service routes a chat, for a card shown in its own chat (a
-        sign-in card) to be linked to a terminal. The Assistant's chat (p:<space>) is its space's live Assistant (asked of hc,
-        so a prompt met while it starts is read too); the task's worker chat (<task id>/worker) is the service's own pick
-        among the task's live agents that aren't helpers (service/model.ts): the blocked one first, else the first."""
-        assistant = self.assistant_of(self.space) if self.space else None
-        out = {self.chat_key: {str(assistant["address"])}} if assistant and self.chat_key else {}
-        # the prompt may have stopped the run before its loop first found the task: the folder's task is looked up here
-        ref = o.task or (self.find_task(folder, o.t0 - 5) or {}).get("ref")
-        tid = observe.task_row_id(snap.get("tasks"), ref) if ref else None
-        if tid:
-            raw = self.raw(folder, ref)
-            ever = {str(a.get("address")) for a in raw.get("agents") or [] if isinstance(a, dict)}
-            mine = [x for x in self.own_terminals() if x.get("state") == "live" and str(x.get("address")) in ever
-                    and not observe.is_helper(x, ever)]
-            pick = next((x for x in mine if observe.status_of(x) == "blocked"), mine[0] if mine else None)
-            if pick:
-                out[f"{tid}/worker"] = {str(pick["address"])}
-        return out
 
     def open_card(self, o, own=None):
         """Any open question or permission card of an agent of this setup (the Assistant's, a worker's, a reviewer's: a
@@ -583,7 +567,7 @@ class Run:
         while not o.stopped_on_prompt:
             where = self.prompt_now(o)
             if where:
-                self.stop_on_prompt(o, where, folder)
+                self.stop_on_prompt(o, where)
                 return
             if not (self.held_since or self.unread or self.terminals_unread) or time.time() > until:
                 return

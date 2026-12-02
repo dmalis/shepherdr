@@ -62,9 +62,10 @@ through (`setups.stops_on_a_prompt`), tested through whole setups (`test/tools/t
 It reports the prompt (which terminal, which folder, what it shows) for the developer, and reads the service's snapshot, the
 cards a page gets (`test/e2e/snapshot.ts`), for up to 30 seconds. A card counts when it is a **Needs you card linked to that
 terminal**, by the link it carries as data (its id `scr-<address>-<n>` or `<address>.<began>.<pid>`, `question.terminalChat`, or a
-sign-in card's `question.login.terminal`: `t:<address>`, or its chat's own key for the one terminal the service routes that chat to:
-the space's live Assistant, or a task's live agent that isn't a helper, the blocked one first), a trust card that shows its folder must
-show the terminal's, in full or by the visible end of a shortened path (never by the last name alone), and its words name **that** prompt (a word of what was observed, so a card about a model prompt does not pass for a command to
+sign-in card's own terminal, `question.login.address`, when the card opens that terminal (`t:<address>`) or its own chat, which the
+service sets only while it routes that chat there), a trust card that shows its folder counts only when the folder the service
+matched it to (`question.trust.matched`, trust-tip.ts's one matcher: in full, cut or shortened, never by the last name alone) is the
+terminal's, and its words name **that** prompt (a word of what was observed, so a card about a model prompt does not pass for a command to
 run). Words that merely mention the terminal's address, a card of another terminal, or one for the folder alone are no card for
 it. A silent or vague card is recorded as a problem. The developer answers in that agent's own
 terminal; the runner never does. **No answer to a prompt, by anyone, counts
@@ -192,9 +193,10 @@ Only through the service's API, the way the web app does:
   question is kept in the report, unanswered. A card the Assistant raises with `shepherdr-task alert` is a wait on the
   card, and the setup ends visibly;
 - it **never accepts**. A setup whose story needs the developer's Accept (careful, ask-first) ends at that Ready card
-  once the card the person sees is Ready (its visible status, not a stored state with the card still showing Working) and
-  its own merge hold is the developer's (`waits_why`) for a merge (a card that waits for the developer to close a task that changed
-nothing, to delete the files it left, or to mark done one that worked in the folder itself, is another decision: only a task on its own branch), with the verdict **"reached the developer's Accept"**: neither a
+  once the Needs module says the developer's Accept is what it waits on (`snapshot.ts`'s `asked.accept`, Needs' `acceptOf`: its
+  card shows Ready and a need of the developer's holds that Ready card) and that Accept merges (`ready-words.ts`: a card that closes
+  a task that changed nothing, or marks done one that worked in the folder itself, is another decision). A branch waiting on its
+  Assistant's landing decision is a wait, never the Accept, whatever its saved words say. The verdict is **"reached the developer's Accept"**: neither a
   pass nor a failure. Its judge checks everything up to that card (the task, its review, the card's own words and, for
   ask-first, that it names the match), and fails a run that merged with nothing accepting it. A Ready card that hasn't
   merged after 90 seconds, and isn't waiting on GitHub, is a wait the run guesses at: the report marks it so, and no judge

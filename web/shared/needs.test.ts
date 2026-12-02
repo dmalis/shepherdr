@@ -3,7 +3,7 @@
 // never read back from the code under test.
 import { describe, expect, test } from 'bun:test'
 import RULE from './needs-rule.json'
-import { HOLDS, SOURCES, needsOf, needsYou, rule, tasksNeedingYou, type Hold, type RuleFacts, type Source } from './needs.ts'
+import { HOLDS, SOURCES, acceptOf, needsOf, needsYou, rule, tasksNeedingYou, type Hold, type RuleFacts, type Source } from './needs.ts'
 import { FIXES, compareWithToday } from './needs-compare.ts'
 import { plainAskOf } from './plain-ask.ts'
 import { attentionOf, taskAlerts, withActions } from './attention.ts'
@@ -420,5 +420,43 @@ describe("issue #829's must-adds for this row", () => {
     expect(needsYou(s, {}, NOW).map((n) => [n.id, n.source, n.task, n.why])).toEqual([['need:A/worker:perm-1', 'prompt', 'A', 'Allow rm -rf build/?']])
     expect([...tasksNeedingYou(s, {}, NOW)]).toEqual(['A'])
     expect(compareWithToday(s, {}, NOW).differences).toEqual([])
+  })
+})
+
+describe("the person's Accept a task waits on (acceptOf, dmalis/shepherdr#861): read from its needs, never from its words", () => {
+  const MIN = 60_000
+  const onBranch = (o: Partial<Task> = {}) => task('A', { status: 'ready', needsAt: T0, branch: 'task/a', repo: 'branch', ...o })
+
+  test('a Ready card held for the developer is their Accept, and the Accept merges its branch', () => {
+    const got = acceptOf(snapOf({ tasks: [onBranch({ waitsWhy: 'Waits for you to merge it: tasks here merge only when you say so.' })] }), 'A', NOW)
+    expect(got?.does).toBe('merge')
+    expect(got?.needs.map((n) => [n.source, n.hold, n.owner])).toEqual([['hold', 'merge-accept', 'person']])
+    // the vision file's hold is the developer's Accept too, and so is Proof's
+    expect(acceptOf(snapOf({ tasks: [onBranch({ visionHeld: { head: 'h', base: 'b' }, settings: { holds: { vision: 'VISION.md changed', proof: true } } as Task['settings'] })] }), 'A', NOW)?.needs.map((n) => n.hold).sort()).toEqual(['proof', 'vision'])
+  })
+
+  test("a branch waiting on its Assistant's landing decision is not the developer's Accept, whatever its saved words say", () => {
+    const typedAsk = { id: 'w1', q: "Review isn't fully green on 4c1d2e8. Decide its landing.", choices: ['Merge', 'One targeted fix'], first: T0, deadline: T0 + 5 * MIN, landing: true } as Task['typedAsk']
+    const deciding = onBranch({ status: 'need', wait: wait('w1', { deadline: T0 + 5 * MIN }), typedAsk, report: { msg: "Waiting for Shepherdr's decision" } as Task['report'] })
+    expect(acceptOf(snapOf({ tasks: [deciding], needs: [inferred('A')] }), 'A', NOW)).toBeNull()
+    // handed up to the developer it is theirs, and still a landing decision (a wait), not the Accept
+    const up = { at: T0 + MIN, what: 'Merge, or one targeted fix?', lead: 'w1' }
+    const handed = snapOf({ tasks: [{ ...deciding, wait: wait('w1', { deadline: T0 + 5 * MIN, up }) }], needs: [inferred('A')] })
+    expect(needsYou(handed, {}, NOW).map((n) => n.source)).toEqual(['hand-up'])
+    expect(acceptOf(handed, 'A', NOW)).toBeNull()
+  })
+
+  test('On hold, a red base and a Ready card nothing holds for the developer are no Accept', () => {
+    expect(acceptOf(snapOf({ tasks: [onBranch({ status: 'work', settings: { onHold: 'On hold: two refunds', onHoldAt: T0 } as Task['settings'] })] }), 'A', NOW)).toBeNull()
+    // its merge waits while main is red: a quiet hold of the Assistant's, and its card doesn't show Ready
+    expect(acceptOf(snapOf({ tasks: [onBranch({ status: 'work', baseWait: { line: 'main is red', base: 'main', state: 'red', since: T0 } })] }), 'A', NOW)).toBeNull()
+    // Ready, and its Accept already pressed (merging): nothing waits on them
+    expect(acceptOf(snapOf({ tasks: [onBranch({ accepting: true })] }), 'A', NOW)).toBeNull()
+    expect(acceptOf(snapOf({ tasks: [] }), 'A', NOW)).toBeNull()
+  })
+
+  test('what the Accept does comes from its card: a task that changed nothing closes, one in the folder is marked done', () => {
+    expect(acceptOf(snapOf({ tasks: [onBranch({ nothingToMerge: true })] }), 'A', NOW)?.does).toBe('close')
+    expect(acceptOf(snapOf({ tasks: [task('A', { status: 'ready', needsAt: T0, repo: 'folder' })] }), 'A', NOW)?.does).toBe('done')
   })
 })

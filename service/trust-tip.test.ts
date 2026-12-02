@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Compat } from "./compat.ts";
-import { addDirFolder, markSeen, SEEN_KEY, shellWord, tipCopied, tipFolder, trustTip } from "./trust-tip.ts";
+import { addDirFolder, markSeen, SEEN_KEY, shellWord, tipCopied, tipFolder, trustFolder, trustTip } from "./trust-tip.ts";
 import { readScreen, screenText, trustOf } from "../core/screens.js";
 
 const ROOT = join(import.meta.dir, "..");
@@ -31,7 +31,7 @@ const ADD_DIR = (lines: string[], ask = [" This session hasn't worked here befor
   "", " ❯ 1. No, exit", "   2. Yes, add it", "", " Enter to confirm · Esc to cancel"].join("\n");
 const TPL = "/home/me/.config/herdr-core/templates";
 
-const snapOf = (o: { rows?: any[]; cards?: any[]; terms?: any[]; shared?: Record<string, any>; machines?: any[] } = {}) => {
+const snapOf = (o: { rows?: any[]; cards?: any[]; terms?: any[]; shared?: Record<string, any>; machines?: any[]; spaces?: any[] } = {}) => {
   const c = new Compat() as any;
   const terms = o.terms ?? [];
   c.terminalsOf = (a: string) => terms.find((k: any) => k.address === a) ?? null;
@@ -41,7 +41,7 @@ const snapOf = (o: { rows?: any[]; cards?: any[]; terms?: any[]; shared?: Record
   c.watch = { openCards: () => o.cards ?? [fromScreen(CLAUDE(WT), "Claude Code")], openCard: () => null, cardsOf: () => [] };
   const store = { ...(o.shared ?? {}) };
   c.shared = { value: (k: string) => store[k], set: async (k: string, v: unknown) => { store[k] = v; } };
-  const spaces = [{ id: "sp1", name: "shop", folder: "/home/me/dev/shop", machine: null, assistant: null }];
+  const spaces = o.spaces ?? [{ id: "sp1", name: "shop", folder: "/home/me/dev/shop", machine: null, assistant: null }];
   return { c, store, snap: c.snapshot({ host: "mini", user: "me", machines: o.machines ?? [], spaces, sections: [], rows: o.rows ?? [row] }) };
 };
 const reviewer = { address: "t9", parent: "t7", labels: { "shepherdr.role": "reviewer" }, state: "live" };
@@ -165,6 +165,38 @@ test("its Codex reviewer's screen is its task's repo too", () => {
   expect(q.trust.tip).toMatchObject({ command: "cd /home/me/dev/shop && codex" });
 });
 
+// dmalis/shepherdr#861: the card says which of its asker's own folders the screen names, in full (trust.matched), so a
+// reader (the end-to-end runner) compares that with a terminal's folder and never matches paths itself
+test("the trust card names its asker's folder in full: the one matcher, for any reader", () => {
+  const matched = (card: any, o: { terms?: any[]; spaces?: any[] } = {}) => snapOf({ cards: [card], ...o }).snap.needs.find((n: any) => n.question?.trust)?.question.trust.matched;
+  expect(matched(fromScreen(CLAUDE(WT), "Claude Code"))).toBe(WT);
+  // Codex in a small terminal shortens the worktree with "…": still its worktree, never only its repo
+  expect(matched(fromScreen(CODEX("/home/me/…/shop/fix-the-cart", "/home/me/dev/shop"), "Codex"))).toBe(WT);
+  // the same folder name in another slot is another folder: in full, or shortened to the same last names
+  expect(matched(fromScreen(CLAUDE("/home/me/slot-2/worktrees/shop/fix-the-cart"), "Claude Code"))).toBeUndefined();
+  expect(matched(fromScreen(CODEX("/srv/…/shop/fix-the-cart", "/srv/dev/shop"), "Codex"))).toBeUndefined();
+  expect(matched(fromScreen(CODEX("/home/me/…/other/fix-the-cart", "/home/me/dev/other"), "Codex"))).toBeUndefined();
+  // a space's Assistant at its own folder's trust screen: its space's folder
+  const assistant = [{ id: "sp1", name: "shop", folder: "/home/me/dev/shop", machine: null, assistant: "t1" }];
+  expect(matched(fromScreen(CLAUDE("/home/me/dev/shop"), "Claude Code", "scr-t1-1", "t1"), { spaces: assistant })).toBe("/home/me/dev/shop");
+  expect(matched(fromScreen(CLAUDE("/home/me/dev/blog"), "Claude Code", "scr-t1-1", "t1"), { spaces: assistant })).toBeUndefined();
+});
+
+test("trustFolder: a path in full, cut at the wrap or shortened, and never by its last name alone", () => {
+  const own = [WT, "/home/me/dev/shop"];
+  expect(trustFolder(WT + "/", own)).toBe(WT);
+  expect(trustFolder(WT + "/web", own)).toBe(WT + "/web"); // started in a subfolder: it works there
+  expect(trustFolder(WT.slice(0, 30), own)).toBe(WT);
+  expect(trustFolder("/home", own)).toBeNull(); // too little to place
+  expect(trustFolder("/home/me/…/fix-the-cart", own)).toBe(WT);
+  expect(trustFolder("/home/me/…/shop", own)).toBe("/home/me/dev/shop");
+  expect(trustFolder("/other/…/fix-the-cart", own)).toBeNull();
+  expect(trustFolder("/home/me/elsewhere/fix-the-cart", own)).toBeNull();
+  // a screen that prints one of them in full on a line of its own (Codex's repository root)
+  expect(trustFolder("~/…/x", own, "Trusting will apply to the repository root:\n  /home/me/dev/shop\n")).toBe("/home/me/dev/shop");
+  expect(trustFolder(WT, [])).toBeNull();
+});
+
 // Pins: what the tip relies on in upstream's code. If one fails, upstream changed it: adapt service/trust-tip.ts.
 test("pins: the trust screen's folder, the reviewer's --add-dir and the worktree layout", () => {
   expect(trustOf(fromScreen(CLAUDE(WT), "Claude Code"))).toMatchObject({ folder: WT });
@@ -177,5 +209,5 @@ test("pins: the trust screen's folder, the reviewer's --add-dir and the worktree
   const launch = readFileSync(join(ROOT, "mods/tasks/bin/shepherdr_task/launch.py"), "utf8");
   expect(launch).toContain("path = os.path.join(root, os.path.basename(main), ");
   const compat = readFileSync(join(ROOT, "service/compat.ts"), "utf8");
-  expect(compat).toContain("allows: TRUST.allows, ...this.trustTipOf(c, trust.folder) }");
+  expect(compat).toContain("allows: TRUST.allows, ...this.trustPlaceOf(c, trust.folder, key) }");
 });

@@ -51,3 +51,29 @@ test("the watch only reads: a card while the screen or log says so, gone after, 
   expect(watch.card(addr)?.choices).toBeUndefined();
   expect(state.calls.every((m) => m === "terminal.read")).toBe(true);
 });
+
+// dmalis/shepherdr#861: a sign-in card names the terminal that needs signing in, and opens its task's chat only while the
+// service routes that chat to it (its live route): a reader never works that route out again from the task's history
+test("a sign-in card names its own terminal, and its chat only while the chat is routed there", async () => {
+  const { Compat } = await import("./compat.ts");
+  const snapFor = (worker: string, signing: string) => {
+    const c = new Compat() as any;
+    const reviewer = { address: "t9", parent: "t7", labels: { "shepherdr.role": "reviewer" }, state: "live" };
+    c.terminalsOf = (a: string) => (a === "t9" ? reviewer : null);
+    c.terminalsAll = () => [reviewer];
+    c.agents = { cached: () => null, fresh: () => ({ sel: null, words: "", label: "", effort: "" }) };
+    c.assistantPick = () => null;
+    c.watch = { openCards: () => [], openCard: () => null, cardsOf: () => [], login: { needs: () => [{ id: "login-1", addr: signing, opened: 1000, need: { cli: "Codex" } }] } };
+    c.shared = { value: () => undefined };
+    const row = { ref: "SHOP-1", slug: "dev-shop", id: 1, title: "Fix the cart", section: "working", machine: null, folder: "/srv/dev/shop", list: "shop", kind: "repo", space: "sp1", worker, started: 500 };
+    const spaces = [{ id: "sp1", name: "shop", folder: "/srv/dev/shop", machine: null, assistant: "t1" }];
+    const snap = c.snapshot({ host: "mini", user: "me", machines: [], spaces, sections: [], rows: [row] });
+    return snap.needs.find((n: any) => n.question?.login)?.question.login;
+  };
+  // the task's chat goes to t7, which needs signing in: its own chat, and it names t7
+  expect(snapFor("t7", "t7")).toMatchObject({ terminal: "SHOP-1/worker", address: "t7" });
+  // its reviewer needs signing in: shown in the task's chat, opening the reviewer's own terminal, and naming it
+  expect(snapFor("t7", "t9")).toMatchObject({ terminal: "t:t9", address: "t9" });
+  // the chat goes to t8 now: a sign-in on t7 (a former worker) never opens the task's chat
+  expect(snapFor("t8", "t7")?.terminal).not.toBe("SHOP-1/worker");
+});

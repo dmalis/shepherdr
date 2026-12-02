@@ -201,7 +201,7 @@ class StoppingOnAPrompt(unittest.TestCase):
         prompt = r.prompt_now(o)
         self.assertIn("t7 (worker) shows Claude Code's folder-trust prompt in /clone", prompt["where"])
         with mock.patch.object(run, "PROMPT_CARD_S", 0):
-            r.stop_on_prompt(o, prompt, "/clone")
+            r.stop_on_prompt(o, prompt)
         self.assertEqual(o.stopped_on_prompt["where"], prompt["where"])
         self.assertEqual(r.svc.calls, [], "nothing answered the prompt: no hc keys, no hc send")
         self.assertEqual(setups.BY_NAME["mvp"]["judge"](o)[1][:23], "stopped on a prompt, wh")
@@ -209,12 +209,13 @@ class StoppingOnAPrompt(unittest.TestCase):
     def test_the_card_is_read_after_the_stop_and_a_silent_one_is_a_problem(self):
         trust_card = {"id": "scr-t7-1", "chat": "E-1/worker", "task": "E-1", "place": "sp1",
                       "question": {"title": "Trust this folder?", "press": True,
-                                   "trust": {"cli": "Claude Code", "folder": "/clone", "waits": "Claude Code won't start in /clone until you trust this folder."},
+                                   "trust": {"cli": "Claude Code", "folder": "/clone", "matched": "/clone",
+                                             "waits": "Claude Code won't start in /clone until you trust this folder."},
                                    "choices": [{"label": "Yes, I trust this folder"}, {"label": "No, exit"}]}}
         for needs, problems in (([], 1), ([trust_card], 0)):
             r, o = self.meeting(self.TRUST, needs=needs)
             with mock.patch.object(run, "PROMPT_CARD_S", 0.05), mock.patch.object(run, "POLL_S", 0.01):
-                r.stop_on_prompt(o, r.prompt_now(o), "/clone")
+                r.stop_on_prompt(o, r.prompt_now(o))
             found = [p for p in o.problems if "Needs you" in p["what"] or "didn't name" in p["what"]]
             self.assertEqual(len(found), problems, needs)
             self.assertEqual(r.svc.calls, [])
@@ -354,14 +355,35 @@ class Reading(unittest.TestCase):
         self.assertFalse(none["needs_you"] or none["says_where"])
         self.assertEqual(observe.need_words(card("x", "Trust this folder?", choices=[{"label": "Yes"}])), "Trust this folder? · Yes")
 
-    def test_a_card_that_shows_a_folder_names_the_terminals_folder_in_full_or_its_visible_end(self):
+    def test_a_card_that_shows_a_folder_counts_by_the_folder_the_service_matched_it_to(self):
+        """dmalis/shepherdr#861: the folder a trust card shows is read by the service's one matcher (trust-tip.ts), which
+        names the asker's folder in full as `trust.matched`; the runner compares only that with the terminal's folder."""
         clone = "/slots/one/e2e-hands-off"
-        self.assertTrue(observe.same_folder(clone, clone))
-        self.assertFalse(observe.same_folder("/other/slot/e2e-hands-off", clone), "the same last name is another folder")
-        self.assertFalse(observe.same_folder("/slots/one/e2e-careful", clone))
-        self.assertTrue(observe.same_folder("…/one/e2e-hands-off", clone), "a path the screen shortened shows its end")
-        self.assertFalse(observe.same_folder("…/two/e2e-hands-off", clone))
-        self.assertFalse(observe.same_folder("…/e2e-careful", clone))
+        trust = {"id": "scr-t7-1", "chat": "E-1/worker", "question": {"title": "Trust this folder?"}}
+        prompt = {"address": "t7", "cwd": clone}
+        card = lambda **t: {**trust, "question": {**trust["question"], "trust": {"cli": "Codex", **t}}}
+        self.assertTrue(observe.need_is_for(card(folder="/slots/…/e2e-hands-off", matched=clone), prompt))
+        self.assertFalse(observe.need_is_for(card(folder=clone), prompt), "a folder the service placed in none of its own")
+        self.assertFalse(observe.need_is_for(card(folder=clone, matched="/other/slot/e2e-hands-off"), prompt))
+        # with no folder known for the terminal, the link alone says it
+        self.assertTrue(observe.need_is_for(card(folder=clone), {"address": "t7"}))
+
+    def test_a_sign_in_card_names_its_own_terminal_and_its_chat_only_while_routed_there(self):
+        prompt = {"address": "t7"}
+        card = lambda chat, **login: {"id": "login-1", "chat": chat, "question": {"title": "Sign in to Codex", "login": login}}
+        self.assertTrue(observe.need_is_for(card("p:sp1", terminal="t:t7", address="t7"), prompt))
+        self.assertTrue(observe.need_is_for(card("E-1/worker", terminal="E-1/worker", address="t7"), prompt))
+        self.assertFalse(observe.need_is_for(card("E-1/worker", terminal="E-1/worker", address="t8"), prompt))
+        self.assertFalse(observe.need_is_for(card("E-1/worker", terminal="E-1/worker"), prompt), "no terminal of its own")
+        self.assertFalse(observe.need_is_for(card("E-1/worker", terminal="t:t9", address="t7"), prompt), "opens another terminal")
+
+    def test_the_developers_accept_is_the_needs_modules_answer_and_a_merge(self):
+        snap = lambda accept: {"tasks": [{"id": "E-1"}], "asked": {"accept": accept}}
+        self.assertEqual(observe.developers_accept(snap({"E-1": {"holds": ["vision"], "does": "merge"}}), "E-1")["holds"], ["vision"])
+        self.assertIsNone(observe.developers_accept(snap({"E-1": {"holds": ["merge-accept"], "does": "close"}}), "E-1"))
+        self.assertIsNone(observe.developers_accept(snap({}), "E-1"))
+        self.assertIsNone(observe.developers_accept({}, "E-1"), "a snapshot that couldn't be read answers nothing")
+        self.assertIsNone(observe.developers_accept(snap({"E-1": {"does": "merge"}}), None))
 
     def test_a_blocked_screen_says_its_question_not_its_banner(self):
         s = "▐▛███▜▌ Claude Code\n Sonnet\n❯ Please add\n─────\n ☐ Codex trust\n│ Let Codex trust it?\n❯ 1. Trust it\n  2. No\n"

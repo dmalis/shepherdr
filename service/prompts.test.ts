@@ -162,7 +162,7 @@ test("#45: the seams the patch hangs on", () => {
   const compat = src("service/compat.ts");
   // hook asks are held before the start screens (which win), and answered marks set, where compat builds the needs
   expect(compat).toMatch(/const startup = new Map<string, Need & \{ question: Question \}>\(\);\n(?:\s*\/\/.*\n)*\s*holdForPrompts\(tasks, needs, this\.asks\?\.open \?\? new Map\(\)\);\n\s*markAnswered\(tasks,/);
-  expect(compat).toContain("for (const card of (this as any).watch?.openCards?.() ?? []) {");
+  expect(compat).toContain("for (const card of [...((this as any).watch?.openCards?.() ?? []), ...logins]) {");
   expect(compat.match(/answeredLine\(e/g)?.length).toBe(2);
   // a guard's reason on the permission card, and the card's body
   expect(compat).toContain("...((why: string) => (why ? { why } : {}))(whyHeld(a.id, a.req, a.terminal, this.questionScreen)) };");

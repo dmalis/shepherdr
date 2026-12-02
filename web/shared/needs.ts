@@ -16,6 +16,7 @@ import { mergeHold } from './applies.ts'
 import { attentionOf, holds, inScope, type Action } from './attention.ts'
 import { DECIDES_DEFAULT, type Decides } from './decides.ts'
 import { BAN_DEFAULT, NOT_GREEN_DEFAULT, type BanRisk, type NotGreen } from './landing.ts'
+import { readyWords, type ReadyWords } from './ready-words.ts'
 import type { Snapshot, Task } from './types.ts'
 import { isEverything, schedulesOf, taskInSpace } from './view.ts'
 
@@ -276,6 +277,16 @@ export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): N
       out.push({ id: `schedule:${sc.id}:${sc.stop.at}`, source: 'schedule', place: sc.place, ...rule({ source: 'schedule' })!, why: sc.stop.why || 'Its provider stopped it', since: sc.stop.at, closes: CLOSES.schedule, card: null, count: 1 })
   out.sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   return out.filter((n) => inScope(snap, n as unknown as Action, scope.place) && (!scope.task || holds(n, scope.task)))
+}
+
+/** The person's Accept a task waits on, from its needs (dmalis/shepherdr#861): each need of the person's that opens
+ *  its Ready card (attention.ts's Ready for review: a hold of its merge, the plain Accept, the vision file, Proof, Ban
+ *  risk); with what pressing Accept does (ready-words.ts). null when nothing of the person's holds that card: a landing
+ *  decision waits as a wait, whoever's it is, never as an Accept; a red base is a quiet hold; an Accept already pressed
+ *  raises none; and On hold, which opens the same card, is its Assistant's hold of the landing, not a Ready card */
+export function acceptOf(snap: NeedsSnap, task: string, now = Date.now()): { needs: NeedRecord[]; does: ReadyWords['does'] } | null {
+  const t = (snap.tasks ?? []).find((x) => x.id === task), needs = t ? needsOf(snap, { task }, now).filter((n) => n.owner === 'person' && n.card === `review:${task}`) : []
+  return t && needs.length && !needs.some((n) => n.hold === ('on-hold' satisfies Hold)) ? { needs, does: readyWords(t).does } : null
 }
 
 /** the needs that are the person's (Level 2): what every red dot, count and alert reads */
