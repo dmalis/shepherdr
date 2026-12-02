@@ -45,8 +45,7 @@ export function addDirFolder(all: string | null | undefined): string | null {
   return /^(\/|~\/|[A-Z]:\\)/.test(folder) && !folder.includes("…") ? folder : null;
 }
 
-const bare = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p);
-const names = (p: string) => p.split("/").filter(Boolean);
+const bare = (p: string) => (p.length > 1 ? p.replace(/\/+$/, "") : p), names = (p: string) => p.split("/").filter(Boolean);
 
 /** Which of its asker's own folders a trust screen names, in full (dmalis/shepherdr#861): the one matcher for it, read
  *  by the tip below and put on the trust card (`trust.matched`) for any reader that compares it with a terminal's
@@ -64,8 +63,8 @@ export function trustFolder(screen: string | null | undefined, own: (string | nu
   const s = bare((screen ?? "").trim()), cut = s.indexOf("…"), tail = names(s.slice(cut + 1));
   const ends = (p: string) => names(p).length > tail.length && names(p).slice(-tail.length).join("/") === tail.join("/");
   // a shortened path is placed only when no full path the screen prints (Codex's repository root) is another checkout's
-  const foreign = [...shown].some((l) => l.startsWith("/") && !l.includes("…") && !mine.some((p) => under(l, p) || under(p, l)));
-  const hit = cut >= 0 ? (tail.length && !foreign ? mine.find((p) => p.startsWith(s.slice(0, cut)) && ends(p)) : undefined)
+  const hit = cut >= 0 ? (tail.length && ![...shown].some((l) => l.startsWith("/") && !l.includes("…") && !mine.some((p) => under(l, p) || under(p, l)))
+    && mine.find((p) => p.startsWith(s.slice(0, cut)) && ends(p))) || undefined
     : s && mine.some((p) => under(s, p)) ? s : s.length >= 8 ? mine.find((p) => p.startsWith(s)) : undefined;
   return hit || mine.find((p) => shown.has(p)) || null;
 }
@@ -76,10 +75,8 @@ export function trustFolder(screen: string | null | undefined, own: (string | nu
  *  when the screen's folder can't be read. `screen`: the folder the screen names (trustOf's: a long path the terminal
  *  wrapped is cut at the wrap); `all`: the screen's text. */
 export function tipFolder(screen: string | null | undefined, row: Row | null | undefined, all?: string | null): { folder: string; extra: boolean } | null {
-  if (all && ADD_DIR.test(all)) {
-    const folder = addDirFolder(all);
-    return folder ? { folder, extra: true } : null;
-  }
+  const added = all && ADD_DIR.test(all) ? addDirFolder(all) : undefined;
+  if (added !== undefined) return added ? { folder: added, extra: true } : null;
   if (!row || row.kind !== "repo" || !row.folder || !row.worktree || row.worktree === row.folder) return null;
   // a screen that names another folder than this task's (its agent moved): no tip for a folder we can't place
   if (screen && !trustFolder(screen, [row.worktree, row.folder], all)) return null;

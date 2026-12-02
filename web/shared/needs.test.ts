@@ -454,6 +454,13 @@ describe("the person's Accept a task waits on (acceptOf, dmalis/shepherdr#861): 
     const [need] = needsOf(held, { task: 'A' }, NOW)
     expect([need?.source, need?.hold, need?.owner, need?.level]).toEqual(['wait', undefined, 'assistant', 1])
     expect(rule({ source: need!.source, ...(need!.hold ? { hold: need!.hold } : {}) })).toMatchObject({ owner: need!.owner, level: need!.level })
+    // a need of its own, not the developer's Accept hold for the same hand-in: its own id, and what ends it
+    expect(need?.id).toBe(`landing:A:${T0}`)
+    expect(need?.closes).toBe('its Assistant decides its landing, or hands it up')
+    // today's screen still lists it under Needs you: a difference Needs names, never a silent one
+    expect(compareWithToday(held, {}, NOW).differences).toEqual([
+      { kind: 'count', key: `review:A:${T0}`, today: 1, needs: 0, fix: 'landing-is-the-assistants' },
+      { kind: 'task', key: 'A', today: 1, needs: 0, fix: 'landing-is-the-assistants' }])
     expect(needsYou(held, { task: 'A' }, NOW)).toEqual([])
     expect(acceptOf(held, 'A', NOW)).toBeNull()
     // switched to Your Assistant decides after it said ready (landing.py SWITCHED): it waits for the developer's Accept

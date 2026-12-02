@@ -200,8 +200,9 @@ Only through the service's API, the way the web app does:
   Assistant's landing decision is a wait, never the Accept, whatever its saved words say. The verdict is **"reached the developer's Accept"**: neither a
   pass nor a failure. Its judge checks everything up to that card (the task, its review, the card's own words and, for
   ask-first, that it names the match), and fails a run that merged with nothing accepting it. A Ready card that sits is never guessed to be a wait on the
-  developer: its Assistant's landing decision can take minutes, and only Needs says whose a wait is (an older saved
-  run's guess is still marked so, and no judge passes on it). **The merge after an Accept is not proven here yet.** The developer's own acts go only through the way their
+  developer: its Assistant's landing decision can take minutes, and only Needs says whose a wait is. An older saved
+  run's guess is still marked so, and never counts as the wait careful and ask-first need (a setup that needs no wait,
+  like hands-off, is judged as before). **The merge after an Accept is not proven here yet.** The developer's own acts go only through the way their
   own tools reach Shepherdr, a request from outside every agent's terminal, which layer 5b gives its caller boundary
   (docs/specs/rebuild.md); the data folder's token alone is never the developer. Once 5b has landed, the Accept and the
   merge after it are proven by a run that gives it that way;
