@@ -1,7 +1,9 @@
 """Keeps the scheduler (shepherdr-automations) running on this machine."""
 
 import hashlib
+import json
 import os
+import subprocess
 import sys
 
 from .base import bundle, ENTRY, hc_json, HOME, run, SESSION
@@ -13,6 +15,36 @@ def script_hash():
 
 
 SCHEDULER = "shepherdr-automations"
+
+
+def record(path):
+    """What the scheduler's .scheduler.json says ({"hash", "pid", "mtime"}; empty when it can't be read), and
+    whether that pid is a running scheduler ("alive"). shepherdr-task's scheduler writes the file once as it starts,
+    so a re-exec (os.execv: the same pid) rewrites it and nothing else does. The one check of a running scheduler:
+    Stable's install health (fork/sync install.scheduler_line) and a channel's (channel_core.scheduler) both ask it."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            rec = json.load(f)
+        mtime = os.stat(path).st_mtime
+    except (OSError, ValueError):
+        rec, mtime = {}, None
+    rec = rec if isinstance(rec, dict) else {}
+    pid = rec.get("pid")
+    return {"hash": rec.get("hash"), "pid": pid, "mtime": mtime, "alive": alive(pid)}
+
+
+def alive(pid):
+    """Whether pid is a running shepherdr-task scheduler: its command line's words hold `scheduler` (it runs as
+    `<python> <shepherdr-task> scheduler`). `ps -ww -o command= -p` reads it whole on Linux and macOS (without -ww,
+    Linux's ps cuts it at the terminal's or $COLUMNS's width, and the last word goes first)."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        r = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and "scheduler" in r.stdout.split()
 
 
 def ensure_scheduler(quiet=False, want=False):
@@ -29,7 +61,8 @@ def ensure_scheduler(quiet=False, want=False):
     k = hc_json("get", SCHEDULER)
     ok = bool(k and k.get("state") == "live" and "scheduler" in " ".join((k.get("foreground") or {}).get("argv") or k.get("argv") or []))
     if ok or not need:
-        return {"running": ok, "started": False, "note": "The scheduler is running." if ok else "Nothing at work here: no scheduler needed."}
+        return {"running": ok, "started": False, "needed": bool(need),
+                "note": "The scheduler is running." if ok else "Nothing at work here: no scheduler needed."}
     if k:
         # Its program was lost (a restart left a shell): replace it.
         run(["hc", "kill", SCHEDULER])
@@ -37,4 +70,5 @@ def ensure_scheduler(quiet=False, want=False):
     r = run(["hc", "run", "--bg", "--json", "--keep", "--no-parent", "--no-notify", "--name", SCHEDULER, "--cwd", HOME,
              "--", sys.executable, ENTRY, "scheduler"])
     started = r.returncode == 0
-    return {"running": started, "started": started, "note": "Started the scheduler." if started else f"Couldn't start the scheduler: {r.stderr.strip()}"}
+    return {"running": started, "started": started, "needed": True,
+            "note": "Started the scheduler." if started else f"Couldn't start the scheduler: {r.stderr.strip()}"}

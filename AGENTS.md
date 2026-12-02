@@ -32,7 +32,8 @@ A task is done when the next change in its area is no harder than this one was, 
   name the throwaway session on every command (`HC_SESSION=<throwaway> hc ...`) and use a throwaway HOME (SHEP-323;
   `shepherdr_task/guard.py` refuses the rest from a task's terminal). `SHEPHERDR_REAL_CORE=1` runs `test/test_guard.py`'s
   real throwaway-core repro. To see whether a throwaway core stopped, look at its socket: `hc server status` starts a
-  stopped one.
+  stopped one. Shepherdr Insiders (fork/specs/channels.md) is live too: never stop, restart or reinstall its session
+  `shepherdr-insiders`, its unit `shepherdr-insiders.service` or anything in `~/.local/share/shepherdr-insiders`.
 - shepherdr-task's real commands (add, start, status, ready, accept) in a test, on fakes or a real throwaway core: the test
   harness, `test/harness.py`'s `Throwaway` ([docs/develop.md](docs/develop.md), "The test harness"). It patches
   nothing (`SHEPHERDR_TASK_THROWAWAY=1` lets hc through only with a runtime folder of its own) and keeps worktrees in its own folder.

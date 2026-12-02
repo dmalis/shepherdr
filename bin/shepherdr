@@ -2916,6 +2916,58 @@ def guard_refuses(a, env=None):
     return "\n".join(words)
 
 
+def channel_main(a, home):
+    """A command under a channel's root (#848): its own install, update, uninstall and doctor, `insiders allow` and
+    `insiders core-start`, `where` and `version`; the rest is Stable's (web serving, secrets' machine, the old data's
+    moves, the Herdr window) and is refused in words."""
+    L = layout_mod()
+    root = L.root()
+    allow = a.cmd == "insiders" and a.action == "allow"
+    if allow:
+        # the person only: by process ancestry, refused when it can't be told (shepherdr_task/caller.py)
+        from shepherdr_task import caller
+        why = caller.agent_caller(live=os.path.realpath(home) == os.path.realpath(real_home()))
+        if why:
+            print(f"shepherdr: only the person can let a schedule install Shepherdr Insiders, from a terminal of their "
+                  f"own outside Herdr (a plain terminal or ssh): {why}. Nothing was changed.", file=sys.stderr)
+            return 77
+    if not L.marker(root):   # the first install, or the person's allow: the root and its marker come first
+        if a.cmd in ("install", "update") and a.dry_run:
+            say(f"would make Shepherdr Insiders' root {root}, then install it there")
+            return 0
+        if a.cmd in ("install", "update") or allow:
+            L.write_marker(root, "insiders")
+    from shepherdr_task import channel_install as ci
+    from shepherdr_task.base import Fail
+    try:
+        if a.cmd in ("install", "update"):
+            return ci.install(sys.modules[__name__], a, home)
+        if a.cmd == "uninstall":
+            return ci.uninstall(sys.modules[__name__], a, home)
+        if a.cmd == "doctor":
+            return ci.doctor(sys.modules[__name__], a, home)
+        if a.cmd == "insiders" and a.action == "allow":
+            if not a.schedule:
+                raise ci.Refused('name the schedule: shepherdr insiders allow "<schedule>"')
+            from shepherdr_task import channel_run
+            say(channel_run.allow("insiders", a.schedule, a.folder or os.getcwd(), home=home))
+            return 0
+        if a.cmd == "insiders" and a.action == "core-start":
+            from shepherdr_task import channel_core, layout
+            say(channel_core.start(layout.root(), home=home))
+            return 0
+        if a.cmd == "where":
+            return cmd_where(a)
+        if a.cmd == "version":
+            say(f"shepherdr {VERSION} ({layout_mod().marker(layout_mod().root())})")
+            return 0
+    except (ci.Refused, Fail, layout_mod().RootRefused, Stop) as e:
+        print(f"shepherdr: {e}", file=sys.stderr)
+        return 1
+    print(f"shepherdr: `{a.cmd}` is Stable's: a channel's root has no {a.cmd} in phase 1", file=sys.stderr)
+    return 2
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog="shepherdr", description="Install, update, check or remove Shepherdr.")
     sub = ap.add_subparsers(dest="cmd")
@@ -2924,6 +2976,7 @@ def main(argv):
         c.add_argument("--root", help="install under this folder instead of your home (a scratch try: it mirrors "
                                       ".local/share/shepherdr, .local/bin and .config/herdr-core/templates)")
         c.add_argument("--source", help="the Shepherdr checkout to install from (default: this script's, else the last one)")
+        c.add_argument("--channel", help="insiders: that channel's own install under its own root, beside Stable (#848)")
         if name in ("install", "update", "uninstall"):
             c.add_argument("--dry-run", action="store_true", help="say what would change, change nothing")
         if name in ("install", "update"):
@@ -2965,12 +3018,32 @@ def main(argv):
     wn = sub.add_parser("window", help="the Herdr window's notices where 3.1's Shepherdr views were")
     wn.add_argument("--remove", action="store_true", help="take them out (an old Assistant tab still open in Herdr then says it can't load)")
     wn.add_argument("--root", help=argparse.SUPPRESS)
+    ins = sub.add_parser("insiders", help="Shepherdr Insiders: allow a schedule to install it, start its own core (#848)")
+    ins.add_argument("action", choices=["allow", "core-start"])
+    ins.add_argument("schedule", nargs="?", help="allow: the schedule (its title or id) whose runs may install Insiders")
+    ins.add_argument("--folder", help="allow: the project that schedule is in (default: here)")
+    ins.add_argument("--root", help=argparse.SUPPRESS)
     sub.add_parser("version")
     a = ap.parse_args(argv)
     no = guard_refuses(a)
     if no:
         print(no, file=sys.stderr)
         return 77
+    # dmalis/shepherdr#848: the root first, before anything else (layout.enter: --channel, code installed under a root,
+    # or SHEPHERDR_ROOT); a channel's install, uninstall and doctor are its own (shepherdr_task/channel_install.py)
+    try:
+        home = os.path.realpath(os.path.expanduser(getattr(a, "root", None) or real_home()))
+        first = a.cmd in ("install", "update") or (a.cmd == "insiders" and a.action == "allow")
+        chosen = layout_mod().enter(argv + (["--channel", "insiders"] if a.cmd == "insiders" else []), __file__,
+                                    home=home, allow_missing=first)
+    except layout_mod().RootRefused as e:
+        print(f"shepherdr: {e}", file=sys.stderr)
+        return 2
+    if chosen:
+        return channel_main(a, home)
+    if a.cmd == "insiders":
+        print("shepherdr: no channel root here", file=sys.stderr)
+        return 2
     try:
         if a.cmd in ("install", "update"):
             hand_over(a, argv)

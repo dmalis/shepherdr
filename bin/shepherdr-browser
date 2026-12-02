@@ -51,12 +51,19 @@ sha_for() {
     linux-musl-x64) echo 951c795e21fddab1d4091ad2ca4f0e69f1eea6534288e6a251598df11ca8e9af ;;
   esac
 }
-# Shepherdr's state folder once this machine's data moved there (shepherdr_task/layout.py), else the old ~/.herdr/browser
-if [ -n "${SHEPHERDR_HOME:-}" ]; then shep_data="$SHEPHERDR_HOME/data"; shep_state="$SHEPHERDR_HOME/state"
-else shep_data="${XDG_DATA_HOME:-$HOME/.local/share}/shepherdr"; shep_state="${XDG_STATE_HOME:-$HOME/.local/state}/shepherdr"; fi
-# (SHEPHERDR_HOME: its own root while LAYOUT names no number; a move that couldn't finish writes 1)
-if { [ "$(cut -c1 "$shep_data/LAYOUT" 2>/dev/null)" = 2 ] || { [ -n "${SHEPHERDR_HOME:-}" ] && [ -z "$(cat "$shep_data/LAYOUT" 2>/dev/null | tr -dc 0-9)" ]; }; } && [ ! -e "$HOME/.herdr/.layout-rollback" ]; then root="$shep_state/browser"
-else root="$HOME/.herdr/browser"; fi
+# Shepherdr's state folder once this machine's data moved there, else the old ~/.herdr/browser; a channel's root
+# (SHEPHERDR_ROOT) keeps it inside that root
+# ---- SHEP: Shepherdr's own folders (a copy of shepherdr_task/layout.py's SH; test/test_layout.py checks it) ----
+shep_one="${SHEPHERDR_ROOT:-${SHEPHERDR_HOME:-}}"
+if [ -n "$shep_one" ]; then SHEP_CONFIG="$shep_one/config"; SHEP_DATA="$shep_one/data"; SHEP_STATE="$shep_one/state"; else SHEP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/shepherdr"; SHEP_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/shepherdr"; SHEP_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/shepherdr"; fi
+if [ -n "${SHEPHERDR_ROOT:-}" ] || { { [ "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | cut -c1)" = "2" ] || { [ -n "$shep_one" ] && [ -z "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | tr -dc 0-9)" ]; }; } && [ ! -e "$HOME/.herdr/.layout-rollback" ]; }; then
+SHEP_SETTINGS="$SHEP_CONFIG/settings.json"; SHEP_MODEL_PICKS="$SHEP_CONFIG/model-picks.json"; SHEP_TASKS="$SHEP_DATA/tasks"; SHEP_ARTIFACTS="$SHEP_DATA/artifacts"; SHEP_VAULT="$SHEP_DATA/secrets/vault.json"; SHEP_SECRET_REMOTE="$SHEP_DATA/secrets/remote"; SHEP_TOOLS="$SHEP_DATA/tools.json"; SHEP_SERVICE="$SHEP_STATE/service"; SHEP_BROWSER="$SHEP_STATE/browser"; SHEP_SECRET_DROP="$SHEP_STATE/secret-drop"; SHEP_SECRET_SERVED="$SHEP_STATE/secret-served"; SHEP_CLI_CHECK="$SHEP_STATE/cli-check.json"; SHEP_MACHINE_HOLD="$SHEP_STATE/machine-hold.json"; SHEP_ANALYTICS="$SHEP_DATA/analytics";
+else
+SHEP_SETTINGS="$HOME/.herdr/shepherdr.json"; SHEP_MODEL_PICKS="$HOME/.herdr/model-picks.json"; SHEP_TASKS="$HOME/.herdr/tasks"; SHEP_ARTIFACTS="$HOME/.herdr/artifacts"; SHEP_VAULT="$HOME/.herdr/vault.json"; SHEP_SECRET_REMOTE="$HOME/.herdr/secret-remote"; SHEP_TOOLS="$HOME/.herdr/tools.json"; SHEP_SERVICE="$HOME/.herdr/shepherdr"; SHEP_BROWSER="$HOME/.herdr/browser"; SHEP_SECRET_DROP="$HOME/.herdr/secret-drop"; SHEP_SECRET_SERVED="$HOME/.herdr/secret-served"; SHEP_CLI_CHECK="$HOME/.herdr/cli-check.json"; SHEP_MACHINE_HOLD="$HOME/.herdr/machine-hold.json"; SHEP_ANALYTICS="$HOME/.herdr/analytics";
+fi
+if [ -n "${SHEPHERDR_TASK_SETTINGS:-}" ]; then SHEP_SETTINGS="$SHEPHERDR_TASK_SETTINGS"; fi
+# ---- end SHEP ----
+shep_data="$SHEP_DATA"; root="$SHEP_BROWSER"
 # Shepherdr's own agent-browser (always in its data folder, whatever the layout)
 abdir="$shep_data/agent-browser"
 mine="$abdir/$PIN/agent-browser"

@@ -124,7 +124,9 @@ def settle(p, run, folder, repo, now=time.time):
         if r and r.get("path") in gate.SYNCED and state.resume_point(st):
             raise Refused(f"this run's {r['path']} hasn't ended (phase {phase}): finish it first", outcome="stop")
         baseline = (st.get("baseline") or {}).get("sha")
-        if not (baseline and state.SHA.match(baseline)):
+        # a channel's first install: its baseline is recorded with no commit, and main's tip installs (#848)
+        first = bool(p.channel and st.get("baseline") and not baseline)
+        if not first and not (baseline and state.SHA.match(baseline)):
             raise Refused("there is no baseline yet: run baseline first", outcome="stop")
     pinned = now_ms(now())
     tip = release.fetch_main(repo)
@@ -137,8 +139,9 @@ def settle(p, run, folder, repo, now=time.time):
         state.owns_lease(st, run, folder)
         if st.get("phase") != phase or (st.get("baseline") or {}).get("sha") != baseline:
             raise Refused("the state moved meanwhile: settle again", outcome="stop")
-        q = None if is_ancestor(repo, tip, baseline) else quarantined_like(st, repo, tip)
-        if is_ancestor(repo, tip, baseline):
+        installed = bool(baseline) and is_ancestor(repo, tip, baseline)
+        q = None if installed else quarantined_like(st, repo, tip)
+        if installed:
             path, why = "nothing", "main is installed"
         elif q:
             path, why = "nothing", (f"main's tip {tip[:12]} is quarantined" if not q.get("like") else
@@ -146,6 +149,8 @@ def settle(p, run, folder, repo, now=time.time):
             out["quarantined"] = q.get("like") or tip
         elif held_at(st, tip):
             path, why = "nothing", f"main's tip {tip[:12]} is held already ({held_at(st, tip)['blocker']})"
+        elif first:
+            path, why = PATH, None
         else:
             changed = changed_paths(repo, baseline, tip)
             if changed is None:
@@ -171,7 +176,9 @@ def settle(p, run, folder, repo, now=time.time):
             st["run"]["settled_from"] = came
             st["release"], st["candidate"], st["sync"] = dict(in_main), tip, None
             out["candidate"] = tip
-            out["rehearse"] = not state.rehearsal_passed(st, install.pipeline_hash(repo, tip))
+            # a channel's install skips the rehearsal gate (fork/specs/channels.md): fork/bin/rehearse records into
+            # Stable's state, so the channel's run would ask for it for ever
+            out["rehearse"] = not p.channel and not state.rehearsal_passed(st, install.pipeline_hash(repo, tip))
         elif phase == "settled":
             # a settled run that stopped, then found nothing to install on its resume (main moved back): nothing was
             # installed, so the state goes back to the finished phase it settled from, and finish can end the run

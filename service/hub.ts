@@ -1,6 +1,8 @@
 // The service's one link to herdr-core (hc connect): calls, plus the live event stream. When the core goes away
 // the link comes back by itself (0.5 s, 1, 2, then every 5 s) and everyone listening hears "reset".
 import { SESSION } from "./session.ts";
+import { CHANNEL, HOME } from "./paths.ts";
+import { coreProblem } from "./channel.ts";
 import { CoreClient } from "./hc/client.ts";
 import type { CoreNotification, CoreTerminal } from "./hc/protocol.ts";
 import { inFront, NOT_TYPED, restRecord, atRest } from "../core/send.js";
@@ -93,6 +95,9 @@ export class Hub {
     let delay = 500;
     for (;;) {
       try {
+        // a channel's service connects only to its own core (fork/specs/channels.md "Its own core, and only its own")
+        const wrong = CHANNEL.root ? coreProblem(CHANNEL.root, SESSION, process.env, HOME) : undefined;
+        if (wrong) throw new Error(`${wrong}: not connecting`);
         const c = await CoreClient.endpoint({ binary: this.binary, ...(SESSION ? { session: SESSION } : {}) });
         const snap = await c.subscribe((n) => this.event(n));
         this.terminals = this.all(snap.terminals);

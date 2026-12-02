@@ -2,6 +2,7 @@
 // (Everything: the home folder on the serving machine), and one per task in the task's folder (its worktree when it
 // works on its own branch). It keeps running when the drawer is closed or the page reloads; once its shell exits,
 // opening the drawer again starts a fresh one. It is never an agent's session: that stays behind View as terminal.
+import { taskCommand } from "./paths.ts";
 import type { Hub } from "./hub.ts";
 import { hc } from "./actions.ts";
 import { spawn } from "./spawn.ts";
@@ -39,7 +40,7 @@ export function shellArgv(at: ShellAt): string[] {
 export async function taskTmp(at: ShellAt): Promise<string | null> {
   if (!at.task) return at.tmp ?? null;
   try {
-    const p = spawn([process.env.SHEPHERDR_HERDR_TASK || "shepherdr-task", ...(at.machine ? ["--on", at.machine] : []), "_task-tmp", at.task.id, "--folder", at.task.folder], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
+    const p = spawn([taskCommand(), ...(at.machine ? ["--on", at.machine] : []), "_task-tmp", at.task.id, "--folder", at.task.folder], { stdout: "pipe", stderr: "ignore", stdin: "ignore" });
     const out = await new Response(p.stdout).text();
     if ((await p.exited) !== 0) return at.tmp ?? null;
     const tmp = JSON.parse(out.trim().split("\n").pop() || "null")?.tmp;

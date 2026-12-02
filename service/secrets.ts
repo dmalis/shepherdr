@@ -8,7 +8,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { MachineRow } from "./host.ts";
 import { join, resolve } from "node:path";
 import type { Hub } from "./hub.ts";
-import { DATA, HOME, where } from "./paths.ts";
+import { DATA, HOME, ownCommand, where } from "./paths.ts";
 import * as SC from "../core/secrets.js";
 import * as HC from "../core/host.js";
 import { PY } from "../core/paths.js";
@@ -21,7 +21,7 @@ const VAULT_DOC = "shepherdr.secret-vault";
 const MARK = where()["secret-remote"];
 // shepherdr-secret beside this service (Shepherdr's own folder, or a checkout), else the installed one. It runs in
 // Shepherdr's own herdr-core session, as this service does (session.ts), so both read the same record.
-const BIN = [join(import.meta.dir, "..", "bin", "shepherdr-secret"), join(HOME, ".local", "share", "shepherdr", "bin", "shepherdr-secret"), join(HOME, ".local", "bin", "shepherdr-secret")].find(existsSync) ?? "shepherdr-secret";
+const BIN = [join(import.meta.dir, "..", "bin", "shepherdr-secret"), join(HOME, ".local", "share", "shepherdr", "bin", "shepherdr-secret"), join(HOME, ".local", "bin", "shepherdr-secret")].find(existsSync) ?? ownCommand("shepherdr-secret");
 
 /** shepherdr-secret as installed here. */
 export const secretBin = () => BIN;

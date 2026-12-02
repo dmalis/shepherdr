@@ -4,7 +4,7 @@
 // the warnings line. And the app's own actions on them. The service only says what is so; behaviour stays words the
 // agents read (shepherdr-task turns Settings into lines of a brief).
 import type { Automation, Catalog, CatalogAgent, Config, LevelConfig, Place, Snapshot, Task, AgentPick } from "../web/shared/types.ts";
-import { HOME } from "./paths.ts";
+import { HOME, WORK_HOME } from "./paths.ts";
 import { moreWarnings } from "../web/shared/machine-facts.ts";
 import { settingsWarnings } from "./settings-keeper.ts";
 import { oldNamesLeft } from "./old-names.ts";
@@ -564,7 +564,7 @@ export function warningsOf(snap: Snapshot, plans: Config["plans"], lists: NonNul
 /* ---------- the snapshot's 3.2 facts ---------- */
 
 /** a machine's home folder: this computer's own, another's /home/<user>, /Users/<user> or /root */
-const atHome = (s: { folder?: string; machine?: string | null }) => (s.machine ? /^\/(home\/[^/]+|Users\/[^/]+|root)\/?$/.test(s.folder ?? "") : sameFolder(s.folder, HOME, HOME));
+const atHome = (s: { folder?: string; machine?: string | null }) => (s.machine ? /^\/(home\/[^/]+|Users\/[^/]+|root)\/?$/.test(s.folder ?? "") : sameFolder(s.folder, WORK_HOME, HOME));
 
 export interface Facts {
   spaces: any[];
@@ -586,6 +586,10 @@ export interface Facts {
   schedules?: any[];
   /** dmalis/shepherdr#820: the task lists that couldn't be read whole (Model's listWarnings), for the warnings line */
   listWarnings?: NonNullable<Snapshot["warnings"]>;
+  /** dmalis/shepherdr#848: the other channel's label when a space's project runs there (service/channel.ts) */
+  elsewhere?: (p: Place) => string | undefined;
+  /** dmalis/shepherdr#848: this Shepherdr's channel, when it isn't Stable */
+  channel?: { name: string; label: string };
 }
 
 function taskPick(task: any, defaults: AgentPick): AgentPick {
@@ -611,11 +615,12 @@ const defaultsForTask = (config: Config, folder: string, machine: string | null)
 export function enrich(snap: Snapshot, f: Facts): Snapshot {
   const spaceOf = new Map(f.spaces.map((s) => [s.id, s]));
   const homes = new Set(f.spaces.filter(atHome).map((s) => s.id));
-  const everything = everythingOf(f.spaces, HOME)?.id;
+  const everything = everythingOf(f.spaces, WORK_HOME)?.id;
   const places: Place[] = snap.places.map((p) => {
     const s = spaceOf.get(p.id);
     const blocked = ["blocked", "stopped"].includes(s?.assistantStatus) || !!f.asked(p.chat);
-    return { ...p, ...(homes.has(p.id) ? { home: true, ...(p.unnamed || p.id === everything ? { name: "home" } : {}) } : {}), ...(f.archived.includes(p.id) ? { archived: true } : {}), ...(blocked ? { needs: true } : {}) };
+    const elsewhere = f.elsewhere?.(p);
+    return { ...p, ...(homes.has(p.id) ? { home: true, ...(p.unnamed || p.id === everything ? { name: "home" } : {}) } : {}), ...(f.archived.includes(p.id) ? { archived: true } : {}), ...(blocked ? { needs: true } : {}), ...(elsewhere ? { elsewhere } : {}) };
   });
   const rowOf = new Map(f.rows.map((r) => [r.machine ? `${r.machine}:${r.ref}` : r.ref, r]));
   const rowIn = (r: any, id: unknown) => f.rows.find((x) => x.folder === r.folder && (x.machine ?? null) === (r.machine ?? null) && String(x.id) === String(id));
@@ -720,7 +725,7 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
   const plans = f.config.plans;
   // a machine is named by its own name, this one too (never "This computer": the app is opened from other devices)
   const machines = snap.machines.map((m) => (m.here && (m.name === "This computer" || !m.name) ? { ...m, name: f.hostName || m.machine } : m));
-  return { ...snap, machines, places, tasks, needs, automations, ...(f.screens && Object.keys(f.screens).length ? { screens: f.screens } : {}), ...(everything ? { everything } : {}), config: f.config, warnings: warningsOf(snap, plans, f.listWarnings), off: offPlugins() };
+  return { ...snap, machines, places, tasks, needs, automations, ...(f.screens && Object.keys(f.screens).length ? { screens: f.screens } : {}), ...(everything ? { everything } : {}), config: f.config, warnings: warningsOf(snap, plans, f.listWarnings), off: offPlugins(), ...(f.channel ? { channel: f.channel } : {}) };
 }
 
 /* ---------- schedules ---------- */

@@ -6,7 +6,7 @@
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clean, EVENTS } from "../core/analytics.js";
-import { where } from "./paths.ts";
+import { ownCommand, where } from "./paths.ts";
 import { readSettings } from "./settings.ts";
 import { spawn } from "./spawn.ts";
 
@@ -58,7 +58,7 @@ export const howOf = (v: unknown) => (v === "dictated" || v === "bubble" || v ==
 const PAGE_EVENTS = new Set(["app.opened", "app.link_lost", "message.failed"]);
 
 async function shepherdrTask(args: string[]): Promise<any> {
-  const p = spawn(["shepherdr-task", "analytics", ...args, "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const p = spawn([ownCommand("shepherdr-task"), "analytics", ...args, "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   await p.exited;
   try { return JSON.parse(out.trim().split("\n").pop() || ""); }

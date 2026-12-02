@@ -1,10 +1,11 @@
 // Extra flags for a space's task agents (#1222, Settings › Tasks): shepherdr-task checks them as it checks a task's own
 // (`shepherdr-task flags`, flags.py: real Claude Code or Codex flags only, none Shepherdr sets itself) and says how it keeps
 // them; its refusal is said as shepherdr-task says it.
+import { taskCommand } from "./paths.ts";
 import { spawn } from "./spawn.ts";
 
 /** The flags as shepherdr-task keeps them (one word each: --advisor=opus), or its refusal as an Error. */
-export async function checkFlags(agent: string, words: string, bin = "shepherdr-task"): Promise<string[]> {
+export async function checkFlags(agent: string, words: string, bin = taskCommand()): Promise<string[]> {
   const p = spawn([bin, "flags", "--agent", agent, "--json", "--", words.slice(0, 4000)], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   let json: any = null;

@@ -1,0 +1,115 @@
+// dmalis/shepherdr#848 (fork/specs/channels.md): which channel a project runs on, for the app. The rule is
+// shepherdr_task/channel.py's of_project/runs_here: a repo's own `git config shepherdr.channel`, else Stable's; Stable's
+// home folder is its own. A channel works only in its own home folder (paths.ts WORK_HOME, Insiders' test folder) and
+// a task worktree of a repo there: everything else is Stable's. The service reads it for the notice that takes a
+// space's message box's place ("This project runs on Stable") and New space's refusal; shepherdr-task refuses the work.
+import { readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { spawn } from "./spawn.ts";
+
+const LABELS: Record<string, string> = { stable: "Stable", insiders: "Insiders" };
+
+/** the channel a project runs on: its repo's shepherdr.channel when that names a channel, else "stable" */
+export async function projectChannel(folder: string): Promise<string> {
+  try {
+    const p = spawn(["git", "-C", folder, "config", "--local", "--get", "shepherdr.channel"], { stdout: "pipe", stderr: "ignore" });
+    const out = (await new Response(p.stdout).text()).trim();
+    return (await p.exited) === 0 && LABELS[out] ? out : "stable";
+  } catch {
+    return "stable";
+  }
+}
+
+const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
+const inside = (p: string, top: string) => { const a = real(p), t = real(top).replace(/\/+$/, ""); return a === t || a.startsWith(t + "/"); };
+
+/** the main checkout of the repo a worktree or subfolder belongs to, or null (no repo) */
+async function repoFolder(folder: string): Promise<string | null> {
+  try {
+    const p = spawn(["git", "-C", folder, "rev-parse", "--path-format=absolute", "--git-common-dir"], { stdout: "pipe", stderr: "ignore" });
+    const out = (await new Response(p.stdout).text()).trim();
+    return (await p.exited) === 0 && out.endsWith("/.git") ? out.slice(0, -5) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** a channel's own folder: inside its home folder, or a worktree of a repo there */
+async function inWork(folder: string, work: string) {
+  if (inside(folder, work)) return true;
+  const repo = await repoFolder(folder);
+  return !!repo && inside(repo, work);
+}
+
+/** under a channel's root, the words that refuse work at folder (outside its home folder, `work`), else undefined:
+ *  shepherdr_task/channel.py runs_here's for a channel */
+export async function outsideWork(label: string, folder: string, work: string, home: string): Promise<string | undefined> {
+  if (folder && (await inWork(folder, work))) return undefined;
+  const h = home.replace(/\/+$/, "");
+  return `Shepherdr ${label} works only in ${work.startsWith(h + "/") ? "~" + work.slice(h.length) : work}.`;
+}
+
+/** the other channel's label when the project at folder runs there, else undefined (this channel's, or Stable's home
+ *  folder). For a channel, `work` is its home folder and anything outside it is Stable's. */
+export async function elsewhereLabel(mine: string, folder: string, home: string, work = home): Promise<string | undefined> {
+  if (!folder) return undefined;
+  if (mine !== "stable") return (await inWork(folder, work)) ? undefined : LABELS.stable;
+  if (real(folder) === real(home)) return undefined;
+  const theirs = await projectChannel(folder);
+  return theirs === mine ? undefined : LABELS[theirs];
+}
+
+const TTL = 60_000;
+const known = new Map<string, { label: string | undefined; at: number; reading?: boolean }>();
+
+/** elsewhereLabel as last read (for the snapshot, which can't wait): read again at most once a minute, and `changed`
+ *  runs when a read gives a new answer */
+export function elsewhereNow(mine: string, folder: string, home: string, work: string, changed: () => void): string | undefined {
+  const k = known.get(folder);
+  if (!k || (!k.reading && Date.now() - k.at > TTL)) {
+    const next = { label: k?.label, at: k?.at ?? 0, reading: true };
+    known.set(folder, next);
+    void elsewhereLabel(mine, folder, home, work).then((label) => {
+      known.set(folder, { label, at: Date.now() });
+      if (label !== next.label) changed();
+    });
+  }
+  return known.get(folder)?.label;
+}
+
+const readJson = (p: string): any => { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } };
+const abs = (v: string | undefined) => (v && v.startsWith("/") ? v : undefined);
+
+/** Why herdr-core calls from a channel's root could reach another core than its own, or undefined: shepherdr_task/
+ *  channel_core.py problem()'s socket pin and recorded id (its variables are the unit's own: layout.channel_env).
+ *  hub.ts asks before every connect, so Insiders' service never talks to Stable's core. */
+export function coreProblem(root: string, session: string, env: Record<string, string | undefined>, home: string): string | undefined {
+  const cfg = join(abs(env.XDG_CONFIG_HOME) ?? join(home, ".config"), "herdr-core", "config.toml");
+  let text = "";
+  try { text = readFileSync(cfg, "utf8"); } catch {}
+  for (const raw of text.split("\n")) {
+    const ln = raw.trim();
+    if (ln.startsWith("[")) break;
+    // the key bare or quoted, as shepherdr_task/layout.py's pinned_socket (the one pattern)
+    const pin = /^(?:socket|"socket"|'socket')\s*=\s*["']([^"']+)["']/.exec(ln);
+    if (pin) return `herdr-core's config.toml pins every session's socket to ${pin[1]}: the channel's core would be Stable's`;
+  }
+  const want = readJson(join(root, "state", "core.json"))?.id;
+  if (!want) return `the channel's core was never started: run \`${join(root, "bin", "shepherdr")} insiders core-start\``;
+  const have = readJson(join(abs(env.XDG_STATE_HOME) ?? join(home, ".local", "state"), "herdr-core", session, "core.json"))?.id;
+  return have === want ? undefined : `the core of session ${session} isn't the one the channel recorded (${have ?? "none there"}): a different core answers there`;
+}
+
+/** The old core session whose spaces and chat history a fresh service carries over (model.ts), or null: a channel's
+ *  service starts on its own and carries none (an old core's spaces are Stable's projects, outside its home folder). */
+export function legacySession(root: string | null, env: Record<string, string | undefined>): string | null {
+  return root ? null : env.SHEPHERDR_FROM_SESSION || "default";
+}
+
+/** Why a space's Assistant can't start under this channel, or undefined: a channel works only in its home folder and
+ *  on this machine (New space refuses the same; this holds for a space that came some other way). */
+export async function assistantRefused(ch: { label: string; root: string | null }, sp: { folder?: string | null; machine?: string | null }, work: string, home: string): Promise<string | undefined> {
+  if (!ch.root) return undefined;
+  if (sp.machine) return `Shepherdr ${ch.label} has no other machines: its Assistants run on this one.`;
+  return outsideWork(ch.label, sp.folder || work, work, home);
+}

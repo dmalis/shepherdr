@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import time
 
+from . import layout
 from .base import addon_off, HOME, STORE, WHERE
 
 ROOT = WHERE.path("browser")
@@ -37,12 +38,12 @@ def session_of(key, name):
 def browser_path():
     """shepherdr-browser on PATH (~/.local/bin), else None: then workers aren't told about a browser
     (also while the browser add-on is off)."""
-    return None if addon_off("browser") else shutil.which("shepherdr-browser")
+    return None if addon_off("browser") else layout.own_command("shepherdr-browser")
 
 
 def desktop_path():
     """shepherdr-desktop on PATH, else None (also while the browser add-on is off)."""
-    return None if addon_off("browser") else shutil.which("shepherdr-desktop")
+    return None if addon_off("browser") else layout.own_command("shepherdr-desktop")
 
 
 def browser_line():

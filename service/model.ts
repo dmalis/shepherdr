@@ -10,7 +10,8 @@ import { readDue, type Live } from "./live.ts";
 import { where } from "./paths.ts";
 import { listCut, readTaskLists } from "../core/tasklists.js";
 import { carryOver, IMPORTED } from "./carry-over.ts";
-import { HOME } from "./paths.ts";
+import { CHANNEL, HOME, WORK_HOME } from "./paths.ts";
+import { legacySession } from "./channel.ts";
 import * as T from "../core/tasks.js";
 import { checksWait } from "../core/checks-wait.js";
 import { isUrgent } from "../web/shared/urgent.ts";
@@ -188,7 +189,8 @@ export class Model {
   legacySpaces: ((machine: string | null) => Promise<any>) | null = null;
   private async oldSpaces(machine: string | null): Promise<any> {
     if (this.legacySpaces) return this.legacySpaces(machine);
-    const session = process.env.SHEPHERDR_FROM_SESSION || "default";
+    const session = legacySession(CHANNEL.root, process.env);
+    if (!session) return null;
     const state = process.env.XDG_STATE_HOME || join(HOME, ".local", "state");
     if (!existsSync(join(state, "herdr-core", session, "core.json"))) return null;
     const client = await CoreClient.endpoint({ binary: process.env.SHEPHERDR_HC || "hc", ...(session !== "default" ? { session } : {}) });
@@ -201,7 +203,8 @@ export class Model {
   legacyHistory: ((machine: string | null) => Promise<Record<string, { path: string; kind: string }>>) | null = null;
   private async oldHistory(machine: string | null) {
     if (this.legacyHistory) return this.legacyHistory(machine);
-    const session = process.env.SHEPHERDR_FROM_SESSION || "default";
+    const session = legacySession(CHANNEL.root, process.env);
+    if (!session) return {};
     const state = process.env.XDG_STATE_HOME || join(HOME, ".local", "state");
     if (!existsSync(join(state, "herdr-core", session, "core.json"))) return {};
     const client = await CoreClient.endpoint({ binary: process.env.SHEPHERDR_HC || "hc", ...(session !== "default" ? { session } : {}) });
@@ -252,26 +255,26 @@ export class Model {
     // Everything: the root space, one agent in the home folder on the serving machine. Once this computer's spaces
     // are carried over and none of them is the home folder, it is made (its agent starts with its first message).
     const own: any[] = Array.isArray(this.doc().spaces) ? this.doc().spaces : [];
-    if (Array.isArray(done) && done.includes("") && !S.everythingOf(own, HOME)) {
+    if (Array.isArray(done) && done.includes("") && !S.everythingOf(own, WORK_HOME)) {
       this.carrying = true;
       try {
         await this.own.update((v) => {
           const list: any[] = Array.isArray(v.spaces) ? (v.spaces as any[]) : [];
-          return S.everythingOf(list, HOME) ? v : { ...v, spaces: [{ id: "home", name: "Home", folder: HOME, machine: null, at: Date.now() }, ...list] };
+          return S.everythingOf(list, WORK_HOME) ? v : { ...v, spaces: [{ id: "home", name: "Home", folder: WORK_HOME, machine: null, at: Date.now() }, ...list] };
         });
       } catch {} finally { this.carrying = false; }
     }
     // The main machine's own home space (~, 3.2.8): beside Everything in its folder, made once there are other machines
     // (one machine keeps Everything alone), with no agent until its first message. Made once: Remove keeps it gone.
-    if (S.everythingOf(own, HOME) && this.known.length && !this.doc()[TILDE_MADE]) {
+    if (S.everythingOf(own, WORK_HOME) && this.known.length && !this.doc()[TILDE_MADE]) {
       this.carrying = true;
       try {
         await this.own.update((v) => {
           const list: any[] = Array.isArray(v.spaces) ? (v.spaces as any[]) : [];
-          if (v[TILDE_MADE] || !S.everythingOf(list, HOME)) return v;
+          if (v[TILDE_MADE] || !S.everythingOf(list, WORK_HOME)) return v;
           // right after Everything: the first row under this computer
-          const at = list.indexOf(S.everythingOf(list, HOME)) + 1;
-          const spaces = S.tildeOf(list, HOME) ? list : [...list.slice(0, at), { id: S.TILDE, name: "", folder: HOME, machine: null, at: Date.now() }, ...list.slice(at)];
+          const at = list.indexOf(S.everythingOf(list, WORK_HOME)) + 1;
+          const spaces = S.tildeOf(list, WORK_HOME) ? list : [...list.slice(0, at), { id: S.TILDE, name: "", folder: WORK_HOME, machine: null, at: Date.now() }, ...list.slice(at)];
           return { ...v, spaces, [TILDE_MADE]: true };
         });
       } catch {} finally { this.carrying = false; }

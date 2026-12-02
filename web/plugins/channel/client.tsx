@@ -1,0 +1,73 @@
+// dmalis/shepherdr#848 (fork/specs/channels.md, "The app says which one you're in"): which Shepherdr this is. A
+// channel other than Stable (snap.channel) shows its name as a neutral chip at the top of whatever is on screen: a
+// chat's or a task's header, on a phone too. Not the list's top row: at its narrowest (240 px) the name, the bell and
+// Search leave 44 px, and the chip needs 56 without cutting the name. It names the install, it isn't a state: no
+// status colour, nothing to press. Settings › About has its Channel row, and a space
+// whose project runs on another channel says so in its message box's place. The tab's name is the alerts plugin's
+// (appName); the installed app's is the service's (static.ts).
+import { definePlugin, useSnap } from '@client/kernel.ts'
+import { SRow } from '@client/settings.tsx'
+import type { Thread } from '@client/kernel.ts'
+import type { Snapshot } from '@shared/types.ts'
+import { placeOf } from '@shared/view.ts'
+import { elsewhereWords } from '@shared/channel.ts'
+import './channel.css'
+
+/** the chip: the channel's name, a label (not a button) */
+export function Chip({ label }: { label: string | undefined }) {
+  if (!label) return null
+  return (
+    <span className="chn" translate="no">
+      {label}
+    </span>
+  )
+}
+
+/** in a chat's or a task's header, first of its buttons */
+function HeaderChip() {
+  return <Chip label={useSnap()?.channel?.label} />
+}
+
+/** Settings › About: "Channel: Insiders" */
+export function ChannelRow({ label }: { label: string | undefined }) {
+  if (!label) return null
+  return (
+    <SRow label="Channel">
+      <span className="val" translate="no">
+        {label}
+      </span>
+    </SRow>
+  )
+}
+
+function AboutRow() {
+  return <ChannelRow label={useSnap()?.channel?.label} />
+}
+
+/** the other channel's label when the thread's space runs there */
+export const elsewhereOf = (snap: Snapshot | null, thread: Thread) => (snap ? placeOf(snap, thread.place)?.elsewhere : undefined)
+
+/** in the message box's place: "This project runs on Stable" */
+export function Elsewhere({ label }: { label: string | undefined }) {
+  const words = elsewhereWords(label)
+  if (!words) return null
+  return (
+    <p className="chn-else" role="status">
+      {words}
+    </p>
+  )
+}
+
+function ElsewhereBox({ thread }: { thread: Thread }) {
+  return <Elsewhere label={elsewhereOf(useSnap(), thread)} />
+}
+
+export default definePlugin({
+  name: 'channel',
+  setup(reg) {
+    reg.header.push({ order: 0, phone: true, View: HeaderChip })
+    reg.taskHeader.push({ order: 0, View: HeaderChip })
+    reg.aboutRows.push(AboutRow)
+    reg.boxInstead.push({ when: elsewhereOf, View: ElsewhereBox })
+  },
+})

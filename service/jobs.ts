@@ -12,17 +12,16 @@ import { existsSync, readdirSync, utimesSync, writeFileSync, mkdirSync } from "n
 import { join } from "node:path";
 import { type Hub, newsOf } from "./hub.ts";
 import type { Host } from "./host.ts";
-import { HOME, appHome, where, writable } from "./paths.ts";
+import { HOME, appHome, where, writable, command } from "./paths.ts";
 import { spawn } from "./spawn.ts";
 import { feedback } from "./feedback.ts";
 import { Publisher, triageRun } from "./triage.ts";
 
 const asksDir = () => join(appHome(), "data", "chat-asks", "open");
 
-/** A helper by its installed path (systemd's PATH has no ~/.local/bin). */
+/** A helper by its installed path (systemd's PATH has no ~/.local/bin); a channel's own under its root (#848). */
 function tool(name: string, inApp: string) {
-  for (const p of [join(appHome(), inApp), join(HOME, ".local", "bin", name)]) if (existsSync(p)) return p;
-  return name;
+  return command(name, [join(appHome(), inApp), join(HOME, ".local", "bin", name)]);
 }
 
 async function run(cmd: string[]) {

@@ -68,8 +68,9 @@ def plain(text):
 
 
 class Walk:
-    def __init__(self, run, folder, repo, root=None, env=None, tasks=None, now=time.time, title=None):
+    def __init__(self, run, folder, repo, root=None, env=None, tasks=None, now=time.time, title=None, channel=None):
         self.run, self.folder, self.repo, self.root = run, folder, os.path.abspath(repo), root
+        self.channel = channel      # the channel it installs (insiders), or None: Stable (#848)
         self.env, self.now, self.began, self.title = env, now, now(), title
         self.tasks = tasks          # {pr number: the merged task's ready summary}, or None: read from shepherdr-task
         self.steps = []             # (step, ok, outcome) of this call, for the line
@@ -93,7 +94,7 @@ class Walk:
         return out
 
     def sync(self, step, *args):
-        out = self.call([SYNC, step, *args])
+        out = self.call([SYNC, step, *args, *(["--channel", self.channel] if self.channel else [])])
         self.steps.append([step, bool(out.get("ok")), out.get("outcome") or out.get("path")])
         return out
 
@@ -140,11 +141,12 @@ class Walk:
 
     def again(self, step, why, candidate=None):
         self.mark(step, candidate)
-        cmd = [SELF_CMD, "--run", self.run, "--folder", self.folder]
+        cmd = [SELF_CMD, "--run", self.run, "--folder", self.folder, *(["--channel", self.channel] if self.channel else [])]
         return self.line(outcome="again", why=why, command=shlex.join(cmd))
 
     def call_again(self, extra=""):
-        return f"`{SELF_CMD} --run {self.run} --folder {shlex.quote(self.folder)}{extra}`"
+        ch = f" --channel {self.channel}" if self.channel else ""
+        return f"`{SELF_CMD} --run {self.run} --folder {shlex.quote(self.folder)}{ch}{extra}`"
 
     def agent(self, at, line, do, then=None, step=None, candidate=None):
         """The agent's turn. `step`: where the next call carries on (else from what the state says)."""
@@ -208,7 +210,7 @@ class Walk:
     def healthy_untold(self):
         """This run's install that health passed but the walk never told (a call cut off after health), or None."""
         try:
-            with state.locked(state.Paths(self.root)) as st:
+            with state.locked(state.Paths(self.root, channel=self.channel)) as st:
                 cand, phase, run = st.get("candidate"), st.get("phase"), (st.get("run") or {})
         except Exception:  # noqa: BLE001  (unreadable: preflight would have refused)
             return None
@@ -372,7 +374,7 @@ class Walk:
     def install_before(self, cand):
         """The install before this one (a resumed run never saw settle's baseline): from the state's history."""
         try:
-            with state.locked(state.Paths(self.root)) as st:
+            with state.locked(state.Paths(self.root, channel=self.channel)) as st:
                 shas = [i.get("sha") for i in st.get("installs") or [] if i.get("sha") and i.get("sha") != cand]
             return shas[-1] if shas else None
         except Exception:  # noqa: BLE001  (the words then name the tip's merge only)
@@ -417,7 +419,7 @@ class Walk:
         def compose(full, named):
             said = items[:full]
             covered = {it.get("pr") for it in said if it.get("pr") in checks}
-            out = ["New on your Shepherdr:"] + [told(it) for it in said]
+            out = [f"New on Shepherdr {self.channel.capitalize()}:" if self.channel else "New on your Shepherdr:"] + [told(it) for it in said]
             rest = [it for it in items[full:]]
             titles = [f"“{it.get('title')}”" for it in rest[:named] if plain(it.get("title"))]
             more = len(rest) - len(titles)
@@ -451,9 +453,10 @@ def main(argv=None):
     ap.add_argument("--title", help="the merged task's title, from Set off by (preflight --pending's)")
     ap.add_argument("--repo", default=".", help="the run's worktree (default: here)")
     ap.add_argument("--from", dest="start", choices=("finish",), help="carry on at finish (after the agent's part)")
+    ap.add_argument("--channel", choices=state.CHANNELS, help="install that channel (insiders) instead of Stable")
     ap.add_argument("--root", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
-    w = Walk(a.run, a.folder, a.repo, root=a.root, title=a.title)
+    w = Walk(a.run, a.folder, a.repo, root=a.root, title=a.title, channel=a.channel)
     try:
         out = w.go({"step": a.start} if a.start else None)
     except Exception as e:  # noqa: BLE001  (an error is the agent's to look at, never a silent end)

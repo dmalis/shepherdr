@@ -25,7 +25,7 @@ import sys
 import tempfile
 import time
 
-from . import gate, names, patches, release, state
+from . import channel, gate, names, patches, release, state
 from .release import git, is_ancestor, rev, tree
 from .state import Refused
 
@@ -70,14 +70,18 @@ clock = time.monotonic                            # the waits' clock (the tests'
 # --- where things are ---
 
 class Site:
-    """The paths one call works with: the home (or scratch root), Shepherdr's own folder, the install folder."""
+    """The paths one call works with: the home (or scratch root), Shepherdr's own folder, the install folder. A
+    channel's (p.channel): its root's current release, record and candidate checkout (channel.py)."""
 
     def __init__(self, p, cfg, live):
         self.p, self.cfg, self.live = p, cfg, live
+        self.channel = p.channel
         self.home = os.path.realpath(p.home)
         self.share = os.path.join(self.home, SHARE)
         self.record = os.path.join(self.home, RECORD)
         self.folder = os.path.realpath(os.path.expanduser(cfg["install_folder"]))
+        if self.channel:
+            self.share, self.record, self.folder = channel.places(p)
         self.tasks_bin = os.path.join(self.share, "mods", "tasks", "bin")
 
 
@@ -354,8 +358,9 @@ def hold_paths(s):
 def hold_sync(s):
     """The run's own hold, in both files, before the install folder moves: the sync to other machines waits until
     health's doctor lets go of it, whatever the update does meanwhile (the hold patch keeps the installer off it).
-    Shepherdr's own state, not an agent's. Refused when a file can't be written."""
-    for path in hold_paths(s):
+    Shepherdr's own state, not an agent's. Refused when a file can't be written. A channel holds nothing: it syncs
+    to no other machine (phase 1)."""
+    for path in ([] if s.channel else hold_paths(s)):
         tmp = None
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -634,29 +639,23 @@ def assistants_back(had, now_):
     return len(now_) >= len(had)
 
 
+def tasks_module(name):
+    """One of this checkout's shepherdr-task modules (gate.TASKS_BIN), as kept_registrations loads layout."""
+    import importlib
+    if gate.TASKS_BIN not in sys.path:
+        sys.path.insert(0, gate.TASKS_BIN)
+    return importlib.import_module(names.package(gate.TASKS_BIN) + "." + name)
+
+
 def scheduler_now(path):
-    """What the scheduler's .scheduler.json says ({"hash", "pid", "mtime"}; empty when it can't be read), and
-    whether that pid is a running scheduler. shepherdr-task's scheduler writes the file once as it starts, so a re-exec
-    (os.execv: the same pid) rewrites it and nothing else does."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            rec = json.load(f)
-        mtime = os.stat(path).st_mtime
-    except (OSError, ValueError):
-        rec, mtime = {}, None
-    rec = rec if isinstance(rec, dict) else {}
-    pid = rec.get("pid")
-    return {"hash": rec.get("hash"), "pid": pid, "mtime": mtime, "alive": scheduler_alive(pid)}
+    """The scheduler's own record and whether its pid is a running scheduler: shepherdr-task's scheduler.record, the
+    one check, which a channel's health asks too (channel_core.scheduler)."""
+    return tasks_module("scheduler").record(path)
 
 
 def scheduler_alive(pid):
-    """Whether pid is a running shepherdr-task scheduler: its command line's words hold `scheduler` (it runs as
-    `<python> <shepherdr-task> scheduler`). `ps -ww -o command= -p` reads it whole on Linux and macOS (without -ww,
-    Linux's ps cuts it at the terminal's or $COLUMNS's width, and the last word goes first)."""
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-        return False
-    code, out, _ = run(["ps", "-ww", "-o", "command=", "-p", str(pid)], timeout=10)
-    return code == 0 and "scheduler" in out.split()
+    """Whether pid is a running shepherdr-task scheduler (shepherdr-task's scheduler.alive)."""
+    return tasks_module("scheduler").alive(pid)
 
 
 def scheduler_line(s, since=None, sleep=time.sleep):
@@ -879,6 +878,8 @@ def ask_update(s, run_key, folder):
     the runner (self_update.clean_env) and the installer's hand_over keep it, so the hold patch keeps the update off
     the run's hold. Only this call sets it. Its exit code says little: the outcome is read from its state
     (read_outcome)."""
+    if s.channel:
+        return channel.ask_update(s, run_key, folder)
     run([updater(s), "update-shepherdr", run_key, "--folder", folder, "--no-wait"], timeout=120,
         env=dict(os.environ, **{HOLD_VAR: "1"}))
 
@@ -921,6 +922,8 @@ def never_sent(s, ask, step, now=time.time):
 
 def update_status(s, task, folder):
     """The task's shepherdr_update ({state, at, done_at, ...}), or None when it can't be read."""
+    if s.channel:
+        return channel.update_status(s, task, folder)
     code, out, _ = run([updater(s), "update-shepherdr", task, "--folder", folder, "--status", "--json"], timeout=60)
     v = json_line(out) if code == 0 else None
     return v if isinstance(v, dict) else None
@@ -978,7 +981,9 @@ def no_outcome(got, seen):
 def fetch_candidate(s, sha):
     """The fork's main fetched into the install folder (its remote `fork` added the first time) and the commit
     there. Moves nothing. -> the fork's main as this fetch got it, or None when the fetch failed (the commit was
-    there already): never an older FETCH_HEAD."""
+    there already): never an older FETCH_HEAD. A channel's checkout is cloned the first time."""
+    if s.channel:
+        channel.ensure_source(s)
     ok, url, _ = git(s.folder, "config", "--get", "remote.fork.url")
     if not ok:
         git(s.folder, "remote", "add", "fork", f"https://github.com/{state.REPO}.git")
@@ -1006,7 +1011,9 @@ def checkout(s, sha):
 def read_baseline(s):
     """What is installed and where the install folder is, proven to agree, or a Refused hold (kind pipeline):
     installed.json's source is the install folder and its root the home, it is whole, the folder is clean and its
-    HEAD's VERSION is the installed version."""
+    HEAD's VERSION is the installed version. A channel's: channel.read_baseline."""
+    if s.channel:
+        return channel.read_baseline(s)
     rec = record(s)
     if rec is None:
         raise Refused(f"{s.p.show(s.record)} can't be read: is Shepherdr installed here?", outcome="held",
@@ -1046,7 +1053,7 @@ def baseline(p, run_key, folder, capture=False, live=True, hostname=None, adopt=
         raise Refused(f"the phase is {phase}: the install folder may have moved; resume that first", outcome="stop")
     seen = read_baseline(s)
     if not have:
-        if not capture:
+        if not capture and not s.channel:       # a channel's own record is the truth: taken as it is
             raise Refused("no baseline is recorded yet: the first run captures it (baseline --capture)",
                           outcome="stop")
         with state.locked(p) as st:
@@ -1121,6 +1128,8 @@ def before_checks(s, st, repo, sha, run_key, folder, env=None, ours=False):
     """Install's checks, in order (Before anything moves). Each one that fails stops with nothing changed. Returns
     the before-pictures for health. `ours`: our merges' policy, which has no trial and no main's checks gate; a
     commit whose shipped files are a quarantined one's stays out like that one."""
+    if s.channel:
+        return channel.before_checks(s, st, repo, sha, run_key, folder, env, ours=ours)
     # 1 the machine: site() checked it
     updater(s)                                                    # a scratch root names its own updater, or stops
     installed_cli(s)                                                                                  # 2
@@ -1272,6 +1281,8 @@ def arm_watchdog(p, repo, live):
     be set never stops the install (a machine whose user manager can't be reached would never install again): it is
     recorded, and the install's JSON line says it (`timer`), so the run's report tells the person that a stall now
     waits for the schedule's next run, as before the watchdog."""
+    if p.channel:
+        return None                       # a channel's runner ends on its own; its next run finishes an activation
     from . import watchdog                # it imports this module
     got = watchdog.arm(p, repo, live)
     with state.locked(p) as st:
@@ -1286,6 +1297,8 @@ def before_base(st):
 def folder_at(s, *shas):
     """The install folder clean, its HEAD one of these SHAs (a checkout with changes would carry them along)."""
     head, _, clean = folder_head(s)
+    if s.channel:
+        return bool(clean and head)       # the channel's own checkout: nobody else's work is in it
     return bool(clean and head and head in [x for x in shas if x])
 
 
@@ -1293,6 +1306,8 @@ def resume_checks(s, ins, repo, run_key, folder, env=None):
     """Before a resumed install moves the folder: the updater, the CLI, the source, the folder clean at the
     baseline (or already at the candidate), the agents' hook files as install found them and still not ones the
     update would write, and (live) the ask allowed. None, or why not."""
+    if s.channel:
+        return channel.resume_checks(s, ins, repo, run_key, folder)
     try:
         updater(s)
         installed_cli(s)
@@ -1366,6 +1381,8 @@ def health_lines(s, repo_folder, sha, ins, update, candidate=True, sleep=time.sl
     an install another line failed, nor on one whose update said it failed, so it can't let go of the sync hold).
     On the candidate the hooks line comes first: a changed hook file is the person's to look at, whatever else
     failed."""
+    if getattr(s, "channel", None):         # (a test's stand-in site has none)
+        return channel.health_lines(s, sha, update, candidate)
     out = []
 
     def line(name, why):
@@ -1502,6 +1519,8 @@ def passed(p, s, run_key, folder, repo, sha, words, want_tag):
     """Health passed: the tag (live), then the candidate is the baseline. A tag that can't be pushed keeps the phase
     installed with the pass recorded, so the next health call (or run) retries only the tag."""
     rec = record(s) or {}
+    if s.channel:
+        rec = dict(rec, version=channel.version(s, sha), whole=True)
     pushed = None
     if want_tag:
         pushed = push_tag(repo, sha, rec.get("version"))
@@ -1577,6 +1596,11 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
     if phase not in ("installing", "installed", "rolling-back") or not ins.get("sha") or ins.get("sha") != cand:
         raise Refused(f"nothing to roll back (phase {phase or 'none'})", outcome="stop")
     base_sha = ins.get("baseline") or base.get("sha")
+    if s.channel and not base_sha and phase != "rolling-back":
+        if ins.get("passed"):
+            raise Refused("health passed on the candidate (its tag is pending): run health, not rollback",
+                          outcome="stop")
+        return channel.first_rollback(p, cand, ins)
     unsent, read = never_sent(s, rb.get("ask"), "rollback", now) if phase == "rolling-back" else (False, None)
     if unsent == "late":
         why = f"the rollback's update has no outcome: {LATE}"
@@ -1643,7 +1667,7 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         why = f"the rollback's update {no_outcome(got, seen)}"
         broken(p, cand, base_sha, "the rollback's update", why=why)
         raise Refused(why, outcome="broken", update=seen)
-    crossed = s.live and crossed_rename(s.folder, base_sha, cand)
+    crossed = s.live and not s.channel and crossed_rename(s.folder, base_sha, cand)
     # back before upstream's rename: the running terminals' task labels as the baseline reads them, before its health
     labels = restore_labels(s) if crossed else None
     lines = health_lines(s, s.folder, base_sha, ins, seen, candidate=False, sleep=sleep)
@@ -1726,6 +1750,12 @@ def stand_down(p, run_key, folder, live=True, hostname=None, sleep=time.sleep):
 
 def rollback_checks(s, run_key, folder, cand, base_sha, env=None):
     """Rollback's own checks before it moves anything: None, or why not."""
+    if s.channel:
+        if not folder_at(s, cand, base_sha):
+            return "the channel's checkout has changes"
+        if not base_sha or not git(s.folder, "cat-file", "-e", f"{base_sha}^{{commit}}")[0]:
+            return "the baseline commit isn't in the channel's checkout"
+        return channel.may_ask(s, run_key, folder, s.folder, base_sha) if s.live else None
     try:
         updater(s)
         installed_cli(s)

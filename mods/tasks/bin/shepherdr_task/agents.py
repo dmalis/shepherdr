@@ -6,7 +6,7 @@ import os
 import re
 import time
 
-from .base import hc_json, HOME, now, RANK, SHELLS, run
+from .base import APP_HOME, hc_json, HOME, now, RANK, SHELLS, run
 
 
 # ---- live agents ----------------------------------------------------------------------------
@@ -1001,7 +1001,7 @@ def held_ask(address):
 
 def _held(address):
     """held_ask()'s request and when it was made (ms), or (None, None)."""
-    d = os.path.join(HOME, ".config", "herdr-app", "data", "chat-asks", "req")
+    d = os.path.join(APP_HOME, "data", "chat-asks", "req")   # where the hook writes them (${HERDR_APP_HOME:-…}, #848)
     try:
         names = sorted(n for n in os.listdir(d) if n.startswith(address + ".") and n.endswith(".json"))
     except OSError:

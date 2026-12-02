@@ -47,6 +47,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import sys
@@ -79,6 +80,236 @@ KINDS = {
 PRIVATE = {"analytics", "vault", "secret-remote", "secret-drop", "secret-served", "service", "browser"}  # 0700 folders
 LEGACY_WORKTREES = ".herdr/worktrees"
 
+# ---- a channel's root (dmalis/shepherdr#848, fork/specs/channels.md) ----------------------------------------------
+# SHEPHERDR_ROOT=<folder>: one root for everything a channel writes (its install, commands, data, app home), so two
+# installs live side by side, as VS Code's Stable and Insiders do by one product root. No root: today's places, Stable.
+ROOT_VAR = "SHEPHERDR_ROOT"
+MARKER = "channel.json"           # <root>/channel.json: {"channel": "<name>"}; a root without it is refused
+# Each channel that lives under a root: its fixed root under the home, herdr-core session, service port and unit, the
+# prefix of its herdr-core templates (herdr-core reads one folder per account) and its task temp folder.
+CHANNELS = {
+    "insiders": {"root": ".local/share/shepherdr-insiders", "session": "shepherdr-insiders", "port": 7789,
+                 "unit": "shepherdr-insiders.service", "templates": "insiders-", "tmp": "/var/tmp/shepherdr-insiders",
+                 # its home folder (work_home): the test folder, the notes project's, made by its setup. Not ~: an
+                 # Insiders agent there could act on Stable's projects (fork/specs/channels.md, "Which projects")
+                 "home": "development/shepherdr-test"},
+}
+STABLE = {"session": "shepherdr", "port": 7788, "unit": "shepherdr.service", "templates": "", "tmp": "/var/tmp/shepherdr",
+          "home": ""}
+# herdr-core's variables that name a terminal, a socket or a core of the caller's: never carried into a channel's own
+# processes (channel_env), so nothing started for Insiders can reach Stable's core by them.
+STABLE_SESSIONS = ("shepherdr", "default")   # Stable's live herdr-core sessions: never a channel's
+CALLER_VARS = ("HC_SOCKET", "HC_CORE_ID", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET")
+
+# herdr-core's config.toml pinning one socket for every session: the key bare or quoted (TOML's `"socket" = …` is the
+# same key). service/channel.ts coreProblem reads it with the same pattern.
+_PIN = re.compile(r"""^(?:socket|"socket"|'socket')\s*=\s*["']([^"']+)["']""")
+
+
+def pinned_socket(path):
+    """The one socket herdr-core's config at path names for every session (a top-level `socket = "…"`), or None. With
+    it, each session's core listens there: Shepherdr's own core then sits on a socket named after another session
+    (#1507, a synced machine whose config said `…/default/default.sock`), and the Herdr app's default session reaches
+    that same core; a channel's core would be Stable's (shepherdr_task/channel_core.py)."""
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    for ln in lines:
+        ln = ln.strip()
+        if ln.startswith("["):
+            return None
+        m = _PIN.match(ln)
+        if m:
+            return os.path.expanduser(m.group(1))
+    return None
+
+
+class RootRefused(Exception):
+    """A root that can't be used: its marker is missing or names another channel, or SHEPHERDR_ROOT disagrees with
+    the install the code runs from."""
+
+
+def work_home(env=None):
+    """This channel's home folder: where its Everything space's Assistant works, and for a channel the only folder it
+    takes work in (channel.runs_here). Stable's is ~; a channel's is its CHANNELS "home" under ~."""
+    return os.path.join(os.path.expanduser("~"), channel(env)["home"]).rstrip("/") or "/"
+
+
+def own_command(name, env=None):
+    """One of Shepherdr's own commands by its path: under a root its commands folder's (<root>/bin/<name>, None while
+    it isn't there), never looked up on PATH, whose profile may put Stable's ~/.local/bin first; with no root the one
+    on PATH, as before. test/test_repo.py holds it."""
+    r = root(env)
+    if r:
+        p = os.path.join(r, "bin", name)
+        return p if os.path.exists(p) else None
+    return shutil.which(name)
+
+
+def root(env=None):
+    """This process's channel root (SHEPHERDR_ROOT, absolute), or None: Stable, today's places."""
+    env = os.environ if env is None else env
+    r = _abs(env.get(ROOT_VAR))
+    return r.rstrip("/") or "/" if r else None
+
+
+def is_root(env=None):
+    """Under a channel's root: no legacy move, heal or import, no shared agent config, nothing outside the root."""
+    return root(env) is not None
+
+
+def marker(r):
+    """The channel a root's marker names, or None (no marker, unreadable, or a channel not in CHANNELS)."""
+    try:
+        with open(os.path.join(r, MARKER)) as f:
+            name = json.load(f).get("channel")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return name if name in CHANNELS else None
+
+
+def write_marker(r, name):
+    """A root's marker, written in one step; the root is made when missing."""
+    if name not in CHANNELS:
+        raise RootRefused(f"no channel {name!r}")
+    os.makedirs(r, exist_ok=True)
+    tmp = os.path.join(r, MARKER + ".tmp")
+    with open(tmp, "w") as f:
+        json.dump({"channel": name}, f)
+        f.write("\n")
+    os.replace(tmp, os.path.join(r, MARKER))
+
+
+def channel_root(name, home=None):
+    """A channel's fixed root under the home."""
+    return os.path.join(home or os.path.expanduser("~"), CHANNELS[name]["root"])
+
+
+def channel(env=None):
+    """This process's channel's facts: STABLE with no root, else its marker's channel (name included)."""
+    r = root(env)
+    if not r:
+        return dict(STABLE, name="stable", root=None)
+    name = marker(r)
+    if not name:
+        raise RootRefused(f"{r} has no {MARKER}: not a Shepherdr channel's root")
+    return dict(CHANNELS[name], name=name, root=r)
+
+
+def _release_root(here):
+    """The root a file of an installed release sits in (<root>/releases/<commit>/...), or None (a checkout, Stable).
+    A root is known by its marker, or by its install's own files when the marker is gone (choose_root then refuses:
+    a channel's code never runs as Stable)."""
+    parts = os.path.realpath(here).split(os.sep)
+    for i in range(len(parts) - 2, 0, -1):
+        if parts[i] == "releases":
+            r = os.sep.join(parts[:i]) or os.sep
+            if any(os.path.lexists(os.path.join(r, f)) for f in (MARKER, "installed.json", "current")):
+                return r
+    return None
+
+
+def choose_root(argv, env=None, here=None, home=None, allow_missing=False):
+    """The root this process runs under, chosen before anything else (an entry point's first step): code installed
+    under a root takes that root; a checkout given `--channel <name>` takes that channel's fixed root; else
+    SHEPHERDR_ROOT (a test, a checkout) or none. Sets SHEPHERDR_ROOT in env when there is one. Raises RootRefused when
+    the variable disagrees with the install, or the root has no marker (allow_missing: the first install, which writes
+    it)."""
+    env = os.environ if env is None else env
+    given = root(env)
+    mine = _release_root(here) if here else None
+    name = None
+    for i, a in enumerate(argv):
+        if a == "--channel" and i + 1 < len(argv):
+            name = argv[i + 1]
+        elif a.startswith("--channel="):
+            name = a.split("=", 1)[1]
+    if name is not None and name != "stable" and name not in CHANNELS:
+        raise RootRefused(f"no channel {name!r}: it's stable or one of {', '.join(CHANNELS)}")
+    want = mine or (channel_root(name, home) if name in CHANNELS else None)
+    if name == "stable" and (mine or given):
+        raise RootRefused("--channel stable can't run under a channel's root")
+    if want and given and os.path.realpath(given) != os.path.realpath(want):
+        raise RootRefused(f"SHEPHERDR_ROOT is {given}, but this runs for the root {want}: refused")
+    r = want or given
+    if not r:
+        return None
+    if not marker(r) and not (allow_missing and name in CHANNELS and not mine):
+        raise RootRefused(f"{r} has no {MARKER}: not a Shepherdr channel's root")
+    env[ROOT_VAR] = r
+    return r
+
+
+def enter(argv, here, env=None, home=None, allow_missing=False):
+    """An entry point's first step (shepherdr, shepherdr-task): the root chosen (choose_root), then, under a root, the
+    channel's own session and app home as defaults. A session that names Stable's live one is refused: nothing run
+    under a root may reach Stable's core. Returns the root, or None (Stable: nothing changed)."""
+    env = os.environ if env is None else env
+    r = choose_root(argv, env, here=here, home=home, allow_missing=allow_missing)
+    if not r:
+        return None
+    name = marker(r)
+    if not name:   # the first install, which writes the marker: the channel it was given
+        name = next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--channel"), None) or \
+            next(a.split("=", 1)[1] for a in argv if a.startswith("--channel="))
+    c = CHANNELS[name]
+    session = env.get("SHEPHERDR_SESSION") or c["session"]
+    if session in (STABLE["session"], "default"):
+        raise RootRefused(f"SHEPHERDR_SESSION is {session}, Stable's live session: a channel's root runs in its own "
+                          f"({c['session']})")
+    env["SHEPHERDR_SESSION"] = session
+    stable_app = os.path.join(home or os.path.expanduser("~"), ".config", "herdr-app")
+    app = _abs(env.get("HERDR_APP_HOME"))
+    if not app or os.path.realpath(app) == os.path.realpath(stable_app):
+        env["HERDR_APP_HOME"] = os.path.join(r, "herdr-app")
+    return r
+
+
+def places(home=None, env=None):
+    """Where this channel's install, commands, app home, templates and task temp folders are. With no root, today's
+    places exactly (HERDR_APP_HOME and XDG_CONFIG_HOME honoured as today)."""
+    env = os.environ if env is None else env
+    home = home or os.path.expanduser("~")
+    c = channel(env)
+    templates = os.path.join(_abs(env.get("XDG_CONFIG_HOME")) or os.path.join(home, ".config"), "herdr-core", "templates")
+    if not c["root"]:
+        return {"root": None, "channel": "stable", "install": os.path.join(home, ".local", "share", "shepherdr"),
+                "commands": os.path.join(home, ".local", "bin"),
+                "app_home": _abs(env.get("HERDR_APP_HOME")) or os.path.join(home, ".config", "herdr-app"),
+                "templates": templates, "template_prefix": "", "tmp": STABLE["tmp"], "session": STABLE["session"],
+                "port": STABLE["port"], "unit": STABLE["unit"]}
+    r = c["root"]
+    return {"root": r, "channel": c["name"], "install": os.path.join(r, "current"), "releases": os.path.join(r, "releases"),
+            "commands": os.path.join(r, "bin"), "app_home": os.path.join(r, "herdr-app"), "templates": templates,
+            "template_prefix": c["templates"], "tmp": c["tmp"], "session": c["session"], "port": c["port"],
+            "unit": c["unit"]}
+
+
+def channel_env(env=None, home=None):
+    """(set, drop): the variables a channel's own processes run with, and the caller's herdr-core ones they must not
+    inherit. With no root: nothing to set or drop (Stable's processes get today's names)."""
+    env = os.environ if env is None else env
+    if not is_root(env):
+        return {}, ()
+    p = places(home, env)
+    session = env.get("SHEPHERDR_SESSION") or p["session"]   # a test's throwaway session, else the channel's
+    return ({ROOT_VAR: p["root"], "SHEPHERDR_SESSION": session, "HC_SESSION": session,
+             "HERDR_APP_HOME": p["app_home"]}, CALLER_VARS)
+
+
+def worktree_root_problem(setting, env=None):
+    """Why a Worktree folder setting can't be used under a root (it is outside it), or None."""
+    r = root(env)
+    if not r or not setting:
+        return None
+    s = os.path.realpath(os.path.expanduser(setting))
+    rr = os.path.realpath(r)
+    if s == rr or s.startswith(rr.rstrip("/") + "/"):
+        return None
+    return f"the Worktree folder {setting} is outside this channel's root {r}: its worktrees stay under the root"
+
 
 # ---- where ----------------------------------------------------------------------------------
 
@@ -87,12 +318,12 @@ def _abs(p):
 
 
 def roots(home=None, env=None, mac=None):
-    """{config, data, state, cache} for this home. SHEPHERDR_HOME first, then XDG_*, then defaults.
-    A home that isn't the real one (an installer --root, a test) ignores the variables."""
+    """{config, data, state, cache} for this home. A channel's root (SHEPHERDR_ROOT) first, then SHEPHERDR_HOME, then
+    XDG_*, then defaults. A home that isn't the real one (an installer --root, a test) ignores the variables."""
     env = os.environ if env is None else env
     home = home or os.path.expanduser("~")
     mac = sys.platform == "darwin" if mac is None else mac
-    one = _abs(env.get("SHEPHERDR_HOME"))
+    one = root(env) or _abs(env.get("SHEPHERDR_HOME"))
     if one:
         return {k: os.path.join(one, k) for k in ("config", "data", "state", "cache")}
     x = lambda var, *dflt: os.path.join(_abs(env.get(var)) or os.path.join(home, *dflt), "shepherdr")
@@ -146,6 +377,8 @@ class Where:
         LAYOUT names no number (#530: a throwaway root never falls back to the person's ~/.herdr, artifacts included).
         A move that couldn't finish there writes LAYOUT 1 (hold_old), which keeps ~/.herdr until it does. A rollback
         still sends everything back to ~/.herdr (an older Shepherdr knows no other place)."""
+        if is_root(self.env):
+            return True   # a channel's root has no old data: never ~/.herdr (dmalis/shepherdr#848)
         own = bool(_abs(self.env.get("SHEPHERDR_HOME"))) and self.layout_said() is None
         return (self.migrated or own) and not self.rolled_back()
 
@@ -163,13 +396,15 @@ class Where:
     def worktrees(self, setting=None):
         """Where new task worktrees go: the setting's folder (Settings > Tasks > Worktree folder), else
         the data folder's worktrees/ once on the new paths, else the old ~/.herdr/worktrees."""
-        if setting:
+        if setting and not worktree_root_problem(setting, self.env):
             return os.path.expanduser(setting)
         return os.path.join(self.roots["data"], "worktrees") if self.on_new else os.path.join(self.home, LEGACY_WORKTREES)
 
     def worktree_roots(self, setting=None):
         """Every root task worktrees may be in (the old one drains as its tasks finish)."""
-        out = [self.worktrees(setting), os.path.join(self.roots["data"], "worktrees"), os.path.join(self.home, LEGACY_WORKTREES)]
+        out = [self.worktrees(setting), os.path.join(self.roots["data"], "worktrees")]
+        if not is_root(self.env):
+            out.append(os.path.join(self.home, LEGACY_WORKTREES))
         return list(dict.fromkeys(out))
 
 
@@ -187,13 +422,14 @@ def path(kind):
 # the new path once that machine is migrated, else its old one.
 def _sh():
     var = lambda k: "SHEP_" + k.upper().replace("-", "_")
-    lines = ['if [ -n "${SHEPHERDR_HOME:-}" ]; then SHEP_CONFIG="$SHEPHERDR_HOME/config"; SHEP_DATA="$SHEPHERDR_HOME/data"; '
-             'SHEP_STATE="$SHEPHERDR_HOME/state"; else SHEP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/shepherdr"; '
+    lines = ['shep_one="${SHEPHERDR_ROOT:-${SHEPHERDR_HOME:-}}"',   # a channel's root first (#848)
+             'if [ -n "$shep_one" ]; then SHEP_CONFIG="$shep_one/config"; SHEP_DATA="$shep_one/data"; '
+             'SHEP_STATE="$shep_one/state"; else SHEP_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/shepherdr"; '
              'SHEP_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/shepherdr"; SHEP_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/shepherdr"; fi',
              # SHEPHERDR_HOME: its own root's paths while LAYOUT names no number (Where.on_new)
-             f'if {{ [ "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | cut -c1)" = "{LAYOUT}" ] || {{ [ -n "${{SHEPHERDR_HOME:-}}" ] '
+             f'if [ -n "${{SHEPHERDR_ROOT:-}}" ] || {{ {{ [ "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | cut -c1)" = "{LAYOUT}" ] || {{ [ -n "$shep_one" ] '
              '&& [ -z "$(cat "$SHEP_DATA/LAYOUT" 2>/dev/null | tr -dc 0-9)" ]; }; } '
-             f'&& [ ! -e "$HOME/{LEGACY}/{ROLLBACK}" ]; then',
+             f'&& [ ! -e "$HOME/{LEGACY}/{ROLLBACK}" ]; }}; then',
              " ".join(f'{var(k)}="$SHEP_{b.upper()}/{rel}";' for k, (_, b, rel, _, _) in KINDS.items()),
              "else", " ".join(f'{var(k)}="$HOME/{old}";' for k, (old, _, _, _, _) in KINDS.items()), "fi",
              # a throwaway's own settings file (SHEPHERDR_TASK_SETTINGS), never the real one its HOME names (core/paths.js)
@@ -212,7 +448,8 @@ def _py():
 def SHEP(rel, _t={table!r}):
     H, E = os.path.expanduser("~"), os.environ
     a = lambda v: E.get(v) if (E.get(v) or "").startswith("/") else None
-    one = a("SHEPHERDR_HOME")
+    root = a("SHEPHERDR_ROOT")
+    one = root or a("SHEPHERDR_HOME")
     R = dict((k, os.path.join(one, k)) for k in ("config", "data", "state")) if one else {{
         "config": os.path.join(a("XDG_CONFIG_HOME") or os.path.join(H, ".config"), "shepherdr"),
         "data": os.path.join(a("XDG_DATA_HOME") or os.path.join(H, ".local", "share"), "shepherdr"),
@@ -223,7 +460,7 @@ def SHEP(rel, _t={table!r}):
         n = int(w[0]) if w else None
     except (OSError, ValueError):
         n = None
-    if ((one and n is None) or (n or 0) >= {LAYOUT}) and not os.path.lexists(os.path.join(H, "{LEGACY}", "{ROLLBACK}")):
+    if root or ((one and n is None) or (n or 0) >= {LAYOUT}) and not os.path.lexists(os.path.join(H, "{LEGACY}", "{ROLLBACK}")):
         for old, (base, new) in _t.items():
             if rel == old or rel.startswith(old + "/"):
                 return os.path.join(R[base], new + rel[len(old):])
@@ -652,6 +889,12 @@ def migrate(home=None, env=None, mac=None, dry=False, force=False, wait=30, agai
     w = Where(home, env, mac)
     out = {"state": "done", "moved": {}, "notes": [], "roots": w.roots}
     n = w.layout()
+    if is_root(w.env) and n <= LAYOUT:
+        # a channel's root has no old data: its folders are made on the new layout, ~/.herdr never touched (#848)
+        if not dry and n < LAYOUT:
+            _fresh_root(w)
+            out["state"] = "migrated"
+        return out
     if n > LAYOUT:
         out["state"] = "newer"
         out["notes"].append(f"this machine's data is on layout {n}, newer than this Shepherdr knows ({LAYOUT}): update Shepherdr")
@@ -713,12 +956,27 @@ def migrate(home=None, env=None, mac=None, dry=False, force=False, wait=30, agai
     return out
 
 
+def _fresh_root(w):
+    """A channel root's folders, on this layout from the start: nothing moved, nothing linked, no ~/.herdr."""
+    for r in w.roots.values():
+        os.makedirs(r, exist_ok=True)
+    for k, (_old, _base, _rel, kind, _big) in KINDS.items():
+        os.makedirs(w.new(k) if kind == "dir" else os.path.dirname(w.new(k)), exist_ok=True)
+    _private(w)
+    _cache_tag(w)
+    os.makedirs(os.path.join(w.roots["data"], "worktrees"), exist_ok=True)
+    tmp = w.layout_file + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(f"{LAYOUT}\n")
+    os.replace(tmp, w.layout_file)
+
+
 def hold_old(w):
     """Under a SHEPHERDR_HOME root whose LAYOUT names no number (where every reader takes the new paths: Where.on_new),
     writes LAYOUT 1 before a move that may not finish, so the data stays found in ~/.herdr until the move writes 2. Only
     where there's no LAYOUT file yet (never over a 2 a finished move wrote); any reader, old or new, reads 1 as the old
     paths."""
-    if not _abs(w.env.get("SHEPHERDR_HOME")) or os.path.lexists(w.layout_file):
+    if is_root(w.env) or not _abs(w.env.get("SHEPHERDR_HOME")) or os.path.lexists(w.layout_file):
         return
     try:
         os.makedirs(os.path.dirname(w.layout_file), exist_ok=True)
@@ -753,7 +1011,7 @@ def heal(w=None):
     back. A file is taken when it is newer than the new one (else set aside); a folder's entries move
     in one by one (on a clash the newer stays, the other is set aside). Returns what it took."""
     w = w or Where()
-    if not w.migrated:
+    if is_root(w.env) or not w.migrated:
         return []
     took = []
     cleaned = bool(_journal(w).get("cleaned"))
@@ -778,7 +1036,7 @@ def heal_back(w=None):
     """Rolled back: a window or service that still had the new paths for a moment wrote there; that is taken back to
     the old place (the newer of each wins), so nothing written just after a rollback is hidden."""
     w = w or Where()
-    if not w.rolled_back():
+    if is_root(w.env) or not w.rolled_back():
         return []
     took = []
     for k in KINDS:
@@ -815,6 +1073,8 @@ def rollback(home=None, env=None, mac=None, wait=30):
     layout first, so readers switch to the old paths (still links) before anything moves."""
     w = Where(home, env, mac)
     out = {"state": "rolled-back", "moved": {}, "notes": []}
+    if is_root(w.env):
+        return {"state": "refused", "moved": {}, "notes": ["a channel's root has no old layout to roll back to"]}
     with _Lock(w, wait):
         os.makedirs(w.legacy, exist_ok=True)
         with open(os.path.join(w.legacy, ROLLBACK), "w") as f:
@@ -864,6 +1124,8 @@ def rollback(home=None, env=None, mac=None, wait=30):
 def cleanup_legacy(home=None, env=None, mac=None):
     """The old paths' links removed (and copies kept from another disk). Only on the person's word."""
     w = Where(home, env, mac)
+    if is_root(w.env):
+        return ["a channel's root has no old paths: nothing to clean up"]
     if not w.migrated:
         return ["not on the new layout: nothing to clean up"]
     gone = []
@@ -920,6 +1182,8 @@ def ensure(quiet=True):
     fails the command: on any problem it stays on the old paths and `shepherdr doctor` says why."""
     if os.environ.get("SHEPHERDR_TASK_STORE") or os.environ.get("SHEPHERDR_NO_MIGRATE") or os.environ.get("SHEPHERDR_TASK_SETTINGS"):
         return None
+    if is_root():
+        return "newer" if Where().layout() > LAYOUT else None   # a channel's root: no move or heal (#848)
     try:
         w = Where()
         n = w.layout()

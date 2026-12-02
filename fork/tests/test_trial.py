@@ -635,7 +635,8 @@ class Pins(unittest.TestCase):
         # service/jobs.ts: shepherdr-task from the app home first; service/artifacts.ts: $SHEPHERDR_HERDR_ARTIFACT first.
         # Changed, the candidate's service would run the installed helpers (the trial's end check says so too).
         jobs = self.source("service", "jobs.ts")
-        self.assertIn('for (const p of [join(appHome(), inApp), join(HOME, ".local", "bin", name)])', jobs)
+        self.assertIn('command(name, [join(appHome(), inApp), join(HOME, ".local", "bin", name)])', jobs)
+        self.assertIn("return stable.find(existsSync) ?? name;", self.source("service", "paths.ts"))
         self.assertIn('tool("shepherdr-task", "mods/tasks/bin/shepherdr-task")', jobs)
         self.assertIn("process.env.HERDR_APP_HOME || REAL_APP", self.source("service", "paths.ts"))
         self.assertIn("export const tool = () => process.env.SHEPHERDR_HERDR_ARTIFACT\n",
@@ -667,7 +668,8 @@ class Pins(unittest.TestCase):
             self.assertIn(f'os.environ.get("{name}")', base, name)
         self.assertIn('os.environ.get("SHEPHERDR_TASK_SETTINGS")', self.source("mods", "tasks", "bin", "shepherdr_task",
                                                                            "settings.py"))
-        self.assertIn("process.env.SHEPHERDR_FROM_SESSION", self.source("service", "model.ts"))
+        self.assertIn("legacySession(CHANNEL.root, process.env)", self.source("service", "model.ts"))
+        self.assertIn("env.SHEPHERDR_FROM_SESSION", self.source("service", "channel.ts"))
         self.assertIn("process.env.SHEPHERDR_SESSION", self.source("service", "session.ts"))
         self.assertIn("process.env.SHEPHERDR_PORT", self.source("service", "paths.ts"))
 

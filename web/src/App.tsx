@@ -89,7 +89,9 @@ function ChatColumn({ snap }: { snap: Snapshot }) {
   const down = placeDown(snap, thread.place)
   const Body = registry.chatBody.find((b) => b.when(ui, thread))?.View
   const Messages = registry.views.messages
-  const Box = registry.views.box
+  // dmalis/shepherdr#848: a plugin's line in the box's place (another channel's project)
+  const Instead = registry.boxInstead.find((b) => b.when(snap, thread))?.View
+  const Box = Instead ? undefined : registry.views.box
   const Top = thread.task ? registry.views.taskTop : undefined
   const drawer = registry.drawer.find((d) => d.when(ui, thread))
   return (
@@ -112,6 +114,7 @@ function ChatColumn({ snap }: { snap: Snapshot }) {
       <div className="foot">
         {registry.aboveBox.filter((a) => !down || a.whenDown).map((a, i) => <a.View key={i} thread={thread} />)}
         {!down && !Body && Box && <Box thread={thread} placeholder={placeholderOf(snap, thread)} />}
+        {!down && !Body && Instead && <Instead thread={thread} />}
       </div>
       {drawer && (
         <>

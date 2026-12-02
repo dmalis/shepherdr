@@ -9,7 +9,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, watch, realpathSync, statSync } from "node:fs";
 import { join, extname, sep } from "node:path";
-import { HOME, where } from "./paths.ts";
+import { HOME, where, command } from "./paths.ts";
 import { SH } from "../core/paths.js";
 import type { Hub } from "./hub.ts";
 import { served } from "./media.ts";
@@ -41,8 +41,7 @@ const ID = /^\w[\w.-]{0,119}$/;
 
 /** shepherdr-artifact: $SHEPHERDR_HERDR_ARTIFACT (tests), the installed one, else the PATH's */
 export const tool = () => process.env.SHEPHERDR_HERDR_ARTIFACT
-  || [join(HOME, ".local", "bin", "shepherdr-artifact"), join(HOME, ".local", "share", "shepherdr", "mods", "artifacts", "bin", "shepherdr-artifact")].find(existsSync)
-  || "shepherdr-artifact";
+  || command("shepherdr-artifact", [join(HOME, ".local", "bin", "shepherdr-artifact"), join(HOME, ".local", "share", "shepherdr", "mods", "artifacts", "bin", "shepherdr-artifact")]);
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",

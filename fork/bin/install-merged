@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fork/bin/install-merged --run <key> --folder <space> [--from finish]: an "Install each merge" run's mechanical
+"""fork/bin/install-merged --run <key> --folder <space> [--channel insiders] [--from finish]: an "Install each merge" run's mechanical
 path, walked by a script (fork/sync/walk.py; the upstream-sync skill's "Install merged"). Prints one JSON line:
 outcome done (run its `before`, then its `command`), again (run its `command`), or agent (follow `do`, then `then`)."""
 import os

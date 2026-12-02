@@ -14,6 +14,7 @@ the rest. [`web/plugins.json`](../web/plugins.json) is the list, in order.
 | alerts | always on | Push alerts, one choice per device | |
 | inbox | always on | The bell in the list's top row: every alert of the last 7 days, read on one device and so on all; and Settings › Notifications' check of this device and the list of the others | |
 | analytics | always on | Settings › Personal analytics, kept only on your machines ([analytics.md](analytics.md)); its own switch turns recording off | |
+| channel | always on | Which Shepherdr this is (fork #848, fork/specs/channels.md): a channel other than Stable names itself in a neutral chip in the chat's and task's header ("Insiders"), its tab and installed app ("Shepherdr Insiders") and Settings › About ("Channel"); a space whose project runs on the other channel has "This project runs on Stable" in its message box's place. Stable shows nothing new | |
 | installed | always on | The installed app: the icon's shortcuts (Everything, Needs you, New task) and links opened in it reach the open window, the headers in a desktop window's title bar, a phone's safe areas on every screen (fork #34) | |
 | whatsnew | always on | What's new under Settings › About: what changed in each version, read at build time, and the toast after an update saying what it brought (fork #70) | |
 | typing | always on | While a phone's keyboard is up the chat gets the room: the bottom tabs and their home-bar band step aside, the header keeps one line, a note on top waits; the message box is one row (+, the text, send; the model line back when the keyboard closes) and suggested replies step aside once you type; all back as the keyboard closes (fork #86, #105) | |
@@ -87,6 +88,8 @@ Settings › Plugins has the switches. They are kept as `everywhere.plugins_off`
 | `messageQuick` | First in the quick bar a tap or a mouse over a message shows (add a reaction) |
 | `chatCards`, `chatTail`, `chatBody` | Cards put in a chat from a task's status, what follows the messages, what takes the chat's place |
 | `aboveBox`, `boxButtons`, `drawer` | Above the message box, inside its bar, and under the column |
+| `boxInstead` | In the message box's place, when it matches (channel: another channel's project) |
+| `aboutRows` | Rows of Settings › About after its version rows (channel: Channel) |
 | `sideHead`, `middle`, `overlays`, `topBars` | The list's top row, the whole middle column, whole-screen layers, thin lines at the top |
 | `settings` | Sections of the settings window, for everything, a space, or both |
 | `commands` | What the palette lists and the shortcuts run: each with its default keys ([shortcuts.md](shortcuts.md)) |

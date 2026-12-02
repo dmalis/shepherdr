@@ -291,7 +291,7 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
     Must fix level, every earlier round's own words with its worker's answer to them, and the verdict contract (its
     risk line, then its verdict line). last: the round this reviewer reads on from, when not the newest (#730: one
     of several reads on from the last commit it judged itself, review_slots.judged_last; None: the whole change)."""
-    from .settings import TEMPLATES
+    from .settings import template_file
     from . import review_since
     base = t.get("base") or "main"
     last = last_round(t, wt, sha, final) if last == "round" else last
@@ -301,7 +301,7 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
              "(dmalis/shepherdr#5)" if final else f"round {round_no} of {rounds}")
     parts = [f"Review {launch} of {s.name(t)} at commit {sha}.",
              f"You review this task's change with fresh eyes, read-only: {which}. Your instructions are "
-             f"in {os.path.join(TEMPLATES, 'reviewer.md')}: read them first. Must fix: {must_words(s, t)}.",
+             f"in {template_file('reviewer')}: read them first. Must fix: {must_words(s, t)}.",
              "The brief, word for word:\n" + cut((t.get("prompt") or "").strip() or t.get("title") or "", BRIEF_MAX)]
     what = (f"What to review: commit {sha} in {wt}. Read it by its sha (`git -C {wt} show {sha}:<path>`), never the working "
             f"files: your worker may go on working there. To run a check on it, unpack that commit into a new folder of your "

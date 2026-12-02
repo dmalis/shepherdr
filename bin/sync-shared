@@ -3,7 +3,8 @@
 
 The helpers that go to other machines as one file each (shepherdr-secret, shepherdr-artifact) carry a block of
 Shepherdr's paths between "# ---- SHEP:" and "# ---- end SHEP ----": the source is
-mods/tasks/bin/shepherdr_task/layout.py's PY, written in here. Edit layout.py, never a block, then run this.
+mods/tasks/bin/shepherdr_task/layout.py's PY (Python helpers) or SH (shepherdr-browser, a shell script), written in
+here. Edit layout.py, never a block, then run this.
 
   bin/sync-shared            write the block into each helper
   bin/sync-shared --check    change nothing; exit 1 if a block differs from layout.py's PY (or is missing)
@@ -14,7 +15,7 @@ import os, sys
 
 HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 LAYOUT = os.path.join("mods", "tasks", "bin", "shepherdr_task", "layout.py")
-SHEP_BLOCKS = ["bin/shepherdr-secret", "mods/artifacts/bin/shepherdr-artifact"]
+SHEP_BLOCKS = {"bin/shepherdr-secret": "PY", "mods/artifacts/bin/shepherdr-artifact": "PY", "bin/shepherdr-browser": "SH"}
 
 
 def read(path):
@@ -40,11 +41,12 @@ def shep_blocks(check):
         spec = importlib.util.spec_from_file_location("shep_layout", os.path.join(HOME, LAYOUT))
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        want = mod.PY
+        wants = {"PY": mod.PY, "SH": mod.SH}
     except (OSError, ImportError, SyntaxError, AttributeError) as e:
         return [f"{LAYOUT}: {e}"], []
     bad, made = [], []
-    for rel in SHEP_BLOCKS:
+    for rel, which in SHEP_BLOCKS.items():
+        want = wants[which]
         path = os.path.join(HOME, rel)
         text = (read(path) or b"").decode()
         if not text:
@@ -59,7 +61,7 @@ def shep_blocks(check):
         if text[a:b] == want.lstrip("\n"):
             continue
         if check:
-            bad.append(f"{rel}'s SHEP block differs from layout.py's PY")
+            bad.append(f"{rel}'s SHEP block differs from layout.py's {which}")
         else:
             mode = os.stat(path).st_mode
             write(path, (text[:a] + want.lstrip("\n") + text[b:]).encode())

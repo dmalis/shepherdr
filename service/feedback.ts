@@ -11,7 +11,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { FeedbackList, FeedbackMatch, FeedbackRow } from "../web/shared/types.ts";
-import { where } from "./paths.ts";
+import { taskCommand, where } from "./paths.ts";
 import { pluginOn } from "./next.ts";
 import { readSettings } from "./settings.ts";
 import { spawn } from "./spawn.ts";
@@ -40,7 +40,7 @@ export const herdrTask: Runner = async (args) => {
   const env = { ...process.env };
   delete env.HC_TERMINAL_ID;
   delete env.HC_TERMINAL_SOCKET;
-  const p = spawn([process.env.SHEPHERDR_HERDR_TASK || "shepherdr-task", "feedback", ...args], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const p = spawn([taskCommand(), "feedback", ...args], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   // --track reads one issue after another on GitHub: it may take longer (each one read is kept as it goes)
   const kill = setTimeout(() => p.kill(), args.includes("--track") ? 300_000 : 20_000);
   try {

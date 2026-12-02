@@ -158,10 +158,15 @@ export interface Registry {
   /** above the message box, in the middle by default. whenDown: shown too while its space's machine can't be reached
    *  (no box then): what it shows stays true without the link (dmalis/shepherdr#592: the open questions) */
   aboveBox: { order: number; inPane?: boolean; whenDown?: boolean; View: FC<{ thread: Thread }> }[]
+  /** takes the message box's place in a thread `when` it matches (channel: "This project runs on Stable",
+   *  dmalis/shepherdr#848) */
+  boxInstead: { when: (snap: Snapshot | null, thread: Thread) => boolean | string | undefined; View: FC<{ thread: Thread }> }[]
   /** in the message box's bar, before its right end (none today: the voice plugin fills views.boxEnd) */
   boxButtons: { order: number; View: FC<{ thread: Thread; setText: SetText }> }[]
   /** under a column, below its message box (your own terminal) */
   drawer: { when: (ui: UI, thread: Thread) => boolean; View: FC<{ thread: Thread }> }[]
+  /** rows of Settings › About, after its version rows (channel: "Channel", dmalis/shepherdr#848) */
+  aboutRows: FC[]
   /** the list's brand row, before Search */
   sideHead: FC[]
   /** takes the whole middle column (an artifact expanded to the middle); `follows`: a page scoped to the selected space
@@ -191,7 +196,7 @@ export interface Registry {
 export const registry: Registry = {
   views: {},
   header: [], taskHeader: [], panes: [], bar: [], spaceMenu: [], taskMenu: [], messageParts: [], messageEdge: [], messageQuick: [],
-  messageMenu: [], chatCards: [], chatTail: [], chatBody: [], aboveBox: [], boxButtons: [], drawer: [], sideHead: [], overlays: [], topBars: [], settings: [],
+  messageMenu: [], chatCards: [], chatTail: [], chatBody: [], aboveBox: [], boxInstead: [], boxButtons: [], drawer: [], sideHead: [], aboutRows: [], overlays: [], topBars: [], settings: [],
   keys: [], commands: [], voiceWake: null, afterUpdate: null, middle: [], failAct: null, tasksTop: [],
 }
 

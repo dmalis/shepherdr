@@ -10,7 +10,7 @@
 import { existsSync, readFileSync, statSync, watch } from "node:fs";
 import { CONFIRM_SH, putSh, saveOrThrow } from "./saves.ts";
 import { basename, dirname, join } from "node:path";
-import { HOME, settingsFile, throwaway, where, writableSettings } from "./paths.ts";
+import { HOME, settingsFile, throwaway, where, writableSettings, templateName } from "./paths.ts";
 import { BACKUP_SH, pushRefused, writeSettingsFile } from "./settings-safe.ts";
 import * as C from "../core/settings.js";
 import { compactOf } from "../core/agents.js";
@@ -422,7 +422,7 @@ export class Settings {
   template(role: string, text?: string) {
     const r = ROLES.find((x) => x.id === role);
     if (!r) throw new Error("Not a role.");
-    const file = join(TEMPLATES, r.file);
+    const file = join(TEMPLATES, templateName(r.file.replace(/\.md$/, "")) + ".md");   // #848: the channel's own
     if (text === undefined) { try { return readFileSync(file, "utf8"); } catch { return ""; } }
     saveOrThrow("templates", "Instructions", file, text); // dmalis/shepherdr#599: confirmed on disk
     return text;

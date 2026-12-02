@@ -26,6 +26,23 @@ device check as "not seen on a device yet". It prints one JSON line, by `outcome
 Only an `agent` outcome needs the steps below; a run that ends `done` needs nothing else. Never move on from an
 `agent` outcome without its `do`.
 
+**Which Shepherdr it installs.** Once Insiders exists (fork/specs/channels.md, "The switch-over"), the schedule
+installs only Insiders: every call above and below takes `--channel insiders` (`fork/bin/install-merged`,
+`fork/bin/install-check`, each `fork/bin/sync` step), and the script carries it into the commands it prints. Stable
+stays on its install tag and is never updated by a run. With `--channel insiders`:
+- The state is Insiders' own, in its root: its baseline is the commit of its healthy release (none before its first
+  install, which installs main's tip), and its holds, quarantine and tags are its own.
+- `install` clones the fork into Insiders' root the first time, checks the candidate out there and asks the
+  candidate's own runner (`update-shepherdr <run> --channel insiders --source <it>`). A `held` with kind
+  `permission` means the person hasn't allowed this schedule for Insiders: they run `shepherdr insiders allow
+  "Install each merge"` themselves; hold it ([Held](#held)) and never run that command for them.
+- `health` reads the runner's outcome, `current` naming the candidate's release that passed its activation (its
+  service answered as Insiders on its port), and Insiders' `shepherdr doctor`.
+- `rollback` asks again for the last healthy release (its installer already points `current` back when the
+  activation fails). A first install that failed has nothing to go back to: the candidate is quarantined and the
+  next merge installs again.
+- Never stop, restart or reinstall Insiders by hand: `shepherdr-insiders` is a live session, as `shepherdr` is.
+
 ## Calling fork/bin/sync
 
 - Run it from this run's worktree. Every subcommand except `public-check` and `held` takes `--run <this task's key>

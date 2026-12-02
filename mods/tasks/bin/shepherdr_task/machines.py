@@ -734,8 +734,20 @@ def relink_stale(dry=False):
     return rows
 
 
+def channel_refuses():
+    """dmalis/shepherdr#848: a channel's root links no other machine in phase 1 (its core links none): adding one,
+    `--on`, a sync or a move there is refused in words. None on Stable."""
+    from . import layout
+    if not layout.is_root():
+        return None
+    return f"Shepherdr {layout.channel()['name'].capitalize()} works on this computer only: no other machines."
+
+
 def cmd_machines(args):
     from .output import say
+    no = channel_refuses()
+    if no:
+        raise Fail(no)
     if args.machines == "adopt":
         rows = adopt(getattr(args, "dry_run", False))
         words = {"added": "added", "here": "already here", "would-add": "would be added", "failed": "couldn't be added",
@@ -1031,6 +1043,8 @@ def _reach_cache():
 def probe(depth=REACH_DEPTH, timeout=90, relink=False):
     """The reach map from this machine, hops and all, checked now. relink: every machine on the way first makes
     its unreachable links try again now (#1104), each for at most RELINK_S."""
+    if channel_refuses():   # dmalis/shepherdr#848: a channel's root contacts no other machine, not even by a hop
+        depth, relink = 0, False
     boot = "import sys; S = sys.stdin.read(); exec(S)"
     r = subprocess.run([sys.executable, "-c", boot, json.dumps({"depth": depth, "seen": [], "timeout": timeout, "relink": RELINK_S if relink else None})], input=PROBE,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout + 60)

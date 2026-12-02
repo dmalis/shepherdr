@@ -651,7 +651,8 @@ export const PERSON_ASKS: PersonAsk[] = [
 ]
 const personAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: PERSON_ASKS })
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'landing' = 'normal'): Snapshot {
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'landing' | 'insiders' = 'normal'): Snapshot {
+  if (mode === 'insiders') return insidersDay(snapshot('normal'))  // dmalis/shepherdr#848
   if (mode === 'landing') return landingDay(snapshot('normal'))  // dmalis/shepherdr#799
   if (mode === 'personask') return personAskDay(snapshot('normal'))  // dmalis/shepherdr#756
   if (mode === 'pins' || mode === 'pinstop') return pinsDay(snapshot('normal'), mode === 'pinstop')
@@ -962,4 +963,10 @@ export function foldersOf(machine: string, path: string) {
     if (tree[up]?.includes(`${name}*`)) repo = tilde(d)
   }
   return { path: tilde(abs), exists: !!kids, dir: !!kids, repo, entries }
+}
+
+/** dmalis/shepherdr#848, `?case=insiders`: the day as Shepherdr Insiders shows it: its chip, its name, and #shop (a
+ *  project that runs on Stable) with "This project runs on Stable" in its message box's place */
+function insidersDay(snap: Snapshot): Snapshot {
+  return { ...snap, channel: { name: 'insiders', label: 'Insiders' }, places: snap.places.map((p) => (p.id === P.shop ? { ...p, elsewhere: 'Stable' } : p)) }
 }

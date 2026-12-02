@@ -1,0 +1,42 @@
+{
+  "issue": 848,
+  "name": "Stable and Insiders, phase 1",
+  "umbrella": 850,
+  "files": [
+    "fork/specs/channels.md",
+    "mods/tasks/bin/shepherdr_task/layout.py",
+    "mods/tasks/bin/shepherdr_task/channel.py",
+    "mods/tasks/bin/shepherdr_task/channel_core.py",
+    "mods/tasks/bin/shepherdr_task/channel_install.py",
+    "mods/tasks/bin/shepherdr_task/channel_run.py",
+    "mods/tasks/bin/shepherdr_task/machines.py",
+    "core/paths.js",
+    "service/paths.ts",
+    "service/channel.ts",
+    "service/static.ts",
+    "web/shared/channel.ts",
+    "web/plugins/channel/client.tsx",
+    "web/plugins/channel/channel.css",
+    "fork/sync/channel.py",
+    "fork/sync/state.py",
+    "fork/sync/install.py",
+    ".agents/skills/upstream-sync/SKILL.md",
+    "mods/tasks/bin/shepherdr_task/caller.py",
+    "bin/shepherdr",
+    "bin/shepherdr-desktop",
+    "service/hub.ts",
+    "service/model.ts",
+    "service/actions.ts",
+    "mods/tasks/bin/shepherdr_task/scheduler.py"
+  ],
+  "tests": [
+    "test/test_channel.py",
+    "test/test_channel_install.py",
+    "test/test_layout.py",
+    "test/test_repo.py",
+    "test/test_reach.py",
+    "service/channel-app.test.ts",
+    "web/plugins/channel/channel.test.tsx",
+    "fork/tests/test_install.py"
+  ]
+}

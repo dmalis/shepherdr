@@ -839,6 +839,9 @@ def space_folders(c):
 
 def migrate(home=None, state=None, dry=False, hc=True, cli=True, env=None, session=None, store=None):
     """The move, as far as it can go now. -> {changed: [...], left: [...], waiting: n (agents started before it)}."""
+    from .layout import is_root
+    if is_root():   # a channel's root has no old names (dmalis/shepherdr#848)
+        return {"changed": [], "left": [], "waiting": 0}
     c = Ctx(home, state, dry, hc, cli, session, env, store)
     terminals = _terminals(c)
     waiting = old_agents(c, terminals)
@@ -906,7 +909,8 @@ def _old_bins(c):
 def ensure(home=None, first_only=False, every_s=60):
     """shepherdr-task's start (first_only: only when this machine never ran it) and the scheduler's round (at most once
     a minute while anything may be left): the move. Never in a test's world, never fails the command."""
-    if test_world():
+    from .layout import is_root
+    if test_world() or is_root():   # a channel's root has no old names (dmalis/shepherdr#848)
         return None
     try:
         c = Ctx(home, hc=False, cli=False)
@@ -992,7 +996,8 @@ def leftovers(home=None, state=None, hc=True, cli=True, env=None, session=None, 
 
 def agents_pass(home=None):
     """Each agent started with the old names, restarted on its own conversation once idle, with NOTE. -> [lines]."""
-    if test_world():
+    from .layout import is_root
+    if test_world() or is_root():   # a channel's root has no old names (dmalis/shepherdr#848)
         return []
     try:
         with open(os.path.join(Ctx(home, hc=False, cli=False).state, "rename.json")) as f:

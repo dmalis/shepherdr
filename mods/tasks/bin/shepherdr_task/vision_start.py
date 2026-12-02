@@ -248,9 +248,9 @@ MCP_WRAP = 'w=$(shepherdr-mcp --wrap -- "$@" 2>/dev/null) && [ -n "$w" ] && eval
 
 def template_command(name):
     """(the template's text, its `command:` line's command without a leading exec, the end of its head), or None."""
-    from .settings import TEMPLATES
+    from .settings import template_file
     try:
-        with open(os.path.join(TEMPLATES, f"{name}.md"), encoding="utf-8") as f:
+        with open(template_file(name), encoding="utf-8") as f:
             src = f.read()
     except OSError:
         return None
@@ -267,20 +267,20 @@ def stock_start(name, cwd):
     Claude Code's or the copy can't be written: that start keeps the session note's way."""
     from .guard import GUARD_SH
     from .launch import CLEAN_ENV
-    from .settings import TEMPLATES
+    from .settings import TEMPLATE_PREFIX, TEMPLATES, template_name
     try:
         got = template_command(name)
         if not got or os.path.basename(got[1].split()[0]) != "claude":
-            return name, lambda: None
+            return template_name(name), lambda: None
         src, own, end = got
-        one = f"shepherdr-{name}-{int(time.time() * 1000):x}"
+        one = f"{TEMPLATE_PREFIX or 'shepherdr-'}{name}-{int(time.time() * 1000):x}"
         p = os.path.join(TEMPLATES, f"{one}.md")
         with open(p, "w", encoding="utf-8") as f:
             f.write(f"---\nname: {one}\ndescription: A one-off {name} start (shepherdr-task), removed after use.\n"
                     f"command: {CLEAN_ENV} {AGENT_PATH} {GUARD_SH} set -- {own}; {MCP_WRAP} {ASSISTANT_SH} exec \"$@\"\n"
                     f"---\n{src[end:]}")
     except (OSError, IndexError):
-        return name, lambda: None
+        return template_name(name), lambda: None
 
     def done():
         try:

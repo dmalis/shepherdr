@@ -1,6 +1,7 @@
 // The Project vision plugin (dmalis/shepherdr#581): what Settings shows of one repo's vision file (its path, where
 // that comes from and its state) and, on Read, its text; and the copy a task kept from its start. shepherdr-task reads them
 // on the repo's own machine (`shepherdr-task vision --json`, mods/tasks/bin/shepherdr_task/vision.py). Read only, on demand.
+import { taskCommand } from "./paths.ts";
 import { spawn } from "./spawn.ts";
 import { answer, type Exec, missing, older, THERE } from "./feedback-machines.ts";
 import type { VisionLook } from "../web/shared/vision.ts";
@@ -69,7 +70,7 @@ export async function visionLook(folder: string, machine: string | null, opts: {
   } else {
     // a look moves no data here either: shepherdr-task's own runs do that (layout.py ensure); the agent picked in each
     // space's chat goes with it (dmalis/shepherdr#620: the Assistant it starts decides how it gets the vision)
-    const p = run([process.env.SHEPHERDR_HERDR_TASK || "shepherdr-task", ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore",
+    const p = run([taskCommand(), ...args], { stdout: "pipe", stderr: "pipe", stdin: "ignore",
       env: { ...process.env, SHEPHERDR_NO_MIGRATE: "1", ...(opts.picks ? { SHEPHERDR_CHAT_PICKS: JSON.stringify(opts.picks) } : {}) } });
     const [stdout, stderr] = await Promise.all([new Response(p.stdout as ReadableStream).text(), new Response(p.stderr as ReadableStream).text()]);
     r = { code: await p.exited, stdout, stderr };

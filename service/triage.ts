@@ -12,7 +12,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { saveOrThrow } from "./saves.ts";
 import { join } from "node:path";
-import { where } from "./paths.ts";
+import { taskCommand, where } from "./paths.ts";
 import { pluginOn } from "./next.ts";
 import { readSettings } from "./settings.ts";
 import { spawn } from "./spawn.ts";
@@ -448,7 +448,7 @@ export const triageRun: Run = async (args) => {
   const env = { ...process.env };
   delete env.HC_TERMINAL_ID;
   delete env.HC_TERMINAL_SOCKET;
-  const p = spawn([process.env.SHEPHERDR_HERDR_TASK || "shepherdr-task", ...args], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+  const p = spawn([taskCommand(), ...args], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const kill = setTimeout(() => p.kill(), 300_000);
   try {
     const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);

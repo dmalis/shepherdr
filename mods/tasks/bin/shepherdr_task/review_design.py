@@ -33,12 +33,12 @@ def records(t):
 def prompt_for(s, t, wt, sha, launch, design, issues=None):
     """The design reviewer's prompt: the launch line first (its log is found by it), the brief, the design's copy, the
     code at sha to read it against, what its sandbox can't fetch (#543) and the verdict contract."""
-    from .settings import TEMPLATES
+    from .settings import template_file
     from .review_records import BRIEF_MAX, cut, must_words
     path = design[0]
     parts = [f"Review {launch} of {s.name(t)} at commit {sha}.",
              "You review a design with fresh eyes, read-only, before its worker builds it: a design round, not one of the "
-             f"task's review rounds. Your instructions are in {os.path.join(TEMPLATES, 'reviewer.md')}: read them first; "
+             f"task's review rounds. Your instructions are in {template_file('reviewer')}: read them first; "
              f"here you review a plan, not a diff, with the same levels. Must fix: {must_words(s, t)}.",
              "The brief, word for word:\n" + cut((t.get("prompt") or "").strip() or t.get("title") or "", BRIEF_MAX),
              f"The design, as its worker wrote it: {path} (a copy Herdr made for this round; read it whole). The code it "

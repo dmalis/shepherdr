@@ -5,7 +5,8 @@
 // words and rules are core/newspace.js.
 import { existsSync } from "node:fs";
 import type { Hub } from "./hub.ts";
-import { HOME } from "./paths.ts";
+import { HOME, CHANNEL, WORK_HOME, templateName } from "./paths.ts";
+import { outsideWork, projectChannel } from "./channel.ts";
 import { exec } from "./model.ts";
 import * as NS from "../core/newspace.js";
 import * as SP from "../core/spaces.js";
@@ -88,9 +89,10 @@ export async function newSpaceInfo(hub: Hub, machine: string | null, at: string 
  *  start that ends at once ("exec: claude: not found") and leaves the chat on Starting.
  *  words: the template's own words (its first message), when read. Unreadable: the template itself. */
 export async function execTemplate(hub: Hub, name: string, machine: string | null, pick: any = null): Promise<{ name: string; words: string; done: () => void }> {
-  const plain = { name, words: "", done: () => {} };
+  const plain = { name: templateName(name), words: "", done: () => {} };
   const DIR = TEMPLATES_SH + 'dir="$SHEP_TEMPLATES"; ';   // where herdr-core reads them there (#1182)
-  const src = (await exec(hub, ["sh", "-c", DIR + 'cat "$dir/$1.md"', "x", name], machine).catch(() => null))?.stdout ?? "";
+  // #848: the channel's own template in herdr-core's one folder (Insiders': insiders-assistant.md)
+  const src = (await exec(hub, ["sh", "-c", DIR + 'cat "$dir/$1.md"', "x", templateName(name)], machine).catch(() => null))?.stdout ?? "";
   const head = /^---\n([\s\S]*?)\n---\n?/.exec(src);
   const own = /^command:[ \t]*(.+)$/m.exec(head?.[1] ?? "")?.[1]?.trim();
   if (!head || !own) return plain;
@@ -102,7 +104,7 @@ export async function execTemplate(hub: Hub, name: string, machine: string | nul
       throw new Error(`${(NAMES as Record<string, string>)[pick.agent] ?? pick.agent} isn't installed on ${machine ?? "this computer"}. Install it, or pick another agent for the Assistant in Settings › Agents.`);
     }
   }
-  const one = `shepherdr-${name}-${Date.now().toString(36)}`;
+  const one = `${CHANNEL.prefix || "shepherdr-"}${name}-${Date.now().toString(36)}`;
   // dmalis/shepherdr#620: an Assistant gets its project's vision by its system prompt flag (core/vision-start.js)
   const file = `---\nname: ${one}\ndescription: A one-off ${name} start that execs its command (Shepherdr's service), removed after use.\ncommand: ${name === "assistant" ? withVision(startCommand(cmd)) : startCommand(cmd)}\n---\n${src.slice(head[0].length)}`;
   const w = await exec(hub, ["sh", "-c", DIR + 'printf "%s" "$2" > "$dir/$1.md"', "x", one, file], machine).catch(() => null);
@@ -133,10 +135,16 @@ export async function newSpace(hub: Hub, opts: { machine: string | null; path: s
   // machine's home folder is its home space, listed first under it as ~. This computer's is Everything's, and where
   // there are other machines its own ~ space's too (3.2.8): that one opens, else it is made again (never Everything).
   const had = (Array.isArray(opts.store.value("spaces")) ? opts.store.value("spaces") : []) as any[];
-  const atHome = !!home && SP.sameFolder(abs, home, home);
+  const work = machine ? home : WORK_HOME;   // #848: this computer's home space is in the channel's home folder
+  const atHome = !!home && SP.sameFolder(abs, work, home);
   const tilde = atHome && !machine && !!opts.others;
-  const there = atHome && !machine ? (tilde ? SP.tildeOf(had, home) : SP.everythingOf(had, home)) : had.find((x) => x && (x.machine ?? null) === machine && SP.sameFolder(x.folder, abs, home));
+  const there = atHome && !machine ? (tilde ? SP.tildeOf(had, work) : SP.everythingOf(had, work)) : had.find((x) => x && (x.machine ?? null) === machine && SP.sameFolder(x.folder, abs, home));
   if (there) return { place: ownId(there), existed: true as const, home: atHome, ...(tilde ? { tilde: true } : {}), name: String(there.name ?? "") };
+  // #848: a channel's root works on this computer only, and in its home folder only (an agent elsewhere could act on
+  // Stable's projects): refused before any folder is made
+  if (CHANNEL.root && machine) throw new Error(`Shepherdr ${CHANNEL.label} works on this computer only.`);
+  const outside = CHANNEL.root ? await outsideWork(CHANNEL.label, abs, WORK_HOME, home) : undefined;
+  if (outside) throw new Error(outside);
   const git = (args: string[]) => exec(hub, ["git", "-C", abs, ...args], machine);
   if ((await exec(hub, ["test", "-d", abs], machine)).code !== 0) {
     const r = await exec(hub, ["mkdir", "-p", "--", abs], machine);
@@ -150,6 +158,10 @@ export async function newSpace(hub: Hub, opts: { machine: string | null; path: s
     }
     top = abs;
   }
+  // #848: a project runs on one channel, its repo's own `shepherdr.channel` (shepherdr_task/channel.py runs_here): Stable's
+  // New space refuses an Insiders project in words. Stable's home folder is no project: its own home space
+  const theirs = atHome || machine || CHANNEL.root ? CHANNEL.name : await projectChannel(abs);   // another machine: Stable's alone (Insiders runs here only)
+  if (theirs !== CHANNEL.name) throw new Error(`This project runs on Shepherdr ${theirs === "stable" ? "Stable" : "Insiders"}.`);
   const name = (opts.name || NS.placeName(abs, top, home)).slice(0, 80);
   const iconOf = (id: string) => (opts.icon ? opts.store.set("spaces-chat", SP.withIcon(opts.store.value("spaces-chat"), id, opts.icon)) : null);
   const id = `sp${crypto.randomUUID().replace(/-/g, "")}`;

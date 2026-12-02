@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import time
 
+from . import layout
 from .base import Fail, git, HOME, WHERE
 from . import flags as FLAGS
 from . import review_sandbox
@@ -26,11 +27,22 @@ SETTINGS = os.environ.get("SHEPHERDR_TASK_SETTINGS") or WHERE.path("settings")
 # The role instructions are herdr-core templates (`hc templates` lists them): assistant.md (the
 # coordinator's), worker.md and reviewer.md. Workers and reviewers used ~/.herdr/instructions.
 # Where herdr-core reads the role templates: $XDG_CONFIG_HOME's when set (absolute), else ~/.config's (#1182).
-TEMPLATES = os.environ.get("SHEPHERDR_TASK_TEMPLATES") or os.path.join(
-    os.environ["XDG_CONFIG_HOME"] if os.environ.get("XDG_CONFIG_HOME", "").startswith("/") else os.path.join(HOME, ".config"),
-    "herdr-core", "templates")
-OLD_INSTRUCTIONS = os.path.join(HOME, ".herdr", "instructions")
-ASSISTANT_TEMPLATES = ("assistant", "coordinator")  # "coordinator": Assistants started before the rename
+TEMPLATES = os.environ.get("SHEPHERDR_TASK_TEMPLATES") or layout.places()["templates"]
+# dmalis/shepherdr#848: herdr-core reads one templates folder per account, so a channel's own are told apart by name
+# (Insiders': insiders-worker.md, insiders-assistant-<id>.md); Stable's have none
+TEMPLATE_PREFIX = layout.places()["template_prefix"]
+OLD_INSTRUCTIONS = None if layout.is_root() else os.path.join(HOME, ".herdr", "instructions")   # a root has no old data
+ASSISTANT_TEMPLATES = tuple(TEMPLATE_PREFIX + n for n in ("assistant", "coordinator"))  # "coordinator": before the rename
+
+
+def template_name(role):
+    """A role's herdr-core template name in this channel ("worker"; "insiders-worker" under Insiders' root)."""
+    return TEMPLATE_PREFIX + role
+
+
+def template_file(role):
+    """A role's template file in herdr-core's folder, by its channel's name."""
+    return os.path.join(TEMPLATES, template_name(role) + ".md")
 DEFAULTS = {"tasks": {"merge": "ask", "review_rounds": 0, "must_fix": "major", "worktrees": True,
                       "start_notes": "", "finish_notes": "", "archive_after": 7, "proof": True, "base": "", "branch": "",
                       "worktree_root": "", "setup": "", "accept_command": "", "claude_flags": [], "codex_flags": [],
