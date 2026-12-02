@@ -15,7 +15,7 @@ import threading
 import time
 
 from . import analytics, rename
-from .base import core_listening, core_socket, ENTRY, Fail, git, guard, hc_json, later, layout, now, plugin_off, STORE, WHERE
+from .base import core_listening, core_socket, ENTRY, Fail, git, guard, hc_json, later, layout, LIVE_ENTRY, now, plugin_off, STORE, WHERE
 from .durable import SaveError  # dmalis/shepherdr#599: a list that can't be saved ends its own turn, never the round
 from .when import parse_at
 from .settings import bare, check_automatic_agent, set_task, settings_for, SET_KEYS, worker_argv, worktrees_on
@@ -27,7 +27,7 @@ from .queues import queue_reason
 from .launch import own_path
 from .archive import archive_pass
 from .output import say
-from .scheduler import ensure_scheduler, process_start, script_hash
+from .scheduler import ensure_scheduler, follow, process_start, script_hash
 from .start_gate import begin, Held
 from .start_after import nap
 from .news import news_pass
@@ -1252,11 +1252,12 @@ def cmd_scheduler(args):
             return
         nap(15, began)  # dmalis/shepherdr#54: less when a task done meanwhile wakes it (start_after.py)
         # Updated, or this machine's data moved since: carry on as the new version, on the new paths.
-        if script_hash() != started or (not test and WHERE.migrated != on_layout):
+        # A channel's scheduler follows its root's `current` (scheduler.follow: LIVE_ENTRY), Stable's its own ENTRY.
+        if follow(started) or (not test and WHERE.migrated != on_layout):
             if schedule_gate.busy():
                 continue  # dmalis/shepherdr#229: not while a schedule's check runs or settles (its run could start twice)
             fcntl.flock(me, fcntl.LOCK_UN)
-            os.execv(sys.executable, [sys.executable, ENTRY, "scheduler"])
+            os.execv(sys.executable, [sys.executable, LIVE_ENTRY, "scheduler"])
 
 
 CORE_GONE_GRACE = 60   # s a core's socket may be away (a restart) before _track counts the core as gone

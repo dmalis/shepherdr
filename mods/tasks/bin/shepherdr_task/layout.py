@@ -211,6 +211,24 @@ def _release_root(here):
     return None
 
 
+def through_current(path):
+    """A file of an installed release (<root>/releases/<commit>/<rest>) by its path through the root's `current`
+    (<root>/current/<rest>), so what runs it again later (the scheduler's start and its re-exec) runs the release
+    `current` names then, not the one it was started from. Any other path (a checkout, Stable's install folder, a root
+    with no `current` yet) is returned as it is: Stable's processes keep today's paths. Chosen over restarting the
+    scheduler at every switch: it follows `current` within its own 15 s re-exec, as Stable's follows its install
+    folder."""
+    r = _release_root(path)
+    if not r:
+        return path
+    cur = os.path.join(r, "current")
+    rel = os.path.relpath(os.path.realpath(path), os.path.realpath(os.path.join(r, "releases")))
+    parts = rel.split(os.sep)
+    if len(parts) < 2 or parts[0] in (os.curdir, os.pardir) or not os.path.lexists(cur):
+        return path
+    return os.path.join(cur, *parts[1:])
+
+
 def choose_root(argv, env=None, here=None, home=None, allow_missing=False):
     """The root this process runs under, chosen before anything else (an entry point's first step): code installed
     under a root takes that root; a checkout given `--channel <name>` takes that channel's fixed root; else

@@ -523,6 +523,9 @@ ASK_HOME = os.path.join(".local", "share", "shepherdr-tools", "ask")
 PACKAGE = os.path.dirname(os.path.realpath(__file__))
 _OUTER = os.path.dirname(PACKAGE)
 ENTRY = _OUTER if os.path.isfile(_OUTER) else os.path.join(_OUTER, "shepherdr-task")
+# The entry the scheduler is started as and re-execs into: under a channel's root, this release's entry by its path
+# through `current` (layout.through_current), so it follows the next release; anywhere else ENTRY itself.
+LIVE_ENTRY = layout.through_current(ENTRY)
 
 
 def _share():
@@ -541,19 +544,22 @@ def _share():
 SHARE = _share()
 
 
-def bundle():
-    """This shepherdr-task as one runnable file (a zipapp), the same bytes for the same code."""
-    if zipfile.is_zipfile(ENTRY):
-        with open(ENTRY, "rb") as f:
+def bundle(path=None):
+    """This shepherdr-task as one runnable file (a zipapp), the same bytes for the same code. path: another entry's
+    (LIVE_ENTRY: what `current` names now), its package beside it."""
+    path = path or ENTRY
+    package = PACKAGE if path == ENTRY else os.path.join(os.path.dirname(path), "shepherdr_task")
+    if zipfile.is_zipfile(path):
+        with open(path, "rb") as f:
             return f.read()
-    with open(ENTRY, "rb") as f:
+    with open(path, "rb") as f:
         entry = f.read()
     buf = io.BytesIO()
     buf.write(b"#!/usr/bin/env python3\n")
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(zipfile.ZipInfo("__main__.py", (1980, 1, 1, 0, 0, 0)), entry, zipfile.ZIP_DEFLATED)
-        for name in sorted(os.listdir(PACKAGE)):
+        for name in sorted(os.listdir(package)):
             if name.endswith(".py"):
-                with open(os.path.join(PACKAGE, name), "rb") as f:
+                with open(os.path.join(package, name), "rb") as f:
                     z.writestr(zipfile.ZipInfo(f"shepherdr_task/{name}", (1980, 1, 1, 0, 0, 0)), f.read(), zipfile.ZIP_DEFLATED)
     return buf.getvalue()

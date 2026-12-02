@@ -108,7 +108,7 @@ def ensure_runner():
     (scheduler.ensure_scheduler): an Assistant's machine with none of them, reached over more than one hop (the web
     app ticks only its direct links), would hold the message for good. So one is started here, the way
     ensure_scheduler starts it; once running it keeps going. -> whether one runs (or was started)."""
-    from .base import ENTRY, HOME, hc_json, run
+    from .base import HOME, LIVE_ENTRY, hc_json, run
     from .scheduler import SCHEDULER, ensure_scheduler
     if ensure_scheduler(quiet=True).get("running"):
         return True
@@ -117,5 +117,5 @@ def ensure_runner():
         run(["hc", "kill", SCHEDULER])
         run(["hc", "rm", SCHEDULER])
     r = run(["hc", "run", "--bg", "--json", "--keep", "--no-parent", "--no-notify", "--name", SCHEDULER, "--cwd", HOME,
-             "--", sys.executable, ENTRY, "scheduler"])
+             "--", sys.executable, LIVE_ENTRY, "scheduler"])
     return r.returncode == 0

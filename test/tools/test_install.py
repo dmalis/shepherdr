@@ -2055,17 +2055,18 @@ class Pins(unittest.TestCase):
         self.assertIn('raise Fail(f"Refused: only {s.name(t)}\'s own terminal can ask for its update.")', su)
         self.assertIn('os.environ.get("SHEPHERDR_BROWSER_TASK") != s.key(t)', su)
         sched = self.read("mods/tasks/bin/shepherdr_task/scheduler.py")
-        self.assertIn("def script_hash():", sched)
+        self.assertIn("def script_hash(path=None):", sched)
         auto = self.read("mods/tasks/bin/shepherdr_task/automations.py")
         self.assertIn('json.dump({"pid": os.getpid(), "hash": started', auto)
         self.assertIn('os.path.join(STORE, ".scheduler.json")', auto)
         # health's scheduler line: the file is written once as it starts, a re-exec keeps the pid (os.execv) and
         # comes only after a round and its nap, and its command line ends in `scheduler`
         self.assertEqual(auto.count('".scheduler.json"), "w")'), 1)
-        self.assertIn('os.execv(sys.executable, [sys.executable, ENTRY, "scheduler"])', auto)
+        # a channel's re-execs into its release through current (scheduler.follow, LIVE_ENTRY); on Stable that is ENTRY
+        self.assertIn('os.execv(sys.executable, [sys.executable, LIVE_ENTRY, "scheduler"])', auto)
         self.assertLess(auto.index("one_pass(report)"), auto.index("nap(15, began)"))
-        self.assertLess(auto.index("nap(15, began)"), auto.index("if script_hash() != started"))
-        self.assertIn('"--", sys.executable, ENTRY, "scheduler"]', sched)
+        self.assertLess(auto.index("nap(15, began)"), auto.index("if follow(started)"))
+        self.assertIn('"--", sys.executable, LIVE_ENTRY, "scheduler"]', sched)
         self.assertIn("may_update=bool(a.get(\"may_update\"))", auto)
         base = self.read("mods/tasks/bin/shepherdr_task/base.py")
         self.assertRegex(base, r"(?m)^STORE = ")
