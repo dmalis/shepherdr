@@ -79,6 +79,18 @@ class CheckWorkflow(unittest.TestCase):
 
     def test_each_job_keeps_a_time_limit(self):
         for name, block in jobs(text()).items():
+            if re.search(r"(?m)^    uses: \./\.github/workflows/[\w.-]+\.yml$", block):
+                continue   # a job that calls a workflow of ours: that workflow's own jobs hold the limits (next test)
+            self.assertRegex(block, r"(?m)^    timeout-minutes: \d+$", name)
+
+    def test_the_supply_chain_workflow_is_called_and_its_jobs_keep_a_time_limit(self):
+        j = jobs(text())
+        self.assertIn("    uses: ./.github/workflows/supply-chain.yml\n", j["supply-chain"])
+        with open(os.path.join(ROOT, ".github", "workflows", "supply-chain.yml"), encoding="utf-8") as f:
+            called = f.read()
+        self.assertRegex(called, r"(?m)^  workflow_call:$")
+        self.assertRegex(called, r"(?m)^    - cron: '[^']+'$")   # and by itself, weekly: an advisory needs no pull request
+        for name, block in jobs(called).items():
             self.assertRegex(block, r"(?m)^    timeout-minutes: \d+$", name)
 
     def test_the_python_parts_leave_no_test_file_out(self):
@@ -102,7 +114,7 @@ class CheckWorkflow(unittest.TestCase):
 
     def test_the_browser_and_python_jobs_get_the_built_web_app(self):
         j = jobs(text())
-        upload = "      - uses: actions/upload-artifact@v4\n"
+        upload = re.search(r"      - uses: actions/upload-artifact@[0-9a-f]{40} # v4[.\d]*\n", j["build"]).group(0)
         self.assertIn(upload, j["build"])
         self.assertRegex(j["build"].split(upload, 1)[1], r"^(        #[^\n]*\n)?        with:\n          name: web-dist\n"
                                                          r"          path: web/dist\n")
@@ -110,8 +122,8 @@ class CheckWorkflow(unittest.TestCase):
         self.assertLess(j["build"].index("bun run build"), j["build"].index(upload))
         for name in ("python", "browser"):
             self.assertIn("    needs: build\n", j[name], name)
-            self.assertIn("      - uses: actions/download-artifact@v4\n        with:\n          name: web-dist\n"
-                          "          path: web/dist\n", j[name], name)
+            self.assertRegex(j[name], r"      - uses: actions/download-artifact@[0-9a-f]{40} # v4[.\d]*\n        with:\n"
+                                      r"          name: web-dist\n          path: web/dist\n", name)
         # the Python tests start after the download: the installer tests install that build
         self.assertLess(j["python"].index("download-artifact"), j["python"].index("python3 -m unittest"))
 

@@ -63,8 +63,10 @@ the old paths (mods/tasks/bin/shepherdr_task/layout.py):
 import argparse
 import datetime
 import hashlib
+import glob
 import json
 import os
+import platform
 import pwd
 import re
 import shutil
@@ -72,11 +74,28 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 
 VERSION = "3.2.31"
 HC_MIN = "0.1.17"
-# The Bun the installer fetches when none is there: the one CI builds and tests with (test_repo.py checks they match)
+# The Bun the installer fetches when none is there: the one CI builds and tests with (test_repo.py checks they match).
+# It is that release's own zip from GitHub, checked against these checksums before anything of it is written or run (not
+# bun.sh's install script, which is whatever bun.sh serves today). They are the release's SHASUMS256.txt lines for the
+# builds a machine can need: `tools/supply-chain bun-pins` compares them with the release online in CI. A new Bun is one
+# hand-made change: this version, CI's, @types/bun's, and these.
 BUN_VERSION = "1.4.5"
+BUN_RELEASE = "https://github.com/oven-sh/bun/releases/download/bun-v{version}/{asset}.zip"
+BUN_SHA256 = {
+    "bun-darwin-aarch64": "b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10",
+    "bun-darwin-x64": "a4972e778cce4b6a194d7d289f326aa61576d71d80b7a53e9da2f3739566e5fd",
+    "bun-darwin-x64-baseline": "fb0121739a7e80e7511b6bfe4d2116422b48ba18a013acadef0c425348e95891",
+    "bun-linux-aarch64": "18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84",
+    "bun-linux-aarch64-musl": "d655765d3a0c0fdf707e27c7aa1a4f2c84f1bbc1f759db7e6e3d3c5be414396c",
+    "bun-linux-x64": "94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb",
+    "bun-linux-x64-baseline": "dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463",
+    "bun-linux-x64-musl": "9b6bdba1fa0914b6adfe48e4438212e2c106d9199b77ba642a9b8a3968a49a59",
+    "bun-linux-x64-musl-baseline": "96fb94108eed872ff623ed39007d6b5699a83a5d0086fcfba84921c18145e3e6",
+}
 
 APP, BIN, TPL, HERDR = ".config/herdr-app", ".local/bin", ".config/herdr-core/templates", ".herdr"
 SHARE = ".local/share/shepherdr"   # everything Shepherdr runs: the service, the web app, the helpers
@@ -722,11 +741,78 @@ def web_stale(src):
     return None
 
 
-def install_bun():
-    """Bun's own installer (https://bun.sh/install, into ~/.bun), as Serve from does on another machine."""
-    say(f"  installing Bun {BUN_VERSION} (https://bun.sh/install, into ~/.bun)")
-    subprocess.run(["sh", "-c", f"curl -fsSL https://bun.sh/install | bash -s bun-v{BUN_VERSION}"], capture_output=True)
-    return bun_path()
+def bun_asset(system, machine, avx2, musl):
+    """The name of Bun's build for this machine, as the release's files are named (what bun.sh's install script picked): the
+    plain x64 build needs AVX2, the baseline one doesn't; None for a machine Bun has no build for."""
+    os_name = {"Linux": "linux", "Darwin": "darwin"}.get(system)
+    arch = {"x86_64": "x64", "amd64": "x64", "aarch64": "aarch64", "arm64": "aarch64"}.get(machine.lower())
+    if not os_name or not arch:
+        return None
+    name = f"bun-{os_name}-{arch}"
+    if os_name == "linux" and musl:
+        name += "-musl"
+    return name + ("-baseline" if arch == "x64" and not avx2 else "")
+
+
+def this_bun_asset():
+    system, machine = platform.system(), platform.machine()
+    avx2, musl = True, False
+    if system == "Linux":
+        try:
+            with open("/proc/cpuinfo", encoding="utf-8", errors="replace") as f:
+                avx2 = bool(re.search(r"^flags\s*:.*\bavx2\b", f.read(), re.M))
+        except OSError:
+            avx2 = False
+        musl = bool(glob.glob("/lib/ld-musl-*") or glob.glob("/usr/lib/ld-musl-*"))
+    elif system == "Darwin":
+        def sysctl(key):
+            p = subprocess.run(["sysctl", "-n", key], capture_output=True, text=True)
+            return p.stdout.strip() if p.returncode == 0 else ""
+        if sysctl("sysctl.proc_translated") == "1":   # an Intel shell on an Apple chip: the native build runs there
+            machine = "arm64"
+        avx2 = "AVX2" in sysctl("machdep.cpu.leaf7_features").upper()
+    return bun_asset(system, machine, avx2, musl)
+
+
+def install_bun(dest=None):
+    """Bun's release (BUN_VERSION) into ~/.bun/bin: downloaded, its checksum compared with BUN_SHA256, and only then
+    unzipped and put in place. A file that doesn't match is never written or run. Says why it couldn't; returns Bun's path
+    or None."""
+    dest = dest or os.path.expanduser("~/.bun/bin")
+    asset = this_bun_asset()
+    if asset not in BUN_SHA256:
+        say(f"  no Bun {BUN_VERSION} build is pinned for this machine ({asset or platform.system() + ' ' + platform.machine()}): install Bun from https://bun.sh")
+        return None
+    url = BUN_RELEASE.format(version=BUN_VERSION, asset=asset)
+    say(f"  installing Bun {BUN_VERSION} ({asset}, checked against its pinned checksum, into {dest})")
+    tmp = tempfile.mkdtemp(prefix="shepherdr-bun-")
+    try:
+        zpath = os.path.join(tmp, asset + ".zip")
+        p = subprocess.run(["curl", "-fsSL", "--retry", "2", "--connect-timeout", "15", "--max-time", "600", "-o", zpath, url],
+                           capture_output=True)
+        if p.returncode != 0 or not os.path.isfile(zpath):
+            say(f"  couldn't download {url}")
+            return None
+        with open(zpath, "rb") as f:
+            got = hashlib.sha256(f.read()).hexdigest()
+        if got != BUN_SHA256[asset]:
+            say(f"  the download's checksum {got} isn't the pinned {BUN_SHA256[asset]}: not installed")
+            return None
+        try:
+            with zipfile.ZipFile(zpath) as z:
+                binary = z.read(f"{asset}/bun")
+        except (zipfile.BadZipFile, KeyError) as e:
+            say(f"  the download has no {asset}/bun in it ({e}): not installed")
+            return None
+        os.makedirs(dest, exist_ok=True)
+        staged = os.path.join(dest, ".bun.new")
+        with open(staged, "wb") as f:
+            f.write(binary)
+        os.chmod(staged, 0o755)
+        os.replace(staged, os.path.join(dest, "bun"))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return os.path.join(dest, "bun")
 
 
 def build_web(r, src, home, a):
@@ -2694,12 +2780,12 @@ INSTALL_THERE = r"""set -e
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 command -v python3 >/dev/null || { echo "python3 isn't installed there" >&2; exit 3; }
 command -v hc >/dev/null || { echo "herdr-core (hc) isn't installed there" >&2; exit 3; }
-if ! command -v bun >/dev/null; then
-  echo "installing Bun BUN_VERSION (bun.sh) there"
-  curl -fsSL https://bun.sh/install | bash -s bun-vBUN_VERSION >/dev/null 2>&1 || { echo "couldn't install Bun there (https://bun.sh)" >&2; exit 4; }
-fi
 d="$HOME/.local/share/shepherdr-src"
 rm -rf "$d.new"; mkdir -p "$d.new"; tar xzf - -C "$d.new"
+if ! command -v bun >/dev/null; then
+  echo "installing Bun BUN_VERSION (the release, checked against its pinned checksum) there"
+  python3 "$d.new/bin/shepherdr" install-bun >/dev/null 2>&1 || { echo "couldn't install Bun there (https://bun.sh)" >&2; exit 4; }
+fi
 rm -rf "$d"; mv "$d.new" "$d"
 python3 "$d/bin/shepherdr" install --yes --source "$d" FLAGS
 python3 "$d/bin/shepherdr" doctor || echo "doctor found something to fix there (above)"
@@ -3025,8 +3111,11 @@ def main(argv):
     ins.add_argument("schedule", nargs="?", help="allow: the schedule (its title or id) whose runs may install Insiders")
     ins.add_argument("--folder", help="allow: the project that schedule is in (default: here)")
     ins.add_argument("--root", help=argparse.SUPPRESS)
+    sub.add_parser("install-bun", help=argparse.SUPPRESS)   # what the script run on another machine calls (INSTALL_THERE)
     sub.add_parser("version")
     a = ap.parse_args(argv)
+    if a.cmd == "install-bun":
+        return 0 if install_bun() else 1
     no = guard_refuses(a)
     if no:
         print(no, file=sys.stderr)

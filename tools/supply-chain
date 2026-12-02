@@ -1,0 +1,412 @@
+#!/usr/bin/env python3
+"""tools/supply-chain: the supply chain's checks that run in CI (docs/specs/rebuild.md, "Dependencies"; docs/develop.md,
+"The supply chain's checks"). One entry, so CI and a developer run the same thing:
+
+  audit            the ignore file is well formed, then `bun audit` on bun.lock (each ignored advisory passed on)
+  osv              the same ignore file checked, then OSV-Scanner on bun.lock with it (--osv-scanner PATH)
+  sbom   --check|--write     sbom.spdx.json: an SPDX 2.3 inventory of every package in bun.lock
+  notices --check|--write    THIRD_PARTY_NOTICES.md: the licenses of what ships (needs `bun install --frozen-lockfile`)
+  bun-pins         the Bun checksums in bin/shepherdr match the release's own SHASUMS256.txt (online)
+
+The ignore file is osv-scanner.toml, the one place an accepted vulnerability is written down for both scanners: each
+entry names a GHSA id, a reason that starts with the day it was accepted (`YYYY-MM-DD: why`) and `effectiveUntil`,
+the day it must be looked at again; one that has run out fails the check, so an ignore never lasts unseen.
+
+Exit 0 when it holds, 1 when it does not (the reason on stderr), 2 when it could not run (a missing tool, no network)."""
+import argparse
+import base64
+import datetime
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+import urllib.parse
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+LOCK, IGNORES, SBOM, NOTICES = "bun.lock", "osv-scanner.toml", "sbom.spdx.json", "THIRD_PARTY_NOTICES.md"
+GHSA = re.compile(r"^GHSA(-[2-9cfghjmpqrvwx]{4}){3}$")
+ACCEPTED = re.compile(r"^(\d{4}-\d{2}-\d{2}): \S")
+LICENSE_FILE = re.compile(r"^(licen[sc]e|copying|notice)([-._].*)?$", re.I)
+# Packages whose data is committed into the tree (web/plugins/reactions/emoji-data.ts is written from emojibase-data), so
+# their license travels with what ships although the package itself is only a build input
+DATA_SOURCES = ("emojibase-data",)
+
+
+class Fail(Exception):
+    """the check does not hold (exit 1)"""
+
+
+class Cannot(Exception):
+    """the check could not run (exit 2)"""
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+# ---- the ignore file ----------------------------------------------------------------------------------------------------
+
+def ignores(root, today=None):
+    """The ignored advisory ids of osv-scanner.toml, each checked: a GHSA id, a reason that starts with the day it was
+    accepted, an `effectiveUntil` that is still ahead and at most a year after that day. Raises Fail naming each fault."""
+    today = today or datetime.date.today()
+    path = os.path.join(root, IGNORES)
+    try:
+        data = tomllib.loads(read(path))
+    except FileNotFoundError:
+        raise Fail(f"{IGNORES} is missing: it holds the accepted vulnerabilities, none or each with its reason and date")
+    except tomllib.TOMLDecodeError as e:
+        raise Fail(f"{IGNORES} doesn't parse: {e}")
+    out, bad = [], []
+    for i, e in enumerate(data.get("IgnoredVulns", []), 1):
+        name = f"{IGNORES} entry {i} ({e.get('id', 'no id')})"
+        if not GHSA.match(str(e.get("id", ""))):
+            bad.append(f"{name}: the id must be a GHSA id (both scanners know it), as `GHSA-xxxx-xxxx-xxxx`")
+        m = ACCEPTED.match(str(e.get("reason", "")))
+        until = e.get("effectiveUntil")
+        if not m:
+            bad.append(f"{name}: the reason must start with the day it was accepted and say why: `YYYY-MM-DD: why`")
+        if not isinstance(until, datetime.date) or isinstance(until, datetime.datetime):
+            bad.append(f"{name}: effectiveUntil must be a date (the day it is looked at again), as `effectiveUntil = 2027-01-31`")
+        elif until <= today:
+            bad.append(f"{name}: effectiveUntil {until} has passed: fix the package, or look again and write a new date")
+        elif m and until > datetime.date.fromisoformat(m.group(1)) + datetime.timedelta(days=366):
+            bad.append(f"{name}: effectiveUntil {until} is more than a year after it was accepted")
+        if m and datetime.date.fromisoformat(m.group(1)) > today:
+            bad.append(f"{name}: accepted on {m.group(1)}, which is still ahead")
+        out.append(e.get("id"))
+    if bad:
+        raise Fail("\n".join(bad))
+    return out
+
+
+def cmd_audit(a):
+    ids = ignores(a.root)
+    bun = shutil.which("bun")
+    if not bun:
+        raise Cannot("bun isn't installed: `bun audit` needs it")
+    argv = [bun, "audit", *[f"--ignore={i}" for i in ids]]
+    print(f"supply-chain: {' '.join(argv[1:])} ({len(ids)} accepted)")
+    return subprocess.run(argv, cwd=a.root).returncode
+
+
+def cmd_osv(a):
+    ids = ignores(a.root)
+    binary = a.osv_scanner if os.sep in a.osv_scanner else shutil.which(a.osv_scanner)
+    if not binary or not os.path.isfile(binary):
+        raise Cannot(f"{a.osv_scanner} isn't installed (the workflow downloads its pinned release first)")
+    argv = [binary, "scan", "source", f"--lockfile={LOCK}", f"--config={IGNORES}"]
+    print(f"supply-chain: osv-scanner on {LOCK} ({len(ids)} accepted)")
+    return subprocess.run(argv, cwd=a.root).returncode
+
+
+# ---- bun.lock -----------------------------------------------------------------------------------------------------------
+
+def json_of(text):
+    """bun.lock is JSON with trailing commas: drop each comma that sits before a closing bracket, outside strings."""
+    out, i, n, in_str = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == "\\":
+                out.append(text[i + 1])
+                i += 1
+            elif c == '"':
+                in_str = False
+        elif c == '"':
+            in_str = True
+            out.append(c)
+        elif c == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j >= n or text[j] not in "}]":
+                out.append(c)
+        else:
+            out.append(c)
+        i += 1
+    return json.loads("".join(out))
+
+
+def lock_of(root):
+    """{"root": the workspace's own entry, "packages": {key: {name, version, meta, integrity}}}"""
+    try:
+        data = json_of(read(os.path.join(root, LOCK)))
+    except FileNotFoundError:
+        raise Fail(f"{LOCK} is missing")
+    except ValueError as e:
+        raise Fail(f"{LOCK} doesn't parse: {e}")
+    pkgs = {}
+    for key, v in data.get("packages", {}).items():
+        name, _, version = v[0].rpartition("@")
+        pkgs[key] = {"name": name, "version": version, "meta": v[2] if len(v) > 2 else {},
+                     "integrity": v[3] if len(v) > 3 else ""}
+    return {"root": data["workspaces"][""], "packages": pkgs}
+
+
+def resolve(pkgs, key, dep):
+    """The lockfile key a dependency of package `key` resolves to: a copy nested under it first, else the top one."""
+    nested = f"{key}/{dep}" if key else dep
+    return nested if nested in pkgs else dep if dep in pkgs else None
+
+
+def deps_of(entry):
+    """(name, kind) of what a lockfile entry (a package's meta, or the workspace) depends on"""
+    kinds = (("dependencies", "dependency"), ("devDependencies", "dev"), ("optionalDependencies", "optional"),
+             ("peerDependencies", "peer"))
+    return [(d, kind) for field, kind in kinds for d in sorted(entry.get(field, {}))]
+
+
+def closure(lock, prod_only):
+    """Keys of the packages the workspace needs: through dependencies, optional ones and peers; dev ones only if asked."""
+    pkgs, seen, todo = lock["packages"], set(), []
+    for d, kind in deps_of(lock["root"]):
+        if not (prod_only and kind == "dev") and resolve(pkgs, "", d):
+            todo.append(resolve(pkgs, "", d))
+    while todo:
+        k = todo.pop()
+        if k in seen:
+            continue
+        seen.add(k)
+        for d, _ in deps_of(pkgs[k]["meta"]):
+            r = resolve(pkgs, k, d)
+            if r:
+                todo.append(r)
+    return seen
+
+
+# ---- the SBOM -----------------------------------------------------------------------------------------------------------
+
+def spdx_id(text):
+    return "SPDXRef-" + re.sub(r"[^A-Za-z0-9.-]", "-", text)
+
+
+def tarball(name, version):
+    base = name.rsplit("/", 1)[-1]
+    return f"https://registry.npmjs.org/{name}/-/{base}-{version}.tgz"
+
+
+def relation(owner, dep, kind):
+    """SPDX 2.3 words the dev and optional kinds from the dependency's side"""
+    if kind == "dev":
+        return {"spdxElementId": dep, "relationshipType": "DEV_DEPENDENCY_OF", "relatedSpdxElement": owner}
+    if kind == "optional":
+        return {"spdxElementId": dep, "relationshipType": "OPTIONAL_DEPENDENCY_OF", "relatedSpdxElement": owner}
+    return {"spdxElementId": owner, "relationshipType": "DEPENDS_ON", "relatedSpdxElement": dep}
+
+
+def sbom_of(root, created):
+    lock = lock_of(root)
+    pkgs = lock["packages"]
+    top = json.loads(read(os.path.join(root, "package.json")))
+    me = spdx_id(f"Package-{top['name']}")
+    ids = {k: spdx_id(f"Package-{p['name']}-{p['version']}" + ("" if k == p["name"] else f"-in-{k}")) for k, p in pkgs.items()}
+    packages = [{"SPDXID": me, "name": top["name"], "versionInfo": top["version"], "downloadLocation": "NOASSERTION",
+                 "filesAnalyzed": False, "licenseConcluded": "NOASSERTION",
+                 "licenseDeclared": top.get("license", "NOASSERTION"), "copyrightText": "NOASSERTION"}]
+    rels = [{"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": me}]
+    for k in sorted(pkgs, key=lambda k: (pkgs[k]["name"], pkgs[k]["version"], k)):
+        p = pkgs[k]
+        pkg = {"SPDXID": ids[k], "name": p["name"], "versionInfo": p["version"],
+               "downloadLocation": tarball(p["name"], p["version"]), "filesAnalyzed": False,
+               "licenseConcluded": "NOASSERTION", "licenseDeclared": "NOASSERTION", "copyrightText": "NOASSERTION",
+               "externalRefs": [{"referenceCategory": "PACKAGE-MANAGER", "referenceType": "purl",
+                                 "referenceLocator": "pkg:npm/" + urllib.parse.quote(p["name"], safe="/") + "@" + p["version"]}]}
+        if p["integrity"].startswith("sha512-"):
+            pkg["checksums"] = [{"algorithm": "SHA512", "checksumValue": base64.b64decode(p["integrity"][7:]).hex()}]
+        packages.append(pkg)
+        for d, kind in deps_of(p["meta"]):
+            r = resolve(pkgs, k, d)
+            if r:
+                rels.append(relation(ids[k], ids[r], kind))
+    for d, kind in deps_of(lock["root"]):
+        r = resolve(pkgs, "", d)
+        if r:
+            rels.append(relation(me, ids[r], kind))
+    digest = hashlib.sha256(read(os.path.join(root, LOCK)).encode()).hexdigest()
+    return {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
+            "name": f"{top['name']}-{top['version']}-bun-lock",
+            "documentNamespace": f"https://github.com/dmalis/shepherdr/spdx/{top['name']}-{top['version']}-{digest}",
+            "creationInfo": {"created": created, "creators": ["Tool: tools/supply-chain"],
+                             "comment": f"Every package in {LOCK} (sha256 {digest}). Licenses are in {NOTICES}, not here."},
+            "packages": packages, "relationships": rels}
+
+
+def without_created(doc):
+    doc = json.loads(json.dumps(doc))
+    doc["creationInfo"]["created"] = ""
+    return doc
+
+
+def cmd_sbom(a):
+    path = os.path.join(a.root, SBOM)
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    want = sbom_of(a.root, now)
+    try:
+        have = json.loads(read(path))
+    except (FileNotFoundError, ValueError):
+        have = None
+    current = have is not None and without_created(have) == without_created(want)
+    if a.write:
+        if not current:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(want, f, indent=1)
+                f.write("\n")
+            print(f"supply-chain: wrote {SBOM} ({len(want['packages']) - 1} packages)")
+        else:
+            print(f"supply-chain: {SBOM} was current")
+        return 0
+    if not current:
+        raise Fail(f"{SBOM} is not current with {LOCK}: run `tools/supply-chain sbom --write` and commit it")
+    print(f"supply-chain: {SBOM} is current ({len(want['packages']) - 1} packages)")
+    return 0
+
+
+# ---- the notices --------------------------------------------------------------------------------------------------------
+
+def folder_of(root, key):
+    """node_modules/<a>/node_modules/<b> for a lockfile key `a/b` (a scope's two words are one name)"""
+    segs, i = [], 0
+    toks = key.split("/")
+    while i < len(toks):
+        if toks[i].startswith("@") and i + 1 < len(toks):
+            segs.append(toks[i] + "/" + toks[i + 1])
+            i += 2
+        else:
+            segs.append(toks[i])
+            i += 1
+    return os.path.join(root, *sum([["node_modules", s] for s in segs], []))
+
+
+def license_name(meta):
+    lic = meta.get("license") or meta.get("licenses")
+    if isinstance(lic, dict):
+        lic = lic.get("type")
+    if isinstance(lic, list):
+        lic = " OR ".join(x.get("type", "") if isinstance(x, dict) else str(x) for x in lic)
+    return lic or "none declared"
+
+
+def tidy(text):
+    return "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")).strip("\n")
+
+
+def notices_of(root):
+    lock = lock_of(root)
+    pkgs = lock["packages"]
+    keys = closure(lock, prod_only=True) | {k for k in pkgs if pkgs[k]["name"] in DATA_SOURCES}
+    rows, missing = [], []
+    for k in sorted(keys, key=lambda k: (pkgs[k]["name"], pkgs[k]["version"])):
+        folder = folder_of(root, k)
+        try:
+            meta = json.loads(read(os.path.join(folder, "package.json")))
+        except FileNotFoundError:
+            missing.append(k)
+            continue
+        texts = [tidy(read(os.path.join(folder, f))) for f in sorted(os.listdir(folder))
+                 if LICENSE_FILE.match(f) and os.path.isfile(os.path.join(folder, f))]
+        rows.append((pkgs[k]["name"], pkgs[k]["version"], license_name(meta), [t for t in texts if t]))
+    if missing:
+        raise Cannot("not installed: " + ", ".join(missing) + " (run `bun install --frozen-lockfile` first)")
+    lines = ["# Third-party notices", "",
+             f"Generated by `tools/supply-chain notices --write` from {LOCK} and each package's own files; "
+             "do not edit. The packages the web app and the service ship (the production dependencies and what they need), "
+             "plus the data source committed into the tree (`emojibase-data`). Build and test tools are listed, with every "
+             f"other package, in {SBOM}.", ""]
+    by_text = {}
+    for name, version, lic, texts in rows:
+        lines += [f"## {name} {version}", "", f"License: {lic}", ""]
+        for t in texts:
+            by_text.setdefault(t, []).append(name)
+        for t in texts:
+            # a text shared by several packages is written once, where it is first used
+            if by_text[t][0] == name:
+                lines += ["```text", t, "```", ""]
+            else:
+                lines += [f"The text is the one under {by_text[t][0]}.", ""]
+        if not texts:
+            lines += ["The package carries no license file; its license is the one declared above.", ""]
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def cmd_notices(a):
+    want = notices_of(a.root)
+    path = os.path.join(a.root, NOTICES)
+    try:
+        have = read(path)
+    except FileNotFoundError:
+        have = None
+    if a.write:
+        if have != want:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(want)
+        print(f"supply-chain: {NOTICES} {'was current' if have == want else 'written'}")
+        return 0
+    if have != want:
+        raise Fail(f"{NOTICES} is not current with {LOCK}: run `tools/supply-chain notices --write` and commit it")
+    print(f"supply-chain: {NOTICES} is current")
+    return 0
+
+
+# ---- the Bun checksums --------------------------------------------------------------------------------------------------
+
+def installer(root):
+    loader = importlib.machinery.SourceFileLoader("shepherdr_installer", os.path.join(root, "bin", "shepherdr"))
+    spec = importlib.util.spec_from_loader("shepherdr_installer", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+def cmd_bun_pins(a):
+    sh = installer(a.root)
+    url = f"https://github.com/oven-sh/bun/releases/download/bun-v{sh.BUN_VERSION}/SHASUMS256.txt"
+    try:
+        with urllib.request.urlopen(url, timeout=60) as r:
+            sums = {name: digest for digest, name in (line.split() for line in r.read().decode().splitlines() if line.strip())}
+    except OSError as e:
+        raise Cannot(f"couldn't read {url}: {e}")
+    bad = [f"{asset}: pinned {digest}, the release says {sums.get(asset + '.zip', 'nothing')}"
+           for asset, digest in sh.BUN_SHA256.items() if sums.get(asset + ".zip") != digest]
+    if bad:
+        raise Fail(f"bin/shepherdr's BUN_SHA256 doesn't match Bun {sh.BUN_VERSION}'s release:\n" + "\n".join(bad))
+    print(f"supply-chain: {len(sh.BUN_SHA256)} Bun {sh.BUN_VERSION} checksums match the release's SHASUMS256.txt")
+    return 0
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="supply-chain", description=__doc__.split("\n\n")[0])
+    ap.add_argument("--root", default=ROOT, help=argparse.SUPPRESS)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("audit")
+    o = sub.add_parser("osv")
+    o.add_argument("--osv-scanner", default="osv-scanner", help="the binary (default: on PATH)")
+    for name in ("sbom", "notices"):
+        s = sub.add_parser(name)
+        g = s.add_mutually_exclusive_group(required=True)
+        g.add_argument("--check", action="store_true")
+        g.add_argument("--write", action="store_true")
+    sub.add_parser("bun-pins")
+    a = ap.parse_args(argv)
+    run = {"audit": cmd_audit, "osv": cmd_osv, "sbom": cmd_sbom, "notices": cmd_notices, "bun-pins": cmd_bun_pins}[a.cmd]
+    try:
+        return run(a)
+    except Fail as e:
+        print(f"supply-chain: {e}", file=sys.stderr)
+        return 1
+    except Cannot as e:
+        print(f"supply-chain: couldn't run: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

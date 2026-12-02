@@ -842,18 +842,98 @@ class Install(unittest.TestCase):
             finally:
                 server.shutdown()
 
-    def test_bun_is_fetched_at_the_version_ci_uses(self):
-        """Both places the installer fetches Bun (here, and the script run on another machine) ask bun.sh for the
-        one version CI runs (#872), and nothing is run here: the fetch is faked."""
+    def test_bun_build_is_the_one_the_machine_runs(self):
+        """Which of the release's builds a machine gets (what bun.sh/install picked): the plain x64 build needs AVX2, the
+        baseline one doesn't, musl has its own, and a machine Bun has no build for gets none."""
         sh = installer()
+        for facts, name in [(("Linux", "x86_64", True, False), "bun-linux-x64"),
+                            (("Linux", "x86_64", False, False), "bun-linux-x64-baseline"),
+                            (("Linux", "aarch64", True, False), "bun-linux-aarch64"),
+                            (("Linux", "x86_64", True, True), "bun-linux-x64-musl"),
+                            (("Linux", "x86_64", False, True), "bun-linux-x64-musl-baseline"),
+                            (("Darwin", "arm64", False, False), "bun-darwin-aarch64"),
+                            (("Darwin", "x86_64", True, False), "bun-darwin-x64"),
+                            (("Darwin", "x86_64", False, False), "bun-darwin-x64-baseline"),
+                            (("Windows", "AMD64", True, False), None),
+                            (("Linux", "riscv64", True, False), None)]:
+            self.assertEqual(sh.bun_asset(*facts), name, facts)
+            self.assertTrue(name is None or name in sh.BUN_SHA256, f"{name} has a pinned checksum")
+
+    def _fetch(self, sh, zipped):
+        """a stand-in for curl: writes `zipped` where -o says, and records the argv"""
         ran = []
-        with mock.patch.object(sh.subprocess, "run", lambda argv, **kw: ran.append(argv)), \
-                mock.patch.object(sh, "bun_path", lambda: None), mock.patch.object(sh, "say", lambda *a: None):
-            sh.install_bun()
-        self.assertEqual(len(ran), 1)
-        self.assertIn(f"| bash -s bun-v{sh.BUN_VERSION}", ran[0][-1])
-        self.assertIn(f"| bash -s bun-v{sh.BUN_VERSION} ", sh.INSTALL_THERE)
-        self.assertNotIn("BUN_VERSION", sh.INSTALL_THERE)
+
+        def fake(argv, **kw):
+            ran.append(argv)
+            if argv[0] == "curl":
+                with open(argv[argv.index("-o") + 1], "wb") as f:
+                    f.write(zipped)
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+        return ran, mock.patch.object(sh.subprocess, "run", fake)
+
+    def _bun_zip(self, asset, content):
+        import io
+        import zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr(f"{asset}/bun", content)
+        return buf.getvalue()
+
+    def test_bun_is_the_pinned_release_and_nothing_else(self):
+        """#827 (the supply chain): Bun comes from the release's own zip, fetched from GitHub's release of the version CI
+        uses, and is put in place only when its checksum is the pinned one. A download that differs by one byte is never
+        written, and nothing is run on the way (the old way piped bun.sh/install into bash)."""
+        import hashlib
+        sh = installer()
+        asset = "bun-linux-x64"
+        good = self._bun_zip(asset, b"#!/bin/sh\necho 1.4.5\n")
+        dest = tempfile.mkdtemp(prefix="shepherdr-bun-dest-")
+        say = mock.patch.object(sh, "say", lambda *a: None)
+        with say, mock.patch.object(sh, "this_bun_asset", lambda: asset), \
+                mock.patch.dict(sh.BUN_SHA256, {asset: hashlib.sha256(good).hexdigest()}):
+            ran, fetch = self._fetch(sh, good)
+            with fetch:
+                got = sh.install_bun(dest=dest)
+            self.assertEqual(got, os.path.join(dest, "bun"))
+            self.assertEqual([r[0] for r in ran], ["curl"], "curl is the only thing run: no shell, no script")
+            self.assertEqual(ran[0][-1], f"https://github.com/oven-sh/bun/releases/download/bun-v{sh.BUN_VERSION}/{asset}.zip")
+            self.assertTrue(os.access(got, os.X_OK))
+            with open(got, "rb") as f:
+                self.assertEqual(f.read(), b"#!/bin/sh\necho 1.4.5\n")
+            # the same name and the same size, one byte changed: refused, and the folder keeps what it had
+            bad_dest = tempfile.mkdtemp(prefix="shepherdr-bun-dest-")
+            ran, fetch = self._fetch(sh, self._bun_zip(asset, b"#!/bin/sh\necho 6.6.6\n"))
+            with fetch:
+                self.assertIsNone(sh.install_bun(dest=bad_dest))
+            self.assertEqual(os.listdir(bad_dest), [], "a download that isn't the pinned one writes nothing")
+        for d in (dest, bad_dest):
+            shutil.rmtree(d, ignore_errors=True)
+
+    def test_a_machine_without_a_pinned_bun_is_told_not_guessed_at(self):
+        sh = installer()
+        said = []
+        with mock.patch.object(sh, "this_bun_asset", lambda: None), mock.patch.object(sh, "say", lambda *a: said.append(" ".join(a))), \
+                mock.patch.object(sh.subprocess, "run", lambda *a, **k: self.fail("nothing is fetched")):
+            self.assertIsNone(sh.install_bun(dest=tempfile.mkdtemp(prefix="shepherdr-bun-dest-")))
+        self.assertIn("no Bun", said[0])
+
+    def test_bun_on_another_machine_goes_through_the_same_check(self):
+        """The script run on another machine asks the unpacked installer for Bun (`install-bun`), before it swaps the
+        new source in, and never fetches a script from bun.sh."""
+        sh = installer()
+        there = sh.INSTALL_THERE
+        self.assertNotIn("bun.sh/install", there)
+        self.assertNotIn("| bash", there)
+        self.assertNotIn("BUN_VERSION", there)
+        self.assertIn(f"installing Bun {sh.BUN_VERSION} ", there)
+        self.assertIn('python3 "$d.new/bin/shepherdr" install-bun', there)
+        self.assertLess(there.index("install-bun"), there.index('mv "$d.new" "$d"'), "Bun first: a failure leaves the old install whole")
+        got = []
+        with mock.patch.object(sh, "install_bun", lambda dest=None: got.append("asked") or "/x/bun"):
+            self.assertEqual(sh.main(["install-bun"]), 0)
+        with mock.patch.object(sh, "install_bun", lambda dest=None: None):
+            self.assertEqual(sh.main(["install-bun"]), 1)
+        self.assertEqual(got, ["asked"])
 
     def test_pack_installs_another_machine(self):
         """Serve from: what `shepherdr web install-on` sends (pack) installs from itself, the installed folder is a
