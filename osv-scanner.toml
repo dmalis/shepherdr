@@ -1,0 +1,13 @@
+# The vulnerabilities this repo has accepted, for both scanners (docs/develop.md, "The supply chain's checks"): OSV-Scanner
+# reads this file itself, and `tools/supply-chain audit` passes each id to `bun audit --ignore`. No advisory is ignored today.
+#
+# An entry is the last resort: fix or replace the package first. Each one needs all three, and CI fails one that lacks them:
+#   id            the GHSA id (both scanners know it; OSV-Scanner counts its aliases, a CVE number, as the same advisory)
+#   reason        starts with the day it was accepted, then why it doesn't apply here or can't be fixed yet: `YYYY-MM-DD: why`
+#   effectiveUntil  the day it must be looked at again, at most a year after it was accepted; once it has passed, the check
+#                 fails again until the package is fixed or a new date is written here with a new reason
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# reason = "2026-12-02: the vulnerable function is never called here (it is only reached by ...)"
+# effectiveUntil = 2027-03-02

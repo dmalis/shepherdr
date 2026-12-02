@@ -1,0 +1,50 @@
+// Renovate's config for this repo (docs/specs/rebuild.md, "Dependencies"; docs/develop.md, "The supply chain's checks").
+// NOT ACTIVE until the Renovate GitHub app is installed on dmalis/shepherdr: a file alone changes nothing.
+// Check it without the app: npx --yes --package renovate -- renovate-config-validator --strict (CI does, at the version
+// supply-chain.yml names; test/test_repo.py's SupplyChain also holds the rules that matter here.)
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  // config:best-practices is config:recommended plus: Actions pinned to a full commit SHA with the version in a
+  // comment (helpers:pinGitHubActionDigests), the lockfile kept (weekly maintenance), pinned dev dependencies, config
+  // migration, and a minimum release age for npm packages (a just-published package is the usual poisoned one).
+  // customManagers:githubActionsVersions: a `# renovate:` comment above an `X_VERSION:` line in a workflow (OSV-Scanner's
+  // version, Renovate's own) is a dependency too
+  extends: ["config:best-practices", "customManagers:githubActionsVersions"],
+  timezone: "UTC",
+  // grouped weekly updates: Renovate may open branches only in this window (every Monday, 00:00 to 05:59 UTC)
+  schedule: ["* 0-5 * * 1"],
+  // the lockfile kept: bun.lock refreshed on the same weekly window, in its own pull request
+  lockFileMaintenance: {
+    enabled: true,
+    schedule: ["* 0-5 * * 1"],
+  },
+  // a known vulnerability is fixed at once, outside the weekly window, in a pull request of its own per package:
+  // GitHub's own alerts, and OSV's (the database OSV-Scanner reads in CI), so the two checks and the bot agree
+  vulnerabilityAlerts: {
+    enabled: true,
+    schedule: [],
+    groupName: null,
+    prCreation: "immediate",
+  },
+  osvVulnerabilityAlerts: true,
+  prConcurrentLimit: 5,
+  packageRules: [
+    {
+      description: "Everything else the web app and service install: one pull request a week for minor and patch updates, a major update in its own (it is read, not skimmed)",
+      matchManagers: ["bun"],
+      groupName: "packages",
+      separateMajorMinor: true,
+    },
+    {
+      description: "Every workflow's Actions: one pull request a week for minor and patch updates, a major update in its own (each stays pinned to a full commit SHA)",
+      matchManagers: ["github-actions"],
+      groupName: "GitHub Actions",
+      separateMajorMinor: true,
+    },
+    {
+      description: "Bun moves in one hand-made change: its version in CI and in bin/shepherdr, the installer's checksums, @types/bun (docs/develop.md)",
+      matchDepNames: ["bun", "@types/bun"],
+      enabled: false,
+    },
+  ],
+}

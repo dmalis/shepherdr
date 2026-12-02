@@ -1285,17 +1285,88 @@ class ChannelRoot(unittest.TestCase):
         self.assertEqual(bad, [], "a legacy entry without the root check (docs/specs/channels.md, 'A root has no old data')")
 
 
+def workflows():
+    """Every workflow in the repo, the one the e2e run copies into its scratch repository included (name -> text)."""
+    for d in (J(".github", "workflows"), J("test", "e2e", "project", ".github", "workflows")):
+        for f in sorted(os.listdir(d)):
+            if f.endswith((".yml", ".yaml")):
+                with open(os.path.join(d, f), encoding="utf-8") as fh:
+                    yield (f if d.startswith(J(".github")) else f"e2e/{f}"), fh.read()
+
+
 class OneBunVersion(unittest.TestCase):
     """The Bun the installer fetches when none is there is the Bun every CI job runs (#872): one version, so a machine
-    that installs Bun builds and runs the service on what the checks proved."""
+    that installs Bun builds and runs the service on what the checks proved. Its types are that version's too."""
 
     def test_the_installer_fetches_the_bun_ci_uses(self):
-        with open(J(".github", "workflows", "check.yml"), encoding="utf-8") as f:
-            ci = set(re.findall(r"bun-version:\s*(\S+)", f.read()))
+        ci = {v for _, t in workflows() for v in re.findall(r"bun-version:\s*(\S+)", t)}
         self.assertEqual(len(ci), 1, f"every CI job pins the same Bun, got {sorted(ci)}")
         with open(J("bin", "shepherdr"), encoding="utf-8") as f:
             installer = re.search(r'^BUN_VERSION = "([^"]+)"', f.read(), re.M).group(1)
         self.assertEqual({installer}, ci)
+        with open(J("package.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["devDependencies"]["@types/bun"], installer, "Renovate leaves @types/bun to the hand-made Bun change")
+
+
+class SupplyChain(unittest.TestCase):
+    """#827, layer 1c (docs/specs/rebuild.md, "Dependencies"): what the supply chain's checks rest on, held so a later change
+    can't quietly drop one. Each tool's own behaviour on a bad input is test/tools/test_supply_chain.py's."""
+
+    def test_every_action_is_pinned_to_a_full_commit_sha_with_its_version_in_a_comment(self):
+        for name, t in workflows():
+            for line in t.splitlines():
+                m = re.match(r"\s*(?:-\s+)?uses:\s*(\S+)(.*)$", line)
+                if not m or m.group(1).startswith("./"):
+                    continue
+                self.assertRegex(m.group(1), r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$", f"{name}: {line.strip()} is not pinned to a commit")
+                self.assertRegex(m.group(2), r"^\s+# v\d+(\.\d+)*\s*$", f"{name}: {line.strip()} lacks its version in a comment")
+
+    def test_nothing_pipes_a_download_into_a_shell(self):
+        """The installer used to run `curl https://bun.sh/install | bash`: whatever that served was run."""
+        bad = []
+        for top in ("bin", "install.sh", "hooks", ".github", "mods", "service", "tools"):
+            path = J(top)
+            files = [path] if os.path.isfile(path) else [os.path.join(d, f) for d, _, fs in os.walk(path) for f in fs]
+            for f in files:
+                try:
+                    with open(f, encoding="utf-8") as fh:
+                        body = fh.read()
+                except (UnicodeDecodeError, OSError):
+                    continue
+                for n, line in enumerate(body.splitlines(), 1):
+                    if re.search(r"(curl|wget)\b[^\n]*\|\s*(sudo\s+)?(ba|da|z)?sh\b", line) or "bun.sh/install" in line:
+                        bad.append(f"{os.path.relpath(f, ROOT)}:{n}")
+        self.assertEqual(bad, [], "a download is checked against a pinned checksum before it runs (install_bun, supply-chain.yml)")
+
+    def test_renovate_is_configured_weekly_grouped_with_security_at_once(self):
+        with open(J(".github", "renovate.json5"), encoding="utf-8") as f:
+            t = f.read()
+        body = "\n".join(line for line in t.splitlines() if not line.lstrip().startswith("//"))
+        self.assertIn('"config:best-practices"', body, "digest-pinned Actions, the lockfile kept, a release age for npm")
+        self.assertRegex(body, r'schedule: \["\* 0-5 \* \* 1"\]', "one weekly window")
+        self.assertRegex(body, r"lockFileMaintenance: \{\s*enabled: true", "the lockfile kept")
+        self.assertRegex(body, r"vulnerabilityAlerts: \{\s*enabled: true,\s*schedule: \[\],", "a security update at once, outside the window")
+        self.assertIn("osvVulnerabilityAlerts: true", body)
+        self.assertRegex(body, r'matchManagers: \["github-actions"\],\s*groupName: "GitHub Actions",\s*separateMajorMinor: true', "Actions grouped, a major update apart")
+        self.assertRegex(body, r'matchManagers: \["bun"\],\s*groupName: "packages",\s*separateMajorMinor: true', "packages grouped, a major update apart (said, not left to the default)")
+        self.assertRegex(body, r'matchDepNames: \["bun", "@types/bun"\],\s*enabled: false', "Bun's version moves by hand with its checksums")
+
+    def test_the_scheduled_workflow_runs_every_check_the_pull_request_does(self):
+        t = dict(workflows())["supply-chain.yml"]
+        jobs = re.findall(r"^  ([a-z-]+):$", t.split("\njobs:\n", 1)[1], re.M)
+        self.assertEqual(jobs[:2], ["audit", "osv"], "each scanner is a job of its own: one failing doesn't skip the other")
+        self.assertNotIn("needs:", t, "no job waits for another: a failed scanner would skip the rest")
+        for command in ("tools/supply-chain audit", "tools/supply-chain osv --osv-scanner", "tools/supply-chain sbom --check",
+                        "tools/supply-chain notices --check", "tools/supply-chain bun-pins", "renovate-config-validator --strict",
+                        "sha256sum --check"):
+            self.assertIn(command, t)
+        self.assertIn("schedule:", t)
+        self.assertIn("workflow_call:", t)
+        self.assertIn("uses: ./.github/workflows/supply-chain.yml", dict(workflows())["check.yml"])
+
+    def test_the_files_the_checks_read_are_there(self):
+        for f in ("osv-scanner.toml", "sbom.spdx.json", "THIRD_PARTY_NOTICES.txt", "tools/supply-chain", ".github/renovate.json5"):
+            self.assertTrue(os.path.isfile(J(f)), f)
 
 
 # A home path with a name in it. A `<user>`, `${user}`, `...` or `~/` is generic and never matches.

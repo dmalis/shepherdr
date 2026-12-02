@@ -11,7 +11,11 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 import home_guard  # noqa: E402,F401  (first: a throwaway HOME, the agent's own terminal dropped)
 
 import glob  # noqa: E402
+import importlib.machinery  # noqa: E402
+import importlib.util  # noqa: E402
+import shutil  # noqa: E402
 import subprocess  # noqa: E402
+import tempfile  # noqa: E402
 import unittest  # noqa: E402
 
 CHECK_YML = os.path.join(ROOT, ".github", "workflows", "check.yml")
@@ -27,6 +31,36 @@ def jobs(t):
     body = t.split("\njobs:\n", 1)[1]
     parts = re.split(r"(?m)^  ([\w-]+):\n", body)
     return dict(zip(parts[1::2], parts[2::2]))
+
+
+def push_runs_for(path):
+    """Whether a push to main that changes only `path` runs Check: its `on.push.paths-ignore`, read as the install gate
+    reads it (tools/sync/gate.py)."""
+    from tools.sync import gate
+    return gate.ignored(path, gate.push_paths_ignore(text())) is not True
+
+
+class PushFilter(unittest.TestCase):
+    def test_every_file_the_install_step_ships_runs_check_on_a_push(self):
+        """tools/sync/merged.py treats a path outside its skip list as shipped, and the install gate reads Check's result for
+        that commit: a push Check skips would let the gate reuse the commit before's green."""
+        from tools.sync import merged
+        loader = importlib.machinery.SourceFileLoader("shepherdr_installer", os.path.join(ROOT, "bin", "shepherdr"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        scratch = tempfile.mkdtemp(prefix="check-filter-")
+        self.addCleanup(shutil.rmtree, scratch, True)
+        shipped = sorted({os.path.relpath(src, ROOT) for _, _, src in mod.source_items(ROOT, scratch)})
+        self.assertGreater(len(shipped), 50)
+        shipped.append("THIRD_PARTY_NOTICES.txt")
+        self.assertEqual([f for f in shipped if not merged.installs_nothing(f) and not push_runs_for(f)], [])
+
+    def test_a_push_of_only_docs_is_still_not_checked_again(self):
+        for f in ("README.md", "docs/develop.md", "CHANGELOG.md"):
+            self.assertFalse(push_runs_for(f), f)
+        for f in ("bin/shepherdr", "THIRD_PARTY_NOTICES.txt", "templates/worker.md", "mods/artifacts/ARTIFACTS.md", "tools/supply-chain"):
+            self.assertTrue(push_runs_for(f), f)
 
 
 class CheckWorkflow(unittest.TestCase):
@@ -79,6 +113,18 @@ class CheckWorkflow(unittest.TestCase):
 
     def test_each_job_keeps_a_time_limit(self):
         for name, block in jobs(text()).items():
+            if re.search(r"(?m)^    uses: \./\.github/workflows/[\w.-]+\.yml$", block):
+                continue   # a job that calls a workflow of ours: that workflow's own jobs hold the limits (next test)
+            self.assertRegex(block, r"(?m)^    timeout-minutes: \d+$", name)
+
+    def test_the_supply_chain_workflow_is_called_and_its_jobs_keep_a_time_limit(self):
+        j = jobs(text())
+        self.assertIn("    uses: ./.github/workflows/supply-chain.yml\n", j["supply-chain"])
+        with open(os.path.join(ROOT, ".github", "workflows", "supply-chain.yml"), encoding="utf-8") as f:
+            called = f.read()
+        self.assertRegex(called, r"(?m)^  workflow_call:$")
+        self.assertRegex(called, r"(?m)^    - cron: '[^']+'$")   # and by itself, weekly: an advisory needs no pull request
+        for name, block in jobs(called).items():
             self.assertRegex(block, r"(?m)^    timeout-minutes: \d+$", name)
 
     def test_the_python_parts_leave_no_test_file_out(self):
@@ -102,7 +148,7 @@ class CheckWorkflow(unittest.TestCase):
 
     def test_the_browser_and_python_jobs_get_the_built_web_app(self):
         j = jobs(text())
-        upload = "      - uses: actions/upload-artifact@v4\n"
+        upload = re.search(r"      - uses: actions/upload-artifact@[0-9a-f]{40} # v4[.\d]*\n", j["build"]).group(0)
         self.assertIn(upload, j["build"])
         self.assertRegex(j["build"].split(upload, 1)[1], r"^(        #[^\n]*\n)?        with:\n          name: web-dist\n"
                                                          r"          path: web/dist\n")
@@ -110,8 +156,8 @@ class CheckWorkflow(unittest.TestCase):
         self.assertLess(j["build"].index("bun run build"), j["build"].index(upload))
         for name in ("python", "browser"):
             self.assertIn("    needs: build\n", j[name], name)
-            self.assertIn("      - uses: actions/download-artifact@v4\n        with:\n          name: web-dist\n"
-                          "          path: web/dist\n", j[name], name)
+            self.assertRegex(j[name], r"      - uses: actions/download-artifact@[0-9a-f]{40} # v4[.\d]*\n        with:\n"
+                                      r"          name: web-dist\n          path: web/dist\n", name)
         # the Python tests start after the download: the installer tests install that build
         self.assertLess(j["python"].index("download-artifact"), j["python"].index("python3 -m unittest"))
 

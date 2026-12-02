@@ -1,0 +1,1837 @@
+{
+ "spdxVersion": "SPDX-2.3",
+ "dataLicense": "CC0-1.0",
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "name": "shepherdr-3.2.31-bun-lock",
+ "documentNamespace": "https://github.com/dmalis/shepherdr/spdx/shepherdr-3.2.31-9d1fc01da9cb556223731105dad62309214e484ee5c24278fb42fa5a88848ea4",
+ "creationInfo": {
+  "created": "2026-12-02T07:26:37Z",
+  "creators": [
+   "Tool: tools/supply-chain"
+  ],
+  "comment": "Every package in bun.lock (sha256 9d1fc01da9cb556223731105dad62309214e484ee5c24278fb42fa5a88848ea4). Licenses are in THIRD_PARTY_NOTICES.txt, not here."
+ },
+ "packages": [
+  {
+   "SPDXID": "SPDXRef-Package-shepherdr",
+   "name": "shepherdr",
+   "versionInfo": "3.2.31",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "MIT",
+   "copyrightText": "NOASSERTION"
+  },
+  {
+   "SPDXID": "SPDXRef-Package--novnc-novnc-1.7.0",
+   "name": "@novnc/novnc",
+   "versionInfo": "1.7.0",
+   "downloadLocation": "https://registry.npmjs.org/@novnc/novnc/-/novnc-1.7.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40novnc/novnc@1.7.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "b9c1093b1e13d9abc844295ea1d93b6286d98f93b619ad8078b7d0ebd03fca31bd1c76dadbe3c38304a437716db6b986fbbd191b1db5b0494d168b8ad77473c8"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--oxc-project-types-0.156.0",
+   "name": "@oxc-project/types",
+   "versionInfo": "0.156.0",
+   "downloadLocation": "https://registry.npmjs.org/@oxc-project/types/-/types-0.156.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40oxc-project/types@0.156.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "d43bb2838f1374935dca1101f179f52f7e9b4fd3efe8652d94a8c7c4ecacf3191a17fad0ab75c913e6c0bab48afc0808cf998616c6fbedc9fd3dbdb4f9609273"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-android-arm-eabi-1.2.16",
+   "name": "@rolldown/binding-android-arm-eabi",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-android-arm-eabi/-/binding-android-arm-eabi-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-android-arm-eabi@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "89adc3c00b343ac3064bbf880a89e9b528b293da445e43b1fc06c9da7fe5006c47dd091642eb35b7c77b827013dfc142536b10bbc9546de47a022645bf827168"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-android-arm64-1.2.16",
+   "name": "@rolldown/binding-android-arm64",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-android-arm64/-/binding-android-arm64-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-android-arm64@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "931e70062301e84ed312fa65d81f608cb534d38064bc49b60ebf78d41163c7f4a89ed3f04b336e41422854ac471e84a3a4521f1cc99c82ec8b3adca7d2139b46"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-darwin-arm64-1.2.16",
+   "name": "@rolldown/binding-darwin-arm64",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-darwin-arm64/-/binding-darwin-arm64-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-darwin-arm64@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "aac959ad79ca254e1c5298e8026b40a3f29033d7b62113259a98a0e99a708fef0a5b15bcbfe9e401ff76d7a06c7a4f65382d63be0db20a3ca0085a367fcde6b1"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-darwin-x64-1.2.16",
+   "name": "@rolldown/binding-darwin-x64",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-darwin-x64/-/binding-darwin-x64-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-darwin-x64@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "15d17ecb8f0d0f5dde0323369909fef3992f02a365bd15913b2dab860038eb75ffd06bf8bc6b5acd9b5f685d664412ec718bed3a58784272e3396885cd7ebd39"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-freebsd-x64-1.2.16",
+   "name": "@rolldown/binding-freebsd-x64",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-freebsd-x64/-/binding-freebsd-x64-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-freebsd-x64@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "75d8ea14ce5ef790202db50fb4a212ed5d4a4d5940d11520095af99a7fbf20486c772de9afe56e8ff1d9ee794c376172c48c1492d387d4b10f2105ced6ff72d5"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-linux-arm-gnueabihf-1.2.16",
+   "name": "@rolldown/binding-linux-arm-gnueabihf",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-linux-arm-gnueabihf/-/binding-linux-arm-gnueabihf-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-linux-arm-gnueabihf@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "b4774a59b16414123af3b8a29b72c8c88bf22fb8fae95bd06240cfb2ce52b67feac84dad5a4475603d1d5e65cf14a2aa4ffa39644255b1a46c592da6790c0638"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-linux-arm64-gnu-1.2.16",
+   "name": "@rolldown/binding-linux-arm64-gnu",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-linux-arm64-gnu/-/binding-linux-arm64-gnu-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-linux-arm64-gnu@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "14988b1806e53c132504475b3aac3a916e907170d601ffe826eee062cf59259c2683e2beff38c52f13d3218f62cc9533c73736e051ef9ac7b203422f252975ef"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-linux-arm64-musl-1.2.16",
+   "name": "@rolldown/binding-linux-arm64-musl",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-linux-arm64-musl/-/binding-linux-arm64-musl-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-linux-arm64-musl@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "86b2696e532cad0e7c53dbde5a96d7ce4855e734adba776ce8758ba6baaad6a6aebe006bd44e8ffb6e242e3ea548b23dbe3467fd16298e9ae190740f2865a936"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-linux-ppc64-gnu-1.2.16",
+   "name": "@rolldown/binding-linux-ppc64-gnu",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-linux-ppc64-gnu/-/binding-linux-ppc64-gnu-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-linux-ppc64-gnu@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "a8977f742ea3e82c0b1bdfecfd13f69dbd51674188823ec8a23ef1fd261add1ce356b973ae61f47e120ea5fbea403788b1d3f49688be90768c849cd8d4f04868"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-linux-s390x-gnu-1.2.16",
+   "name": "@rolldown/binding-linux-s390x-gnu",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-linux-s390x-gnu/-/binding-linux-s390x-gnu-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-linux-s390x-gnu@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "571ed7839b9426e35cba326323bd0e202687d04623f3406d38b65348deee39883c40e2e5c8a9da1b4216ec59ff27422926c68ace60ca321390bf524133d9bdbe"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-linux-x64-gnu-1.2.16",
+   "name": "@rolldown/binding-linux-x64-gnu",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-linux-x64-gnu/-/binding-linux-x64-gnu-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "4cd2a1804dee253b13cdab5449262dd0a828f8e6b6b929528f3e2bd5a10879aec75fa50b0729b87c09585211b58baa6335fda78df09401f2b0afa0b713d5e0d7"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-linux-x64-musl-1.2.16",
+   "name": "@rolldown/binding-linux-x64-musl",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-linux-x64-musl/-/binding-linux-x64-musl-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-linux-x64-musl@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "edc8577698d767ca86d3e988c4408dddc4fd92f859dffa1984c5fa3e9f3be8fec20eb232f2726cc2f6ba32adf9ec947b7985dfbac93067131e5754b3a19747ac"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-openharmony-arm64-1.2.16",
+   "name": "@rolldown/binding-openharmony-arm64",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-openharmony-arm64/-/binding-openharmony-arm64-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-openharmony-arm64@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "2b08edfbbb8d4c92b9fcc0e41961953b62903e78fcc8057be5d3297f0c8766b2525d61eb9e2381d1a5045a55587f71f584ea852c84ad2dd339417aba6e72a639"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-win32-arm64-msvc-1.2.16",
+   "name": "@rolldown/binding-win32-arm64-msvc",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-win32-arm64-msvc/-/binding-win32-arm64-msvc-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-win32-arm64-msvc@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "fcb1fa59f8c34575c9cffa79c65e13994fa3a5c9f07316ca110056fc6644d091df3749462324edb14106690feafc68a4906276c8b29eea9c26ec09c458ef2977"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-binding-win32-x64-msvc-1.2.16",
+   "name": "@rolldown/binding-win32-x64-msvc",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/binding-win32-x64-msvc/-/binding-win32-x64-msvc-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/binding-win32-x64-msvc@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "d65bf52af5f467cef5cdf93bbf0f9d9d730c9c73720f0333586f0abf71f10d730e873097e121dcec72b7d7d7c89cfd22fb4a7d0fc6eb91fccbee924e68697eb7"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--rolldown-pluginutils-1.0.1",
+   "name": "@rolldown/pluginutils",
+   "versionInfo": "1.0.1",
+   "downloadLocation": "https://registry.npmjs.org/@rolldown/pluginutils/-/pluginutils-1.0.1.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40rolldown/pluginutils@1.0.1"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "da3f5b1ade4987c863faf3ed8333ed97bda3d324711c0cae9a8a3a4cd7c08ec2c1d3852da52bcf6cf703701331cfb9fef42601d1cd46c501716118368e29aa1b"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--types-bun-1.4.5",
+   "name": "@types/bun",
+   "versionInfo": "1.4.5",
+   "downloadLocation": "https://registry.npmjs.org/@types/bun/-/bun-1.4.5.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40types/bun@1.4.5"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "0e9830348f73d0bd52d20b5be3940b09683009470c2e7b0760c24742fa4d8fb7ab1a208606fa60825b4021e011aeda1b34c28cbb2d143fb8b9ead28a83016cfd"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--types-node-26.6.6",
+   "name": "@types/node",
+   "versionInfo": "26.6.6",
+   "downloadLocation": "https://registry.npmjs.org/@types/node/-/node-26.6.6.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40types/node@26.6.6"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "333423fbc2b1dd7238d0e994004e90a21e7c64c36cb4d34cc27da77dddea5ac7deee70cd4aa24dcdeb389e3873e801f0ad21ce7df48bc1753ac9be3be10e1aa2"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--types-react-19.3.0",
+   "name": "@types/react",
+   "versionInfo": "19.3.0",
+   "downloadLocation": "https://registry.npmjs.org/@types/react/-/react-19.3.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40types/react@19.3.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "374ac50ae1fd628c46f7f9bad65f4c7e924a7e62ce554d1e9bb8a9233e9346049292f45e2c1f6f2fce4607ecabf01b3995eaa9be0f7a252c05e194b5b38be242"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--types-react-dom-19.3.0",
+   "name": "@types/react-dom",
+   "versionInfo": "19.3.0",
+   "downloadLocation": "https://registry.npmjs.org/@types/react-dom/-/react-dom-19.3.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40types/react-dom@19.3.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "648edb538da66575ca1e7fea34b130d88adb888354ed7e7ebdf81d8b10479023696165e32a07d0fcffaec866f90a338b07d51c9d37a0debca542d5768729b8e1"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--types-trusted-types-2.0.7",
+   "name": "@types/trusted-types",
+   "versionInfo": "2.0.7",
+   "downloadLocation": "https://registry.npmjs.org/@types/trusted-types/-/trusted-types-2.0.7.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40types/trusted-types@2.0.7"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "49c68f767d5d41cce06e5d101537933a65471542eddfde17260390368c95859eabdaf2e730b25f04f779dd2079d93ff71b7e95235fe0d8c65a5f47300ee5ec7f"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--vitejs-plugin-react-6.1.2",
+   "name": "@vitejs/plugin-react",
+   "versionInfo": "6.1.2",
+   "downloadLocation": "https://registry.npmjs.org/@vitejs/plugin-react/-/plugin-react-6.1.2.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40vitejs/plugin-react@6.1.2"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "7e124d19476c7106b81e4234c45c70a275b28675517823c36d723b147ee39b3a67542ac5408ecf46b85679c3b6eb7eb5d2f3abb3db6bd98e3171ff2e01d1716f"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--xterm-addon-unicode11-0.9.0",
+   "name": "@xterm/addon-unicode11",
+   "versionInfo": "0.9.0",
+   "downloadLocation": "https://registry.npmjs.org/@xterm/addon-unicode11/-/addon-unicode11-0.9.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40xterm/addon-unicode11@0.9.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "1710e761ccae5e1365f974aa1992ffb7453d7a235bfeadc4593e6b624413ff3ba283c1b3fd56a09d000d287743585336953324f65cb4105431c71b5952845eb7"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package--xterm-xterm-6.0.0",
+   "name": "@xterm/xterm",
+   "versionInfo": "6.0.0",
+   "downloadLocation": "https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/%40xterm/xterm@6.0.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "4d0c037501adc300edfb67202832e7d0845a4b162ed6d4948e029aad20e450cd193624915c5a63c44b2f73f66073992ae68989f95d1af3f908336583dec30e62"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-bun-types-1.4.5",
+   "name": "bun-types",
+   "versionInfo": "1.4.5",
+   "downloadLocation": "https://registry.npmjs.org/bun-types/-/bun-types-1.4.5.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/bun-types@1.4.5"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "1021e7fbd7612f7c2fd06eaed3eedd42fae76a29978910f1c5ead806685368bc89104baf4cf5a4d85c9edd721fe58fbe2482221ca7d0c3867b5790fc2ae8976e"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-csstype-3.2.3",
+   "name": "csstype",
+   "versionInfo": "3.2.3",
+   "downloadLocation": "https://registry.npmjs.org/csstype/-/csstype-3.2.3.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/csstype@3.2.3"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "cf51c629c632db103c00641fc2b9f43c0cbe3c1ed7fc64a3dd45495bda8aca7e37c566be825e675e6538aaa2cc4735952c50bc2aeb145fc4ffd240a2398a4021"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-detect-libc-2.1.2",
+   "name": "detect-libc",
+   "versionInfo": "2.1.2",
+   "downloadLocation": "https://registry.npmjs.org/detect-libc/-/detect-libc-2.1.2.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/detect-libc@2.1.2"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "06d8f604e38ef37a375b21f9f5ef0c817b3111055c6ab9143a9118aee6c1d2eaf09cdd74c90dfae2bb22072535d67665a966199b4e62fe87fb8a8e26ce2841b5"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-dompurify-3.5.0",
+   "name": "dompurify",
+   "versionInfo": "3.5.0",
+   "downloadLocation": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/dompurify@3.5.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "2d80b466413c3f5578d89b11613c0c7667bfd844fc4a939ce4003678e1633ff21a76f45dd9fc224f84d5cf9be47f2d17531d76692d946919139df54f34ebfdbf"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-emojibase-18.0.0",
+   "name": "emojibase",
+   "versionInfo": "18.0.0",
+   "downloadLocation": "https://registry.npmjs.org/emojibase/-/emojibase-18.0.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/emojibase@18.0.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "e4f1be104b79cd0f6abea747670eb5f93f62cfdea0fabeb6d504bfc3c8c4ccf83ede68f301d8e5f0b3cb73e7bd001bffc9ba0d7ccc046a2afb68af6a2a7c006d"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-emojibase-data-17.0.0",
+   "name": "emojibase-data",
+   "versionInfo": "17.0.0",
+   "downloadLocation": "https://registry.npmjs.org/emojibase-data/-/emojibase-data-17.0.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/emojibase-data@17.0.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "62f81be405a81d588757f82ad6aaf96406ab7018a9f81dbbfd92d1b142646e000468b959fdfa1ff60f3cd8b4e9984a728413440b49b6484988b658c7b13ca08c"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-fdir-6.5.0",
+   "name": "fdir",
+   "versionInfo": "6.5.0",
+   "downloadLocation": "https://registry.npmjs.org/fdir/-/fdir-6.5.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/fdir@6.5.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "b486d8b596ee70eb340511aa3c992c84951874bf920c7edd54cf208f2f84469dd60148cb105244fb4da46a7c87b708d63a7c2b298062c0098cd29e242c90275e"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-fsevents-2.3.3",
+   "name": "fsevents",
+   "versionInfo": "2.3.3",
+   "downloadLocation": "https://registry.npmjs.org/fsevents/-/fsevents-2.3.3.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/fsevents@2.3.3"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "e71a037d7f9f2fb7da0139da82658fa5b16dc21fd1efb5a630caaa1c64bae42defbc1d181eb805f81d58999df8e35b4c8f99fade4d36d765cda09c339617df43"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-inter-ui-4.1.1",
+   "name": "inter-ui",
+   "versionInfo": "4.1.1",
+   "downloadLocation": "https://registry.npmjs.org/inter-ui/-/inter-ui-4.1.1.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/inter-ui@4.1.1"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "e39d61d09dbd1f23a603e2578128bfe8cd76b4bed9099f1aad829951788e5d326925b00aa89bc58779394a2577c7bb4a7b40b42b2aca51489022fbd9d8f40370"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-lightningcss-1.33.0",
+   "name": "lightningcss",
+   "versionInfo": "1.33.0",
+   "downloadLocation": "https://registry.npmjs.org/lightningcss/-/lightningcss-1.33.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/lightningcss@1.33.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "5a4503ae88ee26cd3192019fdae756c5adf21814713edc54901efd8ba68264b46073b3ccf1f65ef53a2c7cf0dcbc4a5065bb850129c762644b04b51b98b38820"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-lightningcss-android-arm64-1.33.0",
+   "name": "lightningcss-android-arm64",
+   "versionInfo": "1.33.0",
+   "downloadLocation": "https://registry.npmjs.org/lightningcss-android-arm64/-/lightningcss-android-arm64-1.33.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/lightningcss-android-arm64@1.33.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "804a514da94a768b29e016fca96b5cda23a013949e2079694b5ba9f5b16adb003262197551d4ce6d88877bdf3310cf5242f4a8a906752100f424da60dcc979a6"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-lightningcss-darwin-arm64-1.33.0",
+   "name": "lightningcss-darwin-arm64",
+   "versionInfo": "1.33.0",
+   "downloadLocation": "https://registry.npmjs.org/lightningcss-darwin-arm64/-/lightningcss-darwin-arm64-1.33.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/lightningcss-darwin-arm64@1.33.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "49c89acfc79e9cd4ca9fd6f7b7bfb1af48a94e9f58c4a418e27a704379ab46e2f404054704bc99c687e168a04056dce6b5167fcd3ca8d3fb68e01d6e586fc38e"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-lightningcss-darwin-x64-1.33.0",
+   "name": "lightningcss-darwin-x64",
+   "versionInfo": "1.33.0",
+   "downloadLocation": "https://registry.npmjs.org/lightningcss-darwin-x64/-/lightningcss-darwin-x64-1.33.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/lightningcss-darwin-x64@1.33.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "67950f031ceb8e558d3721b2ea2eb9709cf3be02790f74fac0cbecfa05a963d77ba9184036bc6a029e8b871220661584c35f117c94c6711c63b8b201afe9bc5d"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-lightningcss-freebsd-x64-1.33.0",
+   "name": "lightningcss-freebsd-x64",
+   "versionInfo": "1.33.0",
+   "downloadLocation": "https://registry.npmjs.org/lightningcss-freebsd-x64/-/lightningcss-freebsd-x64-1.33.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/lightningcss-freebsd-x64@1.33.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "41033f4e2fe141a8c9c0263e4625ae099f6c76d23f5d093b9c32b9bc2f2491dc22c5ecce94382f0f1efe453f908cae857054f8329b2ea019c7228fcedd2b5146"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-lightningcss-linux-arm-gnueabihf-1.33.0",
+   "name": "lightningcss-linux-arm-gnueabihf",
+   "versionInfo": "1.33.0",
+   "downloadLocation": "https://registry.npmjs.org/lightningcss-linux-arm-gnueabihf/-/lightningcss-linux-arm-gnueabihf-1.33.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/lightningcss-linux-arm-gnueabihf@1.33.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "37b15505eea24b6e0c94ce91ff84414f11a14217991aceed890f54df652d17be4dccfe50ef158f46a2c108ac65450464deb6358c220f2f3c7b5b33a1b942112d"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-lightningcss-linux-arm64-gnu-1.33.0",
+   "name": "lightningcss-linux-arm64-gnu",
+   "versionInfo": "1.33.0",
+   "downloadLocation": "https://registry.npmjs.org/lightningcss-linux-arm64-gnu/-/lightningcss-linux-arm64-gnu-1.33.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/lightningcss-linux-arm64-gnu@1.33.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "8f6bff8ad9b2e0794dc6573abe829762006a362d0d8362d2860e33ec6b9fa4482cd393fedacb815728bd23a607ab9ba8545c7d1138a7dde08484b5725c64272a"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-lightningcss-linux-arm64-musl-1.33.0",
+   "name": "lightningcss-linux-arm64-musl",
+   "versionInfo": "1.33.0",
+   "downloadLocation": "https://registry.npmjs.org/lightningcss-linux-arm64-musl/-/lightningcss-linux-arm64-musl-1.33.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/lightningcss-linux-arm64-musl@1.33.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "ca23b944e32e6108176c2eb4ca3654e4261215918a5cbd071404d7b7d987267d7ecd6e79a02b4c23d35f7158582cc1432fb815ee804fa27fc498c3068363afb5"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-lightningcss-linux-x64-gnu-1.33.0",
+   "name": "lightningcss-linux-x64-gnu",
+   "versionInfo": "1.33.0",
+   "downloadLocation": "https://registry.npmjs.org/lightningcss-linux-x64-gnu/-/lightningcss-linux-x64-gnu-1.33.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/lightningcss-linux-x64-gnu@1.33.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "6abf89bbb2e670dd09a381692f88691726f0346f7fdc0fc1af9296da7da3c8e0e0dcc1195da0d800375e9a8352f810cd7cc80abf29492e3e12e6dc9101cb6e02"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-lightningcss-linux-x64-musl-1.33.0",
+   "name": "lightningcss-linux-x64-musl",
+   "versionInfo": "1.33.0",
+   "downloadLocation": "https://registry.npmjs.org/lightningcss-linux-x64-musl/-/lightningcss-linux-x64-musl-1.33.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/lightningcss-linux-x64-musl@1.33.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "4588986e4a24c34b6b7caaaacdf179e658229f010fac3dce2437d3b89cc5b3530aea21670de9dacf57ea2cbb57e084c6dce92d2505ce7936b0d5ac2b0409593f"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-lightningcss-win32-arm64-msvc-1.33.0",
+   "name": "lightningcss-win32-arm64-msvc",
+   "versionInfo": "1.33.0",
+   "downloadLocation": "https://registry.npmjs.org/lightningcss-win32-arm64-msvc/-/lightningcss-win32-arm64-msvc-1.33.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/lightningcss-win32-arm64-msvc@1.33.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "d4af8c3df2d2155a69873a5d6df92195693ac01ad339b0734b64fa75bd743cd399811f46a15b005b3c0dcae8546186d3a76de3fb846b9dc7ee8d9e2e0335efc0"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-lightningcss-win32-x64-msvc-1.33.0",
+   "name": "lightningcss-win32-x64-msvc",
+   "versionInfo": "1.33.0",
+   "downloadLocation": "https://registry.npmjs.org/lightningcss-win32-x64-msvc/-/lightningcss-win32-x64-msvc-1.33.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/lightningcss-win32-x64-msvc@1.33.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "3a5108083c7f5e5d05a92a786ebcbccc59c2bc6a628371a5e200aabaf6301eea892840b5fa7f4d8039e216fa871a632fd5992a0c9ac3a8a292ca44c35fe7a1b8"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-marked-18.4.0",
+   "name": "marked",
+   "versionInfo": "18.4.0",
+   "downloadLocation": "https://registry.npmjs.org/marked/-/marked-18.4.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/marked@18.4.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "7af6efa1a8813c53b6964da44a421baf08cf32e5ff1e32b279f3dd65bb7071cb09598f75c652c5fd2cc1e6146c00ec12b73b66282d3d8be206b1471360cb7ffc"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-nanoid-3.3.20",
+   "name": "nanoid",
+   "versionInfo": "3.3.20",
+   "downloadLocation": "https://registry.npmjs.org/nanoid/-/nanoid-3.3.20.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/nanoid@3.3.20"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "b8a760d86dc63422909fd6f260ea716c6aab4f67c63b9291b7927ff1bde9a24f2b4faab119617a871332262118b407fe155c98b83f6145a0ea5f9b8f15827865"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-picocolors-1.1.1",
+   "name": "picocolors",
+   "versionInfo": "1.1.1",
+   "downloadLocation": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/picocolors@1.1.1"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "c5c787dac9e1b5be4cf658aa0ec984c39ea57b7efa993664117fe311bfd1c4d1727a036e97b78db250973fd1438ff2dcbb45fc284c8c71e3f69eda5a1eb0c454"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-picomatch-4.0.7",
+   "name": "picomatch",
+   "versionInfo": "4.0.7",
+   "downloadLocation": "https://registry.npmjs.org/picomatch/-/picomatch-4.0.7.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/picomatch@4.0.7"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "a9c26ef3c436216a89b030f9dbd24a31dc069bf76f2275b81ef427470887f49b62849bf318eb1c0ed1c4df1d6904a794393cac43c91598b9c9da426eef285c18"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-playwright-core-1.63.0",
+   "name": "playwright-core",
+   "versionInfo": "1.63.0",
+   "downloadLocation": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.63.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/playwright-core@1.63.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "ad80ac045fcce478d4721e766dbb5538d1058efe97bbcb26f21ef674d951e5bcc81357ef0bf6f182ca7392349f53e3307843263ccf0a25e6c6ea79f2c68e660a"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-postcss-8.5.32",
+   "name": "postcss",
+   "versionInfo": "8.5.32",
+   "downloadLocation": "https://registry.npmjs.org/postcss/-/postcss-8.5.32.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/postcss@8.5.32"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "2c994a08201414a3ae6718a951d630d4dcc821312c3dc832386f4b92f449bee2a3fdb4736ee458d00457bcbd29586a6c66f9fc8e4bbe2cc7a9d9e534b1e1e9f2"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-react-19.3.1",
+   "name": "react",
+   "versionInfo": "19.3.1",
+   "downloadLocation": "https://registry.npmjs.org/react/-/react-19.3.1.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/react@19.3.1"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "40d85676dee7ae05565901b9f10b86b004778efdc76dee266f8bf3ef0d9cb271dabdc89926075ad423cd6a5745e9e571bfdd2e7778d45e92a51cbebd80edfccb"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-react-dom-19.3.1",
+   "name": "react-dom",
+   "versionInfo": "19.3.1",
+   "downloadLocation": "https://registry.npmjs.org/react-dom/-/react-dom-19.3.1.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/react-dom@19.3.1"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "6346c0473e77961102d4d302012b34fe3f9f681ff3aaddd1f21a6f8357bcfbad59549e142f451d0b87016d77d931c22e86b7e07882d32def9978109abd03ed29"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-rolldown-1.2.16",
+   "name": "rolldown",
+   "versionInfo": "1.2.16",
+   "downloadLocation": "https://registry.npmjs.org/rolldown/-/rolldown-1.2.16.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/rolldown@1.2.16"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "6d6be532914a8937c329f9caec50b630f80f79609ffcaa70b2ae3d029756f8541a0596fa3ba759e0c00f6cf523a7b85842bc3f4686ea0b39fae0146b41e7061f"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-scheduler-0.28.0",
+   "name": "scheduler",
+   "versionInfo": "0.28.0",
+   "downloadLocation": "https://registry.npmjs.org/scheduler/-/scheduler-0.28.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/scheduler@0.28.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "8eea2b7c2988908c3cb53fa9e415d29ba3c98d017fc9c11898acb3511088b7f45a64884bf8fba56d0f58bb6cf51dd3890dda834e5c40d7ec4a0661d726c73303"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-source-map-js-1.2.2",
+   "name": "source-map-js",
+   "versionInfo": "1.2.2",
+   "downloadLocation": "https://registry.npmjs.org/source-map-js/-/source-map-js-1.2.2.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/source-map-js@1.2.2"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "2868fff18e37c77e5a6550edb7e27898ad61a0b18750b3187d290e0c93508cd0c2de85b53ea3e8c4cc28d292d4b1633f5041b338dfcdc5e1f2c047cd5cd3f757"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-tinyglobby-0.2.17",
+   "name": "tinyglobby",
+   "versionInfo": "0.2.17",
+   "downloadLocation": "https://registry.npmjs.org/tinyglobby/-/tinyglobby-0.2.17.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/tinyglobby@0.2.17"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "c1747f758a5ca8a99f5a911d66388a24ec023459dd0f40cc9eb5bf7188d51adb449017d581c2c51e836b963e3b9a339589cf72c8dbbae5a96c805e0d4324dada"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-typescript-5.9.3",
+   "name": "typescript",
+   "versionInfo": "5.9.3",
+   "downloadLocation": "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/typescript@5.9.3"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "8e5d6f6733c38a72ebf5e52ddc9feded5e8580d130f508ef04f772b33f4a7d00c3e357d0ac2d98e2f290762694a454f86d795bd511e12e9a7cc2d9ba3394e04b"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-undici-types-8.12.3",
+   "name": "undici-types",
+   "versionInfo": "8.12.3",
+   "downloadLocation": "https://registry.npmjs.org/undici-types/-/undici-types-8.12.3.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/undici-types@8.12.3"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "117138c9d2f74bbe9d15bdbb5058cd5591d3caffd32dd0138ff2947b6f69b5d720eaa5cbe3c276b59df5dba1399080a3e639fbf35391f979551f537a333f236c"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-undici-types-8.9.0-in--types-node-undici-types",
+   "name": "undici-types",
+   "versionInfo": "8.9.0",
+   "downloadLocation": "https://registry.npmjs.org/undici-types/-/undici-types-8.9.0.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/undici-types@8.9.0"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "2930f2453617f2c5a629702290f1c74b273adc244f11331cb728ca16ea5c0ba3812d74f7c6c3747bd685ee6fa6217bad156a545ee79db68c06ee22cece9d2442"
+    }
+   ]
+  },
+  {
+   "SPDXID": "SPDXRef-Package-vite-8.3.5",
+   "name": "vite",
+   "versionInfo": "8.3.5",
+   "downloadLocation": "https://registry.npmjs.org/vite/-/vite-8.3.5.tgz",
+   "filesAnalyzed": false,
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:npm/vite@8.3.5"
+    }
+   ],
+   "checksums": [
+    {
+     "algorithm": "SHA512",
+     "checksumValue": "cf56298e2789f60d1e6d3990a4b06ffe8abd13717d10894e7beecb6a15bc4ab1372d3886dee7414545d03a56173fd6fe202daada9847795c63f711a5c37e0e11"
+    }
+   ]
+  }
+ ],
+ "relationships": [
+  {
+   "spdxElementId": "SPDXRef-DOCUMENT",
+   "relationshipType": "DESCRIBES",
+   "relatedSpdxElement": "SPDXRef-Package-shepherdr"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--types-bun-1.4.5",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-bun-types-1.4.5"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--types-node-26.6.6",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-undici-types-8.9.0-in--types-node-undici-types"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--types-react-19.3.0",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-csstype-3.2.3"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--types-react-dom-19.3.0",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package--types-react-19.3.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--vitejs-plugin-react-6.1.2",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package--rolldown-pluginutils-1.0.1"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--vitejs-plugin-react-6.1.2",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-vite-8.3.5"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-bun-types-1.4.5",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package--types-node-26.6.6"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-bun-types-1.4.5",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-undici-types-8.12.3"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--types-trusted-types-2.0.7",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-dompurify-3.5.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-emojibase-data-17.0.0",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-emojibase-18.0.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-fdir-6.5.0",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-picomatch-4.0.7"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-lightningcss-1.33.0",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-detect-libc-2.1.2"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-lightningcss-android-arm64-1.33.0",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-lightningcss-1.33.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-lightningcss-darwin-arm64-1.33.0",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-lightningcss-1.33.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-lightningcss-darwin-x64-1.33.0",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-lightningcss-1.33.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-lightningcss-freebsd-x64-1.33.0",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-lightningcss-1.33.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-lightningcss-linux-arm-gnueabihf-1.33.0",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-lightningcss-1.33.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-lightningcss-linux-arm64-gnu-1.33.0",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-lightningcss-1.33.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-lightningcss-linux-arm64-musl-1.33.0",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-lightningcss-1.33.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-lightningcss-linux-x64-gnu-1.33.0",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-lightningcss-1.33.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-lightningcss-linux-x64-musl-1.33.0",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-lightningcss-1.33.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-lightningcss-win32-arm64-msvc-1.33.0",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-lightningcss-1.33.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-lightningcss-win32-x64-msvc-1.33.0",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-lightningcss-1.33.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-postcss-8.5.32",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-nanoid-3.3.20"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-postcss-8.5.32",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-picocolors-1.1.1"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-postcss-8.5.32",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-source-map-js-1.2.2"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-react-dom-19.3.1",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-scheduler-0.28.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-react-dom-19.3.1",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-react-19.3.1"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-rolldown-1.2.16",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package--oxc-project-types-0.156.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-rolldown-1.2.16",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package--rolldown-pluginutils-1.0.1"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-android-arm-eabi-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-android-arm64-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-darwin-arm64-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-darwin-x64-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-freebsd-x64-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-linux-arm-gnueabihf-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-linux-arm64-gnu-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-linux-arm64-musl-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-linux-ppc64-gnu-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-linux-s390x-gnu-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-linux-x64-gnu-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-linux-x64-musl-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-openharmony-arm64-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-win32-arm64-msvc-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--rolldown-binding-win32-x64-msvc-1.2.16",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-tinyglobby-0.2.17",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-fdir-6.5.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-tinyglobby-0.2.17",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-picomatch-4.0.7"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-vite-8.3.5",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-lightningcss-1.33.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-vite-8.3.5",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-picomatch-4.0.7"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-vite-8.3.5",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-postcss-8.5.32"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-vite-8.3.5",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-rolldown-1.2.16"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-vite-8.3.5",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-tinyglobby-0.2.17"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-fsevents-2.3.3",
+   "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-vite-8.3.5"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-vite-8.3.5",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package--types-node-26.6.6"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-shepherdr",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package--novnc-novnc-1.7.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-shepherdr",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package--xterm-addon-unicode11-0.9.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-shepherdr",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package--xterm-xterm-6.0.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-shepherdr",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-dompurify-3.5.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-shepherdr",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-inter-ui-4.1.1"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-shepherdr",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-marked-18.4.0"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-shepherdr",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-react-19.3.1"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-shepherdr",
+   "relationshipType": "DEPENDS_ON",
+   "relatedSpdxElement": "SPDXRef-Package-react-dom-19.3.1"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--types-bun-1.4.5",
+   "relationshipType": "DEV_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-shepherdr"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--types-react-19.3.0",
+   "relationshipType": "DEV_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-shepherdr"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--types-react-dom-19.3.0",
+   "relationshipType": "DEV_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-shepherdr"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package--vitejs-plugin-react-6.1.2",
+   "relationshipType": "DEV_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-shepherdr"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-emojibase-data-17.0.0",
+   "relationshipType": "DEV_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-shepherdr"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-playwright-core-1.63.0",
+   "relationshipType": "DEV_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-shepherdr"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-postcss-8.5.32",
+   "relationshipType": "DEV_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-shepherdr"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-typescript-5.9.3",
+   "relationshipType": "DEV_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-shepherdr"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-vite-8.3.5",
+   "relationshipType": "DEV_DEPENDENCY_OF",
+   "relatedSpdxElement": "SPDXRef-Package-shepherdr"
+  }
+ ]
+}
