@@ -3,6 +3,7 @@
 // never read back from the code under test.
 import { describe, expect, test } from 'bun:test'
 import RULE from './needs-rule.json'
+import { asked } from '../../test/e2e/snapshot.ts'
 import { HOLDS, SOURCES, acceptOf, needsOf, needsYou, rule, tasksNeedingYou, type Hold, type RuleFacts, type Source } from './needs.ts'
 import { FIXES, compareWithToday } from './needs-compare.ts'
 import { plainAskOf } from './plain-ask.ts'
@@ -444,6 +445,25 @@ describe("the person's Accept a task waits on (acceptOf, dmalis/shepherdr#861): 
     const handed = snapOf({ tasks: [{ ...deciding, wait: wait('w1', { deadline: T0 + 5 * MIN, up }) }], needs: [inferred('A')] })
     expect(needsYou(handed, {}, NOW).map((n) => n.source)).toEqual(['hand-up'])
     expect(acceptOf(handed, 'A', NOW)).toBeNull()
+  })
+
+  test("Ready, its merge held for its Assistant's landing decision (Merge is Your Assistant decides): the Assistant's, never Needs you (#883)", () => {
+    // landing.py MERGE_UNBOUND, as it saves it: the branch still shows Ready
+    const held = snapOf({ tasks: [onBranch({ waitsWhy: "Waits for its Assistant's landing decision: Merge is Your Assistant decides, and no decision of its speaks for this commit and its base." })] })
+    expect(needsOf(held, { task: 'A' }, NOW).map((n) => [n.hold, n.owner, n.level])).toEqual([['merge-accept', 'assistant', 1]])
+    expect(needsYou(held, { task: 'A' }, NOW)).toEqual([])
+    expect(acceptOf(held, 'A', NOW)).toBeNull()
+    // switched to Your Assistant decides after it said ready (landing.py SWITCHED): it waits for the developer's Accept
+    const switched = snapOf({ tasks: [onBranch({ waitsWhy: 'Waits for you to merge it: Merge became Your Assistant decides after it said ready.' })] })
+    expect(acceptOf(switched, 'A', NOW)?.needs.map((n) => n.owner)).toEqual(['person'])
+  })
+
+  test("the end-to-end runner's projection (test/e2e/snapshot.ts asked) carries these answers, never its own", () => {
+    const held = snapOf({ tasks: [onBranch({ waitsWhy: "Waits for its Assistant's landing decision: Merge is Your Assistant decides, and no decision of its speaks for this commit and its base." })] })
+    expect(asked(held, NOW)).toEqual({ person: {}, accept: {} })
+    const mine = asked(snapOf({ tasks: [onBranch({ waitsWhy: 'Waits for you to merge it: tasks here merge only when you say so.' })] }), NOW)
+    expect(mine).toEqual({ person: { A: [{ source: 'hold', hold: 'merge-accept', why: 'Waits for you to merge it: tasks here merge only when you say so.' }] },
+      accept: { A: { holds: ['merge-accept'], does: 'merge' } } })
   })
 
   test('On hold, a red base and a Ready card nothing holds for the developer are no Accept', () => {

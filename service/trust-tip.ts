@@ -55,14 +55,17 @@ const names = (p: string) => p.split("/").filter(Boolean);
  *  - a path in full: itself, when it is one of them or inside one (an agent started in a subfolder works there);
  *  - a path the terminal wrapped (trustOf's folder is cut at the wrap): the one it is the start of;
  *  - a path the screen shortened with "…" (Codex in a small terminal: "<home>/…/shop/fix-the-cart"): the one that
- *    starts with what comes before the "…" and ends with every name after it. Never by the last name alone: the same
- *    name in another folder is another folder;
+ *    starts with what comes before the "…" and ends with every name after it, unless the screen prints in full a
+ *    folder that is none of them (another checkout's repository root). Never by the last name alone: the same name in
+ *    another folder is another folder;
  *  - else one of them printed in full on a line of its own (Codex prints the repository root its trust applies to). */
 export function trustFolder(screen: string | null | undefined, own: (string | null | undefined)[], all?: string | null): string | null {
   const mine = own.filter((p): p is string => !!p).map(bare), shown = new Set((all ?? "").split("\n").map((l) => bare(l.trim())));
   const s = bare((screen ?? "").trim()), cut = s.indexOf("…"), tail = names(s.slice(cut + 1));
   const ends = (p: string) => names(p).length > tail.length && names(p).slice(-tail.length).join("/") === tail.join("/");
-  const hit = cut >= 0 ? (tail.length ? mine.find((p) => p.startsWith(s.slice(0, cut)) && ends(p)) : undefined)
+  // a shortened path is placed only when no full path the screen prints (Codex's repository root) is another checkout's
+  const foreign = [...shown].some((l) => l.startsWith("/") && !l.includes("…") && !mine.some((p) => under(l, p) || under(p, l)));
+  const hit = cut >= 0 ? (tail.length && !foreign ? mine.find((p) => p.startsWith(s.slice(0, cut)) && ends(p)) : undefined)
     : s && mine.some((p) => under(s, p)) ? s : s.length >= 8 ? mine.find((p) => p.startsWith(s)) : undefined;
   return hit || mine.find((p) => shown.has(p)) || null;
 }

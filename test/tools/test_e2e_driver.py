@@ -65,6 +65,7 @@ class World:
         self.fail_with = ("", 1)                # what a failing hc ls gives: (stdout, exit code)
         self.hc_calls, self.api, self.task, self.raw = [], [], None, {}
         self.accept = {}   # the snapshot's asked.accept (snapshot.ts: Needs' acceptOf), {task id: {holds, does}}
+        self.person = {}   # its asked.person (Needs' needsYou), {task id: [{source, hold, why}]}
         self.slot_root = os.path.join(self.tmp, "slot")
         self.clone = os.path.join(self.slot_root, "e2e-" + name)
         os.makedirs(self.clone)
@@ -95,10 +96,13 @@ class World:
         self.raw = {"id": 1, "mode": "worktree"}   # a task on its own branch: the Accept is a merge
         self.write_raw()
 
-    def update(self, raw=None, accept=None, **kw):
-        """`accept`: what the Needs module answers for the task's Accept ({holds, does}); False takes it away."""
+    def update(self, raw=None, accept=None, person=None, **kw):
+        """What the Needs module answers for the task: `accept`, its Accept ({holds, does}); `person`, the whys of its
+        needs that are the person's. False takes either away."""
         if accept is not None:
             self.accept = {"E-1": accept} if accept else {}
+        if person is not None:
+            self.person = {"E-1": [{"source": "hold", "why": why} for why in person]} if person else {}
         self.task.update(kw)
         self.raw.update(raw or {})
         self.write_raw()
@@ -157,7 +161,8 @@ class World:
         r.person = person_mod.Person(1, "tok", app)
         r.person.call = self.person_call
         r.task, r.snapshot = self.tasks_cmd, lambda: {"tasks": [{"id": "E-1"}] if self.task else [], "needs": self.needs,
-                                                      "asked": {"accept": dict(self.accept) if self.task else {}}}
+                                                      "asked": {"accept": dict(self.accept) if self.task else {},
+                                                                "person": dict(self.person) if self.task else {}}}
         return r
 
     def play(self, setup=None):
@@ -388,7 +393,8 @@ class NoScriptedAccept(unittest.TestCase):
         w.at(15, lambda w: w.add_task())
         w.at(30, lambda w: w.update(raw={"reviews": [{"round": 1, "verdict": "passed"}]}, state="review", status_text="Review"))
         w.at(50, lambda w: w.update(state="ready", status="ready", status_text="Ready", needs="Waits for your Accept",
-                                    raw={"waits_why": "Merge = ask the developer first"}, accept=self.MERGE))
+                                    raw={"waits_why": "Merge = ask the developer first"}, accept=self.MERGE,
+                                    person=["Waits for you to merge it: tasks here merge only when you say so."]))
         return w
 
     MERGE = {"holds": ["merge-accept"], "does": "merge"}   # Needs' answer: the developer's merge hold, an Accept that merges
@@ -407,7 +413,8 @@ class NoScriptedAccept(unittest.TestCase):
         w.at(15, lambda w: w.add_task())
         w.at(30, lambda w: w.update(raw={"reviews": [{"round": 1, "verdict": "passed"}]}, state="review", status_text="Review"))
         w.at(50, lambda w: w.update(state="ready", status="ready", status_text="Ready", needs="Waits for your Accept",
-                                    raw={"waits_why": "Ask me first: the change matches division"}, accept=self.MERGE))
+                                    raw={"waits_why": "Ask me first: the change matches division"}, accept=self.MERGE,
+                                    person=["Ask me first: the change matches division"]))
         o, r = w.play()
         self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
         self.assertNotIn("accept", w.action_types())
@@ -416,7 +423,7 @@ class NoScriptedAccept(unittest.TestCase):
         w = World("ask-first")
         w.at(15, lambda w: w.add_task())
         w.at(50, lambda w: w.update(state="ready", status="ready", status_text="Ready", raw={"waits_why": "Ask me first: division"},
-                                    accept=self.MERGE))
+                                    accept=self.MERGE, person=["Ask me first: division"]))
         o, r = w.play()
         self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
         self.assertIn("no review", o.result[1])
@@ -436,11 +443,23 @@ class NoScriptedAccept(unittest.TestCase):
         Merge = Your Assistant decides): the wait's owner is read from Needs, and it holds no Ready card of the developer's."""
         w = self.careful()
         w.events[-1][1] = lambda w: w.update(state="ready", status="ready", status_text="Ready", needs="Waits for a decision",
-                                             raw={"waits_why": landing.MERGE_UNBOUND}, accept=False)
+                                             raw={"waits_why": landing.MERGE_UNBOUND}, accept=False, person=False)
         o, r = w.play()
         self.assertIsNone(o.reached_accept)
         self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
+        self.assertEqual([x for x in o.waits if x.get("kind") == "card"], [], "no wait on the person: its words don't make one")
         self.assertFalse(hasattr(observe, "at_developers_accept"), "the runner has no Accept rule of its own")
+
+    def test_the_developers_merge_hold_with_no_saved_words_is_their_accept_and_its_wait(self):
+        """Needs answers the developer's merge hold, and the task saved no words of its own: the wait and its reason are
+        the module's, so the story reaches the Accept."""
+        w = self.careful()
+        w.events[-1][1] = lambda w: w.update(state="ready", status="ready", status_text="Ready", accept=self.MERGE,
+                                             person=["Waits for your Accept"])
+        o, r = w.play()
+        self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
+        self.assertEqual(o.wait_reason, "Waits for your Accept")
+        self.assertNotIn("accept", w.action_types())
 
     def test_a_ready_card_for_marking_a_task_done_in_the_folder_is_not_the_accept(self):
         w = self.careful()
@@ -501,6 +520,40 @@ class AnUnresolvedPromptCheckIsNeverAPass(unittest.TestCase):
         w.at(30, lambda w: w.unreadable.discard("t2"))
         o, r = w.play()
         self.assertEqual(verdict(o), "PASS")
+
+    @staticmethod
+    def card_file(w, qid, text, done=None):
+        """An agent's card request as the service keeps it (data/chat-asks/req/<id>.json); `done`: its end or ans mark."""
+        d = os.path.join(w.tmp, "app", "data", "chat-asks")
+        os.makedirs(os.path.join(d, "req"), exist_ok=True)
+        with open(os.path.join(d, "req", qid + ".json"), "w") as f:
+            f.write(text)
+        if done:
+            os.makedirs(os.path.join(d, done), exist_ok=True)
+            open(os.path.join(d, done, qid), "w").close()
+
+    def test_a_card_that_could_not_be_read_is_an_open_prompt_never_no_card(self):
+        """The Assistant's (t1) card request is there but can't be read: an open prompt check, named by its file, so the
+        run can't pass, however the task lands."""
+        w = World("hands-off")
+        w.hands_off_flow()
+        w.at(20, lambda w: self.card_file(w, "t1.1.2", "{not json"))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "PROMPT CHECK UNRESOLVED")
+        self.assertTrue(any("t1.1.2.json" in u and "couldn't be read" in u for u in o.unresolved), o.unresolved)
+
+    def test_an_unreadable_card_that_ends_resolves_the_check(self):
+        w = World("hands-off")
+        w.hands_off_flow()
+        w.at(20, lambda w: self.card_file(w, "t1.1.2", "{not json"))
+        w.at(30, lambda w: self.card_file(w, "t1.1.2", "{not json", done="end"))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "PASS")
+        # another setup's card is not this one's: not a check of this run
+        w = World("hands-off")
+        w.hands_off_flow()
+        w.at(20, lambda w: self.card_file(w, "t99.1.2", "{not json"))
+        self.assertEqual(verdict(w.play()[0]), "PASS")
 
     def test_every_setups_judge_refuses_to_pass_over_one(self):
         o_args = dict(task="E-1", merged_at=60, landed_pr=GH, unproven=["x"], unresolved=["t2's screen couldn't be read"])

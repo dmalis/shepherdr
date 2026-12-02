@@ -282,7 +282,7 @@ class Cards(unittest.TestCase):
             with open(os.path.join(d, "data", "chat-asks", "req", name + ".json"), "w") as f:
                 json.dump({"tool_name": tn, "tool_input": ti}, f)
         r = run.Run.__new__(run.Run)
-        r.svc, r.assistant_ids, r.held_since = type("S", (), {"app": d})(), {"t1"}, {}
+        r.svc, r.assistant_ids, r.held_since, r.unread = type("S", (), {"app": d})(), {"t1"}, {}, {}
         r.own_terminals = lambda: [{"address": "t2", "id": "w2", "cwd": "/clone"}]
         r.person = None   # the runner has no answering path: a call on it would fail the test
         o = observe.Observed(setups.BY_NAME["mvp"])
@@ -425,14 +425,13 @@ class Reading(unittest.TestCase):
         self.assertEqual(observe.fingerprint("Merge it on its own? (1)"), observe.fingerprint("merge it on its own?"))
         self.assertNotEqual(observe.fingerprint("Merge it?"), observe.fingerprint("Review it?"))
 
-    def test_waits_on_the_person(self):
-        self.assertTrue(observe.waits_on_person({"state": "ready", "status_text": "Waits for your Accept"})[0])
-        self.assertFalse(observe.waits_on_person({"state": "running", "status_text": "Working"})[0])
-        self.assertTrue(observe.waits_on_person({"state": "ready", "needs": "accept"})[0])
-        held = observe.waits_on_person({"state": "ready", "status_text": "Ready",
-                                        "waits_why": "Ask me first: a reviewer named division."})
-        self.assertEqual(held, (True, "Ready · Ask me first: a reviewer named division."))
-        self.assertFalse(observe.waits_on_person({"state": "running", "status_text": "Working", "waits_why": "x"})[0])
+    def test_waits_on_the_person_is_the_needs_modules_answer(self):
+        snap = lambda person: {"tasks": [{"id": "E-1"}], "asked": {"person": person}}
+        held = snap({"E-1": [{"source": "hold", "hold": "ask-first", "why": "Ask me first: a reviewer named division."}]})
+        self.assertEqual(observe.person_wait(held, "E-1"), (True, "Ask me first: a reviewer named division."))
+        self.assertEqual(observe.person_wait(snap({}), "E-1"), (False, None), "no need of the person's: no wait on them")
+        self.assertEqual(observe.person_wait({}, "E-1"), (False, None), "a snapshot that couldn't be read answers nothing")
+        self.assertFalse(hasattr(observe, "waits_on_person"), "the runner reads no wait from a task's words")
         self.assertTrue(observe.WAITS_ON_GITHUB.search("Waiting for GitHub"))
         self.assertFalse(observe.WAITS_ON_GITHUB.search("Ready"))
 

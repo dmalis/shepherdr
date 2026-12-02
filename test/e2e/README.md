@@ -53,7 +53,8 @@ heading as a line of its own or from its two choices as lines of their own, neve
 wait) while an agent of it is blocked, has no status or has a menu open for less than 90 seconds: it waits that hold out,
 and stops on the prompt if it holds (a visible wait for the developer is no exception). **A run with any prompt check
 unresolved never reports PASS:** a check is unresolved when such a hold is still running as the setup ends, a screen could not
-be read at the last look, or hc's terminal list could not be read (a failed `hc ls`, or an answer that is no list of terminals, is a list that could not be read). Each check takes one look
+be read at the last look, an agent's card is there but could not be read (named by its file: an open prompt, never no
+card), or hc's terminal list could not be read (a failed `hc ls`, or an answer that is no list of terminals, is a list that could not be read). Each check takes one look
 at the terminal list and keeps every running hold when that look fails; another list taken for something else never stands in for it.
 A setup's last look (`settle`) is the same polling as the loop's, and the one scan at the end: a dialog first seen there is waited out, not ended as unresolved at 0 of 90 s. A saved report from
 before runs kept this record can't be judged PASS again ("not proven (old run)"): a fresh run is the proof. The verdict is "prompt check unresolved". It is one rule, in the one judge every setup's verdict goes
@@ -208,7 +209,9 @@ Only through the service's API, the way the web app does:
   counts as a person action and is recorded as a problem;
 - it keeps the chat's open-on-a-page flag fresh.
 
-A wait's reason is what the task's card shows (its status, and a Ready task's hold, `waits_why`). It never types into
+Whether a task waits on the person, and why, is the Needs module's answer over the service's snapshot (the needs that
+are the person's, each with its own reason: `asked.person` from `snapshot.ts`), never the task's saved words: a branch held
+for its Assistant's landing decision is the Assistant's, not a wait on the person. It never types into
 an agent's screen or answers a card (see "No prompt is ever answered"). The terms table in
 [docs/agents-and-terms.md](../../docs/agents-and-terms.md) has this run's row.
 

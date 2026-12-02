@@ -4,18 +4,22 @@
 //
 // With it, under "asked", what the runner asks the modules that own each answer, read over this snapshot as the app's own
 // readers read it (dmalis/shepherdr#861): never worked out again in the runner from raw state.
+//   person: {<task id>: [{source, hold, why}]} for each task with a need that is the person's (Needs' needsYou): whose
+//           a wait is, and why, is the Needs module's answer
 //   accept: {<task id>: {holds, does}} for each task whose Ready card waits on the developer's Accept (Needs' acceptOf):
 //           the holds that are theirs, and what the Accept does (merge, close or done: ready-words.ts)
 import { readFileSync } from "node:fs";
-import { acceptOf } from "../../web/shared/needs.ts";
+import { acceptOf, needsYou } from "../../web/shared/needs.ts";
 
 export function asked(snapshot: any, now = Date.now()) {
   const accept: Record<string, { holds: string[]; does: string }> = {};
+  const person: Record<string, { source: string; hold?: string; why: string }[]> = {};
   for (const t of snapshot?.tasks ?? []) {
-    const a = acceptOf(snapshot, t.id, now);
+    const a = acceptOf(snapshot, t.id, now), mine = needsYou(snapshot, { task: t.id }, now);
     if (a) accept[t.id] = { holds: a.needs.map((n) => n.hold ?? n.source), does: a.does };
+    if (mine.length) person[t.id] = mine.map((n) => ({ source: n.source, ...(n.hold ? { hold: n.hold } : {}), why: n.why }));
   }
-  return { accept };
+  return { person, accept };
 }
 
 if (import.meta.main) {

@@ -176,6 +176,10 @@ test("the trust card names its asker's folder in full: the one matcher, for any 
   expect(matched(fromScreen(CLAUDE("/home/me/slot-2/worktrees/shop/fix-the-cart"), "Claude Code"))).toBeUndefined();
   expect(matched(fromScreen(CODEX("/srv/…/shop/fix-the-cart", "/srv/dev/shop"), "Codex"))).toBeUndefined();
   expect(matched(fromScreen(CODEX("/home/me/…/other/fix-the-cart", "/home/me/dev/other"), "Codex"))).toBeUndefined();
+  // the same shortened path, its repository root another slot's checkout: neither matched nor a tip to trust it
+  const slotTwo = snapOf({ cards: [fromScreen(CODEX("/home/me/…/shop/fix-the-cart", "/home/me/slot-two/shop"), "Codex")] });
+  expect(slotTwo.snap.needs.find((n: any) => n.question?.trust)?.question.trust).not.toHaveProperty("matched");
+  expect(slotTwo.snap.needs.find((n: any) => n.question?.trust)?.question.trust).not.toHaveProperty("tip");
   // a space's Assistant at its own folder's trust screen: its space's folder
   const assistant = [{ id: "sp1", name: "shop", folder: "/home/me/dev/shop", machine: null, assistant: "t1" }];
   expect(matched(fromScreen(CLAUDE("/home/me/dev/shop"), "Claude Code", "scr-t1-1", "t1"), { spaces: assistant })).toBe("/home/me/dev/shop");
@@ -191,6 +195,10 @@ test("trustFolder: a path in full, cut at the wrap or shortened, and never by it
   expect(trustFolder("/home/me/…/fix-the-cart", own)).toBe(WT);
   expect(trustFolder("/home/me/…/shop", own)).toBe("/home/me/dev/shop");
   expect(trustFolder("/other/…/fix-the-cart", own)).toBeNull();
+  // another slot's worktree has the same visible start and end: the repository root Codex prints in full rules it out
+  const slotTwo = "Trusting will apply to the repository root:\n  /home/me/slot-two/shop\n";
+  expect(trustFolder("/home/me/…/shop/fix-the-cart", own, slotTwo)).toBeNull();
+  expect(trustFolder("/home/me/…/shop/fix-the-cart", own, "Trusting will apply to the repository root:\n  /home/me/dev/shop\n")).toBe(WT);
   expect(trustFolder("/home/me/elsewhere/fix-the-cart", own)).toBeNull();
   // a screen that prints one of them in full on a line of its own (Codex's repository root)
   expect(trustFolder("~/…/x", own, "Trusting will apply to the repository root:\n  /home/me/dev/shop\n")).toBe("/home/me/dev/shop");

@@ -280,8 +280,11 @@ class Run:
                 for q in o.questions:
                     if q.get("id") and not q.get("answer") and (not a or a.get("id") != q["id"]):
                         q["answer"] = "answered (the ask closed)"
-                # the card's why for a Ready task's hold (the service's waitsWhy) lives only in the store
-                waits, why = observe.waits_on_person({**t, "waits_why": raw.get("waits_why")})
+                # whether it waits on the person, and why, and the developer's Accept: Needs' answers over the service's
+                # snapshot (snapshot.ts "asked"), what the person sees, never the task's own words
+                snap = self.snapshot()
+                tid = observe.task_row_id(snap.get("tasks"), o.task)
+                waits, why = observe.person_wait(snap, tid)
                 kind = "card"
                 ready_since = (ready_since or now) if t.get("state") == "ready" else None
                 if not waits and ready_since and now - ready_since > READY_IDLE_S and not raw.get("merged") \
@@ -301,12 +304,10 @@ class Run:
                 elif waited_since:
                     person_wait["to"] = o.at()
                     waited_since = None
-                if setup.get("accept") and not o.reached_accept and t.get("state") == "ready":
-                    # the story needs the developer's Accept: asked of the Needs module over the service's snapshot (its
-                    # Ready card held by a need of the developer's, and an Accept that merges), never of the task's words.
-                    # The run ends there and never accepts for them
-                    snap = self.snapshot()
-                    accept = observe.developers_accept(snap, observe.task_row_id(snap.get("tasks"), o.task))
+                if setup.get("accept") and not o.reached_accept:
+                    # the story needs the developer's Accept (its Ready card held by a need of the developer's, and an
+                    # Accept that merges): the run ends there and never accepts for them
+                    accept = observe.developers_accept(snap, tid)
                     if accept:
                         what = ", ".join(accept.get("holds") or []) or "its Accept"
                         o.reached_accept = {"at": o.at(), "why": why or what, "holds": accept.get("holds") or []}
@@ -475,8 +476,11 @@ class Run:
     def open_card(self, o, own=None):
         """Any open question or permission card of an agent of this setup (the Assistant's, a worker's, a reviewer's: a
         request's id starts with its terminal), else None. The runner answers none: an open card is a prompt. `own` is
-        the setup's terminals as the caller read them (prompt_now's one look)."""
+        the setup's terminals as the caller read them (prompt_now's one look). A card that is there but can't be read is
+        an open prompt check, named by its file, until it ends or reads (never no card)."""
         own = self.own_terminals() if own is None else own
+        for k in [k for k in self.unread if k.startswith("card ")]:
+            self.unread.pop(k)   # each look reads the cards again
         d = os.path.join(self.svc.app, "data", "chat-asks")
         ours = {str(v) for x in own for v in (x.get("address"), x.get("id")) if v} | self.assistant_ids
         for p in sorted(glob.glob(os.path.join(d, "req", "*.json"))):
@@ -488,6 +492,7 @@ class Run:
                 with open(p) as f:
                     req = json.load(f)
             except (OSError, ValueError):
+                self.unread[f"card {qid}"] = f"the card {os.path.relpath(p, d)} couldn't be read"
                 continue
             text = observe.ask_text(req)
             o.questions.append({"at": o.at(), "text": text[:400], "by": "an agent", "to": "person", "options": observe.ask_options(req),

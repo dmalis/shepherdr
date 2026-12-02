@@ -12,7 +12,7 @@
 // so (the "unclaimed" wait, an agent's own alert). Turned down: applying the table strictly there, which would change
 // red counts in a step that must change none but its named fixes.
 import RULE from './needs-rule.json'
-import { mergeHold } from './applies.ts'
+import { assistantLands, mergeHold } from './applies.ts'
 import { attentionOf, holds, inScope, type Action } from './attention.ts'
 import { DECIDES_DEFAULT, type Decides } from './decides.ts'
 import { BAN_DEFAULT, NOT_GREEN_DEFAULT, type BanRisk, type NotGreen } from './landing.ts'
@@ -242,7 +242,8 @@ export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): N
       // an id that stays when another hold on the same head clears
       const all = holdsOf(t)
       for (const hold of all) {
-        const facts: RuleFacts = { source: 'hold', hold, ...(hold === 'ban-risk' ? { up: 'asked' as const } : {}) }
+        // a merge held for its Assistant's landing decision is the Assistant's wait, not the developer's Accept (#883)
+        const facts: RuleFacts = hold === 'merge-accept' && assistantLands(t?.waitsWhy) ? { source: 'wait' } : { source: 'hold', hold, ...(hold === 'ban-risk' ? { up: 'asked' as const } : {}) }
         const r = rule(facts)
         if (r) out.push({ id: holdId(hold, a, t), source: 'hold', hold, ...(facts.up ? { up: facts.up } : {}), ...(a.task ? { task: a.task } : {}),
           place: a.place, ...(a.chat ? { chat: a.chat } : {}), ...r, why: holdWhy(hold, t, a.what, all), since: a.since, closes: CLOSES.hold, card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) })

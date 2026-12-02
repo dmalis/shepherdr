@@ -220,13 +220,27 @@ def ask_options(req):
 
 # ---- the task's life ------------------------------------------------------------------------------------------
 
-PERSON_WORDS = re.compile(r"\b(your accept|needs you|waits? for you|for the person|your card|ask me first|your yes|"
-                          r"your decision|you decide|accept)\b", re.I)
 WAITS_ON_GITHUB = re.compile(r"github|checks?\b|merging", re.I)   # a Ready card still on its way in by itself
 
 
 INFERRED = "Ready, not merging on its own"   # the run's own guess after READY_IDLE_S, not what a card says
 RED_BASE = re.compile(r"\b(main|base|its base|the base branch)( branch)? is red\b|\bred (main|base)\b", re.I)
+
+
+def _asked(snapshot, what, task_id):
+    """snapshot.ts's answer `what` for task `task_id`, or None."""
+    return ((((snapshot or {}).get("asked") or {}).get(what) or {}).get(task_id)) if task_id else None
+
+
+def person_wait(snapshot, task_id):
+    """Whether task `task_id` waits on the person, and why, as Needs answers over the service's snapshot (snapshot.ts's
+    "asked": needsYou for the task, the needs that are the person's, each with its own why): (True, why) or (False,
+    None). The wait's owner is the Needs module's: a branch held for its Assistant's landing decision is the
+    Assistant's, whatever its saved words say. Nothing here reads the task's words or its record."""
+    needs = _asked(snapshot, "person", task_id)
+    if not isinstance(needs, list) or not needs:
+        return False, None
+    return True, " · ".join(str(n.get("why") or n.get("hold") or n.get("source")) for n in needs if isinstance(n, dict))
 
 
 def developers_accept(snapshot, task_id):
@@ -236,23 +250,8 @@ def developers_accept(snapshot, task_id):
     the card's own words say what the Accept does (ready-words.ts). Only a merge is the Accept a setup's story waits on: a
     card that closes a task that changed nothing, or marks done one that worked in the folder itself, is another
     decision. Nothing here reads the task's saved words (its waits_why) or its raw record."""
-    a = ((snapshot or {}).get("asked") or {}).get("accept") or {}
-    got = a.get(task_id) if task_id else None
+    got = _asked(snapshot, "accept", task_id)
     return got if isinstance(got, dict) and got.get("does") == "merge" else None
-
-
-def waits_on_person(t):
-    """Whether a task read shows a wait on the person, and why (its status line), else (False, None). A Ready task's
-    waits_why is the hold its card shows (an Ask me first match, the vision file, Merge = ask)."""
-    text = " · ".join(str(x) for x in (t.get("status_text"), t.get("why"), t.get("needs"),
-                                        t.get("waits_why") if t.get("state") == "ready" else None) if x)
-    if t.get("state") == "ready" and (t.get("needs") or t.get("waits_why") or PERSON_WORDS.search(text)):
-        return True, text
-    if t.get("status") in ("needs", "needs_you", "waiting") and PERSON_WORDS.search(text):
-        return True, text
-    if any(w.get("on") == "person" or "person" in str(w).lower() for w in (t.get("waiting_for") or [])):
-        return True, text or str(t.get("waiting_for"))
-    return False, None
 
 
 # Words that every prompt card has and so tell one prompt from another no better than none.
