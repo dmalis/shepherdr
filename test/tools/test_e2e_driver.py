@@ -450,6 +450,18 @@ class NoScriptedAccept(unittest.TestCase):
         self.assertEqual([x for x in o.waits if x.get("kind") == "card"], [], "no wait on the person: its words don't make one")
         self.assertFalse(hasattr(observe, "at_developers_accept"), "the runner has no Accept rule of its own")
 
+    def test_a_long_landing_decision_of_the_assistants_is_waited_through_never_put_on_the_developer(self):
+        """Ready for minutes on its Assistant's landing decision, then merged by it: Needs says no wait is the person's
+        all along, so the run makes none up (no guess from a Ready card that sits) and keeps going until it lands."""
+        w = World("hands-off")
+        w.at(15, lambda w: w.add_task())
+        w.at(40, lambda w: w.update(state="ready", status="ready", status_text="Ready", raw={"waits_why": landing.MERGE_UNBOUND}))
+        w.at(340, lambda w: w.update(raw={"merged": True, "pr": {"number": 7, "head_sha": "abc"}}, state="done", merged=True))
+        o, r = w.play()
+        self.assertEqual(o.waits, [], "no wait on the person, of any kind")
+        self.assertFalse(o.waited_for_person)
+        self.assertEqual((verdict(o), o.result[1]), ("PASS", "it landed with no person action"))
+
     def test_the_developers_merge_hold_with_no_saved_words_is_their_accept_and_its_wait(self):
         """Needs answers the developer's merge hold, and the task saved no words of its own: the wait and its reason are
         the module's, so the story reaches the Accept."""

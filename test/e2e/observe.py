@@ -220,10 +220,9 @@ def ask_options(req):
 
 # ---- the task's life ------------------------------------------------------------------------------------------
 
-WAITS_ON_GITHUB = re.compile(r"github|checks?\b|merging", re.I)   # a Ready card still on its way in by itself
 
 
-INFERRED = "Ready, not merging on its own"   # the run's own guess after READY_IDLE_S, not what a card says
+INFERRED = "Ready, not merging on its own"   # an older run's own guess at a Ready card that sat: read in saved reports only
 RED_BASE = re.compile(r"\b(main|base|its base|the base branch)( branch)? is red\b|\bred (main|base)\b", re.I)
 
 

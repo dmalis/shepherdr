@@ -199,9 +199,9 @@ Only through the service's API, the way the web app does:
   a task that changed nothing, or marks done one that worked in the folder itself, is another decision). A branch waiting on its
   Assistant's landing decision is a wait, never the Accept, whatever its saved words say. The verdict is **"reached the developer's Accept"**: neither a
   pass nor a failure. Its judge checks everything up to that card (the task, its review, the card's own words and, for
-  ask-first, that it names the match), and fails a run that merged with nothing accepting it. A Ready card that hasn't
-  merged after 90 seconds, and isn't waiting on GitHub, is a wait the run guesses at: the report marks it so, and no judge
-  passes on it. **The merge after an Accept is not proven here yet.** The developer's own acts go only through the way their
+  ask-first, that it names the match), and fails a run that merged with nothing accepting it. A Ready card that sits is never guessed to be a wait on the
+  developer: its Assistant's landing decision can take minutes, and only Needs says whose a wait is (an older saved
+  run's guess is still marked so, and no judge passes on it). **The merge after an Accept is not proven here yet.** The developer's own acts go only through the way their
   own tools reach Shepherdr, a request from outside every agent's terminal, which layer 5b gives its caller boundary
   (docs/specs/rebuild.md); the data folder's token alone is never the developer. Once 5b has landed, the Accept and the
   merge after it are proven by a run that gives it that way;
@@ -219,8 +219,8 @@ an agent's screen or answers a card (see "No prompt is ever answered"). The term
 
 - **Landed** means Shepherdr said merged and GitHub's own record of the task's pull request (`gh pr view`) says
   MERGED, with the head Shepherdr knew and no failed checks.
-- **A wait the card shows** comes from the task's own words (its status, needs, or a Ready task's hold). The run's
-  90-second guess and an agent's screen are kept apart, and only the card's words pass careful and ask-first.
+- **A wait the card shows** is a need the Needs module says is the person's, with its reason. An agent's screen (and
+  an older run's guess) are kept apart, and only the card's wait passes careful and ask-first.
 - **Reached the developer's Accept** (careful, ask-first): the card's own wait on the developer, at the Ready card, with
   nothing merged and nothing accepted. A saved run from before this rule that accepted a card is judged red when the report
   judges it again.

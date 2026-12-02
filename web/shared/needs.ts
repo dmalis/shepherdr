@@ -245,7 +245,7 @@ export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): N
         // a merge held for its Assistant's landing decision is the Assistant's wait, not the developer's Accept (#883)
         const facts: RuleFacts = hold === 'merge-accept' && assistantLands(t?.waitsWhy) ? { source: 'wait' } : { source: 'hold', hold, ...(hold === 'ban-risk' ? { up: 'asked' as const } : {}) }
         const r = rule(facts)
-        if (r) out.push({ id: holdId(hold, a, t), source: 'hold', hold, ...(facts.up ? { up: facts.up } : {}), ...(a.task ? { task: a.task } : {}),
+        if (r) out.push({ id: holdId(hold, a, t), source: facts.source, ...(facts.hold ? { hold } : {}), ...(facts.up ? { up: facts.up } : {}), ...(a.task ? { task: a.task } : {}),
           place: a.place, ...(a.chat ? { chat: a.chat } : {}), ...r, why: holdWhy(hold, t, a.what, all), since: a.since, closes: CLOSES.hold, card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) })
       }
       continue

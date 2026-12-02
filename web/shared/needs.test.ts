@@ -450,7 +450,10 @@ describe("the person's Accept a task waits on (acceptOf, dmalis/shepherdr#861): 
   test("Ready, its merge held for its Assistant's landing decision (Merge is Your Assistant decides): the Assistant's, never Needs you (#883)", () => {
     // landing.py MERGE_UNBOUND, as it saves it: the branch still shows Ready
     const held = snapOf({ tasks: [onBranch({ waitsWhy: "Waits for its Assistant's landing decision: Merge is Your Assistant decides, and no decision of its speaks for this commit and its base." })] })
-    expect(needsOf(held, { task: 'A' }, NOW).map((n) => [n.hold, n.owner, n.level])).toEqual([['merge-accept', 'assistant', 1]])
+    // published as what the rule read: a wait (no hold of the developer's), so its owner follows from its own facts
+    const [need] = needsOf(held, { task: 'A' }, NOW)
+    expect([need?.source, need?.hold, need?.owner, need?.level]).toEqual(['wait', undefined, 'assistant', 1])
+    expect(rule({ source: need!.source, ...(need!.hold ? { hold: need!.hold } : {}) })).toMatchObject({ owner: need!.owner, level: need!.level })
     expect(needsYou(held, { task: 'A' }, NOW)).toEqual([])
     expect(acceptOf(held, 'A', NOW)).toBeNull()
     // switched to Your Assistant decides after it said ready (landing.py SWITCHED): it waits for the developer's Accept

@@ -45,7 +45,6 @@ PERSON_WAIT_S = 3 * 60       # a wait on the person in a setup whose person does
 HELD_S = 90                  # an agent blocked, or with no status, or on a menu this long is held on a prompt
 PROMPT_CARD_S = 30           # after a stop on a prompt: how long the task card gets to show it under Needs you
 AFTER_LAND_S = 60            # after the merge: the landing record and the hand-in's last words
-READY_IDLE_S = 90            # Ready this long, unmerged and not waiting on GitHub: it waits on the person's Accept
 EVIDENCE_EVERY_S = 30        # the hand-in is read while the task is live (after the merge the API has none)
 TODO_NUDGE_S = 120        # a task left todo (added, never started) this long: the person asks to start it
 NUDGE = "Is it running? Please start it now."
@@ -249,7 +248,7 @@ class Run:
             return o
         last_change, last_sig, waited_since, prev, landed_at = time.time(), None, None, None, None
         task_asks, todo_since, nudged, person_wait = set(), None, False, None
-        ready_since, evidence_at = None, 0
+        evidence_at = 0
         while True:
             now = time.time()
             self.person.watch(assistant)
@@ -284,23 +283,16 @@ class Run:
                 # snapshot (snapshot.ts "asked"), what the person sees, never the task's own words
                 snap = self.snapshot()
                 tid = observe.task_row_id(snap.get("tasks"), o.task)
+                # only Needs says a wait is the person's: a Ready card that sits is never guessed to be theirs (its
+                # Assistant's landing decision can take minutes)
                 waits, why = observe.person_wait(snap, tid)
-                kind = "card"
-                ready_since = (ready_since or now) if t.get("state") == "ready" else None
-                if not waits and ready_since and now - ready_since > READY_IDLE_S and not raw.get("merged") \
-                        and not observe.WAITS_ON_GITHUB.search(str(t.get("status_text") or "")):
-                    # a plain Ready card that nothing merges: only the person's Accept moves it on (the run's guess)
-                    waits, why, kind = True, f"{observe.INFERRED} ({t.get('status_text') or 'Ready'})", "inferred"
                 if waits:
-                    if person_wait and kind == "card" and person_wait.get("kind") == "inferred":
-                        person_wait["to"] = o.at()   # the card now says so itself: a wait of its own from here
-                        waited_since = None
                     if not waited_since:
                         waited_since = now
                         o.waited_for_person, o.wait_reason = True, why
-                        person_wait = {"from": o.at(), "on": "person", "why": why, "kind": kind}
+                        person_wait = {"from": o.at(), "on": "person", "why": why, "kind": "card"}
                         o.waits.append(person_wait)
-                        o.event(f"waits for the person{' (the run infers it)' if kind == 'inferred' else ''}: {why}")
+                        o.event(f"waits for the person: {why}")
                 elif waited_since:
                     person_wait["to"] = o.at()
                     waited_since = None

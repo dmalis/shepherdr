@@ -432,8 +432,6 @@ class Reading(unittest.TestCase):
         self.assertEqual(observe.person_wait(snap({}), "E-1"), (False, None), "no need of the person's: no wait on them")
         self.assertEqual(observe.person_wait({}, "E-1"), (False, None), "a snapshot that couldn't be read answers nothing")
         self.assertFalse(hasattr(observe, "waits_on_person"), "the runner reads no wait from a task's words")
-        self.assertTrue(observe.WAITS_ON_GITHUB.search("Waiting for GitHub"))
-        self.assertFalse(observe.WAITS_ON_GITHUB.search("Ready"))
 
     def test_a_prompt_must_show_under_needs_you_with_where(self):
         p = {"where": "t4 (reviewer) shows Codex's folder-trust screen in /clone", "address": "t4", "cwd": "/clone",
