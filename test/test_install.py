@@ -918,15 +918,17 @@ class Install(unittest.TestCase):
         self.assertIn("no Bun", said[0])
 
     def test_bun_on_another_machine_goes_through_the_same_check(self):
-        """The script run on another machine asks the unpacked installer for Bun (`install-bun`), before it swaps the
-        new source in, and never fetches a script from bun.sh."""
+        """The script run on another machine asks the sender's own installer, carried in the pack (the tree may be older
+        and lack `install-bun`: InstallOnAcrossVersions), for Bun, before it swaps the new source in, and never fetches
+        a script from bun.sh."""
         sh = installer()
         there = sh.INSTALL_THERE
         self.assertNotIn("bun.sh/install", there)
         self.assertNotIn("| bash", there)
         self.assertNotIn("BUN_VERSION", there)
         self.assertIn(f"installing Bun {sh.BUN_VERSION} ", there)
-        self.assertIn('python3 "$d.new/bin/shepherdr" install-bun', there)
+        self.assertIn(f'python3 "$d.new/{sh.BUN_STEP_FILE}" install-bun', there)
+        self.assertNotIn('"$d.new/bin/shepherdr" install-bun', there)
         self.assertLess(there.index("install-bun"), there.index('mv "$d.new" "$d"'), "Bun first: a failure leaves the old install whole")
         got = []
         with mock.patch.dict(os.environ), mock.patch.object(sh, "bun_path", lambda: None):
@@ -2262,3 +2264,196 @@ class AskHookTimeout(unittest.TestCase):
         self.assertIn("export const CLAUDE_ASK_WAIT = 86400;", core)
         # the Assistant's launch hook and shepherdr-task's carry-over give the same words
         self.assertIn(f"export const ASK_WAIT_COMMAND = '{launch.ASK_WAIT_COMMAND}';", core)
+
+
+# What 3.2.31's `shepherdr web install-on` ran on the other machine before the pinned Bun (#876): the script it sent, kept
+# as it was, because an older CLI on the sending machine still sends it. Bun there came from bun.sh, before the unpack.
+OLD_INSTALL_THERE = r"""set -e
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+command -v python3 >/dev/null || { echo "python3 isn't installed there" >&2; exit 3; }
+command -v hc >/dev/null || { echo "herdr-core (hc) isn't installed there" >&2; exit 3; }
+if ! command -v bun >/dev/null; then
+  echo "installing Bun 1.4.5 (bun.sh) there"
+  curl -fsSL https://bun.sh/install | bash -s bun-v1.4.5 >/dev/null 2>&1 || { echo "couldn't install Bun there (https://bun.sh)" >&2; exit 4; }
+fi
+d="$HOME/.local/share/shepherdr-src"
+rm -rf "$d.new"; mkdir -p "$d.new"; tar xzf - -C "$d.new"
+rm -rf "$d"; mv "$d.new" "$d"
+python3 "$d/bin/shepherdr" install --yes --source "$d" FLAGS
+python3 "$d/bin/shepherdr" doctor || echo "doctor found something to fix there (above)"
+"""
+
+# An installer from before `install-bun`: argparse's refusal of a command it doesn't know, and nothing else of it.
+OLDER_INSTALLER = """#!/usr/bin/env python3
+import sys
+if sys.argv[1:2] not in (["install"], ["doctor"], ["version"]):
+    print("shepherdr: error: argument cmd: invalid choice: %r" % sys.argv[1], file=sys.stderr)
+    sys.exit(2)
+"""
+
+
+class InstallOnAcrossVersions(unittest.TestCase):
+    """dmalis/shepherdr#878: `shepherdr web install-on` across one version step. The CLI that sends and the installer in
+    the tree it sends can be of different versions (an installed tree is sent on as it is), so the pack must install
+    in each pair: a new CLI with an older tree, an older CLI with a new tree, and the same version. The script runs as
+    it does on the other machine: a scratch HOME, a PATH with no Bun on it, fakes for hc, curl and Bun's own step, and
+    python3 refusing the installer there from installing anything (the real one is tested on scratch roots, above)."""
+
+    def setUp(self):
+        self.dirs = []
+        self.addCleanup(lambda: [shutil.rmtree(d, ignore_errors=True) for d in self.dirs])
+
+    def scratch(self, prefix):
+        self.dirs.append(tempfile.mkdtemp(prefix=prefix))
+        return self.dirs[-1]
+
+    def tree(self, installer_text, notices):
+        """A source folder as a tree of some version holds it: what pack() takes, nothing more."""
+        src = self.scratch("shepherdr-tree-")
+        for rel, text in (("package.json", "{}"), ("install.sh", "#!/bin/sh\n"), ("bin/shepherdr", installer_text),
+                          ("templates/worker.md", "x")) + ((("THIRD_PARTY_NOTICES.txt", "notices"),) if notices else ()):
+            os.makedirs(os.path.dirname(os.path.join(src, rel)), exist_ok=True)
+            with open(os.path.join(src, rel), "w") as f:
+                f.write(text)
+        return src
+
+    def new_tree(self):
+        with open(SHEPHERDR) as f:
+            return self.tree(f.read(), notices=True)
+
+    def older_tree(self):
+        return self.tree(OLDER_INSTALLER, notices=False)
+
+    def old_pack(self, src):
+        """pack() as the CLI before #876 wrote it: no notices, and no installer of its own beside the tree."""
+        import io
+        import tarfile
+        sh = installer()
+        out = io.BytesIO()
+        with tarfile.open(fileobj=io.BytesIO(sh.pack(src))) as t, tarfile.open(fileobj=out, mode="w:gz") as o:
+            for m in t.getmembers():
+                if m.name not in ("THIRD_PARTY_NOTICES.txt", sh.BUN_STEP_FILE):
+                    o.addfile(m, t.extractfile(m))
+        return out.getvalue()
+
+    def there(self, script, body, bun=False):
+        """The script run on another machine with `body` on its stdin -> (exit code, stdout, stderr, the calls made, home)."""
+        home = self.scratch("shepherdr-there-")
+        shim = os.path.join(home, ".local", "bin")
+        os.makedirs(shim)
+        log = os.path.join(home, "calls.log")
+        fake_bun = f'mkdir -p "$HOME/.bun/bin"; printf "#!/bin/sh\\n" > "$HOME/.bun/bin/bun"; chmod +x "$HOME/.bun/bin/bun"'
+        fakes = {
+            "hc": "#!/bin/sh\nexit 0\n",
+            # Bun's own step is the carried installer, asked by name; the installer in the tree is never asked for it
+            # (an older one would refuse), and install and doctor only say they ran
+            "python3": f"""#!/bin/sh
+echo "python3 $*" >> "{log}"
+case "$1 $2" in
+  *"/{installer().BUN_STEP_FILE} install-bun") {fake_bun}; exit 0;;
+  *install-bun*) echo "unexpected: $*" >&2; exit 99;;
+  *"/bin/shepherdr install"*|*"/bin/shepherdr doctor") exit 0;;
+esac
+exec "{sys.executable}" "$@"
+""",
+            # the old script's way: bun.sh's script into bash
+            "curl": f'#!/bin/sh\necho "curl $*" >> "{log}"\necho \'{fake_bun}\'\n',
+        }
+        for name, text in fakes.items():
+            with open(os.path.join(shim, name), "w") as f:
+                f.write(text)
+            os.chmod(os.path.join(shim, name), 0o755)
+        if bun:
+            os.makedirs(os.path.join(home, ".bun", "bin"))
+            with open(os.path.join(home, ".bun", "bin", "bun"), "w") as f:
+                f.write("#!/bin/sh\n")
+            os.chmod(os.path.join(home, ".bun", "bin", "bun"), 0o755)
+        # the folders a Mac's PATH adds are the machine's own: this test's machine has no Bun anywhere but where it says
+        path_line = 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"'
+        self.assertIn(path_line, script)
+        script = script.replace(path_line, 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"').replace(" FLAGS", "")
+        system = "/usr/bin:/bin"
+        self.assertIsNone(shutil.which("bun", path=system), "a machine without Bun is one with none in the system's folders")
+        r = subprocess.run(["env", "-i", f"HOME={home}", f"PATH={system}", "/bin/bash", "-c", script], input=body, capture_output=True)
+        calls = []
+        if os.path.exists(log):
+            with open(log) as f:
+                calls = f.read().splitlines()
+        return r.returncode, r.stdout.decode(), r.stderr.decode(), calls, home
+
+    def assert_installed_from_the_pack(self, got, home, bun_step):
+        code, out, err, calls, _ = got
+        self.assertEqual((code, err), (0, ""), out)
+        self.assertTrue(os.path.isfile(os.path.join(home, ".bun", "bin", "bun")), "Bun is there when the installer runs")
+        src = os.path.join(home, ".local", "share", "shepherdr-src")
+        install = [i for i, c in enumerate(calls) if c.startswith(f"python3 {src}/bin/shepherdr install ")]
+        self.assertEqual(len(install), 1, calls)
+        self.assertTrue(calls[install[0]].endswith(f"--yes --source {src}"), calls)
+        self.assertEqual(calls[-1], f"python3 {src}/bin/shepherdr doctor")
+        asked = [i for i, c in enumerate(calls) if "install-bun" in c]
+        self.assertEqual(len(asked), 1 if bun_step else 0, calls)
+        if bun_step:
+            self.assertLess(asked[0], install[0], "Bun first")
+            self.assertEqual(calls[asked[0]], f"python3 {src}.new/{installer().BUN_STEP_FILE} install-bun")
+        self.assertFalse(os.path.exists(os.path.join(src, installer().BUN_STEP_FILE)), "the carried installer isn't left in the source")
+        self.assertTrue(os.path.isfile(os.path.join(src, "bin", "shepherdr")))
+
+    def test_a_new_cli_installs_an_older_tree_on_a_machine_without_bun(self):
+        """The pair #878 found: the older tree's installer has no `install-bun`, so Bun comes from the pack's own step,
+        the pinned and checked one, and the older installer then runs as it always did."""
+        sh = installer()
+        got = self.there(sh.INSTALL_THERE, sh.pack(self.older_tree()))
+        self.assert_installed_from_the_pack(got, got[4], bun_step=True)
+        self.assertNotIn("curl", "\n".join(got[3]), "never bun.sh")
+        self.assertIn(f"installing Bun {sh.BUN_VERSION}", got[1])
+
+    def test_a_new_cli_installs_its_own_tree_the_same_way(self):
+        sh = installer()
+        got = self.there(sh.INSTALL_THERE, sh.pack(self.new_tree()))
+        self.assert_installed_from_the_pack(got, got[4], bun_step=True)
+
+    def test_a_machine_with_bun_keeps_it_with_either_tree(self):
+        sh = installer()
+        for src in (self.older_tree(), self.new_tree()):
+            got = self.there(sh.INSTALL_THERE, sh.pack(src), bun=True)
+            self.assert_installed_from_the_pack(got, got[4], bun_step=False)
+
+    def test_an_older_cli_sends_a_new_tree_the_old_way_and_it_installs(self):
+        """The other direction: the older CLI's script and pack (no notices, no step of its own) with this tree's installer.
+        Its Bun comes from where that CLI always got it, and the installer is called as it was."""
+        sh = installer()
+        src = self.new_tree()
+        got = self.there(OLD_INSTALL_THERE, self.old_pack(src))
+        self.assert_installed_from_the_pack(got, got[4], bun_step=False)
+        self.assertEqual([c for c in got[3] if c.startswith("curl")], ["curl -fsSL https://bun.sh/install"])
+        # what it sends the installer is what the new script sends it, and the older pack's members are all still known
+        new_calls = [l for l in sh.INSTALL_THERE.splitlines() if "bin/shepherdr\" install" in l or "bin/shepherdr\" doctor" in l]
+        self.assertEqual(new_calls, [l for l in OLD_INSTALL_THERE.splitlines() if "bin/shepherdr\" install" in l or "bin/shepherdr\" doctor" in l])
+
+    def test_this_installer_installs_a_pack_from_an_older_cli_and_one_from_this_one(self):
+        """The real installer on a scratch root (never the real home), from this tree packed by an older CLI (no notices
+        in it) and by this one (the notices, and its carried installer beside the tree, which is no part of the source)."""
+        import io
+        import tarfile
+        sh = installer()
+        for name, body in (("older", self.old_pack(ROOT)), ("this", sh.pack(ROOT))):
+            src, root = self.scratch("shepherdr-src-"), self.scratch("shepherdr-root-")
+            tarfile.open(fileobj=io.BytesIO(body)).extractall(src)
+            self.assertEqual(os.path.exists(os.path.join(src, "THIRD_PARTY_NOTICES.txt")), name == "this", name)
+            if name == "this":
+                os.remove(os.path.join(src, sh.BUN_STEP_FILE))   # what INSTALL_THERE does before the install
+            run("install", "--root", root, "--source", src, "--yes", "--force")
+            self.assertTrue(os.path.isfile(os.path.join(root, SHARE, "bin", "shepherdr")), name)
+            self.assertTrue(os.path.isfile(os.path.join(root, SHARE, "web", "dist", "index.html")) or not os.path.isfile(os.path.join(ROOT, "web", "dist", "index.html")), name)
+
+    def test_the_carried_installer_runs_on_its_own(self):
+        """It is a copy of the CLI run from the pack's own folder, away from its tree: it parses and gets as far as
+        the guard (refused from an agent's terminal, as install-bun is), so it needs nothing beside it."""
+        import io
+        import tarfile
+        sh = installer()
+        src = self.scratch("shepherdr-carried-")
+        tarfile.open(fileobj=io.BytesIO(sh.pack(self.older_tree()))).extractall(src)
+        r = subprocess.run([sys.executable, os.path.join(src, sh.BUN_STEP_FILE), "install-bun"], capture_output=True, text=True,
+                           env={**os.environ, "SHEPHERDR_GUARD_SESSION": "task"})
+        self.assertEqual(r.returncode, 77, r.stderr)

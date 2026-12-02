@@ -196,8 +196,9 @@ to whoever last changed the schedule; it files nothing yet.
 - **Actions:** every `uses:` is a full commit SHA with its version in a comment (`# v4.4.0`); `test/test_repo.py`'s
   `SupplyChain` fails on a tag or a branch. Renovate keeps them current, SHA and comment together.
 - **Bun:** `bin/shepherdr` fetches Bun's own release zip for the machine, compares its SHA-256 with `BUN_SHA256`, and only
-  then writes it to `~/.bun/bin`; a mismatch writes and runs nothing. The script run on another machine asks the unpacked
-  installer for it (`shepherdr install-bun`). A new Bun is one hand-made change: `BUN_VERSION`, `bun-version:` in every
+  then writes it to `~/.bun/bin`; a mismatch writes and runs nothing. The script run on another machine asks the sending CLI's own
+  installer, carried in the pack beside the tree (`BUN_STEP_FILE`), never the tree's: a tree one version back has no
+  `install-bun`. A new Bun is one hand-made change: `BUN_VERSION`, `bun-version:` in every
   workflow, `@types/bun`, and `BUN_SHA256` (copy the lines of the release's `SHASUMS256.txt`; `tools/supply-chain bun-pins`
   compares them online in CI). Renovate leaves those to it. `oven-sh/setup-bun` in CI still downloads Bun itself: the
   installer's check doesn't reach that.
