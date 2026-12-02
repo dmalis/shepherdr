@@ -30,14 +30,16 @@
   prConcurrentLimit: 5,
   packageRules: [
     {
-      description: "Everything else the web app and service install, one pull request a week",
+      description: "Everything else the web app and service install: one pull request a week for minor and patch updates, a major update in its own (it is read, not skimmed)",
       matchManagers: ["bun"],
       groupName: "packages",
+      separateMajorMinor: true,
     },
     {
-      description: "Every workflow's Actions, one pull request a week (each stays pinned to a full commit SHA)",
+      description: "Every workflow's Actions: one pull request a week for minor and patch updates, a major update in its own (each stays pinned to a full commit SHA)",
       matchManagers: ["github-actions"],
       groupName: "GitHub Actions",
+      separateMajorMinor: true,
     },
     {
       description: "Bun moves in one hand-made change: its version in CI and in bin/shepherdr, the installer's checksums, @types/bun (docs/develop.md)",

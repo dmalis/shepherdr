@@ -241,6 +241,13 @@ def sbom_of(root, created):
             "packages": packages, "relationships": rels}
 
 
+def stamped(doc):
+    """SPDX 2.3 requires creationInfo.created, a UTC time to the second: the freshness comparison leaves its value out
+    (a regenerated file would differ in it alone), so the shape is checked here."""
+    created = (doc.get("creationInfo") or {}).get("created")
+    return isinstance(created, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", created) is not None
+
+
 def without_created(doc):
     doc = json.loads(json.dumps(doc))
     doc["creationInfo"]["created"] = ""
@@ -255,7 +262,7 @@ def cmd_sbom(a):
         have = json.loads(read(path))
     except (FileNotFoundError, ValueError):
         have = None
-    current = have is not None and without_created(have) == without_created(want)
+    current = have is not None and stamped(have) and without_created(have) == without_created(want)
     if a.write:
         if not current:
             with open(path, "w", encoding="utf-8") as f:

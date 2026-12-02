@@ -1286,11 +1286,12 @@ class ChannelRoot(unittest.TestCase):
 
 
 def workflows():
-    d = J(".github", "workflows")
-    for f in sorted(os.listdir(d)):
-        if f.endswith(".yml"):
-            with open(os.path.join(d, f), encoding="utf-8") as fh:
-                yield f, fh.read()
+    """Every workflow in the repo, the one the e2e run copies into its scratch repository included (name -> text)."""
+    for d in (J(".github", "workflows"), J("test", "e2e", "project", ".github", "workflows")):
+        for f in sorted(os.listdir(d)):
+            if f.endswith((".yml", ".yaml")):
+                with open(os.path.join(d, f), encoding="utf-8") as fh:
+                    yield (f if d.startswith(J(".github")) else f"e2e/{f}"), fh.read()
 
 
 class OneBunVersion(unittest.TestCase):
@@ -1346,12 +1347,14 @@ class SupplyChain(unittest.TestCase):
         self.assertRegex(body, r"lockFileMaintenance: \{\s*enabled: true", "the lockfile kept")
         self.assertRegex(body, r"vulnerabilityAlerts: \{\s*enabled: true,\s*schedule: \[\],", "a security update at once, outside the window")
         self.assertIn("osvVulnerabilityAlerts: true", body)
-        self.assertRegex(body, r'matchManagers: \["github-actions"\],\s*groupName', "Actions grouped")
-        self.assertRegex(body, r'matchManagers: \["bun"\],\s*groupName', "packages grouped")
+        self.assertRegex(body, r'matchManagers: \["github-actions"\],\s*groupName: "GitHub Actions",\s*separateMajorMinor: true', "Actions grouped, a major update apart")
+        self.assertRegex(body, r'matchManagers: \["bun"\],\s*groupName: "packages",\s*separateMajorMinor: true', "packages grouped, a major update apart (said, not left to the default)")
         self.assertRegex(body, r'matchDepNames: \["bun", "@types/bun"\],\s*enabled: false', "Bun's version moves by hand with its checksums")
 
     def test_the_scheduled_workflow_runs_every_check_the_pull_request_does(self):
         t = dict(workflows())["supply-chain.yml"]
+        jobs = re.findall(r"^  ([a-z-]+):$", t.split("\njobs:\n", 1)[1], re.M)
+        self.assertEqual(jobs[:2], ["audit", "osv"], "each scanner is a job of its own: one failing doesn't skip the other")
         for command in ("tools/supply-chain audit", "tools/supply-chain osv --osv-scanner", "tools/supply-chain sbom --check",
                         "tools/supply-chain notices --check", "tools/supply-chain bun-pins", "renovate-config-validator --strict",
                         "sha256sum --check"):

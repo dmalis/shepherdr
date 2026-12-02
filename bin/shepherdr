@@ -862,6 +862,10 @@ def share_items(src):
     Herdr button and the installer. That folder is then a whole source to install another machine from (Serve from:
     `shepherdr web install-on` packs it)."""
     items = [("share", f"{SHARE}/{f}", os.path.join(src, f)) for f in ("package.json", "install.sh")]
+    # the third-party licenses travel with what ships them (the built web app carries its dependencies' code)
+    notices = os.path.join(src, "THIRD_PARTY_NOTICES.md")
+    if os.path.isfile(notices):
+        items.append(("share", f"{SHARE}/THIRD_PARTY_NOTICES.md", notices))
     # the service, the shared core, and the web app's shared code the service runs too (alerts, types' helpers)
     for top in ("service", "core", "web/shared"):
         for f in walk_files(os.path.join(src, top)) if os.path.isdir(os.path.join(src, top)) else []:
@@ -2986,7 +2990,7 @@ def guard_refuses(a, env=None):
     Assistant's when the person asked for it (SHEPHERDR_GUARD_ASKED=1; never a task's). -> the refusal's words, or None."""
     env = os.environ if env is None else env
     task, live = env.get("SHEPHERDR_GUARD_SESSION"), env.get("SHEPHERDR_GUARD_LIVE")
-    if not (task or live) or a.cmd not in ("install", "update", "uninstall", "migrate"):
+    if not (task or live) or a.cmd not in ("install", "update", "uninstall", "migrate", "install-bun"):
         return None
     root = getattr(a, "root", None)
     if root and os.path.realpath(os.path.expanduser(root)) == os.path.realpath(real_home()):
@@ -3114,12 +3118,12 @@ def main(argv):
     sub.add_parser("install-bun", help=argparse.SUPPRESS)   # what the script run on another machine calls (INSTALL_THERE)
     sub.add_parser("version")
     a = ap.parse_args(argv)
-    if a.cmd == "install-bun":
-        return 0 if install_bun() else 1
     no = guard_refuses(a)
     if no:
         print(no, file=sys.stderr)
         return 77
+    if a.cmd == "install-bun":
+        return 0 if bun_path() or install_bun() else 1   # only when Bun is missing, as the script's own `command -v bun` has it
     # dmalis/shepherdr#848: the root first, before anything else (layout.enter: --channel, code installed under a root,
     # or SHEPHERDR_ROOT); a channel's install, uninstall and doctor are its own (shepherdr_task/channel_install.py)
     try:

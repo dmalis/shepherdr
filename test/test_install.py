@@ -929,11 +929,36 @@ class Install(unittest.TestCase):
         self.assertIn('python3 "$d.new/bin/shepherdr" install-bun', there)
         self.assertLess(there.index("install-bun"), there.index('mv "$d.new" "$d"'), "Bun first: a failure leaves the old install whole")
         got = []
-        with mock.patch.object(sh, "install_bun", lambda dest=None: got.append("asked") or "/x/bun"):
-            self.assertEqual(sh.main(["install-bun"]), 0)
-        with mock.patch.object(sh, "install_bun", lambda dest=None: None):
-            self.assertEqual(sh.main(["install-bun"]), 1)
+        with mock.patch.dict(os.environ), mock.patch.object(sh, "bun_path", lambda: None):
+            for k in ("SHEPHERDR_GUARD_SESSION", "SHEPHERDR_GUARD_LIVE"):
+                os.environ.pop(k, None)
+            with mock.patch.object(sh, "install_bun", lambda dest=None: got.append("asked") or "/x/bun"):
+                self.assertEqual(sh.main(["install-bun"]), 0)
+            with mock.patch.object(sh, "install_bun", lambda dest=None: None):
+                self.assertEqual(sh.main(["install-bun"]), 1)
         self.assertEqual(got, ["asked"])
+
+    def test_a_machine_that_has_bun_keeps_it_and_an_agents_terminal_cannot_replace_it(self):
+        """install-bun is for a machine without Bun: it never writes over one that has it, and from an agent's terminal
+        (Shepherdr's guard set) it is refused like any install of the live home."""
+        sh = installer()
+        with mock.patch.dict(os.environ), mock.patch.object(sh, "bun_path", lambda: "/x/bun"), \
+                mock.patch.object(sh, "install_bun", lambda dest=None: self.fail("Bun is there")):
+            for k in ("SHEPHERDR_GUARD_SESSION", "SHEPHERDR_GUARD_LIVE"):
+                os.environ.pop(k, None)
+            self.assertEqual(sh.main(["install-bun"]), 0)
+        with mock.patch.dict(os.environ, {"SHEPHERDR_GUARD_SESSION": "task"}), mock.patch.object(sh, "bun_path", lambda: None), \
+                mock.patch.object(sh, "install_bun", lambda dest=None: self.fail("refused before anything is written")):
+            self.assertEqual(sh.main(["install-bun"]), 77)
+
+    def test_the_third_party_notices_travel_with_the_app(self):
+        sh = installer()
+        with tempfile.TemporaryDirectory() as src:
+            for f in ("package.json", "install.sh", "THIRD_PARTY_NOTICES.md"):
+                with open(os.path.join(src, f), "w") as fh:
+                    fh.write("x")
+            there = [rel for _, rel, _ in sh.share_items(src)]
+        self.assertIn(f"{sh.SHARE}/THIRD_PARTY_NOTICES.md", there)
 
     def test_pack_installs_another_machine(self):
         """Serve from: what `shepherdr web install-on` sends (pack) installs from itself, the installed folder is a

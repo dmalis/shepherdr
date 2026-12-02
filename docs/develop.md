@@ -205,8 +205,13 @@ to whoever last changed the schedule; it files nothing yet.
   `THIRD_PARTY_NOTICES.md` (the license texts of what ships: the production packages and what they need, and
   `emojibase-data`, whose data is committed into the tree). After a lockfile change run `tools/supply-chain sbom --write` and,
   with the packages installed (`bun install --frozen-lockfile`), `tools/supply-chain notices --write`; `--check` is what CI runs.
-- **Renovate** (`.github/renovate.json5`): one weekly window (Monday, UTC), packages and Actions each in one pull request,
-  the lockfile refreshed in the same window, a security update at once in a pull request of its own. **It does nothing until
+- **Renovate** (`.github/renovate.json5`): one weekly window (Monday, UTC), packages and Actions each in one pull request
+  for minor and patch updates and a major update in its own, the lockfile refreshed in the same window, a security update
+  at once in a pull request of its own. **A Renovate pull request that changes `bun.lock` fails the inventory check at
+  first**, because `sbom.spdx.json` and `THIRD_PARTY_NOTICES.md` are generated from the lockfile and the bot does not
+  regenerate them: the agent that takes the pull request runs `bun install --frozen-lockfile`, `tools/supply-chain sbom
+  --write` and `tools/supply-chain notices --write` on its branch and pushes the two files (the check's message names the last
+  two commands). That is the one manual step; a self-hosted Renovate could run them as a post-upgrade task. **It does nothing until
   the Renovate app is installed on dmalis/shepherdr.** Without the app: `npx --yes --package renovate --
   renovate-config-validator --strict` checks the file (CI does, at the version in `supply-chain.yml`), and
   `renovate --platform=local --dry-run=lookup` shows the branches it would open.

@@ -246,6 +246,23 @@ class Sbom(Fixtures):
         write(path, json.dumps(doc))
         self.assertEqual(run(r, "sbom", "--check")[0], 1)
 
+    def test_a_document_without_its_creation_time_is_not_current(self):
+        """The comparison leaves the time's value out, so a regenerated file differs from the committed one in it alone:
+        its presence and shape (SPDX 2.3 requires it) are checked instead."""
+        r = self.root()
+        self.assertEqual(run(r, "sbom", "--write")[0], 0)
+        path = os.path.join(r, "sbom.spdx.json")
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+        for bad in (None, "", "yesterday"):
+            broken = json.loads(json.dumps(doc))
+            if bad is None:
+                del broken["creationInfo"]["created"]
+            else:
+                broken["creationInfo"]["created"] = bad
+            write(path, json.dumps(broken))
+            self.assertEqual(run(r, "sbom", "--check")[0], 1, repr(bad))
+
     def test_the_document_is_spdx_2_3_shaped(self):
         doc = sc.sbom_of(self.root(), "2026-12-02T00:00:00Z")
         self.assertEqual((doc["spdxVersion"], doc["dataLicense"], doc["SPDXID"]), ("SPDX-2.3", "CC0-1.0", "SPDXRef-DOCUMENT"))
