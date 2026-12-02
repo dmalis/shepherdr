@@ -27,6 +27,8 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "fork"))
+sys.path.insert(0, os.path.join(ROOT, "test"))
+import fake_scheduler  # noqa: E402  (test/: a running stand-in with the real scheduler's command line)
 from sync import install, state  # noqa: E402
 
 SYNC = os.path.join(ROOT, "fork", "bin", "sync")
@@ -47,7 +49,7 @@ def main(argv):
 
 '''
 
-BASE_PY = "import os\nSTORE = os.environ['SHEPHERDR_TASK_STORE']\n"
+BASE_PY = "import os\nSTORE = os.environ['SHEPHERDR_TASK_STORE']\nENTRY = os.environ['SHEPHERDR_TASK_ENTRY']\n"
 SCHEDULER_PY = ("import hashlib, os\n# version {v}\n\n\ndef script_hash():\n"
                 "    return hashlib.sha1(open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "
                 "'scheduler.py'), 'rb').read()).hexdigest()\n")
@@ -255,9 +257,8 @@ class World(unittest.TestCase):
             os.chmod(os.path.join(d, name), 0o755)
         self.iw = os.path.join(self.tmp, "iw.json")
         self.log = os.path.join(self.tmp, "iw.log")
-        # the scheduler: a running process `ps` takes for one (its last word is `scheduler`), named in .scheduler.json
-        self.sched = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)", "scheduler"])
-        self.addCleanup(lambda: (self.sched.kill(), self.sched.wait()))
+        # the scheduler: a running process with its command line's shape, named in .scheduler.json
+        self.sched = fake_scheduler.start(self)
         self.cfg = {"root": self.root, "folder": self.folder, "store": self.store, "log": self.log,
                     "sched_pid": self.sched.pid,
                     "tasks": {self.RUN: {"state": "running", "automation": 7}}, "autos": {"7": {"may_update": True}},
@@ -278,7 +279,8 @@ class World(unittest.TestCase):
             "PATH": os.pathsep.join([self.guard, self.bin, os.path.join(self.root, ".local", "bin"),
                                      os.environ["PATH"]]),
             "FAKE_IW": self.iw, "FAKE_IW_LIB": os.path.dirname(os.path.abspath(__file__)),
-            "SHEPHERDR_TASK_STORE": self.store, "SHEPHERDR_BROWSER_TASK": store_key(self.RUN),
+            "SHEPHERDR_TASK_STORE": self.store, "SHEPHERDR_TASK_ENTRY": self.sched.entry,
+            "SHEPHERDR_BROWSER_TASK": store_key(self.RUN),
             "FORK_SYNC_SCRATCH_UPDATER": os.path.join(self.bin, "shepherdr-task"),
             "FORK_SYNC_POLL_S": "0", "FORK_SYNC_CALL_WAIT_S": "0", "FORK_SYNC_UPDATE_POLL_S": "0",
             "FORK_SYNC_HEALTH_WAIT_S": "0", "FORK_SYNC_SCHEDULER_WAIT_S": "0"})

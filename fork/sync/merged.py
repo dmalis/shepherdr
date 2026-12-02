@@ -200,7 +200,8 @@ def round_record(st, r):
             "held_record": {k: v for k, v in (state.held_record(st, held_by.get("blocker")) or {}).items() if k != "run"} or None
             if held_by else None,
             "candidate": st.get("candidate"), "baseline": st.get("baseline"),
-            "quarantined": (st.get("quarantine") or [{}])[-1] if st.get("phase") == "rolled-back" else None}
+            "quarantined": (st.get("quarantine") or [{}])[-1] if st.get("phase") == "rolled-back" else None,
+            "first": bool((st.get("rollback") or {}).get("first"))}      # the channel's first install: nothing to go back to
 
 
 # --- CI on main after an install of ours ---

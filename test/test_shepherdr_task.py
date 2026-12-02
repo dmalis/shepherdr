@@ -26825,6 +26825,18 @@ class MachineAlert(unittest.TestCase):
         self.assertEqual(r["code"], 0, r["err"])
         self.assertEqual(sorted(self.shown()), ["Disk almost full"])
 
+    def test_the_scheduler_records_when_its_process_began(self):
+        """Its .scheduler.json names the start of its own process (what a reused pid's process doesn't have, scheduler.py
+        `process_start`), beside its pid and code hash: the install health checks read it."""
+        r = self.th.ht("scheduler", "--once")
+        self.assertEqual(r["code"], 0, r["err"])
+        with open(os.path.join(self.th.store, ".scheduler.json")) as f:
+            rec = json.load(f)
+        if os.path.exists("/proc/self/stat"):
+            self.assertIsInstance(rec.get("started"), float, rec)
+            self.assertLess(abs(rec["started"] - time.time()), 600)
+        self.assertTrue(rec.get("pid") and rec.get("hash"), rec)
+
     def test_never_from_another_user(self):
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mods", "tasks", "bin"))
         from unittest import mock

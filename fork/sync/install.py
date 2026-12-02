@@ -195,7 +195,7 @@ elif sys.argv[2] == "triage":
     print(json.dumps({"paused": out}))
 else:
     base, scheduler = mod("base"), mod("scheduler")
-    print(json.dumps({"hash": scheduler.script_hash(), "store": base.STORE}))
+    print(json.dumps({"hash": scheduler.script_hash(), "store": base.STORE, "entry": base.ENTRY}))
 '''
 
 MERGED_PR = re.compile(r"(?:\(#(\d+)\)\s*$|^Merge pull request #(\d+)\b)")
@@ -647,15 +647,16 @@ def tasks_module(name):
     return importlib.import_module(names.package(gate.TASKS_BIN) + "." + name)
 
 
-def scheduler_now(path):
+def scheduler_now(path, entry=None):
     """The scheduler's own record and whether its pid is a running scheduler: shepherdr-task's scheduler.record, the
     one check, which a channel's health asks too (channel_core.scheduler)."""
-    return tasks_module("scheduler").record(path)
+    return tasks_module("scheduler").record(path, entry=entry)
 
 
-def scheduler_alive(pid):
-    """Whether pid is a running shepherdr-task scheduler (shepherdr-task's scheduler.alive)."""
-    return tasks_module("scheduler").alive(pid)
+def scheduler_alive(pid, since=None):
+    """Whether pid is a running shepherdr-task scheduler (shepherdr-task's scheduler.alive: its own command line, and
+    begun no later than `since`, the second its record was written), never any process with `scheduler` in its words."""
+    return tasks_module("scheduler").alive(pid, since)
 
 
 def scheduler_line(s, since=None, sleep=time.sleep):
@@ -665,16 +666,16 @@ def scheduler_line(s, since=None, sleep=time.sleep):
     starts and checks tasks) is still on the old code, not a failure. One that isn't running fails after
     health_wait_s() instead (time for one started again to come up), never past the ceiling. `since` (epoch seconds,
     the update's start) tells a re-exec from the old code."""
-    want, store = None, None
+    want, store, entry = None, None, None
     start = clock()
     first, was_alive, dead_since = None, False, None
     while True:
         if want is None:
             v = probe(s, "scheduler")
             if v and v.get("hash") and v.get("store"):
-                want, store = v["hash"], v["store"]
-        now_ = scheduler_now(os.path.join(store, ".scheduler.json")) if store else None
-        if now_ and now_["alive"] and now_["hash"] == want:
+                want, store, entry = v["hash"], v["store"], v.get("entry")
+        now_ = scheduler_now(os.path.join(store, ".scheduler.json"), entry) if store else None
+        if now_ and now_["ours"] and now_["hash"] == want:
             return None
         t = clock()
         if now_ is not None:
@@ -1523,9 +1524,10 @@ def passed(p, s, run_key, folder, repo, sha, words, want_tag):
         rec = dict(rec, version=channel.version(s, sha), whole=True)
     pushed = None
     if want_tag:
-        pushed = push_tag(repo, sha, rec.get("version"))
+        prefix = channel.tag_prefix(s.channel)
+        pushed = push_tag(repo, sha, rec.get("version"), prefix)
         if not pushed:
-            raise Refused(f"health passed, but the tag ours-{rec.get('version')}-<n> couldn't be pushed: call health "
+            raise Refused(f"health passed, but the tag {prefix}-{rec.get('version')}-<n> couldn't be pushed: call health "
                           "again (it retries only the tag)", outcome="wait", next="health", lines=words)
     with state.locked(p) as st:
         held = [dict(h) for h in st.get("held") or []]
@@ -1556,21 +1558,22 @@ def passed(p, s, run_key, folder, repo, sha, words, want_tag):
     return {"outcome": "installed", "version": rec.get("version"), "tag": pushed, "lines": words, "held_over": over}
 
 
-def push_tag(repo, sha, version):
-    """`ours-<version>-<n>` on that commit, pushed to the fork: n is one more than the highest the fork has for that
-    version, or the fork's existing one on this commit (a push that landed but said it failed). Only after health
-    passed. None when it couldn't be pushed."""
+def push_tag(repo, sha, version, prefix=channel.STABLE_TAG):
+    """`<prefix>-<version>-<n>` on that commit (`ours-…` for Stable; a channel's own prefix, channel.tag_prefix, so it
+    never takes a number from Stable's sequence), pushed to the fork: n is one more than the highest the fork has for
+    that prefix and version, or the fork's existing one on this commit (a push that landed but said it failed). Only
+    after health passed. None when it couldn't be pushed."""
     if not version:
         return None
-    ok, out, _ = git(repo, "ls-remote", "--tags", "origin", f"refs/tags/ours-{version}-*", timeout=120)
+    ok, out, _ = git(repo, "ls-remote", "--tags", "origin", f"refs/tags/{prefix}-{version}-*", timeout=120)
     if not ok:
         return None
     tags = [(m.group(1), int(m.group(2))) for m in
-            re.finditer(rf"^([0-9a-f]+)\trefs/tags/ours-{re.escape(version)}-(\d+)$", out, re.M)]
+            re.finditer(rf"^([0-9a-f]+)\trefs/tags/{re.escape(prefix)}-{re.escape(version)}-(\d+)$", out, re.M)]
     mine = sorted(n for at, n in tags if at == sha)
     if mine:
-        return f"ours-{version}-{mine[0]}"
-    name = f"ours-{version}-{max((n for _, n in tags), default=0) + 1}"
+        return f"{prefix}-{version}-{mine[0]}"
+    name = f"{prefix}-{version}-{max((n for _, n in tags), default=0) + 1}"
     ok, _, _ = git(repo, "push", "--quiet", "origin", f"{sha}:refs/tags/{name}", timeout=300)
     return name if ok else None
 

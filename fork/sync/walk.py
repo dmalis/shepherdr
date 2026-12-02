@@ -31,7 +31,7 @@ import subprocess
 import sys
 import time
 
-from . import merged, names, release, state
+from . import channel, merged, names, release, state
 
 FORK = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 SYNC = os.path.join(FORK, "bin", "sync")
@@ -289,7 +289,11 @@ class Walk:
         return self.finish()
 
     def issues(self, cand):
-        """Step 7.1's issues pass, the agent's part of it included, before either Feedback step."""
+        """Step 7.1's issues pass, the agent's part of it included, before either Feedback step. A channel's install
+        skips it (channel.reports_to_stable): "Live since", Triage's closes and the device checks say what Stable has,
+        and Stable's issues wait until Stable receives the fix."""
+        if self.channel and not channel.reports_to_stable(self.channel):
+            return self.feedback(cand)
         if self.over_budget():
             return self.again("issues", "the install is healthy; the issues step comes in the next call", cand)
         out = self.sync("issues", cand)
@@ -312,22 +316,27 @@ class Walk:
         return self.feedback(cand)
 
     def feedback(self, cand):
-        """Step 7.1's `fork/bin/found installed` and step 7.2's sweep, then finish. This install's words, once."""
+        """Step 7.1's `fork/bin/found installed` and step 7.2's sweep, then finish. This install's words, once. A
+        channel's install tells Stable's Feedback page nothing about what this machine carries and sends Stable's
+        Assistant no handoff (channel.reports_to_stable): its words only."""
         self.mark("feedback", cand)
-        told = self.found("installed", cand)
+        stable = not self.channel or channel.reports_to_stable(self.channel)
+        told = self.found("installed", cand) if stable else {"ok": True}
         if cand not in self.progress["told_for"]:
             self.progress["items"] += self.items_for(self.progress.get("base_before"), cand)
             self.progress["told_for"].append(cand)
         if not told.get("ok"):
             self.progress["feedback_untold"] = True
-        self.found("--folder", self.folder)
+        if stable:
+            self.found("--folder", self.folder)
         self.progress["swept"] = True
         self.mark("finish")
         return self.finish()
 
     def finish(self):
         if not self.progress.get("swept"):
-            self.found("--folder", self.folder)     # every run, whatever its outcome (step 7.2)
+            if not self.channel or channel.reports_to_stable(self.channel):
+                self.found("--folder", self.folder)     # every run, whatever its outcome (step 7.2)
             self.progress["swept"] = True
         says = self.words()
         out = self.sync("finish", *(["--says", says] if says else []))

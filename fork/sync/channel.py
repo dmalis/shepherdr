@@ -25,6 +25,22 @@ from . import state
 from .state import Refused
 
 RUNNER = os.path.join("mods", "tasks", "bin", "shepherdr-task")
+STABLE_TAG = "ours"         # Stable's install tags: ours-<version>-<n>
+
+
+def reports_to_stable(channel):
+    """Whether a run that installs this channel also does the steps that report to Stable: the "Live since" comments,
+    Triage's closes and the device checks (`sync issues`), what the Feedback page learns this machine carries
+    (`found installed`) and the sweep that hands each new Feedback post to Stable's Assistant (`found`). Never a
+    channel's: those say what Stable has, and Stable's issues close only once Stable receives the fix
+    (fork/specs/channels.md, "Insiders reports nothing to Stable")."""
+    return not channel
+
+
+def tag_prefix(channel):
+    """The install tags' prefix: Stable's `ours`, a channel's own name (`insiders-<version>-<n>`), so a channel never
+    takes a number from Stable's sequence and a Stable tag never names a channel's install."""
+    return channel or STABLE_TAG
 RECORD = "installed.json"   # channel_install.RECORD
 HEALTHY = ".healthy"        # channel_install's marks of a release
 COMPLETE = ".complete"
@@ -213,5 +229,9 @@ def first_rollback(p, cand, ins):
         state.set_phase(st, "rolling-back")      # the phases' one way to rolled-back
         state.set_phase(st, "rolled-back")
     return {"outcome": "rolled-back", "baseline": None, "quarantined": cand, "lines": [],
-            "report": f"The first {p.channel.capitalize()} install of {cand[:12]} failed at {step}: there was nothing "
-                      f"to go back to. It is quarantined; the next merge installs again."}
+            "report": first_failed_words(p.channel, cand, step) + " It is quarantined; the next merge installs again."}
+
+
+def first_failed_words(channel_, sha, step):
+    """What a failed first install says, here and in the run's completion words (gate.rolled_back_words)."""
+    return f"The first {channel_.capitalize()} install of {str(sha or '')[:12]} failed at {step}: there was nothing to go back to."

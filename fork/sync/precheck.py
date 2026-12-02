@@ -22,7 +22,7 @@ import os
 import subprocess
 import sys
 
-from . import merged, release, state
+from . import channel, merged, release, state
 from .release import is_ancestor
 from .state import Refused
 
@@ -92,7 +92,7 @@ def check(p, repo, owner=state.task_state, glance=merged.ci_glance, due=found_du
         return WORK, [f"Nothing to install ({why}), but CI on main has a result nobody was told of yet:"] + untold
     # the run's step 7.2 (fork/bin/found) hands each new Feedback post to the Assistant on every run: one waiting
     # is work, so a merge that installs nothing never holds a handoff back
-    n = due(p, repo)
+    n = None if not channel.reports_to_stable(p.channel) else due(p, repo)   # a channel's run sweeps nothing
     if n:
         return WORK, [f"Nothing to install ({why}), but {n} Feedback post(s) wait to be handed to the Assistant."]
     return NOTHING, [f"Nothing to install: {why}."]

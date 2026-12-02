@@ -102,6 +102,32 @@ class Walk(unittest.TestCase):
         self.assertEqual(self.finish_says(), "New on your Shepherdr: Radar follows the selected space. Not seen on a "
                                              "device yet: please check the phone's chat box.")
 
+    def test_an_insiders_run_reports_nothing_to_stable(self):
+        """dmalis/shepherdr#848: no "Live since" comment or Triage close (issues), no device-check words, no
+        `found installed`, no sweep to Stable's Assistant: the install's own words still go to the person, labelled
+        Insiders. Stable's run, above, does every one."""
+        cand = self.merge("Radar follows the space", 432)
+        self.tasks = {432: "Radar follows the selected space"}
+        self.w = Scripted({"settle": [self.settled(cand)],
+                           "issues": [{"ok": True, "device_checks": [{"issue": 7, "check": "the phone's chat box"}]}],
+                           "finish": [{"ok": True, "outcome": "installed", "before": [],
+                                       "command": "shepherdr-task ready SD-9 --told x"}]},
+                          "SD-9", "/space", self.repo, tasks=self.tasks, channel="insiders")
+        out = self.w.go()
+        self.assertEqual(self.steps(), ["preflight", "baseline", "settle", "install", "health", "finish"])
+        for step, argv in self.w.calls:
+            self.assertEqual(argv[argv.index("--channel") + 1] if "--channel" in argv else None, "insiders"
+                             if step in ("preflight", "baseline", "settle", "install", "health", "finish") else None, step)
+        self.assertEqual(out["outcome"], "done")
+        self.assertEqual(self.finish_says(), "New on Shepherdr Insiders: Radar follows the selected space.")
+
+    def test_an_insiders_run_that_ends_without_an_install_sweeps_nothing_either(self):
+        self.w = Scripted({"settle": [{"ok": True, "path": "nothing"}],
+                           "finish": [{"ok": True, "outcome": "nothing", "command": "ready --nothing"}]},
+                          "SD-9", "/space", self.repo, tasks={}, channel="insiders")
+        self.w.go()
+        self.assertEqual(self.steps(), ["preflight", "baseline", "settle", "finish"])
+
     def test_nothing_to_install_still_sweeps_and_finishes(self):
         for path in ("nothing", "skip"):
             with self.subTest(path=path):

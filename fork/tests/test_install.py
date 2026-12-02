@@ -16,13 +16,16 @@ import json  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
 import shutil  # noqa: E402
+import signal  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import time  # noqa: E402
 import unittest  # noqa: E402
+import zipfile  # noqa: E402
 from unittest import mock  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_scheduler  # noqa: E402  (test/)
 from installworld import World, git, store_key  # noqa: E402
 from sync import gate, install, public, state  # noqa: E402
 from sync.state import Refused  # noqa: E402
@@ -1641,16 +1644,101 @@ class FakeTime:
 
 
 def a_scheduler(test):
-    """A running process that looks like shepherdr-task's scheduler to `ps` (its words end in `scheduler`)."""
-    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)", "scheduler"])
-    test.addCleanup(lambda: (p.kill(), p.wait()))
-    return p
+    """A running process with shepherdr-task's scheduler's own command line: `<python> <…/shepherdr-task> scheduler`."""
+    return fake_scheduler.start(test)
 
 
 def an_ended_process():
     p = subprocess.Popen([sys.executable, "-c", "pass"])
     p.wait()
     return p.pid
+
+
+def tasks_scheduler():
+    return install.tasks_module("scheduler")
+
+
+class WhichProcessIsTheScheduler(unittest.TestCase):
+    """install.scheduler_alive (shepherdr-task's scheduler.alive, which Stable's health and Insiders' ask): a process
+    is the scheduler only by its own command line, `<python> <shepherdr-task> scheduler`, and, with the second its
+    record was written, only if it began no later. Not by `scheduler` among its words (dmalis/shepherdr#848)."""
+
+    def spawn(self, argv):
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True)   # its group ends with it
+        self.addCleanup(lambda: (os.killpg(p.pid, signal.SIGKILL), p.wait()))
+        return p
+
+    def entry(self, name="shepherdr-task", package=True):
+        folder = tempfile.mkdtemp(prefix="entry-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = fake_scheduler.make_entry(folder, package=package)
+        if name != "shepherdr-task":
+            os.rename(path, os.path.join(folder, name))
+            path = os.path.join(folder, name)
+        return path
+
+    def test_the_real_command_line_passes(self):
+        p = a_scheduler(self)
+        self.assertTrue(install.scheduler_alive(p.pid))
+
+    def test_a_process_with_scheduler_among_its_words_doesnt(self):
+        sleeper = "import time; time.sleep(600)"
+        unrelated = [
+            [sys.executable, "-c", sleeper, "scheduler"],                        # the reported case
+            [sys.executable, self.entry("cron-helper"), "scheduler"],            # another script
+            [sys.executable, self.entry(), "scheduler", "--once"],               # the entry, but not the running scheduler
+            [sys.executable, self.entry(), "status", "scheduler"],               # another command of the entry
+            [sys.executable, "-c", sleeper, "shepherdr-task", "scheduler"],      # a script's arguments that look like it
+            ["sh", "-c", "sleep 600", "shepherdr-task", "scheduler"],            # a shell's $0
+            ["sleep", "600"],
+            [sys.executable, self.entry(package=False), "scheduler"],            # a script only named shepherdr-task
+        ]
+        for argv in unrelated:
+            with self.subTest(argv=argv[1:]):
+                self.assertFalse(install.scheduler_alive(self.spawn(argv).pid))
+
+    def test_the_same_holds_where_only_ps_has_the_command_line(self):
+        """macOS has no /proc: ps's flattened words are read by their tail and the process's own program."""
+        with mock.patch.object(tasks_scheduler(), "_proc_argv", lambda pid: None):
+            self.assertTrue(install.scheduler_alive(a_scheduler(self).pid))
+            self.assertFalse(install.scheduler_alive(self.spawn([sys.executable, "-c", "import time; time.sleep(600)", "scheduler"]).pid))
+            self.assertFalse(install.scheduler_alive(self.spawn(
+                [sys.executable, "-c", "import time; time.sleep(600)", "shepherdr-task", "scheduler"]).pid))
+            self.assertFalse(install.scheduler_alive(self.spawn(
+                ["sh", "-c", "sleep 600", "shepherdr-task", "scheduler"]).pid))
+            self.assertFalse(install.scheduler_alive(self.spawn(
+                [sys.executable, self.entry(package=False), "scheduler"]).pid), "only named shepherdr-task")
+
+    def test_a_pid_taken_after_the_record_was_written_isnt_the_scheduler(self):
+        p = a_scheduler(self)
+        wrote = time.time()
+        self.assertTrue(install.scheduler_alive(p.pid, wrote))
+        self.assertFalse(install.scheduler_alive(p.pid, wrote - 600))   # began long after that record: a reused pid
+
+    def test_a_record_written_just_before_the_process_began_isnt_its_own(self):
+        """The first review: a script with the real entry's name, and a record timestamped two seconds before it began
+        (a reused pid; no slack of seconds), is not the scheduler, where /proc has the start and where ps's whole
+        seconds do."""
+        p = a_scheduler(self)
+        time.sleep(2.2)
+        two_before = time.time() - 2.2 - 2      # two seconds before it began
+        for where, started in (("/proc (a record without `started`)", tasks_scheduler().process_start), ("ps", lambda pid: None)):
+            with self.subTest(where=where), mock.patch.object(tasks_scheduler(), "process_start", started):
+                self.assertTrue(install.scheduler_alive(p.pid, time.time()), "its own record, written after it began")
+                self.assertFalse(install.scheduler_alive(p.pid, two_before), "a record from before it began")
+
+    def test_the_record_ties_its_pid_to_the_process(self):
+        """record(): a scheduler's own file passes; the same file when the pid now belongs to a process begun later
+        (here its mtime is made old) does not."""
+        p = a_scheduler(self)
+        path = os.path.join(tempfile.mkdtemp(prefix="rec-"), ".scheduler.json")
+        self.addCleanup(shutil.rmtree, os.path.dirname(path), True)
+        with open(path, "w") as f:
+            json.dump({"pid": p.pid, "hash": "h"}, f)
+        self.assertTrue(install.scheduler_now(path)["alive"])
+        old = time.time() - 3600
+        os.utime(path, (old, old))
+        self.assertFalse(install.scheduler_now(path)["alive"])
 
 
 class BusyScheduler(unittest.TestCase):
@@ -1671,9 +1759,11 @@ class BusyScheduler(unittest.TestCase):
             self.addCleanup(patch.stop)
         self.s = mock.Mock()
 
+    entry = None        # the installed shepherdr-task's own entry point, as its probe says it (None: not asked)
+
     def probe(self, s, what, *args):
         self.assertEqual(what, "scheduler")
-        return {"hash": self.NEW, "store": self.store}
+        return {"hash": self.NEW, "store": self.store, "entry": self.entry}
 
     def write(self, pid, h):
         with open(os.path.join(self.store, ".scheduler.json"), "w") as f:
@@ -1709,6 +1799,94 @@ class BusyScheduler(unittest.TestCase):
         self.assertGreaterEqual(self.time.t, 300, "it may re-exec again after its next round: waited the ceiling")
         self.assertEqual(install.step_words("scheduler", why), "scheduler: re-execed onto other code")
 
+    def a_zipapp_named_shepherdr_task(self):
+        """A process running `<python> <…/shepherdr-task> scheduler` from a zipapp that isn't the installed one."""
+        folder = tempfile.mkdtemp(prefix="zipapp-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "shepherdr-task")
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("__main__.py", "import time\ntime.sleep(600)\n")
+        p = subprocess.Popen([sys.executable, path, "scheduler"], stdin=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        return p
+
+    def test_a_process_that_isnt_the_installed_shepherdr_task_never_passes_with_the_hash(self):
+        """Review round 2: the record names the installed hash and its pid is a process with the right command line
+        shape, but its script isn't the installed shepherdr-task's entry point (another zipapp, another folder's
+        script beside a `shepherdr_task` folder): not running it."""
+        real = tempfile.mkdtemp(prefix="installed-")
+        self.addCleanup(shutil.rmtree, real, True)
+        self.entry = fake_scheduler.make_entry(real)
+        for name, make in (("a zipapp", self.a_zipapp_named_shepherdr_task), ("a script beside a package", lambda: a_scheduler(self))):
+            with self.subTest(name):
+                self.time = FakeTime()
+                with mock.patch.object(install, "clock", self.time.clock, create=True):
+                    other = make()
+                    self.write(other.pid, self.NEW)
+                    why = self.line()
+                self.assertIsNotNone(why, "an unrelated process passed the installed scheduler's check")
+        own = fake_scheduler.start(self, 60, self.entry)
+        self.time = FakeTime()
+        with mock.patch.object(install, "clock", self.time.clock, create=True):
+            self.write(own.pid, self.NEW)
+            self.assertIsNone(self.line(), "the installed shepherdr-task's own scheduler passes")
+
+    def test_a_relative_script_path_is_the_processs_own_not_the_checkers(self):
+        """Review round 3: `python ./shepherdr-task scheduler` run from another install's folder passes where the
+        checker stands in the install, if the path were resolved from the checker's folder: it is resolved against the
+        process's own folder (/proc/<pid>/cwd, lsof where there is none), so it is the other install's, and the same
+        form run from the installed folder is the installed one."""
+        installed, other = (tempfile.mkdtemp(prefix="relative-") for _ in range(2))
+        for folder in (installed, other):
+            self.addCleanup(shutil.rmtree, folder, True)
+        self.entry = fake_scheduler.make_entry(installed)
+        fake_scheduler.make_entry(other)
+        p = subprocess.Popen([sys.executable, "./shepherdr-task", "scheduler"], cwd=other, stdin=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        self.write(p.pid, self.NEW)
+        here = os.getcwd()
+        self.addCleanup(os.chdir, here)
+        os.chdir(installed)             # the checker stands in the installed folder, where ./shepherdr-task is the entry
+        self.time = FakeTime()
+        with mock.patch.object(install, "clock", self.time.clock, create=True):
+            self.assertFalse(tasks_scheduler().alive(p.pid, entry=self.entry), "the other folder's script, not the installed one")
+            self.assertIsNotNone(self.line(), "another install's scheduler passed the installed one's check")
+            here_ = subprocess.Popen([sys.executable, "./shepherdr-task", "scheduler"], cwd=installed, stdin=subprocess.DEVNULL)
+            self.addCleanup(lambda: (here_.kill(), here_.wait()))
+            os.chdir(other)         # wherever the checker stands
+            self.assertTrue(tasks_scheduler().alive(here_.pid, entry=self.entry), "the installed folder's own relative form")
+            self.write(here_.pid, self.NEW)
+            self.time = FakeTime()
+            with mock.patch.object(install, "clock", self.time.clock, create=True):
+                self.assertIsNone(self.line())
+
+    def test_the_record_names_the_start_of_its_own_process(self):
+        """A scheduler's record says when its process began; the same pid begun 0.1 s later (a reused pid) isn't it,
+        by that identity, where the file's date alone would let it pass."""
+        p = a_scheduler(self)
+        began = tasks_scheduler().process_start(p.pid)
+        self.assertIsNotNone(began, "this test reads the process's start from /proc")
+        for started, passes in ((began, True), (began - 0.1, False), (began + 0.1, False)):
+            with self.subTest(started=started - began):
+                with open(os.path.join(self.store, ".scheduler.json"), "w") as f:
+                    json.dump({"pid": p.pid, "hash": self.NEW, "started": started}, f)
+                self.time = FakeTime()
+                with mock.patch.object(install, "clock", self.time.clock, create=True):
+                    self.assertEqual(self.line() is None, passes)
+
+    def test_a_record_dated_before_the_process_began_never_passes(self):
+        p = a_scheduler(self)
+        self.write(p.pid, self.NEW)
+        began = tasks_scheduler().process_start(p.pid)
+        self.assertIsNotNone(began, "this test reads the process's start from /proc")
+        record = os.path.join(self.store, ".scheduler.json")
+        os.utime(record, (began - 0.5, began - 0.5))        # half a second before: the pid was reused
+        self.assertIsNotNone(self.line())
+        os.utime(record, (began + 0.1, began + 0.1))        # a scheduler writes it just after it starts
+        self.time = FakeTime()
+        with mock.patch.object(install, "clock", self.time.clock, create=True):
+            self.assertIsNone(self.line())
+
     def test_a_dead_scheduler_fails_fast(self):
         self.write(an_ended_process(), self.OLD)
         why = self.line()
@@ -1732,10 +1910,16 @@ class BusyScheduler(unittest.TestCase):
         self.assertEqual(install.step_words("scheduler", why), "scheduler: ended after re-execing")
 
     def test_a_long_command_line_on_a_narrow_terminal_is_read_whole(self):
-        """Linux's ps cuts `command` at $COLUMNS without -ww: the last word, `scheduler`, must still be read."""
-        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)", "x" * 300, "scheduler"])
+        """Where /proc has no command line (macOS) ps gives it, and Linux's ps cuts it at $COLUMNS without -ww: the
+        last word, `scheduler`, must still be read."""
+        sched = tasks_scheduler()
+        deep = os.path.join(tempfile.mkdtemp(prefix="deep-"), "d" * 150, "e" * 150)
+        self.addCleanup(shutil.rmtree, os.path.dirname(os.path.dirname(deep)), True)
+        os.makedirs(deep)
+        entry = fake_scheduler.make_entry(deep)
+        p = subprocess.Popen([sys.executable, entry, "scheduler"])
         self.addCleanup(lambda: (p.kill(), p.wait()))
-        with mock.patch.dict(os.environ, {"COLUMNS": "80"}):
+        with mock.patch.dict(os.environ, {"COLUMNS": "80"}), mock.patch.object(sched, "_proc_argv", lambda pid: None):
             self.assertTrue(install.scheduler_alive(p.pid))
 
     def test_an_exit_late_in_the_wait_never_passes_the_ceiling(self):
@@ -2023,10 +2207,10 @@ class OneSchedulerCheck(unittest.TestCase):
 
     def test_stables_health_asks_shepherdr_tasks_scheduler_record(self):
         sched = install.tasks_module("scheduler")
-        seen = {"hash": "h", "pid": 7, "mtime": None, "alive": True}
-        with mock.patch.object(sched, "record", lambda p: dict(seen, path=p)), \
-                mock.patch.object(sched, "alive", lambda pid: pid == 7):
-            self.assertEqual(install.scheduler_now("/x/.scheduler.json"), dict(seen, path="/x/.scheduler.json"))
+        seen = {"hash": "h", "pid": 7, "mtime": None, "alive": True, "ours": True}
+        with mock.patch.object(sched, "record", lambda p, budget=10, entry=None: dict(seen, path=p, entry=entry)), \
+                mock.patch.object(sched, "alive", lambda pid, since=None: pid == 7):
+            self.assertEqual(install.scheduler_now("/x/.scheduler.json", "/e"), dict(seen, path="/x/.scheduler.json", entry="/e"))
             self.assertTrue(install.scheduler_alive(7))
             self.assertFalse(install.scheduler_alive(8))
 
@@ -2172,6 +2356,42 @@ class ChannelInstall(unittest.TestCase):
         self.assertEqual(got["version"], "3.2.32")
         self.assertEqual(self.current(), self.C[:12])
 
+    def tags(self):
+        return sorted(git(self.origin, "tag", "--list").split())
+
+    def test_its_install_tags_are_its_own_sequence_never_stables(self):
+        """A healthy Insiders install is tagged `insiders-<version>-<n>`, counted among Insiders' own tags: Stable's
+        `ours-*` ones (here with the same version and numbers a channel could take) are never read as its sequence and
+        never added to."""
+        git(self.origin, "tag", "ours-3.2.31-1", self.U)
+        git(self.origin, "tag", "ours-3.2.31-2", self.U)
+        git(self.origin, "tag", "ours-3.2.32-5", self.U)
+        self.plan("ok", "ok")
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.B)
+        install.install(self.p, self.RUN, self.space, self.wt, self.B, live=False)
+        out = install.health(self.p, self.RUN, self.space, self.wt, self.B, live=False, tag=True)
+        self.assertEqual((out["outcome"], out["tag"]), ("installed", "insiders-3.2.31-1"), out)
+        self.assertEqual(git(self.origin, "rev-parse", "refs/tags/insiders-3.2.31-1^{commit}"), self.B)
+        self.assertEqual(state.load(self.p)["baseline"]["tag"], "insiders-3.2.31-1")
+        # the next healthy commit counts on from Insiders' own tags, and a Stable tag on this version changes nothing
+        git(self.origin, "tag", "ours-3.2.32-6", self.U)
+        self.settled(self.C)
+        install.install(self.p, self.RUN, self.space, self.wt, self.C, live=False)
+        out = install.health(self.p, self.RUN, self.space, self.wt, self.C, live=False, tag=True)
+        self.assertEqual(out["tag"], "insiders-3.2.32-1", out)
+        self.assertEqual([t for t in self.tags() if t.startswith("ours-")],
+                         ["ours-3.2.31-1", "ours-3.2.31-2", "ours-3.2.32-5", "ours-3.2.32-6"], "Stable's tags as they were")
+
+    def test_the_same_version_counts_on_in_its_own_sequence(self):
+        """A second healthy commit of one version is `-2`, so an always-`-1` tag would fail here; Stable's `ours-3.2.31-9`
+        on that version is no part of it."""
+        git(self.origin, "tag", "ours-3.2.31-9", self.U)
+        self.assertEqual(install.push_tag(self.wt, self.B, "3.2.31", "insiders"), "insiders-3.2.31-1")
+        self.assertEqual(install.push_tag(self.wt, self.C, "3.2.31", "insiders"), "insiders-3.2.31-2")
+        self.assertEqual(install.push_tag(self.wt, self.B, "3.2.31", "insiders"), "insiders-3.2.31-1", "its own, again")
+        self.assertEqual(install.push_tag(self.wt, self.C, "3.2.31"), "ours-3.2.31-10", "Stable's own sequence")
+
     def test_a_failed_activation_rolls_back_to_the_last_healthy_release(self):
         self.plan("ok")
         self.go(self.B)
@@ -2192,6 +2412,10 @@ class ChannelInstall(unittest.TestCase):
         self.assertIsNone(out[2][1].get("baseline"))
         self.assertIn("nothing to go back to", out[2][1]["report"])
         self.assertTrue(state.quarantined(state.load(self.p), self.B))
+        told = gate.finish(self.p, self.RUN, self.space, self.wt)["told"]
+        self.assertIn("The first Insiders install of", told)
+        self.assertIn("nothing to go back to", told)
+        self.assertNotIn("last healthy", told, "no release was ever healthy to be back on")
 
     def test_a_refused_ask_holds_before_anything_moves(self):
         self.plan("ok", refuse=True)
@@ -2230,6 +2454,16 @@ class ChannelInstall(unittest.TestCase):
         self.assertIn("--channel insiders", w.again("install", "later")["command"])
         w.progress["items"] = [{"pr": 3, "title": "A lighter first screen", "summary": "The first screen is lighter."}]
         self.assertEqual(w.words(), "New on Shepherdr Insiders: The first screen is lighter.")
+
+    def test_the_issues_step_says_nothing_to_stables_issues_for_a_channel(self):
+        """`sync issues --channel insiders` (an agent following the skill by hand) writes and reads nothing on GitHub:
+        no "Live since" comment, no Triage close, no device check."""
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "fork", "bin", "sync"), "issues", self.C, "--run", self.RUN,
+                            "--folder", self.space, "--root", self.home, "--channel", "insiders"],
+                           capture_output=True, text=True, cwd=self.wt, timeout=120)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual((r.returncode, out["ok"], out["skipped"]), (0, True, "insiders"), r.stdout + r.stderr)
+        self.assertIn("report nothing to Stable's issues", out["why"])
 
     def test_the_sync_command_takes_the_channel(self):
         r = subprocess.run([sys.executable, os.path.join(ROOT, "fork", "bin", "sync"), "preflight", "--run", self.RUN,
