@@ -1,7 +1,7 @@
 # The whole task life in five setups
 
 An end-to-end run of a task's whole life (dmalis/shepherdr#730): the person asks a space's Assistant, a worker builds
-it, a reviewer reads it, and it merges or waits for the person. The same run is done five ways. The first run is a
+it, a reviewer reads it, and it merges or waits for the developer's Accept. The same run is done five ways. The first run is a
 baseline. The second, on a green main, uses the same command.
 
 ```sh
@@ -19,7 +19,8 @@ it.
 
 The report goes to `<out>/report.md` and `<out>/report.json`, and a proof page to `<out>/proof/index.html`. The
 default `<out>` is `test/e2e/out/<time>`, which git ignores. The run exits 0 when no setup failed. A setup that can't
-run yet counts as "not run", not as a failure.
+run yet counts as "not run", not as a failure, and a setup that ends at the developer's Accept ("reached the developer's
+Accept", below) is neither a pass nor a failure.
 
 ```sh
 python3 test/e2e/report.py <out>                                  # the page again, after writing <out>/findings.json
@@ -42,10 +43,22 @@ answer to a question card, no choice, no word filter on what a card is about). A
 - an agent shows a trust, permission, sign-in, model or hooks screen of Claude Code or Codex, whatever status hc reports;
 - an agent is blocked, has reported no status (null too) or has a menu open for longer than 90 seconds.
 
+Every terminal of the setup is looked at unless it is positively a plain shell. hc names the program in a terminal's
+`foreground` (`{"name": "claude"}`), and a terminal may have no top-level `agent` field, so the program is read from
+either. Codex's hooks-review screen is a prompt whatever its status, read from its heading or its two choices.
+
+**A prompt is ruled out only once its hold has run.** A setup never ends (after its merge, at the developer's Accept, on a
+wait) while an agent of it is blocked, has no status or has a menu open for less than 90 seconds: it waits that hold out,
+and stops on the prompt if it holds. **A run with any prompt check unresolved never reports PASS:** a check is unresolved
+when such a hold is still running as the setup ends, a screen could not be read at the last look, or hc's terminal list
+could not be read. The verdict is "prompt check unresolved". It is one rule, in the one judge every setup's verdict goes
+through (`setups.stops_on_a_prompt`), tested through whole setups (`test/tools/test_e2e_driver.py`).
+
 It reports the prompt (which terminal, which folder, what it shows) for the developer, and reads the task's card for up
 to 30 seconds. The card must sit under Needs you, name **that** prompt (a word of what was observed, so a card about a
-model prompt does not pass for a command to run) and say its place (the terminal's address or its folder's name; "in the
-terminal" alone does not). A silent or vague card is recorded as a problem. The developer answers in that agent's own
+model prompt does not pass for a command to run) and say its place: the address of **that terminal**. A card that names only
+the folder (other terminals of it hold prompts too), another terminal or "in the terminal" is not a card for it, and every
+task of the setup's folder is read for one. A silent or vague card is recorded as a problem. The developer answers in that agent's own
 terminal; the runner never does. **No answer to a prompt, by anyone, counts
 toward a green task:** every setup's judge, the MVP judge included, fails a run that stopped on a prompt, and a saved run
 from before this rule that answered one is judged red when the report judges it again.
@@ -117,14 +130,17 @@ between jobs. One slot, `slot-1`, holds one clone of the scratch repo per setup:
   that is the profile to trust in. The folders are the same on every run, so this is once. A task's worktrees of a trusted
   clone are covered as a worktree of any trusted project is (**not verified here**: if Claude Code asks in one, the run
   stops on it and its stop names the terminal and the folder).
-- **Codex:** in `~/.codex/config.toml` add, for each of the same five folders, with the real absolute path:
+- **Codex:** trust is **per folder**: add, for each of the same five folders, with the real absolute path:
   ```toml
   [projects."/abs/path/to/development/shepherdr-test/e2e/slot-1/e2e-careful"]
   trust_level = "trusted"
   ```
-  **Not verified here:** how Codex treats a worktree of a trusted clone (it keys a repository on its root). If it shows
-  its trust screen, the run stops on it and its stop names the terminal and the folder; the developer then answers it in
-  that terminal, or adds that folder's own entry. The runner sets no trust for Codex or Claude Code, and it has no option
+  An entry for a parent folder is **not** taken to cover the clones below it: Codex's own source decides trust from
+  the project's path, which is the repository root (`resolve_root_git_project_for_trust`, `codex-rs/git-utils/src/trust.rs`
+  in github.com/openai/codex), and its docs say nothing of a parent's trust reaching a child. The same function resolves a
+  linked worktree to the main repository's root, so a task's worktree of a trusted clone is covered by the clone's entry (read
+  from Codex's source, not tried here: if it shows its trust screen anyway, the run stops on it and its stop names the
+  terminal and the folder; the developer then answers it in that terminal). The runner sets no trust for Codex or Claude Code, and it has no option
   that does.
 
 A run's task worktrees sit in the slot (`slot-1/worktrees`), beside the clones they belong to.
@@ -167,9 +183,15 @@ Only through the service's API, the way the web app does:
 - it answers no question card: an open card of any agent (a card's id starts with its terminal) stops the run, and the
   question is kept in the report, unanswered. A card the Assistant raises with `shepherdr-task alert` is a wait on the
   card, and the setup ends visibly;
-- it accepts a task once it is Ready, where the setup says the person would. A Ready card that hasn't merged after 90
-  seconds, and isn't waiting on GitHub, is a wait the run guesses at: the report marks it so, and no judge passes on
-  it;
+- it **never accepts**. A setup whose story needs the developer's Accept (careful, ask-first) ends at that Ready card
+  once the card itself says it waits for the developer, with the verdict **"reached the developer's Accept"**: neither a
+  pass nor a failure. Its judge checks everything up to that card (the task, its review, the card's own words and, for
+  ask-first, that it names the match), and fails a run that merged with nothing accepting it. A Ready card that hasn't
+  merged after 90 seconds, and isn't waiting on GitHub, is a wait the run guesses at: the report marks it so, and no judge
+  passes on it. **The merge after an Accept is not proven here yet.** The developer's own acts go only through the way their
+  own tools reach Shepherdr, a request from outside every agent's terminal, which layer 5b gives its caller boundary
+  (docs/specs/rebuild.md); the data folder's token alone is never the developer. Once 5b has landed, the Accept and the
+  merge after it are proven by a run that gives it that way;
 - when a task sits in To do for 2 minutes after it was added, it asks "Is it running? Please start it now." That
   counts as a person action and is recorded as a problem;
 - it keeps the chat's open-on-a-page flag fresh.
@@ -184,8 +206,10 @@ an agent's screen or answers a card (see "No prompt is ever answered"). The term
   MERGED, with the head Shepherdr knew and no failed checks.
 - **A wait the card shows** comes from the task's own words (its status, needs, or a Ready task's hold). The run's
   90-second guess and an agent's screen are kept apart, and only the card's words pass careful and ask-first.
-- **Order counts:** careful and ask-first need the card's wait, then the Accept, then the merge.
-- **A person action** is an Accept or the "Is it running?" nudge. mvp fails on any of them. There is no answer to a
+- **Reached the developer's Accept** (careful, ask-first): the card's own wait on the developer, at the Ready card, with
+  nothing merged and nothing accepted. A saved run from before this rule that accepted a card is judged red when the report
+  judges it again.
+- **A person action** is the "Is it running?" nudge (there is no Accept to take). mvp fails on any of them. There is no answer to a
   card or prompt (a run stops on one instead).
 - **Stopped on a prompt** is a verdict of its own, never a pass, in every setup, MVP's included.
 - **The hand-in** is the task's evidence summary, details, proof and checks, read every 30 seconds while the task is
@@ -204,9 +228,9 @@ judges; a verdict that changed keeps the old one, shown on the page.
 | Setup | Switches | Passes when |
 |---|---|---|
 | hands-off | Merge on its own, the Assistant decides, one review round | it lands with no person action |
-| careful | Merge = ask me | it waits visibly for the person's Accept and lands on it |
+| careful | Merge = ask me | reviewed, then reaches the developer's Accept at a Ready card that says so (not a pass or a failure) |
 | mvp | review off; "no questions" said in words (no Understand first switch yet, #569) | it starts at once, lands, and the hand-in names what's unproven |
-| ask-first | Ask me first for "division" | it holds for the person and says it's an Ask me first match |
+| ask-first | Ask me first for "division" | it holds for the person, says it's an Ask me first match and reaches the developer's Accept |
 | main-breaks | main made red before the task | it waits ("main is red") and lands once main is green; "not run" until #730 slice 3a is built |
 
 A setup whose person never acts ends once it has waited visibly on the person for 3 minutes. Any setup ends after 15
@@ -225,12 +249,21 @@ costs nothing more.
 - stalls over 10 minutes;
 - by-hand steps;
 - problems;
+- the prompt checks left unresolved, if any;
 - the verdict and why.
+
+**Each run's task branches are its own.** The scratch repo keeps every earlier run's pull requests for good, and GitHub
+finds a pull request by its branch name, so a task branch named from its title (`task/add-neg-to-calc`) found an earlier
+run's merged pull request, and the rerun's task waited on the developer for a merge that was never its own. The run sets
+each setup's `tasks.branch` to `task/{slug}-<run id>` (time and four random hex digits, once per run). Forgetting merged
+branch names in the reset was turned down: the reset can delete a branch but never a pull request, so the name must differ.
 
 The files: `run.py` drives the run, `setups.py` holds the setups and their judges, `observe.py` and `report.py` read
 and write what was seen, `person.py` is the person's API, `scratch_repo.py` handles the private repo, and `slots.py` the
-fixed clone folders, their lock and the trust check. The pure parts are tested in `test/tools/test_e2e.py`, and the slots
-(real throwaway git repos and lock files, a fake trust record) in `test/tools/test_e2e_slots.py`.
+fixed clone folders, their lock and the trust check. The pure parts are tested in `test/tools/test_e2e.py`, whole setups
+on fakes (a clock that moves when the run sleeps, an hc whose terminals and screens a script changes, the service's task
+list, the person's API) in `test/tools/test_e2e_driver.py`, and the slots (real throwaway git repos and lock files, a fake
+trust record) in `test/tools/test_e2e_slots.py`.
 
 **Not here yet:** the setup for a missing reviewer. It comes back in part 2 with Codex left off the PATH (no fake agent
 binary: a real one that can't run).

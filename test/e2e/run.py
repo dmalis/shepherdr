@@ -7,10 +7,10 @@ It takes a free slot under a lock (slots.py) and stops, before any agent starts,
 trust the slot's clone folders. It starts a throwaway real service and core of its own (test/throwaway.py), resets the
 private scratch repo (scratch_repo.py), and for each setup: resets the setup's fixed clone folder in the slot to the
 starting commit, sets that repo's switches in the throwaway settings file, adds the clone as a space, and plays the
-person to its Assistant only through the service's API
-(person.py): it sends the setup's words and accepts a Ready task where the setup says the person would. It answers
-nothing an agent asks, by key or by word: an open question card, a trust, permission, sign-in or model screen, or an
-agent held on a screen with no progress, stops the run there as "stopped on a prompt", never a pass (README.md).
+person to its Assistant only through the service's API (person.py): it sends the setup's words. It accepts nothing and
+answers nothing an agent asks, by key or by word: an open question card, a trust, permission, sign-in or model screen, or
+an agent held on a screen with no progress, stops the run there as "stopped on a prompt", never a pass. A setup whose
+story needs the developer's Accept ends at that Ready card as "reached the developer's Accept" (README.md).
 
 It writes <out>/report.json and <out>/report.md (setups.py judges each setup), then resets its clones, empties its
 worktrees folder, ends its service and core, lets the slot go and closes any pull request it left open. Nothing reads
@@ -20,6 +20,7 @@ import glob
 import json
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -79,6 +80,14 @@ def tested_source(tree=TREE):
     return text + (", with changes not committed" if git("status", "--porcelain", "--untracked-files=normal") else "")
 
 
+def new_run_id():
+    """A run's own mark, in its task branches' names. The scratch repo keeps every earlier run's pull requests for good (a
+    pull request can't be deleted, and GitHub finds one by its branch name), so a branch name a run reuses finds the
+    earlier run's merged pull request: a rerun's task then waited on the developer for a merge that was never its own.
+    Forgetting the names in the reset can't undo that, so each run names its branches uniquely instead (#881)."""
+    return time.strftime("%m%d%H%M%S") + "-" + secrets.token_hex(2)
+
+
 def log(*a):
     print(time.strftime("%H:%M:%S"), *a, flush=True)
 
@@ -109,6 +118,9 @@ class Run:
         self.assistant_ids = set()   # the current Assistant's terminal (address and id): its cards are this setup's
         self.mine = []           # the current setup's folders (its clone, its tasks' worktrees): only its agents count
         self.held_since = {}     # {terminal address: when it was first seen held}, for HELD_S
+        self.unread = {}         # {terminal address: why} a screen that couldn't be read at the last look: a prompt check left open
+        self.terminals_unread = False   # hc's terminal list couldn't be read at the last look
+        self.run_id = new_run_id()      # in this run's task branch names (new_run_id)
         self.notes = []          # run-wide findings: {what, evidence}
         self.source = tested_source()   # the Shepherdr this run tests, in its report
         self.results = []
@@ -149,12 +161,20 @@ class Run:
     def terminals(self):
         r = self.svc.hc("ls", "--json")
         try:
-            return json.loads(r.stdout).get("terminals") or []
+            rows = json.loads(r.stdout).get("terminals") or []
         except ValueError:
+            self.terminals_unread = True   # no agent was looked at: the prompt checks of this look are open
             return []
+        self.terminals_unread = False
+        return rows
 
     def screen(self, addr):
-        return self.svc.hc("read", addr, "--lines", "0").stdout
+        r = self.svc.hc("read", addr, "--lines", "0")
+        if r.returncode != 0:
+            self.unread[addr] = f"{addr}'s screen couldn't be read"
+        else:
+            self.unread.pop(addr, None)
+        return r.stdout
 
     def snapshot(self):
         r = subprocess.run(["bun", os.path.join(HERE, "snapshot.ts"), str(self.svc.port), self.svc.token_file()],
@@ -192,7 +212,8 @@ class Run:
                                                    os.path.join(os.path.expanduser("~"), ".local", "share", "shepherdr", "worktrees")])
         rv = dict(self.reviewer)
         self.reviewer_agent = rv.get("agent")
-        self.settings["repos"][folder] = {"tasks": setups.switches(setup), "reviewer": rv}
+        self.settings["repos"][folder] = {"tasks": {**setups.switches(setup), "branch": "task/{slug}-" + self.run_id},
+                                          "reviewer": rv}
         self.write_settings()
         self.assistant_ids, self.held_since = set(), {}
         return self._drive(setup, o, folder)
@@ -270,8 +291,10 @@ class Run:
                         person_wait = {"from": o.at(), "on": "person", "why": why, "kind": kind}
                         o.waits.append(person_wait)
                         o.event(f"waits for the person{' (the run infers it)' if kind == 'inferred' else ''}: {why}")
-                    if setup.get("accept") and not o.accepted and t.get("state") == "ready":
-                        self.accept(o, t)  # a person accepts a Ready card; any other wait is the Assistant's
+                    if setup.get("accept") and kind == "card" and t.get("state") == "ready" and not o.reached_accept:
+                        # the story needs the developer's Accept: the run ends here and never accepts for them
+                        o.reached_accept = {"at": o.at(), "why": why}
+                        o.event(f"reached the developer's Accept, which the run never gives: {why[:160]}", "shepherdr")
                 elif waited_since:
                     person_wait["to"] = o.at()
                     waited_since = None
@@ -307,9 +330,14 @@ class Run:
             if sig != last_sig:
                 last_sig, last_change = sig, now
             # ---- the end of the setup ----
-            if landed_at and now - landed_at > AFTER_LAND_S:
+            # a prompt is ruled out only once its hold has run: nothing ends the setup while an agent is on its way to
+            # "held" (blocked, no status or a menu open, under HELD_S), however it got there (a dialog after the merge)
+            quiet = not self.held_since
+            if landed_at and now - landed_at > AFTER_LAND_S and quiet:
                 break
-            if waited_since and not setup.get("accept") and now - waited_since > PERSON_WAIT_S:
+            if o.reached_accept and quiet:
+                break
+            if waited_since and now - waited_since > PERSON_WAIT_S:
                 o.ended_visibly = True
                 o.event(f"ended on a visible wait for the person after {int(now - waited_since)} s")
                 break
@@ -357,21 +385,36 @@ class Run:
         return [x for x in self.terminals() if observe.ours(x, self.mine)]
 
     def live_agents(self):
-        return [x for x in self.own_terminals()
-                if x.get("state") == "live" and x.get("agent") not in (None, "zsh", "bash", "sh")]
+        """This setup's live terminals but a plain shell. hc names the program in a terminal's `foreground` (a top-level
+        `agent` is not always there), so only a terminal positively a shell is left out, never one hc says little of."""
+        return [x for x in self.own_terminals() if x.get("state") == "live" and not observe.is_plain_shell(x)]
 
     def prompt_now(self, o):
         """The prompt open now, else None: {where, address, cwd, text}. An agent of this setup on a trust, permission,
         sign-in or model screen, or held on a screen with no progress, or any open question card. The run answers none of
         them, however they look: no key, no typed word, no card answer. Checked first in every poll and as a setup ends."""
-        for x in self.live_agents():
+        live = self.live_agents()
+        for x in live:
             screen = self.screen(x["address"])
             what = observe.prompt_on(screen) or self.held(x, screen)
             if what:
                 cwd = x.get("cwd") or "an unknown folder"
-                return {"where": f"{x['address']} ({x.get('template') or x.get('agent')}) shows {what} in {cwd}",
+                return {"where": f"{x['address']} ({x.get('template') or observe.agent_name(x)}) shows {what} in {cwd}",
                         "address": x["address"], "cwd": x.get("cwd"), "text": f"{what} {observe.blocked_head(screen)}"}
+        here = {x["address"] for x in live}
+        for gone in [a for a in list(self.held_since) + list(self.unread) if a not in here]:
+            self.held_since.pop(gone, None)   # an agent that has ended holds nothing, and no screen of it is left to read
+            self.unread.pop(gone, None)
         return self.open_card(o)
+
+    def unresolved_checks(self):
+        """The prompt checks still open at this moment, in words: the list of terminals or a screen that couldn't be read,
+        an agent seen blocked, with no status or on a menu whose HELD_S hasn't run out. A setup that ends with any of
+        them open never passes (setups.stops_on_a_prompt)."""
+        now = time.time()
+        return (["hc's terminal list couldn't be read"] if self.terminals_unread else []) + sorted(self.unread.values()) + \
+            [f"{a} is blocked or on a menu, seen {int(now - since)} s of the {HELD_S} s hold"
+             for a, since in sorted(self.held_since.items())]
 
     def held(self, x, screen):
         """What holds an agent that is blocked, has reported no status (null too) or has a menu open for longer than
@@ -388,17 +431,16 @@ class Run:
         o.stopped_on_prompt = {**prompt, "cards": []}
         o.problem("the run stopped on a prompt that only the developer may answer", prompt["where"])
         o.event("stopped on a prompt, nothing answered it: " + prompt["where"])
-        until, seen_task = time.time() + PROMPT_CARD_S, False
-        while time.time() < until:
-            t = self.find_task(folder, o.t0 - 5)
-            if t:
+        until, seen_task, shown = time.time() + PROMPT_CARD_S, False, False
+        while time.time() < until and not shown:
+            for t in self.find_tasks(folder, o.t0 - 5):   # every task of this setup's folder: the card is for this terminal
                 seen_task = True
                 c = observe.card_on_screen_wait(t, prompt)
                 if c not in o.stopped_on_prompt["cards"]:
                     o.stopped_on_prompt["cards"].append(c)
-                if c["needs_you"] and c["names_prompt"] and c["says_where"]:
-                    break
-            time.sleep(POLL_S)
+                shown = shown or bool(c["needs_you"] and c["names_prompt"] and c["says_where"])
+            if not shown:
+                time.sleep(POLL_S)
         if seen_task:
             for line in observe.screen_prompt_findings({"cards": o.stopped_on_prompt["cards"]}):
                 o.problem(*line)
@@ -426,26 +468,17 @@ class Run:
                     "text": text}
         return None
 
-    def accept(self, o, t):
-        tid = self.task_id(o.task)
-        r = self.person.accept(tid or o.task, None)
-        ok = not (r.get("error") or r.get("ok") is False)
-        o.person_actions.append({"at": o.at(), "what": "Accept", "ok": ok})
-        o.event(f"the person accepted: {json.dumps(r)[:160]}", "person")
-        if not ok:
-            o.problem("the person's Accept was refused", json.dumps(r)[:300])
-        else:
-            o.accepted = True
-
     def task_id(self, ref):
         return observe.task_row_id(self.snapshot().get("tasks"), ref)
 
+    def find_tasks(self, folder, since):
+        """The folder's tasks made since `since`, oldest listed first."""
+        return [t for t in self.tasks(folder)
+                if (t.get("created") or 0) / (1000 if (t.get("created") or 0) > 1e11 else 1) >= since - 5]
+
     def find_task(self, folder, since):
-        for t in self.tasks(folder):
-            created = t.get("created") or 0
-            if created / (1000 if created > 1e11 else 1) >= since - 5:
-                return t
-        return None
+        found = self.find_tasks(folder, since)
+        return found[0] if found else None
 
     def read_review(self, o, raw):
         slots = []
@@ -500,6 +533,7 @@ class Run:
         where = None if o.stopped_on_prompt else self.prompt_now(o)   # one that opened as the setup ended still stops it
         if where:
             self.stop_on_prompt(o, where, folder)
+        o.unresolved = [] if o.stopped_on_prompt else self.unresolved_checks()   # open checks: no pass (setups.py)
         for s in o.sends:
             s["state"] = self.person.send_state(s["cid"])
         msgs = (self.person.chat(chat) or {}).get("messages") or []

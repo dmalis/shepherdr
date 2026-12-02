@@ -1,8 +1,8 @@
 """The person, as the e2e run plays them: only through the throwaway service's API, as the web app does.
 
 They send words to a space's Assistant (POST /api/action send, with a cid so a retry is the same message), read the
-chat and the service's snapshot, answer the Assistant's cards (a hook ask's `answer`) and accept a Ready task. The
-one thing a page does that isn't an API call is keeping a chat's "open on a page" flag fresh, so the Assistant's
+chat and the service's snapshot. It answers no card and accepts no task: an Accept is the developer's own (a setup whose
+story needs one ends at that card, README.md). The one thing a page does that isn't an API call is keeping a chat's "open on a page" flag fresh, so the Assistant's
 question hook brings its cards to the page instead of its terminal (service/jobs.ts flags()): `watch()` does that."""
 import json
 import os
@@ -58,9 +58,6 @@ class Person:
 
     def chat(self, key, limit=60):
         return self.call("GET", f"/api/chat?chat={urllib.request.quote(key)}&limit={limit}")
-
-    def accept(self, task, folder):
-        return self.action({"type": "accept", "task": task, "folder": folder})
 
     def watch(self, terminal):
         """Keeps the chat's open-on-a-page flag fresh (the hook asks a chat only while it is: ask-hook.sh, 15 s)."""

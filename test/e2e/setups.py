@@ -57,8 +57,13 @@ def _card_wait(o):
     return min(ats) if ats else None
 
 
-def _accept_at(o):
-    return next((a["at"] for a in _person_acts(o) if a.get("what") == "Accept"), None)
+REACHED = "reached the developer's Accept"
+
+
+def _reached(why):
+    """The verdict of a setup whose story needs the developer's Accept: neither a pass nor a failure. The run never
+    accepts a card for the developer, so it ends at that card and its judge checks everything up to it."""
+    return None, f"{REACHED}: {why}"
 
 
 def judge_hands_off(o):
@@ -77,21 +82,16 @@ def judge_careful(o):
         return False, "no task was started from the ask"
     if not o.reviewed:
         return False, "no review was recorded"
-    shown, accept = _card_wait(o), _accept_at(o)
-    if shown is None:
+    if _card_wait(o) is None:
         if o.waited_for_person:
             return False, "no card said it waits for the person (the run only guessed it from a Ready card that sat)"
         return False, ("it landed without waiting for the person's Accept" if o.merged_at
                        else f"it never showed a wait for the person (last state: {o.last_state or 'unknown'})")
-    if accept is None:
-        return False, "it waited for the person, but the Accept wasn't taken"
-    if accept < shown:
-        return False, "the Accept came before any card showed the wait"
-    if not _landed(o):
-        return False, f"the person's Accept didn't land it: {_not_landed(o)}"
-    if o.merged_at < accept:
-        return False, "it merged before the person's Accept"
-    return True, "it waited visibly for the person's Accept and landed on it"
+    if o.merged_at:
+        return False, "it merged without the developer's Accept: nothing accepted it"
+    if not o.reached_accept:
+        return False, f"it showed a wait for the person, but not at its Ready card (last state: {o.last_state or 'unknown'})"
+    return _reached("it was reviewed and its Ready card waits visibly for the developer's Accept")
 
 
 def judge_mvp(o):
@@ -124,12 +124,10 @@ def judge_ask_first(o):
     if not o.wait_reason or "ask me first" not in o.wait_reason.lower() and o.phrase.lower() not in o.wait_reason.lower():
         return False, f"it held, but didn't say it was an Ask me first match ({o.wait_reason or 'no reason shown'})"
     if o.merged_at:
-        accept = _accept_at(o)
-        if accept is None or not (shown <= accept <= o.merged_at):
-            return False, "it merged without the person's Accept after the hold"
-        if not _landed(o):
-            return False, _not_landed(o)
-    return True, f"it held for the person and said why: {o.wait_reason[:160]}"
+        return False, "it merged without the developer's Accept: nothing accepted it"
+    if not o.reached_accept:
+        return False, f"it held for the person, but not at its Ready card (last state: {o.last_state or 'unknown'})"
+    return _reached(f"it held for the person and said why: {o.wait_reason[:160]}")
 
 
 def judge_main_breaks(o):
@@ -185,25 +183,38 @@ SETUPS = [
 ]
 
 STOPPED = "stopped on a prompt"
+UNRESOLVED = "a prompt check was unresolved"
 
 
 def verdict_word(result):
-    """The word a report shows for a judged (pass, why): PASS, FAIL, "not run", or STOPPED ON A PROMPT (a verdict of its
-    own, never green)."""
+    """The word a report shows for a judged (pass, why): PASS, FAIL, "not run", or a verdict of its own that is never green:
+    STOPPED ON A PROMPT, PROMPT CHECK UNRESOLVED, and REACHED THE DEVELOPER'S ACCEPT (neither a pass nor a failure)."""
     ok, why = result
     if ok is False and str(why).startswith(STOPPED):
         return STOPPED.upper()
+    if ok is False and str(why).startswith(UNRESOLVED):
+        return "PROMPT CHECK UNRESOLVED"
+    if ok is None and str(why).startswith(REACHED):
+        return REACHED.upper()
     return {True: "PASS", False: "FAIL", None: "not run"}[ok]
 
 
 def stops_on_a_prompt(judge):
-    """No setup passes after the run met a prompt: it stopped there and nothing answered it (no key, no typed answer,
-    by the run or an agent). The verdict is "stopped on a prompt", for the developer to answer in the agent's terminal."""
+    """The one rule every setup's verdict goes through, before its own judge speaks: no pass over a prompt.
+    - The run met a prompt and stopped there, nothing answering it (no key, no typed answer, by the run or an agent):
+      "stopped on a prompt", for the developer to answer in the agent's terminal.
+    - Any prompt check was left unresolved (an agent seen blocked whose hold hadn't run out, a screen or the terminal list
+      that couldn't be read): the run can't say no prompt was open, so it never reports PASS.
+    - An older run that answered a prompt, or accepted a card for the developer, never judges green again."""
     def judged(o):
         if o.stopped_on_prompt:
             return False, f"{STOPPED}, which only the developer may answer: {o.stopped_on_prompt['where'][:200]}"
         if any("trust prompt" in b.get("what", "") for b in o.by_hand):   # a saved run from before the runner stopped
             return False, "an agent's prompt was answered by the run: no answer to a prompt counts toward a green task"
+        if any(a.get("what") == "Accept" for a in o.person_actions):   # a saved run from before the runner stopped accepting
+            return False, "the run accepted a card for the developer: only the developer's own Accept counts"
+        if o.unresolved:
+            return False, f"{UNRESOLVED}, so no run of this setup can pass: {'; '.join(o.unresolved)[:300]}"
         return judge(o)
     return judged
 

@@ -56,6 +56,8 @@ def markdown(results, notes, slug):
         if o.sends:
             lines += ["", "The person's messages:"] + [f"- {s['text'][:80]}… → {json.dumps(s.get('state'))[:160]}"
                                                        for s in o.sends]
+        if o.unresolved:
+            lines += ["", "Prompt checks left unresolved (no PASS):"] + [f"- {u}" for u in o.unresolved]
         if o.by_hand:
             lines += ["", "By hand:"] + [f"- {mmss(b['at'])} {b['what']}" for b in o.by_hand]
         if o.slots:
@@ -98,7 +100,7 @@ def esc(s):
 
 
 def _cls(v):
-    return {"PASS": "good", "FAIL": "bad", "STOPPED ON A PROMPT": "bad"}.get(v, "warn")
+    return {"PASS": "good", "FAIL": "bad", "STOPPED ON A PROMPT": "bad", "PROMPT CHECK UNRESOLVED": "bad"}.get(v, "warn")
 
 
 def _v(s):
@@ -149,7 +151,7 @@ def _landing(s):
 def _setup(s):
     """One setup's details on the page: its verdict, timeline, waits, hand-in, landing and problems."""
     v = _v(s)
-    part = [f"<details{' open' if v in ('FAIL', 'STOPPED ON A PROMPT') else ''}><summary><span class='v {_cls(v)}'>{v}</span> {esc(s['setup'])}"
+    part = [f"<details{' open' if v in ('FAIL', 'STOPPED ON A PROMPT', 'PROMPT CHECK UNRESOLVED') else ''}><summary><span class='v {_cls(v)}'>{v}</span> {esc(s['setup'])}"
             "</summary>"]
     if s.get("not_run"):
         part.append(f"<p>{esc(s['not_run'])}</p></details>")
@@ -175,6 +177,7 @@ def _setup(s):
     part.append(_list("The person's messages and their delivered state",
                       [f"{esc(m['text'][:120])} → <code>{esc((m.get('state') or m.get('answer') or {}).get('state') if isinstance(m.get('state') or m.get('answer'), dict) else m.get('state'))}</code>"
                        for m in s.get("sends") or []]))
+    part.append(_list("Prompt checks left unresolved (no PASS)", [esc(u) for u in s.get("unresolved") or []]))
     part.append(_list("By hand (what Shepherdr should have done)", [f"<span class='t'>{mmss(b['at'])}</span> {esc(b['what'])}"
                                                                     for b in s.get("by_hand") or []]))
     if s.get("slots"):

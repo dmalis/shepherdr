@@ -20,6 +20,9 @@ class Observed:
         self.person_actions = []    # [{at, what}]
         self.by_hand = []           # what the driver did that Shepherdr should have: flags (never an answer to a prompt)
         self.stopped_on_prompt = None   # {where, address, cwd, text, cards}: the run met a prompt and stopped; nothing answered it
+        self.unresolved = []        # prompt checks that never finished by the setup's end (an agent still on its way to
+                                    # "held", a screen or the terminal list that couldn't be read): no PASS while any is open
+        self.reached_accept = None  # {at, why}: the card where the developer's Accept is next (the run never accepts)
         self.sends = []             # the person's messages and their delivered state
         self.stalls = []            # [{at, for_s, state}]
         self.problems = []          # [{what, evidence}]
@@ -32,7 +35,6 @@ class Observed:
         self.reviewed = False
         self.slots = []             # the last round's reviewer slots: [{agent, outcome}]
         self.waited_for_person = False
-        self.accepted = False
         self.wait_reason = None
         self.unproven = []
         self.evidence = None
@@ -125,7 +127,7 @@ def codex_trust(screen):
 # Startup and dialog screens only the developer answers, whatever status hc reports for the terminal (it can say working,
 # idle or nothing while one waits): Codex's hooks review and model menu, Claude Code's permission dialog, a sign-in.
 SCREEN_PROMPTS = [
-    ("Codex's hooks review screen", r"Hooks need review"),
+    ("Codex's hooks review screen", r"Hooks need review|\bReview hooks\b|Trust all and continue"),
     ("an agent's model menu", r"Select Model and Effort"),
     ("a permission prompt", r"Do you want to (proceed|make this edit|create|run)\b|Yes, and don't ask again|"
                             r"Allow (this|the) (command|tool)"),
@@ -144,6 +146,24 @@ def prompt_on(screen):
         if re.search(pattern, screen or "", re.I):
             return name
     return None
+
+
+SHELLS = {"zsh", "bash", "sh", "fish", "dash", "ash", "tcsh", "csh", "ksh", "nu", "pwsh"}
+
+
+def agent_name(terminal):
+    """What runs in an hc terminal: its top-level `agent` field when it has one, else the foreground program's name (hc's
+    own shape: `foreground: {"name": "claude"}`), else None."""
+    t = terminal or {}
+    fg = t.get("foreground")
+    name = t.get("agent") or (fg.get("name") if isinstance(fg, dict) else fg)
+    return os.path.basename(str(name)) if name else None
+
+
+def is_plain_shell(terminal):
+    """Whether a terminal is positively a plain shell, which no prompt check looks at. A terminal hc says nothing of is
+    not one: a gap here is a prompt that goes unseen."""
+    return agent_name(terminal) in SHELLS
 
 
 def status_of(terminal):
@@ -236,9 +256,11 @@ def names(card_text, what):
 def card_on_screen_wait(t, prompt):
     """What a task's card says while one of its agents holds a prompt only the developer may answer: whether it sits
     under Needs you, names THIS prompt (a word of the observed one: {where, address, cwd, text}), and says its place (that
-    terminal's address, or its folder's name). A card for another prompt or "in the terminal" alone names neither."""
+    terminal's address). A card for another prompt, another terminal, only the folder or "in the terminal" names neither."""
     text = " · ".join(str(x) for x in (t.get("status_text"), t.get("why"), t.get("needs")) if x)
-    place = [p for p in (prompt.get("address"), os.path.basename((prompt.get("cwd") or "").rstrip("/"))) if p]
+    # this terminal, by its address: a card that names only the folder (other terminals of it hold prompts too) or another
+    # terminal is not a card for this prompt. A prompt with no address of its own falls back to its folder's name.
+    place = [prompt["address"]] if prompt.get("address") else [p for p in [os.path.basename((prompt.get("cwd") or "").rstrip("/"))] if p]
     return {"state": t.get("state"), "text": text[:300],
             "needs_you": t.get("state") in ("need", "needs") or bool(t.get("needs")),
             "names_prompt": names(text, prompt.get("text")),
