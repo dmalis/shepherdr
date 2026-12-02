@@ -490,6 +490,18 @@ def later(module, name, folder=False):
     return run
 
 
+def json_dict(path):
+    """A state file's JSON object: {} when it is missing, unreadable, not JSON or not an object. The one reader of
+    the modules' own state files (daily_note, switch_offer, reviewers, triage_gh, triage_public, ghbudget, held_marks,
+    takeover), each once a copy of it."""
+    try:
+        with open(path) as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def hc_json(*args, hc="hc"):
     """hc's answer as JSON, None when it fails. A terminal's status as it really is (at_rest): background work alone
     is no turn. hc: the one to run (a path found once, for a long-lived watcher: _track)."""

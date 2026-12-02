@@ -11,7 +11,7 @@ import fcntl
 import json
 import os
 
-from .base import now, STORE
+from .base import now, STORE, json_dict
 
 SENT = os.path.join(STORE, ".held-sent.json")  # {mark: when it went}
 GOING = os.path.join(STORE, ".held-going.json")  # {mark: when it was taken for an agent that is starting}
@@ -20,12 +20,7 @@ GOING_MS = 15 * 60000  # an agent's start takes far less: one left past this was
 
 
 def _read(path):
-    try:
-        with open(path) as f:
-            v = json.load(f)
-        return v if isinstance(v, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return json_dict(path)
 
 
 def _marks(items):

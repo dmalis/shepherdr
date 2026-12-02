@@ -13,7 +13,7 @@ then, at most TRIES times in all; once delivered it is done.
 import json
 import os
 
-from .base import STORE, hc_json, now
+from .base import STORE, hc_json, now, json_dict
 
 STATE = os.path.join(STORE, ".switch-offer.json")   # {repo folder: {"mark", "tries", "at"} while going, {"done"} once there}
 TRIES = 3   # a notice whose hold is lost goes again, at most this many times in all
@@ -63,12 +63,7 @@ def text(name, rs):
 
 
 def read_state():
-    try:
-        with open(STATE) as f:
-            got = json.load(f)
-        return got if isinstance(got, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return json_dict(STATE)
 
 
 def write_state(st):

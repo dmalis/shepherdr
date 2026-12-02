@@ -5,7 +5,7 @@ import json
 import os
 import re
 
-from .base import beside_store, now, run
+from .base import beside_store, now, run, json_dict
 
 
 # ---- which CLIs a machine can run -----------------------------------------------------------
@@ -48,12 +48,7 @@ def check_machine(machine=None):
 
 
 def read_checks():
-    try:
-        with open(CLI_CHECK) as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return json_dict(CLI_CHECK)
 
 
 def write_checks(d):

@@ -8,7 +8,7 @@ import re
 import shutil
 
 from .ask_closed import notice
-from .base import hc_json, now, run, STORE
+from .base import hc_json, now, run, STORE, json_dict
 from .agents import error_words, owner_of, status_word
 from . import refusals, reviewer_start
 from .settings import reviewer_command
@@ -47,12 +47,7 @@ def last_line(text):
 
 
 def _load():
-    try:
-        with open(STATE) as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return json_dict(STATE)
 
 
 def _save(d):

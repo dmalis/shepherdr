@@ -10,7 +10,7 @@ import json
 import os
 import time
 
-from .base import now, run
+from .base import now, run, json_dict
 from . import github
 
 LIMIT = "GitHub's request limit"   # the words every wait for it starts with (merge_waits())
@@ -28,12 +28,7 @@ def path():
 
 
 def read():
-    try:
-        with open(path()) as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return json_dict(path())
 
 
 def write(d):
