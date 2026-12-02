@@ -138,7 +138,7 @@ const needText = (n: any) => {
 };
 const urlOf = (place: string, task?: string, focus?: string) => { const q = new URLSearchParams({ place }); if (task) q.set("task", task); if (focus) q.set("focus", focus); return `./?${q}`; };
 
-/** a card's choices a button may send by itself (Shepherdr's quickChoices and choiceButtons rules: never a plan, a form, a
+/** a card's choices a button may send by itself (Shepherdr's choiceButtons rule: never a plan, a form, a
  *  merge, a pick of several, a terminal menu, a choice that needs a note or a grant for good); three at most (Android) */
 export function buttonChoices(q: any): Choice[] {
   if (!q?.choices?.length || terminalQuestion(q) || q.kind === "Plan" || (q.parts && q.parts.length > 1) || /^merge\b/i.test(q.title ?? "") || q.evidence || q.multi || String(q.id ?? "").startsWith("menu:")) return [];
