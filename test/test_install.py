@@ -954,13 +954,22 @@ class Install(unittest.TestCase):
             self.assertEqual(sh.main(["install-bun"]), 77)
 
     def test_the_third_party_notices_travel_with_the_app(self):
+        """Under either name (main's is .txt; a tree that wrote .md keeps it): in the pack and in what an install writes."""
+        import io
+        import tarfile
         sh = installer()
-        with tempfile.TemporaryDirectory() as src:
-            for f in ("package.json", "install.sh", "THIRD_PARTY_NOTICES.txt"):
-                with open(os.path.join(src, f), "w") as fh:
-                    fh.write("x")
-            there = [rel for _, rel, _ in sh.share_items(src)]
-        self.assertIn(f"{sh.SHARE}/THIRD_PARTY_NOTICES.txt", there)
+        for name in ("THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_NOTICES.md"):
+            with tempfile.TemporaryDirectory() as src:
+                os.makedirs(os.path.join(src, "templates"))
+                for f in ("package.json", "install.sh", name):
+                    with open(os.path.join(src, f), "w") as fh:
+                        fh.write("x")
+                there = [rel for _, rel, _ in sh.share_items(src)]
+                installs = [rel for _, rel, _ in sh.source_items(src)]
+                packed = tarfile.open(fileobj=io.BytesIO(sh.pack(src))).getnames()
+            self.assertIn(f"{sh.SHARE}/{name}", there, name)
+            self.assertIn(f"{sh.SHARE}/{name}", installs, name)
+            self.assertIn(name, packed, name)
 
     def test_pack_installs_another_machine(self):
         """Serve from: what `shepherdr web install-on` sends (pack) installs from itself, the installed folder is a
