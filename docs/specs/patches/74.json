@@ -8,7 +8,7 @@
     "mods/tasks/bin/shepherdr_task/tick.py"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::ReadyAfterARebase",
-    "test/test_shepherdr_task.py::PushedForItsMerge"
+    "test/test_task_merge_gate.py::ReadyAfterARebase",
+    "test/test_task_delivery.py::PushedForItsMerge"
   ]
 }

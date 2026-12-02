@@ -229,7 +229,7 @@ A task is done when the next change in its area is no harder than this one was, 
 - GitHub runs the whole check on every pull request to main and after each merge: the Check workflow
   (`.github/workflows/check.yml`). Merging waits for it. A failure's log is `gh run view <run> --log-failed`.
 - Still write tests with your change: the installer's in `test/test_install.py`, the repo's rules in
-  `test/test_repo.py`, shepherdr-task's in `test/test_shepherdr_task.py`. shepherdr-task's can use a real throwaway git repo
+  `test/test_repo.py`, shepherdr-task's in `test/test_task_<module>.py`, one file per module (`task_kit.py` holds what they share). shepherdr-task's can use a real throwaway git repo
   (tempfile) for git logic and mock only hc and gh.
 
 ## Trying a change
@@ -274,7 +274,7 @@ A task is done when the next change in its area is no harder than this one was, 
   PATH (see AutomationFromAnotherMachine).
 - Python tests: each `test/test_*.py` imports `home_guard` first (a throwaway HOME for the run; touching the real home
   fails the test). Run them with `discover -s test` or from `test/`; one class from `test/` with
-  `cd test && python3 -m unittest test_shepherdr_task.ClassName` (from the repo root the module import fails).
+  `cd test && python3 -m unittest test_task_<module>.ClassName` (from the repo root the module import fails).
 - shepherdr-task tests that need a real task list on disk plus a faked `begin()`: reuse Scheduled's setUp/run_cmd/tick_at as class
   attributes (see DoubleStart) instead of subclassing, which reruns Scheduled's tests.
 - Before-checks against main: `git archive origin/main | tar -x -C <scratch>`, copy the branch's new tests in, run there

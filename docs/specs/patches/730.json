@@ -33,6 +33,6 @@
   "tests": [
     "test/test_review_records.py",
     "test/test_landing.py",
-    "test/test_shepherdr_task.py::ReviewerThatNeverAnswers"
+    "test/test_task_review_ledger.py::ReviewerThatNeverAnswers"
   ]
 }

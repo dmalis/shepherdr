@@ -24,6 +24,6 @@
     "web/plugins/chat/assistant-waits.test.ts",
     "web/plugins/chat/news.test.ts",
     "web/plugins/chat/landing-answer.test.tsx",
-    "test/test_shepherdr_task.py::AssistantWaitWords"
+    "test/test_task_schedules.py::AssistantWaitWords"
   ]
 }

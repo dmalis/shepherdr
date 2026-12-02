@@ -13,9 +13,9 @@
     "docs/agents-and-terms.md"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::WorkersNeverStallProof",
-    "test/test_shepherdr_task.py::WorkersNeverStallRounds",
-    "test/test_shepherdr_task.py::WorkersNeverStallTold",
-    "test/test_shepherdr_task.py::WorkersNeverStallWait"
+    "test/test_task_merge_gate.py::WorkersNeverStallProof",
+    "test/test_task_schedules.py::WorkersNeverStallRounds",
+    "test/test_task_schedules.py::WorkersNeverStallTold",
+    "test/test_task_agent_state.py::WorkersNeverStallWait"
   ]
 }

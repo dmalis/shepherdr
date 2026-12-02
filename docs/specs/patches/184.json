@@ -10,7 +10,7 @@
     "docs/design.md"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::MergedOnlyWithOwnWork",
+    "test/test_task_merge_gate.py::MergedOnlyWithOwnWork",
     "web/plugins/tasks/ready-words.test.tsx",
     "test/tools/test_nothing_to_merge.py"
   ]

@@ -22,8 +22,8 @@
     "web/plugins/artifacts/answers.test.ts",
     "service/artifacts.test.ts",
     "test/test_shepherdr_artifact.py",
-    "test/test_shepherdr_task.py::HeldAnswerMarks",
-    "test/test_shepherdr_task.py::HeldWhileOnAQuestion",
-    "test/test_shepherdr_task.py::NeverTypedIntoAShell"
+    "test/test_task_review_ledger.py::HeldAnswerMarks",
+    "test/test_task_agent_state.py::HeldWhileOnAQuestion",
+    "test/test_task_agent_state.py::NeverTypedIntoAShell"
   ]
 }

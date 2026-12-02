@@ -21,7 +21,7 @@
   ],
   "tests": [
     "service/prompts.test.ts",
-    "test/test_shepherdr_task.py::PromptAnswered",
+    "test/test_task_delivery.py::PromptAnswered",
     "web/src/folded-needs.test.tsx",
     "web/plugins/chat/prompt-body.test.tsx"
   ]

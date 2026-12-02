@@ -15,9 +15,9 @@
     "web/shared/applies.ts"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::AskStaysOpenUntilAnswered",
-    "test/test_shepherdr_task.py::TypedAsks",
-    "test/test_shepherdr_task.py::TypedAskOutlivesOtherWaits",
+    "test/test_task_needs.py::AskStaysOpenUntilAnswered",
+    "test/test_task_schedules.py::TypedAsks",
+    "test/test_task_needs.py::TypedAskOutlivesOtherWaits",
     "web/shared/applies.test.ts"
   ]
 }

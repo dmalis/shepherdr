@@ -8,6 +8,6 @@
     "docs/settings.md"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::ScheduleGap"
+    "test/test_task_schedules.py::ScheduleGap"
   ]
 }

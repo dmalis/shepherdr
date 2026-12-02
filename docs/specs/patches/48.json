@@ -31,8 +31,8 @@
   ],
   "tests": [
     "test/tools/test_after_merge.py",
-    "test/test_shepherdr_task.py::WorkAfterTheMerge",
-    "test/test_shepherdr_task.py::Next32",
+    "test/test_task_merge_gate.py::WorkAfterTheMerge",
+    "test/test_task_schedules.py::Next32",
     "core/tasks.test.js",
     "web/shared/after-merge.test.ts"
   ]

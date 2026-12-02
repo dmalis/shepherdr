@@ -16,6 +16,6 @@
     "test/test_wait_record.py",
     "service/wait-record.test.ts",
     "service/attention.test.ts",
-    "test/test_shepherdr_task.py::WaitChangesHands"
+    "test/test_task_needs.py::WaitChangesHands"
   ]
 }

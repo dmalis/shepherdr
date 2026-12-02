@@ -13,7 +13,7 @@
     "docs/settings.md"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::ScheduleCheck",
+    "test/test_task_schedules.py::ScheduleCheck",
     "service/schedule-check.test.ts",
     "web/shared/view.test.ts"
   ]

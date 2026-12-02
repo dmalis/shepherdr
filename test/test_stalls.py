@@ -11,10 +11,13 @@ import tempfile
 import unittest
 from unittest import mock
 
-import test_shepherdr_task as th
+import task_kit  # noqa: E402
+import test_task_needs  # noqa: E402
+import test_task_review_ledger  # noqa: E402
+import test_task_schedules  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, th.BIN)
+sys.path.insert(0, task_kit.BIN)
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 from shepherdr_task import stalls  # noqa: E402
@@ -112,7 +115,7 @@ class Keep(unittest.TestCase):
 
 class InNews(unittest.TestCase):
     """news_pass keeps the stalls it found; a failure there never stops the news. A throwaway news file; hc never runs."""
-    setUp = th.AcceptCommandNews.setUp
+    setUp = test_task_needs.AcceptCommandNews.setUp
 
     def keep_here(self):
         path = os.path.join(self.tmp, ".stall-view", "stalls.json")
@@ -547,7 +550,7 @@ class Overdue(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         self.addCleanup(overdue._saw.clear)
-        self.s = th.Store([])
+        self.s = task_kit.Store([])
 
     def rows(self, t, v=None):
         return self.o.of_task(self.s, t, v or {})
@@ -879,11 +882,11 @@ class Overdue(unittest.TestCase):
                 self.assertNotIn("waits", json.load(fh))
 
     def test_a_reviewers_watch_keeps_since_when_for_which_task_and_why_never_its_screen(self):
-        w = th.ReviewerThatNeverAnswers("tick")
+        w = test_task_review_ledger.ReviewerThatNeverAnswers("tick")
         w.setUp()
         self.addCleanup(w.doCleanups)
         w.reviewer("t5")
-        w.screens["t5"] = th.CODEX_TRUST_SCREEN
+        w.screens["t5"] = task_kit.CODEX_TRUST_SCREEN
         w.tick(5)
         at = w.clock[0]
         w.tick(60)
@@ -894,7 +897,7 @@ class Overdue(unittest.TestCase):
 
     def test_a_dependency_keeps_its_since_when_set_again(self):
         from shepherdr_task import queues
-        s = th.Store([{"id": 1, "title": "A"}])
+        s = task_kit.Store([{"id": 1, "title": "A"}])
         t = s.data["tasks"][0]
         clock = [1000]
         with mock.patch.object(queues, "ext_state", lambda x: "todo"), mock.patch.object(queues, "now", lambda: clock[0]):
@@ -906,7 +909,7 @@ class Overdue(unittest.TestCase):
 
 class OverdueInNews(unittest.TestCase):
     """news_pass keeps the waits it read beside the stalls; a failure there never stops the news."""
-    setUp = th.AcceptCommandNews.setUp
+    setUp = test_task_needs.AcceptCommandNews.setUp
     keep_here = InNews.keep_here
 
     def run_pass(self, **task):
@@ -1000,11 +1003,11 @@ class HeldWords(unittest.TestCase):
 
 class OverdueSchedule(unittest.TestCase):
     """dmalis/shepherdr#597: a blocked schedule run's age through the real gate and check (schedule_gate.gate and
-    settle, real `sh -c` checks, a fake clock: th.ScheduleCheck's): as old as its reasons, through retries, and a new
+    settle, real `sh -c` checks, a fake clock: test_task_schedules.ScheduleCheck's): as old as its reasons, through retries, and a new
     run's wait never takes an older outage's age."""
-    setUp, round, due, schedule = th.ScheduleCheck.setUp, th.ScheduleCheck.round, th.ScheduleCheck.due, th.ScheduleCheck.schedule
-    run_cmd, tick_at, task, auto = th.ScheduleCheck.run_cmd, th.ScheduleCheck.tick_at, th.ScheduleCheck.task, th.ScheduleCheck.auto
-    add = th.ScheduleCheck.add
+    setUp, round, due, schedule = test_task_schedules.ScheduleCheck.setUp, test_task_schedules.ScheduleCheck.round, test_task_schedules.ScheduleCheck.due, test_task_schedules.ScheduleCheck.schedule
+    run_cmd, tick_at, task, auto = test_task_schedules.ScheduleCheck.run_cmd, test_task_schedules.ScheduleCheck.tick_at, test_task_schedules.ScheduleCheck.task, test_task_schedules.ScheduleCheck.auto
+    add = test_task_schedules.ScheduleCheck.add
 
     def overdue(self):
         from shepherdr_task import overdue

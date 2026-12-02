@@ -6,6 +6,6 @@
     "mods/tasks/bin/shepherdr_task/machines.py"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::HeldForTheTrueReason"
+    "test/test_task_agent_state.py::HeldForTheTrueReason"
   ]
 }

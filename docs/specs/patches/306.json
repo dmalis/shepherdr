@@ -15,7 +15,7 @@
   ],
   "tests": [
     "test/test_prompts.py",
-    "test/test_shepherdr_task.py::AssistantSettings",
-    "test/test_shepherdr_task.py::ReviewedFindsTheTaskWorktree"
+    "test/test_task_needs.py::AssistantSettings",
+    "test/test_task_review_ledger.py::ReviewedFindsTheTaskWorktree"
   ]
 }

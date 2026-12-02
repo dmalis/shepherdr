@@ -12,9 +12,9 @@
     "docs/agents-and-terms.md"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::GitHubLimit",
-    "test/test_shepherdr_task.py::BackToWork.test_accept_uses_the_repositorys_allowed_merge_method",
-    "test/test_shepherdr_task.py::RequiredChecksOnly.test_all_green_asks_github_nothing_more",
-    "test/test_shepherdr_task.py::ParallelCollisions.test_a_ready_tasks_conflict_shows_on_its_card_and_reaches_its_agent_with_the_files"
+    "test/test_task_merge_gate.py::GitHubLimit",
+    "test/test_task_agent_state.py::BackToWork.test_accept_uses_the_repositorys_allowed_merge_method",
+    "test/test_task_merge_gate.py::RequiredChecksOnly.test_all_green_asks_github_nothing_more",
+    "test/test_task_delivery.py::ParallelCollisions.test_a_ready_tasks_conflict_shows_on_its_card_and_reaches_its_agent_with_the_files"
   ]
 }

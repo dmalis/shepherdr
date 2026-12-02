@@ -32,6 +32,6 @@
     "web/src/agent-rows.test.tsx",
     "core/compact.test.js",
     "service/compact.test.ts",
-    "test/test_shepherdr_task.py::CompactAt"
+    "test/test_task_start_gate.py::CompactAt"
   ]
 }

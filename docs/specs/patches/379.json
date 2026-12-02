@@ -6,6 +6,6 @@
     "mods/tasks/bin/shepherdr_task/ghnews.py"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::MainRedTestedMerges"
+    "test/test_task_merge_gate.py::MainRedTestedMerges"
   ]
 }

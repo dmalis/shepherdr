@@ -5,6 +5,6 @@
     "mods/tasks/bin/shepherdr_task/after_merge.py"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::WorkAfterTheMerge"
+    "test/test_task_merge_gate.py::WorkAfterTheMerge"
   ]
 }

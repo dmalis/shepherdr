@@ -30,8 +30,8 @@
   "tests": [
     "core/checks-wait.test.js",
     "core/plain-suggests.test.js",
-    "test/test_shepherdr_task.py::ChecksWait",
-    "test/test_shepherdr_task.py::HandInAsksNothing",
+    "test/test_task_delivery.py::ChecksWait",
+    "test/test_task_delivery.py::HandInAsksNothing",
     "web/plugins/tasks/checks-card.test.tsx",
     "web/plugins/chat/task-replies.test.ts",
     "web/plugins/chat/jobs.test.tsx"

@@ -22,7 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
-import test_shepherdr_task  # noqa: E402  (Scheduled reused below, never imported by name: it would run here too)
+import test_task_schedules  # noqa: E402
 
 WAIT = "a1b2c3d4e5f60718"
 
@@ -74,12 +74,12 @@ class Worker:
 
 
 class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
-    _s = test_shepherdr_task.Scheduled
+    _s = test_task_schedules.Scheduled
     run_cmd, add, task = _s.run_cmd, _s.add, _s.task
     del _s
 
     def setUp(self):
-        test_shepherdr_task.Scheduled.setUp(self)
+        test_task_schedules.Scheduled.setUp(self)
         import shepherdr_task.asks as asks
         from cmdspace import commands
         import shepherdr_task.news as news

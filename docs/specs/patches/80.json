@@ -11,7 +11,7 @@
   "tests": [
     "test/tools/test_held_there.py",
     "test/test_other_machines.py::ReplyBack",
-    "test/test_shepherdr_task.py::HeldForTheTrueReason",
-    "test/test_shepherdr_task.py::NeverTypedIntoAShell"
+    "test/test_task_agent_state.py::HeldForTheTrueReason",
+    "test/test_task_agent_state.py::NeverTypedIntoAShell"
   ]
 }

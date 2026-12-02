@@ -8,13 +8,14 @@ import shutil
 import sys
 import unittest
 
-import test_shepherdr_task as H
+import task_kit  # noqa: E402
+import test_task_delivery  # noqa: E402
 
-sys.path.insert(0, H.BIN)
+sys.path.insert(0, task_kit.BIN)
 
 
 class ReadyTakesTheReviewedHead(unittest.TestCase):
-    G = H.ReadyMergeGit
+    G = test_task_delivery.ReadyMergeGit
     setUp, patch, git, commit, args, remote = G.setUp, G.patch, G.git, G.commit, G.args, G.remote
     ready_on_disk, ready_args = G.ready_on_disk, G.ready_args
 
@@ -244,7 +245,7 @@ class ReadyTakesTheReviewedHead(unittest.TestCase):
 
 class BriefSaysWhichCommit(unittest.TestCase):
     """#388: "add --commit <sha> if you committed fixes since" was read two ways (the reviewed commit, or the fix)."""
-    C = H.ParallelCollisions
+    C = test_task_delivery.ParallelCollisions
     setUp, patch, git, write, commit, task = C.setUp, C.patch, C.git, C.write, C.commit, C.task
 
     def test_the_brief_names_the_reviewed_commit_never_the_fix(self):
@@ -258,7 +259,7 @@ class BriefSaysWhichCommit(unittest.TestCase):
     def test_the_help_names_the_reviewed_commit(self):
         import subprocess
         env = {**os.environ, "SHEPHERDR_TASK_STORE": os.path.join(self.root, "tasks")}
-        out = subprocess.run([sys.executable, os.path.join(H.BIN, "shepherdr-task"), "reviewed", "--help"], capture_output=True,
+        out = subprocess.run([sys.executable, os.path.join(task_kit.BIN, "shepherdr-task"), "reviewed", "--help"], capture_output=True,
                              text=True, env=env, stdin=subprocess.DEVNULL, timeout=60).stdout
         self.assertIn("the commit the reviewer read", " ".join(out.split()))
 

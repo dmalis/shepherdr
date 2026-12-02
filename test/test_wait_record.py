@@ -7,13 +7,15 @@ import re
 import sys
 import unittest
 
-import test_shepherdr_task as H
+import task_kit  # noqa: E402
+import test_task_needs  # noqa: E402
+import test_task_agent_state  # noqa: E402
 
-sys.path.insert(0, H.BIN)
+sys.path.insert(0, task_kit.BIN)
 
 
 class WaitLifecycle(unittest.TestCase):
-    setUp = H.AcceptCommandNews.setUp
+    setUp = test_task_needs.AcceptCommandNews.setUp
 
     def run_pass(self, v, began=None, hc_up=True):
         """One news pass with the task's view `v` (its agent quiet), someone last writing to it at `began`."""
@@ -273,11 +275,11 @@ class WaitLifecycle(unittest.TestCase):
 
 class OverviewWaits(unittest.TestCase):
     """The home Assistant's overview: a queued line about a wait a newer line on the same task replaced never goes."""
-    setUp, round, overview = H.HomeLead.setUp, H.HomeLead.round, H.HomeLead.overview
-    CFG = H.HomeLead.CFG
+    setUp, round, overview = test_task_agent_state.HomeLead.setUp, test_task_agent_state.HomeLead.round, test_task_agent_state.HomeLead.overview
+    CFG = test_task_agent_state.HomeLead.CFG
 
     def test_a_replaced_wait_never_reaches_the_overview(self):
-        world, t = {"mini": dict(H.home_world()["mini"], links=[], linked_by=0)}, 10 ** 12
+        world, t = {"mini": dict(task_kit.home_world()["mini"], links=[], linked_by=0)}, 10 ** 12
         # "Which colour?" waits in the overview queue (its Assistant was busy), then "Which size?" replaces it
         path = os.path.join(self.store, ".home-mini.json")
         with open(path, "w") as f:
@@ -293,7 +295,7 @@ class OverviewWaits(unittest.TestCase):
 
 class AskAfter(unittest.TestCase):
     def test_minutes_right_away_or_the_default(self):
-        sys.path.insert(0, H.BIN)
+        sys.path.insert(0, task_kit.BIN)
         from shepherdr_task.wait_record import ask_after_ms
         self.assertEqual([ask_after_ms({"tasks": {"ask_after": v}}) for v in (10, 0, "now", "right away", None, "soon", True, -3)],
                          [600000, 0, 0, 0, 300000, 300000, 300000, 300000])

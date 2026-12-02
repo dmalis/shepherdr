@@ -6,6 +6,6 @@
     "templates/assistant.md"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::AssistantSettings.test_a_notice_never_ends_work_under_way"
+    "test/test_task_needs.py::AssistantSettings.test_a_notice_never_ends_work_under_way"
   ]
 }

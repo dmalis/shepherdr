@@ -14,13 +14,16 @@ import sys
 import unittest
 
 import test_shepherdr_task as H
+import task_kit  # noqa: E402
+import test_task_delivery  # noqa: E402
+import test_task_schedules  # noqa: E402
 import test_ready_review as R
 
-sys.path.insert(0, H.BIN)
+sys.path.insert(0, task_kit.BIN)
 
 
 class ReportedCases(unittest.TestCase):
-    G, T = H.ReadyMergeGit, R.ReadyTakesTheReviewedHead
+    G, T = test_task_delivery.ReadyMergeGit, R.ReadyTakesTheReviewedHead
     setUp, patch, git, commit, args, remote = G.setUp, G.patch, G.git, G.commit, G.args, G.remote
     ready_on_disk, ready_args = G.ready_on_disk, G.ready_args
     on_disk, reviewed, ready, stored, refusal = T.on_disk, T.reviewed, T.ready, T.stored, T.refusal
@@ -162,7 +165,7 @@ class RebaseHerdrAskedFor(unittest.TestCase):
     """#398: Herdr said the base moved and to bring it in; the agent rebased. A rebase that leaves the task's own
     changes as reviewed keeps the round; a line changed to resolve a conflict is new code, so with a round left ready
     asks for one of just that, naming the range-diff to review; once the rounds are used it takes it."""
-    G, T = H.ReadyMergeGit, R.ReadyTakesTheReviewedHead
+    G, T = test_task_delivery.ReadyMergeGit, R.ReadyTakesTheReviewedHead
     setUp, patch, git, commit, args, remote = G.setUp, G.patch, G.git, G.commit, G.args, G.remote
     ready_on_disk, ready_args = G.ready_on_disk, G.ready_args
     on_disk, reviewed, ready, stored, refusal = T.on_disk, T.reviewed, T.ready, T.stored, T.refusal
@@ -310,7 +313,7 @@ class ReviewedWithUncommittedChanges(unittest.TestCase):
     """#271: fixes made while the reviewer ran, not committed yet. A plain `reviewed` still refuses (a commit made while
     the reviewer ran would be stamped as reviewed, the review's finding), but it names the one command that records
     the commit the reviewer read: --commit HEAD, the same report; before, the agent had to work that out."""
-    G, T = H.ReadyMergeGit, R.ReadyTakesTheReviewedHead
+    G, T = test_task_delivery.ReadyMergeGit, R.ReadyTakesTheReviewedHead
     setUp, patch, git, commit, args, remote = G.setUp, G.patch, G.git, G.commit, G.args, G.remote
     ready_on_disk, ready_args = G.ready_on_disk, G.ready_args
     on_disk, reviewed, ready, stored, refusal = T.on_disk, T.reviewed, T.ready, T.stored, T.refusal
@@ -349,9 +352,9 @@ class ReviewedWithUncommittedChanges(unittest.TestCase):
 class MergedTaskKeepsItsRounds(unittest.TestCase):
     """#359: a task whose pull request merged showed Working, review rounds 0 of 2, after a message: a reply to a
     merged task keeps it Done and keeps its rounds (dmalis/shepherdr#48 since ours-3.2.22-65)."""
-    N = H.Next32
+    N = test_task_schedules.Next32
     setUp, run_cmd, task, add, begun, change, agent = N.setUp, N.run_cmd, N.task, N.add, N.begun, N.change, N.agent
-    tick_at = H.Scheduled.tick_at
+    tick_at = test_task_schedules.Scheduled.tick_at
 
     def test_a_reply_keeps_it_done_with_both_rounds(self):
         self.mock.patch.object(self.commands, "review_limits", lambda s, t: (True, 2)).start()
@@ -402,7 +405,7 @@ class BriefCapsTheRounds(unittest.TestCase):
     """#358: the brief said "At most 2 review rounds", the setting 5: after round 2 and two small commits, ready asked
     for a third. dmalis/shepherdr#617: the Settings block's rounds win over the brief's words (its agent is told so), so
     the brief sets nothing and ready counts the setting's 5: it asks for round 3, as the agent's Settings said."""
-    G, T = H.ReadyMergeGit, R.ReadyTakesTheReviewedHead
+    G, T = test_task_delivery.ReadyMergeGit, R.ReadyTakesTheReviewedHead
     setUp, patch, git, commit, args, remote = G.setUp, G.patch, G.git, G.commit, G.args, G.remote
     ready_on_disk, ready_args = G.ready_on_disk, G.ready_args
     on_disk, reviewed, ready, stored, refusal = T.on_disk, T.reviewed, T.ready, T.stored, T.refusal

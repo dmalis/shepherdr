@@ -1119,11 +1119,12 @@ class CommandSeam(unittest.TestCase):
     transitional: no new test file imports it (a rebuilt module's tests take the ports or the arguments instead), and a
     file leaves this list when its module's rebuild moves it off."""
 
-    ALLOWED = {"test_answer_first.py", "test_feedback_tie.py", "test_hand_up.py", "test_landing.py", "test_main_breaks.py",
-               "test_project_vision.py", "test_prompts.py", "test_queue_owed.py", "test_review_records.py", "test_review_risk.py",
-               "test_review_wake.py", "test_shepherdr_task.py", "test_triage.py", "test_triage_fix.py", "test_vision_hold.py",
-               "test_who_decides.py", "test_whole_words.py", "cmdspace.py", "tools/test_after_merge.py", "tools/test_finish.py",
-               "tools/test_nothing_to_merge.py"}
+    ALLOWED = {"cmdspace.py", "task_kit.py", "test_answer_first.py", "test_feedback_tie.py", "test_hand_up.py", "test_landing.py",
+               "test_main_breaks.py", "test_project_vision.py", "test_prompts.py", "test_queue_owed.py", "test_review_records.py",
+               "test_review_risk.py", "test_review_wake.py", "test_task_agent_state.py", "test_task_delivery.py",
+               "test_task_merge_gate.py", "test_task_needs.py", "test_task_review_ledger.py", "test_task_schedules.py",
+               "test_task_start_gate.py", "test_triage.py", "test_triage_fix.py", "test_vision_hold.py", "test_who_decides.py",
+               "test_whole_words.py", "tools/test_after_merge.py", "tools/test_finish.py", "tools/test_nothing_to_merge.py"}
 
     def test_no_new_test_file_imports_it(self):
         found = set()

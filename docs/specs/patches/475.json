@@ -9,6 +9,6 @@
   ],
   "tests": [
     "test/test_prompts.py",
-    "test/test_shepherdr_task.py::ReviewerAtItsStartScreen"
+    "test/test_task_review_ledger.py::ReviewerAtItsStartScreen"
   ]
 }

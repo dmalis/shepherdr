@@ -43,11 +43,11 @@
   "tests": [
     "test/test_feedback_found.py",
     "test/test_feedback_page.py",
-    "test/test_shepherdr_task.py::Feedback",
+    "test/test_task_hand_in.py::Feedback",
     "service/feedback.test.ts",
     "web/plugins/feedback/feedback.test.tsx",
     "test/test_feedback_check.py",
-    "test/test_shepherdr_task.py::AssistantSettings",
+    "test/test_task_needs.py::AssistantSettings",
     "web/plugins/feedback/check.test.tsx",
     "test/test_feedback_post.py",
     "service/feedback-post.test.ts",

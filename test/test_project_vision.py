@@ -23,7 +23,7 @@ from shepherdr_task import vision  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
 from cmdspace import commands as _commands  # noqa: E402
 REAL_FINALIZE = _commands.finalize  # Ready patches it; one test runs the real one
-import test_shepherdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
+import test_task_delivery  # noqa: E402
 
 TEXT = """# Vision
 
@@ -42,7 +42,7 @@ PLAIN = "# Vision\n\nShips small, readable changes. A marker: kiwi-orchard-7.\n"
 
 
 class Base(unittest.TestCase):
-    _f = test_shepherdr_task.TaskFlow
+    _f = test_task_delivery.TaskFlow
     setUp_flow, patch, git, commit, settings = _f.setUp, _f.patch, _f.git, _f.commit, _f.settings
 
     def setUp(self):

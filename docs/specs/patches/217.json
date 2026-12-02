@@ -13,9 +13,9 @@
     "docs/specs/needs-only-yours.md"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::NeedsOnlyYours",
-    "test/test_shepherdr_task.py::BackToWork",
-    "test/test_shepherdr_task.py::MergedWhileWaiting",
-    "test/test_shepherdr_task.py::MergeReplay"
+    "test/test_task_agent_state.py::NeedsOnlyYours",
+    "test/test_task_agent_state.py::BackToWork",
+    "test/test_task_agent_state.py::MergedWhileWaiting",
+    "test/test_task_agent_state.py::MergeReplay"
   ]
 }

@@ -9,9 +9,10 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-import test_shepherdr_task as th
+import task_kit  # noqa: E402
+import test_task_schedules  # noqa: E402
 
-sys.path.insert(0, th.BIN)
+sys.path.insert(0, task_kit.BIN)
 
 from shepherdr_task import news, running_cmd  # noqa: E402
 
@@ -104,11 +105,11 @@ class StatusPath(unittest.TestCase):
     """dmalis/shepherdr#756 (review): through news_state on a real task list (Next32's: agents and hc faked). A worker
     quiet at its prompt while its command runs reads Working, not "Waits for a reply"; a command past its own limit is
     a stall even when its agent wrote a minute ago."""
-    run_cmd, task, add, agent, begun, change = (th.Next32.run_cmd, th.Next32.task, th.Next32.add, th.Next32.agent,
-                                                 th.Next32.begun, th.Next32.change)
+    run_cmd, task, add, agent, begun, change = (test_task_schedules.Next32.run_cmd, test_task_schedules.Next32.task, test_task_schedules.Next32.add, test_task_schedules.Next32.agent,
+                                                 test_task_schedules.Next32.begun, test_task_schedules.Next32.change)
 
     def setUp(self):
-        th.Next32.setUp(self)
+        test_task_schedules.Next32.setUp(self)
         self.ps = ps([AGENT, MCP, TEST_RUN, TEST_CHILD])
         self.clock = int((AGENT_AT + 600) * 1000) + 30 * 60000
         from shepherdr_task import agents, output

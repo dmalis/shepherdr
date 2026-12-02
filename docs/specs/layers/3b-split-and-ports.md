@@ -138,9 +138,11 @@ what the nesting guarantees today: an open question and a Triage item reach Need
 
 ## 5. Tests: each module's in a file of its own
 
-`test_shepherdr_task.py` (26,941 lines, 134 classes) is split by module into files named `test_<module>.py`; the
-classes move whole, with the helpers they inherit from (`PrLooks`, `OwnBackgroundWork`, `AcceptCommandNews`) in the
-same file. No test body changes. The patches on `commands.<name>` (about 600) stand: `test/cmdspace.py` gives the
+`test_shepherdr_task.py` (26,941 lines, 134 classes) is split by module into files named `test_task_<module>.py`
+(`schedules`, `start_gate`, `agent_state`, `delivery`, `merge_gate`, `needs`, `review_ledger`, `task_records`, `hand_in`;
+the old file keeps only its compile and plugin checks). A class that reuses another's `setUp` stays in the same file
+as it; what they share (`Store`, `SpaceCores`, `PrLooks`, the fake-hc scripts) is `test/task_kit.py`, and the files that
+reused a class (`test_prompts`, `test_stalls` and the rest) name its new file. CI runs them as the shepherdr-task job. No test body changes. The patches on `commands.<name>` (about 600) stand: `test/cmdspace.py` gives the
 tests a `commands` object whose `patch.object` puts a value on every file that holds that name (the nine above and
 the engine files that used to read it through `commands`), and restores each. It is a **transitional seam**: it is
 named in docs/develop.md, and each module's rebuild replaces its tests' patches with a port argument and deletes

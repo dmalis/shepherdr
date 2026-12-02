@@ -16,7 +16,7 @@
   ],
   "tests": [
     "service/next.test.ts",
-    "test/test_shepherdr_task.py::StartAfter",
-    "test/test_shepherdr_task.py::StartAfterReady"
+    "test/test_task_schedules.py::StartAfter",
+    "test/test_task_merge_gate.py::StartAfterReady"
   ]
 }

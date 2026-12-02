@@ -17,9 +17,12 @@ import sys
 import unittest
 from unittest import mock
 
-import test_shepherdr_task as H
+import task_kit  # noqa: E402
+import test_task_delivery  # noqa: E402
+import test_task_review_ledger  # noqa: E402
+import test_task_schedules  # noqa: E402
 
-sys.path.insert(0, H.BIN)
+sys.path.insert(0, task_kit.BIN)
 
 PLACEHOLDER = re.compile(r'"<[^>]*>"|<[^>]*>')
 
@@ -64,7 +67,7 @@ def parse(line):
 
 
 class Words(unittest.TestCase):
-    C = H.ParallelCollisions
+    C = test_task_delivery.ParallelCollisions
     setUp, patch, git, write, commit, task = C.setUp, C.patch, C.git, C.write, C.commit, C.task
 
     def brief(self, t, on=True, rounds=2, argv=None):
@@ -126,7 +129,7 @@ class CatchUpBeforeReview(Words):
         self.assertIn("base_merges_only(", src)
         self.assertIn("same_own_changes(", src)
         self.assertIn("if rounds_used(t) >= rounds:\n        return None", inspect.getsource(commands.review_refusal))
-        with open(os.path.join(H.ROOT, "tools", "sync", "gate.py")) as f:
+        with open(os.path.join(task_kit.ROOT, "tools", "sync", "gate.py")) as f:
             gate = f.read()
         # the last round, whole (its exact head, and its words for the must-fix gate: #734's review)
         self.assertIn('return (v.get("review_rounds") or {}).get("last") or {}', gate)
@@ -183,7 +186,7 @@ class CommandLinesParse(Words):
 
 class SettingsBlockParses(unittest.TestCase):
     """The Settings block's Reviewer line, as a brief renders it (ReviewerLine's), names wait-for: it parses too."""
-    setUp, line = H.ReviewerLine.setUp, H.ReviewerLine.line
+    setUp, line = test_task_review_ledger.ReviewerLine.setUp, test_task_review_ledger.ReviewerLine.line
 
     def test_its_wait_for_line_parses_with_the_real_parser(self):
         for codex in ("ready", "signed-out"):
@@ -293,7 +296,7 @@ class BriefCheck(unittest.TestCase):
 class BriefCheckedAtAdd(unittest.TestCase):
     """add, edit and a schedule's add and edit refuse a brief whose hand-in its task can't do, before anything is kept.
     A real task list on disk and a throwaway git repo (Schedules32's)."""
-    S = H.Schedules32
+    S = test_task_schedules.Schedules32
     setUp, run_cmd, add, auto, task = S.setUp, S.run_cmd, S.add, S.auto, S.task
 
     def tasks(self):
@@ -372,7 +375,7 @@ class BriefCheckedAtAdd(unittest.TestCase):
         subprocess.run(["git", "-C", self.folder, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q",
                           "--allow-empty", "-m", "docs"], check=True)
         with self.assertRaises(self.Fail) as e:
-            H.Schedules32.ready(self, id="1", told="Found two things.")
+            test_task_schedules.Schedules32.ready(self, id="1", told="Found two things.")
         said = str(e.exception)
         self.assertRegex(said, r"`\S*shepherdr-task\S* ready APP-1 --folder \S+ --summary \"<what the person now sees or can do>\"`")
         self.assertIn("what you would have told in --details", said)
@@ -497,7 +500,7 @@ class OneRepliesRule(unittest.TestCase):
         from shepherdr_task import reply_note, templates
         out = {"WORKER_MD": templates.WORKER_MD, "FORM": reply_note.FORM, "SETTINGS_ON": reply_note.SETTINGS_ON}
         for name in ("worker.md", "assistant.md"):
-            with open(os.path.join(H.ROOT, "templates", name)) as f:
+            with open(os.path.join(task_kit.ROOT, "templates", name)) as f:
                 out[name] = next(ln for ln in f if ln.startswith("- Suggested replies"))
         return out
 
@@ -536,7 +539,7 @@ class OneRepliesRule(unittest.TestCase):
         import tempfile
         from shepherdr_task import templates
         self.assertIn(templates.WORKER_MD_BEFORE_WHEN, templates.OLD_WORKERS)
-        with open(os.path.join(H.ROOT, "templates", "worker.md")) as f:
+        with open(os.path.join(task_kit.ROOT, "templates", "worker.md")) as f:
             shipped = templates.FRONT.sub("", f.read())
         old_shipped = shipped
         for old, new in templates.WHEN_PAIRS:
@@ -559,7 +562,7 @@ class PlannedDescriptionToTheReviewer(unittest.TestCase):
     def test_the_shipped_built_in_and_older_templates_say_it(self):
         import tempfile
         from shepherdr_task import templates
-        with open(os.path.join(H.ROOT, "templates", "worker.md")) as f:
+        with open(os.path.join(task_kit.ROOT, "templates", "worker.md")) as f:
             shipped = templates.FRONT.sub("", f.read())
         for words in (shipped, templates.WORKER_MD):
             self.assertEqual(words.count(templates.PR_BODY_RULE), 1)
@@ -600,7 +603,7 @@ class TemplatesParse(unittest.TestCase):
     def test_no_line_is_refused_or_unknown(self):
         from shepherdr_task import brief_check
         for name in ("assistant.md", "worker.md"):
-            with open(os.path.join(H.ROOT, "templates", name)) as f:
+            with open(os.path.join(task_kit.ROOT, "templates", name)) as f:
                 text = f.read()
             self.assertGreater(len(brief_check.command_lines(text)), 5, name)
             self.assertEqual(brief_check.check(text, schedule=True), ([], []), name)

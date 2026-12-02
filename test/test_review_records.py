@@ -219,7 +219,7 @@ class ReviewedStartsAndRecords(unittest.TestCase):
 
     def setUp(self):
         sys.path.insert(0, os.path.join(ROOT, "test"))
-        from test_shepherdr_task import Store
+        from task_kit import Store
         self.root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.root, True)
         main, self.wt = os.path.join(self.root, "repo"), os.path.join(self.root, "wt")
