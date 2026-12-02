@@ -260,7 +260,7 @@ without the entry the check is strict again.
 
 A repo that has them keeps one executable, `tools/pre-ready`: the list of the checks its pull request must pass on
 GitHub anyway. `shepherdr-task ready` checks exactly what GitHub's run will: it fetches the base branch and pins that
-commit (a failed fetch stops it and says so, never falling back to a local main or a stale tracking ref), then gives
+commit (a failed fetch stops a branch that has the list and says so, never falling back to a local main or a stale tracking ref; one without the list has nothing to look for, so ready goes on as before), then gives
 the list, as the branch has it or else as the base has it, to python in the task's worktree with `--merged --base <that
 commit> --branch --title`. The list makes the prospective merge in a clean scratch checkout (committed work only) and
 runs the merged tree's own copy of itself there. With `--pr` it reads an existing pull request from GitHub: while it

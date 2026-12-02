@@ -215,6 +215,11 @@ class ReadyAsksIt(Scratch):
         self.assertIn("Couldn't fetch main from GitHub", said)
         self.assertIn("Nothing was handed in", said)
 
+    def test_a_branch_without_a_list_whose_base_is_gone_from_the_remote_has_nothing_to_check(self):
+        """#389's repo: the base branch no longer exists on origin. With no list on the branch there is none to look for: as before."""
+        self.git("remote", "set-url", "origin", os.path.join(self.origin, "gone"))
+        self.assertIsNone(self.refusal())
+
     def test_a_list_that_main_has_and_the_branch_lacks_is_the_one_that_runs(self):
         self.list_on("main", "print('main has numbers: 99203 over'); raise SystemExit(1)\n")
         self.assertFalse(os.path.exists(os.path.join(self.root, pre_ready.FILE)))
