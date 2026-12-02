@@ -166,8 +166,9 @@ type Read = { stalls: Map<string, TaskStall>; waits: RawWait[]; at: number };
 /** a task's own waits: one row per task */
 const TASK_KINDS = new Set<WaitKind>(["stopped", "waiting", "after", "quiet", "late"]);
 /** #883: a task's wait its Shepherdr settles: a stall exactly while the Needs rule says it is late (its Late after,
- *  web/shared/attention.ts), never by LIMITS. Turned down: the list's own 5 minutes, which showed a wait still on time
- *  under a longer Late after and missed one late under a shorter */
+ *  web/shared/attention.ts), its since and cause the wait's action's, never a kept row's (one may be of an earlier
+ *  wait). Turned down: the list's own 5 minutes, which showed a wait still on time under a longer Late after and missed
+ *  one late under a shorter */
 const SETTLES = new Set<WaitKind>(["waiting"]);
 
 export class Stalls {
@@ -282,7 +283,8 @@ export class Stalls {
       for (const w of list) {
         const r = w.task ? byKey.get(`${m ?? ""}|${w.task}`) : null;
         const t = r ? tasks.get(r.machine ? `${r.machine}:${r.ref}` : r.ref) : undefined;
-        if (t && SETTLES.has(w.kind) && withShepherdr(t) ? !lateWait(t) : now < w.since + LIMITS[w.kind]) continue;
+        // a wait Shepherdr settles comes from the projection below, never from its kept row
+        if ((t && SETTLES.has(w.kind) && withShepherdr(t)) || now < w.since + LIMITS[w.kind]) continue;
         if (TASK_KINDS.has(w.kind)) {
           // a task's own wait needs its task in the snapshot: one removed, done or archived waits on nothing
           if (!t || t.archived || t.status === "done") continue;
@@ -305,8 +307,8 @@ export class Stalls {
           ...(t ? { task: t.id } : {}), ...(place ? { place } : {}), ...(w.more ? { more: w.more } : {}) });
       }
     }
-    // #883: a late wait no machine kept a row of yet (its tick hasn't run since): from the projection itself, its cause
-    // the task's own (what its row says after "Waiting for Shepherdr since"). Only an open task has a wait's action
+    // #883: each late wait Shepherdr settles, from the projection: its since and its cause are its task row's (what it
+    // says after "Waiting for Shepherdr since"), one row per task (its stop first). Only an open task has a wait's action
     for (const t of snap.tasks) {
       if (listed.has(t.id) || !lateWait(t)) continue;
       out.push({ id: `|late-wait:${t.action!.id}`, kind: "waiting", what: t.name, since: t.action!.since, cause: t.action!.what || null, task: t.id,

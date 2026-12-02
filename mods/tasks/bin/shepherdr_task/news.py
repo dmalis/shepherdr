@@ -417,13 +417,15 @@ def news_pass(report, folder=None):
                 # Stalls 2d: a typed ask is news even on a first look (its ask command opened it: never old news)
                 # (feedback 5e26511521: also one another wait hides: it is told on its own below)
                 asked = first and bool(ask)
+                # #883: a wait already late is news even on a first look: its Assistant is nudged once, never only marked
+                late = first and bool(stall) and str(stall[0]).startswith("late-wait:")
                 # dmalis/shepherdr#639: an ask that closed unanswered is never silent, even once its task is archived:
                 # its worker hears why, its Assistant gets the question (ask_closed.py)
                 if s.write and t.get("space"):
                     from . import ask_closed
                     ask_closed.tell(s, t, live, outbox, state, {"key": key, "space": told_in(bare(t["space"])), "status": v["status"],
                                     "folder": os.path.basename(s.loc["folder"]), "urgent": marks[key]})
-                if (first and not failed and not told and not asked and not unnamed and not settle) or t.get("archived") or not t.get("space"):
+                if (first and not failed and not told and not asked and not unnamed and not settle and not late) or t.get("archived") or not t.get("space"):
                     continue
                 lines = [("told", news_line(s, t, v, "told", t["told"]))] if told else []
                 if failed:

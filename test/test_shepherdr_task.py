@@ -12410,6 +12410,46 @@ class AcceptCommandNews(unittest.TestCase):
                 self.assertIn("its earlier question or wait has cleared", resumed[0])
 
 
+class LateWaitNudge(unittest.TestCase):
+    """#883: an Assistant's wait past its Late after nudges its Assistant once, through news_pass and its sends: on the
+    first look at a task list too (a wait already late when news first reads it), never again for the same wait, and
+    again for a new one. The wait record is as shepherdr-task kept it (its tracking held still)."""
+    setUp = AcceptCommandNews.setUp
+    V = {"status": "needs", "needs": "reply", "why": "Waiting for Shepherdr's decision"}
+
+    def told(self, passes=1):
+        import shepherdr_task.wait_record as wr
+        with self.mock.patch.object(self.news, "live_agents", return_value=[]), self.mock.patch.object(self.news, "task_agents", return_value=([], [])), \
+                self.mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(self.V)), \
+                self.mock.patch.object(wr, "track", lambda *a, **k: (False, None)):
+            for _ in range(passes):
+                self.news.news_pass({})
+        return [line for _, text in self.sent for line in text.split("\n") if 'event="stalled"' in line]
+
+    def wait(self, wid, deadline, gen=1):
+        return {"id": wid, "gen": gen, "kind": "reply", "first": 1, "deadline": deadline, "why": "Merge?", "mark": "reply:x"}
+
+    def test_already_late_on_the_first_look_is_told_once(self):
+        self.task.update(state="running", merged=False, wait=self.wait("a1b2c3d4e5f60718", 2))
+        told = self.told(3)
+        self.assertEqual(len(told), 1)
+        self.assertIn("is late: its wait is past its Late after time", told[0])
+
+    def test_late_later_is_told_once_per_wait(self):
+        from shepherdr_task.base import now
+        self.task.update(state="running", merged=False, wait=self.wait("a1b2c3d4e5f60718", now() + 3_600_000))
+        self.assertEqual(self.told(2), [])
+        self.task["wait"]["deadline"] = 2
+        self.assertEqual(len(self.told(2)), 1)
+        # a new question (a new wait) late too: told again
+        self.task["wait"] = self.wait("0f1e2d3c4b5a6978", 3, gen=2)
+        self.assertEqual(len(self.told(2)), 2)
+        # handed up, it is the person's: no nudge for it
+        self.sent.clear()
+        self.task["wait"] = {**self.wait("1111222233334444", 3, gen=3), "up": {"at": 4, "what": "Merge?", "lead": "1111222233334444"}}
+        self.assertEqual(self.told(2), [])
+
+
 class WaitChangesHands(unittest.TestCase):
     """dmalis/shepherdr#114: a wait its Assistant handles, then a prompt only the person may answer, then a stop: each is
     told (its status reads Needs you all along), so the chat's newest row never keeps an older wait's words."""

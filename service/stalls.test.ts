@@ -479,8 +479,24 @@ test("#883: a wait Shepherdr settles shows when its Late after says it is late, 
   const shownWaits = ((st.apply(snap, rows, now) as any).stalls?.waits ?? []) as any[];
   expect(shownWaits.map((w) => [w.task, w.kind, w.cause])).toEqual([
     ["SHOP-43", "waiting", "Waiting for Shepherdr's decision"],
-    ["SHOP-41", "waiting", "Waits on its Assistant"],
+    ["SHOP-41", "waiting", "Waiting for Shepherdr's decision"],
   ]);
   // its since is when it began to wait, as the task's row says
   expect(shownWaits[0].since).toBe(now - 30 * MIN);
+});
+
+test("#883: a kept row of an earlier wait never lends its cause or age: the stall is the late wait the task shows now", async () => {
+  const now = Date.now();
+  const first = now - 3 * MIN;
+  const t = { id: "SHOP-44", name: "Decision 44", place: "shop", status: "need", state: "need", needsAt: first,
+    report: { msg: "Waiting for Shepherdr's decision" }, wait: { id: "w44b", gen: 2, kind: "reply", first, deadline: first + 2 * MIN } };
+  const snap: any = attend({ places: [{ id: "shop", name: "shop", shepherdr: "running" }], machines: [], alerts: [], tasks: [t],
+    needs: [{ id: "attention", chat: "SHOP-44/worker", place: "shop", task: t.id, at: first, text: t.report.msg, assistantFirst: true }] } as any, now);
+  const s = scratch();
+  // the tick's last row is of the task's earlier question, twelve minutes old
+  writeFileSync(stallsAt(s), withWaits([wait("wait:w44a", "waiting", 12 * MIN, { what: "Decision 44", cause: "Which branch?", task: "shop#44" })]));
+  const st = make(s);
+  await st.read();
+  const rows = ((st.apply(snap, [{ ref: "SHOP-44", slug: "shop", id: 44, folder: "/w/shop", machine: null }], now) as any).stalls?.waits ?? []) as any[];
+  expect(rows.map((w) => [w.task, w.since, w.cause])).toEqual([["SHOP-44", first, "Waiting for Shepherdr's decision"]]);
 });
