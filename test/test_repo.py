@@ -2,6 +2,8 @@
 app, the shared core is plain JavaScript, every web plugin has its page, the one Herdr mod parses, the version is the
 same everywhere it's stated, and every shell script parses."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import contextlib
+import io
 import json
 import os
 import re
@@ -721,16 +723,21 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
         return d
 
     def test_a_core_left_in_the_runs_runtime_folder_is_stopped_before_the_folder_goes(self):
-        if not os.path.isdir("/proc"):
-            self.skipTest("needs /proc")
         import tempfile
-        mine = tempfile.mkdtemp(dir=os.environ["TMPDIR"])     # stands for the run's own runtime folder
-        self.addCleanup(shutil.rmtree, mine, True)
+        run = tempfile.mkdtemp(dir=os.environ["TMPDIR"])      # stands for a run's folder, its runtime folder inside it
+        shared = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(shutil.rmtree, run, True)
+        self.addCleanup(shutil.rmtree, shared, True)
+        mine = os.path.join(run, "rt")
+        os.mkdir(mine)
         left = self.fake_core("th123x1", runtime=mine)
         elsewhere = self.fake_core("th123x1", runtime=os.environ["XDG_RUNTIME_DIR"])
-        self.assertEqual(home_guard.stop_run_cores(mine), [left.pid])
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            home_guard.end_run(run, shared, set(), os.getpid(), runtime=mine)
         self.assertIsNotNone(left.wait(timeout=10))
         self.assertIsNone(elsewhere.poll())
+        self.assertFalse(os.path.exists(run))
+        self.assertIn(str(left.pid), said.getvalue())
 
     def test_a_killed_runs_runtime_folder_goes_with_the_next_run_but_a_live_ones_stays(self):
         import tempfile

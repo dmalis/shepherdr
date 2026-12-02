@@ -249,13 +249,20 @@ def leaked_cores(before):
 def stop_run_cores(runtime):
     """At the run's end: the herdr-core processes still running with this run's own runtime folder (a core a test
     started and didn't stop, and its holder) are stopped before the folder goes. -> their pids."""
-    here, found = os.path.realpath(runtime), []
-    for pid in sorted(pids() or ()):
-        got = _proc(pid)
-        if got and got[1].get("XDG_RUNTIME_DIR") and os.path.realpath(got[1]["XDG_RUNTIME_DIR"]) == here:
-            found.append({"pid": pid})
+    import throwaway   # its process lookup (/proc, or ps -E on macOS), the one the throwaway services end by
+    found = [{"pid": p} for p in sorted(throwaway.with_env(f"XDG_RUNTIME_DIR={runtime}".encode()))]
     stop_cores(found)
     return [c["pid"] for c in found]
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def stop_cores(found):
@@ -267,7 +274,7 @@ def stop_cores(found):
             except OSError:
                 pass
         for _ in range(40):
-            if not any(os.path.exists(f"/proc/{c['pid']}") for c in found):
+            if not any(_alive(c["pid"]) for c in found):
                 return
             time.sleep(0.05)
 
@@ -432,13 +439,14 @@ def end_run(run, shared, before, pid, exit=os._exit, shared_with=False, runtime=
     shared temp folder fails the run, or only warns when another run shared that folder meanwhile."""
     if os.getpid() != pid:
         return None
-    shutil.rmtree(run, ignore_errors=True)
-    if runtime:   # the run's runtime folder (short_runtime), beside the run's folder: its cores first
+    if runtime:   # the run's runtime folder (short_runtime): its cores are stopped before either folder goes
         stopped = stop_run_cores(runtime)
         if stopped:
             sys.stderr.write(f"\nA test left herdr-core running in the run's runtime folder (pid {', '.join(map(str, stopped))}): "
                              "stopped at the run's end. Stop what a test starts when it ends (test/home_guard.py).\n")
             sys.stderr.flush()
+    shutil.rmtree(run, ignore_errors=True)
+    if runtime:
         shutil.rmtree(runtime, ignore_errors=True)
     left = sorted(shep_entries(shared) - before)
     if not left:

@@ -87,10 +87,15 @@ def _ps(tag):
     return parse_ps(r.stdout, tag, os.getpid())
 
 
+def with_env(tag):
+    """{pid: argv} of every process of this user whose environment carries the word `tag` (bytes, KEY=value):
+    /proc on Linux, `ps -E` on macOS."""
+    return _linux(tag) if os.path.isdir("/proc/self") else _ps(tag)
+
+
 def marked(token):
     """{pid: argv} of every process whose environment carries MARK=token: what that throwaway started, and theirs."""
-    tag = f"{MARK}={token}".encode()
-    return _linux(tag) if os.path.isdir("/proc/self") else _ps(tag)
+    return with_env(f"{MARK}={token}".encode())
 
 
 def is_core(argv):

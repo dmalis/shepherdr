@@ -93,11 +93,12 @@ name that class's new file (`test_task_delivery.TaskFlow`), never import the cla
 - A test's core never takes a live session's name (#899): herdr-core's socket is `<XDG_RUNTIME_DIR>/herdr-core/
   <session>.sock` whatever HOME is, so a core started with no runtime folder of its own listens in the real one and
   holds `shepherdr` or `shepherdr-insiders` after its throwaway HOME is gone. `home_guard.py` sets the run's
-  `XDG_RUNTIME_DIR` to a folder of its own (a test that builds an environment from scratch passes it on, as
-  `test_channel_install.py`'s `env_for` does), fails a test that starts `hc` or `herdr-core` for a live session in the
-  real runtime folder, and after every test fails it if a herdr-core appeared on a live session there (Linux: from
-  `/proc`) and stops that core. `LIVE_SESSIONS` is one list (`home_guard.py`, `throwaway.py`, checked against
-  `layout.py` in `test_repo.py`).
+  `XDG_RUNTIME_DIR` to a short folder of its own (`rt<pid>-*` beside the run's folder; a test that builds an
+  environment from scratch passes it on, as `test_channel_install.py`'s `env_for` does), fails a test that starts `hc`
+  or `herdr-core` for a live session in the real runtime folder (Linux and macOS), and after every test fails it if a
+  herdr-core appeared on a live session there and stops that core (Linux only: it reads `/proc`). At the run's end,
+  any herdr-core still running with the run's own runtime folder is stopped before the folder goes (Linux and macOS,
+  `throwaway.with_env`). `LIVE_SESSIONS` is one list (`test/live_sessions.py`, read from `layout.py`).
 
 ## The test harness
 
