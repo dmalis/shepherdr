@@ -33,7 +33,8 @@ from .state import Refused
 
 PATH = "install-merged"
 # Paths that install nothing: the fork's own files, docs, the agents' skills and settings, CI, upstream's tests, and a
-# Markdown file at the root. Anything else may be shipped, so it installs.
+# Markdown file at the root, except the one the installer ships (the third-party licenses). Anything else may be shipped,
+# so it installs.
 SKIP_DIRS = ("tools/", "docs/", ".agents/", ".claude/", ".github/", "test/", "fork/")   # fork/: commits from before #859
 PENDING_KEEP = 20                     # the newest merged tasks' titles a pending record keeps
 
@@ -45,7 +46,12 @@ CI_LATE_S = 24 * 3600                 # a missing verdict is read again this lon
 CI_KEEP = 50
 
 
+SHIPPED_ROOT_MARKDOWN = ("THIRD_PARTY_NOTICES.md",)   # bin/shepherdr's share_items puts it in Shepherdr's folder
+
+
 def installs_nothing(path):
+    if path in SHIPPED_ROOT_MARKDOWN:
+        return False
     return path.startswith(SKIP_DIRS) or ("/" not in path and path.lower().endswith(".md"))
 
 

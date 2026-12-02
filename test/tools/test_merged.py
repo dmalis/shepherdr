@@ -63,7 +63,8 @@ class SkipList(unittest.TestCase):
                      "fork/specs/rebuild.md", "fork/bin/sync"):    # the last two: a commit from before #859
             self.assertTrue(merged.installs_nothing(path), path)
         for path in ("bin/shepherdr", "service/main.ts", "web/src/app.tsx", "mods/tasks/bin/shepherdr_task/cli.py",
-                     "mods/artifacts/ARTIFACTS.md", "package.json", "install.sh", "templates/worker.md", "LICENSE"):
+                     "mods/artifacts/ARTIFACTS.md", "package.json", "install.sh", "templates/worker.md", "LICENSE",
+                     "THIRD_PARTY_NOTICES.md"):
             self.assertFalse(merged.installs_nothing(path), path)
 
 
