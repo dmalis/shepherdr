@@ -15,12 +15,11 @@ fresh, instead of a silent about:blank (#1147)."""
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import time
 
 from . import layout
-from .base import addon_off, HOME, STORE, WHERE
+from .base import addon_off, STORE, WHERE
 
 ROOT = WHERE.path("browser")
 IDLE_MIN = 10

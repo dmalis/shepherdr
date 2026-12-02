@@ -26,7 +26,7 @@ import threading
 import time
 
 from .base import ASK_HOME, OLD_SESSION, SESSION, SHARE, sync_held, bundle, ENTRY, Fail, guard, HOME, hc_json, layout, now, PACKAGE, run, STORE, WHERE
-from .news import NO_AGENT, is_assistant, news_send, send_or_hold, typing
+from .news import NO_AGENT, is_assistant, send_or_hold, typing
 from .agents import front, status_word
 from .revive import restart_assistant
 from .settings import TEMPLATES

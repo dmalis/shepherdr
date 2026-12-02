@@ -26,7 +26,7 @@ import subprocess
 import sys
 import time
 
-from .base import HOME, STORE, WHERE
+from .base import WHERE
 
 DIR = os.environ.get("SHEPHERDR_TASK_LEFTOVERS") or os.path.join(WHERE.roots["state"], "leftovers")
 GRACE_S = 10 * 60      # a finished task's process seen this long before it's stopped

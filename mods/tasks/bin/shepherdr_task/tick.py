@@ -2,6 +2,7 @@
 stopped: nothing restarts an agent by itself)."""
 
 import fcntl
+import importlib
 import json
 import os
 import secrets
@@ -19,7 +20,7 @@ from .provider import provider_cut, provider_error
 from .sessions import find_lost_logs, log_by_session, refresh_sessions
 from . import github as github_mod, ghnews as ghnews_mod
 from . import ghbatch, ghbudget
-from .github import (_ASK, _unsettled, already_merged, answer, answered, BEHIND, none_coming_merges, checks_state, collision, collision_reason, collision_words, CHECKS_NEVER, checks_missing, checks_since, drop_branch, merge_checks, expected_checks, finish, github, merged_here, needs_approval, note_checks, pr_for_branch, pr_merged, pr_pending, pr_problem,
+from .github import (_ASK, _unsettled, already_merged, answer, answered, BEHIND, none_coming_merges, checks_state, collision, collision_reason, CHECKS_NEVER, checks_missing, checks_since, drop_branch, merge_checks, expected_checks, finish, github, merged_here, needs_approval, note_checks, pr_for_branch, pr_merged, pr_pending, pr_problem,
                      pr_view, pr_wait, queue_dropped_why, released, queue_entry, queue_merge, queue_refusal, unqueue, tidy_done, tidy_due, update_main, watch_main)
 from .launch import default_space
 from .store import locate, read_list, Store, store_files
@@ -1136,6 +1137,52 @@ def pause_restricted_schedule(s, task, by, reason):
     provider_stop.record(s, task, by, reason, now())
 
 
+def later(module, name, folder=False):
+    """The pass `name` of `module`, imported when it runs (a file that needs this one is not loaded first), as (report, folder)."""
+    def run(report, where):
+        fn = getattr(importlib.import_module(f".{module}", __package__), name)
+        fn(report, where) if folder else fn(report)
+    return run
+
+
+def folders_pass(report, folder):
+    """Each folder with something waiting on it takes its turn (tick_store)."""
+    for p in store_files(folder):
+        d = read_list(p)
+        tasks = (d or {}).get("tasks") or []
+        if not d or not os.path.isdir(d.get("folder") or "") or not (d.get("main_watch") or d.get("systemic") or any(
+                t.get("state") in ("queued", "scheduled", "ready") or (t.get("worktree") and t.get("state") == "running")
+                # dmalis/shepherdr#48: a merged task whose branch is kept: its commits after the merge are watched
+                or (t.get("worktree") and t.get("state") == "done" and t.get("merged")) for t in tasks)):
+            continue
+        with Store(locate(d["folder"])) as s:
+            tick_store(s, report)
+
+
+def ended_pass(report, folder):
+    end_done_pass(report, folder)
+    memory_guard(report)
+
+
+# The tick, as a list of passes in the order they run: (the report's key for the pass's error, the pass as (report, folder)).
+# A pass that raises is said under its key and the rest run; the key None is the folders' turn, whose errors are the tick's own.
+PASSES = (
+    ("record_error", lambda report, folder: record_pass(report)),  # each running agent's session noted on its terminal; nothing started
+    ("stopped_error", lambda report, folder: stopped_pass(report)),
+    ("reviewers_error", later("reviewers", "reviewer_pass")),   # #1439, #1450: a reviewer that never started or froze: its worker hears it
+    ("archive_error", lambda report, folder: archive_pass(report, folder)),
+    (None, folders_pass),
+    ("daily_note_error", later("daily_note", "daily_pass", True)),   # dmalis/shepherdr#730: each repo's note of what landed, once
+    ("switch_offer_error", later("switch_offer", "offer_pass")),     # dmalis/shepherdr#730: each repo's Assistant offers its switches
+    ("news_error", lambda report, folder: news_pass(report, folder)),
+    ("replies_error", later("machines", "replies_pass")),
+    ("ended_error", lambda report, folder: ended_pass(report, folder)),
+    ("logs_error", lambda report, folder: lost_logs_pass(report, folder)),
+    ("browser_error", lambda report, folder: browser_pass(report)),
+    ("leftovers_error", later("leftovers", "leftover_pass")),        # SHEP-565: what finished tasks left running stops
+)
+
+
 def cmd_tick(args):
     """Starts queued tasks that can go now and finds merged ones. Cheap when nothing waits; one
     at a time (a second tick while one runs does nothing)."""
@@ -1152,71 +1199,12 @@ def cmd_tick(args):
             set_hold(args.machine, json.loads(args.hold) if args.hold else None)
         except ValueError:
             pass
-    try:
-        # Each running agent's session noted on its terminal (the chat reads it); nothing is started again.
-        record_pass(report)
-    except Exception as e:  # never stops the queue
-        report["record_error"] = str(e)
-    try:
-        stopped_pass(report)
-    except Exception as e:  # never stops the queue
-        report["stopped_error"] = str(e)
-    try:
-        # #1439, #1450: a reviewer that never started, froze or failed: its worker hears it at once
-        from .reviewers import reviewer_pass
-        reviewer_pass(report)
-    except Exception as e:  # never stops the queue
-        report["reviewers_error"] = str(e)
-    try:
-        archive_pass(report, args.folder)
-    except Exception as e:  # never stops the queue
-        report["archive_error"] = str(e)
-    for p in store_files(args.folder):
-        d = read_list(p)
-        tasks = (d or {}).get("tasks") or []
-        if not d or not os.path.isdir(d.get("folder") or "") or not (d.get("main_watch") or d.get("systemic") or any(
-                t.get("state") in ("queued", "scheduled", "ready") or (t.get("worktree") and t.get("state") == "running")
-                # dmalis/shepherdr#48: a merged task whose branch is kept: its commits after the merge are watched
-                or (t.get("worktree") and t.get("state") == "done" and t.get("merged")) for t in tasks)):
+    for key, run_pass in PASSES:
+        if key is None:
+            run_pass(report, args.folder)   # each folder's turn: an error in it is the tick's own
             continue
-        with Store(locate(d["folder"])) as s:
-            tick_store(s, report)
-    try:
-        from .daily_note import daily_pass
-        daily_pass(report, args.folder)   # dmalis/shepherdr#730: each repo's note of what landed the day before, once
-    except Exception as e:  # never stops the queue
-        report["daily_note_error"] = str(e)
-    try:
-        from .switch_offer import offer_pass
-        offer_pass(report)   # dmalis/shepherdr#730: each repo's Assistant offers its switches to the person, once
-    except Exception as e:  # never stops the queue
-        report["switch_offer_error"] = str(e)
-    try:
-        news_pass(report, args.folder)
-    except Exception as e:  # never stops the queue
-        report["news_error"] = str(e)
-    try:
-        from .machines import replies_pass
-        replies_pass(report)
-    except Exception as e:  # never stops the queue
-        report["replies_error"] = str(e)
-    try:
-        end_done_pass(report, args.folder)
-        memory_guard(report)
-    except Exception as e:  # never stops the queue
-        report["ended_error"] = str(e)
-    try:
-        lost_logs_pass(report, args.folder)
-    except Exception as e:  # never stops the queue
-        report["logs_error"] = str(e)
-    try:
-        browser_pass(report)
-    except Exception as e:  # never stops the queue
-        report["browser_error"] = str(e)
-    try:
-        # SHEP-565: what finished tasks left running stops (dev servers, previews, browsers), shares closed
-        from .leftovers import leftover_pass
-        leftover_pass(report)
-    except Exception as e:  # never stops the queue
-        report["leftovers_error"] = str(e)
+        try:
+            run_pass(report, args.folder)
+        except Exception as e:  # never stops the queue
+            report[key] = str(e)
     say(args, report, "; ".join(f"{k}: {v}" for k, v in report.items() if v) or "Nothing to do.")

@@ -14,7 +14,6 @@ Only tasks whose rounds are their reviewer's own records (review_records.on) wit
 
 import os
 
-from .base import git
 from .settings import review_limits
 
 WHY = "Waits for you to merge it: its reviewer marked it a risky change"

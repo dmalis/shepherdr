@@ -695,11 +695,6 @@ def check_failed_alert(a, said):
         return alert("Triage can't check its repo", "Its check failed and its record can't be read. Nothing is scored.")
 
 
-def check_worked(repo):
-    with record() as d:
-        repo_rec(d, repo).pop("failing", None)
-
-
 # ---- reading issues --------------------------------------------------------------------------
 
 def ctx_for(folder, repo, d=None):

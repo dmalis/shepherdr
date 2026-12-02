@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from .base import guard, hc_json, now, run, STORE
 from .settings import bare, settings_for
 from .agents import (
-    agent_log, agent_running, asking, detail, fit, from_person, front, last_question, live_agents, log_tail, said, starting,
+    agent_log, agent_running, asking, fit, from_person, front, last_question, live_agents, log_tail, said, starting,
     status_word, REASONS, STATUSES, startup_asked, task_agents, turn_began, written_since,
 )
 from .sessions import session_of

@@ -458,19 +458,6 @@ def duplicates(repo, line):
     return []
 
 
-def gh_with_body(args, body):
-    with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as f:
-        f.write(body)
-    try:
-        r = run([*args, "--body-file", f.name])
-    finally:
-        os.unlink(f.name)
-    if r.returncode != 0:
-        raise Fail(one_line((r.stderr or r.stdout).strip() or "gh failed", 300))
-    urls = re.findall(r"https://\S+", r.stdout or "")
-    return urls[-1] if urls else (r.stdout or "").strip()
-
-
 # ---- the command ----------------------------------------------------------------------------
 
 def me():

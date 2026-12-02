@@ -3,6 +3,7 @@
 import contextlib
 import datetime
 import fcntl
+import importlib
 import fnmatch
 import json
 import os
@@ -1111,6 +1112,30 @@ def take_lock(f, wait):
             time.sleep(0.2)
 
 
+def ended_step(report):
+    end_done_pass(report)
+    memory_guard(report)
+
+
+def later_step(module, name):
+    """A step of the round imported when it runs: (the file that needs this one is not loaded first)."""
+    return lambda report: getattr(importlib.import_module(f".{module}", __package__), name)(report)
+
+
+# What the round does after the folders, in this order: (the label its error is printed under, the step). One that raises
+# is said and the rest run.
+ROUND_AFTER = (
+    ("archive", lambda report: archive_pass(report)),
+    ("news", lambda report: news_pass(report)),
+    ("ending done agents", lambda report: ended_step(report)),
+    ("task temp folders", later_step("task_tmp", "sweep")),   # dmalis/shepherdr#216: nothing needs them now, a crashed one's too
+    ("lost logs", lambda report: lost_logs_pass(report)),
+    ("cli check", lambda report: cli_check_pass(report)),
+    ("machines", lambda report: machines_pass(report)),
+    ("home", later_step("home", "home_pass")),
+)
+
+
 def one_pass(report):
     """The scheduler's round: every folder with automations or tasks waiting on something. It
     waits for a tick that holds the lock rather than skipping: the window's (or the service's)
@@ -1149,42 +1174,11 @@ def one_pass(report):
                 if slug:
                     seen_all[slug] = json.loads(kept)
                 print(f"{time.strftime('%H:%M:%S')} {d.get('folder')}: {e}", flush=True)
-        try:
-            archive_pass(report)
-        except (Exception, SaveError) as e:  # never stops the scheduler
-            print(f"{time.strftime('%H:%M:%S')} archive: {e}", flush=True)
-        try:
-            news_pass(report)
-        except (Exception, SaveError) as e:  # never stops the scheduler
-            print(f"{time.strftime('%H:%M:%S')} news: {e}", flush=True)
-        try:
-            end_done_pass(report)
-            memory_guard(report)
-        except (Exception, SaveError) as e:  # never stops the scheduler
-            print(f"{time.strftime('%H:%M:%S')} ending done agents: {e}", flush=True)
-        try:
-            # dmalis/shepherdr#216: task temp folders nothing needs now, a crashed one's too (first round, then every 10 min)
-            from .task_tmp import sweep
-            sweep(report)
-        except (Exception, SaveError) as e:  # never stops the scheduler
-            print(f"{time.strftime('%H:%M:%S')} task temp folders: {e}", flush=True)
-        try:
-            lost_logs_pass(report)
-        except (Exception, SaveError) as e:  # never stops the scheduler
-            print(f"{time.strftime('%H:%M:%S')} lost logs: {e}", flush=True)
-        try:
-            cli_check_pass(report)
-        except (Exception, SaveError) as e:  # never stops the scheduler
-            print(f"{time.strftime('%H:%M:%S')} cli check: {e}", flush=True)
-        try:
-            machines_pass(report)
-        except (Exception, SaveError) as e:  # never stops the scheduler
-            print(f"{time.strftime('%H:%M:%S')} machines: {e}", flush=True)
-        try:
-            from .home import home_pass
-            home_pass(report)
-        except (Exception, SaveError) as e:  # never stops the scheduler
-            print(f"{time.strftime('%H:%M:%S')} home: {e}", flush=True)
+        for label, run_step in ROUND_AFTER:
+            try:
+                run_step(report)
+            except (Exception, SaveError) as e:  # never stops the scheduler
+                print(f"{time.strftime('%H:%M:%S')} {label}: {e}", flush=True)
         tmp = f"{SEEN}.{os.getpid()}.tmp"
         with open(tmp, "w") as f:
             json.dump(seen_all, f)

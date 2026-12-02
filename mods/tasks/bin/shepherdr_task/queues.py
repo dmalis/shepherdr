@@ -6,7 +6,7 @@ import re
 import subprocess
 import sys
 
-from .base import beside_store, ENTRY, Fail, guard, HOME, now, STORE
+from .base import beside_store, ENTRY, Fail, guard, HOME, now
 from .store import parse_ref, prefixes_in_use, quoted, read_list, store_path
 from . import queue_stall  # dmalis/shepherdr#706
 

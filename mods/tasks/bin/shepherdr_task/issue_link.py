@@ -90,14 +90,6 @@ def with_part_of(body, issues):
     return "\n".join(missing) + ("\n\n" + body if body.strip() else "")
 
 
-def inside_marks(body, issues, start):
-    """Shepherdr's own description (it starts with its mark): the lines it lacks go first inside its marks."""
-    missing = lines_for(body, issues)
-    if not missing or not body.startswith(start):
-        return with_part_of(body, issues)
-    return start + "\n" + "\n".join(missing) + "\n\n" + body[len(start):].lstrip("\n")
-
-
 class Unlinked(Fail):
     """Ready couldn't make its pull request's description show its `Part of #n` lines on GitHub (a read, the edit or the
     read-back failed): it isn't Ready, nothing of Herdr's merges or queues it, and its agent runs ready again. The task
