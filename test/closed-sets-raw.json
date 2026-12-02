@@ -1472,10 +1472,6 @@
   "tally: key === 'machine'": 1,
   "toggle: id === 'done'": 1
  },
- "web/shared/types.ts": {
-  "doneNewestFirst: t.status !== 'done'": 1,
-  "doneNewestFirst: t.status === 'done'": 1
- },
  "web/shared/urgent.ts": {
   "urgentWaitsFirst.first: a.owner === 'shepherdr'": 1
  },

@@ -50,22 +50,8 @@ export function keptTags(snap: NeedsSnap & Pick<Snapshot, 'asks'>, onScreen: str
 /** a choice as an alert shows it: a choice that needs a note says so in the app, not in the alert */
 const short = (q: Question, i: number) => q.choices[i].short ?? (q.noteRequiredFor === i ? q.choices[i].label.replace(/ with a note$/i, '') : q.choices[i].label)
 
-/** a choice sends on its own tap: not a pick of several or one that needs a note, and never a plan or a merge, which
- *  stay a deliberate pick and Send. A note typed first brings Send back on any card. */
-// options with previews (SHEP-139): a tap picks one and shows its preview; Send answers
-export const sendsOnTap = (q: Question) => q.kind !== 'Plan' && !q.multi && q.noteRequiredFor === undefined && !q.evidence && !/^merge\b/i.test(q.title) && !q.id.startsWith('menu:') && !q.choices.some((c) => c.preview)
-
 /** A question that the person answers directly in the agent's terminal. */
 export const terminalQuestion = (q: Question) => /^(scr-|cq:|cqa:)/.test(q.id) || !!q.trust || !!q.press || !!q.login
-
-/** Up to two choices a notification button may send. */
-export function quickChoices(q: Question): { label: string; choice: number }[] {
-  if (terminalQuestion(q) || q.multi || q.id.startsWith('menu:')) return []
-  return q.choices
-    .map((c, i) => ({ label: short(q, i), choice: i }))
-    .filter((c) => c.choice !== q.noteRequiredFor && c.choice !== q.always)
-    .slice(0, 2)
-}
 
 type Card = Message & { question: Question }
 
