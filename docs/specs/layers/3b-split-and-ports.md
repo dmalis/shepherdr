@@ -214,7 +214,7 @@ those into the adapter when it is rebuilt, and until then there is one reading, 
 |---|---|---|
 | `pr_view(repo, number)` | the pull request as `github.pr_view` returns it (its checks as `statusCheckRollup`, `checks_unknown` when they can't be read), or `None` | `gh pr view … --json`, the checks' REST fallback |
 | `checks(repo, sha)` | `{rows, whole, limited}` | `github.check_rows`: `gh api …/check-runs` and `…/status` |
-| `merge(repo, number, head, method)` | `(ok, err)`: merged exactly at `head`, never `--delete-branch` | `gh pr merge … --match-head-commit` |
+| `merge(repo, number, head, method, base)` | `(ok, err)`: merged exactly at `head`, never `--delete-branch`; with `base` (#882), refused (`moved(err)`) when it merges into another branch, read right before the call (GitHub pins only the head) | `gh pr view --json baseRefName`, then `gh pr merge … --match-head-commit` |
 | `base(repo, branch)` | `{commits, required, seen_ci}`, or `None` | `main_breaks.read`: the base's newest commits, its required checks, whether any commit seen has a check |
 
 - **What a check read says, in four states** (the design round's finding: a partial answer must not clear a hold or leave

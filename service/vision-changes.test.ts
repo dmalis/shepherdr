@@ -89,3 +89,35 @@ test("#616: the held pair reaches the card, and its Accept sends it", async () =
   expect(visionPairArgs({ head: "--folder", base })).toEqual([])
   expect(visionPairArgs(null)).toEqual([])
 });
+
+// dmalis/shepherdr#882: the one approval record reaches a Ready card (its words, its Accept), and the Accept sends it
+// to `shepherdr-task accept --commit --into`, which accepts nothing when it isn't the task's record now
+test("#882: the record reaches a Ready card only, and its Accept sends it", async () => {
+  const { enrich } = await import("./next.ts");
+  const { act } = await import("./actions.ts");
+  const { Compat } = await import("./compat.ts");
+  const { spyOn } = await import("bun:test");
+  const head = "d".repeat(40);
+  const row = (id: number, x: any) => ({ ref: `APP-${id}`, id, title: "", folder: "/srv/app", machine: null, section: "ready", worktree: "/wt", x });
+  const t = (id: number, status: string) => ({ id: `APP-${id}`, name: "", place: "sp1", status, state: status, on: "mini", created: "", age: "" });
+  const rows = [row(1, { landing_card: { head, into: "staging" } }), row(2, { landing_card: { head: "d1", into: "main" } }), row(3, { landing_card: { head, into: "main" } })];
+  const snap: any = { places: [{ id: "sp1", chat: "p:sp1", name: "app", machine: "mini" }], tasks: [t(1, "ready"), t(2, "ready"), t(3, "work")], machines: [] };
+  const out: any = enrich(snap, { spaces: [{ id: "sp1", folder: "/srv/app", machine: null }], rows, archived: [], asked: () => null, reportOf: () => null, config: { plans: [], all: { agents: { Tasks: { agent: "claude" } } } } } as any);
+  const by = (id: string) => out.tasks.find((x: any) => x.id === id);
+  expect(by("APP-1").card).toEqual({ head, into: "staging" });
+  expect(by("APP-2").card).toBeUndefined(); // not a whole commit: no record, no flags
+  expect(by("APP-3").card).toBeUndefined(); // back at work
+  const c = new Compat() as any;
+  c.taskOf = (id: string) => (id === "APP-1" ? { ref: "APP-1", folder: "/srv/app", machine: null } : null);
+  const ran: string[][] = [];
+  const spy = spyOn(Bun, "spawn").mockImplementation(((argv: string[]) => {
+    ran.push(argv);
+    return { stdout: new Blob(["{}"]).stream(), stderr: new Blob([]).stream(), exited: Promise.resolve(0) } as any;
+  }) as any);
+  try {
+    await act({ terminals: new Map() } as any, { type: "accept", task: "APP-1", commit: head, into: "staging" }, c);
+  } finally { spy.mockRestore(); }
+  const r = ran.find((a) => a[0] === "shepherdr-task")!;
+  expect(r.slice(1, 3)).toEqual(["accept", "APP-1"]);
+  expect(r.join(" ")).toContain(`--commit ${head} --into staging`);
+});

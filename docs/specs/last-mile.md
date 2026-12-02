@@ -264,6 +264,28 @@ Each landing decision is asked once (`landing.py`, section "asked once").
 
 Not built here: main-red work (slice 3) and the settings regrouping (slice 4).
 
+## One approval record (#882)
+
+What a Ready card says, what its Accept accepts and what the merge call lands are one record (`landing.card(t)`:
+the commit, and the branch it merges into, the #730 hold's `landing_shown` when GitHub retargeted it, else its base).
+
+- **The card reads it.** The list's save writes it to each task whose pull request can still merge
+  (`landing_card`, `landing.keep_cards`); the app shows it on a Ready card only ("Merge into staging"), never works
+  it out again.
+- **Every Accept sends it back** (`acceptCard`: the card, the E shortcut, voice, the phone's alert) as `accept
+  --commit --into`. One that isn't the record now (a newer hand-in, a retarget since the card was drawn) accepts
+  nothing and says what the card showed and what it is now (`landing.card_moved`). An Accept from the person's own
+  shell names no card and binds to the record now. The Accept's own record (`landing_accepted`) is that one.
+- **An Accept binds only its own head.** An Accept kept from another commit (its merge failed, the task went back to
+  its worker) is dropped at the next merge pass (`view_hold`): no yes for the new commit, and no hold on it either;
+  the new commit's own Merge decides it.
+- **The merge call pins the head and checks the base.** GitHub's merge (`PUT /pulls/{n}/merge`, `gh pr merge
+  --match-head-commit`) pins only the head (`sha`). There is no parameter for the destination. So
+  `github_port.GhCli.merge(base=)` reads the destination again right before the call, and one that changed is not
+  merged: #730's hold, Ready for the developer's Accept, its card naming the new branch. What can't be pinned: a
+  retarget in the moment between that read and GitHub's merge. Turned down: merging and reverting when the merge
+  commit's base turns out wrong (it would land first, then undo, on a shared branch).
+
 
 ## Slice 4 as built
 

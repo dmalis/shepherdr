@@ -200,6 +200,15 @@ class ForgeCases:
         self.assertTrue(self.forge.merge(REPO, self.number, self.head, AUTHOR)[0])
         self.assertEqual(self.forge.pr_view(REPO, self.number)["state"], "MERGED")
 
+    def test_a_merge_goes_only_into_the_branch_it_was_decided_for(self):
+        # dmalis/shepherdr#882: the destination is read right before the call; another one now is never merged
+        ok, err = self.forge.merge(REPO, self.number, self.head, AUTHOR, base="release")
+        self.assertFalse(ok)
+        self.assertEqual(github_port.moved(err), "main")
+        self.assertEqual(self.forge.pr_view(REPO, self.number)["state"], "OPEN")
+        self.assertTrue(self.forge.merge(REPO, self.number, self.head, AUTHOR, base="main")[0])
+        self.assertEqual(self.forge.pr_view(REPO, self.number)["state"], "MERGED")
+
     def test_a_commits_checks_say_whether_they_were_all_read(self):
         got = self.forge.checks(REPO, self.head)
         self.assertEqual(set(got), {"rows", "whole", "limited"})

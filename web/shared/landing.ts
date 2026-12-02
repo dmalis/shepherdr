@@ -9,6 +9,8 @@
 //   Accept) or "decides" (it goes to the Assistant as a landing decision, the reviewer's ban-risk line first; its
 //   hold is still the person's), or "off" (dmalis/shepherdr#801: no ban-risk check at all).
 
+import { acceptPair, type VisionPair } from './vision-changes.ts'
+
 export const NOT_GREEN_KEY = 'review_not_green'
 export type NotGreen = 'decides' | 'ask' | 'merge'
 export const NOT_GREEN_DEFAULT: NotGreen = 'decides'
@@ -57,3 +59,29 @@ export function itemsOf(v: unknown): string[] {
 
 /** the list as its field shows it */
 export const itemsWords = (items: string[]) => items.join(', ')
+
+/** dmalis/shepherdr#882, the one approval record: the commit and the branch a Ready card shows its merge for, as
+ *  shepherdr-task keeps it (landing.card, written to the task as landing_card). The card's words name its branch, and
+ *  every Accept (the card, the E shortcut, voice, the phone's alert) sends both back: shepherdr-task accepts nothing
+ *  when they aren't the record's now, and the card shows the current one again. */
+export type LandingCard = { head: string; into: string }
+
+const SHA = /^[0-9a-f]{7,40}$/
+// a branch name as git allows it, never one that reads as a flag
+const BRANCH = /^(?!-)[A-Za-z0-9._/+-]{1,200}$/
+
+/** a record as shepherdr-task keeps it, or null */
+export function cardOf(v: unknown): LandingCard | null {
+  const c = v as { head?: unknown; into?: unknown } | null
+  return c && typeof c.head === 'string' && typeof c.into === 'string' && SHA.test(c.head) && BRANCH.test(c.into) ? { head: c.head, into: c.into } : null
+}
+
+/** shepherdr-task accept's flags for the record an Accept sent (service/actions.ts): none unless it is a whole record */
+export const cardArgs = (b: { commit?: unknown; into?: unknown } | null | undefined): string[] => {
+  const c = cardOf({ head: b?.commit, into: b?.into })
+  return c ? ['--commit', c.head, '--into', c.into] : []
+}
+
+/** what every Accept sends: the record its card shows, and a vision hold's pair (vision-changes.ts acceptPair) */
+export const acceptCard = (t: { card?: LandingCard; visionHeld?: VisionPair }) =>
+  ({ ...(t.card ? { commit: t.card.head, into: t.card.into } : {}), ...acceptPair(t) })

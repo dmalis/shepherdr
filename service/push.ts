@@ -16,7 +16,7 @@ import { unread } from "../web/shared/needs-you.ts";
 import { attentionOf } from "../web/shared/attention.ts";
 import { actionUrl } from "../web/shared/action-link.ts";
 import { DEFAULT_LEVEL, levelOf, OFF, PUSH_TTL_S, REACH, type Reach } from "../web/shared/reach.ts";
-import { acceptPair } from "../web/shared/vision-changes.ts";  // dmalis/shepherdr#616: the held pair its Accept sends
+import { acceptCard } from "../web/shared/landing.ts";  // dmalis/shepherdr#616, #882: the held pair and the record its Accept sends
 import { askAlerts } from "./person-asks.ts"; // dmalis/shepherdr#756
 
 /** a push alert; its buttons (SHEP-243) and what each does: answer a card, accept a task, reply in its chat */
@@ -127,7 +127,7 @@ export function alertsOf(snap: any, said: (chat: string) => string | undefined =
     now.set(`ready:${t.id}`, { title: T.toastTitle(taskWho(snap, t.id), hold ? T.NEEDS_YOU : T.FINISHED), body: hold || t.summary || "Tap to look at it.", tag: t.id, topic: "ready", place: t.place, waits: true,
       ...((r) => (r ? { url: actionUrl(snap, r), action: r.id } : { url: alertUrl({ place: t.place, task: t.id }) }))(review.get(t.id)),
       // the card's own button, saying what it does (web/shared/ready-words.ts, dmalis/shepherdr#29): Close, Merge into main
-      ...(hold ? {} : { actions: [{ ...ACCEPT, title: readyWords(t).go }], accept: { task: t.id, ...acceptPair(t) } }), ...(staleReady.has(t.id) ? held : {}) });
+      ...(hold ? {} : { actions: [{ ...ACCEPT, title: readyWords(t).go }], accept: { task: t.id, ...acceptCard(t) } }), ...(staleReady.has(t.id) ? held : {}) });
   }
   // a finished task ("Everything" on a device adds these); a schedule's run that found nothing to do sends none
   // nor one its Merge setting closed with nothing to merge (its line stays in the chat)

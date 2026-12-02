@@ -51,6 +51,7 @@ class FakeGH:
 
     def __init__(self, test):
         self.test, self.checks, self.required, self.queue, self.refuse, self.down, self.calls = test, {}, ["check"], {}, set(), False, []
+        self.into = "main"   # the branch its pull request merges into, as the merge call reads it right before (#882)
 
     def __call__(self, *a, cwd=None):
         self.calls.append(a)
@@ -58,6 +59,8 @@ class FakeGH:
             return False, "", "HTTP 502"
         if a[:2] == ("pr", "merge"):
             return True, "", ""
+        if a[:2] == ("pr", "view"):
+            return True, json.dumps({"baseRefName": self.into}), ""
         if a[0] == "api" and a[1] == "repos/o/r/rules/branches/main":
             return True, json.dumps([{"type": "required_status_checks", "parameters": {"required_status_checks": [
                 {"context": n} if isinstance(n, str) else {"context": n[0], "integration_id": n[1]}
@@ -131,6 +134,7 @@ class Base(unittest.TestCase):
         """The one merge guard, as every merge reaches it (the tick's, Merge's, Accept's)."""
         t = t or self.task
         v = {"headRefOid": t["head"], "statusCheckRollup": [], "baseRefName": base, "state": "OPEN"}
+        self.gh.into = base
         return merge_guard.pr_merge(t, t["head"], "--squash", v, self.store, call=self.gh, accept=accept)
 
 

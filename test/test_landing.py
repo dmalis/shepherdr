@@ -1743,18 +1743,17 @@ class OneApprovalRecord(Base):
         self.assertTrue(self.accept(staging, commit=a, into="staging"), "that card's Accept lands it")
         self.assertEqual(self.task["landings"][-1]["base"], "staging", "into the branch the card said")
 
-    def test_the_record_is_kept_only_while_a_card_is_up(self):
+    def test_the_record_is_kept_while_its_pull_request_can_merge(self):
         self.round(NONE)
-        self.head()
-        self.assertEqual(self.task["state"], "running")
+        w = self.head()
         landing.keep_cards(self.store.data["tasks"])
-        self.assertNotIn(landing.CARD, self.task, "Working: no card")
+        self.assertEqual(self.task[landing.CARD], {"head": w, "into": "main"}, "always the commit it is at now")
         a = self.hand_in()
         landing.keep_cards(self.store.data["tasks"])
         self.assertEqual(self.task[landing.CARD], {"head": a, "into": "main"})
-        self.task["state"] = "done"
+        self.task["merged"] = True
         landing.keep_cards(self.store.data["tasks"])
-        self.assertNotIn(landing.CARD, self.task)
+        self.assertNotIn(landing.CARD, self.task, "merged: nothing left to accept")
 
     def test_a_failed_accept_of_one_commit_never_holds_a_later_commit_its_policy_merges(self):
         self.settings({"merge": "checks"})   # Merge: on its own when checks pass

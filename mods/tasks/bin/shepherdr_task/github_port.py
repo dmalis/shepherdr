@@ -6,7 +6,23 @@ main_breaks.read): one reading of each answer, not a second one, and every call 
 door, so its request-limit budget, its "gh isn't installed here" and its no-network answer hold. The merge is still one
 door (#411): merge_guard.pr_merge asks GhCli.merge, and test_repo's guard allows no other caller."""
 
+import json
+
 from . import ghbudget, github
+
+MOVED = "Its pull request on GitHub merges into another branch now: "   # GhCli.merge's refusal, the branch after it
+
+
+def moved(err):
+    """The branch a merge's refusal (GhCli.merge, base) says its pull request merges into now, else None."""
+    return err[len(MOVED):] if isinstance(err, str) and err.startswith(MOVED) else None
+
+
+def _obj(out):
+    try:
+        return json.loads(out or "")
+    except ValueError:
+        return None
 
 
 class GhCli:
@@ -26,12 +42,25 @@ class GhCli:
         rows, whole = github.check_rows(repo, sha)
         return {"rows": rows, "whole": whole, "limited": bool(ghbudget.held(("api",)))}
 
-    def merge(self, repo, number, head, author_email, method="--squash"):
+    def merge(self, repo, number, head, author_email, method="--squash", base=None):
         """Merges the pull request exactly at `head` (--match-head-commit), never deleting its branch, the merge commit's
         author `author_email` always named (a no-reply address: given none, GitHub names the account's personal one, #889):
-        (ok, err). err says GitHub's refusal, or its request limit (ghbudget.limited(err))."""
-        ok, _, err = (self.call or github.gh)("pr", "merge", str(number), "--repo", repo, method, "--match-head-commit", head or "",
-                                              "--author-email", author_email)
+        (ok, err). err says GitHub's refusal, or its request limit (ghbudget.limited(err)).
+        base (dmalis/shepherdr#882): the branch it was decided to merge into, read on GitHub right before the call; one
+        it merges into another branch now is never merged: err is moved()'s. GitHub's merge pins only the head (`sha`):
+        nothing pins the base, so a retarget between this read and GitHub's merge can't be refused here."""
+        call = self.call or github.gh
+        if base:
+            ok, out, err = call("pr", "view", str(number), "--repo", repo, "--json", "baseRefName,headRefOid")
+            now = _obj(out) if ok else None
+            into = now.get("baseRefName") if isinstance(now, dict) else None
+            if not into:
+                return False, err if ghbudget.limited(err) else (f"Couldn't reach pull request #{number} on GitHub to read "
+                                                                 "the branch it merges into.")
+            if into != base:
+                return False, f"{MOVED}{into}"
+        ok, _, err = call("pr", "merge", str(number), "--repo", repo, method, "--match-head-commit", head or "",
+                          "--author-email", author_email)
         return ok, err
 
     def base(self, repo, branch):

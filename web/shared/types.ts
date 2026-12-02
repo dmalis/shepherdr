@@ -434,6 +434,9 @@ export interface Task {
   waitsWhy?: string
   /** Ready and held for a change to the vision file: the pair its Accept is for (dmalis/shepherdr#616) */
   visionHeld?: { head: string; base: string }
+  /** dmalis/shepherdr#882: while Ready, the one approval record (web/shared/landing.ts): the commit and branch its card's
+   *  words name, sent back with its Accept */
+  card?: { head: string; into: string }
   /** done and merged, its branch has commits after what merged (dmalis/shepherdr#48): offered as a follow-up task */
   afterMerge?: AfterMerge
   /** Working, and none of its agents busy (their live state): a still mark, never the turning ring (dmalis/shepherdr#48) */

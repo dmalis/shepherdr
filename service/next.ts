@@ -17,7 +17,7 @@ import { compactOf } from "../core/agents.js";
 import { ASK_AFTER_DEFAULT, askAfterOf, isAskAfter } from "../web/shared/ask-after.ts";
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from "../web/shared/decides.ts";
 import { VISION_DEFAULT, visionPathProblem } from "../web/shared/vision.ts";
-import { ASK_FIRST_KEY, BAN_DEFAULT, BAN_KEY, banOf, ITEMS_MAX, itemsOf, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf } from "../web/shared/landing.ts";  // fork #730
+import { ASK_FIRST_KEY, BAN_DEFAULT, BAN_KEY, banOf, cardOf, ITEMS_MAX, itemsOf, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf } from "../web/shared/landing.ts";  // fork #730
 import { VISION_CHANGES, VISION_CHANGES_DEFAULT, visionChangesOf, visionPairOf } from "../web/shared/vision-changes.ts";
 import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, baseWaitOf, mainBreaksOf, redMergeOf } from "../web/shared/main-breaks.ts";
 import { BASE_KEY, BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, dailyNoteOf, isReviewers, REVIEWERS_KEY, START_TEXTS, TEXT_MAX, WORKTREES_KEY } from "../web/shared/task-groups.ts";  // fork #730 slice 4
@@ -715,7 +715,9 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...(x.closed_alone && t.status === "done" ? { closedAlone: true } : {}),
       ...(x.waits_why && t.status === "ready" ? { waitsWhy: String(x.waits_why).slice(0, 200) } : {}),
       // dmalis/shepherdr#616: the pair a vision hold is for, shown on its card and sent with its Accept
-      ...((p) => (p && t.status === "ready" && x.waits_why ? { visionHeld: p } : {}))(visionPairOf(x.vision_held)),
+      // dmalis/shepherdr#882: and, on a Ready card, the one approval record its words name and its Accept sends back
+      ...((p, c) => (t.status === "ready" ? { ...(p && x.waits_why ? { visionHeld: p } : {}), ...(c ? { card: c } : {}) } : {}))(
+        visionPairOf(x.vision_held), cardOf(x.landing_card)),
       // dmalis/shepherdr#48: what came after its merge, offered as a follow-up; Working with its agent idle
       ...((am) => (am && t.status === "done" ? { afterMerge: am } : {}))(afterMergeOf(x.after_merge, t.id)),
       ...(x.idle && t.status === "work" ? { agentIdle: true, ...(x.idle === "none" ? { agentGone: true } : {}) } : {}),
