@@ -38,8 +38,7 @@
   "sentTo: x?.how === \"fix\"": 1,
   "sentTo: x?.how === \"reply\"": 1,
   "sharedStatus: j.status === \"working\"": 1,
-  "subagentStatus: st === \"working\"": 1,
-  "subagentWord: status === \"working\"": 1
+  "subagentStatus: st === \"working\"": 1
  },
  "core/checks-wait.js": {
   "checksWait: pr.checks === \"failed\"": 2,

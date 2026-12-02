@@ -405,7 +405,6 @@ export function fitThumbs(sizes, width = Infinity) {
 // chat as a subagent row: its role and CLI, working / needs / done, how long, opening to its last messages and its own
 // chat. One that ended stays a while (it reported, its parent ended it).
 export const HELPER_ROLES = ["reviewer", "helper"];
-export const subagentWord = (status) => (status === "working" ? WORDS.working : status === "needs" ? WORDS.needsYou : WORDS.subDone);
 export const SUBAGENT_KEEP_MS = 60 * 60000;
 
 // ---- the rows over the box, grouped (SHEP-92) ----
