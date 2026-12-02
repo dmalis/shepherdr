@@ -321,11 +321,21 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     const id = ask ? `wait:${ask.lead}` : rec ? `wait:${rec.id}` : `wait:${t.id}:${since}`
     const had = out.get(id)
     if (had) { had.tasks = [...(had.tasks ?? [had.task!]), t.id]; continue }
-    // with no Shepherdr running, the need says so first: nobody else will settle it (VISION promise 6)
-    const what = ask?.what || waitWhat(t, n)
+    // with no Shepherdr running, the need says so first: nobody else will settle it (VISION promise 6). #883: its words
+    // are the question it waits on (the hand-up's, else its typed ask's: a landing decision's), never only the worker's
+    // own "Waiting for Shepherdr's decision", so a row never says one thing while counted as another
+    const what = ask?.what || (rec && t.typedAsk?.id === rec.id ? t.typedAsk.q : '') || waitWhat(t, n)
     add({ id, owner: !shepherds || up ? 'you' : 'shepherdr', kind: 'wait', what: up === 'no-shepherdr' ? `${NOT_RUNNING} · ${what}` : what, since, place: t.place, task: t.id, chat: t.agent?.chat ?? `${t.id}/worker`,
       card: ask ? `handup:${ask.lead}` : t.stopped ? `stopped:${t.id}` : null, ...(n ? { need: n } : {}),
       ...(rec ? { gen: rec.gen, ...(timed ? { deadline: rec.deadline } : {}) } : landBy !== undefined ? { deadline: landBy } : {}), ...(up ? { up } : {}), ...(late ? { late: true as const } : {}), ...(ask ? { handUp: ask } : {}), ...(stale ? { stale } : {}) })
+  }
+  // #883: a typed ask no wait here holds (its worker at work again, or a later wait over it) is the person's only with
+  // no Shepherdr running in its space, as a wait's: projected once here, so the tray, the counts, push and Glance agree
+  for (const t of snap.tasks) {
+    const a = t.typedAsk
+    if (!a || !open(t) || out.has(`wait:${a.id}`) || (t.wait?.id === a.id && t.wait.up) || staleOf(snap, t.on) || !noShepherdr(snap, t.place)) continue
+    add({ id: `wait:${a.id}`, owner: 'you', kind: 'wait', what: `${NOT_RUNNING} · ${a.q}`, since: a.first, place: t.place, task: t.id,
+      chat: t.agent?.chat ?? `${t.id}/worker`, card: null, up: 'no-shepherdr' })
   }
   // fork #235: Triage's yes cards (a held draft to post, an outside issue to start), each the person's, in its repo's
   // space's chat (Everything's when that space isn't here); its hash in the id, so a changed text is a new question.

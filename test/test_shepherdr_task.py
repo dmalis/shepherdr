@@ -26921,6 +26921,27 @@ class AssistantWaitWords(unittest.TestCase):
         got = self.run_cmd(self.commands.cmd_show, id=self.ref, evidence=False)
         self.assertEqual((got["status_text"], got["owner"], got["late"]), ("With Shepherdr · late", "assistant", True))
 
+    def news_now(self):
+        """what the news pass reads of the task now (news_state: its view, event and stall)"""
+        import shepherdr_task.news as news
+        with self.mock.patch.object(news, "view", self.commands.view):
+            with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+                return news.news_state(s, s.find(self.ref), [])
+
+    def test_late_it_nudges_its_assistant_once_per_wait(self):
+        """#883: past its Late after its Assistant is nudged: one stall line on the news path (the same mark is told
+        once), never the person. On time, or handed up, no nudge."""
+        import shepherdr_task.news as news
+        t = self.task(self.ref)
+        self.assertEqual(self.news_now()[1:], ("waiting", None))
+        self.edit(wait={**t["wait"], "deadline": 1})
+        _, event, stall = self.news_now()
+        self.assertEqual(event, "waiting")
+        self.assertEqual(stall, (f"late-wait:{t['wait']['id']}:{t['wait'].get('gen', 1)}", news.LATE_WAIT))
+        self.assertIn("hand it up with shepherdr-task alert", stall[1])
+        self.edit(wait={**t["wait"], "deadline": 1, "up": {"at": 2, "what": "Merge it?", "lead": t["wait"]["id"]}})
+        self.assertIsNone(self.news_now()[2])
+
     def test_with_no_assistant_running_it_is_the_persons(self):
         t = self.task(self.ref)
         self.edit(wait={**t["wait"], "deadline": 1})

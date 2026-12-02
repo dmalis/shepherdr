@@ -237,3 +237,15 @@ test("the deadline timer wakes for a deadline the snapshot just missed, and not 
   await Bun.sleep(400);
   expect(woke).toBe(1);
 });
+
+test("#883: with its Assistant stopped, push and Glance say so, as Needs you does: never the worker's own words", () => {
+  const places = [place("p:box:root", "box", { home: true }), place("p:box:shop", "box", { shepherdr: "stopped" }), place("p:vm:shop", "vm")];
+  const t = task("SHOP-16", { report: { msg: "Waiting for Shepherdr's decision" }, wait: rec("w-SHOP-16", { deadline: NOW - min }) });
+  const s = snapOf([t], { places, needs: [{ ...inferred("SHOP-16"), text: "Waiting for Shepherdr's decision" }] });
+  const x = at(s);
+  const words = "Shepherdr isn't running · Waiting for Shepherdr's decision";
+  expect(x.count).toBe(1);
+  expect(x.pushes.map((p: any) => p.body)).toEqual([words]);
+  const g = glanceOf(x.snap, x.alerts, NOW).items.filter((i: any) => i.kind === "needs");
+  expect(g.map((i: any) => [i.task ?? null, i.body, i.text ?? i.body])).toEqual([["SHOP-16", words, words]]);
+});

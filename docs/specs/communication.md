@@ -80,6 +80,10 @@ the four says what settles it instead.
    - Turned down: one line per message, so one question makes three or more lines.
 4. **Clocks. Decided 2026-12-01 (walkthrough 5): only Ask me after acts.** It hands a question the Assistant hasn't
    settled up to the developer, and its deadline is shown on the item from the first second.
+   - **Changed 2026-12-02 (#883):** "needs me means needs me personally as a human … only when you can't handle it,
+     then it needs me." Late after (was Ask me after) only makes the question late: a stall under its task and in the
+     stall view, with since when and its cause, and its Assistant is nudged once. It reaches the developer only when
+     the Assistant hands it up, or when the Assistant isn't running (that need says so).
    - Every other limit only shows. An agent that works with no sign of progress, or a message not yet confirmed,
      for longer than its limit is shown as stalled, with since when and its cause or "cause unknown" (promise 1).
      Such a limit never drops, sends or closes anything.

@@ -102,7 +102,9 @@ export function alertsOf(snap: any, said: (chat: string) => string | undefined =
     // fork Needs you 3/6: a muted space's (Notify Off) stays in the bell, quiet
     const quiet = snap.settings && !notifies(snap, { go: { place: n.place }, task: n.task ? true : undefined });
     // fork Needs you 4/6: its link opens this action's own card (a step for your hands: the hands card)
-    now.set(needKey(n), { ...needAlert(snap, n, true), ...handUpWords(snap, a), url: actionUrl(snap, a), action: a.id, ...(a.stale ? held : quiet ? { muted: true as const } : {}) });
+    // #883: a wait that is the person's (handed up, or no Shepherdr running) says why, as Needs you does, never only its
+    // worker's own words ("Waiting for Shepherdr's decision")
+    now.set(needKey(n), { ...needAlert(snap, n, true), ...(a.up ? { body: a.what } : {}), ...handUpWords(snap, a), url: actionUrl(snap, a), action: a.id, ...(a.stale ? held : quiet ? { muted: true as const } : {}) });
   }
   // a wait Shepherdr would handle that is the person's (no Shepherdr running in its space) with no need record of its
   // own (a task stopped by an error): as a Needs you alert of its task. (Other alerts come from need records, as before.)

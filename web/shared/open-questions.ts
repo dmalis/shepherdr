@@ -47,16 +47,15 @@ export function pinnable(q: Question | undefined): q is Question {
 const cardWhat = (q: Question, n?: Need, said?: string) =>
   q.parts?.[0]?.title || q.title || (q.kind === 'Plan' || q.plan ? 'A plan to approve' : '') || n?.text || said?.replace(/\s+/g, ' ').trim() || 'A question for you'
 
-/** is a typed ask the person's to answer now, read live: its task's wait handed it up or it is the task's wait the
- *  person owns (the wait's action), else, hidden under a later wait, by the same rule: no Shepherdr runs in its space
- *  (its deadline passing is never one, #883). The service keeps this for each ask at its machine's last read
- *  (service/typed-kept.ts) */
+/** is a typed ask the person's to answer now, read live: its wait's action (web/shared/attention.ts) is the person's,
+ *  never handed up (its hand-up row says it). An ask no wait holds has its own action there, the person's only with
+ *  no Shepherdr running (#883: one projection, so the tray, the counts, push and Glance agree; its deadline passing
+ *  is never one). The service keeps this for each ask at its machine's last read (service/typed-kept.ts) */
 export function typedOwn(snap: QuestionSnap, t: Task, a: TypedAsk, actions: Action[]): boolean {
   // its own wait record handed up (its hand-up row says it), or taken back (Shepherdr has the answer): not again here
   if (t.wait?.id === a.id && t.wait.up) return false
   const own = actions.find((x) => x.id === `wait:${a.id}`)
-  if (own) return own.owner === 'you' && own.up !== 'asked'
-  return noShepherdr(snap, t.place)
+  return !!own && own.owner === 'you' && own.up !== 'asked'
 }
 
 /** typedOwn as the service read it, the one read that shows a row and keeps it while its machine is out of reach: its

@@ -8,6 +8,7 @@ import { FIXES, compareWithToday } from './needs-compare.ts'
 import { plainAskOf } from './plain-ask.ts'
 import { attentionOf, taskAlerts, withActions } from './attention.ts'
 import { needsCount, nowGroups, statusWord, taskLine } from './view.ts'
+import { openQuestions } from './open-questions.ts'
 import { snapshot as demoDay } from '../demo/data.ts'
 import type { Need, Place, Snapshot, Task, WaitRecord } from './types.ts'
 
@@ -199,6 +200,35 @@ describe("Needs you holds only what is the developer's (#883)", () => {
     expect(taskLine(row(s))).toBe("Shepherdr isn't running · Waiting for Shepherdr's decision")
     // never "late": it is the developer's now, not a stall
     expect(n!.late).toBeUndefined()
+  })
+
+  test('a row never says one thing while counted as another: it names what the developer must do, or the late cause', () => {
+    // handed up: its row is the hand-up's question, never the worker's "Waiting for Shepherdr's decision"
+    const up = { at: T0 + MIN, what: 'Merge, or one targeted fix?', lead: 'w1' }
+    const handed = snapOf({ tasks: [deciding({ wait: wait('w1', { deadline: T0 + 5 * MIN, up }) })], needs: [inferred('A')] })
+    expect(needsCount(day(handed), 'shop')).toBe(1)
+    expect(taskLine(row(handed))).toBe('Merge, or one targeted fix?')
+    // late, its recorded question (a landing decision's typed ask) is its cause on the row
+    const q = "Review isn't fully green on 4c1d2e8. Decide its landing."
+    const typedAsk = { id: 'w1', q, choices: ['Merge', 'One targeted fix'], first: T0, deadline: T0 + 5 * MIN, landing: true } as Task['typedAsk']
+    const late = snapOf({ tasks: [deciding({ typedAsk })], needs: [inferred('A')] })
+    expect(taskLine(row(late))).toMatch(new RegExp(`^Waiting for Shepherdr since .+ · ${q.replace(/\./g, '\\.')}$`))
+    // and with its Assistant stopped, the need names it after saying so
+    const down = snapOf({ places: [place({ shepherdr: 'stopped' })], tasks: [deciding({ typedAsk })], needs: [inferred('A')] })
+    expect(needsYou(down, {}, LATE)[0]!.why).toBe(`Shepherdr isn't running · ${q}`)
+  })
+
+  test("a typed ask its stopped Assistant can't answer is one need: the tray, the count and Needs you agree", () => {
+    // its worker went back to work after asking: no wait holds the task, its ask is still open
+    const typedAsk = { id: 'w9', q: 'Keep the old image sizes?', choices: ['Keep them', 'Use thumbnails'], first: T0, deadline: T0 + 5 * MIN } as Task['typedAsk']
+    const s = snapOf({ places: [place({ shepherdr: 'stopped' })], tasks: [task('A', { status: 'work', typedAsk })] })
+    expect(openQuestions(s, { place: 'shop' }, LATE).map((q) => q.id)).toEqual(['typed:w9'])
+    expect(needsYou(s, {}, LATE).map((n) => [n.id, n.up, n.why])).toEqual([['wait:w9', 'no-shepherdr', "Shepherdr isn't running · Keep the old image sizes?"]])
+    expect(needsCount(day(s), 'shop')).toBe(1)
+    // with its Assistant running it is the Assistant's: in no tray of the developer's, counted nowhere
+    const running = snapOf({ tasks: [task('A', { status: 'work', typedAsk })] })
+    expect(openQuestions(running, { place: 'shop' }, LATE)).toEqual([])
+    expect(needsCount(day(running), 'shop')).toBe(0)
   })
 
   test("the rule has no deadline row: Late after hands nothing to the developer", () => {

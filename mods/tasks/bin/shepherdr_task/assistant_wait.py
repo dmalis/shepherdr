@@ -48,12 +48,13 @@ def owns(t, v, on):
 
 
 def late(t, at=None):
-    """#883: its open wait is past its deadline, not taken back and not a statement (whose deadline means nothing)."""
+    """#883: its open wait is past its deadline, not taken back and not a statement (whose deadline means nothing).
+    No open wait, or one with no deadline, is never late."""
     w = wait_record.open_wait(t) or {}
     up = w.get("up")
-    if (isinstance(up, dict) and up.get("settled")) or w.get("statement"):
+    if not w.get("deadline") or (isinstance(up, dict) and up.get("settled")) or w.get("statement"):
         return False
-    return (now() if at is None else at) >= (w.get("deadline") or 0)
+    return (now() if at is None else at) >= w["deadline"]
 
 
 def word(t, v, on):

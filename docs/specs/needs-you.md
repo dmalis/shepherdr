@@ -47,7 +47,7 @@ The app never says Assistant, worker or coordinator (upstream rule, `docs/develo
 |---|---|---|---|
 | Alerts on this device | Needs you / Needs you and done / Off | Needs you (after the device opts in) | Settings › Notifications |
 | Space alerts | On / Muted (inherited) | On | the space's menu and settings |
-| Ask me after (`tasks.ask_after`) | Right away / 2 / 5 / 10 / 15 / 30 minutes | 5 minutes | Settings › Notifications (Everything) and a repo's own settings |
+| Ask me after (`tasks.ask_after`; Late after since #883) | Right away / 2 / 5 / 10 / 15 / 30 minutes | 5 minutes | Settings › Notifications (Everything) and a repo's own settings |
 
 Migration: device "Needs me" → Needs you; "Everything" → Needs you and done; Off, device removals and mutes kept. Space presets: All and Needs me → On, Off → Muted. Ordinary new-message push is retired; operational alerts (memory, reboot, schedule failed) go to the bell only. "Right away" means every inferred wait goes straight to the person (for people who run no Assistant, or want it so). Quiet hours are left to the phone's Focus modes. Review, Merge, Permissions, suggestions, reactions, feedback and backup-agent settings keep their jobs; the permission picker may explain that Claude Code's Auto and Codex's Approve for me cut routine approval prompts (Shepherdr starts agents with documented flags only; never edits their config).
 
@@ -112,7 +112,8 @@ Herdr's news to an Assistant: `waiting` for an inferred wait (with its reason an
 
 ## As built: part 6b, hand-up
 
-- **Ask me after** (`tasks.ask_after`, minutes): Right away (0), 2, 5, 10, 15, 30; 5 when unset (`web/shared/ask-after.ts`). Everything's row is on Settings › Notifications, under the device's choice. A repo's own row is on its Tasks page, with Same as Everything or Set here · Reset (`web/plugins/alerts/ask-after.tsx`; `setConfig` takes only the row's choices). shepherdr-task reads it when it records a wait, so a change applies to waits from then on. Right away writes `deadline == first`: the wait is the person's as soon as its record lands, and quiet only for the moment before that (`waitPending`, at most `PENDING_MAX_MS`, 2 minutes: a record that never lands, its scheduler stopped, then hands it up as a deadline passed).
+- **Ask me after** (`tasks.ask_after`, minutes; #883: named Late after, and its deadline only makes the wait late, so
+  "the person's" below reads "late" since): Right away (0), 2, 5, 10, 15, 30; 5 when unset (`web/shared/ask-after.ts`). Everything's row is on Settings › Notifications, under the device's choice. A repo's own row is on its Tasks page, with Same as Everything or Set here · Reset (`web/plugins/alerts/ask-after.tsx`; `setConfig` takes only the row's choices). shepherdr-task reads it when it records a wait, so a change applies to waits from then on. Right away writes `deadline == first`: the wait is the person's as soon as its record lands, and quiet only for the moment before that (`waitPending`, at most `PENDING_MAX_MS`, 2 minutes: a record that never lands, its scheduler stopped, then hands it up as a deadline passed).
 - **When a wait is the person's** (`projectAttention`, the one rule):
   - its hand-up stands (`up: 'asked'`);
   - a fresh read says no Shepherdr chat runs in its space, stopped or none (`'no-shepherdr'`);

@@ -258,8 +258,9 @@ function rowLine(t: Task): string {
   // #883: late, with its cause after it unless the cause only says the same ("Waiting for Shepherdr's decision")
   if (lateWait(t)) return [lateLine(t), ...(t.action!.what && !/^waiting for shepherdr\b/i.test(t.action!.what) ? [t.action!.what] : [])].join(' · ')
   if (s === 'ask' && withShepherdr(t)) return tierLabel('shepherdr', t.action!.what)
-  // #883: no Shepherdr runs to settle its wait: its need says so first (only a wait's action is handed up so)
-  if (t.action?.up === 'no-shepherdr') return t.action.what
+  // #883: a wait that is the person's (handed up, or no Shepherdr runs to settle it: its need says so first) names
+  // the question they must answer, never the worker's own "Waiting for Shepherdr's decision" (only a wait is handed up)
+  if (t.action?.up) return t.action.what
   if (s === 'ask' && t.queueHeld) return t.queueHeld  // dmalis/shepherdr#706: in Needs you, still why, never a reply
   if (t.stopped) return `Stopped${t.stopped.why ? ` · ${t.stopped.why}` : ''}`
   if (s === 'ask') return t.report?.msg || (t.blocked === 'prompt' ? 'Waiting at a prompt' : t.blocked === 'permission' ? 'Wants to run a command' : 'Waits for your reply')
