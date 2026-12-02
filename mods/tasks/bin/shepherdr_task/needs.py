@@ -216,15 +216,17 @@ def hand_up_settle(args, refs):
     from . import hand_up
     wait = getattr(args, "wait", None)
     done, named = [], []
-    # the other lists holding it, read first; each is read again in its lock (one settled already holds nothing then)
-    others = [d["folder"] for d in map(read_list, store_files() if wait else []) if d and hand_up.holding(d.get("tasks") or [], wait)]
-    for one, folder in [(r, args.folder) for r in refs] + [(None, f) for f in others]:
+    # the other lists holding it, read first; each is read again in its lock (one settled already holds nothing then).
+    # Every other task first, the question's own wait (its lead) last: a list busy on the way leaves its card up, with
+    # its Retry (landing-answer.tsx), never a question taken back only behind another task's prompt
+    others, own = [d["folder"] for d in map(read_list, store_files() if wait else []) if d and hand_up.holding(d.get("tasks") or [], wait)], hand_up.waits_of(wait) or set()
+    for one, folder, first in [(None, f, True) for f in others] + [(r, args.folder, False) for r in refs] + [(None, f, False) for f in others]:
         try:
             with open_store(argparse.Namespace(folder=folder, id=one), wait=STATUS_WAIT) as s:
                 t = s.find(one) if one else None
                 named += [s.ref(t)] if t else []
                 for x in [*([t] if t else []), *hand_up.holding(s.data.get("tasks") or [], wait)]:
-                    if s.ref(x) not in done and hand_up.settle([x], wait=wait):
+                    if not (first and x["wait"]["id"] in own) and s.ref(x) not in done and hand_up.settle([x], wait=wait):
                         done.append(s.ref(x))
                         s.dirty = True
         except Busy:

@@ -100,5 +100,8 @@ test("the snapshot says which choice was saved on which wait (Task.landed), so t
   // one from before decisions named their wait, or not a landing answer: none
   expect(landedOf({ answer: "merge" })).toBeUndefined();
   expect(landedOf({ answer: "ship", wait: "bd11aa" })).toBeUndefined();
+  // a malformed record: none, never coerced or thrown on
+  expect(landedOf({ answer: ["hold"], wait: "bd11aa" })).toBeUndefined();
+  expect(landedOf({ answer: { toString: 1 }, wait: "bd11aa" })).toBeUndefined();
   expect(landedOf(null)).toBeUndefined();
 });

@@ -10,10 +10,10 @@
 //     service's next read (the demo's /demo/change: the typed ask answered, Merge saved, the hand-up still up) keeps the
 //     row with Merge marked, its error and Retry, never the hand-up's generic answers ("Answer in chat"); Retry sends
 //     Merge again with no words (`again`), and nothing else; once the service's read has it taken back, the row is gone.
-//   - #883's follow-up, ?case=landingup with a sibling: SHOP-15 waits at its own permission prompt (its wait paused
-//     under it) while its record holds the same question. Merge sends no task list (shepherdr-task takes the question
-//     back on every task whose record holds it); once the read has it taken back on both, the row is gone and
-//     SHOP-15's prompt is still there, the person's.
+//   - #883's follow-up, ?case=landinggroup: SHOP-15 waits at its own prompt (its wait paused under it) while its record
+//     holds the same question, and its list is busy on the take-back: the row keeps Merge and Retry (shepherdr-task
+//     takes the lead back last); once the read has it taken back on both, the row is gone, SHOP-15's prompt still
+//     there; once that prompt is answered the row stays gone.
 //   - #883's follow-up, both cases: a stale Merge after Hold was saved elsewhere is refused with what was saved (the
 //     words shepherdr-task's answer gives), said on the row, never a success; with the hand-up the next read then
 //     shows Hold saved.
@@ -145,21 +145,36 @@ async function recover(browser: Browser, url: string, kase: (typeof CASES)[numbe
   return bad
 }
 
-/** #883's follow-up: a sibling at its own permission prompt holds the same question: taken back with it, prompt kept */
+/** #883's follow-up, ?case=landinggroup: SHOP-15, at its own prompt, holds the question too. Its list is busy on the
+ *  take-back (shepherdr-task takes back every other holder first and its lead last, so SHOP-21's stays up): the row keeps
+ *  the saved pick and Retry; Retry takes it back; SHOP-15's prompt stays, and once answered the row doesn't come back */
 async function group(browser: Browser, url: string, kase: (typeof CASES)[number], phone: boolean): Promise<string[]> {
   const bad: string[] = []
-  await reread(url, { wait: held('w-shop15p', false, true) }, 'SHOP-15')
-  const { ctx, page, row, sent } = await opened(browser, url, kase, phone)
-  const prompt = page.getByText('Waiting at a prompt', { exact: false }).first()
-  if (!(await prompt.count())) bad.push("SHOP-15's prompt isn't shown before")
+  const { ctx, page, row, sent, at } = await opened(browser, url, kase, phone)
+  const prompt = page.locator('.banner', { hasText: 'Bigger checkout button on phones' })
+  if (!(await prompt.count())) bad.push("SHOP-15's prompt isn't shown")
+  at.reply = () => ({ ok: false, error: BUSY })
   await row.getByRole('button', { name: 'Merge', exact: true }).click()
-  await sentN(page, sent, 1)
-  if (JSON.stringify(sent) !== JSON.stringify([MERGE])) bad.push(`it sent ${JSON.stringify(sent)}, not ${JSON.stringify([MERGE])}`)
-  // the read after: answered, its question taken back on SHOP-21 and on SHOP-15, whose prompt stays
-  await reread(url, { typedAsk: null, landed: { wait: WAIT, how: 'merge' }, wait: held(WAIT, true) })
+  await row.getByText(BUSY).waitFor({ timeout: 5000 })
+  // the next read: answered, Merge saved, its hand-up still up on SHOP-21 (the lead, last)
+  await reread(url, { typedAsk: null, landed: { wait: WAIT, how: 'merge' } })
+  await row.getByText('“Merge” is saved, but its question wasn’t taken back.').waitFor({ timeout: 5000 })
+  at.reply = () => ({ ok: true })
+  await row.getByRole('button', { name: 'Retry', exact: true }).click()
+  await sentN(page, sent, 2)
+  const want = [MERGE, { ...MERGE, again: true }]
+  if (JSON.stringify(sent) !== JSON.stringify(want)) bad.push(`it sent ${JSON.stringify(sent)}, not ${JSON.stringify(want)}`)
+  // the read after the Retry: taken back on SHOP-15 (still at its prompt) and on SHOP-21
   await reread(url, { wait: held('w-shop15p', true, true) }, 'SHOP-15')
+  await reread(url, { wait: held(WAIT, true) })
   if (!(await gone(page, kase))) bad.push('the row stayed after its question was taken back')
-  if (!(await prompt.count())) bad.push("SHOP-15's prompt is gone")
+  if (!(await prompt.count())) bad.push("SHOP-15's prompt went with it")
+  // SHOP-15's prompt answered: it works again, its wait back with its hand-up taken back: the row stays gone
+  await reread(url, { status: 'work', state: 'work', blocked: null, wait: held('w-shop15p', true) }, 'SHOP-15')
+  await fetch(`${url}demo/change`, { method: 'POST', body: JSON.stringify({ needs: 'p-shop15', remove: true }) })
+  for (let i = 0; i < 40 && (await prompt.count()); i++) await page.waitForTimeout(50)
+  if (await prompt.count()) bad.push("SHOP-15's prompt didn't clear")
+  if (!(await gone(page, kase))) bad.push('the row came back once SHOP-15 was off its prompt')
   await ctx.close()
   return bad
 }
@@ -189,7 +204,7 @@ let failures = 0
 const STEPS = [
   { name: 'Merge and Escape', run: check, cases: CASES },
   { name: 'answered, not taken back: Retry', run: recover, cases: CASES.filter((k) => k.up) },
-  { name: 'a sibling at its own prompt holds it too', run: group, cases: CASES.filter((k) => k.up) },
+  { name: 'a sibling at its own prompt holds it too, its list busy', run: group, cases: [{ kase: 'landinggroup', row: CASES[1].row, up: true }] },
   { name: 'a stale Merge after Hold', run: stale, cases: CASES },
 ]
 try {

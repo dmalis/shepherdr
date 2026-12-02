@@ -16,6 +16,7 @@ from shepherdr_task import hand_up  # noqa: E402
 
 from cmdspace import commands  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
+from shepherdr_task.store import Busy  # noqa: E402
 
 
 def task(n, wait_id=None, **wait):
@@ -234,7 +235,28 @@ class AlertCommand(unittest.TestCase):
             self.alert(task=["SD-1"], wait=["w1"], settled=True)
         self.assertIn("settled", self.tasks["2"]["wait"]["up"], "the other list's task")
         self.assertTrue(lists["/b"].dirty, "written in its own list")
-        self.assertEqual(self.said[-1][0], {"settled": ["SD-1", "SD-2"]})
+        self.assertEqual(self.said[-1][0], {"settled": ["SD-2", "SD-1"]}, "the question's lead last")
+
+    def test_a_busy_list_on_the_way_leaves_the_question_up_on_its_lead(self):
+        """#883's follow-up, review round 2: the other task's list is busy. Its lead (the task that asked) is taken back
+        last, so it stays up, its card and Retry with it, never taken back only behind the other task's prompt"""
+        self.alert("Pick one database for both", task=["SD-1", "SD-2"], wait=["w1", "w2"])
+        lists = {"/a": FakeStore([self.tasks["1"]]), "/b": FakeStore([self.tasks["2"]])}
+
+        @contextlib.contextmanager
+        def busy_b(args, write=True, wait=None):
+            if args.folder == "/b":
+                raise Busy("busy")
+            yield lists[args.folder or "/a"]
+
+        with mock.patch.object(commands, "open_store", busy_b), \
+                mock.patch.object(commands, "store_files", lambda: ["a.json", "b.json"]), \
+                mock.patch.object(commands, "read_list", lambda p: {"folder": "/" + p[0], "tasks": lists["/" + p[0]].data["tasks"]}), \
+                self.assertRaises(Fail) as no:
+            self.alert(task=["SD-1"], wait=["w1"], settled=True)
+        self.assertIn("busy", str(no.exception))
+        self.assertNotIn("settled", self.tasks["1"]["wait"]["up"], "its lead stays up: the card keeps its Retry")
+        self.assertNotIn("settled", self.tasks["2"]["wait"]["up"])
 
     def test_wait_choice_or_settled_need_a_task(self):
         for kw in ({"wait": ["w1"]}, {"choice": ["a"]}, {"settled": True}):

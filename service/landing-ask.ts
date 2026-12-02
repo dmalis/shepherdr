@@ -7,7 +7,7 @@ import type { Task } from "../web/shared/types.ts";
 
 /** #883's follow-up: the task list's raw `landing_decision`, as the snapshot's Task.landed: the wait it was saved on and
  *  how it lands (its --land word, from shepherdr-task's saved answer: landing.ANSWERS' keys), else undefined */
-export const landedOf = (d: any): Task["landed"] => typeof d?.wait === "string" && d.wait && Object.hasOwn(LANDED, String(d.answer)) ? { wait: d.wait.slice(0, 64), how: LANDED[d.answer] } : undefined;
+export const landedOf = (d: any): Task["landed"] => typeof d?.wait === "string" && d.wait && typeof d.answer === "string" && Object.hasOwn(LANDED, d.answer) ? { wait: d.wait.slice(0, 64), how: LANDED[d.answer] } : undefined;
 const LANDED: Record<string, NonNullable<Task["landed"]>["how"]> = { merge: "merge", follow_up: "follow-up", fix: "fix", hold: "hold" };
 
 /** is the task list's raw `ask` a landing decision */
