@@ -1,4 +1,4 @@
-"""The pre-ready checks (dmalis/shepherdr#897): a repo's `.shepherdr/pre-ready` is the one list of the checks its pull
+"""The pre-ready checks (dmalis/shepherdr#897): a repo's `tools/pre-ready` is the one list of the checks its pull
 request must pass on GitHub anyway; ready runs it first (shepherdr_task/pre_ready.py) and refuses with its words, and
 check.yml runs the same file. Real programs run in scratch folders; nothing here touches GitHub or the install."""
 import home_guard  # noqa: F401  (first: a throwaway HOME)
@@ -210,7 +210,7 @@ class ThisRepo(unittest.TestCase):
     def test_check_yml_runs_the_list_and_keeps_no_copy_of_its_commands(self):
         with open(os.path.join(ROOT, ".github", "workflows", "check.yml")) as f:
             yml = f.read()
-        self.assertEqual(yml.count(".shepherdr/pre-ready"), 4)   # a comment and a command in each of the two jobs
+        self.assertEqual(yml.count("tools/pre-ready"), 4)   # a comment and a command in each of the two jobs
         for copy in ("test/ratchet.py --not-above", "bun web/first-screen.ts"):
             self.assertNotIn(copy, yml)
 
@@ -225,7 +225,7 @@ class TheRatchetOver(Scratch):
         ceiling = {"ceiling": {t: {"code": 10, "duplicated": 0} for t in ("mods/tasks", "service", "core", "web", "total")}}
         put(self.root, "test/ratchet.json", json.dumps(ceiling))
         put(self.root, "service/a.ts", "export const a = 1\n" * 3)
-        shutil.copytree(os.path.join(ROOT, ".shepherdr"), os.path.join(self.root, ".shepherdr"))
+        put(self.root, pre_ready.FILE, open(SCRIPT).read(), 0o755)
         for cmd in (["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"]):
             subprocess.run(["git", *cmd], cwd=self.root, check=True, capture_output=True)
 

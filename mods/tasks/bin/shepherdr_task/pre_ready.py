@@ -1,14 +1,14 @@
 """The repo's own pre-ready checks (dmalis/shepherdr#897): the checks its pull request must pass on GitHub anyway, run by
 ready first, so a failure is told to the agent while its task is still Working, never after the hand-in.
 
-A repo that has them keeps one executable, `.shepherdr/pre-ready`, which is the one list of those checks: ready runs it in
+A repo that has them keeps one executable, `tools/pre-ready`, which is the one list of those checks: ready runs it in
 the task's worktree with `--base <the base's newest>`, `--branch <the pull request's branch>` and `--title <its title>`; a
 non-zero exit refuses the hand-in with the end of what it printed. The repo's own workflow runs the same executable (an
 `--only <check>` for the part it runs in each job), so each command is written once. A repo without it is as it was."""
 import os
 import subprocess
 
-FILE = ".shepherdr/pre-ready"
+FILE = "tools/pre-ready"
 SHOWN = 60   # the lines of its output the refusal carries: the end, where a check says why
 
 

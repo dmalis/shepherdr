@@ -3,7 +3,7 @@
 runs this file first (mods/tasks/bin/shepherdr_task/pre_ready.py), so a failure is told to the agent before it hands in,
 and .github/workflows/check.yml runs it too, a job at a time (`--only <id>`): a command is written once, here.
 
-    .shepherdr/pre-ready [--base REF] [--branch BRANCH] [--title TITLE] [--only ID ...] [--no-prepare]
+    tools/pre-ready [--base REF] [--branch BRANCH] [--title TITLE] [--only ID ...] [--no-prepare]
 
 CHECKS: `run` is a command, `prepare` the commands that make the tree ready to check (the first screen's needs the built
 app: GitHub's build job has built it already, so it passes --no-prepare), `needs` the values a check cannot do without. In

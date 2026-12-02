@@ -258,7 +258,7 @@ without the entry the check is strict again.
 
 ### The pre-ready checks
 
-A repo that has them keeps one executable, `.shepherdr/pre-ready`: the list of the checks its pull request must pass on
+A repo that has them keeps one executable, `tools/pre-ready`: the list of the checks its pull request must pass on
 GitHub anyway. `shepherdr-task ready` runs it first, in the task's worktree, with `--base` (the base's newest),
 `--branch` and `--title` (the pull request's), and refuses with the end of what it printed when it exits non-zero:
 nothing is pushed, and no review round is spent on code that must change. A repo without the file is as it was.
@@ -267,7 +267,7 @@ nothing is pushed, and no review round is spent on code that must change. A repo
 This repo's list is the code-size ceiling not raised, the counts not above it (`python3 test/ratchet.py`) and the first
 screen's script under its budget (`bun web/first-screen.ts`, after a build the list makes itself). `check.yml` runs the same
 file, a job at a time (`--only <id>`, `--no-prepare` where the build job built already), so a command is written once, in
-`.shepherdr/pre-ready`'s `CHECKS`. `test/test_pre_ready.py` tests it. A check that compares with the base is skipped, and
+`tools/pre-ready`'s `CHECKS`. `test/test_pre_ready.py` tests it. A check that compares with the base is skipped, and
 said, where there is no base (a branch's first push).
 
 ### The supply chain's checks

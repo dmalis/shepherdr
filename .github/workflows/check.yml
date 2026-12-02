@@ -62,8 +62,8 @@ jobs:
           bun run build
       - name: the first screen's script stays under its budget, sent compressed (docs/design.md, Performance)
         # fork #163: web/first-screen.ts counts the page's module script and what it imports, not what comes later. The
-        # command is the pre-ready list's (.shepherdr/pre-ready), which `shepherdr-task ready` runs first (#897)
-        run: .shepherdr/pre-ready --only first-screen --no-prepare
+        # command is the pre-ready list's (tools/pre-ready), which `shepherdr-task ready` runs first (#897)
+        run: tools/pre-ready --only first-screen --no-prepare
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         # kept a week, so "Re-run failed jobs" days later still finds it; a re-run of this job replaces it
         with:
@@ -199,10 +199,10 @@ jobs:
           RATCHET_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           RATCHET_BRANCH: ${{ github.head_ref }}
           RATCHET_TITLE: ${{ github.event.pull_request.title }}
-        # the commands are the pre-ready list's (.shepherdr/pre-ready), which `shepherdr-task ready` runs first (#897):
+        # the commands are the pre-ready list's (tools/pre-ready), which `shepherdr-task ready` runs first (#897):
         # a pull request names its branch and title, which say whether it is the open layer's own; the run after a merge
         # doesn't. No base (a branch's first push): the checks that compare with one are skipped, the counts still run.
-        run: .shepherdr/pre-ready --only ratchet-ceiling --only ratchet-counts --no-prepare --base "$RATCHET_BASE" --branch "$RATCHET_BRANCH" --title "$RATCHET_TITLE"
+        run: tools/pre-ready --only ratchet-ceiling --only ratchet-counts --no-prepare --base "$RATCHET_BASE" --branch "$RATCHET_BRANCH" --title "$RATCHET_TITLE"
       - name: the flow check
         working-directory: test
         env:
