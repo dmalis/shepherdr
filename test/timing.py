@@ -1,0 +1,341 @@
+"""The core rebuild's timing harness (docs/specs/communication.md, Build order row 1): how fast Shepherdr reacts, so
+every later row can show it made things faster. Test fixtures only, on throwaway cores and services.
+
+    python3 test/timing.py bridge [--runs N]           the bridge measurement and the rule's verdict
+    python3 test/timing.py flows [FLOW ...] [--runs N]  the flows: p50 and p95 from a change to what the developer
+                                                        sees and to what the agent receives, idle reads, agent turns
+    ... --json FILE                                     also every sample, for a before-and-after
+
+The words: a *change* is what starts a flow (an answer saved, a prompt on an agent's screen, a task started); *seen* is
+the frame the real web app drew it in (timing_screen.ts), *on the socket* when the message carrying it reached a
+page's WebSocket; *received* is the
+moment the agent has it (a waiting command returned, or text typed into its terminal); an *idle read* is a program
+the service or the scheduler starts while nothing changes (each is a fresh process, on a linked machine a remote
+one); an *agent turn* is a message typed into an agent's terminal."""
+import argparse
+import glob
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.join(ROOT, "test")
+sys.path.insert(0, HERE)
+
+BRIDGE_LIMIT_MS = 250   # the rule: the bridge stays when its p95 from commit to render is within this
+
+
+# ---- figures --------------------------------------------------------------------------------------------------------
+
+def percentile(values, p):
+    """The nearest-rank percentile (the smallest value with at least p% of the values at or below it), or None."""
+    if not values:
+        return None
+    s = sorted(values)
+    return s[max(0, math.ceil(p / 100 * len(s)) - 1)]
+
+
+def summary(values):
+    """{n, p50, p95, max} of a list of milliseconds, rounded."""
+    r = lambda v: None if v is None else round(v, 1)  # noqa: E731
+    return {"n": len(values), "p50": r(percentile(values, 50)), "p95": r(percentile(values, 95)),
+            "max": r(max(values) if values else None)}
+
+
+def bridge_verdict(p95):
+    return "the bridge stays" if p95 <= BRIDGE_LIMIT_MS else "the service reads directly with bun:sqlite"
+
+
+# ---- the bridge measurement -----------------------------------------------------------------------------------------
+
+def chrome():
+    """A Chrome to draw the page: $SHEPHERDR_TEST_CHROME, agent-browser's, or one on PATH."""
+    if os.environ.get("SHEPHERDR_TEST_CHROME"):
+        return os.environ["SHEPHERDR_TEST_CHROME"]
+    import throwaway
+    found = sorted(glob.glob(os.path.join(throwaway.real_home(), ".agent-browser", "browsers", "chrome-*", "chrome")))
+    if found:
+        return found[-1]
+    for name in ("google-chrome", "chromium", "chromium-browser"):
+        if shutil.which(name):
+            return shutil.which(name)
+    return None
+
+
+WAYS = ("bridge", "compiled", "lean", "direct")
+
+
+def package_copy(d, compiled):
+    """shepherdr-task's package copied without any bytecode (this checkout's tests may have left some), as installed:
+    the installed one keeps none (sys.dont_write_bytecode). `compiled`: with its bytecode made first. -> its folder."""
+    import compileall
+    to = os.path.join(d, "tasks")
+    shutil.copytree(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task"), os.path.join(to, "shepherdr_task"),
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    if compiled:
+        compileall.compile_dir(to, quiet=1)
+    return to
+
+
+def bridge(way, runs=40, tasks=100):
+    """One way of reading the conversation store, measured from the commit to the page's render (timing_bridge.ts
+    says each way). -> a list of runs, each {n, way, committed, woken, read, sent, rendered} in ms since the epoch."""
+    import timing_store
+    d = tempfile.mkdtemp(prefix="timing-bridge-")
+    try:
+        db = os.path.join(d, "day.db")
+        timing_store.make(db, tasks)
+        env = dict(os.environ)
+        if way in ("bridge", "compiled"):
+            env["TIMING_TASK_BIN"] = package_copy(d, compiled=way == "compiled")
+        out = subprocess.run(["bun", os.path.join(HERE, "timing_bridge.ts"), db, chrome(), d, "--runs", str(runs), "--way", way],
+                             cwd=ROOT, env=env, capture_output=True, text=True, timeout=120 + runs * 10)
+        if out.returncode != 0:
+            raise RuntimeError(f"the bridge measurement failed: {(out.stderr or out.stdout)[-1500:]}")
+        return [r for r in map(json.loads, out.stdout.splitlines()) if "n" in r]
+    finally:
+        shutil.rmtree(d, True)
+
+
+def bridge_report(runs=40):
+    """Each way's steps and its whole path, and the rule's verdict on the bridge's. -> a dict for the report."""
+    out, loads = {}, [os.getloadavg()[0]]
+    for way in WAYS:
+        rs = bridge(way, runs)
+        loads.append(os.getloadavg()[0])
+        out[way] = {
+            "commit to wake": summary([r["woken"] - r["committed"] for r in rs]),
+            "wake to read": summary([r["read"] - r["woken"] for r in rs]),
+            "read to patch sent": summary([r["sent"] - r["read"] for r in rs]),
+            "patch sent to render": summary([r["rendered"] - r["sent"] for r in rs]),
+            "commit to render": summary([r["rendered"] - r["committed"] for r in rs]),
+            "samples": rs,
+        }
+    out["machine"] = os.uname().machine
+    out["load"] = {"min": round(min(loads), 1), "max": round(max(loads), 1)}   # 1-minute, before and after each way
+    out["on this machine"] = bridge_verdict(out["bridge"]["commit to render"]["p95"])
+    return out
+
+
+def print_bridge(rep):
+    print("The bridge measurement: commit to render, ms (p50 / p95 / max)")
+    for way in WAYS:
+        print(f"  {way}:")
+        for step, s in rep[way].items():
+            if step != "samples":
+                print(f"    {step:22} {s['p50']:>8} {s['p95']:>8} {s['max']:>8}   n={s['n']}")
+    print(f"The rule on this machine's numbers (p95 within {BRIDGE_LIMIT_MS} ms or not): {rep['on this machine']}. "
+          f"It decides only when run on the machine that serves the web app. Load {rep['load']['min']} to "
+          f"{rep['load']['max']} on {os.cpu_count()} cores.")
+
+
+# ---- the flows ------------------------------------------------------------------------------------------------------
+
+def flows_report(names, runs=10, idle_s=60, big=True, say=print):
+    """Each flow `runs` times on one rig, then the idle count; with `big`, the big-list fixture loaded, the idle
+    count, and the task start, answer, reconnect and restart again. Every sample keeps the machine's 1-minute load
+    average as it ended ("load"): a busy machine's spread is not Shepherdr's.
+    -> {"flows": {name: {figure: summary, "samples": [...]}}, "idle": ..., "big": ..., "cores": n}."""
+    import time
+    import timing_flows as tf
+    out = {"flows": {}, "runs": runs, "cores": os.cpu_count()}
+    raw = {}
+    with tf.Rig() as rig:
+        for name in names:
+            if name in tf.NEEDS:
+                rig.settings(tf.NEEDS[name])
+                time.sleep(tf.SETTLE_S)   # the change's own news to the Assistant settles first
+            raw[("flows", name)] = run_flow(tf.FLOWS[name], rig, runs, 0, lambda n, got: say(f"  {name} {n}/{runs}: {got}"))
+            if name in tf.NEEDS:
+                rig.settings({})
+                time.sleep(tf.SETTLE_S)
+        say("  idle ...")
+        out["idle"] = tf.idle(rig, idle_s)
+        if big:
+            size = tf.big_list(rig)
+            say(f"  big list: {size} bytes")
+            time.sleep(tf.SETTLE_S)
+            out["big"] = {"list bytes": size, "tasks": tf.BIG_TASKS, "idle": tf.idle(rig, idle_s), "flows": {}}
+            for name in ("task start", "answer", "reconnect", "restart"):
+                raw[("big", name)] = run_flow(tf.FLOWS[name], rig, runs, 100,
+                                              lambda n, got: say(f"  big list, {name} {n}/{runs}: {got}"))
+        log = rig.log()
+    counted([samples for samples, _ in raw.values()], log)
+    for (where, name), (samples, failed) in raw.items():
+        got = figures(samples, failed, tf.LIMIT_S * 1000, tf.LIMITS.get(name))
+        (out["flows"] if where == "flows" else out["big"]["flows"])[name] = got
+    return out
+
+
+def run_flow(flow, rig, runs, first, said):
+    """One flow `runs` times -> (its samples, the failures named). A failed attempt stays a sample: what it measured
+    before it failed (timing_flows.FlowFailed's), every other figure the flow's samples have as None, so the attempt
+    counts as the slowest in each percentile (figures) and is never dropped. A setup that failed before the change
+    (any other error) timed nothing: it is named in the failures and counted apart ("setup failed")."""
+    import timing_flows as tf
+    samples, failed = [], []
+    for n in range(runs):
+        try:
+            got = flow(rig, first + n)
+        except Exception as e:
+            if not isinstance(e, tf.FlowFailed):    # before its change: nothing was timed, so nothing to count
+                failed.append(f"setup failed: {str(e)[-400:]}")
+                said(n + 1, failed[-1])
+                continue
+            failed.append(f"failed: {str(e)[-400:]}")
+            got = dict(e.got or {}, failed=True)
+        got["load"] = round(os.getloadavg()[0], 1)
+        samples.append(got)
+        said(n + 1, failed[-1] if got.get("failed") else got)
+    keys = {k for x in samples for k in x if k not in ("failed", "load")}
+    for x in samples:
+        if x.pop("failed", None):
+            for k in keys:
+                x.setdefault(k, None)
+    return samples, failed
+
+
+def counted(runs, log):
+    """Every sample's turns (timing_flows.Rig.settle's what-to-count), of every flow at once, counted from the whole
+    run's agent log: a turn that came late still goes to the flow that caused it, and to one sample only."""
+    import timing_flows as tf
+    marked = [x for samples in runs for x in samples if isinstance(x.get("turns"), dict)]
+    for x, k in zip(marked, tf.turns_each(log, [x["turns"] for x in marked])):
+        x["turns"] = k
+    return runs
+
+
+def figures(samples, failed, limit_ms=None, limits=None):
+    """A flow's samples summed up: p50/p95/max of each timed figure over every attempt, the rest counted, the load's
+    range. An attempt whose figure never came (None: not within the limit) is the slowest; a percentile that lands on
+    one is a lower bound, ">limit", never dropped so the ones that came look faster."""
+    out = {"samples": samples, "failed": failed}
+    setup = sum(1 for f in failed if f.startswith("setup failed"))
+    if setup:
+        out["setup failed"] = setup
+    keys = [k for s in samples for k in s]
+    for k in dict.fromkeys(keys):
+        vals = [s.get(k) for s in samples]
+        if k == "turns":
+            nums = [v for v in vals if v is not None]
+            out[k] = {"total": sum(nums), "per run": round(sum(nums) / len(nums), 2) if nums else None}
+        elif k == "load":
+            nums = [v for v in vals if v is not None]
+            out[k] = {"min": min(nums), "max": max(nums)} if nums else None
+        elif k.endswith(" chars"):      # a size, not a wait: the ones measured
+            nums = [v for v in vals if v is not None]
+            out[k] = ({"n": len(nums), "p50": percentile(nums, 50), "p95": percentile(nums, 95)} if nums
+                      else {"n": 0, "no sample": True})
+        elif any(isinstance(v, bool) for v in vals):
+            out[k] = {"yes": sum(1 for v in vals if v), "of": len(vals)}
+            if any(v is None for v in vals):
+                out[k]["never"] = sum(1 for v in vals if v is None)
+        elif any(isinstance(v, str) for v in vals):
+            out[k] = sorted({v for v in vals if v is not None})
+        else:
+            out[k] = timed(vals, (limits or {}).get(k, limit_ms))
+    return out
+
+
+def timed(vals, limit_ms):
+    """{n, p50, p95, max, never} over every attempt, a None one counted as over the limit; {n: 0, "no sample"} when
+    no attempt reached it (never a percentile of nothing)."""
+    if not vals:
+        return {"n": 0, "no sample": True}
+    over = f">{int(limit_ms)}" if limit_ms else ">limit"
+    ranked = [math.inf if v is None else v for v in vals]
+    show = lambda v: None if v is None else over if v == math.inf else round(v, 1)  # noqa: E731
+    return {"n": len(vals), "p50": show(percentile(ranked, 50)), "p95": show(percentile(ranked, 95)),
+            "max": show(max(ranked) if ranked else None), "never": sum(1 for v in vals if v is None)}
+
+
+def per_hour(idle):
+    """An idle count per hour: programs started (in all, and the five most), page bytes, agent turns."""
+    k = 3600 / idle["seconds"]
+    progs = sorted(idle["programs"].items(), key=lambda x: -x[1])
+    started_by = lambda p: max((idle.get("from") or {}).get(p, {"?": 0}).items(), key=lambda x: x[1])[0]  # noqa: E731
+    out = {"programs": round(sum(idle["programs"].values()) * k), "bytes": round(idle["bytes"] * k),
+           "turns": round(idle["turns"] * k), "most": [(p, round(c * k), f"mostly from {started_by(p)}") for p, c in progs[:5]]}
+    if idle.get("messages"):   # the page's: {type: [messages, bytes]} per hour
+        out["messages"] = {t: [round(n * k), round(b * k)] for t, (n, b) in idle["messages"].items()}
+    return out
+
+
+def line(v):
+    """A figure's p50 / p95 / max and its count (a size has no max)."""
+    if v.get("no sample"):
+        return f"{'no sample':>29}   n=0"
+    return (f"{v['p50']!s:>9} {v['p95']!s:>9} {v.get('max', '')!s:>9}   n={v['n']}"
+            + (f" never={v['never']}" if v.get("never") else ""))
+
+
+def print_flows(rep):
+    print(f"The flows, ms from the change (p50 / p95 / max; never: didn't come within the limit), {rep['runs']} runs each; "
+          f"load: the 1-minute load average as each sample ended, on {rep.get('cores')} cores")
+    for name, f in rep["flows"].items():
+        timed_out = [x for x in f["failed"] if not x.startswith("setup failed")]
+        print(f"  {name}:" + (f"   {len(timed_out)} failed after the change (the slowest): {timed_out[0]}" if timed_out else "")
+              + (f"   {f['setup failed']} setup failed, not counted: {f['failed'][0]}" if f.get("setup failed") else ""))
+        for k, v in f.items():
+            if k in ("samples", "failed", "setup failed"):
+                continue
+            if "p50" in v or v.get("no sample"):
+                print(f"    {k:18} {line(v)}")
+            else:
+                print(f"    {k:18} {v}")
+    for label, idle in (("idle", rep.get("idle")), ("idle, big list", (rep.get("big") or {}).get("idle"))):
+        if idle:
+            for case, c in idle.items():
+                print(f"  {label}, {case}: per hour {per_hour(c)}")
+    if rep.get("big"):
+        print(f"  big list ({rep['big']['tasks']} tasks, {rep['big']['list bytes']} bytes):")
+        for name, f in rep["big"]["flows"].items():
+            for k, v in f.items():
+                if isinstance(v, dict) and ("p50" in v or v.get("no sample")):
+                    print(f"    {name}, {k:14} {line(v)}")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="timing.py", description=__doc__.split("\n\n")[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("bridge", help="the bridge measurement")
+    b.add_argument("--runs", type=int, default=40)
+    b.add_argument("--json")
+    f = sub.add_parser("flows", help="the flows on a throwaway service (with your real HOME, as test/throwaway.py)")
+    f.add_argument("names", nargs="*", help="which flows (all by default)")
+    f.add_argument("--runs", type=int, default=10)
+    f.add_argument("--idle", type=int, default=60, help="seconds of each idle count")
+    f.add_argument("--no-big", action="store_true", help="without the big-list fixture's runs")
+    f.add_argument("--json")
+    a = p.parse_args(argv)
+    if a.cmd == "flows":
+        import timing_flows
+        names = [n.replace("-", " ") for n in a.names] or list(timing_flows.FLOWS)
+        unknown = [n for n in names if n not in timing_flows.FLOWS]
+        if unknown:
+            print(f"No flow {unknown}: {list(timing_flows.FLOWS)}", file=sys.stderr)
+            return 1
+        rep = flows_report(names, a.runs, a.idle, not a.no_big, say=lambda s: print(s, flush=True))
+        if a.json:     # first: a report that can't print is still kept
+            with open(a.json, "w") as out:
+                json.dump(rep, out, indent=1)
+        print_flows(rep)
+        return 0
+    if a.cmd == "bridge":
+        if not chrome():
+            print("No headless Chrome: set SHEPHERDR_TEST_CHROME", file=sys.stderr)
+            return 1
+        rep = bridge_report(a.runs)
+        print_bridge(rep)
+        if a.json:
+            with open(a.json, "w") as f:
+                json.dump(rep, f, indent=1)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

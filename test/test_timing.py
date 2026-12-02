@@ -1,0 +1,328 @@
+"""The core rebuild's baseline harness (test/timing.py, test/timing_store.py, test/timing_bridge.ts;
+docs/specs/communication.md, Build order row 1): what a later row gets when it reruns it.
+
+- its figures: p50 and p95 by nearest rank, the verdict of the bridge rule at 250 ms;
+- the scratch conversation store: one commit is one change a reader finds once, as it is now, after its cursor;
+- the bridge measurement end to end, on a real headless Chrome (skipped without one): every run has its commit, wake,
+  read, patch and render, in that order."""
+import home_guard  # noqa: F401  (first: a throwaway HOME, the agent's own terminal dropped)
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import timing
+import timing_store
+import timing_agent
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class Figures(unittest.TestCase):
+    def test_nearest_rank_percentiles(self):
+        values = list(range(1, 101))          # 1..100
+        self.assertEqual(timing.percentile(values, 50), 50)
+        self.assertEqual(timing.percentile(values, 95), 95)
+        self.assertEqual(timing.percentile([7], 95), 7)
+        self.assertEqual(timing.percentile([30, 10, 20], 50), 20)
+        self.assertIsNone(timing.percentile([], 50))
+
+    def test_the_bridge_rule(self):
+        self.assertEqual(timing.bridge_verdict(250), "the bridge stays")
+        self.assertEqual(timing.bridge_verdict(251), "the service reads directly with bun:sqlite")
+
+    def test_an_idle_count_per_hour(self):
+        idle = {"seconds": 60, "bytes": 1000, "turns": 0, "programs": {"ps": 3, "git status": 1},
+                "from": {"ps": {"python3 shepherdr-task": 2, "bun": 1}, "git status": {"bun": 1}}}
+        self.assertEqual(timing.per_hour(idle), {"programs": 240, "bytes": 60000, "turns": 0, "most": [
+            ("ps", 180, "mostly from python3 shepherdr-task"), ("git status", 60, "mostly from bun")]})
+
+    def test_a_flows_samples_summed_up(self):
+        samples = [{"seen": 100, "received": None, "current": False, "turns": 1, "load": 4.0},
+                   {"seen": 300, "received": 50, "current": True, "turns": 2, "load": 21.5}]
+        f = timing.figures(samples, ["failed: one"], limit_ms=150_000)
+        self.assertEqual(f["seen"], {"n": 2, "p50": 100, "p95": 300, "max": 300, "never": 0})
+        # the attempt that never came is the slowest: p95 lands on it, so it's "over the limit", not the 50 ms
+        self.assertEqual(f["received"], {"n": 2, "p50": 50, "p95": ">150000", "max": ">150000", "never": 1})
+        self.assertEqual(f["current"], {"yes": 1, "of": 2})
+        self.assertEqual(f["turns"], {"total": 3, "per run": 1.5})
+        self.assertEqual(f["load"], {"min": 4.0, "max": 21.5})
+        self.assertEqual(f["failed"], ["failed: one"])
+
+    def test_nine_deliveries_and_one_timeout_put_p95_over_the_limit(self):
+        samples = [{"received": 1000.0 * (i + 1)} for i in range(9)] + [{"received": None}]
+        f = timing.figures(samples, [], limit_ms=150_000)
+        self.assertEqual(f["received"]["p50"], 5000)
+        self.assertEqual(f["received"]["p95"], ">150000")
+        self.assertEqual(f["received"]["never"], 1)
+
+    def test_a_figure_that_never_came_is_a_timing_not_a_count(self):
+        f = timing.figures([{"received": None, "current": True}, {"received": None, "current": None}], [], limit_ms=60_000)
+        self.assertEqual(f["received"], {"n": 2, "p50": ">60000", "p95": ">60000", "max": ">60000", "never": 2})
+        self.assertEqual(f["current"], {"yes": 1, "of": 2, "never": 1})
+
+
+class Report(unittest.TestCase):
+    def test_a_report_with_a_size_a_count_and_a_timeout_prints(self):
+        import contextlib
+        import io
+        samples = [{"seen": 10.0, "prompt chars": 3005, "current": True, "turns": 2, "load": 1.0},
+                   {"seen": None, "prompt chars": None, "current": False, "turns": 1, "load": 1.2}]
+        rep = {"runs": 2, "cores": 4, "flows": {"review": timing.figures(samples, ["failed: x"], 1000)}}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            timing.print_flows(rep)
+        self.assertIn("prompt chars", out.getvalue())
+        self.assertIn(">1000", out.getvalue())
+
+
+class StandInAgent(unittest.TestCase):
+    """What the stand-in counts as one agent turn: one message typed in, as hc send types it."""
+
+    def test_a_pasted_message_of_many_lines_is_one_message(self):
+        typed = b"\x1b[200~<shepherdr-setting>\r- Review: off\r- Merge: ask\x1b[201~\r"
+        self.assertEqual(timing_agent.message(typed), ("<shepherdr-setting>\n- Review: off\n- Merge: ask", b""))
+
+    def test_a_paste_not_yet_ended_is_no_message(self):
+        typed = b"\x1b[200~first line\rsecond"
+        self.assertEqual(timing_agent.message(typed), (None, typed))
+
+    def test_its_answer_is_read_as_a_reviewers_own(self):
+        """Shepherdr's reader of a reviewer's log (review_log.first_answer) takes the stand-in's answer, whole."""
+        sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+        from shepherdr_task import review_log
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": d}):
+            s = timing_agent.Session()
+        s.user("Review round 1 (launch r-1a2b): read the diff")
+        verdict = "Must fix:\n- **Blocker.** timing mark 7\n\nVerdict: must fix"
+        s.answer(verdict)
+        with open(os.path.join(d, "sessions", f"{os.getpid()}.json")) as f:
+            self.assertEqual(json.load(f)["sessionId"], s.sid)
+        self.assertEqual(review_log.first_answer(s.path, "r-1a2b"), (verdict, None))
+        self.assertEqual(review_log.first_answer(s.path, "r-other"), (None, "not this launch"))
+
+    def test_two_messages_come_one_at_a_time(self):
+        msg, rest = timing_agent.message(b"Hello\r\x1b[200~News\x1b[201~\r")
+        self.assertEqual(msg, "Hello")
+        self.assertEqual(timing_agent.message(rest), ("News", b""))
+
+
+class AgentTurns(unittest.TestCase):
+    """What counts as an agent turn: a start with a brief (its first turn), and each message typed in. A look at the
+    agent program outside a terminal (`claude --help`) and a start with no brief are none."""
+
+    def test_a_brief_and_each_message_are_turns(self):
+        import timing_flows
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        events = [{"ev": "start", "at": 10, "term": "w1", "argv": ["--model", "x", "Your task: one"]},
+                  {"ev": "start", "at": 11, "term": "pid42", "argv": ["--help"]},
+                  {"ev": "start", "at": 12, "term": "a1", "argv": []},
+                  {"ev": "input", "at": 20, "term": "a1", "text": "news"},
+                  {"ev": "input", "at": 99, "term": "w1", "text": "later"}]
+        with open(os.path.join(d, "w1.jsonl"), "w") as f:
+            f.writelines(json.dumps(e) + "\n" for e in events)
+        rig = timing_flows.Rig.__new__(timing_flows.Rig)
+        rig.logs = d
+        self.assertEqual(rig.turns(0, 50), 2)
+
+    def test_a_late_turn_goes_once_to_the_flow_that_caused_it(self):
+        """Flow A (task T-1) and then flow B (task T-12): A's news comes late, while B runs; B's own comes after its
+        end. Each counts its own, once, whatever the time."""
+        from timing_flows import turns_of
+        log = [{"ev": "start", "at": 10, "term": "w1", "argv": ["Your task T-1: one"]},
+               {"ev": "start", "at": 100, "term": "w2", "argv": ["Your task T-12: two"]},
+               {"ev": "input", "at": 120, "term": "a1", "text": "<news> T-12 started"},
+               {"ev": "input", "at": 150, "term": "a1", "text": "<news> T-1 asks: which colour?"},   # A's, late
+               {"ev": "input", "at": 160, "term": "w1", "text": "an answer"},                       # A's worker
+               {"ev": "start", "at": 170, "term": "r2", "argv": ["Review round 1 of T-12"]},      # B's reviewer
+               {"ev": "input", "at": 900, "term": "a1", "text": "<news> T-12's reviewer ended"}]  # B's, after it ended
+        a = {"after": 10, "about": ["T-1", "One"], "terms": ["w1"], "quiet": 100}
+        b = {"after": 100, "about": ["T-12", "Two"], "terms": ["w2"], "quiet": 200}
+        self.assertEqual(turns_of(log, a), 3)   # its brief, its late news, its worker's message
+        self.assertEqual(turns_of(log, b), 4)   # its brief, its news, its reviewer's brief, its late news
+
+    def test_a_flow_with_no_task_counts_its_own_window(self):
+        from timing_flows import turns_of
+        log = [{"ev": "input", "at": 5, "term": "a1", "text": "before"},
+               {"ev": "input", "at": 20, "term": "a1", "text": "a restart's news"},
+               {"ev": "input", "at": 60, "term": "a1", "text": "after it went quiet"}]
+        self.assertEqual(turns_of(log, {"after": 10, "about": [], "terms": [], "quiet": 50}), 1)
+
+
+    def test_each_settings_notice_counts_once_for_the_change_it_tells(self):
+        """Proof off, on, off: each change is told once (the notice names its value), and a notice is counted for one
+        change only, the latest one it can belong to."""
+        from timing_flows import turns_each
+        told = lambda at, v: {"ev": "input", "at": at, "term": "a1",  # noqa: E731
+                              "text": f'<shepherdr-setting name="proof" value="{v}" scope="everywhere">Proof is now {v}'}
+        log = [told(20, "off"), told(120, "on"), told(220, "off")]
+        flows = [{"after": a, "about": [f'name="proof" value="{v}"'], "terms": [], "quiet": a + 50}
+                 for a, v in ((10, "off"), (100, "on"), (200, "off"))]
+        self.assertEqual(turns_each(log, flows), [1, 1, 1])
+
+    def test_a_notice_counts_only_in_the_terminal_it_was_sent_to(self):
+        """A settings notice goes to the Assistant: the same words typed in another agent are not that change's turn."""
+        from timing_flows import turns_of
+        log = [{"ev": "input", "at": 20, "term": "a1", "text": '<shepherdr-setting name="proof" value="off">'},
+               {"ev": "input", "at": 30, "term": "w9", "text": 'quoting name="proof" value="off"'}]
+        flow = {"after": 10, "about": ['name="proof" value="off"'], "terms": [], "to": ["a1"], "quiet": 60}
+        self.assertEqual(turns_of(log, flow), 1)
+
+    def test_a_turn_two_flows_could_claim_goes_to_the_later_one(self):
+        from timing_flows import turns_each
+        log = [{"ev": "input", "at": 20, "term": "a1", "text": "Proof changed"},
+               {"ev": "input", "at": 220, "term": "a1", "text": "Proof changed"}]
+        flows = [{"after": a, "about": ["Proof"], "terms": [], "quiet": a + 50} for a in (10, 200)]
+        self.assertEqual(turns_each(log, flows), [1, 1])
+
+
+class FailedAttempts(unittest.TestCase):
+    """A flow that raises keeps its attempt: what it measured, the rest never came, the slowest in each percentile."""
+
+    def test_nine_deliveries_and_one_raised_failure_put_p95_over_the_limit(self):
+        import timing_flows
+
+        def flow(rig, n):
+            if n == 9:
+                raise timing_flows.FlowFailed("the verdict never came", {"seen": 50.0, "received": None})
+            return {"seen": 40.0 + n, "received": 100.0 + n, "turns": 1}
+        samples, failed = timing.run_flow(flow, None, 10, 0, lambda n, got: None)
+        f = timing.figures(samples, failed, limit_ms=150_000)
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(f["received"], {"n": 10, "p50": 104, "p95": ">150000", "max": ">150000", "never": 1})
+        self.assertEqual(f["seen"]["n"], 10)
+        self.assertEqual(f["seen"]["never"], 0)       # what it had measured stays
+
+    def test_a_flow_that_fails_after_its_change_is_never_for_every_figure(self):
+        import timing_flows
+
+        def flow(rig, n):
+            if n == 0:
+                raise timing_flows.FlowFailed("the config action failed", {})
+            return {"seen": 10.0, "current": True}
+        samples, failed = timing.run_flow(flow, None, 2, 0, lambda n, got: None)
+        f = timing.figures(samples, failed, limit_ms=1000)
+        self.assertEqual(f["seen"], {"n": 2, "p50": 10.0, "p95": ">1000", "max": ">1000", "never": 1})
+        self.assertEqual(f["current"], {"yes": 1, "of": 2, "never": 1})
+
+    def test_a_setup_failure_is_counted_apart_never_as_a_timeout(self):
+        def flow(rig, n):
+            if n == 0:
+                raise RuntimeError("the rig broke before the change")
+            return {"seen": 10.0}
+        samples, failed = timing.run_flow(flow, None, 2, 0, lambda n, got: None)
+        f = timing.figures(samples, failed, limit_ms=1000)
+        self.assertEqual(f["seen"], {"n": 1, "p50": 10.0, "p95": 10.0, "max": 10.0, "never": 0})
+        self.assertEqual(f["setup failed"], 1)
+
+    def test_a_figure_that_was_watched_for_less_shows_its_own_deadline(self):
+        samples = [{"result woken": 20.0, "seen": 5.0}, {"result woken": None, "seen": None}]
+        f = timing.figures(samples, [], limit_ms=150_000, limits={"result woken": 90_000})
+        self.assertEqual(f["result woken"]["p95"], ">90000")
+        self.assertEqual(f["seen"]["p95"], ">150000")
+
+
+class NoSample(unittest.TestCase):
+    def test_a_figure_no_attempt_measured_says_no_sample(self):
+        f = timing.figures([], ["setup failed: x", "setup failed: y"], limit_ms=1000)
+        self.assertEqual(f, {"samples": [], "failed": ["setup failed: x", "setup failed: y"], "setup failed": 2})
+        self.assertEqual(timing.timed([], 1000), {"n": 0, "no sample": True})
+        self.assertEqual(timing.figures([{"prompt chars": None}], [])["prompt chars"], {"n": 0, "no sample": True})
+        self.assertIn("no sample", timing.line({"n": 0, "no sample": True}))
+
+
+class ScratchStore(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.db = os.path.join(self.dir, "day.db")
+        self.counts = timing_store.make(self.db, tasks=5)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, True)
+
+    def test_a_day_of_records_and_a_week_of_log(self):
+        self.assertEqual(self.counts["conversations"], 5 * timing_store.CONVERSATIONS_PER_TASK)
+        self.assertEqual(self.counts["envelopes"], 5 * timing_store.CONVERSATIONS_PER_TASK * timing_store.MESSAGES_PER_CONVERSATION)
+        self.assertGreater(self.counts["changes"], timing_store.LOG_DAYS * self.counts["envelopes"])
+
+    def test_one_commit_is_read_once_after_the_cursor(self):
+        cursor = timing_store.last_seq(self.db)
+        w = timing_store.connect(self.db)
+        conv = timing_store.commit(w, 0)
+        r = timing_store.connect(self.db, readonly=True)
+        got = timing_store.read(r, cursor)
+        self.assertEqual([c["id"] for c in got["conversations"]], [conv])
+        self.assertEqual(got["conversations"][0]["revision"], 2)
+        answer = got["conversations"][0]["envelopes"][-1]
+        self.assertEqual((answer["kind"], answer["marks"]), ("answer", [{"recipient": "worker", "state": "pending"}]))
+        self.assertEqual(timing_store.read(r, got["seq"]), {"seq": got["seq"], "conversations": []})
+
+    def test_a_burst_on_one_conversation_is_one_reread(self):
+        cursor = timing_store.last_seq(self.db)
+        w = timing_store.connect(self.db)
+        convs = {timing_store.commit(w, 0) for _ in range(3)}   # the same open conversation three times
+        got = timing_store.read(timing_store.connect(self.db, readonly=True), cursor)
+        self.assertEqual(len(convs), 1)
+        self.assertEqual(len(got["conversations"]), 1)
+        self.assertEqual(got["conversations"][0]["revision"], 4)
+
+    def test_the_bridges_package_has_bytecode_only_when_compiled(self):
+        def pyc(folder):
+            return [f for _, _, fs in os.walk(folder) for f in fs if f.endswith(".pyc")]
+        as_installed = timing.package_copy(os.path.join(self.dir, "a"), compiled=False)
+        compiled = timing.package_copy(os.path.join(self.dir, "b"), compiled=True)
+        self.assertTrue(os.path.isfile(os.path.join(as_installed, "shepherdr_task", "cli.py")))
+        self.assertEqual(pyc(as_installed), [])
+        self.assertIn("cli", " ".join(pyc(compiled)))
+
+    def test_the_bridge_command_reads_as_a_fresh_shepherdr_task(self):
+        cursor = timing_store.last_seq(self.db)
+        conv = timing_store.commit(timing_store.connect(self.db), 1)
+        out = subprocess.run(["python3", os.path.join(ROOT, "test", "timing_store.py"), "read", self.db, str(cursor), "--as-task"],
+                             capture_output=True, text=True, timeout=60, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual([c["id"] for c in json.loads(out.stdout)["conversations"]], [conv])
+
+
+@unittest.skipUnless(timing.chrome(), "no headless Chrome here (SHEPHERDR_TEST_CHROME)")
+class BridgeEndToEnd(unittest.TestCase):
+    def test_every_run_has_each_step_in_order(self):
+        for way in ("direct", "bridge"):
+            with self.subTest(way=way):
+                runs = timing.bridge(way, runs=3, tasks=5)
+                self.assertEqual(len(runs), 3)
+                for r in runs:
+                    self.assertLessEqual(r["committed"], r["woken"] + 1)   # the clocks are ms apart: Python's and Bun's
+                    self.assertLessEqual(r["woken"], r["read"])
+                    self.assertLessEqual(r["read"], r["sent"])
+                    self.assertLess(r["sent"], r["rendered"])
+
+
+@unittest.skipUnless(os.environ.get("SHEPHERDR_REAL_CORE") == "1", "a real throwaway core and service: SHEPHERDR_REAL_CORE=1")
+class FlowsOnARealService(unittest.TestCase):
+    """The rig end to end, once: a task started from the page's action reaches its stand-in worker and the page;
+    a dropped page that opens again gets a snapshot."""
+
+    def test_a_task_start_and_a_reconnect_are_timed(self):
+        import timing_flows
+        timing_flows.SETTLE_S = 1
+        with timing_flows.Rig() as rig:
+            got = timing_flows.task_start(rig, 0)
+            self.assertGreater(got["received"], 0)
+            self.assertGreaterEqual(got["seen"], got["on the socket"])   # drawn after it came
+            self.assertGreaterEqual(got["turns"], 1)                     # the worker's brief is a turn
+            again = timing_flows.reconnect(rig, 0)
+            self.assertIsNotNone(again["on the socket"])
+            self.assertIsNotNone(again["current on the socket"])
+
+
+if __name__ == "__main__":
+    unittest.main()

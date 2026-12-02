@@ -1895,7 +1895,7 @@ P and slices 1 to 15.
 
 | Row (its layer) | What it builds | Tasks, slices and module steps | Proof |
 |---|---|---|---|
-| 1 (layer 1) | **Baseline.** A throwaway timing harness for an answer, a prompt, a task start, a review, a check, a settings change and a reconnect. Test fixtures only. Also the bridge measurement: how the service will read the conversation store ([the rule](#the-conversation-store-sqlite-for-one-aggregate-only)) | — | Before numbers, p50 and p95, for each flow, with idle reads and agent turns counted. The bridge path's p95 from commit to render, with the rule's verdict written down: the bridge stays (within 250 ms) or the service reads directly with `bun:sqlite` (over it) |
+| 1 (layer 1) | **Baseline.** A throwaway timing harness for an answer, a prompt, a task start, a review, a check, a settings change and a reconnect. Test fixtures only. Also the bridge measurement: how the service will read the conversation store ([the rule](#the-conversation-store-sqlite-for-one-aggregate-only)) | — | Before numbers, p50 and p95, for each flow, with idle reads and agent turns counted. The bridge path's p95 from commit to render, with the rule's verdict written down: the bridge stays (within 250 ms) or the service reads directly with `bun:sqlite` (over it). The numbers: [The baseline (row 1)](#the-baseline-row-1) |
 | 2 (layer 2) | **The contract.** The eight acts, the schemas, role profiles, transitions and fixtures, read by Python and TypeScript; AsyncAPI describes the interface; the generated enums | A; slice 1 | Python and Bun give the same answer on every fixture. A new role uses an existing act and can't grant itself the owner's authority |
 | 3 (layer 3) | **Prepare the modules.** Needs' rule read-only, then its early readers: counts, the task card's visibility, push and Glance. Not the question tray, voice or Radar: they move in row 8, at settlement's cutover, once every open question has a record of its own. Then (decision 7: upstream syncing stopped, this row goes ahead): split the shared engine files, then Effective settings' read declaration. The Start gate's start intent follows the split | Needs step 1, and step 2 up to push and Glance; deep-modules.md's "split first" with the two port files; Effective settings slices 1 to 3; the Start gate's slice 1 | Today's behaviour and saved schedules pass. Each effective value names its source on the page (`setting get` is proven in row 13). Needs' counts differ from today's only by named fixes. The tray still pins every unanswered question card and typed ask. Add for later starts nothing, and its row says "Not started" and who added it; Start adds and starts in one write |
 | 4 (layer 6) | **Agent state.** herdr-core's watch, snapshot and prompt observations, normalized; each harness adapter's declared signals | B and C; slice 2 | On Claude Code, Codex, pi and opencode: each one's supported signals recorded. Prompt-to-screen and exit-to-observer latency against row 1. A missed event forced, and recovered from the snapshot |
@@ -1909,6 +1909,138 @@ P and slices 1 to 15.
 | 12 (layer 16) | **Other machines, then asks between projects.** herdr-core's links, with receiver-opened catch-up where only that direction works | N; slices 12 and 14 | Two throwaway cores converge after an outage, with one-way reachability and a lost receipt. **1 s** p95 commit to peer receipt on a healthy link. With no other traffic, a pull-only receiver finds a first row and resends a lost final receipt on its 15 s pull timer, not the 5-minute sweep. A project ask respects the receiving switch and makes one task on retry |
 | 13 (layer 17) | **Settings' write side, then its travel.** Settings' journal, proposal and undo on Needs first; then the coalesced Delivery marks | Effective settings slices 4 to 6; O; slice 13 | A crash between the save and the notice: the newest effective value survives, and each agent is told once. Who decides revoked while a settle runs: the settle commits before the save, or after it under the new value, or is refused; never after the save under the old one. A crash between the save and its copy in the store: a settle is refused until the copy is written. A passive setting change starts no agent turn. What the developer sees (deep-modules.md's decision 4): every setting shows its effective value with where it came from, a value set on the task itself says so, and a change to any key mid-task (the five once kept from the brief included) is enforced at the next gate decision; a Don't ask again shows beside its setting with Undo, and Undo there lifts it; with Merge at Wait for my Accept, every row it makes moot still shows its effective value, source and Undo; a changed setting shows, per running agent, whether it has the new value yet, and a start-fixed one (agent, model, effort) says it changes at the next start. Each retired key is gone from the page and from `setting list` |
 | 14 (layer 18) | **Retire the old paths.** Outstanding records migrated, commands, templates and fixtures taught, each bypass removed in its owning module, the guards on. Peripheral refreshes converted only where row 1 shows a delay that matters | P; slice 15; Needs step 5 | The six end-to-end setups pass. Guard tests catch old sends, a second writer and an ask read off words. Before and after: latency, idle reads, agent turns and sweep repairs |
+
+### The baseline (row 1)
+
+Row 1's before numbers, which later rows compare against. Rerun them with `python3 test/timing.py flows` and
+`python3 test/timing.py bridge` (docs/develop.md, "The timing harness").
+
+**How they were taken.** The figures were measured on 2 December 2026, at night, on the machine that serves the web
+app (Linux, 32 cores), on throwaway cores and services; the live one was not touched. The 1-minute load average stayed between 1.0 and 3.6. The settings and review flows are
+from a rerun the same morning (load 1.0 to 2.4), after their turns were counted once each and the review's screen
+figure was renamed.
+- **The setup:** one throwaway herdr-core and one throwaway service from this checkout. The built web app runs in a
+  headless Chrome with its Tasks pane open, and a second page listens on the service's WebSocket.
+- **The agents:** stand-ins with Claude Code's name, status signals and session log (`test/timing_agent.py`). They
+  take a turn in 50 ms and call no model.
+- **Samples:** 10 per flow, in ms from the change. A percentile counts every attempt that reached its change, a
+  failed one too: a figure that never came is the slowest, shown as ">" and how long it was watched (150 s, or the
+  review's 90 s wait). A setup that failed before the change timed nothing; it is counted apart. A figure no attempt
+  reached says "no sample", never a percentile. None failed here.
+- **Columns:**
+  - *Seen*: the first frame that shows the change. Each flow checks the page itself on every frame (a look): a task
+    row's status, its words, the reviewer in a task's thread, the Proof switch in Settings.
+  - *Socket*: the message carrying it reaches a page's WebSocket.
+  - *Received*: the agent's terminal or command gets it.
+  - *Turns*: the agent turns the flow caused. That is each brief started and each message typed in, matched to the
+    flow's task by its agents and by the words that name it, however late, and each to one flow only. A notice
+    counts only in the terminal it is sent to: a settings change's in the Assistant's.
+
+| Flow | The change | Seen p50 / p95 | Socket p50 / p95 | Received p50 / p95 | Turns per run |
+|---|---|---|---|---|---|
+| Task start | Start on the page | 407 / 438: the row says Working | 402 / 431 | 267 / 294: the worker starts | 2.0 |
+| Answer | The Assistant runs `answer` | 5 099 / 16 549: the row stops showing the ask | 348 / 790 | 1 547 / 2 191: the asker's `wait-for` returns | 3.5, with the ask |
+| The ask before it | The worker runs `ask` | — | — | 31 079 / 31 682: the Assistant is told | — |
+| Prompt | A trust prompt on a worker's screen | 162 / 170: the row says Needs you | 156 / 157 | Nobody is told by Shepherdr; the Assistant gets herdr-core's notice | 1.0 |
+| Review | The worker runs `reviewed` | 449 / 1 082: the task's thread shows the reviewer | 408 / 437 | 284 / 297: the reviewer starts | 5.6, the whole round |
+| Reviewer done | The reviewer ends its turn with its verdict | 1 007 / 1 992: the thread shows the reviewer done, not the verdict | 1 032 / 1 702 | 17 / 18: the worker's `wait-for` returns; 895 / 1 565: the worker's `reviewed` has the verdict's own words | — |
+| Check | A check fails on GitHub (a fake `gh`) | 71 225 / 72 275: the row says it failed | 71 209 / 72 264 | 71 049 / 72 105: the worker is told | 4.9 |
+| Settings change | Proof switched, with Settings open | 166 / 166: the switch moves | 156 / 158 | 10 707 / 15 797: the Assistant is told | 1.1 |
+| Reconnect | The network goes away, a task is added, it comes back | 810 / 830: the app shows the new row, reconnecting by itself | 2.3 / 3.4: a page's first snapshot, without the new task in 10 of 10; 35 / 41 to the current state | — | 0 |
+| Restart | The service process restarts | 516 / 524: the app is live again | 499 / 500 | — | 0 |
+
+**Restart in detail:** `/api/state` answers at 106 / 127. The install's own check, `tools/sync/install.py`'s
+`web_served` with its retries run against the throwaway, passes at 2 002 / 2 016. Its first try comes while the
+service is still down, and its next try is 2 s later. That is well inside the 30 s it allows.
+
+**The verdict on screen is not measured:** the app draws no mark of a review's verdict. The worker's next steps show
+it.
+
+**The review prompt:** 3 001 characters, the reviewer's whole brief for a one-line change.
+
+**The big list:** 220 tasks, 988 KB in one task list. The task-start, answer, reconnect and restart flows ran again
+with it loaded:
+- the task start: seen 443 / 1 295, received 289 / 1 241;
+- the answer: seen 20 432 / 21 278, on the socket 1 694 / 2 374, received 2 267 / 3 761;
+- the ask reaching the Assistant: 36 961 / 37 955;
+- reconnect: seen 816 / 821;
+- restart: seen 523 / 532, healthy at 2 002.
+
+**Idle, per hour:**
+- With a page open, the throwaway started about 18 000 programs. About 12 800 were `ps`, about 2 900 were `gh` and
+  about 1 600 were the service's task-list read.
+- The page got about 4.7 MB, in about 900 patches.
+- No agent turns were started.
+- With no page open (both pages gone), about 16 000 programs started. With the big list loaded, about 16 000 to
+  20 000 started, and the page got 4.7 MB.
+- **These counts follow the tasks at work.** They were taken after the flows, which leave dozens of tasks at work.
+  - **With none at work** (an earlier run), the service started about 2 000 programs an hour and sent the page
+    130 KB. About 1 300 of those programs were the service's task-list read (`core/tasklists.js`'s READ_CHANGES). It
+    runs through `hc exec`, about every 3 s. There were no `ps` or `gh` calls.
+  - **With three tasks at work,** the scheduler started 600 to 1 200 `ps` an hour, and the page got 740 KB.
+  - **So the scheduler's `ps` grows with each task at work.** It is the largest idle cost, and row 14's to cut.
+    ("python3 gh" is the rig's fake `gh`, started by the scheduler.)
+- **What these counts miss:** they are programs seen in `/proc` (Linux only), so a read the service makes in its own
+  process is not counted. Layer 1's second part counts reads at the task store, with its cold read.
+
+**What the numbers say for later rows:**
+- **Where an agent waits by itself, it hears quickly.** A start takes about 270 ms, and a reviewer's end wakes its
+  worker in about 20 ms. Where a poll stands between, it hears slowly:
+  - An answer's spread, 1.5 to 2.2 s, is `wait-for`'s 2 s poll. Row 7's `wait-for` by id.
+  - An ask reaches the Assistant in about 31 s: the news outbox's settle plus scheduler rounds. Row 8's wakeups.
+  - A settings change reaches the Assistant in 11 s at p50 and 16 s at p95 (an earlier run, at load 79, once not
+    within 150 s): its look. Row 13's target.
+  - A failing check reaches the page and the worker in about 71 s: the next GitHub look. Row 6's target.
+- **What the developer sees can lag the socket by seconds.** An answer is on the socket in 0.35 s, but the row keeps
+  showing the ask for 5 s at p50 and 17 s at p95, 20 s with the big list. The row's words come from another field,
+  which the scheduler's round refreshes. Row 7's answer, and row 11's 250 ms, are measured on the screen.
+- **Elsewhere the screen follows the socket within about 10 to 20 ms,** except a review's reviewer, drawn from the
+  thread's own jobs, at p95 about 0.6 s after the snapshot. The prompt (170) and the settings change (166) are inside
+  row 11's 250 ms at p95. A task start (438), a review (1 082), the reviewer done (1 992), a reconnect (830) and a
+  restart (524) are not.
+- **A review's verdict reaches the worker's `reviewed` in about 0.9 s** (1.6 s at p95). The screen shows the
+  reviewer done in about 1 s (2 s at p95). It never shows the verdict, so when the developer sees one is not measured.
+- **A reconnect's first snapshot is stale** every time. The task added while away comes about 35 ms later, in the
+  next push (#704). The app's own reconnect shows it 0.8 s after the network is back, most of that its own retry
+  wait. Row 11's resume by revision fixes the stale snapshot.
+- **A restart shows the app live in about 0.5 s.** The install's check passes at 2 s, because of its retry step.
+- **Every flow with an agent spends turns that carry no decision.** A prompt and a review each start one or more
+  turns from herdr-core's notices to the Assistant or the worker: a prompt shown, a reviewer exited. A review round
+  costs 5.6 turns in all, and a failing check 4.9. Row 8's token rules count these.
+
+**The bridge: 237 ms p95 on the serving machine. Decided: the bridge stays.**
+- **The rule's verdict:** within 250 ms p95 on the machine that serves the web app, so the bridge stays and Python
+  stays the one writer and reader. Measured there on a throwaway service, 1-minute load 1.2 to 2.2 on 32 cores.
+  An earlier run the same night gave 243 ms (its load not recorded). Row 11 measures the real flow again under the
+  same rule.
+- **What was timed:** a fresh `shepherdr-task` process, with its package as installed, read the changed rows from a
+  scratch store of a real day's size. The whole path from commit to render took 229 ms at p50 and 237 ms at p95 (40
+  runs): 13 ms inside 250. A slower machine, or a heavier load, would go over.
+  - **Starting Python and importing `shepherdr_task`** took 218 / 227 ms of that. This includes the modules its entry
+    point loads first, but not their checks of the person's data. The installed copy keeps no bytecode of its own
+    package (`sys.dont_write_bytecode`): 26 of its 145 modules had any here. So each start compiles the rest.
+  - **The wake, the patch and the render** took about 17 ms.
+- **Other ways, for comparison:**
+  - the same process with its package's bytecode made first: 74 / 85 ms;
+  - a lean Python reader with sqlite3 alone: 36 / 45 ms;
+  - the direct read with `bun:sqlite`: 10 / 18 ms.
+
+  Making the bytecode at install would give the bridge about 165 ms of room.
+- **An earlier run is corrected here.** It made Python compile its standard library too, and put the bridge at
+  380 ms.
+
+**Not measured here, and why:**
+- **Layer 1's second part** ([rebuild.md](rebuild.md), layer 1's must-adds) takes these before-numbers:
+  - a fresh install's first task to completion;
+  - pause everything;
+  - the task store's cold read, one-task save and scheduler contention on the largest real list;
+  - the thin client's start.
+
+  Layer 1 stays open until they have them.
+- **A usage limit over, then resumed:** this needs a real agent's limit. rebuild.md takes it on layer 6's proof day
+  (U7).
+- **The person's shell start, a real agent's thinking time and other machines:** the rig runs stand-ins on one
+  machine. Row 12 times links.
 
 ### What each task builds
 

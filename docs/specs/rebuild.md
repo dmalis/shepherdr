@@ -598,7 +598,8 @@ Each layer section below lists only what is its own. Every layer also:
   ("How the Bun service reaches the store") name it: a fresh `shepherdr-task` process reads the changed rows from a
   scratch database of a real day's size, then wake, patch and render. Its verdict written down by that rule: within
   250 ms the bridge stays, over it the service reads the database directly, read-only with `bun:sqlite`, and Python
-  stays the one writer. [The bridge rule](#the-bridge-rule) says how layers 5b, 7 and 12 apply it. The ratchet's first counts. No cheap
+  stays the one writer. [The bridge rule](#the-bridge-rule) says how layers 5b, 7 and 12 apply it. The flows' and the bridge's numbers:
+  communication.md's [The baseline (row 1)](communication.md#the-baseline-row-1). The ratchet's first counts. No cheap
   end-to-end run: nothing it adds is called.
 - **Libraries:** Python's `time.perf_counter` and `statistics.quantiles`, Bun's own timer (chosen: stdlib, the
   harness drives real child processes). hyperfine, mitata, tinybench considered: microbenchmarks, not flows. For
