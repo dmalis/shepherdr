@@ -84,12 +84,15 @@ class Walk:
             argv = argv + ["--root", self.root]
         r = subprocess.run([sys.executable, *argv], capture_output=True, text=True, cwd=self.repo, env=self.env,
                            timeout=15 * 60)
+        lines = r.stdout.strip().splitlines()
         try:
-            out = json.loads((r.stdout.strip().splitlines() or ["{}"])[-1])
+            out = json.loads(lines[-1]) if lines else None
         except ValueError:
-            out = {"ok": False, "why": "its line couldn't be read", "outcome": "stop"}
+            out = None
         if not isinstance(out, dict):
-            out = {"ok": False, "why": "its line couldn't be read", "outcome": "stop"}
+            # a step that died without its line (a traceback): its error is what the agent reads, never a bare not-ok
+            err = (r.stderr.strip().splitlines() or [""])[-1]
+            out = {"ok": False, "why": "its line couldn't be read" + (f": {err}" if err else ""), "outcome": "stop"}
         out.setdefault("ok", r.returncode == 0)
         return out
 

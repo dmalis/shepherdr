@@ -2413,6 +2413,59 @@ class ChannelInstall(unittest.TestCase):
         self.assertIn("nothing to go back to", told)
         self.assertNotIn("last healthy", told, "no release was ever healthy to be back on")
 
+    def pipeline(self, step, *more):
+        """`tools/pipeline <step> --channel insiders` as the walk calls it: its one JSON line."""
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "pipeline"), step, *more, "--run", self.RUN,
+                            "--folder", self.space, "--root", self.home, "--channel", "insiders"],
+                           capture_output=True, text=True, cwd=self.wt, timeout=120)
+        self.assertEqual(r.stderr, "", "the step ends in its own line, never a traceback")
+        return json.loads(r.stdout.strip().splitlines()[-1])
+
+    def test_a_second_run_after_a_failed_first_install_passes_baseline(self):
+        """dmalis/shepherdr#848: the first install failed and recorded the channel's empty baseline (no sha, no
+        version); the next run sees no healthy release, the same baseline, so the step passes (it died on a KeyError)."""
+        self.plan("failed")
+        self.go(self.B, then=("health", "rollback"))
+        recorded = state.load(self.p)["baseline"]
+        self.assertEqual((recorded["sha"], recorded.get("first")), (None, True), "the failed first install's record")
+        out = self.pipeline("baseline")
+        self.assertEqual((out["ok"], out["baseline"]["sha"], out["captured"]), (True, None, False), out)
+        self.assertEqual(state.load(self.p)["baseline"], recorded, "a pass changes nothing recorded")
+
+    def test_the_first_baseline_with_a_healthy_release_now_seen_is_installed_by_hand(self):
+        """The recorded first baseline (no healthy release) against a release that is healthy now: someone installed
+        it, so the step holds as it does for Stable; it is never the channel's own run, which records its baseline."""
+        self.plan("ok")
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.B)
+        install.install(self.p, self.RUN, self.space, self.wt, self.B, live=False)      # healthy, health never ran
+        with state.locked(self.p) as st:
+            st["phase"] = "settled"
+        out = self.pipeline("baseline")
+        self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
+        self.assertIn("by hand", out["why"])
+        self.assertIn("no healthy release", out["why"])
+        self.assertIn(self.B[:12], out["why"])
+
+    def test_a_baseline_whose_healthy_release_is_gone_holds_in_words(self):
+        """The reverse: a recorded healthy baseline and no healthy release to be seen. Held, with a line, no TypeError."""
+        self.plan("ok")
+        self.go(self.B)
+        os.remove(os.path.join(self.croot, "releases", self.B[:12], ".healthy"))
+        out = self.pipeline("baseline")
+        self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
+        self.assertIn("no healthy release", out["why"])
+        self.assertIn(self.B[:12], out["why"])
+
+    def test_the_walk_reports_a_steps_error_never_a_bare_not_ok(self):
+        """A step that dies without its line (a traceback on stderr) is reported with that error, not as {ok: false}."""
+        from sync import walk
+        w = walk.Walk(self.RUN, self.space, self.wt, root=self.home, channel="insiders", tasks={})
+        out = w.call(["-c", "raise KeyError('version')"], run_args=False)
+        self.assertFalse(out["ok"])
+        self.assertIn("KeyError", out["why"])
+        self.assertIn("version", out["why"])
+
     def test_a_refused_ask_holds_before_anything_moves(self):
         self.plan("ok", refuse=True)
         out = self.go(self.B, then=())

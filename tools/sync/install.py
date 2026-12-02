@@ -1065,11 +1065,21 @@ def baseline(p, run_key, folder, capture=False, live=True, hostname=None, adopt=
         return {"baseline": seen, "captured": True}
     if adopt:
         return adopt_baseline(p, s, run_key, folder, have, seen, adopt)
-    if have.get("sha") != seen["sha"] or have.get("version") != seen["version"]:
-        raise Refused(f"the install folder is at {seen['sha'][:12]} ({seen['version']}), not the baseline "
-                      f"{str(have.get('sha'))[:12]} ({have.get('version')}): someone installed by hand",
-                      outcome="held", kind="pipeline", gate="baseline", seen=seen)
+    # `.get` on both sides: a channel with no healthy release has a baseline of no sha and no version (a failed first
+    # install records it, and the next run sees the same), which is one baseline, not a missing key.
+    if have.get("sha") != seen.get("sha") or have.get("version") != seen.get("version"):
+        raise Refused(mismatch(have, seen), outcome="held", kind="pipeline", gate="baseline", seen=seen)
     return {"baseline": seen, "captured": False}
+
+
+def mismatch(have, seen):
+    """Why the baseline step holds: what is seen is not what is recorded. A recorded first baseline (no healthy
+    release) with one healthy now was installed by hand; a recorded one whose release is no longer healthy is gone."""
+    def words(b):
+        return f"{b['sha'][:12]} ({b.get('version')})" if b.get("sha") else "no healthy release"
+    if not seen.get("sha"):
+        return f"the channel has no healthy release, but the baseline is {words(have)}: its release isn't healthy any more"
+    return f"the install folder is at {words(seen)}, not the baseline {words(have)}: someone installed by hand"
 
 
 def adopt_baseline(p, s, run_key, folder, have, seen, sha):
