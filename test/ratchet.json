@@ -1,0 +1,25 @@
+{
+ "about": "docs/specs/rebuild.md, Layer 1: the ceiling of code lines and duplicated lines, per tree and in all (test/ratchet.py). It only goes down: `python3 test/ratchet.py --write` refuses to raise it.",
+ "ceiling": {
+  "mods/tasks": {
+   "code": 43026,
+   "duplicated": 318
+  },
+  "service": {
+   "code": 17636,
+   "duplicated": 66
+  },
+  "core": {
+   "code": 5883,
+   "duplicated": 32
+  },
+  "web": {
+   "code": 32760,
+   "duplicated": 144
+  },
+  "total": {
+   "code": 99305,
+   "duplicated": 560
+  }
+ }
+}
