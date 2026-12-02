@@ -343,8 +343,9 @@ bun run dead-code          # the same, as a package script
 - **A file a program names as a string is an entry point:** `mods/tasks/bin/shepherdr_task/machines.py`, `bin/shepherdr` and
   `install.sh` copy and start files by name (`core/markup.js` goes beside shepherdr-artifact on other machines), so a
   source file whose name they write in quotes is never reported, and what it imports is used too (`NAMERS` in `knip.ts`).
-  A name with a folder (`"core/x.js"`) is that path; a bare one (`"x.js"`) is any file of that name in web/, service/,
-  core/ or herdr/. A name in a comment names nothing.
+  A name with a folder (`"core/x.js"`) is that path from the repo's root, whatever variable leads it (`"$here/core/x.js"`
+  in install.sh); a bare one (`"x.js"`) is any file of that name in web/, service/, core/ or herdr/. A name in a comment
+  names nothing (in Python a `#` outside a string, in install.sh a `#` after a space).
 - **A false positive is a missing line, never an ignore of a real finding.** Code reached by a string or a library goes in
   `knip.ts` (entry points: the plugin registry's `client.tsx` files, scripts and programs started by path, Herdr's mods)
   or `tools/dead-code-config/allow.py` (names reached by `getattr`, a table of strings, or Python's import system), each

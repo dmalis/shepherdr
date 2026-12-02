@@ -15,21 +15,22 @@ const plugins: string[] = existsSync(here('./web/plugins.json')) ? JSON.parse(re
 // A program that copies or starts a file by a name written as a string (machines.py copies core/markup.js beside
 // shepherdr-artifact on other machines; the installer and install.sh lay files down and run them) reaches it with no import
 // Knip can follow. Such a file is an entry point, so what it imports is used too. A name with a folder in it ("core/x.js")
-// is that path; a bare one ("x.js") is any file of that name in the app's folders. Quoted code only: a name in a comment
-// (a `#` line or the tail after ` #`) names nothing.
+// is that path from the repo's root, whatever variable leads it ("$here/core/x.js" in install.sh, "{ROOT}/core/x.js" in an
+// f-string); a bare one ("x.js") is any file of that name in the app's folders. Quoted code only: a name in a comment (in
+// Python a `#` outside a string, in install.sh a `#` after a space) names nothing.
 const NAMERS = ['mods/tasks/bin/shepherdr_task/machines.py', 'bin/shepherdr', 'install.sh']
-const codeOf = (line: string) => {
+const codeOf = (line: string, shell: boolean) => {
   for (let i = 0, q = ''; i < line.length; i++) {
     const c = line[i]
     if (q) { if (c === '\\') i++; else if (c === q) q = '' } else if (c === '"' || c === "'") q = c
-    else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i)
+    else if (c === '#' && (!shell || i === 0 || /\s/.test(line[i - 1]!))) return line.slice(0, i)
   }
   return line
 }
 const named: string[] = [...new Set(NAMERS.flatMap((p) => {
   if (!existsSync(here(`./${p}`))) return []
-  const code = readFileSync(here(`./${p}`), 'utf8').split('\n').map(codeOf).join('\n')
-  return [...code.matchAll(/["']((?:[\w.-]+\/)*[\w.-]+\.(?:js|mjs|cjs|ts|tsx))["']/g)].map((m) => m[1]!)
+  const code = readFileSync(here(`./${p}`), 'utf8').split('\n').map((l) => codeOf(l, p.endsWith('.sh'))).join('\n')
+  return [...code.matchAll(/["'](?:\$\{?\w+\}?\/|\{\w+\}\/)?((?:[\w.-]+\/)*[\w.-]+\.(?:js|mjs|cjs|ts|tsx))["']/g)].map((m) => m[1]!)
 }))].map((n) => (n.includes('/') ? n : `{web,service,core,herdr}/**/${n}`))
 
 export default {

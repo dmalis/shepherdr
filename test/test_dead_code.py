@@ -138,14 +138,19 @@ class Finds(unittest.TestCase):
         files = {**WEB, "core/markup.js": "export const m = 1\n", "core/orphan.js": "export const o = 1\n",
                  "core/entry.js": "import { h } from './helper.js'\nconsole.log(h)\n", "core/helper.js": "export const h = 42\n",
                  "web/shared/entry.js": "export const e = 1\n", "core/comment-only.js": "export const c = 1\n",
-                 "core/trailing.js": "export const t = 1\n",
+                 "core/trailing.js": "export const t = 1\n", "core/tight.js": "export const g = 1\n",
+                 "core/launched.js": "import { l } from './launched-helper.js'\nconsole.log(l)\n",
+                 "core/launched-helper.js": "export const l = 1\n",
                  "mods/tasks/bin/shepherdr_task/machines.py": 'for extra in ("ARTIFACTS.md", "markup.js"):\n    pass\n',
-                 "bin/shepherdr": '#!/usr/bin/env python3\n# starts "core/comment-only.js"\nrun("core/entry.js")  # not "core/trailing.js"\n'}
+                 # install.sh starts a program as "$here/<path>" (the real one: exec python3 "$here/bin/shepherdr")
+                 "install.sh": 'here=$(pwd)\nexec node "$here/core/launched.js" "$@"\n',
+                 "bin/shepherdr": '#!/usr/bin/env python3\n# starts "core/comment-only.js"\nrun("core/entry.js")  # not "core/trailing.js"\n'
+                                  'print("ok")#"core/tight.js"\n'}
         _, lines = report(files, "--js")
-        for used in ("core/markup.js", "core/entry.js", "core/helper.js"):
+        for used in ("core/markup.js", "core/entry.js", "core/helper.js", "core/launched.js", "core/launched-helper.js"):
             self.assertEqual([x for x in lines if used in x], [], used)
         # the folder in a name counts, and a name in a comment names nothing
-        for unused in ("core/orphan.js", "web/shared/entry.js", "core/comment-only.js", "core/trailing.js"):
+        for unused in ("core/orphan.js", "web/shared/entry.js", "core/comment-only.js", "core/trailing.js", "core/tight.js"):
             self.assertIn(f"{unused}:1: unused file {unused}", lines)
         without = {k: v for k, v in files.items() if not k.endswith("machines.py")}
         _, lines = report(without, "--js")
