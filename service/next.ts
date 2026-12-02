@@ -92,8 +92,9 @@ function setShortcut(next: any, key: string, value: unknown) {
 /* ---------- settings: everything's, and a space's own on top ---------- */
 
 const ROLE = { Chats: "coordinator", Tasks: "worker", Reviews: "reviewer" } as const;
-const MERGE: Record<string, LevelConfig["merge"]> = { ask: "done", checks: "checks", auto: "now" };
-const MERGE_BACK: Record<LevelConfig["merge"], string> = { done: "ask", checks: "checks", now: "auto" };
+// dmalis/shepherdr#882: decides (Your Assistant decides at ready) is the default (settings.py MERGE_DEFAULT)
+const MERGE: Record<string, LevelConfig["merge"]> = { decides: "decides", ask: "done", checks: "checks", auto: "now" };
+const MERGE_BACK: Record<LevelConfig["merge"], string> = { decides: "decides", done: "ask", checks: "checks", now: "auto" };
 // Both reviewers: the two CLIs Shepherdr runs, each reviewing every task in parallel
 const BOTH = ["claude", "codex"];
 // fork #219: compact, the size its CLI compacts at, only where one is set (none: the CLI's own)
@@ -165,6 +166,7 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
       agents,
       review: has("review_rounds") ? Number(t.review_rounds) > 0 : base.review,
       merge: has("merge") ? MERGE[t.merge] ?? base.merge : base.merge,
+      ...(has("merge") && MERGE[t.merge] ? { mergeSet: true } : {}),
       proof: has("proof") ? !!t.proof : base.proof,
       // fork #11: Review rounds and Must fix
       rounds: has("review_rounds") ? Number(t.review_rounds) || 0 : base.rounds,
@@ -250,7 +252,7 @@ export function repoLevel(l: Layers, all: LevelConfig): LevelConfig & { own: str
 
 export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[] }): Config {
   const f = file();
-  const start: LevelConfig = { agents: input.defaults, review: false, reviewBoth: false, merge: "done", proof: true, rounds: 0, mustFix: "major" };
+  const start: LevelConfig = { agents: input.defaults, review: false, reviewBoth: false, merge: "decides", proof: true, rounds: 0, mustFix: "major" };
   const all = levelOf(f.everywhere, start).lv;
   const spaces: Config["spaces"] = {};
   // a space keeps only what is about itself (its Assistant: Chats); its tasks' settings are its repo's

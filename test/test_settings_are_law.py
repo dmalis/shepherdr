@@ -371,7 +371,7 @@ class Overrides(unittest.TestCase):
 
     def test_aliases_are_guarded_too(self):
         self.me = WORKER
-        for pair in ("review=off", "review.final_check=off", "final-check=off", "who_decides=person", "merge=ask"):
+        for pair in ("review=off", "review.final_check=off", "final-check=off", "who_decides=person", "merge=auto"):
             with self.subTest(pair):
                 self.asked(set=[pair])
         self.assertFalse(self.stored().get("set"))
@@ -396,6 +396,53 @@ class Overrides(unittest.TestCase):
         self.assertFalse(t.get("override_asks"))
         # the same yes again: answered already, nothing more
         self.assertIn("no such request", self.refused_override(request=ids["merge"], yes=True))
+
+    def test_no_card_for_an_assistants_merge_change_toward_the_developer(self):
+        """dmalis/shepherdr#882 (a must-keep for layer 8, #832): a task's Merge moved to a value that asks more of the
+        developer applies at once, with no card; one that asks less still waits for their yes."""
+        self.me = ASSISTANT
+        self.edit_cmd(set=["merge=your assistant decides"])   # Shepherdr's default: the same, no card
+        t = self.stored()
+        self.assertEqual(t["set"]["merge"], "decides")
+        self.assertFalse(t.get("override_asks"))
+        self.edit_cmd(set=["merge=ask the developer first"])   # asks more of them
+        t = self.stored()
+        self.assertEqual(t["set"]["merge"], "ask")
+        self.assertFalse(t.get("override_asks"))
+        self.assertEqual({k: t["overrides"]["merge"][k] for k in ("by", "how")}, {"by": "assistant", "how": "stricter"})
+        from shepherdr_task.overrides import describe
+        self.assertEqual(describe(t, "merge"), "set for this task by the Assistant: it asks more of the developer")
+        # back toward less: the developer's yes, on a card
+        self.asked(set=["merge=decides"])
+        t = self.stored()
+        self.assertEqual(t["set"]["merge"], "ask")
+        self.assertEqual([r["field"] for r in t["override_asks"]], ["merge"])
+
+    def test_an_assistants_add_with_merge_cleared_adds_it_on_settings_value(self):
+        """review round 1 of #882: `add --set merge=` from an Assistant (Settings' value: nothing to keep) once crashed."""
+        self.me = ASSISTANT
+        for given in (["merge="], ["merge=ask the developer first"]):
+            with self.subTest(given):
+                ref = self.add("Labels, plain", here=True, set=given, why=None)["ref"]
+                with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+                    t = s.find(ref)
+                    self.assertFalse(t.get("override_asks"), "asks no less of the developer: no card")
+                    self.assertEqual((t.get("set") or {}).get("merge"), {"merge=": None}.get(given[0], "ask"))
+
+    def test_clearing_a_merge_toward_less_still_asks(self):
+        self.me, self.terminal = PERSON, False
+        self.edit_cmd(set=["merge=ask"])
+        self.me, self.terminal = WORKER, True
+        self.asked(set=["merge="])   # back to Settings' Your Assistant decides: asks less of the developer
+        self.assertEqual(self.stored()["set"]["merge"], "ask")
+
+    def test_a_worker_may_ask_more_of_the_developer_too(self):
+        self.me = WORKER
+        self.edit_cmd(set=["merge=ask"])
+        t = self.stored()
+        self.assertEqual((t["set"]["merge"], t["overrides"]["merge"]["by"]), ("ask", "agent"))
+        self.edit(state="ready", auto_merge="checks", ready_at=1)
+        self.asked(set=["merge=ask"])   # after ready, how it merges is decided: the person's card, even toward them
 
     def refused_override(self, **kw):
         from shepherdr_task.base import Fail
@@ -504,7 +551,7 @@ class Overrides(unittest.TestCase):
         merge still merged it."""
         from shepherdr_task.overrides import Stale
         self.me = ASSISTANT
-        self.asked(set=["merge=ask"])
+        self.asked(set=["merge=auto"])
         rid = self.stored()["override_asks"][0]["id"]
         self.edit(state="ready", auto_merge="auto")
         self.me, self.terminal = PERSON, False

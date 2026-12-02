@@ -64,7 +64,8 @@ class WorkOnARenamedBranch(unittest.TestCase):
 
     def setUp(self):
         import harness
-        self.th = harness.Throwaway(name="pr")
+        # Merge: Ask the developer first, the default these were written under (dmalis/shepherdr#882: now Your Assistant decides)
+        self.th = harness.Throwaway(name="pr", settings={"tasks": {"merge": "ask"}})
         self.addCleanup(self.th.close)
         self.repo = self.th.repo("prrename", github=True)
         v = self.ok("add", "Fix the login", "--space", "sp1", "--prompt", "Make the login say fixed.", "--json")

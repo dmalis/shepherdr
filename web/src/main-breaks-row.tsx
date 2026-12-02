@@ -12,7 +12,7 @@ import { tryAct } from './kernel.ts'
 import { Own, SRow } from './settings-rows.tsx'
 import { Choice as Seg } from './choice.tsx'
 
-/** Everything's source: Shepherdr's default, or set here with Reset; a repo's: Own. Ban risk's row shares it. */
+/** Everything's source: Shepherdr's default, or set here with Reset; a repo's: Own. Ban risk's and Merge's rows share it. */
 export function Source({ place, own, other, k = MAIN_BREAKS_KEY }: { place: string; own: boolean; other: boolean; k?: string }) {
   if (place !== 'all') return <Own place={place} own={own} k={k} />
   const reset = () => void tryAct({ type: 'config', place: 'all', key: k, value: null })

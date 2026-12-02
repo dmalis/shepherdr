@@ -26,8 +26,6 @@ from .base import Fail, now, run
 from . import provider_stop
 from .tick import last_cut, launch_held
 
-PERSON_ACTIONS = ("start", "resume", "switch", "restart", "write", "run now")
-
 
 class Refused(Fail):
     """The gate said no: a provider's stop is open and the person didn't release it for this launch. A command's store

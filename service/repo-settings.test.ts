@@ -98,10 +98,10 @@ test("#602: a value set to the shipped default keeps its source; null inherits; 
   withFile({ everywhere: { tasks: { merge: "ask", proof: true, review_rounds: 2 } },
     repos: { "/home/u/dev/shop": { tasks: { merge: null, proof: false, review_rounds: 0 } } } }, () => {
     const shop = rowsOf(cfg(), "/home/u/dev/shop"), blog = rowsOf(cfg(), "/home/u/dev/blog");
-    expect([blog.merge.value, blog.merge.from]).toEqual(["Ask me", "everywhere"]);
+    expect([blog.merge.value, blog.merge.from]).toEqual(["Ask the developer first", "everywhere"]);
     expect([blog.proof.value, blog.proof.from]).toEqual(["On", "everywhere"]);
     // null inherits Everywhere's; a repo's false and 0 are its own
-    expect([shop.merge.value, shop.merge.from]).toEqual(["Ask me", "everywhere"]);
+    expect([shop.merge.value, shop.merge.from]).toEqual(["Ask the developer first", "everywhere"]);
     expect([shop.proof.value, shop.proof.from, shop.review.value, shop.review.from]).toEqual(["Off", "project", "Off", "project"]);
     // nothing set: Herdr's default, said so, with when each reaches a task
     expect([blog.decides.from, blog.ask_after.value, blog.ask_after.from, blog.ask_after.when]).toEqual(["default", "5 minutes", "default", "wait"]);
@@ -145,14 +145,14 @@ test("#602: an older file's two spaces on one folder: a task gets its own space'
   const first = repoOwn(f, { key: "/r/old", spaces: ["spa", "spb"] });
   expect(first).toEqual({ tasks: { merge: "auto" } });
   const merge = (rows: any) => rows?.find((r: any) => r.id === "merge");
-  expect(merge(spaceApplies(f, "/r/old", "/r/old", null, "spb", REPO_SECTIONS))).toMatchObject({ value: "Ask me", from: "project" });
+  expect(merge(spaceApplies(f, "/r/old", "/r/old", null, "spb", REPO_SECTIONS))).toMatchObject({ value: "Ask the developer first", from: "project" });
   // the folder's own rows already are the first space's; a "repos" entry wins over every space
   expect(spaceApplies(f, "/r/old", "/r/old", null, "spa", REPO_SECTIONS)).toBeUndefined();
   expect(spaceApplies({ ...f, repos: { "/r/old": {} } }, "/r/old", "/r/old", null, "spb", REPO_SECTIONS)).toBeUndefined();
   // another machine's spaces, keyed "<machine>/<id>" here: its task's own space by that id; one whose space isn't on the
   // folder gets the first one there that is, in the file's order (repo_own), never a space of this machine's
   const remote = { version: 1, spaces: { spa: { folder: "/r", tasks: { merge: "checks" } }, "vm/spa": { folder: "/r", tasks: { merge: "auto" } }, "vm/spb": { folder: "/r", tasks: { merge: "ask" } }, "vm/spc": { folder: "/x" } } };
-  expect(merge(spaceApplies(remote, "vm:/r", "/r", "vm", "vm/spb", REPO_SECTIONS))).toMatchObject({ value: "Ask me" });
+  expect(merge(spaceApplies(remote, "vm:/r", "/r", "vm", "vm/spb", REPO_SECTIONS))).toMatchObject({ value: "Ask the developer first" });
   // its space isn't on the folder: the folder's rows, which are the first space there's
   expect(spaceApplies(remote, "vm:/r", "/r", "vm", "vm/spc", REPO_SECTIONS)).toBeUndefined();
   expect(repoOwnAt(remote, "vm:/r", "/r", "vm", null, REPO_SECTIONS)).toEqual({ tasks: { merge: "auto" } });
@@ -163,9 +163,9 @@ test("#602: an older file's two spaces on one folder: a task gets its own space'
   expect(repoOwnAt(bare, "vm:/r", "/r", "vm", null, REPO_SECTIONS)).toEqual({});
   withFile(bare, () => {
     const cfg = configOf({ defaults: { Chats: pick, Tasks: pick, Reviews: codex }, spaces: [], secrets: [], plans: {} as any, repos: [{ key: "vm:/r", folder: "/r", machine: "vm", name: "r", spaces: ["vm/b"], tasks: 1 }] });
-    expect(merge(cfg.repos?.find((r) => r.key === "vm:/r")?.applies)).toMatchObject({ value: "Ask me", from: "default" });
+    expect(merge(cfg.repos?.find((r) => r.key === "vm:/r")?.applies)).toMatchObject({ value: "Your Assistant decides", from: "default" });
     // the editor on the same page reads the same space: Herdr's default, not the later space's On its own
-    expect(cfg.repos?.find((r) => r.key === "vm:/r")?.merge).toBe("done");
+    expect(cfg.repos?.find((r) => r.key === "vm:/r")?.merge).toBe("decides");
   });
 });
 

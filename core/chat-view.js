@@ -60,19 +60,8 @@ export const WORDS = {
 export const LOST = /\bno (?:saved )?(?:conversation|session|rollout)\b.*\bfound\b|\b(?:conversation|session)\b.*\bnot found\b/i;
 // What a new agent hears when its earlier session is gone (Shepherdr's words); the chat shows it as one quiet row.
 export const FRESH = "Your earlier session is gone, so this is a new one that remembers none of it. Check what is already here and preserve existing work.";
-// The new agent's first message: the handover, its task (a worker's), and an Assistant's role again (its template's
-// words, after the front matter).
-export function lostMessage({ ref = null, template = null } = {}) {
-  let msg = `<restart>${FRESH}</restart>`;
-  if (ref) msg += `\n\nYou work on task ${ref}: read its brief with \`shepherdr-task show ${ref}\` and carry on from what is already done.`;
-  const body = String(template ?? "").split(/^---[ \t]*$/m).slice(2).join("---").trim();
-  if (body) msg = `${msg}\n\n${body}`;
-  return msg;
-}
 // A word for a shell line, quoted when it needs it.
 export const shellWord = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${String(s).replace(/'/g, `'"'"'`)}'`);
-export const sessionStarted = "Earlier session was gone, started a new one.";
-export const sessionFailed = (why) => `Earlier session was gone, and a new one didn't start: ${why}`;
 
 // "1 image", "3 images": images sent with a message whose files the chat can't show.
 export const imagesLine = (n) => (n === 1 ? "1 image" : `${n} images`);
@@ -82,9 +71,6 @@ export const questionsBelow = (n) => (n === 1 ? "1 question below" : n ? `${n} q
 export const notSent = (why) => `Not sent: ${String(why ?? "").replace(/\.$/, "")}. Click to try again.`;
 // An earlier publish of an artifact, as one quiet line; the latest one's card.
 export const published = (title, v) => `Published ${title} v${v}`;
-export const artifactLine = (v) => `Artifact · v${v}`;
-// a video an agent showed, in the window (which can't play one): a line that opens it in the system's player
-export const videoLine = (name) => `${name} · Video`;
 // m:ss, for the working line, a recording and a call.
 export const elapsed = (secs) => `${Math.floor(Math.max(0, secs) / 60)}:${String(Math.floor(Math.max(0, secs)) % 60).padStart(2, "0")}`;
 

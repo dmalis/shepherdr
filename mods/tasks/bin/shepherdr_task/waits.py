@@ -12,10 +12,12 @@ from .settings import setting_sources
 
 # The Merge setting's names as Settings › Tasks › Merge shows them (web/shared/task-groups.ts, MERGE_CHOICES; "auto" is
 # no longer offered, and its row says the older Right away is kept: MERGE_OLD_NOW).
-MERGE_NAMES = {"ask": "Ask me", "checks": "On its own when checks pass", "auto": "Right away"}
+MERGE_NAMES = {"decides": "Your Assistant decides", "ask": "Ask the developer first", "checks": "On its own when checks pass",
+               "auto": "Right away"}
 # Names a card saved before may still say (renewed() reads them after MERGE_NAMES, so "On its own when checks pass" is
 # never taken for the older "On its own"): before dmalis/shepherdr#730 slice 4, and before slice 2 for "auto".
-OLD_NAMES = (("ask", "When I mark it as done"), ("checks", "When all checks pass"), ("auto", "On its own"))
+OLD_NAMES = (("ask", "When I mark it as done"), ("checks", "When all checks pass"), ("auto", "On its own"),
+             ("ask", "Ask me"))   # dmalis/shepherdr#882: Ask me is Ask the developer first
 # Where a Merge value comes from (settings.setting_sources, or "task" for its own --set), as the card says it.
 MERGE_FROM = {"task": "This task's Merge (set by its Assistant)", "repo": "Merge in this repo", "space": "Merge in this space",
               "machine": "Merge on this machine", "Everywhere": "Merge Everywhere", "default": "Merge"}
@@ -39,7 +41,7 @@ def closes_alone(t, policy):
     """A task in its own worktree with nothing to merge and nothing left uncommitted, and Merge says no one needs to
     look: done at ready."""
     return (bool(t.get("nothing_to_merge")) and t.get("mode") == "worktree" and not t.get("left_files")
-            and policy in ("auto", "checks"))
+            and policy in ("auto", "checks", "decides"))   # #882: nothing to merge is nothing for the Assistant to decide
 
 
 def in_folder(t):
@@ -66,6 +68,16 @@ def waits_why(s, t, policy, by=None):
     what = "Waits for you to close it" if close else "Waits for you to merge it"
     if policy != "ask":  # On its own or When all checks pass never hold it for the person: the action alone
         return what + "."
+    from .landing import merge_decides
+    from .settings import merge_value
+    if merge_decides(s, t) and not close:
+        # dmalis/shepherdr#882: Your Assistant decides: it waits for its checks, then its Assistant's decision, or the
+        # hold it put it on
+        from .landing import MERGE_UNBOUND, WAITING_FOR_CHECKS, checks_read, on_hold_line
+        return on_hold_line(t) or (MERGE_UNBOUND if checks_read(t, t.get("head")) else WAITING_FOR_CHECKS) + "."
+    if merge_value(s, t) == "decides" and not close:
+        from .landing import SWITCHED   # handed in under another Merge, then switched: the developer's Accept
+        return SWITCHED + "."
     by, verb = by or merge_source(s, t), "finish" if close else "merge"
     rule = (f"this task was set to {verb} only when you say so" if by == "task" else
             f"{MERGE_WHERE.get(by, 'here')}{'' if close else ','} tasks {verb} only when you say so")

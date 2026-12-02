@@ -64,8 +64,6 @@ export const taskMenu = ({ pinned = false, status = null } = {}) => {
     ...(status && status !== "done" ? [{ id: "done", label: "Mark done…", icon: "check", web: true }] : []),
   ];
 };
-// What Other time… asks (the web's field under the picks): its words, an example, the button's.
-export const SCHEDULE_OTHER = { placeholder: "fri 8:15, 18:00 or 6h", label: "When it starts", button: "Schedule" };
 
 // The tab bar: a tab's menu (right-click on a tab; the web's touch screens also open it from the shown tab's ⋯). Rename…,
 // Edit instructions… on an Assistant's tab, Switch agent (a submenu of the installed agents) while an agent runs in it

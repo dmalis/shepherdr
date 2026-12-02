@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { voiceTool, planWords, type VoiceIO, type Where } from "./voice-tools.ts";
-import { SOURCES, NOT_DATA, WRITES, scrub, insightsSummary } from "./voice-data.ts";
+import { SOURCES, NOT_DATA, WRITES, scrub } from "./voice-data.ts";
 import { LOOKS, TOOLS, prompt } from "../core/voice.js";
 
 const ROOT = join(import.meta.dir, "..");
@@ -150,23 +150,6 @@ test("what is read on demand: the source is read for the task meant, and drilled
   for (const path of ["artifact", "template"]) expect(Object.keys(SOURCES)).not.toContain(path);
   const failed = await voiceTool("look", { what: "data", path: "pr" }, web, io({ read: async () => { throw new Error("GitHub didn't answer."); } }));
   expect(failed).toEqual({ result: "GitHub didn't answer.", error: true });
-});
-
-test("usage insights, summed up: kinds, time on screens, actions, asks", () => {
-  const ev = [
-    { kind: "view", view: "task", tab: "chat", ms: 120_000, at: now - 1000, from: "web" },
-    { kind: "view", view: "task", tab: "chat", ms: 60_000, at: now - 900, from: "phone" },
-    { kind: "act", type: "accept", at: now - 800, from: "web" },
-    { kind: "feature", type: "voice-call", at: now - 700 },
-    { kind: "ask", type: "permission", ms: 240_000, at: now - 600 },
-    { kind: "act", type: "accept", at: now - 40 * 86400_000 },
-  ].map((e) => JSON.stringify(e));
-  const s = insightsSummary([...ev, "not json"], true, 30, now);
-  expect(s.events).toBe(5);
-  expect(s.time_on_screens).toEqual({ "task chat": "3 min" });
-  expect(s.actions).toEqual({ accept: 1 });
-  expect(s.asks.median_wait).toBe("4 min");
-  expect(s.from).toEqual({ web: 2, phone: 1, unknown: 2 });
 });
 
 test("the call's agent knows: data is a look, with a path, and the prompt says it sees everything the app shows", () => {

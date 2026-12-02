@@ -18,7 +18,6 @@ export const SECTIONS = [
 ];
 // The window's title over its pages: Everywhere's, or a space's own.
 export const TITLE = "Settings";
-export const SPACE_TITLE = "Space settings";
 export const EVERYWHERE = "Everywhere";
 export const THIS_COMPUTER = "This computer";
 export const LOCAL = "local";
@@ -42,17 +41,13 @@ export const LEVEL = {
 // ---- under a row -----------------------------------------------------------------------------------------------
 // In a space: "Set for this space · Reset" or "Inherited from Everywhere"; on Everywhere, the spaces that set their
 // own. On a machine's own rows (Machines): "Set for this machine · Reset" or "Inherited from all machines".
-export const CHANGED_HERE = "Set for this space";
-export const SET_FOR_MACHINE = "Set for this machine";
 export const RESET = "Reset";
-export const RESET_TIP = (from) => `Back to ${from}'s`;
 // where an inherited value comes from: Everywhere, or the machine a value set before still comes from
 export const fromWord = (level, key) => (level === "machine" ? machineLabel(key) : EVERYWHERE);
 export const inheritedFrom = (from) => `Inherited from ${from}`;
 export const sameAs = (level, key) => inheritedFrom(fromWord(level, key));
 export const spacesOwn = (n) => (n === 1 ? "1 space sets its own" : `${n} spaces set their own`);
 export const machinesOwn = (n) => (n === 1 ? "1 machine uses its own" : `${n} machines use their own`);
-export const SAME_AS_ALL_MACHINES = "Inherited from all machines";
 
 // ---- Agents ----------------------------------------------------------------------------------------------------
 export const ROLES = [
@@ -62,7 +57,6 @@ export const ROLES = [
   { id: "reviewer", title: "Reviewer", about: "Checks each task's work before it's ready.", file: "reviewer.md",
     told: "What every reviewer is told first" },
 ];
-export const EDIT_INSTRUCTIONS = "Edit instructions";
 // The instructions editor (mods/coordinator's instructions view, over Settings): its note under the text, by role,
 // and what it says once a change is in the file.
 export const INSTRUCTIONS = {
@@ -73,7 +67,6 @@ export const INSTRUCTIONS = {
     reviewer: "Every reviewer gets this first. Repo-specific rules go in the repo's AGENTS.md or CLAUDE.md. Changes apply to the next review.",
   },
 };
-export const USE_OTHER_CLI = "Use other CLI";
 export const LOADING_AGENTS = "Loading agents…";
 // An unset Reviewer's button: what runs, the other CLI.
 export const otherCliWords = (cli) => `Other CLI (${NAMES[cli] ?? cli})`;
@@ -144,9 +137,6 @@ export function backupProblem(checks, m, cli) {
     .map(([k, c]) => `Can't on ${k || "this computer"}: ${NAMES[cli] ?? cli} is ${c[cli] === "missing" ? "not installed" : "signed out"}.`).join(" ");
 }
 
-// The model menu's words (mods/chat-models, settings mode) and its button's: "Opus 5.5 · 1M · High".
-// the model list's headings come from core/agents.js modelSections (Pinned, Recent, Models)
-export const MODEL_MENU = { reasoning: "Reasoning", fast: "Fast", ultrafast: "Ultrafast", permissions: "Permissions" };
 const modelOf = (menus, sel) => menus?.[sel?.agent]?.models?.find((m) => m.id === sel.model) ?? null;
 export function modelLabel(menus, sel) {
   const m = modelOf(menus, sel);
@@ -220,7 +210,6 @@ export const NOTES = [
     about: "A command Shepherdr runs in the repo once it's done, to clean up what it made. $SHEPHERDR_TASK_ID, $SHEPHERDR_TASK_BRANCH and $SHEPHERDR_TASK_WORKTREE say which task.",
     example: "dropdb --if-exists \"test_$SHEPHERDR_TASK_ID\"" },
 ];
-export const SAVED = "Saved";
 // Base branch, a space's only (tasks.base): checked before it's saved.
 export const BASE = {
   title: "Base branch",
@@ -360,15 +349,6 @@ export const TASK_ROWS = [
 export function valueOf(file, section, field) {
   const v = file?.everywhere?.[section]?.[field];
   return v ?? DEFAULTS[section]?.[field] ?? null;
-}
-
-// The file with one Everywhere value changed (null: back to the default).
-export function withValue(file, section, field, value) {
-  const f = JSON.parse(JSON.stringify(file ?? {}));
-  f.everywhere ??= {};
-  f.everywhere[section] ??= {};
-  if (value === null) delete f.everywhere[section][field]; else f.everywhere[section][field] = value;
-  return f;
 }
 
 // A choice's words for its value, and back.

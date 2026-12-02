@@ -8,6 +8,7 @@
 import type { AgentPick, AppliesFrom, AppliesRow, AppliesWhen, Task, TaskSettingFacts, WaitOwner } from './types.ts'
 import { ASK_AFTER_DEFAULT, ASK_AFTER_LABEL, LATE_IS_NOT_YOURS, askAfterOf, askAfterWords } from './ask-after.ts'
 import { DECIDES, DECIDES_DEFAULT, decidesOf } from './decides.ts'
+import { MERGE_WORDS } from './merge-words.ts'
 import { addedWords, type Field, whoSet } from './overrides.ts'
 import { ASK_FIRST_KEY, BAN, BAN_DEFAULT, BAN_KEY, BAN_LABEL, banOf, itemsOf, NOT_GREEN, NOT_GREEN_DEFAULT, NOT_GREEN_KEY, notGreenOf, type BanRisk, type NotGreen } from './landing.ts'
 import { VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesOf, visionChangesWords } from './vision-changes.ts'
@@ -121,9 +122,9 @@ function mixedNote(fields: Record<string, AppliesFrom>, from: AppliesFrom): stri
 }
 const pickNote = (p: ReturnType<typeof pickOf>) => (p.command ? 'From an older setting’s start command' : mixedNote(p.fields, p.from))
 
-/** fork #730 slice 4: Merge's two choices' words (task-groups.ts MERGE_CHOICES); an older Right away ("auto") shows as On
- *  its own, as it still works */
-export const MERGE_WORDS: Record<string, string> = { ask: 'Ask me', checks: 'On its own when checks pass', auto: 'On its own when checks pass' }
+/** fork #730 slice 4: Merge's choices' words (task-groups.ts MERGE_CHOICES); an older Right away ("auto") shows as On
+ *  its own, as it still works. dmalis/shepherdr#882: Your Assistant decides is the default */
+export { MERGE_WORDS }
 const MUST: Record<string, string> = { blocker: 'Blockers', major: 'Major and up', minor: 'Everything' }
 const onOff = (v: boolean) => (v ? 'On' : 'Off')
 const rounds = (n: number) => `${n} ${n === 1 ? 'round' : 'rounds'}`
@@ -176,7 +177,7 @@ export function repoApplies(l: Layers, opts: { plain?: boolean } = {}): AppliesR
   const rv = pickOf(l, 'reviewer')
   row({ id: 'reviewer', label: 'Reviewer', value: rv.from === 'default' ? 'The other CLI, else the task’s own' : pickWords(rv.pick), from: rv.from, when: 'brief', pick: rv.plain ?? rv.pick, ...(pickNote(rv) ? { note: pickNote(rv) } : {}) })
   const m = valueOf(l, 'tasks', 'merge')
-  row({ id: 'merge', label: 'Merge', value: MERGE_WORDS[String(m.v)] ?? MERGE_WORDS.ask!, from: MERGE_WORDS[String(m.v)] ? m.from : 'default', when: 'ready' })
+  row({ id: 'merge', label: 'Merge', value: MERGE_WORDS[String(m.v)] ?? MERGE_WORDS.decides!, from: MERGE_WORDS[String(m.v)] ? m.from : 'default', when: 'ready' })
   // fork #730: read at each merge itself (main_breaks.py), never kept on the task
   const mb = valueOf(l, 'tasks', MAIN_BREAKS_KEY)
   const mbv = mainBreaksOf(mb.v)
@@ -339,7 +340,11 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     const ww = t.waitsWhy ?? ''
     const ask = /only when you say so/.test(ww)
     const from = ask ? mergeWhere(ww) : 'unknown'
-    push('merge', ask ? { value: MERGE_WORDS.ask!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.ask!, from), ...(hold ? { hold } : {}) }
+    // dmalis/shepherdr#882: waiting for its checks, then its Assistant's landing decision (landing.py WAITING_FOR_CHECKS,
+    // MERGE_UNBOUND): Your Assistant decides
+    const decides = /^(Waits for its Assistant['’]s landing decision|Waiting for checks: its Assistant decides)/.test(ww)
+    push('merge', decides ? { value: MERGE_WORDS.decides!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.decides!, from), ...(hold ? { hold } : {}) }
+      : ask ? { value: MERGE_WORDS.ask!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.ask!, from), ...(hold ? { hold } : {}) }
       : f.holds?.proof ? { value: MERGE_WORDS.checks, from, kept: true, when: 'ready', ...today('', from), ...(hold ? { hold } : {}) }
         : { value: 'Waits for you', from, kept: true, when: 'ready', note: 'What it was set to when it said ready isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) })
   }

@@ -46,7 +46,8 @@ V = 2
 # ---- the switches -----------------------------------------------------------------------------------------------
 
 NOT_GREEN_KEY, NOT_GREEN_LABEL = "review_not_green", "When review isn't fully green"
-NOT_GREEN_DEFAULT = "decides"
+SHEPHERDR_DECIDES = "decides"   # When review isn't fully green: Shepherdr decides
+NOT_GREEN_DEFAULT = SHEPHERDR_DECIDES
 NOT_GREEN_VALUES = {"decides": "decides", "shepherdr decides": "decides", "assistant": "decides", "decide": "decides",
                     "ask": "ask", "ask me": "ask", "ask me first": "ask", "person": "ask",
                     "merge": "merge", "merge anyway": "merge", "anyway": "merge"}
@@ -274,7 +275,7 @@ NO_LINE = ("Waits for you to merge it: its reviewer gave no Ask me first line, w
            "touching what you asked to see first")
 NO_VERDICT = ("Waits for you to merge it: you asked to see some changes first, and no reviewer verdict speaks for this "
               "commit")
-MERGE_ASK = "Waits for you to merge it: Merge is Ask me first"
+MERGE_ASK = "Waits for you to merge it: Merge is Ask the developer first"   # dmalis/shepherdr#882: once "Ask me first"
 HELD = "Waits for your Accept: what you asked to see first holds a merge on its own"   # merge_gate.merge_waits' word
 MOVED = "Waits for your Accept: its pull request is at another commit than the one Shepherdr decided its landing for"
 TOLD = " It won't merge on its own: the person reads it and merges it from its card."
@@ -392,7 +393,7 @@ def ban_open(s, t, head):
     if not head or not ban_flags(s, t):
         return False
     d = decision(s, t, head)
-    return not (d and d.get("answer") in ("merge", "follow_up") and ban_covers(s, t, d))
+    return not (d and d.get("answer") in LANDS and ban_covers(s, t, d))
 
 
 def ban_held(s, t, head):
@@ -415,7 +416,7 @@ BAN_LANDED = "landed on the Assistant's decision"
 
 def ban_landed(d):
     """The reviewer's ban-risk line a landing decision d (merge or follow-up) settled, else None."""
-    if isinstance(d, dict) and d.get("ban_risk") and d.get("answer") in ("merge", "follow_up"):
+    if isinstance(d, dict) and d.get("ban_risk") and d.get("answer") in LANDS:
         return d["ban_risk"]
     return None
 
@@ -550,6 +551,205 @@ def open_request(t, head, base=None, at=None, s=None):
     return a
 
 
+def merge_decides(s, t):
+    """dmalis/shepherdr#882: Merge is Your Assistant decides for task t (a task this policy covers). A task handed in
+    under another Merge (it is Ready, or done) keeps that hand-in's path: a switch after it never leaves it waiting on
+    a decision nothing can ask (it waits for the developer's Accept, as Ask the developer first)."""
+    if not new(t):
+        return False
+    if t.get("state") != "running" and t.get(HANDED) != "decides":
+        return False
+    from .settings import merge_value
+    return merge_value(s, t) == "decides"
+
+
+def merge_now(s, t, merge):
+    """A Merge value as it acts now (settings.merge_policy, policy()): Your Assistant decides is "checks" once its
+    decision to merge it speaks for its head and base (assistant_merges), else "ask": it waits."""
+    if merge != "decides":
+        return merge
+    return "checks" if assistant_merges(s, t, t.get("head")) else "ask"
+
+
+def assistant_merges(s, t, head):
+    """Its Assistant decided to merge head (merge or follow-up) in a request Merge: Your Assistant decides asked
+    (checks_done, red_request), and the task is that value's (merge_decides). An answer to another request (When review
+    isn't fully green, Ban risk) never stands in for it, nor does any answer on a task handed in under another Merge."""
+    if not head or not merge_decides(s, t):
+        return False
+    d = decision(s, t, head)
+    return bool(d and d.get("answer") in LANDS and d.get("merge"))
+
+
+def merge_asks(s, t, head, carried=None):
+    """Merge: Your Assistant decides asks its Assistant about head: something to merge (commits of its own) in a
+    worktree, and no hold on it that is the developer's (person_hold: theirs to decide, never asked of the Assistant).
+    The holds read later (the vision file, proof) still hold after its answer."""
+    if not head or t.get("mode") != "worktree" or not merge_decides(s, t):
+        return False
+    from . import merge_gate
+    if t.get("start") and merge_gate.in_base(s, t):
+        return False
+    return not person_hold(s, t, head, carried)
+
+
+def merge_undecided(s, t, head):
+    """At a merge Herdr makes on its own: Merge is Your Assistant decides now and its Assistant didn't decide to merge
+    head (assistant_merges). A task handed in under another Merge is held too, for the developer's Accept: the same
+    rule as merge_now, so ready and the merge call never disagree."""
+    if not head or not new(t):
+        return False
+    from .settings import merge_value
+    return merge_value(s, t) == "decides" and not assistant_merges(s, t, head)
+
+
+SWITCHED = ("Waits for you to merge it: Merge became Your Assistant decides after it said ready, so this task merges only "
+            "when you say so")
+
+
+# the Merge a task was handed in under (hand_in.cmd_ready): "decides", or none
+HANDED = "merge_handed"
+
+# the answers that land a task (merge it), as keep_decision stores them: one set, read everywhere
+LANDS = frozenset(("merge", "follow_up"))
+
+MERGE_UNBOUND = ("Waits for its Assistant's landing decision: Merge is Your Assistant decides, and no decision of its "
+                 "speaks for this commit and its base")
+
+
+def merge_at_ready(s, t, carried=None):
+    """dmalis/shepherdr#882: ready's last check under Merge is Your Assistant decides. Ready takes the task: its
+    decision opens once its checks finish (checks_done), never before. Only a targeted fix its Assistant asked for on
+    this very commit refuses it (nothing changed yet). -> those words, or None."""
+    head = t.get("head")
+    if not head or not merge_decides(s, t):
+        return None
+    a = open_request(t, head, base_of(t), point(s, t, head), s)
+    if a and not (decision(s, t, head) or {}).get("wait") == a.get("id"):
+        return (f"Your Assistant is deciding {s.name(t)}'s landing on {head[:7]} (wait {a['id']}): " +
+                waiting_words(a, "; say ready once it comes"))
+    d = pending_fix(s, t, head)
+    return fix_words(head, d) if d else None
+
+
+def local_decision(s, t):
+    """dmalis/shepherdr#882: Merge is Your Assistant decides on a worktree task with no pull request to read checks from
+    (its repo has no GitHub remote; finalize, at its hand-in): its decision opens now, none coming, the same request
+    as checks_done's. -> the request, or None."""
+    head = t.get("head")
+    if t.get("pr") or t.get("attention") or not merge_asks(s, t, head):
+        return None
+    d = decision(s, t, head)
+    if (d and d.get("merge")) or open_request(t, head, base_of(t), point(s, t, head), s):
+        return None
+    from .github import github
+    if github(s) or not to_decide(s, t, "handed in with no pull request: its Assistant decides its landing"):
+        return None
+    return request(s, t, head, result(s, t, head), bool(ban_flags(s, t)), has_rounds_left(s, t), merge=True,
+                   checks=f"none: it has no pull request on GitHub, so none run on {head[:7]}", checks_word=NONE_COMING)
+
+
+def local_asked_words(s, t, a):
+    """finalize's words to the worker once local_decision opened its request."""
+    return f"It has no pull request, so your Assistant decides its landing now (wait {a['id']}): " + waiting_words(a)
+
+
+DECIDING = "Waiting for Shepherdr's decision"
+
+
+def waiting_words(a, then=""):
+    """The worker's words while its Assistant decides on request a: where the answer comes, and to end its turn."""
+    return (f"its answer comes as a <shepherdr-answer wait=\"{a['id']}\"> message. Set your status line to "
+            f"\"{DECIDING}\" and end your turn{then}.")
+
+
+def to_decide(s, t, why):
+    """Back to Working while its Assistant decides (agent_state.back_to_work), its status line saying so. -> bool."""
+    from .agent_state import back_to_work
+    return back_to_work(s, t, why, DECIDING)
+
+
+def has_rounds_left(s, t):
+    """Review rounds are left on t, so a fix goes through a round."""
+    review, rounds = review_limits(s, t)
+    return bool(review) and review_ledger.rounds_used(t) < rounds
+
+
+def check_names(rows):
+    """The named checks of rows, for a request's words: "Check, Lint"."""
+    return ", ".join(sorted({str(r.get("name") or r.get("context") or "a check") for r in rows}))[:300] or "a check"
+
+
+FIX_NEXT = "Fix it and commit, run your checks, then say ready: no review round runs for it, and Shepherdr decides again"
+FIX_ROUND = ("Fix it and commit, run your checks, then ask for a review round as usual (review rounds are left) and say "
+             "ready once it is recorded: Shepherdr decides again once its checks finish")
+
+
+def fix_words(head, d):
+    """ready's words while the one targeted fix asked for on head isn't made yet."""
+    return (f"Your Assistant asked for one targeted fix on {head[:7]}: {d.get('words') or '(see its answer)'}. " +
+            (FIX_ROUND if d.get("round") else FIX_NEXT + " on the new commit") + ".")
+
+
+# github.checks_state's word once its checks finished -> whether one failed (CheckResult's finished values: a lookup,
+# never a raw compare, test_repo.ClosedSets)
+CHECKS_FINISHED = {"passed": False, "failed": True}
+NONE_COMING = "none"   # the checks word of a decision asked with no checks at all, and none coming
+# the states checks_done reads a task in -> whether its decision may open there: Ready opens it; Working only refreshes
+# an open request whose checks' result changed
+DECIDING_STATES = {"ready": True, "running": False}
+
+WAITING_FOR_CHECKS = "Waiting for checks: its Assistant decides its landing once they finish"
+
+
+def checks_done(s, t, v, word, missing=None):
+    """dmalis/shepherdr#882: the tick's read of a Ready task's pull request (tick.py). Merge is Your Assistant decides,
+    its checks finished on the commit handed in (word: github.checks_state's, "passed" or "failed"; or none at all
+    and none coming), and no decision speaks for that commit: the decision opens now, to its Assistant, with their
+    result (request); a red one is its evidence, and then only one targeted fix or hold is offered (red_request). The
+    task is Working while its Assistant decides; its answer goes to its worker, who says ready again. A rerun on the
+    same commit that changes their result asks again (a Working task's open request too): a red check that passes
+    offers Merge, one that fails takes it away. -> the request, or None (checks still running, a decision or the same
+    request already there, or a hold that is the developer's)."""
+    ready = DECIDING_STATES.get(t.get("state"))
+    if ready is None:
+        return None
+    head = v.get("headRefOid")
+    rows = v.get("statusCheckRollup") or []
+    none = not word and not rows and not missing
+    if not head or head != t.get("head") or not (word in CHECKS_FINISHED or none):
+        return None
+    from .github import pr_pending
+    if v.get("checks_unknown") or missing or pr_pending(v):
+        return None   # settled and read only: checks it can't see are no "none", and one still running isn't finished
+    said_word = str(word or NONE_COMING)
+    had = open_request(t, head, base_of(t), point(s, t, head), s)   # one asked for another base is asked again
+    if not had and not ready:
+        return None
+    d = decision(s, t, head)
+    if had and d and d.get("wait") == had.get("id"):
+        had = None   # answered: its decision speaks, whatever its wait still says
+    # a rerun on the same commit: an open request asked with another result than now's is asked again (a red check
+    # that passed on its rerun offers Merge again; one that failed takes Merge away), never left standing
+    if had and had.get("checks_word") == said_word:
+        return None
+    if not had and (not ready or (d and d.get("merge"))):
+        return None   # an answer to another request (When review isn't fully green) is no answer to this one
+    if not merge_asks(s, t, head):
+        return None
+    from .github import BAD
+    red = CHECKS_FINISHED.get(word)
+    names = red and check_names([r for r in rows if (r.get("conclusion") or r.get("state") or "").upper() in BAD])
+    if ready and not to_decide(s, t, f"its checks failed: {names}; its Assistant decides" if red else
+                               "its checks finished: its Assistant decides its landing"):
+        return None
+    if red:
+        return red_request(s, t, head, names, merged=False)
+    said = f"{word} on {head[:7]}" if word else f"none ran on {head[:7]}, and none are coming"
+    return request(s, t, head, result(s, t, head), bool(ban_flags(s, t)), has_rounds_left(s, t), merge=True, checks=said,
+                   checks_word=said_word)
+
+
 def at_ready(s, t, head, carried=None, rounds_left=False):
     """ready's review check for a task this covers, once the rounds are used and review isn't fully green, or a
     reviewer flagged ban risk with Ban risk: My Assistant decides (rounds_left: only that): None (ready takes it:
@@ -560,6 +760,8 @@ def at_ready(s, t, head, carried=None, rounds_left=False):
     ban = bool(ban_flags(s, t))
     state = "passed" if rounds_left else result(s, t, head, carried)
     mode = not_green(s, t)[0]
+    if merge_decides(s, t) and (ban or mode == SHEPHERDR_DECIDES):
+        return None   # dmalis/shepherdr#882: its Assistant's decision waits for its checks (checks_done), never before
     if not ban and (state in ("off", "passed") or mode == "merge"):
         return None
     d = decision(s, t, head, carried)
@@ -569,9 +771,7 @@ def at_ready(s, t, head, carried=None, rounds_left=False):
         return None
     d = d or pending_fix(s, t, head)
     if d:   # its fix was asked on this very commit (or only tests or docs since): nothing changed yet
-        return (f"Your Assistant asked for one targeted fix on {head[:7]}: {d.get('words') or '(see its answer)'}. Fix it "
-                "and commit, run your checks, then say ready: no review round runs for it, and Shepherdr decides again "
-                "on the new commit.")
+        return fix_words(head, d)
     green = state in ("off", "passed") or mode == "merge"
     if mode == "ask" and not green:
         from . import review_decide
@@ -601,16 +801,18 @@ def at_ready(s, t, head, carried=None, rounds_left=False):
             "Set your status line to \"Waiting for Shepherdr's decision\" and end your turn; don't ask for a round.")
 
 
-def request(s, t, head, state, ban=False, rounds_left=False):
+def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks=None, checks_word=None):
     """The one decision request for head, to the task's Assistant as its typed wait (wait_record): its brief, the diff
-    by commit, the findings, the fixes since and the checks. Opened once per commit; the same one while unanswered.
-    ban: a reviewer flagged ban risk (Ban risk: My Assistant decides): its line comes first, and hold is offered; an
-    open request that wasn't shown this flag is replaced. rounds_left: review rounds are left, so a fix goes through a
-    round, not a targeted fix: merge, follow-up or hold only."""
+    by commit, the review result, the proof, the findings, the fixes since and the checks. Opened once per commit; the
+    same one while unanswered. ban: a reviewer flagged ban risk (Ban risk: My Assistant decides): its line comes first,
+    and hold is offered; an open request that wasn't shown this flag is replaced. rounds_left: review rounds are left,
+    so a fix goes through a round, not a targeted fix: merge, follow-up or hold only. merge: Merge is Your Assistant
+    decides (dmalis/shepherdr#882), green or not: hold is offered too; checks, checks_word: their result once they
+    finished (checks_done), else as Shepherdr last read them."""
     base, at = base_of(t), point(s, t, head)
     a = open_request(t, head, base, at, s) or open_carried(s, t, head, base)
-    if a and (not ban or ban_covers(s, t, a)):
-        return a
+    if a and (not ban or ban_covers(s, t, a)) and (not checks_word or a.get("checks_word") == checks_word):
+        return a   # checks_word: asked with their result now (checks_done), else a new request replaces it
     base_now = base_at(s, t)
     from .review_records import records
     from . import review_slots
@@ -625,9 +827,11 @@ def request(s, t, head, state, ban=False, rounds_left=False):
         if len(findings) > FINDINGS_MAX:
             findings = findings[:FINDINGS_MAX] + f" (cut; all of them: shepherdr-task show {s.ref(t)})"
         diff = diff_words(s, t, head, last.get("head"))
-    checks = checks_words(t, head)
-    one_fix = not fixes(t) and not rounds_left
-    choices = ["merge", "follow_up", "fix" if one_fix else "hold"] + (["hold"] if ban and one_fix else [])
+    checks = checks or checks_words(t, head)
+    green = state in ("off", "passed") or not_green(s, t)[0] == "merge"
+    # dmalis/shepherdr#882: a green task under Your Assistant decides is offered all four, rounds left or not
+    one_fix = not fixes(t) and (not rounds_left or (merge and green and not ban))
+    choices = ["merge", "follow_up", "fix" if one_fix else "hold"] + (["hold"] if (ban or merge) and one_fix else [])
     wid = secrets.token_hex(8)
     brief = " ".join(str(t.get("prompt") or t.get("title") or "").split())
     if len(brief) > BRIEF_MAX:
@@ -644,26 +848,50 @@ def request(s, t, head, state, ban=False, rounds_left=False):
     # dmalis/shepherdr#730: Ban risk: My Assistant decides: the reviewer's ban-risk line first, and when to hold
     first = (f"{s.name(t)}: its reviewer flagged a possible ban risk on {head[:7]}: \"{line}\" (Ban risk: My Assistant "
              f"decides). Read it first; {BAN_HOLD_WHEN} (On hold for the person). " if ban else f"{s.name(t)}: ")
-    if ban and (state in ("off", "passed") or not_green(s, t)[0] == "merge"):
+    if ban and green:
         middle = f"Asked again: {why}. " if prev else ""
+    elif merge and green:
+        # dmalis/shepherdr#882: Merge is Your Assistant decides: a green task is asked too, once per commit
+        middle = (f"Merge is Your Assistant decides, and its checks finished: its landing on {head[:7]} is yours to "
+                  "decide. " +
+                  (f"Asked again: {why}. " if prev else ""))
     else:
         middle = f"{'Review' if ban else 'review'} isn't fully green on {head[:7]} ({why}). "
     told = review_slots.ask_words(t)
     q = (first + middle + (f"{told} " if told else "") +
          f"Decide its landing: --land merge (merges as it is), --land follow-up \"<the finding to file>\" (merges, and "
          f"the finding is filed through Feedback), " +
-         ("--land fix \"<the one fix>\" (its worker fixes it; fresh checks and a new decision, no review round)" if one_fix
+         ("--land fix \"<the one fix>\" (its worker fixes it; fresh checks and a new decision, " +
+          ("through a review round, since rounds are left)" if rounds_left else "no review round)") if one_fix
           else "--land hold \"<why>\" (On hold for the person: " + ("review rounds are left, so a fix goes through "
                                                                      "one, not a targeted fix" if rounds_left else
                                                                      "it already had its one fix") + ")") +
          f": shepherdr-task answer {s.ref(t)} --wait {wid} --land <it>. Can't decide? --land hold \"<why>\". "
-         f"Brief: {brief}. {diff}. Fixes since: {len(fixes(t))} of 1. Checks: {checks}."
+         f"Brief: {brief}. {diff}. Review: {REVIEW_SAID.get(state, state)}. Proof: {proof_words(s, t)}. "
+         f"Fixes since: {len(fixes(t))} of 1. Checks: {checks}."
          + (f" Findings: {findings}" if findings else ""))
-    ask = {"id": wid, "q": q, "choices": [ANSWERS[c] for c in choices], "at": now(), "by": "herdr", "landing": head,
-           "landing_base": base, **({"landing_point": at} if at else {}),
-           **({"landing_base_at": base_now} if base_now else {}), "landing_checks": checks_read(t, head),
-           "landing_product": product_blobs(t, head), "review": "landing",
-           **({"ban_risk": line, "ban_at": ban_mark(s, t)} if ban else {})}
+    ask = {**ask_fields(s, t, head, wid, q, choices, base_now),
+           "landing_checks": bool(checks_word) or checks_read(t, head),
+           **({"checks_word": checks_word} if checks_word else {}),
+           **({"ban_risk": line, "ban_at": ban_mark(s, t)} if ban else {}),
+           **({"landing_merge": True} if merge else {}), **({"landing_rounds_left": True} if rounds_left else {})}
+    return open_landing(s, t, ask)
+
+
+def ask_fields(s, t, head, wid, q, choices, base_now=None):
+    """What every decision request carries (request, red_request): its words and choices, and what binds its answer to
+    this commit: the base, the point it parts from, the base's commit (base_moved) and its product files' blobs."""
+    at, base_now = point(s, t, head), base_now or base_at(s, t)
+    return {"id": wid, "q": q, "choices": [ANSWERS[c] for c in choices], "at": now(), "by": "herdr", "landing": head,
+            "landing_base": base_of(t), **({"landing_point": at} if at else {}),
+            **({"landing_base_at": base_now} if base_now else {}), "landing_product": product_blobs(t, head),
+            "review": "landing"}
+
+
+def open_landing(s, t, ask):
+    """The one way a decision request opens (request, red_request): an open ask it replaces says so, then the typed
+    wait to its Assistant (wait_record), its review state out. -> ask."""
+    from . import wait_record
     had = wait_record.open_ask(t)
     if had:
         had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
@@ -679,6 +907,25 @@ def request(s, t, head, state, ban=False, rounds_left=False):
 
 
 BRIEF_MAX = 1500
+# the request's review result (result()), in words
+REVIEW_SAID = {"passed": "passed", "off": "off (no review ran)", "must_fix": "a must-fix is left",
+               "unreviewed": "its last fix wasn't reviewed"}
+
+
+def proof_words(s, t):
+    """The request's proof: the page ready named (--proof, review_proof.remember) or its hand-in kept, else the one
+    its hand-in would find (proof.find_proof: published with --proof for this task), else none yet."""
+    p = next((x for x in (t.get("review_proof"), t.get("proof")) if isinstance(x, dict) and x.get("id")), None)
+    if not p:
+        from .proof import find_proof
+        try:
+            p = find_proof(s, t)
+        except Exception:   # its artifacts unreadable: said as none, never a failed ready
+            p = None
+    if not p:
+        return "none named yet (ready's --proof names it)"
+    title = " ".join(str(p.get("title") or "").split())[:120]
+    return f"{title} (artifact {p['id']})" if title else f"artifact {p['id']}"
 
 
 def diff_words(s, t, head, reviewed):
@@ -853,7 +1100,8 @@ def next_words(s, t, head=None, at_ready=False):
     ban = ban_open(s, t, head)
     mode = not_green(s, t)[0]
     green = result(s, t, head) in ("off", "passed") or mode == "merge"
-    if green and not ban:
+    merge = green and not ban and merge_asks(s, t, head)   # dmalis/shepherdr#882: Merge is Your Assistant decides
+    if green and not ban and not merge:
         return None
     fix = pending_fix(s, t, head)
     if fix:
@@ -864,7 +1112,8 @@ def next_words(s, t, head=None, at_ready=False):
     if a:
         return f"Next: your Assistant's landing decision (wait {a['id']}): end your turn until it answers."
     who = "your Assistant decides" if mode == "decides" or green else "the person decides"
-    why = (f"its reviewer flagged a possible ban risk on {head[:7]} (Ban risk: My Assistant decides)" if green else
+    why = (f"Merge is Your Assistant decides, so it decides {head[:7]}'s landing" if merge else
+           f"its reviewer flagged a possible ban risk on {head[:7]} (Ban risk: My Assistant decides)" if green else
            f"{'its review round is' if rounds == 1 else f'all {rounds} review rounds are'} used and review isn't fully "
            f"green on {head[:7]}")
     if at_ready:
@@ -897,6 +1146,70 @@ def checks_read(t, head):
     return bool(head) and pr.get("checks") in ("passed", "failed") and at == head
 
 
+def red_reopen(s, t, head, failed):
+    """dmalis/shepherdr#882: a check failed at head on a Ready task its Assistant decided to merge (Merge: Your
+    Assistant decides): never a hold for the developer, nor straight to its worker. The decision goes back to the same
+    Assistant, the failing checks named: one targeted fix, or hold with why (red_request). failed: the red check rows
+    (ghnews.pr_news). -> whether it was reopened."""
+    if not head or not merge_decides(s, t):
+        return False
+    d = decision(s, t, head)
+    if not (d and d.get("answer") in LANDS):
+        return False
+    names = check_names(failed)
+    if not to_decide(s, t, f"a check failed after its Assistant decided to merge it: {names}"):
+        return False
+    t.pop("auto_merge", None)
+    t.pop("landing_decision", None)   # its Merge no longer speaks for head: nothing merges it till the new answer
+    red_request(s, t, head, names)
+    return True
+
+
+def red_request(s, t, head, names, merged=True):
+    """The decision request again, after a red check (red_reopen): its typed wait to the same Assistant, offering the
+    one targeted fix while it is unused, and hold."""
+    one_fix, left = not fixes(t), has_rounds_left(s, t)
+    choices = (["fix"] if one_fix else []) + ["hold"]
+    wid = secrets.token_hex(8)
+    q = (f"{s.name(t)}: " + (f"a check failed on {head[:7]} after your decision to merge it: {names}. It never merges "
+                             "with a red check, so decide again: " if merged else
+                             f"its checks finished on {head[:7]}, and some failed: {names}. It never merges with a red "
+                             "check, so decide: ") +
+         ("--land fix \"<the one fix>\" (its worker fixes it; fresh checks and a new decision, " +
+          ("through a review round, since rounds are left), " if left else "no review round), ") if one_fix else "") +
+         "--land hold \"<why>\" (On hold for the developer, your why on its card): "
+         f"shepherdr-task answer {s.ref(t)} --wait {wid} --land <it>." +
+         ("" if one_fix else " Its one targeted fix is used already."))
+    ask = {**ask_fields(s, t, head, wid, q, choices), "landing_checks": True, "red": names, "checks_word": "failed",
+           "landing_merge": True, **({"landing_rounds_left": True} if left else {})}
+    return open_landing(s, t, ask)
+
+
+DECIDED_LINE = "- Landing decided by your Assistant: "
+
+
+def with_decision_note(s, t, text):
+    """dmalis/shepherdr#882: ready's details with its Assistant's landing decision on the commit handed in, and its
+    checks then (passed, failed, running or not started), once: an earlier hand-in's line goes."""
+    keep = [x for x in str(text or "").split("\n") if not x.startswith(DECIDED_LINE)]
+    text = "\n".join(keep).rstrip()
+    d = decision(s, t, t.get("head")) if t.get("head") and merge_decides(s, t) else None
+    if not d or d.get("by") == "person":
+        return text or None
+    line = (f"{DECIDED_LINE}{ANSWERS.get(d.get('answer'), d.get('answer'))} on {str(d.get('head'))[:7]}"
+            + (f" ({' '.join(str(d['words']).split())[:200]})" if d.get("words") else "") + f"; its checks then: {d.get('checks') or 'not read'}")
+    return f"{text}\n{line}" if text else line
+
+
+def checks_state(t, head):
+    """dmalis/shepherdr#882: head's checks as Shepherdr read them when a decision was made: "passed", "failed",
+    "running" (its pull request's checks not all finished), or "not started" (no pull request yet)."""
+    pr = t.get("pr") or {}
+    if checks_read(t, head):
+        return pr["checks"]
+    return "running" if pr.get("number") or pr.get("url") else "not started"
+
+
 def checks_words(t, head):
     """GitHub's checks as Shepherdr last read them, said for the commit they ran on, never assumed green."""
     pr = t.get("pr") or {}
@@ -927,7 +1240,8 @@ def answer_refused(s, t, a, args, other):
 
 
 def keep_decision(s, t, head, base, at_point, how, words, by, wid, checks_seen, base_commit=None, ban=None,
-                  ban_at=None):
+                  ban_at=None, checks_word=None, merge=False, round_left=False):
+    # round_left: review rounds were left when it was asked, so a fix it asks for goes through one (fix_words)
     """The decision kept on the task (answer(): only an explicit --land), bound to its commit, base, the point it parts
     from, the base's commit it was asked on (SD-576: base_moved) and its product files' exact blob hashes
     (product_blobs). ban: the reviewer's ban-risk line it settles; ban_at: the round that flagged it (ban_mark)."""
@@ -937,7 +1251,9 @@ def keep_decision(s, t, head, base, at_point, how, words, by, wid, checks_seen, 
                              "wait": wid, **({"point": at_point} if at_point else {}),
                              **({"base_at": base_commit} if base_commit else {}),
                              **({"product": blobs} if blobs else {}), "checks_seen": bool(checks_seen),
-                             **({"ban_risk": ban, "ban_at": ban_at} if ban else {})}
+                             "checks": checks_word or checks_state(t, head),
+                             **({"ban_risk": ban, "ban_at": ban_at} if ban else {}),
+                             **({"merge": True} if merge else {}), **({"round": True} if round_left else {})}
     if how == "fix":
         t.setdefault("landing_fixes", []).append({"head": head, "at": at, "words": words})
     if how == "follow_up":
@@ -975,6 +1291,10 @@ def answer(s, t, wid, how, words, by):
             base_moved(s, t, a.get("landing_base_at"), head):
         raise Fail(f"Wait {wid} on {s.name(t)} was asked for another base than its pull request's now: its worker's "
                    "next ready asks again, with the change as it merges now. Nothing was answered.")
+    if a.get("red") and how in LANDS:
+        raise Fail(f"A check failed on {s.name(t)} at {str(head)[:7]} ({a['red']}): it can't merge as it is. One targeted "
+                   "fix (--land fix \"<the one fix>\"), or put it on hold (--land hold \"<why>\"), as it offers. Nothing "
+                   "was answered.")
     # a hold's why keeps its lines: its card's heading is the first, the rest under it (dmalis/shepherdr#730);
     # kept whole, as sent to its worker (dmalis/shepherdr#598)
     words = answer_words(words, how).strip()
@@ -989,15 +1309,17 @@ def answer(s, t, wid, how, words, by):
         raise Fail(f"--land {how.replace('_', '-')} takes its words: " +
                    {"fix": "the one fix", "follow_up": "the finding to file", "hold": "why"}[how] + ". Nothing was answered.")
     keep_decision(s, t, head, base, at_point, how, words, by, wid, bool(a.get("landing_checks")),
-                  a.get("landing_base_at"), a.get("ban_risk"), a.get("ban_at"))
-    green = a.get("ban_risk") and result(s, t, head) in ("off", "passed")
-    return {"merge": f"(Shepherdr decided: {s.name(t)} merges as it is" + (", its reviewer's ban-risk flag settled"
-                                                                           if green else ", its last fix not reviewed "
-                                                                           "again") + ". Say ready again.)",
+                  a.get("landing_base_at"), a.get("ban_risk"), a.get("ban_at"), a.get("checks_word"),
+                  bool(a.get("landing_merge")), bool(a.get("landing_rounds_left")))
+    green = result(s, t, head) in ("off", "passed")
+    return {"merge": f"(Shepherdr decided: {s.name(t)} merges as it is" + (
+                ", its reviewer's ban-risk flag settled" if green and a.get("ban_risk") else
+                "" if green else ", its last fix not reviewed again") + ". Say ready again.)",
             "follow_up": f"(Shepherdr decided: {s.name(t)} merges as it is, and this is filed as a follow-up: {words}. Say "
                          "ready again; don't file it yourself.)",
-            "fix": f"(Shepherdr asked for one targeted fix: {words}. Fix it and commit, run your checks, then say ready: "
-                   "no review round runs for it, and Shepherdr decides again on the new commit.)",
+            "fix": f"(Shepherdr asked for one targeted fix: {words}." + (f" A check failed on its pull request: {a['red']}."
+                                                                          if a.get("red") else "") +
+                   " " + (FIX_ROUND if a.get("landing_rounds_left") else FIX_NEXT + " on the new commit") + ".)",
             "hold": f"(Shepherdr put {s.name(t)} on hold for the person: {words}. Say ready again: it hands in and waits "
                     "On hold, its branch and pull request kept.)"}[how]
 
@@ -1018,6 +1340,9 @@ def policy(s, t, merge):
     head = t.get("head")
     for k in ("landing_held", "on_hold"):
         t.pop(k, None)
+    # dmalis/shepherdr#882: Your Assistant decides: its decision to merge it (merge or follow-up) merges it once its
+    # checks pass; anything else (On hold, no decision: a hold that is the developer's) waits for their Accept
+    merge = merge_now(s, t, merge)
     would = merge in ("auto", "checks")
     banned = ban_held(s, t, head)   # its Assistant held a ban-risk flag: On hold (below), never "undecided"
     why = (person_hold(s, t, head) or (BAN_UNBOUND + "." if ban_open(s, t, head) and not banned else None)) if head \
@@ -1098,6 +1423,10 @@ def merge_hold(s, t, head, accept=False):
         t.pop("auto_merge", None)
         t["waits_why"] = UNBOUND + "."
         return HELD
+    if s is not None and head and merge_undecided(s, t, head):
+        t.pop("auto_merge", None)
+        t["waits_why"] = (MERGE_UNBOUND if merge_decides(s, t) else SWITCHED) + "."
+        return HELD
     if s is not None and head and ban_open(s, t, head):
         # Ban risk: My Assistant decides, and no decision to merge, shown the flag, for head: held from the Assistant's
         # --land hold on (On hold), before its worker hands in again
@@ -1147,7 +1476,7 @@ def view_hold(t, v, accept=False, s=None):
         return HELD
     d = t.get("landing_decision")
     head, on = v.get("headRefOid") or t.get("head"), v.get("baseRefOid")
-    if (s is not None and not accept and isinstance(d, dict) and d.get("answer") in ("merge", "follow_up")
+    if (s is not None and not accept and isinstance(d, dict) and d.get("answer") in LANDS
             and (d.get("at") or 0) >= (t.get("started") or 0) and d.get("base_at") and on and on != d["base_at"]
             and not accepted(t, head)):
         # this clone's remote-tracking ref may be behind: GitHub's own base commit is what this merge lands on. Not
@@ -1165,10 +1494,15 @@ def view_hold(t, v, accept=False, s=None):
             t.pop("auto_merge", None)
             t["waits_why"] = BASE_COMMIT_MOVED + "."
             return HELD
+    if s is not None and not accept and not accepted(t, head) and assistant_merges(s, t, head):
+        why = checks_now_hold(t, v, d)   # dmalis/shepherdr#882: its Assistant's Merge, read again at the merge
+        if why:
+            t["waits_why"] = why
+            return why
     # asked once: a decision kept across a tests-or-docs commit never saw that commit's checks either
     unseen = isinstance(d, dict) and (d.get("checks_seen") is False
                                       or bool(v.get("headRefOid")) and d.get("head") != v.get("headRefOid"))
-    if (not accept and unseen and d.get("answer") in ("merge", "follow_up") and not accepted(t, v.get("headRefOid"))):
+    if (not accept and unseen and d.get("answer") in LANDS and not accepted(t, v.get("headRefOid"))):
         # decided before its checks were read: its merge waits for every check at its commit to finish (a red one
         # holds it: merge_guard.hold), the optional ones github.merge_checks() leaves out included
         from .github import pr_pending
@@ -1176,6 +1510,40 @@ def view_hold(t, v, accept=False, s=None):
             from .merge_guard import RUNNING
             return RUNNING
     return None
+
+
+CHECKS_UNREAD = "Waits: its checks can't be read on GitHub now, and its Assistant's Merge merges only on checks read green"
+CHECKS_NOT_GREEN = "Waits: its checks aren't all green now ({word}), and its Assistant's Merge merges only on checks read green"
+
+
+def checks_now_hold(t, v, d):
+    """dmalis/shepherdr#882: Merge is Your Assistant decides and its Assistant answered Merge: at the merge, its checks
+    read now must be complete and green (every row passed, none running, all readable), or none at all when it was
+    decided on none coming. Unreadable or not green: the wait's words (the merge tries again; a red one also goes back
+    to its Assistant, ghnews.red_reopen). -> words, or None."""
+    from .github import checks_state, pr_pending
+    v = {**v, "statusCheckRollup": v.get("all_checks") or v.get("statusCheckRollup") or []}
+    if v.get("checks_unknown"):
+        return CHECKS_UNREAD + "."
+    if pr_pending(v):
+        from .merge_guard import RUNNING
+        return RUNNING
+    word = checks_state(v)
+    if CHECKS_FINISHED.get(word) is False:
+        return None   # passed
+    if not v["statusCheckRollup"] and d.get("checks") == NONE_COMING:
+        return None   # decided on none coming, and none came
+    return CHECKS_NOT_GREEN.format(word=word or "none read") + "."
+
+
+def ready_answerable(s, t, wid):
+    """A Ready task's open decision request for its commit and base (a ready that went through while it was open):
+    still answered by its Assistant (asks.cmd_answer), never stranded. -> bool."""
+    if not DECIDING_STATES.get(t.get("state")):
+        return False
+    head = t.get("head")
+    a = open_request(t, head, base_of(t), point(s, t, head), s) if head else None
+    return bool(a and a.get("id") == wid)
 
 
 UNBOUND = ("Waits for your Accept: review isn't fully green on this commit, and no landing decision speaks for it and "
@@ -1192,7 +1560,7 @@ def undecided(s, t, head):
     if not_green(s, t)[0] == "merge" or result(s, t, head) in ("off", "passed"):
         return False
     d = decision(s, t, head)
-    return not (d and d.get("answer") in ("merge", "follow_up"))
+    return not (d and d.get("answer") in LANDS)
 
 
 # ---- #274: an agent can't merge around a hold that is the person's ----------------------------------------------
@@ -1212,7 +1580,7 @@ def persons(s, t):
     if a and a.get("review") and a.get("review") != "landing" and not a.get("outcome") and t.get("state") == "running":
         return "Waits for you: its review decision is yours"
     if t.get("state") == "ready" and t.get("mode") == "worktree" and merge_policy(s, t) == "ask":
-        return MERGE_ASK
+        return MERGE_UNBOUND if merge_decides(s, t) else MERGE_ASK
     return live(s, t) if new(t) else proof_missing(s, t)
 
 
@@ -1221,8 +1589,8 @@ def live(s, t):
     same holds ready would set. -> the words, or None."""
     from .merge_gate import branch_tip
     from .settings import merge_policy
-    if t.get("mode") == "worktree" and merge_policy(s, t) == "ask":
-        return MERGE_ASK
+    if t.get("mode") == "worktree" and merge_policy(s, t) == "ask" and not merge_decides(s, t):
+        return MERGE_ASK   # Your Assistant decides: current() reads its decision for the commit
     return current(s, t, branch_tip(s, t) if getattr(s, "loc", None) else t.get("head"))
 
 
@@ -1238,8 +1606,10 @@ def current(s, t, head):
         return proof_missing(s, t)
     if not_green(s, t)[0] != "merge" and result(s, t, head) not in ("off", "passed"):
         d = decision(s, t, head)
-        if not (d and d.get("answer") in ("merge", "follow_up")):
+        if not (d and d.get("answer") in LANDS):
             return UNBOUND
+    if merge_undecided(s, t, head):
+        return MERGE_UNBOUND
     if ban_open(s, t, head):
         return ban_held(s, t, head) or BAN_UNBOUND
     return None
@@ -1310,7 +1680,8 @@ def queued_out(s, t, v=None):
     if not new(t):
         return proof_missing(s, t)
     from .settings import merge_policy
-    return on_hold_line(t) or current(s, t, head) or (MERGE_ASK if merge_policy(s, t) == "ask" else None)
+    return on_hold_line(t) or current(s, t, head) or (
+        MERGE_ASK if merge_policy(s, t) == "ask" and not merge_decides(s, t) else None)
 
 
 # ---- the landing record -----------------------------------------------------------------------------------------
@@ -1326,7 +1697,7 @@ def review_kind(s, t, head, accept):
     if state in ("off", "passed"):
         return state
     d = decision(s, t, head)
-    if d and d.get("answer") in ("merge", "follow_up") and d.get("by") != "person" and not accept:
+    if d and d.get("answer") in LANDS and d.get("by") != "person" and not accept:
         return "unreviewed_fix"
     return "merged_anyway"
 

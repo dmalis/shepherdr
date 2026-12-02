@@ -9,8 +9,6 @@ import { REASONS } from "./needs.js";
 
 // How many show at once, how wide they are, and how many lines a body gets.
 export const SHOWN = 3;
-export const WIDTH = 360;
-export const LINES = 3;
 // A body is cut to this many characters (3 lines at the toast's width).
 export const BODY_MAX = 140;
 // How long each level stays (ms); the rest stay 6 s.

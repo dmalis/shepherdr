@@ -2,14 +2,6 @@
 // gives it to the agent that keeps it (shepherdr-artifact note --spot "x,y"). The pin is fractions of the page's width and
 // height (0 to 1), so it means the same at any size; shepherdr-artifact says it to the agent in the same words (spot_of).
 
-export const MARKUP = {
-  placeholder: "What should change?",
-  clear: "Remove pin",
-  sending: "Sending…",
-  failed: "That didn't go through. Try again.",
-  spot: "A note on the pinned spot.",
-};
-
 // The card's line before anything is pinned, and once it went: keeper is the agent's program ("Claude Code"), else
 // "the agent".
 export const markupHint = (keeper) => `Tap the page to drop a pin, or write to ${keeper} about all of it.`;

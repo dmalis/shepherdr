@@ -49,12 +49,15 @@ export const isReviewers = (v: unknown): v is Reviewers => REVIEWERS.some(([x]) 
 
 // ---- Merge ---------------------------------------------------------------------------------------------------------
 
-/** the row's two choices: the value it writes, then its words */
-export const MERGE_CHOICES: [LevelConfig['merge'], string][] = [['checks', 'On its own when checks pass'], ['done', 'Ask me']]
+/** the row's three choices, from the one that asks least of you: the value it writes, then its words. dmalis/shepherdr#882:
+ *  the names say who acts; Your Assistant decides is the default (MERGE_DEFAULT), and Ask me is Ask the developer first */
+export const MERGE_CHOICES: [LevelConfig['merge'], string][] = [['checks', 'On its own when checks pass'], ['decides', 'Your Assistant decides'], ['done', 'Ask the developer first']]
+export const MERGE_DEFAULT: LevelConfig['merge'] = 'decides'
 /** the choice a level's value shows as: an older "now" (Right away) is On its own, and keeps working as it did */
-export const mergeChoice = (m: LevelConfig['merge']): LevelConfig['merge'] => (m === 'done' ? 'done' : 'checks')
-export const MERGE_HINT: Record<'checks' | 'done', string> = {
+export const mergeChoice = (m: LevelConfig['merge']): Exclude<LevelConfig['merge'], 'now'> => (m === 'now' ? 'checks' : m)
+export const MERGE_HINT: Record<Exclude<LevelConfig['merge'], 'now'>, string> = {
   checks: 'Once a task is ready, Shepherdr merges it when its checks pass. What you’re asked first still waits for you.',
+  decides: 'Your Assistant reads each ready task’s checks, review and proof, then merges it or holds it for you. What you’re asked first still waits for you.',
   done: 'A ready task waits for your Accept, which merges it.',
 }
 /** said under the row when the file still holds the old Right away */

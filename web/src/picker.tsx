@@ -72,13 +72,6 @@ export function useCatalog(machine: string | undefined): Catalog | undefined {
   return machine ? catalogs.get(machine)?.data : undefined
 }
 
-/** a new Shepherdr may know more agents: the lists are read again */
-export function forgetCatalogs() {
-  catalogs.clear()
-  catTick++
-  catListeners.forEach((l) => l())
-}
-
 export const agentOf = (cat: Catalog | undefined, id: string): CatalogAgent | undefined => cat?.agents.find((a) => a.id === id)
 /** the model a pick names: by its id, else by the name the agent itself reports for it (a running agent says
  *  "claude-opus-5-5" where its menu says "opus"), else the agent's first */

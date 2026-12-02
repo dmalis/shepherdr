@@ -217,7 +217,7 @@ test('review round 2: what shepherdr-task resolves, where the sheet once guessed
   // ready and the person's: its saved line, not today's setting
   const now = repoApplies(layers({ tasks: { merge: 'auto' } }))
   const ask = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true }, { status: 'ready', waitsWhy: 'Waits for you to merge it: in this repo, tasks merge only when you say so.' })).merge
-  expect(ask).toMatchObject({ value: 'Ask me', from: 'project', kept: true, usual: 'On its own when checks pass' })
+  expect(ask).toMatchObject({ value: 'Ask the developer first', from: 'project', kept: true, usual: 'On its own when checks pass' })
   const proof = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true, holds: { proof: true } }, { status: 'ready', waitsWhy: 'x' })).merge
   expect(proof).toMatchObject({ value: 'On its own when checks pass', from: 'unknown', hold: 'Waiting for proof' })
   const local = byId(taskApplies(now, { repo: '/r', mode: 'worktree', handedIn: true }, { status: 'ready', waitsWhy: 'Waits for you to close it.' })).merge
@@ -237,20 +237,25 @@ test('final check: the source a saved line names, its own speed, and timings the
   const ready = { status: 'ready' as const }
   const said = (line: string, project = repoApplies(layers({ tasks: { merge: 'auto' } }))) =>
     byId(taskApplies(project, { repo: '/r', mode: 'worktree', handedIn: true }, { ...ready, waitsWhy: line })).merge
-  expect(said('Waits for you to merge it: in every space, tasks merge only when you say so.')).toMatchObject({ value: 'Ask me', from: 'everywhere', usual: 'On its own when checks pass, from This project' })
+  expect(said('Waits for you to merge it: in every space, tasks merge only when you say so.')).toMatchObject({ value: 'Ask the developer first', from: 'everywhere', usual: 'On its own when checks pass, from This project' })
   expect(said('Waits for you to merge it: on this machine, tasks merge only when you say so.').from).toBe('legacy')
+  // dmalis/shepherdr#882: waiting on its Assistant's landing decision (landing.py MERGE_UNBOUND) is Your Assistant decides
+  const unbound = said("Waits for its Assistant's landing decision: Merge is Your Assistant decides, and no decision of its speaks for this commit and its base.", repoApplies(layers()))
+  expect([unbound.value, unbound.from, unbound.kept]).toEqual(['Your Assistant decides', 'unknown', true])
+  // and waiting for its checks first (landing.py WAITING_FOR_CHECKS)
+  expect(said('Waiting for checks: its Assistant decides its landing once they finish.', repoApplies(layers())).value).toBe('Your Assistant decides')
   expect(said('Waits for you to merge it: this task was set to merge only when you say so.').from).toBe('task')
   expect(said('Waits for you to close it: it has nothing to merge, and by default tasks finish only when you say so.').from).toBe('default')
   const reset = said('Waits for you to merge it: in this repo, tasks merge only when you say so.', repoApplies(layers({ tasks: { merge: null } }, { tasks: { merge: 'checks' } })))
   expect([reset.from, reset.usual]).toEqual(['project', 'On its own when checks pass, from Everywhere'])
   // a Reset to Herdr's own default: the same value, its source beside it; a kept on-its-own merge with today's default
   const toDefault = said('Waits for you to merge it: in this repo, tasks merge only when you say so.', repoApplies(layers()))
-  expect([toDefault.value, toDefault.usual]).toEqual(['Ask me', 'Ask me, from Default'])
+  expect([toDefault.value, toDefault.usual]).toEqual(['Ask the developer first', 'Your Assistant decides, from Default'])
   const checks = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', autoMerge: 'checks' }, t0)).merge
-  expect([checks.value, checks.usual]).toEqual(['On its own when checks pass', 'Ask me, from Default'])
+  expect([checks.value, checks.usual]).toEqual(['On its own when checks pass', 'Your Assistant decides, from Default'])
   // handed in under When all checks pass (Proof held it), then the project Reset: today's default beside it
   const heldThenReset = byId(taskApplies(repoApplies(layers()), { repo: '/r', mode: 'worktree', handedIn: true, holds: { proof: true } }, ready)).merge
-  expect([heldThenReset.value, heldThenReset.usual]).toEqual(['On its own when checks pass', 'Ask me, from Default'])
+  expect([heldThenReset.value, heldThenReset.usual]).toEqual(['On its own when checks pass', 'Your Assistant decides, from Default'])
   // a Fast launch whose own speed went back to Standard after it: its restart starts Standard (argv_speed)
   const fastLaunch = { repo: '/r', launched: argvPick(['claude', '--model', 'opus', '--settings', '{"fastMode": true}'])!, launchedAt: 1, pickAt: 2 }
   expect(fastLaunch.launched.fast).toBe(true)

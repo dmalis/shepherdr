@@ -290,12 +290,3 @@ export function useGrow(ref: RefObject<HTMLTextAreaElement | null>, value: strin
     if (ref.current) fitBox(ref.current)
   }, [ref, value])
 }
-
-/** a ref whose element takes the keyboard focus when it shows */
-export function useFocusOnShow<T extends HTMLElement>(on = true) {
-  const ref = useRef<T | null>(null)
-  useEffect(() => {
-    if (on) ref.current?.focus({ preventScroll: true })
-  }, [on])
-  return ref
-}

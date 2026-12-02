@@ -133,9 +133,6 @@ export const hasMention = (text) => /\[#[^\]\n]+\]\(space:[^)\s]+\)|\[@[^\]\n]+\
 
 // The words a locked chip says, and why (in its label).
 export const LOCKED = { label: "Out of reach", why: "This chat's agent can't reach that space, so it can't act on it." };
-export const UNSEEN = "That space isn't in your sidebar here.";
-export const LOCKED_TASK = "This chat's agent can't reach that task's space, so it can't act on it.";
-export const UNSEEN_TASK = "That task isn't in your lists here.";
 
 // A mention as plain markdown, for a place that draws no chips (the window's message text): reachable as its name and
 // machine in code style, locked with the words saying so. A task: "@REF · its title" (titleOf(task), when known).

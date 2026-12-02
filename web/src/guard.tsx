@@ -1,24 +1,15 @@
 // A plugin of the human's own (~/.shepherdr/plugins) can't take the screen down: its setup runs in a try, and whatever
 // it adds to the slots is wrapped, so an error in it stops only that plugin's parts. Settings → Plugins says why.
-import { Component, createElement, useSyncExternalStore, type FC, type ReactNode } from 'react'
+import { Component, createElement, type FC, type ReactNode } from 'react'
 
 let errors: Record<string, string> = {}
-const listeners = new Set<() => void>()
 
 /** a plugin of the human's own failed on this screen: its first error is kept */
 export function pluginFailed(name: string, e: unknown) {
   if (errors[name]) return
   console.error(`plugin ${name} failed, so its parts are stopped:`, e)
   errors = { ...errors, [name]: e instanceof Error ? e.message : String(e) }
-  for (const l of listeners) l()
 }
-
-/** the human's own plugins that failed on this screen, by name */
-export const usePluginErrors = () =>
-  useSyncExternalStore(
-    (l) => (listeners.add(l), () => listeners.delete(l)),
-    () => errors,
-  )
 
 class Boundary extends Component<{ name: string; children?: ReactNode }, { failed: boolean }> {
   state = { failed: false }

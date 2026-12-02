@@ -26,7 +26,11 @@ EVERY_MS = 60000  # looked at again this often, and at once when the settings fi
 HEAD = ("Your settings: (Shepherdr settings, the truth for every task you add. A task gets the settings of the repo or folder "
         "it works in, whichever space adds it; the task lines below are {where}'s, and Repo settings lists the repos that set "
         "their own. A task's own --set wins, and `shepherdr-task show <id>` says what one task has and where each value comes from)")
-MERGE_SHORT = {"ask": "ask the person first (they Accept it on its card, which merges it)",
+# dmalis/shepherdr#882: the names say who acts; Your Assistant decides is the default (settings.MERGE_DEFAULT)
+# No longer than Ask's line: the note keeps its room for the project's vision (NOTE_MAX); templates/assistant.md
+# says the request in full
+MERGE_SHORT = {"decides": "your Assistant decides at ready (answer its request with --land)",
+               "ask": "ask the person first (they Accept it on its card, which merges it)",
                "checks": "on its own when checks pass (Shepherdr merges a ready task once all its checks pass)",
                "auto": "right away, an older setting kept (Shepherdr merges a ready task at once, waiting only on checks its base branch requires)"}
 BY = {"space": "set for this space", "repo": "this repo's setting", "machine": "this machine's setting",
@@ -197,7 +201,8 @@ def rows(space, d=None, folder=None):
         must = t.get("must_fix") if t.get("must_fix") in MUST_WORDS else "major"
         review = "off" if rounds <= 0 else (f"on, at most {rounds} round{'s' if rounds > 1 else ''}, must fix {MUST_WORDS[must]}, "
                                             f"reviewer {pick_words(cfg.get('reviewer'), 'the other CLI')}")
-        merge = t.get("merge") if t.get("merge") in MERGE_SHORT else "ask"
+        from .settings import MERGE_DEFAULT
+        merge = t.get("merge") if t.get("merge") in MERGE_SHORT else MERGE_DEFAULT
         notes = [w for w, k in (("start", "start_notes"), ("finish", "finish_notes")) if str(t.get(k) or "").strip()]
         setup = " ".join(str(t.get("setup") or "").split())[:200]
         reacting = (cfg.get("agents") or {}).get("reactions") is not False

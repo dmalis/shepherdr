@@ -214,7 +214,7 @@ test("look settings (snapshot.config), secrets (names only), artifacts", async (
   expect(st).toContain("Agents › Chats run on claude, opus, high");
   expect(st).toContain("Agents › Reviews run on codex, gpt");
   expect(st).toContain("Tasks › Reviewers: Off");
-  expect(st).toContain("Tasks › Merge: Ask me");
+  expect(st).toContain("Tasks › Merge: Ask the developer first");
   expect(st).toContain("Tasks › Proof: on");
   expect(st).not.toContain("Instructions");  // gone (SHEP-319): AGENTS.md / CLAUDE.md instruct agents
   expect(st).toContain("Plugins: Tasks always on, Screens on, Voice on, Schedules off");
@@ -222,7 +222,7 @@ test("look settings (snapshot.config), secrets (names only), artifacts", async (
   const own = await look({ what: "settings", id: "here", query: "review" });
   expect(own).toContain("#shop's settings");
   expect(own).toContain("Reviewers: One (its own)");
-  expect(await look({ what: "settings", id: "shop", query: "merge" })).toContain("Merge: Ask me (as everywhere)");
+  expect(await look({ what: "settings", id: "shop", query: "merge" })).toContain("Merge: Ask the developer first (as everywhere)");
   const sec = await look({ what: "secrets" });
   expect(sec).toContain("ELEVENLABS_API_KEY, every space");
   expect(sec).toContain("GH_TOKEN, only #shop");
@@ -394,7 +394,7 @@ test("act setting: Merge, Review, Proof and the plugins, through the settings wi
   expect(await set({ key: "merge", value: "when checks pass" })).toEqual(['Merge is "On its own when checks pass" for every space.', { type: "config", place: "all", key: "merge", value: "checks" }]);
   expect((await set({ key: "merge", value: "right away", id: "shop" }))[1]).toEqual({ type: "config", place: "sp1", key: "merge", value: "checks" });
   expect((await set({ key: "merge", value: "reset", id: "shop" }))[1]).toEqual({ type: "config", place: "sp1", key: "merge", value: null });
-  expect((await set({ key: "merge", value: "maybe" }))[0]).toBe("Merge can be: On its own when checks pass, Ask me.");
+  expect((await set({ key: "merge", value: "maybe" }))[0]).toBe("Merge can be: On its own when checks pass, Your Assistant decides, Ask the developer first.");
   expect((await set({ key: "review", value: "on" }))[1]).toEqual({ type: "config", place: "all", key: "reviewers", value: "one" });
   expect(await set({ key: "reviewers", value: "two side by side" })).toEqual(['Reviewers is "Two side by side" for every space.', { type: "config", place: "all", key: "reviewers", value: "two" }]);
   expect((await set({ key: "reviewers", value: "off", id: "shop" }))[1]).toEqual({ type: "config", place: "sp1", key: "reviewers", value: "off" });

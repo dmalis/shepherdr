@@ -99,7 +99,6 @@ export const VIEW_WORDS = {
   noChecks: "No checks on it.",
 };
 // A change's word, and a check's: on hover.
-export const CHANGE_WORDS = { A: "Added", M: "Changed", D: "Deleted", U: "Conflict" };
 export const CHECK_WORDS = { pass: "Passed", fail: "Failed", pending: "Running", skip: "Skipped" };
 export const PR_STATES = { open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" };
 // "No changes against main", "Against main"; "3 files"

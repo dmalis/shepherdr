@@ -156,4 +156,3 @@ export function quickRow(skin: number, now = Date.now()): string[] {
 }
 
 export const tone = () => Math.min(5, Math.max(0, Number(read(TONE)) || 0))
-export const setTone = (t: number) => write(TONE, String(t))

@@ -20,23 +20,6 @@ export function toPage(p: { x: number; y: number }, r: Rect, page: Size): { x: n
   return { x: Math.round(((p.x - r.x) / r.w) * page.w), y: Math.round(((p.y - r.y) / r.h) * page.h) }
 }
 
-/** a viewport point as a point in the panel */
-export function toPanel(p: { x: number; y: number }, r: Rect, page: Size) {
-  return { x: r.x + (p.x / page.w) * r.w, y: r.y + (p.y / page.h) * r.h }
-}
-
-/** where a note's pin shows now: where it was tapped, moved with the page's scroll (not for a fixed element); none when
- *  it is off the picture or on another page */
-export function pinAt(pick: Pick<BrowserPick, 'at' | 'fixed' | 'url'>, url: string, meta: FrameMeta | undefined, r: Rect, page: Size) {
-  if (!meta || !sameUrl(pick.url, url)) return null
-  const v = pick.fixed ? pick.at : { x: pick.at.x - (meta.scrollOffsetX ?? 0), y: pick.at.y - (meta.scrollOffsetY ?? 0) }
-  if (v.x < 0 || v.y < 0 || v.x > page.w || v.y > page.h) return null
-  return toPanel(v, r, page)
-}
-
-/** the same page, the fragment aside */
-export const sameUrl = (a: string, b: string) => a.split('#')[0] === b.split('#')[0]
-
 /** Chrome's key codes for the keys that type nothing */
 const VK: Record<string, number> = {
   Backspace: 8,
@@ -72,17 +55,4 @@ export function keyEvent(e: Key, type: 'keyDown' | 'keyUp'): Extract<BrowserUp, 
   if (e.key.length !== 1) return null
   if (shortcut) return { type: 'input_keyboard', eventType: type, key: e.key, code: e.code, windowsVirtualKeyCode: /^[a-z0-9]$/i.test(e.key) ? e.key.toUpperCase().charCodeAt(0) : 0, modifiers: mods }
   return { type: 'input_keyboard', eventType: type, key: e.key, code: e.code, modifiers: mods, ...(type === 'keyDown' ? { text: e.key } : {}) }
-}
-
-/** the part of the page a note's shot shows (viewport px): the element as far as it shows, with a little room; a huge
- *  one (or one inside a frame, whose box is the frame's own), the part around your tap */
-export function shotRect(p: Pick<BrowserPick, 'box' | 'frame'>, tap: { x: number; y: number }, page: Size): Rect | null {
-  const pad = 8
-  let b = p.frame ? { x: tap.x - 160, y: tap.y - 100, w: 320, h: 200 } : p.box
-  if (b.w * b.h > 900 * 700) b = { x: tap.x - 300, y: tap.y - 200, w: 600, h: 400 }
-  const x0 = Math.max(0, b.x - pad)
-  const y0 = Math.max(0, b.y - pad)
-  const x1 = Math.min(page.w, b.x + b.w + pad)
-  const y1 = Math.min(page.h, b.y + b.h + pad)
-  return x1 - x0 < 4 || y1 - y0 < 4 ? null : { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
 }

@@ -260,12 +260,6 @@ export function line(c) {
   return [NAMES[c.agent], c.label ?? modelName(c.model), levelName(c.effort), speedName(c.fast)].filter(Boolean).join(" · ");
 }
 
-// How full the context window is: "38% context", or null.
-export function contextWords(c) {
-  if (!c?.used || !c.window) return null;
-  return `${Math.min(100, Math.round((c.used / c.window) * 100))}% context`;
-}
-
 // What the model picker (mods/chat-models, the web's restart.tsx) shows for one agent, as plain data:
 // { name, models: [{ id, name, efforts, defaultEffort, fast, ultrafast }], perms }: every model Anthropic
 // and OpenAI publish (CLAUDE_MODELS, CODEX_MODELS), the picker searches them.

@@ -2,21 +2,15 @@
 // worker and the screen. An iPhone shows no buttons on an alert, so its words alone must let you decide from the lock
 // screen: the title says the task and what it needs, the body the question or the card's choices.
 import { excerpt } from './excerpt.ts'
-import { machineName, splitFacts, taskChatId, type Alert, type Chat, type Message, type Question, type Snapshot } from './types.ts'
+import { machineName, taskChatId, type Alert, type Chat, type Message, type Question, type Snapshot } from './types.ts'
 import * as T from '../../core/toasts.js'
 import { type NeedsSnap } from './needs-you.ts'
 import { yours } from './attention.ts'
 import { cutKindTitle, kindWho, taskKind } from './kinds.ts'
 import { canonical, spaceAlertsOf, type SpaceAlertsSnap } from './reach.ts'
 
-/** about what an iPhone's lock screen shows of a title (one line) and of a body (a few lines) */
-export const TITLE_MAX = 40
-export const BODY_MAX = 150
 /** a button's words on Android and desktop Chrome */
 const ACTION_MAX = 24
-
-/** a task's summary for its alert: never its facts line, which older summaries carried at their end */
-const summaryOf = (t: { said?: string; title: string }) => (t.said && splitFacts(t.said).said) || t.title
 
 /** one line of plain words, cut with an ellipsis */
 export const clip = (text: string, n: number) => excerpt(text, n)
@@ -56,9 +50,6 @@ export function keptTags(snap: NeedsSnap & Pick<Snapshot, 'asks'>, onScreen: str
 /** a choice as an alert shows it: a choice that needs a note says so in the app, not in the alert */
 const short = (q: Question, i: number) => q.choices[i].short ?? (q.noteRequiredFor === i ? q.choices[i].label.replace(/ with a note$/i, '') : q.choices[i].label)
 
-/** the card's choices in short: "Approve the plan · Send it back" */
-export const choicesLine = (q: Question) => q.choices.map((_, i) => short(q, i)).join(' · ')
-
 /** a choice sends on its own tap: not a pick of several or one that needs a note, and never a plan or a merge, which
  *  stay a deliberate pick and Send. A note typed first brings Send back on any card. */
 // options with previews (SHEP-139): a tap picks one and shows its preview; Send answers
@@ -74,17 +65,6 @@ export function quickChoices(q: Question): { label: string; choice: number }[] {
     .map((c, i) => ({ label: short(q, i), choice: i }))
     .filter((c) => c.choice !== q.noteRequiredFor && c.choice !== q.always)
     .slice(0, 2)
-}
-
-/** a question as an alert: "SHE-63 · Rerun CI on main?" over its choices; a question too long for the title moves into
- *  the body, over its choices */
-export function askText(who: string, q: Question): { title: string; body: string } {
-  if (q.kind === 'Plan') return { title: `${who} · Plan to approve`, body: clip(choicesLine(q), BODY_MAX) }
-  const title = `${who} · ${excerpt(q.title, BODY_MAX)}`
-  if (title.length <= TITLE_MAX) return { title, body: clip(choicesLine(q), BODY_MAX) }
-  // the question and its choices share the body: the choices keep at least a line
-  const choices = clip(choicesLine(q), 70)
-  return { title: clip(`${who} · Asks you`, TITLE_MAX), body: `${excerpt(q.title, BODY_MAX - choices.length - 1)}\n${choices}` }
 }
 
 type Card = Message & { question: Question }
@@ -107,38 +87,6 @@ export const openCard = (chat: Chat | undefined): Card | undefined => openCards(
 
 /** the agent's last reply in a chat */
 export const lastReply = (chat: Chat | undefined) => chat?.messages.findLast((m) => m.who === 'agent' && m.text && !m.card)
-
-/**
- * A task's alert: what it needs in the title, the question or what it said in the body, a tap opening its chat on that
- * card (a done task: its card in the project's chat), and the card's quick answers. sub: the task's second line.
- */
-export function taskAlert(
-  t: { id: string; title: string; project: string; said?: string },
-  status: 'need' | 'ready' | 'done',
-  sub: string,
-  chats: { task?: Chat; project?: Chat },
-): Pick<Alert, 'title' | 'body' | 'go' | 'tag' | 'card' | 'task'> {
-  const go = { place: t.project, task: t.id }
-  const tag = t.id
-  if (status === 'done') {
-    const card = chats.project?.messages.findLast((m) => m.card?.task === t.id)
-    return { title: clip(`${t.id} · Done`, TITLE_MAX), body: clip(summaryOf(t), BODY_MAX), go: { place: t.project, focus: card?.id }, tag, task: true }
-  }
-  const open = openCards(chats.task)
-  if (open.length) {
-    const q = open[0].question
-    // a form of several questions is answered in the app, where all of them show
-    const card = { chat: chats.task!.key, question: q.id, choices: open.length > 1 ? [] : quickChoices(q) }
-    return { ...askText(t.id, q), go: { ...go, focus: q.id }, tag, task: true, card: card.choices.length ? card : undefined }
-  }
-  const last = lastReply(chats.task)
-  const focus = last?.id
-  if (status === 'ready') return { title: clip(`${t.id} · Ready to merge`, TITLE_MAX), body: clip(summaryOf(t), BODY_MAX), go: { ...go, focus }, tag, task: true }
-  if (sub.startsWith('Went wrong: ')) return { title: clip(`${t.id} · Went wrong`, TITLE_MAX), body: clip(sub.slice('Went wrong: '.length), BODY_MAX), go: { ...go, focus }, tag, task: true }
-  const reply = last?.text ?? (sub.startsWith('Waits for your reply') ? sub.replace(/^Waits for your reply:? ?/, '') : undefined)
-  if (reply !== undefined) return { title: clip(`${t.id} · Waits for your reply`, TITLE_MAX), body: clip(reply || t.title, BODY_MAX), go: { ...go, focus }, tag, task: true }
-  return { title: clip(`${t.id} · Needs you`, TITLE_MAX), body: clip(sub, BODY_MAX), go: { ...go, focus }, tag, task: true }
-}
 
 /* ---------- a push alert's buttons (SHEP-243): answered from the phone's or the watch's notification ---------- */
 

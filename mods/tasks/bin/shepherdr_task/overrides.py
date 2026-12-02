@@ -157,6 +157,20 @@ def named(args):
     return [f for f in GUARDED if f in got]
 
 
+def stricter(s, before, after, fields):
+    """dmalis/shepherdr#882: the fields an agent's --set may apply without the developer's yes: only Merge, and only
+    to a value that asks as much of them or more (settings.MERGE_ASKS), Settings' value when cleared."""
+    if fields != ["merge"] or before.get("auto_merge") or before.get("ready_at"):
+        return []   # once it said ready, how it merges is decided: a Merge set now is the person's card (confirm: Stale)
+    from .settings import MERGE_ASKS, merge_setting
+    return fields if MERGE_ASKS[merge_setting(s, after)] >= MERGE_ASKS[merge_setting(s, before)] else []
+
+
+def agents(labels):
+    """An agent's authority for a stricter change (stricter): who, and that it asked more of the developer."""
+    return {"by": kind(labels), "how": "stricter", "asked_by": asker(labels), "at": now()}
+
+
 def check_edit(args):
     """edit, before it moves, saves or tells anything: its guarded --set pairs are the person's. -> their authority
     (None: it names none). An agent's: Asked, its requests for the person saved, nothing else changed."""
@@ -170,6 +184,8 @@ def check_edit(args):
     with open_store(args) as s:
         t = s.find(args.id)
         fields, t2 = trial(s, t, args)
+        if fields and stricter(s, t, t2, fields):
+            return agents(labels)
         raise request(s, t, fields or named(args), t2, labels, getattr(args, "why", None))
 
 
@@ -206,6 +222,11 @@ def guard_new(s, t, args):
         (t.get("set") or {}).pop(f, None)
     if "set" in t and not t["set"]:
         t.pop("set")
+    if stricter(s, t, t2, fields):   # dmalis/shepherdr#882: asks more of the developer: kept, as the agent's
+        if t2.get("set"):
+            t["set"] = t2["set"]
+        keep(t, fields, agents(labels))   # a cleared Merge on a new task (Settings' value): nothing to keep
+        return ""
     asked = request(s, t, fields, t2, labels, getattr(args, "why", None), new=True)
     return str(asked)
 
@@ -233,7 +254,8 @@ def value_words(field, v):
     if v is None:
         return "its setting's again"
     if field == "merge":
-        return {"ask": "Ask me first", "checks": "After checks", "auto": "On its own"}.get(v, str(v))
+        return {"decides": "Your Assistant decides", "ask": "Ask the developer first", "checks": "On its own when checks pass",
+                "auto": "On its own"}.get(v, str(v))
     if field == "review_not_green":
         return {"decides": "Shepherdr decides", "ask": "Ask me", "merge": "Merge anyway"}.get(v, str(v))
     if field == "decides":
@@ -340,6 +362,8 @@ def describe(t, field):
 
 
 def auth_words(r, private=False, field=None):
+    if r.get("how") == "stricter":   # dmalis/shepherdr#882
+        return f"set for this task by {r.get('asked_by') or 'an agent'}: it asks more of the developer"
     if r.get("by") == "triage":
         return f"set for this task by Triage: {r.get('rule')}"
     if r.get("by") == "schedule":

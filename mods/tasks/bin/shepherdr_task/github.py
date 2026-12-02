@@ -851,7 +851,6 @@ VIEW = "state,mergeable,headRefOid,baseRefName,baseRefOid,mergeCommit,reviewDeci
 # the exe.dev GitHub integration's) gets GitHub's "Resource not accessible" for them: a permission, never a blip.
 DENIED = ("resource not accessible", "http 403", "must have", "not have permission", "insufficient scope")
 CANT_READ_CHECKS = "Can't read GitHub checks here: check them on GitHub."
-CHECKS_PERMISSION = "Checks: read and Commit statuses: read"
 
 
 def denied(err):
