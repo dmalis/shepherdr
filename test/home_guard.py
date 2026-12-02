@@ -117,18 +117,7 @@ class RealCore(AssertionError):
     pass
 
 
-def live_sessions():
-    """The herdr-core sessions that are live on a machine, as shepherdr_task/layout.py names them: Stable's, the Herdr
-    app's default, and each channel's (a new channel is one place, layout.CHANNELS). test/throwaway.py reads the same."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("_layout_sessions", os.path.join(
-        ROOT, "mods", "tasks", "bin", "shepherdr_task", "layout.py"))
-    layout = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(layout)
-    return tuple(layout.STABLE_SESSIONS) + tuple(c["session"] for c in layout.CHANNELS.values())
-
-
-LIVE_SESSIONS = live_sessions()
+from live_sessions import LIVE_SESSIONS  # noqa: E402  (layout.py's list, the one throwaway.py reads too)
 CORE_PROGRAMS = ("hc", "herdr-core")
 RUNTIME_NAME = re.compile(r"^rt(\d+)-")   # a run's own runtime folder: rt<pid>-<random>, short so a socket fits in it
 SOCKET_ROOM = len("/herdr-core/") + 24 + len(".holder.12345678.sock")   # the longest socket name below a runtime folder
@@ -255,6 +244,18 @@ def leaked_cores(before):
                 and os.path.realpath(home or "/nonexistent") != REAL and _ours(pid, env):
             out.append({"pid": pid, "session": session, "home": home, "command": cmd})
     return out
+
+
+def stop_run_cores(runtime):
+    """At the run's end: the herdr-core processes still running with this run's own runtime folder (a core a test
+    started and didn't stop, and its holder) are stopped before the folder goes. -> their pids."""
+    here, found = os.path.realpath(runtime), []
+    for pid in sorted(pids() or ()):
+        got = _proc(pid)
+        if got and got[1].get("XDG_RUNTIME_DIR") and os.path.realpath(got[1]["XDG_RUNTIME_DIR"]) == here:
+            found.append({"pid": pid})
+    stop_cores(found)
+    return [c["pid"] for c in found]
 
 
 def stop_cores(found):
@@ -432,7 +433,12 @@ def end_run(run, shared, before, pid, exit=os._exit, shared_with=False, runtime=
     if os.getpid() != pid:
         return None
     shutil.rmtree(run, ignore_errors=True)
-    if runtime:   # the run's runtime folder (short_runtime), beside the run's folder
+    if runtime:   # the run's runtime folder (short_runtime), beside the run's folder: its cores first
+        stopped = stop_run_cores(runtime)
+        if stopped:
+            sys.stderr.write(f"\nA test left herdr-core running in the run's runtime folder (pid {', '.join(map(str, stopped))}): "
+                             "stopped at the run's end. Stop what a test starts when it ends (test/home_guard.py).\n")
+            sys.stderr.flush()
         shutil.rmtree(runtime, ignore_errors=True)
     left = sorted(shep_entries(shared) - before)
     if not left:

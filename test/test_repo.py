@@ -696,6 +696,7 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
         live = set(layout.STABLE_SESSIONS) | {c["session"] for c in layout.CHANNELS.values()}
         self.assertIn("shepherdr-insiders", live)
         self.assertEqual(set(home_guard.LIVE_SESSIONS), live)
+        self.assertIs(home_guard.LIVE_SESSIONS, throwaway.LIVE_SESSIONS)
         self.assertEqual(set(throwaway.LIVE_SESSIONS), live)
 
     def test_the_run_has_a_runtime_folder_of_its_own(self):
@@ -718,6 +719,18 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
                 f.write("#!/bin/sh\nexit 0\n")
             os.chmod(os.path.join(d, name), 0o755)
         return d
+
+    def test_a_core_left_in_the_runs_runtime_folder_is_stopped_before_the_folder_goes(self):
+        if not os.path.isdir("/proc"):
+            self.skipTest("needs /proc")
+        import tempfile
+        mine = tempfile.mkdtemp(dir=os.environ["TMPDIR"])     # stands for the run's own runtime folder
+        self.addCleanup(shutil.rmtree, mine, True)
+        left = self.fake_core("th123x1", runtime=mine)
+        elsewhere = self.fake_core("th123x1", runtime=os.environ["XDG_RUNTIME_DIR"])
+        self.assertEqual(home_guard.stop_run_cores(mine), [left.pid])
+        self.assertIsNotNone(left.wait(timeout=10))
+        self.assertIsNone(elsewhere.poll())
 
     def test_a_killed_runs_runtime_folder_goes_with_the_next_run_but_a_live_ones_stays(self):
         import tempfile

@@ -586,7 +586,9 @@ class RealCore(unittest.TestCase):
         self.live, self.try_ = f"shep323live{n}", f"shep323try{n}"
         # a clean environment: the throwaway HOME, no terminal of the real core
         # (and no guard folder of the terminal this runs in on PATH)
-        self.env = {"HOME": os.environ["HOME"], "PATH": unguarded(os.environ["PATH"]), "TERM": "xterm"}
+        # and the run's own runtime folder: without one a core's socket lands in the real one (dmalis/shepherdr#899)
+        self.env = {"HOME": os.environ["HOME"], "PATH": unguarded(os.environ["PATH"]), "TERM": "xterm",
+                    "XDG_RUNTIME_DIR": os.environ["XDG_RUNTIME_DIR"]}
         for s in (self.live, self.try_):
             self.addCleanup(self.hc, s, "server", "stop")
         self.addCleanup(shutil.rmtree, self.tmp, True)
