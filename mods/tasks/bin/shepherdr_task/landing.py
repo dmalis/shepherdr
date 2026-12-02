@@ -249,9 +249,7 @@ def record_for(s, t, head, carried=None):
 
 
 def review_on(s, t):
-    if not review_records.on(t):
-        return False
-    return bool(review_limits(s, t)[0])
+    return bool(review_records.on(t) and review_limits(s, t)[0])
 
 
 def result(s, t, head, carried=None):
@@ -416,9 +414,7 @@ BAN_LANDED = "landed on the Assistant's decision"
 
 def ban_landed(d):
     """The reviewer's ban-risk line a landing decision d (merge or follow-up) settled, else None."""
-    if isinstance(d, dict) and d.get("ban_risk") and d.get("answer") in LANDS:
-        return d["ban_risk"]
-    return None
+    return d["ban_risk"] if isinstance(d, dict) and d.get("ban_risk") and d.get("answer") in LANDS else None
 
 
 def ban_said(s, t):
@@ -478,9 +474,7 @@ def decision(s, t, head, carried=None):
         return d
     # dmalis/shepherdr#730, asked once: an answer binds to the findings it answered, so commits since that add or change
     # only tests or docs keep it; one that changes product code asks again. A fix asked for always gets its own decision.
-    if d.get("answer") in CARRIES and same_product(s, t, d.get("head"), head, d.get("product")):
-        return d
-    return None
+    return d if d.get("answer") in CARRIES and same_product(s, t, d.get("head"), head, d.get("product")) else None
 
 
 def base_at(s, t):
@@ -508,9 +502,7 @@ def base_moved(s, t, was, head, now_at=None):
         return True   # rewritten, or the old commit isn't here: nothing says it lands the same
     ok_moved, moved, _ = git(wt, "diff", "--name-only", was, now_at)
     ok_mine, mine, _ = git(wt, "diff", "--name-only", f"{was}...{head}")
-    if not (ok_moved and ok_mine):
-        return True
-    return bool(set(moved.split("\n")) & set(mine.split("\n")) - {""})
+    return not (ok_moved and ok_mine) or bool(set(moved.split("\n")) & set(mine.split("\n")) - {""})
 
 
 def base_ref(s, t):
@@ -546,9 +538,7 @@ def open_request(t, head, base=None, at=None, s=None):
         return None
     if at and a.get("landing_point") and a["landing_point"] != at:
         return None
-    if s is not None and base_moved(s, t, a.get("landing_base_at"), head):
-        return None
-    return a
+    return None if s is not None and base_moved(s, t, a.get("landing_base_at"), head) else a
 
 
 def merge_decides(s, t):
@@ -699,17 +689,20 @@ def checks_done(s, t, v, word, missing=None):
     ready = DECIDING_STATES.get(t.get("state"))
     if ready is None:
         return None
+    # a request for another commit or base than now's is withdrawn, and a new one asked once its checks finish (Working
+    # too: the decision was in progress)
+    asks = withdraw_stale(s, t) or ready
     head = v.get("headRefOid")
     rows = v.get("statusCheckRollup") or []
     none = not word and not rows and not missing
     if not head or head != t.get("head") or not (word in CHECKS_FINISHED or none):
         return None
-    from .github import pr_pending
+    from .github import BAD, pr_pending
     if v.get("checks_unknown") or missing or pr_pending(v):
         return None   # settled and read only: checks it can't see are no "none", and one still running isn't finished
     said_word = str(word or NONE_COMING)
     had = open_request(t, head, base_of(t), point(s, t, head), s)   # one asked for another base is asked again
-    if not had and not ready:
+    if not had and not asks:
         return None
     d = decision(s, t, head)
     if had and d and d.get("wait") == had.get("id"):
@@ -719,7 +712,7 @@ def checks_done(s, t, v, word, missing=None):
     if had and had.get("checks_word") == said_word:
         return None
     # an answer to another request (When review isn't fully green) is no answer to this one
-    if (not had and (not ready or (d and d.get("merge")))) or not merge_asks(s, t, head):
+    if (not had and (not asks or (d and d.get("merge")))) or not merge_asks(s, t, head):
         return None
     from .github import BAD
     red = CHECKS_FINISHED.get(word)
@@ -732,6 +725,23 @@ def checks_done(s, t, v, word, missing=None):
     said = f"{word} on {head[:7]}" if word else f"none ran on {head[:7]}, and none are coming"
     return request(s, t, head, result(s, t, head), bool(ban_flags(s, t)), has_rounds_left(s, t), merge=True, checks=said,
                    checks_word=said_word)
+
+
+REASK = "landing_reask"   # the request withdraw_stale withdrew (its id): a new one is owed once the checks finish
+
+
+def withdraw_stale(s, t):
+    """dmalis/shepherdr#882: the open decision request no longer speaks for the task's commit and base now (a new commit
+    handed in, its pull request moved to another base, or the base moved under it in what it touches): withdrawn
+    (wait_record.withdraw), never left open to answer, and a new one is owed once the checks finish on what it is now,
+    Working too (REASK; open_landing settles it). -> whether one is owed."""
+    a, head, base = wait_record.open_ask(t), t.get("head"), base_of(t)
+    if wait_record.standing(a) and not (head and (open_request(t, head, base, point(s, t, head), s)
+                                                  or open_carried(s, t, head, base))):
+        wait_record.withdraw(t, a, now())
+        t[REASK] = a["id"]
+        s.dirty = True
+    return bool(t.get(REASK))
 
 
 def at_ready(s, t, head, carried=None, rounds_left=False):
@@ -798,10 +808,8 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
     if a and (not ban or ban_covers(s, t, a)) and (not checks_word or a.get("checks_word") == checks_word):
         return a   # checks_word: asked with their result now (checks_done), else a new request replaces it
     base_now = base_at(s, t)
-    from .review_records import records
     from . import review_slots
-    recs = records(t)
-    last = recs[-1] if recs else {}
+    last = (review_records.records(t) or [{}])[-1]
     prev = decided_before(t, head)
     if prev:
         # asked once: what its last answer settled isn't asked again; only what changed since, never the old findings
@@ -879,6 +887,7 @@ def open_landing(s, t, ask):
     had = wait_record.open_ask(t)
     if had:
         had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
+    t.pop(REASK, None)   # the request withdraw_stale owed, asked now
     wait_record.new_ask(t, ask)
 
     def settings():
@@ -1351,9 +1360,7 @@ def policy(s, t, merge):
 
 def card_words(t):
     """The card's why while a hold is the person's, else None."""
-    if not new(t):
-        return review_risk.card_words(t)
-    return (t.get("landing_held") or {}).get("why")
+    return review_risk.card_words(t) if not new(t) else (t.get("landing_held") or {}).get("why")
 
 
 UNDECIDED = "its Assistant couldn't decide its landing"
@@ -1496,28 +1503,32 @@ def view_hold(t, v, accept=False, s=None):
     return None
 
 
-CHECKS_UNREAD = "Waits: its checks can't be read on GitHub now, and its Assistant's Merge merges only on checks read green"
+# a merge on its Assistant's Merge that waits for its checks to settle: a wait the merge tries again
+# (merge_gate.merge_waits), never its worker's to fix; its card says so
+CHECKS_WAIT = "Waiting for checks"
+CHECKS_UNREAD = CHECKS_WAIT + ": they can't be read on GitHub now, and its Assistant's Merge merges only on checks read green"
+CHECKS_RUNNING = CHECKS_WAIT + ": some still run, and its Assistant's Merge merges once they all passed"
+CHECKS_UNSETTLED = CHECKS_WAIT + ": none read green yet ({word}), and its Assistant's Merge merges only on checks read green"
 CHECKS_NOT_GREEN = "Waits: its checks aren't all green now ({word}), and its Assistant's Merge merges only on checks read green"
 
 
 def checks_now_hold(t, v, d):
     """dmalis/shepherdr#882: Merge is Your Assistant decides and its Assistant answered Merge: at the merge, its checks
     read now must be complete and green (every row passed, none running, all readable), or none at all when it was
-    decided on none coming. Unreadable or not green: the wait's words (the merge tries again; a red one also goes back
-    to its Assistant, ghnews.red_reopen). -> words, or None."""
+    decided on none coming. Unreadable, running or not yet read green: a wait (CHECKS_WAIT), tried again once they
+    settle. Only a red one is a failure: its worker's to fix, and it goes back to its Assistant too
+    (ghnews.red_reopen). -> words, or None."""
     from .github import checks_state, pr_pending
     v = {**v, "statusCheckRollup": v.get("all_checks") or v.get("statusCheckRollup") or []}
-    if v.get("checks_unknown"):
-        return CHECKS_UNREAD + "."
-    if pr_pending(v):
-        from .merge_guard import RUNNING
-        return RUNNING
+    if v.get("checks_unknown") or pr_pending(v):
+        return (CHECKS_UNREAD if v.get("checks_unknown") else CHECKS_RUNNING) + "."
     word = checks_state(v)
     if CHECKS_FINISHED.get(word) is False:
         return None   # passed
     if not v["statusCheckRollup"] and d.get("checks") == NONE_COMING:
         return None   # decided on none coming, and none came
-    return CHECKS_NOT_GREEN.format(word=word or "none read") + "."
+    # red (a finished word) is a failure; anything else not yet read green is a wait
+    return (CHECKS_NOT_GREEN if CHECKS_FINISHED.get(word) else CHECKS_UNSETTLED).format(word=word or "none read") + "."
 
 
 def ready_answerable(s, t, wid):
@@ -1594,9 +1605,7 @@ def current(s, t, head):
             return UNBOUND
     if merge_undecided(s, t, head):
         return MERGE_UNBOUND
-    if ban_open(s, t, head):
-        return ban_held(s, t, head) or BAN_UNBOUND
-    return None
+    return ban_held(s, t, head) or BAN_UNBOUND if ban_open(s, t, head) else None
 
 
 def refused(s, t, args):
@@ -1713,10 +1722,8 @@ BY_WORDS = {"person": "the person", "agent": "an agent's Merge (nothing in it wa
 
 def text(rec):
     lines = ["## Landing", "", f"- Review: {REVIEW_WORDS.get(rec['review'], rec['review'])}"]
-    if rec.get("deferred"):
-        lines.append("- Deferred: " + "; ".join(deferred_words(d) for d in rec["deferred"]))
-    else:
-        lines.append("- Deferred: nothing")
+    lines.append("- Deferred: " + ("; ".join(deferred_words(d) for d in rec["deferred"]) if rec.get("deferred")
+                                   else "nothing"))
     if rec.get("ban_risk"):
         lines.append(f"- Ban risk flagged: {rec['ban_risk']}; {BAN_LANDED}")
     lines.append("- Merged by: " + BY_WORDS.get(rec.get("by"), "Shepherdr"))

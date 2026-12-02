@@ -29,6 +29,9 @@ task (`task["wait"]`), written by news_pass inside the tick lock and the task li
   5e26511521): `answer` still takes its id, news tells it beside that wait, words written meanwhile were about that
   wait and never end it, and its wait comes back under its id once that one is over (`ask.since`: from then on a
   message ends it, as before).
+- **standing** (dmalis/shepherdr#882): a landing decision request (landing.py's typed wait to the task's Assistant)
+  stays open in Working and Ready alike, the same wait, whatever is written to its worker: only `answer --land`, its
+  withdrawal (landing.withdraw_stale: it was for another commit or base than now's) or a newer request closes it.
 """
 
 import re
@@ -61,9 +64,7 @@ def inferred(v):
     screen (asks) is the person's, and a task the person stopped is no one's."""
     if v.get("status") != "needs" or v.get("needs") not in KINDS:
         return None
-    if v.get("stopped_by") == "you":
-        return None
-    return v["needs"]
+    return None if v.get("stopped_by") == "you" else v["needs"]
 
 
 def mark_of(t, v, live, kind, began=lambda: None):
@@ -89,9 +90,7 @@ def mark_of(t, v, live, kind, began=lambda: None):
     if when:
         return f"reply:{when}"
     k = next((k for k in live if (k.get("labels") or {}).get("shepherdr.role") != "reviewer"), None)
-    if k:
-        return f"reply:{k.get('address')}:{k.get('turn') or 0}"
-    return "reply:"
+    return f"reply:{k.get('address')}:{k.get('turn') or 0}" if k else "reply:"
 
 
 def open_wait(t):
@@ -129,6 +128,28 @@ def shown_since(a):
     return a.get("since") or a.get("at") or 0
 
 
+# the task states a landing decision request stays open in (standing): a lookup, never a raw compare (test_repo.ClosedSets)
+STANDS_IN = {"running": True, "ready": True}
+
+
+def standing(a, t=None):
+    """dmalis/shepherdr#882: an unanswered landing decision request (landing.request: its Assistant's typed wait about
+    one commit's landing, `a["landing"]` that commit), of task t in Working or Ready when t is given. Only its answer,
+    its withdrawal (withdraw: no longer its task's commit's or base's) or a newer request closes it: it stays open in
+    Working and Ready alike, the same wait, whatever is written to its worker (a word in plain chat lands nothing). The
+    person's Stop pauses it, as any typed ask's; the task ending ends it."""
+    return bool(isinstance(a, dict) and a.get("landing") and not a.get("outcome")
+                and (t is None or STANDS_IN.get(t.get("state"))))
+
+
+def withdraw(t, a, at):
+    """dmalis/shepherdr#882: landing.withdraw_stale: open decision request a no longer speaks for its task's commit and
+    base. It and its wait close as withdrawn, its Assistant told (ask_closed), never left open to answer."""
+    ask_closed.closed(t, a, "withdrawn", at)
+    if (w := open_wait(t)) and w["id"] == a["id"]:
+        w["outcome"] = {"how": "withdrawn", "at": at}
+
+
 def hide(t, at):
     """Another wait (a conflict, failing checks, a stop) takes the task's one wait record while its ask is open and
     unanswered: the ask stays open, hidden, until that wait is over or `shepherdr-task answer` answers it by its id
@@ -153,11 +174,12 @@ def holds_typed(t, v, wrote=lambda at: False):
     after the ask (an Assistant that still answers in plain chat, the person) closes it as any wait closes: the chat
     moved on, as before typed asks."""
     w, a = open_wait(t), t.get("ask") if isinstance(t.get("ask"), dict) else None
-    if not (w and a and w.get("typed") and w["id"] == a.get("id") and t.get("state") == "running"
+    kept = standing(a, t)   # dmalis/shepherdr#882: a landing decision request, open in Ready too, whatever was written
+    if not (w and a and w.get("typed") and w["id"] == a.get("id") and (t.get("state") == "running" or kept)
             and v.get("stopped_by") != "you" and not (v.get("status") == "needs" and v.get("needs") == "asks")):
         return False
     if not a.get("outcome"):
-        return not wrote(shown_since(a))
+        return kept or not wrote(shown_since(a))
     # answered (shepherdr-task answer): quiet until the answer, or anyone's words after it, reached its agent (a background
     # turn before that is no moving on, so it never reads as a new question in between)
     ans = answered(w)
@@ -275,7 +297,7 @@ def leave_working(t, at):
     """The task left Working (ready, done) with its ask hidden under another wait (failing checks): the ask ends there,
     and never comes back with that wait still open (Stalls 2d, feedback 5e26511521). Returns whether it ended."""
     a, w = open_ask(t), t.get("wait") if isinstance(t.get("wait"), dict) else None
-    if not a or (w and w.get("id") == a["id"]):
+    if not a or (w and w.get("id") == a["id"]) or standing(a, t):   # dmalis/shepherdr#882: Ready keeps a landing request
         return False
     a["outcome"] = {"how": "gone", "at": at}
     return True
@@ -317,15 +339,16 @@ def _track(t, v, live, settings, began, wrote, asked):
     if not kind:
         if not open_wait(t):
             a = open_ask(t)
-            if a and t.get("state") != "running":
+            kept = standing(a, t)   # dmalis/shepherdr#882: in Ready too
+            if a and t.get("state") != "running" and not kept:
                 # Stalls 2d: an ask whose wait was paused (the person's Stop) ends with the task's Working: ready, done
                 a["outcome"] = {"how": "gone", "at": at}
                 return True, None
-            if a and v.get("status") == "working" and v.get("stopped_by") != "you":
+            if a and (v.get("status") == "working" or kept and not v.get("needs")) and v.get("stopped_by") != "you":
                 # Stalls 2d: its prompt answered, or the wait in between over, and its worker works on: someone who
                 # wrote since the ask ended it; else the ask's wait is back under its id, first and deadline. Words
                 # written while another wait hid it were about that wait (feedback 5e26511521): it comes back.
-                if not a.get("hidden") and wrote(shown_since(a)):
+                if not a.get("hidden") and not standing(a, t) and wrote(shown_since(a)):
                     ask_closed.closed(t, a, "moved-on", at)  # dmalis/shepherdr#639: told, never silent
                 elif w and w.get("id") == a["id"]:
                     w.pop("outcome", None)
@@ -354,14 +377,14 @@ def _track(t, v, live, settings, began, wrote, asked):
                 ask_closed.closed(t, a, "moved-on", at)  # dmalis/shepherdr#639: a message closed it (holds_typed): told, never silent
             else:
                 a["outcome"] = {"how": how, "at": at}
-        elif a and (gone or t.get("state") != "running"):
+        elif a and (gone or t.get("state") != "running" and not standing(a, t)):
             # Stalls 2d: paused under another wait (failing checks) when the task left Working: it never comes back
             a["outcome"] = {"how": "gone", "at": at}
         w["outcome"] = {"how": how, "at": at}
         return True, None
     a = open_ask(t)
     closed = False
-    if kind == "reply" and a and not a.get("hidden") and wrote(shown_since(a)):
+    if kind == "reply" and a and not a.get("hidden") and not standing(a, t) and wrote(shown_since(a)):
         # Stalls 2d: someone wrote to its agent after it asked (a plain answer, the person), and it rests again before
         # this pass: its ask is over as a message closes any wait; what it waits on now is a new wait, inferred. Not
         # while another wait hides it: what was written then was about that wait (feedback 5e26511521)

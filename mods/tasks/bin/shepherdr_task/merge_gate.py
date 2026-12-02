@@ -208,6 +208,7 @@ def merge_waits(err):
     return err in (IN_QUEUE, CHECKS_RUNNING, WAITS_APPROVAL, GITHUB_CATCHING_UP, PAUSED, RISK, ASKS, HELD, VISION_HELD,
                    landing.HELD) \
         or str(err).startswith("Couldn't reach") or str(err).startswith(landing.RECORD_WAITS) \
+        or str(err).startswith(landing.CHECKS_WAIT) \
         or ghbudget.limited(err) \
         or issue_link.waits(err) \
         or main_breaks.waits(err)  # dmalis/shepherdr#201: GitHub's request limit; #298: its issue lines (it merges once

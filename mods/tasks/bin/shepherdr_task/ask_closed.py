@@ -37,7 +37,13 @@ KEEP_MS = 14 * 86400000  # an outbox line or told mark this old goes (a notice o
 WAIT = re.compile(r'<shepherdr-news [^>]*\bevent="' + EVENT + r'"[^>]*\bwait="([^"]+)"')
 WRAP = re.compile(r'^<hc from="[^"\n]*">|</hc>$')  # hc send's wrapper round a message sent from a terminal
 WORKER_WHY = {"moved-on": "a message reached you after you asked, which Herdr counts as the chat moving on"}
-ASSISTANT_WHY = {"moved-on": "a message reached its worker after it asked", "replaced": "its worker asked a newer question"}
+ASSISTANT_WHY = {"moved-on": "a message reached its worker after it asked", "replaced": "its worker asked a newer question",
+                 # dmalis/shepherdr#882: a landing decision request for another commit or base than now's
+                 # (landing.withdraw_stale)
+                 "withdrawn": "it was for another commit or base than the task's now"}
+# what its Assistant does next, by how it closed (the rest: its worker was told)
+ASSISTANT_NEXT = {"replaced": "Its newer question comes as its own line.",
+                  "withdrawn": "Don't answer it: a new landing decision comes as its own line once its checks finish."}
 
 
 # Ends each line of Herdr's own plain notices, with the hash of that line's words (so words before or after it are not
@@ -449,8 +455,8 @@ def worker_line(ref, n):
 def assistant_line(s, t, n):
     """What its Assistant is told of notice n: the question, and that it closed without an answer."""
     text = (f"{s.name(t)}'s question closed without an answer ({ASSISTANT_WHY.get(n['how'], n['how'])}): {_q(n)} · "
-            + ("Its newer question comes as its own line." if n["how"] == "replaced" else
-               "Its worker was told; if it still needs an answer, send it to its worker, or it asks again."))
+            + ASSISTANT_NEXT.get(n["how"], "Its worker was told; if it still needs an answer, send it to its worker, or "
+                                           "it asks again."))
     return f'<shepherdr-news task="{_attr(s.ref(t))}" event="{EVENT}" wait="{_attr(n["id"])}">{_esc(text)}</shepherdr-news>'
 
 
