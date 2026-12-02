@@ -1522,6 +1522,11 @@ class LandingDecisionStaysAnswerable(Base):
         self.assertFalse(self.accept(v), "an Accept of the staging card never merges into release")
         self.assertIn("now release", self.task["waits_why"])
         self.assertIsNone(landing.checks_done(self.store, self.task, staging, "passed"))
+        # the head too: GitHub at another commit than the card's by the Accept's merge holds, its branch the same
+        self.assertFalse(self.accept({**staging, "headRefOid": "c" * 40}), "an Accept of a never merges another commit")
+        self.assertEqual(self.task["waits_why"], landing.MOVED + ".")
+        self.assertNotIn("landing_accepted", self.task)
+        self.assertNotIn("merge_failed", self.task)
         self.assertTrue(self.accept(staging), "the developer's Accept lands it, into the branch its card shows")
         self.assertEqual(self.task["landing_accepted"], {"head": a, "base": "staging"})
         self.assertEqual(self.task["landings"][-1]["base"], "staging", "its landing record says where it landed")
@@ -1543,6 +1548,20 @@ class LandingDecisionStaysAnswerable(Base):
         self.assertEqual(self.task["state"], "ready")
         self.assertTrue(self.accept(v), "the card's Accept lands it into the branch it shows")
         self.assertEqual(self.task["landings"][-1]["base"], "release")
+
+    def test_an_accept_on_its_own_base_never_merges_another_commit(self):
+        """The Accept's head is compared with GitHub's in every case, its destination its own base too: the card's Accept
+        of a never merges c; the card then says so."""
+        self.round(NONE)
+        a = self.hand_in()
+        v = {"state": "OPEN", "headRefOid": "c" * 40, "baseRefName": "main", "mergeable": "MERGEABLE",
+             "mergeStateStatus": "CLEAN",
+             "statusCheckRollup": [{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
+        self.task["pr"].update(checks="passed", checks_at={"head": "c" * 40})
+        self.assertFalse(self.accept(v), "an Accept of a never merges c")
+        self.assertEqual(self.task["waits_why"], landing.MOVED + ".")
+        self.assertEqual((self.task["state"], self.task.get("merge_failed")), ("ready", None))
+        self.assertTrue(self.accept({**v, "headRefOid": a}), "at the card's commit, it lands")
 
     def test_a_retargeted_review_request_goes_to_the_developer_too(self):
         self.settings({"merge": "checks"})   # Merge on its own; When review isn't fully green: Your Assistant decides

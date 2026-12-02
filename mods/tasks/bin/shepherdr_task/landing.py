@@ -1484,8 +1484,7 @@ def accepted(t, head, into=None):
     """The person's Accept (merge_gate.cmd_accept's landing_accepted) is of head and the base its pull request has now:
     into, the branch GitHub shows (view_hold), else the one its card shows (shown)."""
     a = t.get("landing_accepted")
-    to = into or shown(t)
-    return bool(head) and isinstance(a, dict) and a.get("head") == head and a.get("base", "") == to
+    return bool(head) and isinstance(a, dict) and a.get("head") == head and a.get("base", "") == (into or shown(t))
 
 
 BASE_MOVED = ("Waits for your Accept: its pull request on GitHub merges into another branch than the one Shepherdr "
@@ -1504,11 +1503,11 @@ def shown(t):
     return t.get(SHOWN) or base_of(t)
 
 
-def base_held(t, into, was=None):
+def base_held(t, into, was=None, why=None):
     """#730: a merge into branch `into`, not the one its landing was decided (was: the person's Accept given) for,
-    waits for the developer's Accept, its card showing that branch (SHOWN)."""
+    waits for the developer's Accept, its card showing that branch (SHOWN). why: other words (view_hold: its head)."""
     t.pop("auto_merge", None)
-    t[SHOWN], t["waits_why"] = into, f"{BASE_MOVED} ({was or base_of(t) or 'main'}, now {into})."
+    t[SHOWN], t["waits_why"] = into, why or f"{BASE_MOVED} ({was or base_of(t) or 'main'}, now {into})."
     return HELD
 
 
@@ -1519,11 +1518,13 @@ def view_hold(t, v, accept=False, s=None):
     if not new(t) or not isinstance(v, dict):
         return None
     a = t.get("landing_accepted") if isinstance(t.get("landing_accepted"), dict) else {}
-    into, to = retarget(t, v), v.get("baseRefName")
-    # the person's Accept lands only into the branch its card showed, whatever GitHub shows now (its base again too)
-    if to and a.get("base", to) != to or into and not accepted(t, v.get("headRefOid") or t.get("head"), into):
+    into, to, at = retarget(t, v), v.get("baseRefName"), v.get("headRefOid")
+    # the person's Accept is for the head and the branch its card showed: both compared with GitHub's now, every time
+    # (its base again too); any difference holds, and its card shows what GitHub shows
+    moved = bool(a and at and a.get("head") != at and a.get("base", to) == to)
+    if to and a.get("base", to) != to or moved or into and not accepted(t, at or t.get("head"), into):
         t.pop("landing_accepted", None)
-        return base_held(t, to, a.get("base"))
+        return base_held(t, to, a.get("base"), MOVED + "." if moved else None)
     t.pop(SHOWN, None) if not into else None   # GitHub shows its own base: no #730 card
     d = t.get("landing_decision")
     head, on = v.get("headRefOid") or t.get("head"), v.get("baseRefOid")
