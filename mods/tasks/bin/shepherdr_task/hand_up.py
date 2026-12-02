@@ -50,9 +50,7 @@ def choices_of(raw):
 
 def waits_of(raw):
     """--wait as given: one id, or several (one per task); none: any open wait."""
-    if not raw:
-        return None
-    return {raw} if isinstance(raw, str) else {str(w) for w in raw if w}
+    return None if not raw else {raw} if isinstance(raw, str) else {str(w) for w in raw if w}
 
 
 def handable(t, wait=None):
@@ -113,11 +111,15 @@ def up_of(t, waits, settled=False):
     return up if isinstance(up, dict) and (settled or not up.get("settled")) and (waits is None or w["id"] in waits or up.get("lead") in waits) else None
 
 
-def settle(tasks, at=None, wait=None):
+def settle(tasks, at=None, wait=None, lead=False):
     """Take back the hand-up of these tasks' waits (only the ones named, when --wait names any: an old card never
-    settles a newer question; a wait named by its own id or by its question's lead). Returns the ids settled."""
+    settles a newer question; a wait named by its own id or by its question's lead). lead: these are the question's
+    lead, taken back from its other tasks: one whose own hand-up was never saved (its save failed) gets one, settled,
+    so its question isn't handed up again. Returns the ids settled."""
     waits, out = waits_of(wait), []
     for t in tasks:
+        if lead and (w := t.get("wait") or {}).get("id") in (waits or ()) and not isinstance(w.get("up"), dict):
+            w["up"] = {"at": at or now(), "lead": w["id"]}
         if up := up_of(t, waits):
             up["settled"] = at or now()
             out.append(t["wait"]["id"])

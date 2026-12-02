@@ -218,7 +218,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
     try:
         with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=STATUS_WAIT) as s:
             h = s.find(home[0]).get("wait") or {}
-            if found and (h.get("id") != lead or (h.get("up") or {}).get("settled")):
+            if (found or lead not in {w["id"] for w in seen}) and (h.get("id") != lead or (h.get("up") or {}).get("settled")):
                 raise Busy
             had = {**holders(lead), **((h.get("up") or {}).get("tasks") or {})}   # its tasks so far, also one its list missed
             for one, folder in where.items():
@@ -266,7 +266,7 @@ def hand_up_settle(args, refs):
                                    key=lambda m: (m[1] == home[1], m[0] == home[0], m[0] in mine)):
                     at = r
                     with in_list(s, f, r) as o:
-                        if hand_up.settle([x for x in o.data["tasks"] if o.ref(x) == r], wait=q):
+                        if hand_up.settle([x for x in o.data["tasks"] if o.ref(x) == r], wait=q, lead=bool(done) and r == home[0]):
                             done, o.dirty = done + [r], True
     except Busy:
         # dmalis/shepherdr#599: only this task's change is refused; the ones before it are saved

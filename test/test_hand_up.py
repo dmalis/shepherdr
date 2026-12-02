@@ -376,21 +376,35 @@ class RealLists(unittest.TestCase):
         self.assertTrue(outcome == ["saved"] or outcome[0].startswith("Not saved: busy"), outcome)
         self.assertEqual(self.still_up(), [], "no task holds the question its take-back said was settled")
 
-    def test_an_extension_read_before_its_question_was_taken_back_never_reopens_it(self):
-        """BLOG-1 and CAFE-1 read while the question is open, then it is taken back before the hand-up takes its lead's
-        lock: refused there (asked again, it is a question of its own), never CAFE-1 holding the settled question"""
+    def extended_after_its_take_back(self, then=lambda: None):
+        """BLOG-1 and CAFE-1 handed up, read while the question is open; then it is taken back (and `then`) before the
+        hand-up goes on: refused as busy (asked again, it is a question of its own), never CAFE-1 holding the settled
+        question"""
         real, once = hand_up.lead_of, []
 
         def taken_back_first(*a):
             if not once:
                 once.append(1)
                 self.back()
+                then()
             return real(*a)
 
-        with mock.patch.object(hand_up, "lead_of", taken_back_first), self.assertRaises(Fail):
+        with mock.patch.object(hand_up, "lead_of", taken_back_first), self.assertRaises(Fail) as no:
             self.alert("Pick one database for all", task=["BLOG-1", "CAFE-1"], wait=["w2", "w3"])
+        self.assertTrue(str(no.exception).startswith("Not saved: busy"), no.exception)
         self.assertNotIn("up", self.wait(self.cafe))
         self.assertEqual(self.still_up(), [])
+
+    def test_an_extension_read_before_its_question_was_taken_back_never_reopens_it(self):
+        self.extended_after_its_take_back()
+
+    def test_an_extension_after_its_lead_moved_on_never_reopens_it(self):
+        """the lead's task waits on something new by the time the hand-up goes on, so its lock can't be found"""
+        def next_wait():
+            with store.Store(store.locate(self.shop)) as s:
+                s.data["tasks"][0]["wait"] = task(1, "w9")["wait"]
+                s.dirty = True
+        self.extended_after_its_take_back(next_wait)
 
     def test_an_older_group_extended_keeps_every_task_on_its_leads_list(self):
         for folder in (self.shop, self.blog):
@@ -401,13 +415,23 @@ class RealLists(unittest.TestCase):
         self.assertEqual(self.wait(self.shop)["up"]["tasks"], {"SHOP-1": self.shop, "BLOG-1": self.blog, "CAFE-1": self.cafe})
 
     def test_a_lead_whose_own_save_failed_still_takes_its_question_back(self):
-        """BLOG-1 saved the question, its lead SHOP-1's save failed: the take-back by SHOP-1's wait reaches BLOG-1"""
+        """BLOG-1 saved the question, its lead SHOP-1's save failed: the take-back by SHOP-1's wait reaches BLOG-1, and SHOP-1
+        is answered too"""
         d = store.read_list(self.path(self.shop))
         del d["tasks"][0]["wait"]["up"]
         store.write_list(self.path(self.shop), d)
         self.back()
         self.assertEqual(self.still_up(), [])
-        self.assertEqual(self.said[-1], {"settled": ["BLOG-1"]})
+        self.assertEqual(self.said[-1], {"settled": ["BLOG-1", "SHOP-1"]})
+        self.assertIn("settled", self.wait(self.shop)["up"], "its lead is answered too")
+        self.alert("Pick one database for both", task=["SHOP-1", "BLOG-1"], wait=["w1", "w2"])   # the hand-up asked again
+        self.assertEqual(self.still_up(), [], "an answered question isn't handed up again")
+
+    def test_an_extension_after_a_lead_whose_own_save_failed_was_answered_never_reopens_it(self):
+        d = store.read_list(self.path(self.shop))
+        del d["tasks"][0]["wait"]["up"]
+        store.write_list(self.path(self.shop), d)
+        self.extended_after_its_take_back()
 
     def test_a_busy_retry_keeps_its_tasks(self):
         """the hand-up asked again while BLOG-1's list is busy: BLOG-1 still holds the question, so it is taken back too"""
