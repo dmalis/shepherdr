@@ -5040,17 +5040,21 @@ class ConfirmedSaves(unittest.TestCase):
 
         def open_store(args, **kw):
             calls.append(args.id)
-            if len(calls) == 2:
+            if len(calls) == 3:   # the second task's read: the first was read, then taken back in its question's lock
                 raise self.store_mod.Busy("busy")
             return real(args, **kw)
 
+        # each task holds a question of its own (its lead: the task itself), taken back on that task alone
         with mock.patch.object(self.commands, "open_store", open_store), \
+                mock.patch.object(hand_up, "up_of", lambda t, waits, settled=False: {"lead": f"w{t['id']}"}), \
+                mock.patch.object(self.commands, "holders", lambda q: {}), \
+                mock.patch.object(self.commands, "lead_home", lambda q: None), \
                 mock.patch.object(hand_up, "settle", lambda ts, wait=None: True), \
                 self.assertRaises(self.Fail) as e:
             self.commands.hand_up_settle(argparse.Namespace(folder=self.folder, wait=None, json=False), ["1", "2"])
         with self.store_mod.Store(self.loc, write=False) as s:
             first = s.ref(s.find(1))
-        self.assertEqual(calls, ["1", "2"])
+        self.assertEqual(calls, ["1", first, "2"])
         self.assertEqual(str(e.exception), "Not saved: busy, try again. 2's task list is busy right now, so 2 wasn't "
                          f"taken back; {first} was taken back already. Try again in a moment.")
 
