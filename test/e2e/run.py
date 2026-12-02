@@ -20,7 +20,6 @@ import glob
 import json
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -544,7 +543,7 @@ class Run:
     # ---- the whole run --------------------------------------------------------------------------------------------
     def go(self):
         os.makedirs(self.out, exist_ok=True)
-        shutil.rmtree(self.slot.worktrees, True)   # an earlier run's task worktrees (each clone's reset prunes their records)
+        slots.tidy_worktrees(self.slot.root)   # empty folders of an earlier run (each clone's reset removes its worktrees)
         log("scratch repo:", self.repo.ensure())
         why = self.repo.require_check()
         if why:
@@ -574,16 +573,20 @@ class Run:
         report.write(self.out, self.results, self.notes, self.repo.slug, self.source)
 
     def cleanup(self):
-        """What this run left, by exact names: its slot's worktrees folder (the throwaway's own `tasks.worktree_root`,
-        nothing outside the slot) and each clone it reset, back to its starting commit (not the remote main its landed
-        tasks moved on). The clone folders stay: they are the trusted ones."""
+        """What this run left, by exact names: each clone it reset, back to its starting commit (not the remote main its
+        landed tasks moved on), which removes its tasks' worktrees through git, and then the empty folders of the slot's
+        worktrees folder. Nothing is deleted by pattern or outside the slot, and the clone folders stay: they are the
+        trusted ones."""
         if not self.keep:
-            shutil.rmtree(self.slot.worktrees, True)
             for folder, start in self.clones.items():
                 try:
                     slots.reset_clone(folder, self.repo.url, start)
                 except (slots.SlotError, subprocess.SubprocessError) as e:
                     log("a clone wasn't reset (the next run resets it):", e)
+            try:
+                slots.tidy_worktrees(self.slot.root)
+            except slots.SlotError as e:
+                log("the worktrees folder wasn't tidied:", e)
 
 
 def reviewer_arg(text):

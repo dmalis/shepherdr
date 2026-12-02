@@ -81,7 +81,8 @@ between jobs. One slot, `slot-1`, holds one clone of the scratch repo per setup:
 - **refuses a slot something still runs in**: a run killed hard (SIGKILL) can leave its throwaway's agents running
   while the locks are gone. The scratch lock file remembers the slot folder of whoever held it last, so the next run,
   from any test folder, looks at its own slot and at that one: if any process has its working folder inside either (Linux
-  `/proc`; it sees nothing elsewhere), the run stops naming the pids and resets nothing: stop them, then run again;
+  `/proc`; it sees nothing elsewhere), the run stops naming the pids and resets nothing: stop them, then run again. The
+  record is written only after that check passes, so a refused run is refused again until they are gone;
 - **checks Claude Code's own record before any agent starts**: it reads `$HOME/.claude.json`, read only, the file the
   throwaway's agents read (they start with `HOME` and no `CLAUDE_CONFIG_DIR`), for each picked setup's folder. When one
   isn't trusted it stops at once with "trust these folders first:" and the exact folders, rather than meeting the prompt
@@ -92,8 +93,10 @@ between jobs. One slot, `slot-1`, holds one clone of the scratch repo per setup:
   --hard` to the remote main (which the run's scratch-repo reset has just made), `git clean -ffdx` (files, ignored
   files, nested repositories), its other branches and extra worktrees removed, stashes cleared. At the end of the run
   (not with `--keep`) each clone goes back to that same starting commit, not to a main its landed tasks moved on. The
-  reset checks first that the folder is a clone of the scratch repo and that its worktrees all sit in the slot's own
-  `worktrees/` folder; a folder that fails either is refused and left alone, never wiped.
+  reset checks first that the folder is a clone of the scratch repo, that the slot's `worktrees/` is a real folder of
+  the slot (not a link) and that every worktree of the clone sits in it; a folder that fails is refused and left alone,
+  never wiped. A task's worktrees are removed by git (`git worktree remove`), never by deleting folders: a folder that
+  replaced one is left as it is.
 
 **The developer's step, once, in each agent's own configuration:**
 
@@ -139,8 +142,9 @@ kernel drops it with the process, and the next run resets the slot's clones.
 Each setup uses its own fixed clone of the scratch repo, in the slot (`~/development/shepherdr-test/e2e/slot-1/e2e-<setup>/`),
 reset to the starting commit, and adds it as a space. Its task worktrees go in the slot's `worktrees/` folder (the
 throwaway's `tasks.worktree_root`). The run watches only the agents working in a setup's clone or that worktrees folder:
-an earlier setup's agent left on a screen is never the next setup's wait. At the end the run empties the slot's
-worktrees folder and resets the clones it reset, by exact names, never anything matched by a pattern and nothing under
+an earlier setup's agent left on a screen is never the next setup's wait. At the end the run resets the clones it reset
+(git removes their worktrees) and removes the empty folders of the slot's worktrees folder, by exact names, never anything
+matched by a pattern and nothing under
 Shepherdr's own worktrees folder, which belongs to the live Shepherdr. The clone folders stay (they are the trusted
 ones); `--keep` leaves them as the run left them, for you to look at, and the next run resets them.
 

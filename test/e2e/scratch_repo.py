@@ -5,7 +5,6 @@ left open and deletes their branches. Nothing from Shepherdr or the person's oth
 private: a repo that turned public is refused. It is never deleted here (the Assistant does that at the end of E2E)."""
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -46,34 +45,37 @@ class Scratch:
     def gh(self, *args, check=True):
         return run(["gh", *args], check=check)
 
-    def view(self):
+    def look(self):
+        """The repo as GitHub has it ({visibility, ...}), or None when GitHub says it does not exist (its "Could not
+        resolve to a Repository", the one answer that means missing). Any other failure raises: never taken for missing."""
         r = self.gh("repo", "view", self.slug, "--json", "visibility,defaultBranchRef", check=False)
-        return json.loads(r.stdout) if r.returncode == 0 else None
+        if r.returncode == 0:
+            v = json.loads(r.stdout)
+            if v.get("visibility") != "PRIVATE":
+                raise RepoError(f"{self.slug} isn't private: the e2e run never uses a public repo")
+            return v
+        said = (r.stderr or "") + (r.stdout or "")
+        if "could not resolve to a repository" in said.lower():
+            return None
+        raise RepoError(f"gh repo view {self.slug}: {said.strip()[-300:]}")
+
+    def create(self):
+        self.gh("repo", "create", self.slug, "--private", "--description", "Scratch repo for Shepherdr's end-to-end run")
 
     def create_if_missing(self):
         """The repo, only when GitHub says it does not exist: made private, with main at the project's first commit.
-        An existing repo is never touched (no reset, no closed pull request, no deleted branch), and a lookup that fails
-        for any other reason raises instead of being taken for "missing". -> True when it was made."""
-        r = self.gh("repo", "view", self.slug, "--json", "visibility", check=False)
-        if r.returncode == 0:
-            if json.loads(r.stdout).get("visibility") != "PRIVATE":
-                raise RepoError(f"{self.slug} isn't private: the e2e run never uses a public repo")
+        An existing repo is never touched (no reset, no closed pull request, no deleted branch). -> True when made."""
+        if self.look() is not None:
             return False
-        if not re.search(r"could not resolve to a repository|not found", (r.stderr or "") + (r.stdout or ""), re.I):
-            raise RepoError(f"gh repo view {self.slug}: {(r.stderr or r.stdout).strip()[-300:]}")
-        self.gh("repo", "create", self.slug, "--private", "--description", "Scratch repo for Shepherdr's end-to-end run")
+        self.create()
         self.reset_main()
         return True
 
     def ensure(self):
         """The repo, private, with main at the project's first commit. -> what was done, in words."""
-        v = self.view()
-        made = v is None
+        made = self.look() is None
         if made:
-            self.gh("repo", "create", self.slug, "--private", "--description", "Scratch repo for Shepherdr's end-to-end run")
-            v = self.view()
-        if not v or v.get("visibility") != "PRIVATE":
-            raise RepoError(f"{self.slug} isn't private: the e2e run never uses a public repo")
+            self.create()
         closed = self.close_open_prs()
         self.reset_main()
         self.delete_branches()

@@ -167,13 +167,40 @@ class Clone(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.folder, "left.txt")), "nothing was reset")
         self.assertIn("my-branch", git(self.folder, "branch", "--list"))
 
-    def test_a_stale_worktree_record_inside_the_slots_worktrees_folder_is_cleared(self):
+    def test_a_stale_worktree_record_is_cleared_and_a_folder_that_replaced_it_is_kept(self):
         slots.ready_clone(self.folder, self.remote.url)
         wt = os.path.join(self.tmp.name, "slot-1", "worktrees", "e2e-careful", "task-1")
         git(self.folder, "worktree", "add", "-q", "-b", "task/x", wt)
         shutil.rmtree(wt)
+        os.makedirs(wt)   # somebody's folder, made where the checkout was
+        write(wt, "theirs.txt", "not a checkout\n")
         slots.ready_clone(self.folder, self.remote.url)
         self.assertEqual(git(self.folder, "worktree", "list", "--porcelain").count("worktree "), 1)
+        self.assertEqual(read(os.path.join(wt, "theirs.txt")), "not a checkout\n")
+
+    def test_a_worktrees_folder_that_links_out_of_the_slot_is_refused_and_nothing_in_it_is_removed(self):
+        slots.ready_clone(self.folder, self.remote.url)
+        outside = os.path.join(self.tmp.name, "outside")
+        os.makedirs(outside)
+        os.symlink(outside, os.path.join(self.tmp.name, "slot-1", "worktrees"))
+        theirs = os.path.join(outside, "e2e-careful", "mine")
+        git(self.folder, "worktree", "add", "-q", "-b", "my-branch", theirs)
+        write(theirs, "work.txt", "a developer's work\n")
+        with self.assertRaises(slots.SlotError):
+            slots.ready_clone(self.folder, self.remote.url)
+        self.assertEqual(read(os.path.join(theirs, "work.txt")), "a developer's work\n")
+        with self.assertRaises(slots.SlotError):
+            slots.tidy_worktrees(os.path.join(self.tmp.name, "slot-1"))
+        self.assertEqual(read(os.path.join(theirs, "work.txt")), "a developer's work\n")
+
+    def test_tidying_removes_empty_folders_only(self):
+        root = os.path.join(self.tmp.name, "slot-1")
+        os.makedirs(os.path.join(root, "worktrees", "e2e-careful", "empty"))
+        os.makedirs(os.path.join(root, "worktrees", "e2e-mvp"))
+        write(os.path.join(root, "worktrees", "e2e-mvp"), "keep.txt")
+        slots.tidy_worktrees(root)
+        self.assertFalse(os.path.exists(os.path.join(root, "worktrees", "e2e-careful")))
+        self.assertTrue(os.path.exists(os.path.join(root, "worktrees", "e2e-mvp", "keep.txt")))
 
     # the destructive step checks what it resets, whoever calls it, and goes back to the commit it was given
     def test_a_reset_of_a_folder_that_is_not_the_scratch_clone_touches_nothing(self):
@@ -305,6 +332,7 @@ class ScratchLock(unittest.TestCase):
         self.addCleanup(b.cleanup)
         lock = os.path.join(a.name, "locks", "owner-repo.lock")
         old = slots.take_slot(a.name, lambda *_: None, scratch_lock=lock)
+        old.claim()   # what a run's prepare does once it has passed the checks
         agent = subprocess.Popen(["sleep", "60"], cwd=old.root)
         self.addCleanup(agent.wait)
         self.addCleanup(agent.kill)
@@ -313,6 +341,9 @@ class ScratchLock(unittest.TestCase):
             slots.prepare(b.name, ["careful"], lambda *_: None, os.path.join(b.name, "none.json"), scratch_lock=lock)
         self.assertIn(str(agent.pid), str(e.exception))
         self.assertIn(old.root, str(e.exception))
+        with self.assertRaises(slots.SlotError) as again:   # a second try is refused too: the record was not overwritten
+            slots.prepare(b.name, ["careful"], lambda *_: None, os.path.join(b.name, "none.json"), scratch_lock=lock)
+        self.assertIn(old.root, str(again.exception))
         agent.kill()
         agent.wait()
         with self.assertRaises(slots.TrustStop) as t:   # the leftovers are gone: on to the trust check
@@ -510,6 +541,13 @@ class FakeGh(unittest.TestCase):
             with self.assertRaises(scratch_repo.RepoError):
                 scratch_repo.Scratch("me/shepherdr-e2e-scratch").create_if_missing()
         reset.assert_not_called()
+        self.assertEqual([c for c in self.calls() if not c.startswith("repo view")], [])
+
+    def test_only_githubs_own_missing_answer_makes_a_repo(self):
+        self.gh('echo "HTTP 502: upstream route not found" >&2; exit 1')
+        with mock.patch.object(scratch_repo.Scratch, "reset_main"):
+            with self.assertRaises(scratch_repo.RepoError):
+                scratch_repo.Scratch("me/shepherdr-e2e-scratch").create_if_missing()
         self.assertEqual([c for c in self.calls() if not c.startswith("repo view")], [])
 
     def test_a_repo_that_is_not_there_is_made_private(self):

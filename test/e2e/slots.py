@@ -13,7 +13,6 @@ it, resets each clone to the starting commit (`ready_clone`), and checks Claude 
 import fcntl
 import json
 import os
-import shutil
 import subprocess
 import time
 
@@ -36,9 +35,16 @@ class TrustStop(Exception):
 
 # ---- the slots and their lock ---------------------------------------------------------------------------------------
 class Slot:
-    def __init__(self, n, root, lock_fds, previous=()):
+    def __init__(self, n, root, lock_fds, previous=(), scratch_fd=None):
         self.n, self.root, self._fds = n, root, list(lock_fds)
         self.previous = [p for p in previous if p != root]   # slot folders of the last holder(s) of the scratch lock
+        self._scratch_fd = scratch_fd
+
+    def claim(self):
+        """Record this slot as the scratch lock's last holder. Only after the previous holder's leftovers were checked
+        (`prepare`): a run refused for them leaves the record as it was, so the next try is refused too."""
+        if self._scratch_fd is not None:
+            _write_holder(self._scratch_fd, self.root)
 
     @property
     def worktrees(self):
@@ -82,7 +88,7 @@ def take_slot(test_folder, say, count=SLOTS, poll_s=5, scratch_lock=None):
                     root = os.path.join(base, f"slot-{n}")
                     os.makedirs(root, exist_ok=True)
                     return Slot(n, root, [fd] + ([shared] if shared is not None else []),
-                                _swap_holder(shared, root) if shared is not None else ())
+                                _read_holder(shared) if shared is not None else (), shared)
             if shared is not None:
                 os.close(shared)
         if not told:
@@ -92,16 +98,17 @@ def take_slot(test_folder, say, count=SLOTS, poll_s=5, scratch_lock=None):
         time.sleep(poll_s)
 
 
-def _swap_holder(fd, root):
-    """The scratch lock file keeps the slot folder of whoever held it last: -> what was there, with `root` written in its
-    place. A run killed hard leaves its throwaway running while the lock goes, so the next holder, in any test folder,
-    looks for that one's leftovers (`prepare`)."""
+def _read_holder(fd):
+    """The scratch lock file's record: the slot folder(s) of whoever held it last. A run killed hard leaves its
+    throwaway running while its lock goes, so the next holder, in any test folder, looks for that one's leftovers."""
     os.lseek(fd, 0, os.SEEK_SET)
-    before = os.read(fd, 4096).decode("utf-8", "replace").split("\n")
+    return [p for p in os.read(fd, 4096).decode("utf-8", "replace").split("\n") if p.strip()]
+
+
+def _write_holder(fd, root):
     os.ftruncate(fd, 0)
     os.lseek(fd, 0, os.SEEK_SET)
     os.write(fd, root.encode())
-    return [p for p in before if p.strip()]
 
 
 def busy(root):
@@ -146,6 +153,28 @@ def ready_clone(folder, url):
     return reset_clone(folder, url)
 
 
+def worktrees_root(slot_root):
+    """The slot's worktrees folder (the throwaway's tasks.worktree_root), resolved. A link, or one that resolves outside
+    the slot, is refused: the runner removes things only below a folder that is really its own."""
+    path = os.path.join(slot_root, "worktrees")
+    real = os.path.join(os.path.realpath(slot_root), "worktrees")
+    if os.path.islink(path) or os.path.realpath(path) != real:
+        raise SlotError(f"{path} is a link or resolves outside the slot: not touched")
+    return real
+
+
+def tidy_worktrees(slot_root):
+    """The empty folders of the slot's worktrees folder removed, and nothing else: the checkouts of a run's tasks are
+    removed by git, each clone's reset (`reset_clone`); a folder with anything in it is somebody's and stays."""
+    root = worktrees_root(slot_root)
+    for here, dirs, files in os.walk(root, topdown=False, followlinks=False):
+        if not os.path.islink(here):
+            try:
+                os.rmdir(here)
+            except OSError:
+                pass
+
+
 def reset_clone(folder, url, to=None):
     """`folder` reset to `to` (a commit; the remote main as it is now when none), after checking that it is a clone of
     `url`: the check is here, at the destructive step, so no caller can reset a folder that isn't the runner's."""
@@ -156,14 +185,17 @@ def reset_clone(folder, url, to=None):
         raise SlotError(f"{folder} is a clone of {origin or 'no remote'}, not of {url}: not touched")
     rows = [line[len("worktree "):] for line in git(folder, "worktree", "list", "--porcelain").splitlines()
             if line.startswith("worktree ")]
-    own = os.path.realpath(os.path.join(os.path.dirname(folder), "worktrees"))   # the slot's worktrees folder: the runner's
+    own = worktrees_root(os.path.dirname(folder))
     foreign = [p for p in rows[1:] if not os.path.realpath(p).startswith(own + os.sep)]
     if foreign:   # a worktree somebody made elsewhere is theirs: refused before anything is removed
         raise SlotError(f"{folder} has a worktree outside {own}: {', '.join(foreign)}: not touched")
     for path in rows[1:]:   # the first row is the clone itself
+        # git removes a checkout only if it is one of this clone's own; a folder that replaced it is left as it is
         git(folder, "worktree", "remove", "--force", "--force", path, check=False)
-        shutil.rmtree(path, True)   # one git could not remove (a folder a run left behind), inside the slot
-    git(folder, "worktree", "prune")
+    git(folder, "worktree", "prune")   # clears the records of checkouts that are gone, or were replaced by another folder
+    left = git(folder, "worktree", "list", "--porcelain").count("worktree ") - 1
+    if left:
+        raise SlotError(f"{folder} still has {left} worktree(s) git would not remove: not touched further")
     git(folder, "fetch", "-q", "--prune", "--force", "origin")
     target = to or f"origin/{BRANCH}"
     git(folder, "checkout", "-q", "-f", "-B", BRANCH, target)
@@ -226,6 +258,7 @@ def prepare(test_folder, setup_names, say, record, poll_s=5, scratch_lock=None):
                 raise SlotError("something still runs in " + root + " (a run that was killed?): "
                                 + ", ".join(f"pid {p} in {c}" for p, c in running[:5]) + ". Stop it, then run again.")
         missing = untrusted([slot.clone(n) for n in setup_names], record)
+        slot.claim()   # nothing of an earlier run is left: this one is the last holder now
     except BaseException:
         slot.release()
         raise
