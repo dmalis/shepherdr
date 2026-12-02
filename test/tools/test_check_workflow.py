@@ -69,6 +69,7 @@ FAKE_GH = r'''#!/bin/bash
 dir=$(dirname "$0")
 n=$(( $(cat "$dir/calls" 2>/dev/null || echo 0) + 1 ))
 echo "$n" > "$dir/calls"
+[ -n "$FAKE_GH_DELAY" ] && /bin/sleep "$FAKE_GH_DELAY"
 filter=""
 while [ $# -gt 0 ]; do
   [ "$1" = --jq ] && { filter=$2; shift; }
@@ -91,9 +92,10 @@ class FinalJob(unittest.TestCase):
     """The `check` job's step, its real script run against a jobs listing we feed it (a fake gh and sleep first on PATH):
     #917, a job GitHub still lists as running while every `needs` result is success."""
 
-    def run_step(self, *listings, results="success success success"):
+    def run_step(self, *listings, results="success success success", **env):
         """The listings in the order GitHub gives them (a list of jobs, or "FAIL" for an API error): the step's
-        (exit code, its output, how many seconds it slept in all, how many times it read the listing)."""
+        (exit code, its output, how many seconds it slept in all, how many times it read the listing); `env` adds to the
+        step's environment (FAKE_GH_DELAY: seconds each read takes, WAIT_LIMIT: the step's wait, in seconds)."""
         import json
         script = re.search(r"(?ms)- name: every part passed\n.*?        run: \|\n(.*)\Z", jobs(text())["check"]).group(1)
         script = re.sub(r"(?m)^          ", "", script)
@@ -112,7 +114,7 @@ class FinalJob(unittest.TestCase):
         p.close()
         self.assertEqual(subprocess.run(["bash", "-n", p.name]).returncode, 0)
         env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], RESULTS=results, GH_TOKEN="x",
-                   JOBS="repos/o/r/actions/runs/1/attempts/1/jobs?per_page=100")
+                   JOBS="repos/o/r/actions/runs/1/attempts/1/jobs?per_page=100", **env)
         r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", p.name], env=env, capture_output=True, text=True, timeout=60)
         def read(name):
             try:
@@ -161,12 +163,28 @@ class FinalJob(unittest.TestCase):
         running = [job("build", "completed", "success"), job("flow", "in_progress", None), job("check", "in_progress", None)]
         code, out, slept, calls = self.run_step(running)
         self.assertEqual(code, 1, out)
-        self.assertIn("hasn't finished", out)
+        self.assertIn("is not finished", out)
         self.assertIn("flow: in_progress", out)
         self.assertNotIn("didn't pass", out)
         self.assertGreaterEqual(slept, 100)
         self.assertLessEqual(slept, 150)
         self.assertGreater(calls, 3)
+
+    def test_a_slow_listing_does_not_stretch_the_wait(self):
+        # the wait is the clock's, not a count of reads: reads of 2 s each with a 3 s wait stop after two of them
+        running = [job("flow", "in_progress", None), job("check", "in_progress", None)]
+        code, out, _, calls = self.run_step(running, FAKE_GH_DELAY="2", WAIT_LIMIT="3")
+        self.assertEqual(code, 1, out)
+        self.assertIn("is not finished", out)
+        self.assertLessEqual(calls, 3)
+
+    def test_a_listing_that_fails_at_the_end_still_names_the_job_last_seen_running(self):
+        running = [job("flow", "in_progress", None), job("check", "in_progress", None)]
+        code, out, _, _ = self.run_step(running, running, "FAIL")
+        self.assertEqual(code, 1, out)
+        self.assertIn("is not finished", out)
+        self.assertIn("flow: in_progress", out)
+        self.assertIn("last read of the jobs listing failed", out)
 
     def test_a_queued_job_counts_as_not_finished_too(self):
         code, out, _, _ = self.run_step([job("flow", "queued", None), job("check", "in_progress", None)])
