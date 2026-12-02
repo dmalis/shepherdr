@@ -32,6 +32,9 @@ from .base import Fail
 from .settings import bare
 from . import space_check, space_close
 from . import provider_stop, automations as au
+from .automations import quoted
+from .tick import stop_at_start
+from .launch_gate import Refused
 
 HELD = ("checking", "retry", "folded", "spaced")  # schedule_gate's kept reasons
 WATCHED = ("space", "space_paused", "space_pause_mark", "paused", "every", "on", "parent")
@@ -77,7 +80,6 @@ def own_space(value):
 
 
 def space_words(v, space):
-    from .automations import quoted
     return quoted(v["name"]) if v.get("name") else str(space)
 
 
@@ -101,7 +103,6 @@ def _unsaved(a, space, doing):
 
 
 def _quoted(a):
-    from .automations import quoted
     return quoted(a["title"])
 
 
@@ -155,11 +156,9 @@ def resume(args):
     with au.open_store(args) as s:
         a = au.find_auto(s, args.id)
         aid, before, space, stopped = a["id"], snapshot(a), a.get("space"), bool(a.get("space_paused"))
-        from .tick import stop_at_start
         pressed = provider_stop.acted_on(a)  # dmalis/shepherdr#754: the stop the person resumed it on, as they saw it
         stop_at_start(s, a)  # its runs' logs read first: a line no list noted renews the id (fail closed), refused below
         if provider_stop.acted_on(a) != pressed:
-            from .launch_gate import Refused  # what it read is kept (save_store): the next Resume is on that stop
             raise Refused(f"{_quoted(a)} was stopped again just now ({provider_stop.words(a)}), so nothing was changed: look "
                           "at it again, then resume it.")
         before = snapshot(a)  # as it is once read
@@ -190,12 +189,10 @@ def resume(args):
         why = _expired(s, a, now)
         if why:
             raise Fail(why)
-        from .tick import stop_at_start
         # dmalis/shepherdr#754: its runs' logs read again after every check of its space, right before the stop is lifted:
         # a line newer than the press, logged at any point while it was checked, holds everything (fail closed)
         stop_at_start(s, a)
         if provider_stop.acted_on(a) not in (None, pressed):
-            from .launch_gate import Refused  # kept (save_store), as above
             raise Refused(f"{_quoted(a)} was stopped again while its space was checked ({provider_stop.words(a)}), so "
                           "nothing was changed: look at it again, then resume it.")
         still = None

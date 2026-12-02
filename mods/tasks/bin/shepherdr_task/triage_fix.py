@@ -38,6 +38,7 @@ import sys
 from .base import Fail, now
 from . import triage as tri
 from . import triage_gh as tgh
+from .store import locate, Store
 
 LINK = "triage_fix"                 # the task's field: {repo, issue, kind, hash?, blocked?, labelled?, accepted_head?}
 IDLE_MS = 24 * 3600000
@@ -76,7 +77,7 @@ def day_start(at=None):
 
 def store_tasks(folder):
     """The folder's task list, read only: [task]."""
-    from .store import locate, read_list, store_path
+    from .store import read_list, store_path
     d = read_list(store_path(locate(folder)["folder"])[1]) or {}
     return [t for t in d.get("tasks") or [] if isinstance(t, dict)]
 
@@ -684,7 +685,6 @@ def hold_merges(folder, repo):
     (`risk_out`) isn't asked again. Each hold's `queue_pending` names the ones GitHub hasn't confirmed yet (`triage
     status`). -> {issue: ["#pr", ...]} still pending"""
     from . import queue_owed
-    from .store import locate, Store
     try:
         rec = tri.record_read()
     except tri.Unreadable:
@@ -804,7 +804,6 @@ def reconcile(folder, repo, by_n, ctx):
     """The linked fixes, read against their issues (by_n: the open issues by number): a todo one (a crash after the add)
     is started or taken away; a queued one whose `ready` went is taken away; a started one's `ready` becomes `fixing`;
     a stopped, idle, failed or closed-unmerged one is blocked. -> (words, [refs to start])"""
-    from .store import locate, Store
     out, to_start, labels, pause = [], [], [], False
     with Store(locate(folder)) as s:
         for t in list(s.data["tasks"]):
@@ -951,7 +950,6 @@ def after_start(folder, repo, ref, n, ok, said, ctx):
         return
     if ok:
         return  # queued: its launch checks again when its turn comes
-    from .store import locate, Store
     with Store(locate(folder)) as s:
         t = next((y for y in s.data["tasks"] if linked(y, repo) and linked(y)["issue"] == n and s.ref(y) == ref), None)
         if t is not None and t.get("state") == "todo":

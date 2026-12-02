@@ -1,6 +1,7 @@
 """Tick: one pass over the tasks (start queued ones, finish merged ones, note the ones whose agent
 stopped: nothing restarts an agent by itself)."""
 
+import contextlib
 import fcntl
 import importlib
 import json
@@ -205,10 +206,8 @@ def facts(s, t, report):
     """A worktree task whose own work merged anywhere is done (once its agent is between turns, and
     a Working one once its agent is gone or says ready); a pull request's problems need the person."""
     seen_pr(s, t)
-    try:
+    with guarded(report, "github_error", s.ref(t)):
         ready_again.green_seen(s, t, report)  # Stalls 2d: green on a pull request its worker opened before ready
-    except Exception as e:  # never stops the tick
-        report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
     if t.get("pr"):
         pr = t["pr"]
         # dmalis/shepherdr#201: read in this pass's batch, it takes that answer even before its own time
@@ -300,12 +299,10 @@ def facts(s, t, report):
                     pr.pop("wait", None)
             if wait:
                 pr["checked"] = now() - PR_EVERY + wait_every(t)
-        try:
+        with guarded(report, "github_error", s.ref(t)):
             pr_news(s, t, v, report)
             # back at work from Ready, its fix pushed: told to say ready again (with a check that failed on it)
             ready_again.nudge(s, t, v, report, problem) or ready_again.green_nudge(s, t, v, report, word, problem)
-        except Exception as e:  # never stops the tick
-            report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
         # Kept up to date while it is back at work too (a fix pushed: the problem goes away), so its
         # agent going quiet with the problem still there reads Needs you (on_it()).
         if problem and problem.startswith("Checks failing") and held_by_base(s, t, v):
@@ -558,34 +555,35 @@ def stack_pass(s, t, report):
         **{k: res[k] for k in ("rebased", "conflict", "todo", "told", "pr_error") if res.get(k)}})
 
 
+@contextlib.contextmanager
+def guarded(report, key, who):
+    """What runs in it never stops the tick: its error is said under `key` in the report (a list of `who`'s, or alone)."""
+    try:
+        yield
+    except Exception as e:
+        report.setdefault(key, []).append(f"{who}: {e}") if who else report.__setitem__(key, str(e))
+
+
 def tick_store(s, report):
     """One folder's turn: Ready tasks back at work are Working again, merged tasks become done,
     auto-merges go when they can, and queued tasks start once what they wait for is done."""
-    try:
+    found = {}   # where it can't be read, each asks under the lock as before
+    with guarded(report, "github_error", "prefetch"):
         found = prefetch(s)
-    except Exception as e:  # never stops the tick: each asks under the lock as before
-        report.setdefault("github_error", []).append(f"prefetch: {e}")
-        found = {}
-    try:
+    with guarded(report, "github_error", "vision base"):
         from .vision_hold import fetch_owed
         fetch_owed(s)  # dmalis/shepherdr#616: a pull request's base commit a merge waits for, with the lock let go
-    except Exception as e:  # never stops the tick: that merge parks as unread in time
-        report.setdefault("github_error", []).append(f"vision base: {e}")
     with answered(found):
         tick_turn(s, report)
-    try:
+    with guarded(report, "github_error", "other machines"):
         queue_stall.prefetch_ext(s)  # dmalis/shepherdr#706: other machines asked after the starts, the lock let go
-    except Exception as e:  # never stops the tick: those tasks keep their last answer
-        report.setdefault("github_error", []).append(f"other machines: {e}")
 
 
 def tick_turn(s, report):
     for t in s.data["tasks"]:
-        try:
+        with guarded(report, "github_error", s.ref(t)):
             # dmalis/shepherdr#48: a merged task stays done, what came after its merge offered (after_merge.py)
             after_merge.unstick(s, t, report) if t["state"] in ("running", "ready") else after_merge.watch(s, t, report)
-        except Exception as e:  # never stops the tick
-            report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
         if t["state"] == "ready":
             back_pass(s, t, report)
         if t["state"] == "ready" and not t.get("waits_why"):
@@ -599,23 +597,17 @@ def tick_turn(s, report):
         elif t["state"] == "running" and (t.get("back") or {}).get("auto"):
             settle_back(s, t, report)
         if stack.stacked(t):
-            try:
+            with guarded(report, "github_error", s.ref(t)):
                 stack_pass(s, t, report)
-            except Exception as e:  # never stops the tick
-                report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
         if t.get("base_moved") or t.get("heads_up"):
-            try:
+            with guarded(report, "github_error", s.ref(t)):
                 heads_up(s, t, report)
-            except Exception as e:  # never stops the tick
-                report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
         if t.get("follow_ups") or t.get("landing_stale"):
             from .landing import follow_ups_pass
             follow_ups_pass(s, t, report)   # dmalis/shepherdr#730: each follow-up only as far as is confirmed (never raises)
         if t.get("dequeue_owed"):
-            try:
+            with guarded(report, "github_error", s.ref(t)):
                 issue_link.owed_dequeue(s, t, report)  # dmalis/shepherdr#298: a failed ready's queue entry, out once GitHub answers
-            except Exception as e:  # never stops the tick
-                report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
         # a crash mid-start: a round, no rows; dmalis/shepherdr#741: a Ready task's extra round (review-more) too
         if t["state"] in ("running", "ready") and (t.get("review_launches") or t.get("review_round")):
             try:
@@ -626,10 +618,8 @@ def tick_turn(s, report):
         if t.get("worktree") and t["state"] in ("running", "ready"):
             facts(s, t, report)
             if t["state"] == "ready" and (t.get("pr") or {}).get("news"):
-                try:
+                with guarded(report, "github_error", s.ref(t)):
                     pr_deliver(s, t, report)
-                except Exception as e:  # never stops the tick
-                    report.setdefault("github_error", []).append(f"{s.ref(t)}: {e}")
             if t["state"] == "ready" and t.get("auto_merge") and t.get("pr") and not t.get("attention") and t.get("_pr_fresh"):
                 err = merge_now(s, t)
                 if not err:
@@ -697,15 +687,11 @@ def tick_turn(s, report):
         t.pop("start_stall", None)
         report["started"].append({"folder": s.loc["folder"], "id": t["id"], "ref": s.ref(t), "terminal": a["address"]})
     if s.data.get("systemic"):
-        try:
+        with guarded(report, "systemic_error", None):
             systemic_pass(s, report)
-        except Exception as e:  # never stops the tick
-            report["systemic_error"] = str(e)
     if s.data.get("main_watch"):
-        try:
+        with guarded(report, "main_error", None):
             main_pass(s, report)
-        except Exception as e:  # never stops the tick
-            report["main_error"] = str(e)
 
 
 def lost_log(t, a):
@@ -804,10 +790,8 @@ def end_done_pass(report, folder=None, pressed=False):
                 if ending(t):
                     ended += end_done(s, t, report, pressed)
                 if not ending(t) and tidy_due(t):
-                    try:
+                    with guarded(report, "tidy_error", s.ref(t)):
                         tidy_done(s, t, report)
-                    except Exception as e:  # never stops ending the others
-                        report.setdefault("tidy_error", []).append(f"{s.ref(t)}: {e}")
     if ended:
         # Ended terminals leave hc's list too (a moment after: hc rm takes finished ones only).
         time.sleep(1)
@@ -1203,8 +1187,6 @@ def cmd_tick(args):
         if key is None:
             run_pass(report, args.folder)   # each folder's turn: an error in it is the tick's own
             continue
-        try:
+        with guarded(report, key, None):
             run_pass(report, args.folder)
-        except Exception as e:  # never stops the queue
-            report[key] = str(e)
     say(args, report, "; ".join(f"{k}: {v}" for k, v in report.items() if v) or "Nothing to do.")
