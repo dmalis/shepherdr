@@ -19,10 +19,11 @@
     "question": {
       "description": "title is the one line a card or a quiet line shows; the whole question is the body, never cut.",
       "type": "object",
-      "required": ["title"],
+      "required": ["title", "need"],
       "additionalProperties": false,
       "properties": {
         "title": {"type": "string", "minLength": 1, "maxLength": 300},
+        "need": {"$ref": "../common.schema.json#/definitions/need"},
         "options": {"$ref": "../common.schema.json#/definitions/options"},
         "recommended": {"$ref": "#/definitions/recommended"},
         "blocking": {"description": "true: the asker can't go on without it. Shown, never a clock.", "type": "boolean"}
@@ -31,10 +32,11 @@
     },
     "hand-up": {
       "type": "object",
-      "required": ["title", "options", "recommended"],
+      "required": ["title", "need", "options", "recommended"],
       "additionalProperties": false,
       "properties": {
         "title": {"type": "string", "minLength": 1, "maxLength": 300},
+        "need": {"$ref": "../common.schema.json#/definitions/need"},
         "covers": {"description": "The questions it carries, if any; the developer's answer closes each one still open.", "type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "../common.schema.json#/definitions/id"}},
         "options": {"$ref": "../common.schema.json#/definitions/options"},
         "recommended": {"$ref": "#/definitions/recommended"}
@@ -69,7 +71,7 @@
       "additionalProperties": false,
       "properties": {
         "key": {"type": "string", "minLength": 1},
-        "scope": {"type": "string", "pattern": "^(everywhere|project:.+|task:.+)$"},
+        "scope": {"type": "string", "pattern": "^(everywhere|project:[A-Za-z0-9._/-]+|task:[A-Za-z0-9._/-]+)$"},
         "from": {},
         "to": {},
         "why": {"type": "string", "minLength": 1},

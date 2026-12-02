@@ -45,6 +45,7 @@
         "findings": {"type": "array", "items": {"$ref": "../common.schema.json#/definitions/finding"}},
         "checked": {"description": "The prior findings this round rechecked, each still open or closed.", "type": "array", "items": {"type": "object", "required": ["finding", "closed"], "additionalProperties": false, "properties": {"finding": {"type": "string"}, "closed": {"type": "boolean"}}}},
         "not_run": {"type": "array", "items": {"$ref": "../common.schema.json#/definitions/check"}},
+        "risk": {"description": "How dangerous the change is for the Merge gate; escalate is what needs the developer. One finding may feed both.", "$ref": "../common.schema.json#/definitions/risk"},
         "escalate": {"description": "Items of the Ask me first list the change touches. Empty is omitted.", "type": "array", "minItems": 1, "items": {"type": "string"}},
         "reason": {"description": "For no-result: why there is none.", "type": "string"}
       },
@@ -58,7 +59,7 @@
       "required": ["outcome"],
       "additionalProperties": false,
       "properties": {
-        "outcome": {"type": "string", "enum": ["done", "declined", "failed", "merged", "sent-back", "no-longer-holds"]},
+        "outcome": {"type": "string", "enum": ["done", "declined", "failed", "merged", "closed", "abandoned", "sent-back", "no-longer-holds"]},
         "summary": {"type": "string", "maxLength": 300},
         "pick": {"description": "For a consult with options: the option the helper picks.", "type": "string"},
         "task": {"description": "The task that did the work, where one did.", "type": "string"},
@@ -67,7 +68,7 @@
         "fix": {"description": "For sent-back on a decision: the one fix asked for.", "type": "string"}
       },
       "allOf": [
-        {"if": {"properties": {"outcome": {"enum": ["declined", "failed"]}}}, "then": {"required": ["summary"]}},
+        {"if": {"properties": {"outcome": {"enum": ["declined", "failed", "abandoned"]}}}, "then": {"required": ["summary"]}},
         {"if": {"properties": {"outcome": {"const": "sent-back"}}}, "then": {"anyOf": [{"required": ["checks"]}, {"required": ["fix"]}]}}
       ]
     }

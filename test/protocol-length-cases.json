@@ -1,0 +1,53 @@
+{
+  "about": "G8's promise through each language's one schema call (protocol.py's schema_errors, schema.ts's schemaErrors): every field over a maxLength is named, with its path, limit and length, wherever the error sits. Written by hand; test_protocol.Schemas and service/protocol/contract.test.ts read the same cases.",
+  "cases": [
+    {
+      "about": "Two fields over, beside a type error",
+      "schema": {"$id": "x.json", "type": "object", "properties": {
+        "title": {"type": "string", "maxLength": 5},
+        "options": {"type": "array", "items": {"type": "object", "properties": {"label": {"type": "string", "maxLength": 3}}}},
+        "blocking": {"type": "boolean"}}},
+      "value": {"title": "a title", "options": [{"label": "ok"}, {"label": "too long"}], "blocking": "yes"},
+      "over": [["options[1].label", 3, 8], ["title", 5, 7]]
+    },
+    {
+      "about": "In a failed anyOf",
+      "schema": {"$id": "x.json", "anyOf": [
+        {"type": "object", "required": ["a"], "properties": {"a": {"type": "string", "maxLength": 2}}},
+        {"type": "string"}]},
+      "value": {"a": "four"},
+      "over": [["a", 2, 4]]
+    },
+    {
+      "about": "Named once, even when two branches find it over",
+      "schema": {"$id": "x.json", "anyOf": [
+        {"type": "object", "required": ["b"], "properties": {"a": {"type": "string", "maxLength": 2}}},
+        {"type": "object", "required": ["c"], "properties": {"a": {"type": "string", "maxLength": 2}}}]},
+      "value": {"a": "four"},
+      "over": [["a", 2, 4]]
+    },
+    {
+      "about": "In a oneOf that no branch matches",
+      "schema": {"$id": "x.json", "oneOf": [
+        {"type": "object", "required": ["a"], "properties": {"a": {"type": "string", "maxLength": 2}}},
+        {"type": "number"}]},
+      "value": {"a": "four"},
+      "over": [["a", 2, 4]]
+    },
+    {
+      "about": "In a oneOf that two branches match: invalid for that, and a third branch's field is not named (Ajv stops there)",
+      "schema": {"$id": "x.json", "oneOf": [
+        {"type": "object"},
+        {"type": "object", "required": ["a"]},
+        {"type": "object", "properties": {"a": {"type": "string", "maxLength": 2}}, "required": ["b"]}]},
+      "value": {"a": "four"},
+      "over": []
+    },
+    {
+      "about": "Counted in characters, not bytes or UTF-16 units",
+      "schema": {"$id": "x.json", "type": "string", "maxLength": 3},
+      "value": "😀😀😀😀",
+      "over": [["", 3, 4]]
+    }
+  ]
+}

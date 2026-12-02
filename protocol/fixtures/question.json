@@ -13,7 +13,7 @@
       "note": "The worker asks, with options, what each changes, and its recommendation as a field.",
       "message": {"v": 1, "id": "question:SHOP-7:1", "act": "ask", "kind": "question", "from": "worker:SHOP-7", "to": ["assistant:shop"], "re": "task:SHOP-7", "made": "2026-12-01T09:12:00Z",
         "body": "The redirect is built in two places. Keep the session library, or move to the framework's own?",
-        "payload": {"title": "Which session library?", "blocking": true, "recommended": "keep",
+        "payload": {"need": "decision", "title": "Which session library?", "blocking": true, "recommended": "keep",
           "options": [{"id": "keep", "label": "Keep the current one", "changes": "Two lines change; nothing else moves"},
                       {"id": "move", "label": "Move to the framework's", "changes": "Every login path changes; a migration step"}]}},
       "expect": "accepted", "state": {"question:SHOP-7:1": "open"}, "reaches": {"assistant:shop": "wake"}
@@ -22,7 +22,7 @@
       "note": "The same id with the same contents is the same message: nothing new is sent.",
       "message": {"v": 1, "id": "question:SHOP-7:1", "act": "ask", "kind": "question", "from": "worker:SHOP-7", "to": ["assistant:shop"], "re": "task:SHOP-7", "made": "2026-12-01T09:12:00Z",
         "body": "The redirect is built in two places. Keep the session library, or move to the framework's own?",
-        "payload": {"title": "Which session library?", "blocking": true, "recommended": "keep",
+        "payload": {"need": "decision", "title": "Which session library?", "blocking": true, "recommended": "keep",
           "options": [{"id": "keep", "label": "Keep the current one", "changes": "Two lines change; nothing else moves"},
                       {"id": "move", "label": "Move to the framework's", "changes": "Every login path changes; a migration step"}]}},
       "expect": "duplicate"
@@ -36,7 +36,7 @@
     {
       "note": "The same id reworded is refused, never a second question.",
       "message": {"v": 1, "id": "question:SHOP-7:1", "act": "ask", "kind": "question", "from": "worker:SHOP-7", "to": ["assistant:shop"], "re": "task:SHOP-7", "made": "2026-12-01T09:13:00Z",
-        "payload": {"title": "Session library: keep it?"}},
+        "payload": {"need": "decision", "title": "Session library: keep it?"}},
       "expect": {"refused": "same-id-other-print"}
     },
     {
@@ -60,8 +60,26 @@
     {
       "note": "Staff never writes to the developer.",
       "message": {"v": 1, "id": "question:SHOP-7:2", "act": "ask", "kind": "question", "from": "worker:SHOP-7", "to": ["developer"], "re": "task:SHOP-7", "made": "2026-12-01T09:20:00Z",
-        "payload": {"title": "Can I drop the old cookie?"}},
+        "payload": {"need": "decision", "title": "Can I drop the old cookie?"}},
       "expect": {"refused": "wrong-recipient"}
+    },
+    {
+      "note": "A failure the worker can't fix, so it asks; its words are taken whole however long (G8).",
+      "message": {"v": 1, "id": "question:SHOP-7:3", "act": "ask", "kind": "question", "from": "worker:SHOP-7", "to": ["assistant:shop"], "re": "task:SHOP-7", "made": "2026-12-01T09:30:00Z",
+        "payload": {"need": "failure", "title": "The login test needs a browser this sandbox doesn't have"}},
+      "expect": "accepted", "state": {"question:SHOP-7:3": "open"}, "reaches": {"assistant:shop": "wake"}
+    },
+    {
+      "note": "No answer needed is the kind's own outcome (#702): it closes the question and wakes the asker.",
+      "message": {"v": 1, "id": "answer:question:SHOP-7:3", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-7"], "re": "question:SHOP-7:3", "made": "2026-12-01T09:31:00Z",
+        "payload": {"outcome": "no-answer-needed", "words": "The review runs that test in a browser; carry on without it"}},
+      "expect": "accepted", "state": {"question:SHOP-7:3": "closed"}, "reaches": {"worker:SHOP-7": "wake"}
+    },
+    {
+      "note": "Its task ends as nothing to merge: closed, a typed end, not a status line.",
+      "message": {"v": 1, "id": "result:task:SHOP-7", "act": "resolve", "kind": "result", "from": "assistant:shop", "to": ["worker:SHOP-7"], "re": "task:SHOP-7", "made": "2026-12-01T09:40:00Z",
+        "payload": {"outcome": "closed", "summary": "The redirect was already fixed on main"}},
+      "expect": "accepted", "state": {"task:SHOP-7": "closed"}
     }
   ]
 }

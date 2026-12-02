@@ -35,7 +35,7 @@
     },
     {
       "message": {"v": 1, "id": "question:SHOP-10:r1", "act": "ask", "kind": "question", "from": "researcher:SHOP-10", "to": ["assistant:shop"], "re": "consult:SHOP-10:1", "made": "2026-12-01T16:10:00Z",
-        "payload": {"title": "Paid sources too, or free only?", "recommended": "free", "options": [{"id": "free", "label": "Free only", "changes": "Two sources to compare"}, {"id": "paid", "label": "Paid too", "changes": "Five sources, and a cost to weigh"}]}},
+        "payload": {"need": "decision", "title": "Paid sources too, or free only?", "recommended": "free", "options": [{"id": "free", "label": "Free only", "changes": "Two sources to compare"}, {"id": "paid", "label": "Paid too", "changes": "Five sources, and a cost to weigh"}]}},
       "expect": "accepted", "reaches": {"assistant:shop": "wake"}
     },
     {
@@ -46,7 +46,7 @@
     {
       "note": "Staff never writes to the developer.",
       "message": {"v": 1, "id": "question:SHOP-10:r2", "act": "ask", "kind": "question", "from": "researcher:SHOP-10", "to": ["developer"], "re": "consult:SHOP-10:1", "made": "2026-12-01T16:12:00Z",
-        "payload": {"title": "May I sign up for a trial?"}},
+        "payload": {"need": "decision", "title": "May I sign up for a trial?"}},
       "expect": {"refused": "wrong-recipient"}
     },
     {
@@ -59,12 +59,12 @@
     {
       "note": "Shipping someone's data is the developer's call, so the worker asks and the Assistant hands it up.",
       "message": {"v": 1, "id": "question:SHOP-10:1", "act": "ask", "kind": "question", "from": "worker:SHOP-10", "to": ["assistant:shop"], "re": "task:SHOP-10", "made": "2026-12-01T16:35:00Z",
-        "payload": {"title": "Ship tax rates from the open-licence source?"}},
+        "payload": {"need": "decision", "title": "Ship tax rates from the open-licence source?"}},
       "expect": "accepted", "reaches": {"assistant:shop": "wake"}
     },
     {
       "message": {"v": 1, "id": "hand-up:shop:4", "act": "ask", "kind": "hand-up", "from": "assistant:shop", "to": ["developer"], "made": "2026-12-01T16:40:00Z",
-        "payload": {"title": "Ship tax rates from a public source?", "covers": ["question:SHOP-10:1"], "recommended": "yes",
+        "payload": {"need": "decision", "title": "Ship tax rates from a public source?", "covers": ["question:SHOP-10:1"], "recommended": "yes",
           "options": [{"id": "yes", "label": "Yes, the open-licence one", "changes": "Rates update with each release"}, {"id": "no", "label": "No, keep entering them by hand", "changes": "Nothing changes; rates stay manual"}]}},
       "expect": "accepted", "state": {"hand-up:shop:4": "open"}, "reaches": {"developer": "screen"}
     },

@@ -11,7 +11,7 @@
     {
       "note": "Held until another task merges: Shepherdr ends it on that event, nobody remembers to.",
       "message": {"v": 1, "id": "hold:SHOP-11:1", "act": "direct", "kind": "hold", "from": "assistant:shop", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T15:10:00Z",
-        "payload": {"cause": "waits-on-task", "reason": "Wait for the prices table to land", "until": {"event": "merged", "subject": "SHOP-10"}}},
+        "payload": {"kind": "waiting-on", "waits_on": "SHOP-10 landing the prices table", "whose": "staff", "cause": "waits-on-task", "reason": "Wait for the prices table to land", "until": {"event": "merged", "subject": "SHOP-10"}}},
       "expect": "accepted", "state": {"task:SHOP-11": "open"}, "reaches": {"worker:SHOP-11": "wake"}
     },
     {
@@ -29,7 +29,7 @@
     {
       "note": "Staff can't hold anyone.",
       "message": {"v": 1, "id": "hold:SHOP-11:worker", "act": "direct", "kind": "hold", "from": "worker:SHOP-11", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T15:41:00Z",
-        "payload": {"cause": "other", "reason": "I'd rather wait"}},
+        "payload": {"kind": "landing", "cause": "other", "reason": "I'd rather wait"}},
       "expect": {"refused": "wrong-sender"}
     },
     {
@@ -66,6 +66,90 @@
       "message": {"v": 1, "id": "amend:SHOP-11:3", "act": "direct", "kind": "amend", "from": "developer", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:08:00Z",
         "payload": {"revision": 3, "brief": {"id": "brief:SHOP-11", "rev": "33cc33cc", "title": "Move the cart to the new prices table: brief, revision 3"}, "invalidates": []}},
       "expect": "accepted", "reaches": {"worker:SHOP-11": "wake"}
+    },
+    {
+      "note": "Two holds on one task (#879): the developer decides how it lands, and before that it waits on a step only the developer can take.",
+      "message": {"v": 1, "id": "hold:SHOP-11:land", "act": "direct", "kind": "hold", "from": "assistant:shop", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:10:00Z",
+        "payload": {"kind": "landing", "cause": "developer-asked", "reason": "The developer decides how this lands"}},
+      "expect": "accepted", "reaches": {"worker:SHOP-11": "wake"}
+    },
+    {
+      "message": {"v": 1, "id": "hold:SHOP-11:trust", "act": "direct", "kind": "hold", "from": "assistant:shop", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:11:00Z",
+        "payload": {"kind": "waiting-on", "waits_on": "Trust the test folder, so its end-to-end run can start", "whose": "developer", "cause": "other", "reason": "Its end-to-end run needs a trusted folder"}},
+      "expect": "accepted", "reaches": {"worker:SHOP-11": "wake"}
+    },
+    {
+      "note": "A resume names the hold it ends: the step is done, and the landing hold stays.",
+      "message": {"v": 1, "id": "resume:SHOP-11:trust", "act": "direct", "kind": "resume", "from": "developer", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:20:00Z",
+        "payload": {"reason": "Trusted", "hold": "hold:SHOP-11:trust"}},
+      "expect": "accepted", "reaches": {"worker:SHOP-11": "wake"}
+    },
+    {
+      "note": "Still held: the landing hold was never ended.",
+      "message": {"v": 1, "id": "amend:SHOP-11:4", "act": "direct", "kind": "amend", "from": "developer", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:21:00Z",
+        "payload": {"revision": 4, "brief": {"id": "brief:SHOP-11", "rev": "44dd44dd", "title": "Move the cart to the new prices table: brief, revision 4"}, "invalidates": []}},
+      "expect": "accepted", "reaches": {"worker:SHOP-11": "held"}
+    },
+    {
+      "message": {"v": 1, "id": "resume:SHOP-11:trust:again", "act": "direct", "kind": "resume", "from": "developer", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:22:00Z",
+        "payload": {"hold": "hold:SHOP-11:trust"}},
+      "expect": {"refused": "closed"}
+    },
+    {
+      "message": {"v": 1, "id": "resume:SHOP-11:land", "act": "direct", "kind": "resume", "from": "developer", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:30:00Z",
+        "payload": {"reason": "Merge it", "hold": "hold:SHOP-11:land"}},
+      "expect": "accepted", "reaches": {"worker:SHOP-11": "wake"}
+    },
+    {
+      "note": "A resume that names no hold is invalid: it could end the wrong one.",
+      "message": {"v": 1, "id": "resume:SHOP-11:none", "act": "direct", "kind": "resume", "from": "developer", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:31:00Z",
+        "payload": {"reason": "Go on"}},
+      "expect": "invalid"
+    },
+    {
+      "note": "A landing hold has no step to wait on.",
+      "message": {"v": 1, "id": "hold:SHOP-11:mixed", "act": "direct", "kind": "hold", "from": "assistant:shop", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:32:00Z",
+        "payload": {"kind": "landing", "whose": "developer", "cause": "other", "reason": "Decide how it lands"}},
+      "expect": "invalid"
+    },
+    {
+      "note": "A waiting-on hold says what it waits on and whose step it is.",
+      "message": {"v": 1, "id": "hold:SHOP-11:vague", "act": "direct", "kind": "hold", "from": "assistant:shop", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:33:00Z",
+        "payload": {"kind": "waiting-on", "cause": "other", "reason": "Waiting"}},
+      "expect": "invalid"
+    },
+    {
+      "note": "A hold ends with its task. Held first: the developer's chat waits.",
+      "message": {"v": 1, "id": "hold:SHOP-11:end", "act": "direct", "kind": "hold", "from": "assistant:shop", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:34:00Z",
+        "payload": {"kind": "landing", "cause": "other", "reason": "The developer decides how it lands"}},
+      "expect": "accepted", "reaches": {"worker:SHOP-11": "wake"}
+    },
+    {
+      "message": {"v": 1, "id": "chat:SHOP-11:1", "act": "inform", "kind": "chat", "from": "developer", "to": ["worker:SHOP-11"], "made": "2026-12-01T16:35:00Z", "body": "Leave the old links in"},
+      "expect": "accepted", "reaches": {"worker:SHOP-11": "held"}
+    },
+    {
+      "note": "What is under a task closes first (open-under): main's heads-up no longer holds. A quiet result waits for the worker's next turn, held or not.",
+      "message": {"v": 1, "id": "result:heads-up:SHOP-11", "act": "resolve", "kind": "result", "from": "shepherdr", "to": ["worker:SHOP-11"], "re": "heads-up:SHOP-11:base-moved:bbb2222", "made": "2026-12-01T16:35:30Z",
+        "payload": {"outcome": "no-longer-holds", "summary": "The task is closing"}},
+      "expect": "accepted", "state": {"heads-up:SHOP-11:base-moved:bbb2222": "closed"}, "reaches": {"worker:SHOP-11": "next-turn"}
+    },
+    {
+      "note": "The task closes while held (its pull request closed unmerged): its holds end with it.",
+      "message": {"v": 1, "id": "result:task:SHOP-11", "act": "resolve", "kind": "result", "from": "shepherdr", "to": ["assistant:shop"], "re": "task:SHOP-11", "made": "2026-12-01T16:36:00Z",
+        "payload": {"outcome": "closed", "summary": "Its pull request was closed without merging"}},
+      "expect": "accepted", "state": {"task:SHOP-11": "closed"}, "reaches": {"assistant:shop": "next-turn"}
+    },
+    {
+      "note": "So the worker is held by nothing: the next chat wakes it.",
+      "message": {"v": 1, "id": "chat:SHOP-11:2", "act": "inform", "kind": "chat", "from": "developer", "to": ["worker:SHOP-11"], "made": "2026-12-01T16:37:00Z", "body": "Thanks, that's all for this one"},
+      "expect": "accepted", "reaches": {"worker:SHOP-11": "wake"}
+    },
+    {
+      "note": "And its hold can't be resumed: it ended with the task.",
+      "message": {"v": 1, "id": "resume:SHOP-11:end", "act": "direct", "kind": "resume", "from": "developer", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T16:38:00Z",
+        "payload": {"reason": "Go on", "hold": "hold:SHOP-11:end"}},
+      "expect": {"refused": "closed"}
     }
   ]
 }

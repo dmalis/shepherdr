@@ -3,7 +3,8 @@
 "The supply chain's checks"). One entry, so CI and a developer run the same thing:
 
   audit            the ignore file is well formed, then `bun audit` on bun.lock (each ignored advisory passed on)
-  osv              the same ignore file checked, then OSV-Scanner on bun.lock with it (--osv-scanner PATH)
+  osv              the same ignore file checked, then OSV-Scanner on bun.lock and the Python reference's pins with it
+                   (--osv-scanner PATH)
   sbom   --check|--write     sbom.spdx.json: an SPDX 2.3 inventory of every package in bun.lock
   notices --check|--write    THIRD_PARTY_NOTICES.txt: the licenses of what ships (needs `bun install --frozen-lockfile`)
   bun-pins         the Bun checksums in bin/shepherdr match the release's own SHASUMS256.txt (online)
@@ -31,6 +32,7 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 LOCK, IGNORES, SBOM, NOTICES = "bun.lock", "osv-scanner.toml", "sbom.spdx.json", "THIRD_PARTY_NOTICES.txt"
+PY_REFERENCE = "test/protocol-reference-requirements.txt"  # CI only: the protocol's Python reference (jsonschema)
 GHSA = re.compile(r"^GHSA(-[2-9cfghjmpqrvwx]{4}){3}$")
 ACCEPTED = re.compile(r"^(\d{4}-\d{2}-\d{2}): \S")
 LICENSE_FILE = re.compile(r"^(licen[sc]e|copying|notice)([-._].*)?$", re.I)
@@ -103,8 +105,9 @@ def cmd_osv(a):
     binary = a.osv_scanner if os.sep in a.osv_scanner else shutil.which(a.osv_scanner)
     if not binary or not os.path.isfile(binary):
         raise Cannot(f"{a.osv_scanner} isn't installed (the workflow downloads its pinned release first)")
-    argv = [binary, "scan", "source", f"--lockfile={LOCK}", f"--config={IGNORES}"]
-    print(f"supply-chain: osv-scanner on {LOCK} ({len(ids)} accepted)")
+    argv = [binary, "scan", "source", f"--lockfile={LOCK}", f"--lockfile=requirements.txt:{PY_REFERENCE}",
+            f"--config={IGNORES}"]
+    print(f"supply-chain: osv-scanner on {LOCK} and {PY_REFERENCE} ({len(ids)} accepted)")
     return subprocess.run(argv, cwd=a.root).returncode
 
 

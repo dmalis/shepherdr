@@ -33,8 +33,8 @@ from .protocol_gen import (Act, Closer, ConversationState as State, Delivery, Ex
 # An unknown keyword raises, so a schema change that needs a new one fails loudly in both languages at once.
 _IGNORED = {"$schema", "$id", "title", "description", "definitions", "$comment", "examples", "default"}
 _DATE_TIME = re.compile(
-    r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[Tt]([01]\d|2[0-3]):[0-5]\d:([0-5]\d|60)(\.\d+)?"
-    r"([Zz]|[+-]([01]\d|2[0-3]):[0-5]\d)\Z")
+    r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])[Tt]([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]+)?"
+    r"([Zz]|[+-]([01][0-9]|2[0-3]):[0-5][0-9])\Z")
 
 
 def canonical(value):
@@ -129,8 +129,9 @@ def _path(path):
 def schema_errors(schemas, schema_id, value):
     """The one call into the schema checker: [(path, keyword, limit, got)], [] when value is valid. schemas is
     protocol_gen.DATA["schemas"]. Everything else reads the schemas as data (follow), so a library can replace the
-    checker here alone (the library research may; TypeScript's twin is schema.ts's schemaErrors)."""
-    return Schemas(schemas).errors(schema_id, value)
+    checker here alone (the library research may; TypeScript's twin is schema.ts's schemaErrors). Each error once,
+    in the order found, however many branches found it."""
+    return list(dict.fromkeys(Schemas(schemas).errors(schema_id, value)))
 
 
 def follow(docs, base, ref):
@@ -150,6 +151,12 @@ class Schemas:
         self.by_id = {s["$id"]: s for s in schemas.values()}
 
     def _resolve(self, base, ref):
+        # Only a relative file and a plain pointer: an absolute URI, an anchor, an escape (~ or %) or an empty token
+        # would be misread here, so it is refused (docs/specs/layers/2-the-contract.md, the official suite's cases)
+        file, _, frag = ref.partition("#")
+        if ":" in file or file.startswith("/") or (frag and (not frag.startswith("/") or "~" in frag or "%" in frag
+                                                             or "" in frag.split("/")[1:])):
+            raise ValueError(f"protocol schema $ref not supported: {ref}")
         return follow(self.by_id, base, ref)
 
     def errors(self, schema_id, value):
@@ -166,6 +173,8 @@ class Schemas:
         if s is False:
             out.append((_path(path), "false", None, None))
             return
+        if isinstance(s.get("items"), list) or ("$id" in s and s is not self.by_id.get(base)):
+            raise ValueError("protocol schema form not supported: array-form items, or an $id below a schema's root")
         if "$ref" in s:  # draft-07: $ref ignores its siblings
             sid, node = self._resolve(base, s["$ref"])
             self._check(sid, node, v, path, out)
@@ -254,8 +263,10 @@ class Schemas:
                 bad("anyOf")
         if "oneOf" in s:
             tries = [sub(x, v) for x in s["oneOf"]]
-            if sum(1 for t in tries if not t) != 1:
-                out.extend(e for t in tries for e in t if e[1] == "maxLength")
+            matched = sum(1 for t in tries if not t)
+            if matched != 1:
+                if not matched:  # named only when no branch matched, as Ajv does
+                    out.extend(e for t in tries for e in t if e[1] == "maxLength")
                 bad("oneOf")
         if "not" in s and not sub(s["not"], v):
             bad("not")
@@ -264,6 +275,9 @@ class Schemas:
             if branch is not None:
                 out.extend(sub(branch, v))
 
+
+# The outcomes that end work as finished, so its landing comes first (the open-under refusal): a task's three, and done
+_ENDS = (ResultOutcome.DONE, ResultOutcome.MERGED, ResultOutcome.CLOSED, ResultOutcome.ABANDONED)
 
 _KEYWORDS = {"$ref", "type", "enum", "const", "minLength", "maxLength", "pattern", "format", "minimum", "maximum",
              "minItems", "maxItems", "uniqueItems", "items", "contains", "required", "minProperties",
@@ -503,9 +517,11 @@ class Conversations:
         return out
 
     def _held_homes(self):
+        """Who a hold holds: the recipients of a live conversation with a hold. A hold ends with its task, so a closed
+        task's holds hold no one (contract.ts's heldHomes)."""
         homes = set()
         for conv in self.convs.values():
-            if conv["holds"]:
+            if conv["holds"] and conv["state"] in self.c.live:
                 homes.update(self.party(a).home for a in conv["message"]["to"])
         return homes
 
@@ -527,7 +543,7 @@ class Conversations:
             return _refused(Refusal.UNKNOWN_KIND)
         errs = schema_errors(c.schemas, "envelope.schema.json", m)
         if errs or c.kinds[kind]["act"] != m["act"]:
-            limits = sorted({(p, lim, got) for p, k, lim, got in errs if k == "maxLength"})
+            limits = sorted((p, lim, got) for p, k, lim, got in errs if k == "maxLength")  # each once: schema_errors
             limit = [{"field": p, "limit": lim, "got": got} for p, lim, got in limits]
             return Answer(Expect.INVALID, limit=limit or None)
         mid = m["id"]
@@ -629,9 +645,8 @@ class Conversations:
                 if kind == Kind.ANSWER and "head" in op and "base" in op and (
                         p.get("head") != op["head"] or p.get("base") != op["base"]):
                     return _refused(Refusal.STALE)
-                if p["outcome"] == ResultOutcome.DONE and any(
-                        self.convs[u]["state"] in c.live and c.kinds[self.convs[u]["kind"]]["act"] in _WORK
-                        for u in self._under(re_id)):
+                if p["outcome"] in _ENDS and any(
+                        self.convs[u]["state"] in c.live for u in self._under(re_id)):
                     return _refused(Refusal.OPEN_UNDER)
                 changes[re_id] = moved
                 for cid in op.get("covers", []):
@@ -644,10 +659,9 @@ class Conversations:
             elif kind == Kind.HOLD:
                 effects.append(lambda: conv["holds"].append({"id": mid, "from": m["from"]}))
             elif kind == Kind.RESUME:
-                holds = [h for h in conv["holds"] if p.get("hold") in (None, h["id"])]
-                if not holds:
+                hold = next((h for h in conv["holds"] if h["id"] == p["hold"]), None)  # by its id, never the latest
+                if not hold:
                     return _refused(Refusal.CLOSED)
-                hold = holds[-1]
                 if not (m["from"] == hold["from"] or sender.position in (Position.DEVELOPER, Position.SHEPHERDR)):
                     return _refused(Refusal.NOT_ALLOWED)
                 effects.append(lambda: conv["holds"].remove(hold))
@@ -708,4 +722,3 @@ class Conversations:
 
 _KIND = re.compile(r"^[a-z][a-z0-9-]{0,39}\Z")
 _PRINT = ("act", "kind", "from", "to", "re", "supersedes", "made", "body", "refs", "payload")  # print-is-the-whole-envelope
-_WORK = (Act.REQUEST, Act.SUBMIT)

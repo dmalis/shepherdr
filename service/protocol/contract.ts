@@ -19,7 +19,7 @@ import {
   RoleScope, WakeParty, Writes,
 } from "../../web/shared/protocol-gen.ts";
 import type { AgentState, HeldCause, Mark, ProtocolData } from "../../web/shared/protocol-gen.ts";
-import { allFinite, canonical, follow, schemaErrors, typeOf, type Obj } from "./schema.ts";
+import { allFinite, canonical, follow, schemaErrors, type Obj } from "./schema.ts";
 
 // The registry and messages are JSON the schemas have already checked: read them as plain records.
 // deno-lint-ignore no-explicit-any
@@ -32,7 +32,8 @@ export type Limit = { field: string; limit: number; got: number };
 const ADDRESS = /^([a-z][a-z0-9-]*):(?:([A-Za-z0-9._-]+):)?([A-Za-z0-9._/-]+?)(?:#([0-9]+))?$/;
 const KIND = /^[a-z][a-z0-9-]{0,39}$/;
 const TOPIC = "topic:";
-const WORK: string[] = [Act.REQUEST, Act.SUBMIT];
+// The outcomes that end work as finished, so its landing comes first (the open-under refusal), as protocol.py's _ENDS
+const ENDS: string[] = [ResultOutcome.DONE, ResultOutcome.MERGED, ResultOutcome.CLOSED, ResultOutcome.ABANDONED];
 const PRINT = ["act", "kind", "from", "to", "re", "supersedes", "made", "body", "refs", "payload"]; // print-is-the-whole-envelope
 
 /** One address, read: its position, its role's profile, and the task or project it lives in. */
@@ -272,10 +273,12 @@ export class Conversations {
     return out;
   }
 
+  /** Who a hold holds: the recipients of a live conversation with a hold. A hold ends with its task, so a closed
+   * task's holds hold no one (protocol.py's _held_homes). */
   private heldHomes(): Set<string | null> {
     const homes = new Set<string | null>();
     for (const conv of this.convs.values()) {
-      if (conv.holds.length) for (const a of conv.message.to) homes.add(this.party(a).home);
+      if (conv.holds.length && this.c.live.includes(conv.state)) for (const a of conv.message.to) homes.add(this.party(a).home);
     }
     return homes;
   }
@@ -287,16 +290,13 @@ export class Conversations {
     const m: Rec = { ...message, from: caller };
     const c = this.c;
     const v = m.v;
-    if (typeOf(v) === "number" && Number.isInteger(v) && v > c.registry.version) return refused(Refusal.UNSUPPORTED_VERSION);
+    if (Number.isInteger(v) && (v as number) > c.registry.version) return refused(Refusal.UNSUPPORTED_VERSION);
     const kind = m.kind;
     if (typeof kind === "string" && !(kind in c.kinds) && KIND.test(kind)) return refused(Refusal.UNKNOWN_KIND);
     const errs = schemaErrors(c.schemas, "envelope.schema.json", m);
     if (errs.length || c.kinds[kind].act !== m.act) {
-      const seen = new Map<string, Limit>();
-      for (const [p, k, lim, got] of errs) {
-        if (k === "maxLength") seen.set(canonical([p, lim, got]), { field: p, limit: lim!, got: got! });
-      }
-      const limit = [...seen.values()].sort((a, b) =>
+      const limit: Limit[] = errs.filter(([, k]) => k === "maxLength") // each once: schemaErrors names it once
+        .map(([p, , lim, got]) => ({ field: p, limit: lim!, got: got! })).sort((a, b) =>
         a.field < b.field ? -1 : a.field > b.field ? 1 : a.limit - b.limit || a.got - b.got);
       return new Answer(Expect.INVALID, {}, {}, limit.length ? limit : null);
     }
@@ -387,9 +387,9 @@ export class Conversations {
         if (kind === Kind.ANSWER && "head" in op && "base" in op && (p.head !== op.head || p.base !== op.base)) {
           return refused(Refusal.STALE);
         }
-        if (p.outcome === ResultOutcome.DONE && this.under(reId).some((u) => {
+        if (ENDS.includes(p.outcome as string) && this.under(reId).some((u) => {
           const uc = this.convs.get(u)!;
-          return c.live.includes(uc.state) && WORK.includes(c.kinds[uc.kind].act);
+          return c.live.includes(uc.state);
         })) return refused(Refusal.OPEN_UNDER);
         changes[reId] = moved;
         for (const cid of (op.covers ?? []) as string[]) {
@@ -404,9 +404,8 @@ export class Conversations {
       } else if (kind === Kind.HOLD) {
         effects.push(() => conv.holds.push({ id: mid, from: m.from }));
       } else if (kind === Kind.RESUME) {
-        const holds = conv.holds.filter((h) => p.hold === undefined || p.hold === null || p.hold === h.id);
-        if (!holds.length) return refused(Refusal.CLOSED);
-        const hold = holds[holds.length - 1];
+        const hold = conv.holds.find((h) => h.id === p.hold); // by its id, never the latest
+        if (!hold) return refused(Refusal.CLOSED);
         if (!(m.from === hold.from || sender.position === Position.DEVELOPER || sender.position === Position.SHEPHERDR)) {
           return refused(Refusal.NOT_ALLOWED);
         }

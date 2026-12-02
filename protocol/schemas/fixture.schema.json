@@ -33,6 +33,7 @@
         "additionalProperties": false,
         "properties": {
           "note": {"type": "string"},
+          "bounds": {"description": "The bounded field this step puts over its limit, as <schema>#<pointer to its maxLength's node>: every maxLength in the schemas has a step naming it.", "type": "string", "pattern": "^[a-z/.-]+\\.schema\\.json#/[A-Za-z0-9/_-]+$"},
           "message": {"type": "object"},
           "caller": {"description": "Who the caller check (#750) says sent it. The contract takes the sender only from the caller: this replaces the message's own from before any check. Omitted, the fixture vouches for the message's from as the caller's answer.", "type": "string"},
           "limit": {

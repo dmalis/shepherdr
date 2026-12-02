@@ -122,6 +122,8 @@ jobs:
           bun web/build-plugins.ts   # web/generated/ (not in git): the plugin list the app imports
           bunx tsc --noEmit -p .
           bun test --parallel=4 service core web
+      - name: the protocol's AsyncAPI document, read by the official parser (docs/specs/layers/2-the-contract.md)
+        run: bun test/asyncapi-check.ts
 
   python:
     # test_shepherdr_task and test_install are the two long files: each has a job, and every other test file runs in the
@@ -153,8 +155,13 @@ jobs:
         with:
           name: web-dist
           path: web/dist
+      - name: the protocol's Python reference, the official jsonschema, pinned by hash (test_protocol.Reference)
+        if: matrix.part == 'repo rules and the rest'
+        run: python3 -m pip install --require-hashes -r test/protocol-reference-requirements.txt
       - name: tests (${{ matrix.part }})
         working-directory: test
+        env:
+          SHEPHERDR_PROTOCOL_REFERENCE: ${{ matrix.part == 'repo rules and the rest' && '1' || '' }}
         run: |
           case "${{ matrix.part }}" in
             shepherdr-task) set -- test_shepherdr_task ;;

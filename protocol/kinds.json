@@ -47,7 +47,7 @@
     "closed": "The conversation is already closed, withdrawn or superseded; the result names what closed it.",
     "same-id-other-print": "A message with this id and different contents exists.",
     "stale": "The act names an older revision or head and base than the conversation's current one, or an amend skips a revision.",
-    "open-under": "A done result for work that still has an open request or hand-in under it (a review round, a candidate): those close first, so done always has its landing."
+    "open-under": "A finished end (done, merged, closed, abandoned) for work that still has anything open under it (a review round, a candidate, the gate's landing decision, a question): those close or are taken back first, so an end always has its landing."
   },
   "kinds": {
     "chat": {
@@ -119,9 +119,9 @@
     },
     "task": {
       "act": "request", "from": ["assistant"], "to": ["staff"], "delivery": "wake",
-      "resolved_with": ["result"], "outcomes": ["done", "declined", "failed"],
+      "resolved_with": ["result"], "outcomes": ["merged", "closed", "abandoned", "declined", "failed"],
       "resolve_by": ["shepherdr", "assistant"], "withdraw_by": ["sender"], "accept": false,
-      "wakes": {"party": "sender", "on": ["failed"]},
+      "wakes": {"party": "sender", "on": ["failed", "abandoned"]},
       "earns": "The work itself, with its brief by reference: every other conversation of a task hangs under it.",
       "today": "the brief (first message)"
     },
@@ -174,10 +174,10 @@
     },
     "hand-in": {
       "act": "submit", "from": ["staff"], "to": ["assistant"], "delivery": "next-turn",
-      "resolved_with": ["result"], "outcomes": ["merged", "sent-back"],
+      "resolved_with": ["result"], "outcomes": ["merged", "sent-back", "closed", "abandoned"],
       "resolve_by": ["shepherdr"], "withdraw_by": ["sender"],
       "wakes": {"party": "sender", "on": ["sent-back"]},
-      "earns": "The worker's candidate: head, summary, choices made, proof, answers to each finding, checks it ran. The gate takes it from there.",
+      "earns": "The worker's candidate: head, summary, choices made, proof, answers to each finding, checks it ran. The gate takes it from there: merged, sent back for a fix, closed (its pull request closed without merging) or abandoned (the task given up). Merged, closed and abandoned wait for everything under it (a review round, the landing decision) to close or be taken back; sent back doesn't.",
       "today": "hand-in (ready)"
     },
     "answer": {
@@ -230,7 +230,7 @@
   "limits": {
     "inline_chars": 2000,
     "title_chars": 300,
-    "option_label_chars": 80,
+    "option_label_chars": 40,
     "summary_chars": 300,
     "review_packet_inline_chars": 4000
   },

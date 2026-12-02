@@ -674,14 +674,13 @@ A task of its own under #850, Sonnet, 3 rounds, in two parts:
   schema's rule that `from` comes from the caller check.
 - **Proof:** Python and Bun give the same answer on every fixture; a new role uses an existing act and can't grant
   itself the owner's authority; CI fails when the generated modules drift. No cheap end-to-end run.
-- **Libraries:** as [The contract's tooling](#the-contracts-tooling) decides. The layer in progress built an own
-  draft-07 subset checker per language behind `schemaErrors` and `schema_errors`; the research's verdict is that
-  checkers should read the schema rather than reimplement it, so this layer ends with **Ajv** behind `schemaErrors`
-  (a step of its own if the first pull request has merged, before layer 7 reads the contract), the official
-  `jsonschema` as the Python reference in CI, and build-time **fastjsonschema** for the zipapp evaluated; the own
-  Python checker stays until parity is proven on the fixtures and the official test suite. Keep `bin/protocol-gen`
-  for the enums (json-schema-to-typescript, datamodel-code-generator and quicktype considered: each a dependency for
-  about 100 lines of output). The official AsyncAPI parser in CI only.
+- **Libraries:** done ([docs/specs/layers/2-the-contract.md](layers/2-the-contract.md), measured there): **Ajv**
+  behind `schemaErrors`, replacing the own TypeScript checker; the official `jsonschema` as the Python reference in
+  CI, pinned by hash; the official JSON Schema test suite's draft-07 cases played by both engines. fastjsonschema
+  evaluated and turned down (it names the first error only, so G8's every-field-over-its-limit fails): the own
+  Python checker stays, and refuses every form it would misread. `bin/protocol-gen` kept for the enums
+  (json-schema-to-typescript, datamodel-code-generator and quicktype considered: each a dependency for about 100
+  lines of output). The official AsyncAPI parser in CI only.
 
 ### Layer 3: Prepare the modules (#829)
 

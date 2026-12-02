@@ -1,0 +1,8 @@
+{
+  "about": "The suite cases Ajv 8.20.0 gets wrong in its draft-07 setup (service/protocol/suite.test.ts), each with why it can't touch the protocol. The test fails when one starts passing, so this list only shrinks.",
+  "cases": {
+    "id-legacy.json: $ref prevents a sibling $id from changing the base uri: $ref resolves to /definitions/base_foo, data does not validate": "Ajv lets an $id beside a $ref move the base, which draft-07 ignores. The protocol puts nothing but notes beside a $ref (test_protocol.Schemas).",
+    "id-legacy.json: $ref prevents a sibling $id from changing the base uri: $ref resolves to /definitions/base_foo, data validates": "As above.",
+    "properties.json: properties whose names are Javascript object property names: __proto__ not valid": "Ajv reads a __proto__ property through the prototype. No protocol schema names a property __proto__."
+  }
+}

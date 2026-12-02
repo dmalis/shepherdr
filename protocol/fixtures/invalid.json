@@ -30,20 +30,20 @@
     {
       "note": "A kind under the wrong act.",
       "message": {"v": 1, "id": "question:SHOP-20:1", "act": "inform", "kind": "question", "from": "worker:SHOP-20", "to": ["assistant:shop"], "made": "2026-12-01T19:03:00Z",
-        "payload": {"title": "Which footer?"}},
+        "payload": {"need": "decision", "title": "Which footer?"}},
       "expect": "invalid"
     },
     {
       "note": "A title is one line a card can show; the whole question goes in the body.",
       "message": {"v": 1, "id": "question:SHOP-20:2", "act": "ask", "kind": "question", "from": "worker:SHOP-20", "to": ["assistant:shop"], "made": "2026-12-01T19:04:00Z",
-        "payload": {"title": "Which footer links should stay, given that the legal page moved, the careers page is gone, the press kit is now on another site, and the newsletter sign-up is being redone by another task that has not landed yet, and should the social icons stay where they are or move to the header, as the design review last month suggested, or both, or should we wait for the design to settle first?"}},
+        "payload": {"need": "decision", "title": "Which footer links should stay, given that the legal page moved, the careers page is gone, the press kit is now on another site, and the newsletter sign-up is being redone by another task that has not landed yet, and should the social icons stay where they are or move to the header, as the design review last month suggested, or both, or should we wait for the design to settle first?"}},
       "expect": "invalid", "limit": [{"field": "payload.title", "limit": 300, "got": 385}]
     },
     {
       "note": "Words are never refused or cut for length: a body over the inline limit is taken whole, and travels as a reference when typed.",
       "message": {"v": 1, "id": "question:SHOP-20:long", "act": "ask", "kind": "question", "from": "worker:SHOP-20", "to": ["assistant:shop"], "re": "task:SHOP-20", "made": "2026-12-01T19:04:30Z",
         "body": "The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter. The footer has links to the legal page, the careers page, the press kit and the newsletter.",
-        "payload": {"title": "Which footer links stay?"}},
+        "payload": {"need": "decision", "title": "Which footer links stay?"}},
       "expect": "accepted", "state": {"question:SHOP-20:long": "open"}, "reaches": {"assistant:shop": "wake"}
     },
     {
@@ -60,7 +60,7 @@
     {
       "note": "A task can't end 'merged': its outcomes are done, declined, failed.",
       "message": {"v": 1, "id": "result:task:SHOP-20:m", "act": "resolve", "kind": "result", "from": "assistant:shop", "to": ["worker:SHOP-20"], "re": "task:SHOP-20", "made": "2026-12-01T19:07:00Z",
-        "payload": {"outcome": "merged"}},
+        "payload": {"outcome": "no-longer-holds"}},
       "expect": {"refused": "wrong-target"}
     },
     {
@@ -78,7 +78,7 @@
     },
     {
       "message": {"v": 1, "id": "question:SHOP-20:3", "act": "ask", "kind": "question", "from": "worker:SHOP-20", "to": ["assistant:shop"], "re": "task:SHOP-20", "made": "2026-12-01T19:08:40Z",
-        "payload": {"title": "Keep the old links?", "options": [{"id": "keep", "label": "Keep them", "changes": "Nothing moves"}, {"id": "drop", "label": "Drop them", "changes": "Three links go"}]}},
+        "payload": {"need": "decision", "title": "Keep the old links?", "options": [{"id": "keep", "label": "Keep them", "changes": "Nothing moves"}, {"id": "drop", "label": "Drop them", "changes": "Three links go"}]}},
       "expect": "accepted"
     },
     {
@@ -97,6 +97,18 @@
       "message": {"v": 1, "id": "withdrawal:task:SHOP-20:a", "act": "withdraw", "kind": "withdrawal", "from": "assistant:shop", "to": ["worker:SHOP-20"], "re": "task:SHOP-20", "made": "2026-12-01T19:10:00Z",
         "payload": {"reason": "The footer is being redesigned", "done_already": ["one commit on its branch"]}},
       "expect": "accepted", "state": {"task:SHOP-20": "withdrawn"}, "reaches": {"worker:SHOP-20": "next-turn"}
+    },
+    {
+      "note": "A task abandoned says why.",
+      "message": {"v": 1, "id": "result:task:SHOP-21:a", "act": "resolve", "kind": "result", "from": "shepherdr", "to": ["assistant:shop"], "re": "task:SHOP-21", "made": "2026-12-01T19:11:00Z",
+        "payload": {"outcome": "abandoned"}},
+      "expect": "invalid"
+    },
+    {
+      "note": "Times are ASCII digits in both readers: Python's \\d would take these full-width ones, JavaScript's never.",
+      "message": {"v": 1, "id": "note:shop:fullwidth", "act": "inform", "kind": "note", "from": "assistant:shop", "to": ["assistant:data"], "made": "\uff12\uff10\uff12\uff16-12-01T19:12:00Z",
+        "body": "A time written in full-width digits"},
+      "expect": "invalid"
     }
   ]
 }
