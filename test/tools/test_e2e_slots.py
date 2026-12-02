@@ -190,7 +190,7 @@ class Clone(unittest.TestCase):
             slots.ready_clone(self.folder, self.remote.url)
         self.assertEqual(read(os.path.join(theirs, "work.txt")), "a developer's work\n")
         with self.assertRaises(slots.SlotError):
-            slots.tidy_worktrees(os.path.join(self.tmp.name, "slot-1"))
+            slots.tidy_worktrees(os.path.join(self.tmp.name, "slot-1"), set())
         self.assertEqual(read(os.path.join(theirs, "work.txt")), "a developer's work\n")
 
     def test_an_unrelated_folder_or_link_in_the_worktrees_folder_stops_the_run_and_stays(self):
@@ -202,7 +202,7 @@ class Clone(unittest.TestCase):
         found = slots.strays(root)
         self.assertEqual(sorted(os.path.basename(p) for p in found), ["a-link", "theirs.txt"])
         with self.assertRaises(slots.SlotError) as e:
-            slots.tidy_worktrees(root)
+            slots.tidy_worktrees(root, set())
         self.assertIn("theirs.txt", str(e.exception))
         self.assertEqual(read(os.path.join(root, "worktrees", "someone", "theirs.txt")), "not made by the runner\n")
         self.assertTrue(os.path.islink(os.path.join(root, "worktrees", "a-link")))
@@ -225,17 +225,30 @@ class Clone(unittest.TestCase):
             slots.reset_clone(self.folder, self.remote.url)
         self.assertTrue(os.path.exists(os.path.join(real, "e2e-careful", "left.txt")))
 
-    def test_tidying_removes_empty_folders_only(self):
+    def test_tidying_removes_empty_folders_the_run_made_and_never_one_it_found(self):
         root = os.path.join(self.tmp.name, "slot-1")
+        theirs = os.path.join(root, "worktrees", "a-developers-empty-folder")
+        os.makedirs(theirs)
+        before = slots.folders_in(root)
         os.makedirs(os.path.join(root, "worktrees", "e2e-careful", "empty"))
         os.makedirs(os.path.join(root, "worktrees", "e2e-mvp"))
-        slots.tidy_worktrees(root)
-        self.assertFalse(os.path.exists(os.path.join(root, "worktrees")), "nothing but empty folders: all of them go")
+        slots.tidy_worktrees(root, before)
+        self.assertFalse(os.path.exists(os.path.join(root, "worktrees", "e2e-careful")), "made by the run, empty: gone")
+        self.assertFalse(os.path.exists(os.path.join(root, "worktrees", "e2e-mvp")))
+        self.assertTrue(os.path.isdir(theirs), "an empty folder that was there before the run is not the runner's to remove")
+        self.assertTrue(os.path.isdir(os.path.join(root, "worktrees")), "nor is the worktrees folder it found")
         os.makedirs(os.path.join(root, "worktrees", "e2e-mvp"))
         write(os.path.join(root, "worktrees", "e2e-mvp"), "keep.txt")
         with self.assertRaises(slots.SlotError):
-            slots.tidy_worktrees(root)
+            slots.tidy_worktrees(root, before)
         self.assertTrue(os.path.exists(os.path.join(root, "worktrees", "e2e-mvp", "keep.txt")))
+
+    def test_a_worktrees_folder_the_run_made_goes_with_its_empty_folders(self):
+        root = os.path.join(self.tmp.name, "slot-1")
+        before = slots.folders_in(root)   # none: there is no worktrees folder yet
+        os.makedirs(os.path.join(root, "worktrees", "e2e-careful"))
+        slots.tidy_worktrees(root, before)
+        self.assertFalse(os.path.exists(os.path.join(root, "worktrees")))
 
     # the destructive step checks what it resets, whoever calls it, and goes back to the commit it was given
     def test_a_reset_of_a_folder_that_is_not_the_scratch_clone_touches_nothing(self):
@@ -277,6 +290,20 @@ class Lock(unittest.TestCase):
         self.assertTrue(os.path.isdir(s.root))
         self.assertEqual(s.clone("careful"), os.path.join(self.tmp.name, "e2e", "slot-1", "e2e-careful"))
         self.assertEqual(s.worktrees, os.path.join(s.root, "worktrees"))
+
+    def test_a_slot_folder_that_is_a_link_is_refused_and_the_lock_let_go(self):
+        base = os.path.join(self.tmp.name, "e2e")
+        real = os.path.join(self.tmp.name, "elsewhere")
+        os.makedirs(base)
+        os.makedirs(real)
+        os.symlink(real, os.path.join(base, "slot-1"))
+        with self.assertRaises(slots.SlotError) as e:
+            slots.take_slot(self.tmp.name, lambda *_: None)
+        self.assertIn("link", str(e.exception))
+        self.assertEqual(os.listdir(real), [], "nothing was made in the folder it linked to")
+        fd = slots._try_lock(os.path.join(base, "slot-1.lock"))
+        self.assertIsNotNone(fd, "the lock was let go")
+        os.close(fd)
 
     def test_a_second_run_waits_for_the_slot_and_says_so_then_takes_it(self):
         first = slots.take_slot(self.tmp.name, lambda *_: None)
@@ -393,6 +420,73 @@ class ScratchLock(unittest.TestCase):
             th.join(5)
         self.assertEqual(len(got), 2)
         got[1].release()
+
+    def test_a_retry_from_another_test_folder_stops_while_the_old_runs_agents_still_run(self):
+        """The old run was killed hard: its locks are gone, its agents run on in its slot, under another test folder. The
+        retry reads the old run's record, finds them, and stops before it resets anything."""
+        a, b = tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        self.addCleanup(b.cleanup)
+        lock = os.path.join(a.name, "locks", "owner-repo.lock")
+        config = os.path.join(a.name, "claude.json")
+        old = slots.take_slot(a.name, lambda *_: None, scratch_lock=lock)
+        slots.record_run(old)
+        old.release()   # the kernel let go of it
+        agent_dir = os.path.join(a.name, "e2e", "slot-1", "e2e-careful")
+        os.makedirs(agent_dir)
+        agent = subprocess.Popen(["sleep", "60"], cwd=agent_dir)
+        self.addCleanup(agent.wait)
+        self.addCleanup(agent.kill)
+        with self.assertRaises(slots.SlotError) as e:
+            slots.prepare(b.name, ["careful"], lambda *_: None, config, scratch_lock=lock)
+        self.assertIn(str(agent.pid), str(e.exception))
+        self.assertIn(a.name, str(e.exception))
+        self.assertFalse(os.path.exists(os.path.join(b.name, "e2e", "slot-1", "e2e-careful")), "nothing of the retry was made")
+        s = slots.take_slot(b.name, lambda *_: None, poll_s=0.01, scratch_lock=lock)   # its locks were let go
+        s.release()
+        agent.kill()
+        agent.wait()
+        with open(config, "w") as f:
+            json.dump({"projects": {os.path.join(b.name, "e2e", "slot-1", "e2e-careful"): {"hasTrustDialogAccepted": True}}}, f)
+        s = slots.prepare(b.name, ["careful"], lambda *_: None, config, scratch_lock=lock)   # nothing runs now: it goes on
+        s.release()
+        with open(lock + ".run") as f:
+            self.assertEqual(json.load(f)["slot"], os.path.join(b.name, "e2e", "slot-1"), "the record is the new run's now")
+
+    def test_a_slot_folder_in_another_test_folder_with_a_shell_in_a_clone_the_retry_leaves_alone_still_counts(self):
+        """The retry cannot know which setups the old run picked, so any process in the old slot stops it."""
+        a, b = tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        self.addCleanup(b.cleanup)
+        lock = os.path.join(a.name, "owner-repo.lock")
+        config = os.path.join(a.name, "claude.json")
+        old = slots.take_slot(a.name, lambda *_: None, scratch_lock=lock)
+        slots.record_run(old)
+        old.release()
+        d = os.path.join(a.name, "e2e", "slot-1", "e2e-main-breaks")
+        os.makedirs(d)
+        p = subprocess.Popen(["sleep", "60"], cwd=d)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        with self.assertRaises(slots.SlotError):
+            slots.prepare(b.name, ["mvp"], lambda *_: None, config, scratch_lock=lock)
+
+    def test_a_run_in_the_same_test_folder_is_judged_by_what_it_touches_only(self):
+        a = tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        lock = os.path.join(a.name, "owner-repo.lock")
+        config = os.path.join(a.name, "claude.json")
+        old = slots.take_slot(a.name, lambda *_: None, scratch_lock=lock)
+        slots.record_run(old)
+        old.release()
+        d = os.path.join(a.name, "e2e", "slot-1", "e2e-main-breaks")
+        os.makedirs(d)
+        p = subprocess.Popen(["sleep", "60"], cwd=d)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        with open(config, "w") as f:
+            json.dump({"projects": {os.path.join(a.name, "e2e", "slot-1", "e2e-mvp"): {"hasTrustDialogAccepted": True}}}, f)
+        slots.prepare(a.name, ["mvp"], lambda *_: None, config, scratch_lock=lock).release()
 
     def test_releasing_a_slot_lets_both_locks_go(self):
         a = tempfile.TemporaryDirectory()
@@ -561,6 +655,26 @@ class Prepare(unittest.TestCase):
         self.assertIn("still runs", str(e.exception))
         slots.take_slot(self.tmp.name, lambda *_: None, poll_s=0.01).release()   # the lock was let go
 
+    def test_a_process_started_in_the_slot_folder_itself_stops_the_run(self):
+        """The run's own `shepherdr-task tick` starts in the slot folder and can outlive a killed run."""
+        root = os.path.join(self.tmp.name, "e2e", "slot-1")
+        p = self._sleeper(root)
+        self._trust_all(["mvp"])
+        with self.assertRaises(slots.SlotError) as e:
+            slots.prepare(self.tmp.name, ["mvp"], lambda *_: None, self.config)
+        self.assertIn(str(p.pid), str(e.exception))
+
+    def test_two_processes_in_one_unpicked_clone_are_one_line(self):
+        other = os.path.join(self.tmp.name, "e2e", "slot-1", "e2e-main-breaks")
+        a, b = self._sleeper(other), self._sleeper(os.path.join(other, "web"))
+        self._trust_all(["mvp"])
+        said = []
+        s = slots.prepare(self.tmp.name, ["mvp"], lambda *x: said.append(" ".join(map(str, x))), self.config)
+        self.addCleanup(s.release)
+        self.assertEqual(len(said), 1, said)
+        self.assertIn(str(a.pid), said[0])
+        self.assertIn(str(b.pid), said[0])
+
     def test_a_process_in_the_slots_worktrees_folder_stops_the_run(self):
         root = os.path.join(self.tmp.name, "e2e", "slot-1")
         p = self._sleeper(os.path.join(root, "worktrees", "task-1"))
@@ -683,6 +797,7 @@ class RunCleanup(unittest.TestCase):
         self.addCleanup(self.slot.release)
         r = run.Run.__new__(run.Run)
         r.keep, r.slot, r.clones = False, self.slot, {}
+        r.worktrees_before = slots.folders_in(self.slot.root)
         r.repo = type("Repo", (), {"url": self.remote.url})()
         self.r = r
 
