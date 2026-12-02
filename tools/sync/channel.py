@@ -18,9 +18,10 @@ here, each piece called from the one place in install.py that does Stable's:
   it reads the channel's own record again first (healthy_now): the run's installer may have finished an earlier
   release itself, which is then the baseline. Only when no release was ever healthy is there nothing to go back to:
   rollback quarantines the candidate and leaves the channel as its installer left it.
-- **The record:** the channel's `installed.json` is the one record of what it runs. A stored first (empty) baseline
-  meeting a healthy release its own installer marked takes that release (adopted, and said); a stored baseline that
-  differs otherwise still holds as installed by hand.
+- **The record:** the channel's `installed.json` is the one record of what it runs. A healthy release its own installer
+  marked, other than the stored baseline, is taken (adopted, and said) when the stored one is the empty first
+  baseline or one of the channel's recorded install runs made it (made_by_a_run); else held, saying what was found
+  ("Insiders runs <title>, which no recorded install run made"), never a guess that it was installed by hand.
 - **The words:** the merged tasks' titles, never a commit ("Insiders still runs: <title>")."""
 import os
 import shutil
@@ -141,6 +142,24 @@ def title(s, sha):
     when the channel's checkout doesn't have it."""
     from .merged import subject
     return subject(s.folder, sha) if sha and os.path.isdir(s.folder) else None
+
+
+def made_by_a_run(st, seen):
+    """Whether one of this channel's recorded install runs installed the release read_baseline saw: the pipeline's
+    installs that passed, its quarantined candidates (a run's install its installer finished later: recover) and the
+    latest install it started (a run that stopped after the activation, before its baseline was saved)."""
+    sha = seen.get("sha")
+    made = [i.get("sha") for i in (st.get("installs") or []) + (st.get("quarantine") or []) + [st.get("install") or {}]]
+    return bool(sha) and sha in made
+
+
+def unmade_words(s, seen):
+    """Why the baseline step holds a channel whose own record names a healthy release that no recorded install run
+    made: what was found, never a guess at who installed it."""
+    rid = seen.get("release")
+    what = title(s, seen.get("sha")) or (f"the release {rid}" if rid else "a healthy release")
+    return (f"{s.p.channel.capitalize()} runs {what}, which no recorded install run made, not the recorded baseline: "
+            "held until it is settled")
 
 
 def adopted_words(s, seen):

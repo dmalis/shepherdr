@@ -1068,13 +1068,20 @@ def baseline(p, run_key, folder, capture=False, live=True, hostname=None, adopt=
     # `.get` on both sides: a channel with no healthy release has a baseline of no sha and no version (a failed first
     # install records it, and the next run sees the same), which is one baseline, not a missing key.
     if identity(have) != identity(seen):
-        if s.channel and not have.get("sha") and not have.get("release") and channel.own_healthy(s, seen):
-            # the channel's own record is the one record: an empty first baseline meeting a release its installer
-            # marked healthy takes it, and says so (the Assistant's call on #848)
+        if s.channel and (seen.get("sha") or seen.get("release")):
+            # the channel's own record is the one record (the Assistant's calls on #848): a release its installer
+            # marked healthy is taken, and said, when the recorded baseline is the empty first one or one of this
+            # channel's recorded install runs made it (Insiders can mark it before the pipeline saves its baseline);
+            # else held, saying what was found, never a guess that someone installed it by hand
             with state.locked(p) as st:
                 state.owns_lease(st, run_key, folder)
-                st["baseline"] = dict(seen, captured=state.stamp(), adopted=True)
-            return {"baseline": seen, "captured": False, "adopted": True, "says": channel.adopted_words(s, seen)}
+                first = not have.get("sha") and not have.get("release")
+                take = channel.own_healthy(s, seen) and (first or channel.made_by_a_run(st, seen))
+                if take:
+                    st["baseline"] = dict(seen, captured=state.stamp(), adopted=True)
+            if take:
+                return {"baseline": seen, "captured": False, "adopted": True, "says": channel.adopted_words(s, seen)}
+            raise Refused(channel.unmade_words(s, seen), outcome="held", kind="pipeline", gate="baseline", seen=seen)
         raise Refused(mismatch(have, seen), outcome="held", kind="pipeline", gate="baseline", seen=seen)
     return {"baseline": seen, "captured": False}
 

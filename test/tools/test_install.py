@@ -2521,9 +2521,29 @@ class ChannelInstall(unittest.TestCase):
         self.assertEqual(state.load(self.p)["baseline"]["sha"], self.B)
         self.assertEqual(self.pipeline("baseline")["ok"], True, "then it is the baseline")
 
-    def test_a_recorded_baseline_meeting_another_healthy_release_is_installed_by_hand(self):
-        """A stored healthy baseline (B) and Insiders' record now naming another healthy release (C): held as installed
-        by hand, as for Stable; only an empty first baseline is adopted."""
+    def test_a_recorded_baseline_meeting_a_release_an_install_run_made_adopts_it(self):
+        """A stored healthy baseline (B), and Insiders' record naming C healthy because a run's install of C passed its
+        activation before the pipeline saved C as its baseline (the run stopped there). An install run of this channel
+        recorded C: Insiders' record is what it runs, so C is adopted and said (the Assistant's call on #848)."""
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("ok", "ok")
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.C)
+        install.install(self.p, self.RUN, self.space, self.wt, self.C, live=False)      # healthy, health never ran
+        self.assertEqual(state.load(self.p)["baseline"]["sha"], self.B, "the pipeline never saved C")
+        with state.locked(self.p) as st:
+            st["phase"] = "settled"
+        out = self.pipeline("baseline")
+        self.assertEqual((out["ok"], out["baseline"]["sha"], out.get("adopted")), (True, self.C, True), out)
+        self.assertIn("Taken as the baseline", out["says"])
+        self.assertNoHash(out["says"])
+        self.assertEqual(state.load(self.p)["baseline"]["sha"], self.C)
+        self.assertEqual(self.pipeline("baseline")["ok"], True, "then it is the baseline")
+
+    def test_a_recorded_baseline_meeting_a_release_no_install_run_made_holds_saying_what_was_found(self):
+        """A stored healthy baseline (B) and Insiders' record naming C healthy, which no recorded install run of this
+        channel made: held, saying what was found, never guessing "installed by hand"."""
         self.plan("ok")
         self.go(self.B)
         rel = os.path.join(self.croot, "releases", self.C[:12])
@@ -2537,7 +2557,10 @@ class ChannelInstall(unittest.TestCase):
         git(os.path.join(self.croot, "source"), "fetch", "-q", "fork", "main")
         out = self.pipeline("baseline")
         self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
-        self.assertIn("by hand", out["why"])
+        self.assertIn("Insiders runs ", out["why"])
+        self.assertIn("which no recorded install run made", out["why"])
+        self.assertNotIn("by hand", out["why"])
+        self.assertNoHash(out["why"])
         self.assertEqual(state.load(self.p)["baseline"]["sha"], self.B, "nothing adopted")
 
     def test_a_healthy_release_whose_commit_the_checkout_cant_find_is_not_the_empty_baseline(self):
@@ -2552,8 +2575,9 @@ class ChannelInstall(unittest.TestCase):
             json.dump({"healthy": "0123456789ab", "channel": "insiders"}, f)
         out = self.pipeline("baseline")
         self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
-        self.assertIn("by hand", out["why"])
-        self.assertIn("0123456789ab", out["why"])
+        self.assertIn("which no recorded install run made", out["why"])
+        self.assertNotIn("by hand", out["why"])
+        self.assertIn("0123456789ab", out["why"], "a release the checkout has no commit for: only its id names it")
 
     def test_a_baseline_whose_healthy_release_is_gone_holds_in_words(self):
         """The reverse: a recorded healthy baseline and no healthy release to be seen. Held, with a line, no TypeError."""
