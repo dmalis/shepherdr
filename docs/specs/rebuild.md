@@ -584,6 +584,15 @@ Each layer section below lists only what is its own. Every layer also:
     file then takes the new numbers as the ceiling.
   - Between a layer's first and last pull requests its new path stands beside the old one, so CI shows how far
     above its starting numbers it is and holds the layer open until its last pull request brings them back.
+    **How it is held** (test/ratchet.py, test/ratchet.json, docs/develop.md "The code-size ratchet"): the counts file
+    holds the ceiling and, while a layer is in progress, an `open` entry (its name and its starting numbers, which are
+    the ceiling). Without `open` the check is strict: either total above the ceiling fails. With it, CI prints how far
+    above its starting numbers each tree is, and passes; only one layer is open at a time. A layer closes by removing
+    the entry, which needs both numbers at or below the starting ones, and the ceiling then takes the new numbers.
+    CI also fails a pull request whose file's ceiling is above its base's. Nothing raises the ceiling.
+  - **Its first counts** (2 December 2026, on main at fa8edf10c, no layer open): 99 305 code lines (`mods/tasks` 43 026,
+    `service` 17 636, `core` 5 883, `web` 32 760) and 560 duplicated lines (318, 66, 32, 144). A duplicated line is in a
+    window of 5 code lines (80 characters or more) that occurs twice in its tree; every copy counts.
   - Nothing raises the ceiling: no design note, no design round. A layer that can't delete as much as it adds
     (the contract's checkers in layer 2, the owner's API in 5b) finds its deletions in the code it replaces, or
     is built smaller.

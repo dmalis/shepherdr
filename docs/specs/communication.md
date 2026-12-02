@@ -1917,8 +1917,12 @@ Row 1's before numbers, which later rows compare against. Rerun them with `pytho
 
 **How they were taken.** The figures were measured on 2 December 2026, at night, on the machine that serves the web
 app (Linux, 32 cores), on throwaway cores and services; the live one was not touched. The 1-minute load average stayed between 1.0 and 3.6. The settings and review flows are
-from a rerun the same morning (load 1.0 to 2.4), after their turns were counted once each and the review's screen
-figure was renamed.
+from a second rerun on 2 December at midday (load 0.6 to 1.4), after layer 1's second part corrected how they are
+counted: a settings change's turns count only its own window (a later Proof-off notice, from another flow's setup, was
+credited to an earlier sample), a browser error leaves the worker's and the page's figures (its own is "unmeasured",
+never a slow screen), a figure with no attempt says "no sample", and the screen's gap after the socket is each change's
+own pair, not two p95s subtracted. The other flows' figures stand as measured: their gap was a difference of p95s, so
+read it as "about", and their next run gives it paired.
 - **The setup:** one throwaway herdr-core and one throwaway service from this checkout. The built web app runs in a
   headless Chrome with its Tasks pane open, and a second page listens on the service's WebSocket.
 - **The agents:** stand-ins with Claude Code's name, status signals and session log (`test/timing_agent.py`). They
@@ -1942,10 +1946,10 @@ figure was renamed.
 | Answer | The Assistant runs `answer` | 5 099 / 16 549: the row stops showing the ask | 348 / 790 | 1 547 / 2 191: the asker's `wait-for` returns | 3.5, with the ask |
 | The ask before it | The worker runs `ask` | — | — | 31 079 / 31 682: the Assistant is told | — |
 | Prompt | A trust prompt on a worker's screen | 162 / 170: the row says Needs you | 156 / 157 | Nobody is told by Shepherdr; the Assistant gets herdr-core's notice | 1.0 |
-| Review | The worker runs `reviewed` | 449 / 1 082: the task's thread shows the reviewer | 408 / 437 | 284 / 297: the reviewer starts | 5.6, the whole round |
-| Reviewer done | The reviewer ends its turn with its verdict | 1 007 / 1 992: the thread shows the reviewer done, not the verdict | 1 032 / 1 702 | 17 / 18: the worker's `wait-for` returns; 895 / 1 565: the worker's `reviewed` has the verdict's own words | — |
+| Review | The worker runs `reviewed` | 557 / 1 035: the task's thread shows the reviewer; 112 / 569 after the socket, change by change | 437 / 483 | 331 / 348: the reviewer starts | 5.6, the whole round |
+| Reviewer done | The reviewer ends its turn with its verdict | 992 / 1 007: the thread shows the reviewer done, not the verdict; 416 / 431 after the socket | 572 / 591 | 15 / 19: the worker's `wait-for` returns; 436 / 458: the worker's `reviewed` has the verdict's own words | — |
 | Check | A check fails on GitHub (a fake `gh`) | 71 225 / 72 275: the row says it failed | 71 209 / 72 264 | 71 049 / 72 105: the worker is told | 4.9 |
-| Settings change | Proof switched, with Settings open | 166 / 166: the switch moves | 156 / 158 | 10 707 / 15 797: the Assistant is told | 1.1 |
+| Settings change | Proof switched, with Settings open | 166 / 166: the switch moves; 9.5 / 9.9 after the socket | 157 / 158 | 11 801 / >150 000: the Assistant is told; the first of 10 never was, see below | 0.9 |
 | Reconnect | The network goes away, a task is added, it comes back | 810 / 830: the app shows the new row, reconnecting by itself | 2.3 / 3.4: a page's first snapshot, without the new task in 10 of 10; 35 / 41 to the current state | — | 0 |
 | Restart | The service process restarts | 516 / 524: the app is live again | 499 / 500 | — | 0 |
 
@@ -1988,18 +1992,23 @@ with it loaded:
   worker in about 20 ms. Where a poll stands between, it hears slowly:
   - An answer's spread, 1.5 to 2.2 s, is `wait-for`'s 2 s poll. Row 7's `wait-for` by id.
   - An ask reaches the Assistant in about 31 s: the news outbox's settle plus scheduler rounds. Row 8's wakeups.
-  - A settings change reaches the Assistant in 11 s at p50 and 16 s at p95 (an earlier run, at load 79, once not
-    within 150 s): its look. Row 13's target.
+  - A settings change reaches the Assistant in 11 s at p50 (16 s at p95 in a run of that flow alone, 3 runs): its
+    look. Row 13's target. In the run of review then settings, the first of 10 never reached it within 150 s, as in
+    the first run (then at load 79); the flow alone told its first one in 16 s. Both ran after the review flow set
+    and reset its settings by file, so it may be the rig's own, and it is not explained: a settings notice that
+    doesn't arrive is the kind of loss row 13 must show.
   - A failing check reaches the page and the worker in about 71 s: the next GitHub look. Row 6's target.
 - **What the developer sees can lag the socket by seconds.** An answer is on the socket in 0.35 s, but the row keeps
   showing the ask for 5 s at p50 and 17 s at p95, 20 s with the big list. The row's words come from another field,
   which the scheduler's round refreshes. Row 7's answer, and row 11's 250 ms, are measured on the screen.
 - **Elsewhere the screen follows the socket within about 10 to 20 ms,** except a review's reviewer, drawn from the
-  thread's own jobs, at p95 about 0.6 s after the snapshot. The prompt (170) and the settings change (166) are inside
-  row 11's 250 ms at p95. A task start (438), a review (1 082), the reviewer done (1 992), a reconnect (830) and a
-  restart (524) are not.
-- **A review's verdict reaches the worker's `reviewed` in about 0.9 s** (1.6 s at p95). The screen shows the
-  reviewer done in about 1 s (2 s at p95). It never shows the verdict, so when the developer sees one is not measured.
+  thread's own jobs: change by change it is drawn 112 ms (p50) and 569 ms (p95) after the snapshot, and the reviewer
+  done 416 and 431 ms after. The settings change's is 9.5 and 9.9 ms, paired; the others' (a task start, a prompt,
+  a check) are differences of p95s, 7 to 13 ms. The prompt (170) and the settings change (166) are inside row 11's
+  250 ms at p95. A task start (438), a review (1 035), the reviewer done (1 007), a reconnect (830) and a restart
+  (524) are not.
+- **A review's verdict reaches the worker's `reviewed` in about 0.44 s** (0.46 s at p95). The screen shows the
+  reviewer done in about 1 s (1 s at p95). It never shows the verdict, so when the developer sees one is not measured.
 - **A reconnect's first snapshot is stale** every time. The task added while away comes about 35 ms later, in the
   next push (#704). The app's own reconnect shows it 0.8 s after the network is back, most of that its own retry
   wait. Row 11's resume by revision fixes the stale snapshot.
