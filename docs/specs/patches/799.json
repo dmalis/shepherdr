@@ -4,7 +4,6 @@
   "files": [
     "web/plugins/chat/news.ts",
     "web/plugins/chat/wait-owner.ts",
-    "web/plugins/chat/assistant-waits.css",
     "web/plugins/chat/client.tsx",
     "web/plugins/chat/assistant-waits.test.ts",
     "web/plugins/chat/news.test.ts",

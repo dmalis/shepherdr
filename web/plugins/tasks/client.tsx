@@ -22,7 +22,6 @@ import type { MergeEvidence, Message, Snapshot, Task } from '@shared/types.ts'
 import { visionPairWords } from '@shared/vision-changes.ts'
 import { acceptCard } from '@shared/landing.ts'  // dmalis/shepherdr#882: what every Accept sends
 import { askedWords, isEverything, machineLabel, nowGroups, onBranch, placeDown, reposOf, spaceLabel, spaceOnFolder, spacesOf, etaOf, headLine, leftWords, statusWord, taskChat, taskGroup, taskLine, taskWhen, tasksIn, tstate, workKey, workName, workWords, type Repo } from '@shared/view.ts'
-import { DoneRow } from '@plugins/chat/cards.tsx'
 import { KindName } from '@plugins/chat/kind.tsx'
 import { Markdown } from '@plugins/chat/markdown.tsx'
 import { readable, words as saidWords } from '@core/accept.js'
@@ -32,8 +31,7 @@ import { StatusIcon } from './icon.tsx'
 import { AfterMergeCard } from './after-merge.tsx'
 import { handUpCards } from '@plugins/alerts/hand-up.tsx'
 import { overrideCards } from '@plugins/alerts/override-ask.tsx'   // fork #617
-import { withGroups } from '@client/card-group.tsx'
-import { TASK_KINDS } from './groups.ts'
+import { decisionsOf, reviewerWaits, stoppedOnItsOwn, taskLines, type ChatLine, type LineAct } from '@shared/chat-lines.ts'
 import { fromSpace, rowWhere, TaskWhere } from './where.tsx'
 import { shortcutOf, shortcutRow, ShortcutBtn } from './shortcut.tsx'
 import { afterMergeNote, offersAfterMerge } from '@shared/after-merge.ts'
@@ -52,6 +50,7 @@ import { AskRow, listNeeds, needsAsks } from '@client/needs-count.tsx'
 import { chipsOf, choices, clean, filterCount, filterOn, filterTasks, GROUPS, groupNarrows, NO_FILTER, pickView, toggle, type GroupKey, type TaskFilter, type View } from '@shared/task-filter.ts'
 import { Views } from './views.tsx'
 import './review-card.css'
+import './chat-line.css'
 
 export { StatusIcon }
 
@@ -359,10 +358,12 @@ function useEvidence(t: Task): Evidence | undefined {
   return e && e !== 'loading' ? e : undefined
 }
 
-/** One review card wherever it comes up (Everything's chat, the space's chat and the task), answerable from any of
- *  them. It starts with the decision and why it waits for you; its buttons say what they do (ready-words.ts).
+/** One review card: the task's full hand-in in its record (ctx thread, TaskRecord), and its decision where it is pinned
+ *  (ctx pin, the chat's tray: dmalis/shepherdr#898), answerable from either. It starts with the decision and why it
+ *  waits for you; its buttons say what they do (ready-words.ts). Pinned, it is only that: why it waits, its choices and
+ *  a link to the task for the detail, as Slack's and Linear's notifications link to the item that holds it.
  *  "Not now" leaves it under Needs you; what you type next in that task goes to its agent. */
-export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
+export function ReviewCard({ t, ctx }: { t: Task; ctx: 'thread' | 'pin' }) {
   const snap = useSnap()
   const ev = useEvidence(t)
   const [fold, setFold] = useState(false)
@@ -375,30 +376,7 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
   // fork #596: a merge seen going before the link went may be over by now: said as last known, nothing turning
   const past = useLastKnown()
   if (!snap) return null
-  const s = tstate(t)
-  // closed by its Merge setting with nothing to merge: what it found stays in the line (dmalis/shepherdr#29)
-  if (s === 'done' || s === 'archived') {
-    // dmalis/shepherdr#48: what came after its merge, one line; in a space's chat with its offer (its own pane has the card)
-    const am = afterMergeNote(t.afterMerge)
-    const offer = ctx === 'chat' && offersAfterMerge(t) && !t.afterMerge?.onMain && !t.afterMerge?.followUp
-    // its state's first word stays with its name; the rest ("nothing to merge"), what it found and what came after are
-    // one line of words after it, wrapping as words do inside the chat's column (kind.css .kline), never cut
-    const [word, ...tail] = statusWord(t).word.split(' · ')
-    const said = [...tail, t.closedAlone && t.summary ? t.summary : '', am].filter(Boolean).join(' · ')
-    return (
-      <DoneRow>
-        <span className="kline">
-          <KindName t={t} name={t.name} state={word} />
-          {said || offer ? (
-            <span className="kw">
-              {said}
-              {offer && <>{said ? ' · ' : ''}<button type="button" className="lk" onClick={() => void tryAct({ type: 'follow-up', chat: taskChat(t) }, 'Follow-up started', 'Starting the follow-up…')}>Start a follow-up</button></>}
-            </span>
-          ) : null}
-        </span>
-      </DoneRow>
-    )
-  }
+  const pin = ctx === 'pin'
   const down = placeDown(snap, t.place)
   const branch = onBranch(t)
   const merging = t.status === 'merging' || !!t.accepting
@@ -416,41 +394,39 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
   const hw = holdWords(t)
   return (
     <div className={cx('card rvcard', hw && 'holdcard')} data-card={`review:${t.id}`}>
-      {ctx === 'chat' && <span className="t tw"><StatusIcon t={t} time="none" /><KindName t={t} name={t.name} /></span>}
       {/* the decision first, then why it waits for you (dmalis/shepherdr#29); what its agent said follows as evidence */}
       {hw ? (
         <>
           {/* the hold's first line is the question; the rest of its why under it, its own lines kept */}
-          <span className={cx(ctx === 'chat' ? undefined : 't', 'holdh')}>{hw.heading}</span>
+          {!pin && <span className="t holdh">{hw.heading}</span>}
           {hw.rest && <span className="s holdr">{hw.rest}</span>}
         </>
       ) : (
         <>
-          <span className={ctx === 'chat' ? undefined : 't'}>{rw.ask}</span>
+          {!pin && <span className="t">{rw.ask}</span>}
           {t.waitsWhy && <span className="s">{t.waitsWhy}</span>}
         </>
       )}
       {/* dmalis/shepherdr#616: the exact pair a vision hold is for; its Accept below sends it */}
       {t.visionHeld && <span className="s">{visionPairWords(t.visionHeld)}</span>}
-      <span className="s">{ctx === 'chat' && t.work && <><WorkTag snap={snap} t={t} /> · </>}{where}</span>
-      {ctx === 'chat' && <TaskAgentSummary t={t} className="s" />}
-      <span>{said.summary || 'Ready for you to look at.'}</span>
-      {t.reviewerNotice && <span className="s">{t.reviewerNotice}</span>}
-      {said.details && (
+      {!pin && <span className="s">{where}</span>}
+      {!pin && <span>{said.summary || 'Ready for you to look at.'}</span>}
+      {!pin && t.reviewerNotice && <span className="s">{t.reviewerNotice}</span>}
+      {!pin && said.details && (
         <button type="button" className="fold" aria-expanded={more} onClick={() => setMore(!more)}>
           <I n={more ? 'down' : 'right'} c="s16" />
           Details
         </button>
       )}
-      {more && said.details && <Markdown text={readable(said.details)} />}
-      {proof && Tile && <div className="atile"><Tile id={proof} /></div>}
-      {foldWords && (
+      {!pin && more && said.details && <Markdown text={readable(said.details)} />}
+      {!pin && proof && Tile && <div className="atile"><Tile id={proof} /></div>}
+      {!pin && foldWords && (
         <button type="button" className="fold" aria-expanded={fold} onClick={() => setFold(!fold)}>
           <I n={fold ? 'down' : 'right'} c="s16" />
           {foldWords}
         </button>
       )}
-      {fold && (
+      {!pin && fold && (
         <div className="files">
           {files.map((f) => {
             const n = <>{f.path}<em>{[f.added ? `+${f.added}` : '', f.removed ? `−${f.removed}` : ''].filter(Boolean).join(' ')}</em></>
@@ -470,11 +446,11 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
           <div className="acts">
             <Btn disabled={waiting(acts.now) || merging} onClick={() => { later.add(t.id); bump((n) => n + 1) }}>{rw.later}</Btn>
             {merging && past ? (
-              <Btn kind={ctx === 'chat' ? 'str' : 'pri'} aria-disabled data-past="">{LAST_KNOWN} · Merging</Btn>
+              <Btn kind="pri" aria-disabled data-past="">{LAST_KNOWN} · Merging</Btn>
             ) : merging ? (
-              <Btn kind={ctx === 'chat' ? 'str' : 'pri'} className="busy" aria-disabled aria-busy><I n="working" c="s16" />Merging…</Btn>
+              <Btn kind="pri" className="busy" aria-disabled aria-busy><I n="working" c="s16" />Merging…</Btn>
             ) : (
-              <ActBtn acts={acts} id="accept" kind={ctx === 'chat' ? 'str' : 'pri'} busy={rw.busy} run={() => attempt({ type: 'accept', task: t.id, ...acceptCard(t) })}>
+              <ActBtn acts={acts} id="accept" kind="pri" busy={rw.busy} run={() => attempt({ type: 'accept', task: t.id, ...acceptCard(t) })}>
                 {rw.go}
               </ActBtn>
             )}
@@ -483,6 +459,17 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
         </>
       )}
     </div>
+  )
+}
+
+/** dmalis/shepherdr#898: a hand-in's decision as its pin opens it (the chat's tray): its choices, then the way to the
+ *  task's whole hand-in in Tasks. here: the pin is in the task's own chat, whose record holds it at the top */
+export function DecisionCard({ task: t, here }: { task: Task; here: boolean }) {
+  return (
+    <>
+      <ReviewCard t={t} ctx="pin" />
+      {!here && <button type="button" className="lk chlink" onClick={() => open(t)}>See its hand-in in Tasks</button>}
+    </>
   )
 }
 
@@ -570,38 +557,87 @@ function AlertCard({ a }: { a: Alert }) {
 /** fork #730: On hold leaves Ready (Working, its row says why), yet its card stays: the person still merges or closes it */
 const onHoldCard = (t: Task) => !!t.settings?.onHold && tstate(t) === 'working' && !t.archived
 
-/** In a chat: the cards of the tasks that need the person there (a review, a stopped agent), each where it came up.
- *  The app puts them there from each task's status, not an agent. In a task: its own review or stopped card. */
+/** dmalis/shepherdr#898: in a chat, a task is one line, only when something changed that matters to the developer
+ *  (web/shared/chat-lines.ts), each where it came up: what changed and what, if anything, they must do. The space's
+ *  Assistant chat opens the task in Tasks from it; the task's own chat offers the one tap the line names. Its hand-in,
+ *  checks and status are its record, under Details at the top of the task (TaskRecord), and a decision of the
+ *  developer's own is pinned (the chat's tray, web/shared/open-questions.ts). In a task, its agent's alert, a hand-up
+ *  and a settings request stay cards: each asks the developer something. */
 function taskCards(snap: Snapshot, thread: Thread): { key: string; at?: number; past?: boolean; after?: (m: Message) => boolean; node: ReactNode }[] {
-  // a task handed in: its card while it waits, and where the card was, one quiet line once it is done
-  const reviewing = (t: Task) => tstate(t) === 'ready' || t.status === 'merging' || !!t.accepting || onHoldCard(t) || (tstate(t) === 'done' && !t.quiet && !!t.needsAtWas)
-  const halted = (t: Task) => tstate(t) === 'ask' && !!t.stopped && t.stopped.by !== 'you'
-  // dmalis/shepherdr#741: a reviewer that waits for the person, said while the task works or waits (info only)
-  const heldReviewer = (t: Task) => !!t.reviewerHeld?.length && (tstate(t) === 'working' || tstate(t) === 'ask')
-  if (thread.task) {
-    const t = thread.task
-    const alert = taskAlerts(snap).get(t.id)
-    // each where it came up among the messages, never held at the end (SHEP-419)
-    // a Ready card still waiting goes below what was said after it (#1475)
-    return [...(reviewing(t) ? [{ key: `review:${t.id}`, at: t.needsAt ?? t.needsAtWas, past: tstate(t) === 'done', after: () => true, node: <ReviewCard t={t} ctx="thread" /> }] : []), ...(t.checksWait ? [{ key: `checks:${t.id}`, at: t.at, after: () => true, node: <ChecksCard t={t} /> }] : []), ...(t.queueUnsure ? [{ key: `queue-entry:${t.id}`, at: t.needsAt ?? t.at, after: () => true, node: <QueueEntryCard t={t} /> }] : []), ...(heldReviewer(t) ? [{ key: `reviewer-held:${t.id}`, at: t.needsAt ?? t.at, after: () => true, node: <ReviewerHeldCard t={t} /> }] : []),
-      // fork #730: its merge waits for its base branch on GitHub (red, unchecked): beside the checks card
-      ...(t.baseWait ? [{ key: `base-wait:${t.id}`, at: t.at, after: () => true, node: <BaseWaitCard t={t} /> }] : []), ...(t.redMerge ? [{ key: `red-merge:${t.id}`, at: t.doneAt, after: () => true, node: <RedMergeCard t={t} /> }] : []), ...(halted(t) ? [{ key: `stopped:${t.id}`, at: t.needsAt, node: <StoppedCard t={t} /> }] : []), ...(offersAfterMerge(t) ? [{ key: `after-merge:${t.id}`, at: t.doneAt, after: () => true, node: <AfterMergeCard t={t} /> }] : []), ...(alert ? [{ key: `alert:${alert.id}`, at: alert.at, after: () => true, node: <AlertCard a={alert} /> }] : []), ...handUpCards(snap, t), ...overrideCards(t)]
-  }
-  // cards stay in the chat that asked (SHEP-325): a space's Tasks also holds what works in its folder, its chat does not
-  const mine = tasksIn(snap, thread.place).filter((t) => isEverything(snap, thread.place) || t.place === thread.place)
-  return [
-    ...mine.filter(reviewing).map((t, i) => ({ key: `review:${t.id}`, at: snap.demo ? new Date().setHours(7, 30, 0, i + 1) : t.needsAt ?? t.needsAtWas, past: tstate(t) === 'done', after: (m: Message) => m.news?.task === t.id, node: <ReviewCard t={t} ctx="chat" /> })),
-    ...mine.filter(halted).map((t) => ({
-      key: `stopped:${t.id}`,
-      at: t.needsAt,
-      node: (
-        <>
-          <button type="button" className="ref" onClick={() => open(t)}><StatusIcon t={t} time="side" /><KindName t={t} name={t.name} state={statusWord(t).word} /></button>
-          <StoppedCard t={t} />
-        </>
-      ),
-    })),
-  ]
+  const theirs = decisionsOf(snap)
+  // lines stay in the chat that asked (SHEP-325): a space's Tasks also holds what works in its folder, its chat does not
+  const mine = thread.task ? [thread.task] : tasksIn(snap, thread.place).filter((t) => isEverything(snap, thread.place) || t.place === thread.place)
+  const own = !!thread.task
+  const lines = mine.flatMap((t) => taskLines(t, theirs.has(t.id)).map((l, i) => ({
+    key: l.key,
+    // the demo's day: a hand-in waiting stands in the morning's talk, as the fictional conversation tells it
+    at: snap.demo && !own && l.kind === 'decision' ? new Date().setHours(7, 30, 0, i + 1) : l.at,
+    // how it ended belongs to its moment: an older page brings it in with its messages
+    past: l.kind === 'done',
+    node: <TaskLine t={t} l={l} own={own} />,
+  })))
+  if (!thread.task) return lines
+  const t = thread.task
+  const alert = taskAlerts(snap).get(t.id)
+  return [...lines, ...(alert ? [{ key: `alert:${alert.id}`, at: alert.at, after: () => true, node: <AlertCard a={alert} /> }] : []), ...handUpCards(snap, t), ...overrideCards(t)]
+}
+
+/** the one tap a task's own chat offers on its line, and what it says while it goes */
+const LINE_ACTS: Record<LineAct, { label: string; busy: string; done?: string; run: (t: Task) => Record<string, unknown> & { type: string } }> = {
+  restart: { label: 'Restart', busy: 'Restarting…', run: (t) => ({ type: 'task-resume', chat: taskChat(t) }) },
+  retry: { label: 'Try again', busy: 'Starting its reviewer…', run: (t) => ({ type: 'task-reviewer-retry', chat: taskChat(t), reviewer: t.reviewerHeld?.find((x) => x.agent)?.agent }) },
+  checked: { label: 'I checked GitHub', busy: 'Saving…', run: (t) => ({ type: 'task-queue-checked', chat: taskChat(t) }) },
+  'follow-up': { label: 'Start a follow-up', busy: 'Starting the follow-up…', done: 'Follow-up started', run: (t) => ({ type: 'follow-up', chat: taskChat(t) }) },
+}
+
+/** A task's one line in a chat (dmalis/shepherdr#898): its mark, then what changed and what to do, wrapping as words do.
+ *  In its space's Assistant chat the whole line is the link to the task (Slack's and GitHub's notification rows); in
+ *  the task's own chat its name goes (it is the page), and the one tap it needs is a link at its end. */
+export function TaskLine({ t, l, own }: { t: Task; l: ChatLine; own: boolean }) {
+  const a = own && l.act ? LINE_ACTS[l.act] : null
+  const words = (
+    <>
+      <StatusIcon t={t} time="none" />
+      <span className="kline">
+        {own ? <span className="chlw">{l.what}</span> : <KindName t={t} name={t.name} state={l.what} />}
+        {l.todo && <span className="kw">{l.todo}</span>}
+        {/* its one tap at the words' end, wrapping with them */}
+        {a && <>{' '}<button type="button" className="lk chla" onClick={() => void tryAct(a.run(t), a.done, a.busy)}>{a.label}</button></>}
+      </span>
+    </>
+  )
+  if (!own) return <button type="button" className="ref chl" data-card={l.key} onClick={() => open(t)}>{words}</button>
+  return <div className="ref chl" data-card={l.key}>{words}</div>
+}
+
+/** dmalis/shepherdr#898: the task's record, folded at the top of its page in Tasks: its full hand-in, its checks, what
+ *  its merge waits for, a stop, a reviewer that waits, and what came after its merge. The chat says each change in one
+ *  line; here is the whole of it, as Linear's and GitHub's item pages hold the detail a notification links to.
+ *  Closed at first, so the developer opens it only when they want the detail. */
+function TaskRecord({ t }: { t: Task }) {
+  const [open, setOpen] = useState(false)
+  const handIn = tstate(t) === 'ready' || t.status === 'merging' || !!t.accepting || onHoldCard(t)
+  const cards = [
+    handIn && <ReviewCard key="review" t={t} ctx="thread" />,
+    t.checksWait && <ChecksCard key="checks" t={t} />,
+    t.baseWait && <BaseWaitCard key="base" t={t} />,
+    t.redMerge && <RedMergeCard key="red" t={t} />,
+    offersAfterMerge(t) && <AfterMergeCard key="after" t={t} />,
+    t.queueUnsure && <QueueEntryCard key="queue" t={t} />,
+    reviewerWaits(t) && <ReviewerHeldCard key="reviewer" t={t} />,
+    stoppedOnItsOwn(t) && <StoppedCard key="stopped" t={t} />,
+  ].filter(Boolean)
+  if (!cards.length) return null
+  const id = `trec-${t.id.replace(/[^\w-]/g, '-')}`
+  return (
+    <div className="trec">
+      <button type="button" className="fold" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
+        <I n={open ? 'down' : 'right'} c="s16" />
+        {handIn ? 'Hand-in and status' : 'Status'}
+      </button>
+      {open && <div className="trec-c" id={id}>{cards}</div>}
+    </div>
+  )
 }
 
 /* ---------- an open task ---------- */
@@ -675,6 +711,8 @@ function TaskTop({ task: t }: { task: Task }) {
     </div>
     {/* dmalis/shepherdr#601: a switch that didn't take effect, under it while it works and after */}
     <SwitchNotice t={t} />
+    {/* dmalis/shepherdr#898: its hand-in and status, folded: the chat says each change in one line */}
+    <TaskRecord t={t} />
     </>
   )
 }
@@ -1046,8 +1084,9 @@ export default definePlugin({
     reg.panes.push({ id: 'tasks', View: TasksPane })
     reg.views.taskHead = TaskHead
     reg.views.taskTop = TaskTop
-    // fork #279: more than 3 reviews (or stopped agents) in one chat are one card (groups.ts)
-    reg.chatCards.push({ order: 20, cards: withGroups(taskCards, TASK_KINDS) })
+    // dmalis/shepherdr#898: a task is one line in a chat; a decision of the developer's own opens from its pin
+    reg.chatCards.push({ order: 20, cards: taskCards })
+    reg.views.decision = DecisionCard
     reg.commands.push(...taskCommands())
   },
 })

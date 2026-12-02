@@ -24,7 +24,8 @@ await mockModule<typeof import('@client/ui.tsx')>(import.meta, '@client/ui.tsx',
   Btn: (p: any) => { given.push({ kind: 'btn', props: p }); return <real.Btn {...p} /> },
   ActBtn: (p: any) => { given.push({ kind: 'act', props: p }); return <real.ActBtn {...p} /> },
 }))
-const { ReviewCard } = await import('./client.tsx')
+const { ReviewCard, TaskLine } = await import('./client.tsx')
+const { taskLines } = await import('@shared/chat-lines.ts')
 
 const WHY = 'Its last fix changes the refund rules, and the review didn’t check it.\nThe fix rounds a partial refund down to the cent. I recommend one more review round.'
 const held = (why: string, more: Partial<Task['settings']> = {}): Task => ({
@@ -33,19 +34,21 @@ const held = (why: string, more: Partial<Task['settings']> = {}): Task => ({
   summary: 'Refunds can now cover part of an order.',
   settings: { base: 'main', onHold: `On hold: ${why.split('\n')[0]}`, onHoldWhy: why, onHoldNext: 'Its card waits for your Accept or close.', ...more },
 } as Task)
-const html = (t: Task, ctx: 'chat' | 'thread' = 'thread') => renderToStaticMarkup(<ReviewCard t={t} ctx={ctx} />).replace(/&#x27;/g, "'")
+const html = (t: Task, ctx: 'pin' | 'thread' = 'thread') => renderToStaticMarkup(<ReviewCard t={t} ctx={ctx} />).replace(/&#x27;/g, "'")
 const text = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 /** the card's buttons in order: their words, and whether each is the primary */
 const buttons = (h: string) => [...h.matchAll(/<button[^>]*class="(btn[^"]*)"[^>]*>(.*?)<\/button>/g)].map((m) => ({ label: text(m[2]!).trim(), pri: /\bpri\b/.test(m[1]!), off: /\sdisabled=""/.test(m[0]) }))
 
 test('the on-hold card leads with the hold and offers the three choices, the recommended first', () => {
-  for (const ctx of ['thread', 'chat'] as const) {
+  for (const ctx of ['thread', 'pin'] as const) {
     const h = html(held(WHY), ctx)
     const s = text(h)
-    // the hold is the question: its first line as the heading, the rest under it, before what its agent said
-    expect(s).toContain('On hold: its last fix changes the refund rules, and the review didn’t check it')
+    // the hold is the question: its first line as the heading (pinned, its row says it: dmalis/shepherdr#898), the
+    // rest under it, before what its agent said (pinned: not there, its hand-in is in Tasks)
+    if (ctx === 'thread') expect(s).toContain('On hold: its last fix changes the refund rules, and the review didn’t check it')
     expect(s).toContain('The fix rounds a partial refund down to the cent. I recommend one more review round.')
-    expect(s.indexOf('On hold:')).toBeLessThan(s.indexOf('Refunds can now cover part of an order.'))
+    if (ctx === 'thread') expect(s.indexOf('On hold:')).toBeLessThan(s.indexOf('Refunds can now cover part of an order.'))
+    else expect(s).not.toContain('Refunds can now cover part of an order.')
     // not the plain Ready card's question and its Not now
     expect(s).not.toContain('Merge its changes into main?')
     expect(s).not.toContain('Not now, keep it here')
@@ -101,9 +104,10 @@ test('a round the person already added: the card says so, and nothing to press t
   expect(b.find((x) => x.label === 'Merge anyway')!.pri).toBe(false)
 })
 
-test('two hold cards differ at a glance: the task title, then the hold’s first line', () => {
-  const a = text(html(held(WHY), 'chat'))
-  const b = text(html({ ...held('The checkout rework already shows gift cards.\nI recommend closing it.'), id: 'SHOP-27', name: 'Gift cards at checkout' }, 'chat'))
+test('two holds differ at a glance in a chat: the task title, then the hold’s first line (its one line, #898)', () => {
+  const line = (t: Task) => text(renderToStaticMarkup(<TaskLine t={t} l={taskLines(t, true)[0]!} own={false} />))
+  const a = line(held(WHY))
+  const b = line({ ...held('The checkout rework already shows gift cards.\nI recommend closing it.'), id: 'SHOP-27', name: 'Gift cards at checkout' })
   expect(a.indexOf('Partial refunds')).toBeLessThan(a.indexOf('On hold: its last fix'))
   expect(b.indexOf('Gift cards at checkout')).toBeLessThan(b.indexOf('On hold: the checkout rework already shows gift cards'))
 })

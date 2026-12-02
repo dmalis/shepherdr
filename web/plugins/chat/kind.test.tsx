@@ -37,8 +37,10 @@ test("a card's column and a done row stay inside the chat's column", () => {
   expect(css).toContain('.donerow>.kline{min-width:0}')
   const chat = readFileSync(join(import.meta.dir, 'client.tsx'), 'utf8')
   expect(chat).toContain('<span className="kline"><KindLine text={line} />')
+  // a task's one line in a chat (dmalis/shepherdr#898): its name then what changed, its words wrapping under them
   const tasks = readFileSync(join(import.meta.dir, '../tasks/client.tsx'), 'utf8')
-  expect(tasks).toMatch(/<DoneRow>\s*<span className="kline">\s*<KindName t=\{t\} name=\{t\.name\} state=\{word\} \/>/)
+  expect(tasks).toContain('<span className="kline">\n        {own ? <span className="chlw">{l.what}</span> : <KindName t={t} name={t.name} state={l.what} />}')
+  expect(readFileSync(join(import.meta.dir, '../tasks/chat-line.css'), 'utf8')).toContain('.chl>.kline{min-width:0}')
 })
 
 test('every place a chat names a task uses it (pins the call sites in upstream files)', () => {
@@ -55,8 +57,7 @@ test('every place a chat names a task uses it (pins the call sites in upstream f
   expect(read('../../../service/push.ts')).toContain('fitWho(who, String(a.title ?? ""), 60)')
   expect(read('mentions.tsx')).toContain('<KindWord t={task} />')
   expect(read('markdown.tsx')).toContain("if (kind === 'task') markKind(a, snap?.tasks.find((t) => t.id === target))")
-  // the stopped card's line (the review card's Done line keeps only its state's first word: the test above); the Needs your hands card's line
-  expect(read('../tasks/client.tsx').split('<KindName t={t} name={t.name} state={statusWord(t).word} />').length).toBe(2)
-  expect(read('../tasks/client.tsx')).toContain('<StatusIcon t={t} time="none" /><KindName t={t} name={t.name} />')
+  // a task's one line (dmalis/shepherdr#898: every task line in a chat, its state what changed); the Needs your hands card's line
+  expect(read('../tasks/client.tsx').split('<KindName t={t} name={t.name} state={l.what} />').length).toBe(2)
   expect(read('../screens/client.tsx')).toContain('<KindName t={t} name={t.name} state={statusWord(t).word} />')
 })

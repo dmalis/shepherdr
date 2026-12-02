@@ -4,12 +4,12 @@
 // its pane) those that hold it. A row opens the question in place, as Linear's Inbox opens an item to act on it and
 // Cursor keeps its clarifying questions over the input while the work goes on, and answers it the way its own place
 // does: a card's own answers (its card, as in the chat), a hand-up's card (the same one as in its task), a typed ask
-// in its task's chat (a message of yours there answers it). The tray sends nothing of its own: how an answer is
+// in its task's chat (a message of yours there answers it), a hand-in's decision by its own choices (dmalis/shepherdr#898). The tray sends nothing of its own: how an answer is
 // delivered is the card's, the hand-up's and the chat's, as before. The rows come from the snapshot
 // (web/shared/open-questions.ts), never from the messages, so scrolling, older pages, newer messages, another chat or
 // a reload leave them as they are. No motion: a row comes and goes at once.
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { openTask, useSnap, type Thread } from '@client/kernel.ts'
+import { openTask, registry, useSnap, type Thread } from '@client/kernel.ts'
 import { focusBox } from '@client/commands.ts'
 import { I } from '@client/ui.tsx'
 import { assistantDown, openQuestions, type OpenQuestion, type TrayScope } from '@shared/open-questions.ts'
@@ -160,9 +160,19 @@ export function Answer({ snap, q, thread, parts }: { snap: Snapshot; q: OpenQues
       {q.stale ? <p className="qtray-s">{`Can’t reach ${q.stale} now. Answer here once it’s back.`}</p>
         : q.kind === 'card' && c ? <QuestionCard q={c} chat={q.chat ?? ''} place={q.place} />
         : q.kind === 'handup' ? <HandUpAnswer snap={snap} q={q} parts={parts} />
+        : q.kind === 'decision' ? <DecisionAnswer snap={snap} q={q} thread={thread} />
         : <TypedAnswer snap={snap} q={q} thread={thread} />}
     </div>
   )
+}
+
+/** dmalis/shepherdr#898: a hand-in's decision of the developer's own: its choices, as the task's record has them (the
+ *  tasks plugin's decision view), and the way to its whole hand-in; with Tasks off, answered in its task */
+function DecisionAnswer({ snap, q, thread }: { snap: Snapshot; q: OpenQuestion; thread: Thread }) {
+  const t = snap.tasks.find((x) => x.id === q.tasks[0])
+  const Decision = registry.views.decision
+  if (!t) return null
+  return Decision ? <Decision task={t} here={thread.task?.id === t.id} /> : <InChat snap={snap} task={t.id} thread={thread} />
 }
 
 /** a hand-up: its own card, the one in the task where it came up (web/plugins/alerts/hand-up.tsx), sent as it sends */

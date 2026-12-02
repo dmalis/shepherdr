@@ -1,0 +1,28 @@
+{
+  "issue": 898,
+  "name": "Chats show a task only when something changed that matters to the developer",
+  "files": [
+    "web/shared/chat-lines.ts",
+    "web/shared/open-questions.ts",
+    "web/plugins/tasks/client.tsx",
+    "web/plugins/tasks/chat-line.css",
+    "web/plugins/chat/tray.tsx",
+    "web/plugins/chat/news.ts",
+    "web/plugins/chat/client.tsx",
+    "web/src/card-group.tsx",
+    "web/src/kernel.ts",
+    "docs/design.md"
+  ],
+  "tests": [
+    "web/shared/chat-lines.test.ts",
+    "web/shared/open-questions.test.ts",
+    "web/plugins/tasks/chat-line.test.tsx",
+    "web/plugins/tasks/hold-card.test.tsx",
+    "web/plugins/tasks/ready-words.test.tsx",
+    "web/plugins/chat/assistant-waits.test.ts",
+    "web/plugins/chat/news.test.ts",
+    "web/plugins/chat/kind.test.tsx",
+    "web/src/card-group.test.tsx",
+    "web/demo/pins.test.ts"
+  ]
+}
