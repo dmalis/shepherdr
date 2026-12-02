@@ -19,13 +19,34 @@ lib/addons.json          a marker 3.1's `shepherdr update` looks for; nothing re
 docs/specs/              the design specs, and docs/specs/patches/ (one JSON record per carried fix)
 tools/                   the install step's and the fork's scripts (install-check, found, pipeline, trial, ...) and
                          their tools/sync/ modules; not shipped, so not in bin/
-test/                    python tests: repo rules, the installer in throwaway roots, shepherdr-task
+test/                    python tests: repo rules, the installer in throwaway roots, shepherdr-task (test_task_<module>.py,
+                         one file per module; task_kit.py holds what they share)
 test/tools/              the tests of tools/ (CI's fork-check job runs them)
 test/e2e/                the end-to-end run of a task's whole life (test/e2e/README.md)
 ```
 
 `shepherdr-task` and `shepherdr-artifact` keep their 3.1 paths under `mods/`, so machines on 3.1 and 3.2 find each other's
 copies.
+
+### shepherdr-task's modules, its two ports and the test seam (layer 3b)
+
+Each command lives in the file of the module that owns it (`agent_state`, `effective_settings`, `needs`, `task_records`,
+`delivery`, `merge_gate`, `review_ledger`, `start_gate`, `hand_in`); `commands.py` is only the table of their names.
+The tick is a list of passes (`tick.PASSES`), the scheduler's round after its folders another (`automations.ROUND_AFTER`),
+and the service builds its snapshot from a list of stages (`service/snapshot.ts`, `STAGES` in `service/main.ts`).
+A new step goes in its list, in the order it needs, never as one more call inside another.
+
+The two doors to the outside are ports, each with a real and an in-memory adapter held to the same cases
+(`test/test_ports.py`): herdr-core's (`herdr_core_port.HcCore`, `test/memory_ports.MemoryCore`: terminals, status,
+labels, events, documents, send, machines) and GitHub's (`github_port.GhCli`, `MemoryForge`: pull request view, checks,
+merge, base). `GhCli.merge` is the one place that holds `gh pr merge` (`merge_guard.pr_merge` is its one caller). A
+rebuilt module takes a port as an argument and its tests use the in-memory adapter; a module not rebuilt yet keeps its
+per-test `hc` and `gh` fakes until its tests move.
+
+`test/cmdspace.py` is a **transitional seam**: tests that patched `commands.<name>` now patch it through `cmdspace`, whose
+`patch.object` sets the value on every file that holds the name. No new test file may import it
+(`test_repo.CommandSeam`); each module's rebuild takes its tests off it. Tests that reuse another class's `setUp`
+name that class's new file (`test_task_delivery.TaskFlow`), never import the class by name, which would run it twice.
 
 ## Rules
 

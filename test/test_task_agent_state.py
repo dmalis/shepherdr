@@ -92,6 +92,77 @@ class SchedulerRound(unittest.TestCase):
         self.assertEqual(len(ran), 1)
 
 
+class TickAsPasses(unittest.TestCase):
+    """Layer 3b: the tick is a list of passes (tick.PASSES) and the scheduler's round a list of steps after its folders
+    (automations.ROUND_AFTER). The order is what each pass relies on; one that raises never stops the rest."""
+
+    def setUp(self):
+        from unittest import mock
+        sys.path.insert(0, BIN)
+        import shepherdr_task.automations as au
+        import shepherdr_task.tick as tick
+        self.au, self.tick = au, tick
+        self.store = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.store, True)
+        self.said = []
+        for p in (mock.patch.object(tick, "STORE", self.store), mock.patch.object(tick, "say", lambda args, report, words: self.said.append(report)),
+                  mock.patch.object(au, "STORE", self.store), mock.patch.object(au, "SEEN", os.path.join(self.store, ".seen.json")),
+                  mock.patch.object(au, "store_files", lambda *a: [])):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_the_tick_runs_these_passes_in_this_order(self):
+        self.assertEqual([k for k, _ in self.tick.PASSES], [
+            "record_error", "stopped_error", "reviewers_error", "archive_error", None, "daily_note_error", "switch_offer_error",
+            "news_error", "replies_error", "ended_error", "logs_error", "browser_error", "leftovers_error"])
+
+    def test_a_pass_that_raises_is_said_under_its_key_and_the_rest_run(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        ran = []
+
+        def fine(name):
+            return lambda report, folder: ran.append(name)
+
+        def broken(report, folder):
+            raise RuntimeError("it broke")
+        passes = (("a_error", fine("a")), ("b_error", broken), (None, fine("folders")), ("c_error", fine("c")))
+        with mock.patch.object(self.tick, "PASSES", passes):
+            self.tick.cmd_tick(SimpleNamespace(folder=None, machine=None, hold=None))
+        self.assertEqual(ran, ["a", "folders", "c"])
+        self.assertEqual(self.said[-1]["b_error"], "it broke")
+        self.assertNotIn("a_error", self.said[-1])
+
+    def test_the_folders_turn_is_the_ticks_own_and_its_error_stops_it(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        def folders(report, folder):
+            raise RuntimeError("folders")
+        with mock.patch.object(self.tick, "PASSES", ((None, folders), ("later_error", lambda r, f: self.fail("ran after")))):
+            with self.assertRaises(RuntimeError):
+                self.tick.cmd_tick(SimpleNamespace(folder=None, machine=None, hold=None))
+
+    def test_the_round_after_its_folders_runs_these_steps_in_this_order(self):
+        self.assertEqual([k for k, _ in self.au.ROUND_AFTER], [
+            "archive", "news", "ending done agents", "task temp folders", "lost logs", "cli check", "machines", "home"])
+
+    def test_a_step_that_raises_is_said_under_its_label_and_the_rest_run(self):
+        import contextlib
+        import io
+        from unittest import mock
+        ran = []
+
+        def broken(report):
+            raise RuntimeError("it broke")
+        steps = (("first", broken), ("second", ran.append))
+        out = io.StringIO()
+        with mock.patch.object(self.au, "ROUND_AFTER", steps), contextlib.redirect_stdout(out):
+            self.au.one_pass({})
+        self.assertEqual(len(ran), 1)
+        self.assertIn("first: it broke", out.getvalue())
+
+
 class MemoryGuardRepeat(unittest.TestCase):
     """#1047: memory hovering at 85-86% toasted every tick: each dip to 85% removed the guard file and with it
     the time of the last alert. Now one alert per 30 min while it stays near the limit."""
