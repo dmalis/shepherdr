@@ -161,7 +161,7 @@ def record_run(slot):
     path = _record_path(slot.scratch_lock)
     tmp = f"{path}.{os.getpid()}"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"slot": slot.root, "pid": os.getpid()}, f)
+        json.dump({"slot": os.path.realpath(slot.root), "pid": os.getpid()}, f)   # absolute: another checkout reads it
     os.replace(tmp, path)
 
 
@@ -354,12 +354,13 @@ def prepare(test_folder, setup_names, say, record, poll_s=5, scratch_lock=None):
                 raise SlotError("something still runs in " + old + ", the slot of the last run on the scratch repository "
                                 "(a run that was killed?): " + ", ".join(f"pid {p} in {c}" for p, c in running[:5])
                                 + ". Stop it, then run again.")
-        record_run(slot)
         for clone in untouched_clones(slot, setup_names):   # not this run's to reset: named, never a stop
             pids = [pid for pid, _cwd in busy(clone)]
             if pids:
                 say(f"left alone: {clone} is in use (pid {', '.join(map(str, pids[:5]))}); this run does not touch it")
         missing = untrusted([slot.clone(n) for n in setup_names], record)
+        if not missing:   # only a run that goes on can leave agents using the scratch repo: a trust stop starts none
+            record_run(slot)
     except BaseException:
         slot.release()
         raise

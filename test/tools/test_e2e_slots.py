@@ -301,9 +301,8 @@ class Lock(unittest.TestCase):
             slots.take_slot(self.tmp.name, lambda *_: None)
         self.assertIn("link", str(e.exception))
         self.assertEqual(os.listdir(real), [], "nothing was made in the folder it linked to")
-        fd = slots._try_lock(os.path.join(base, "slot-1.lock"))
-        self.assertIsNotNone(fd, "the lock was let go")
-        os.close(fd)
+        os.remove(os.path.join(base, "slot-1"))
+        slots.take_slot(self.tmp.name, lambda *_: None, poll_s=0.01).release()   # the lock was let go
 
     def test_a_second_run_waits_for_the_slot_and_says_so_then_takes_it(self):
         first = slots.take_slot(self.tmp.name, lambda *_: None)
@@ -452,6 +451,37 @@ class ScratchLock(unittest.TestCase):
         s.release()
         with open(lock + ".run") as f:
             self.assertEqual(json.load(f)["slot"], os.path.join(b.name, "e2e", "slot-1"), "the record is the new run's now")
+
+    def test_a_trust_stop_writes_no_record_so_a_later_shell_in_its_slot_blocks_nobody(self):
+        a, b = tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        self.addCleanup(b.cleanup)
+        lock = os.path.join(a.name, "owner-repo.lock")
+        config = os.path.join(a.name, "claude.json")
+        with self.assertRaises(slots.TrustStop) as e:   # nothing is trusted: the run stops before it starts anything
+            slots.prepare(a.name, ["main-breaks"], lambda *_: None, config, scratch_lock=lock)
+        e.exception.slot.release()
+        d = os.path.join(a.name, "e2e", "slot-1", "e2e-main-breaks")
+        os.makedirs(d)
+        p = subprocess.Popen(["sleep", "60"], cwd=d)   # the developer's shell, after the stop
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        with self.assertRaises(slots.TrustStop) as t:   # the retry gets as far as its own trust check
+            slots.prepare(b.name, ["mvp"], lambda *_: None, config, scratch_lock=lock)
+        t.exception.slot.release()
+
+    def test_the_record_is_an_absolute_path_whatever_the_test_folder_was_called(self):
+        a = tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        lock = os.path.join(a.name, "owner-repo.lock")
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        os.chdir(a.name)
+        s = slots.take_slot("rel-test-folder", lambda *_: None, scratch_lock=lock)
+        slots.record_run(s)
+        s.release()
+        self.assertTrue(os.path.isabs(slots.previous_run(lock)))
+        self.assertEqual(slots.previous_run(lock), os.path.join(os.path.realpath(a.name), "rel-test-folder", "e2e", "slot-1"))
 
     def test_a_slot_folder_in_another_test_folder_with_a_shell_in_a_clone_the_retry_leaves_alone_still_counts(self):
         """The retry cannot know which setups the old run picked, so any process in the old slot stops it."""
