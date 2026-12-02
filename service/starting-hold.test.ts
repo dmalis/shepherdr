@@ -1,0 +1,107 @@
+// Task "A send to a starting agent is held as a busy one is" (dmalis/shepherdr#921): a new space's Assistant was still
+// starting and the first message to it came back as an error from herdr-core ("t1 is still starting: its output has
+// not settled"), never held, never delivered, and asked about by its id it read unknown. Now that answer joins the held
+// line as a busy agent's send does: held (waiting for its turn), then sent once the start settles, once, and it reads
+// went; one sent meanwhile waits behind it, in order. Fake data, a fake hc and a fake core link, no real core.
+import { afterAll, beforeAll, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Compat } from "./compat.ts";
+import { Hub } from "./hub.ts";
+import { act, forgetHeld } from "./actions.ts";
+import { forgetAll, wentIn } from "./send-once.ts";
+
+setDefaultTimeout(30_000);
+const tick = () => Bun.sleep(2400);
+const SPACE = { "shepherdr.role": "coordinator", "shepherdr.coordinator.space": "sp1", "shepherdr.space": "sp1", "shepherdr.agent": "codex" };
+const IDLE = "● ready\n────\n› \n────\n";
+// herdr-core's own words when a terminal's program hasn't settled yet (the end-to-end run of 2026-12-02)
+const STARTING = "t1 is still starting: its output has not settled";
+
+let dir = "", prevHc: string | undefined;
+beforeAll(() => {
+  dir = mkdtempSync(join(tmpdir(), "starting-hold-"));
+  const screen = join(dir, "screen"), hc = join(dir, "hc");
+  writeFileSync(screen, IDLE);
+  // hc read prints a plain idle screen; every other call fails loudly (a send goes through the core link, below)
+  writeFileSync(hc, `#!/bin/sh\nif [ "$1" = read ]; then cat ${JSON.stringify(screen)}; exit 0; fi\n` +
+    `echo "hc $1: not in this test" >&2\nexit 1\n`, { mode: 0o755 });
+  prevHc = process.env.SHEPHERDR_HC;
+  process.env.SHEPHERDR_HC = hc;
+});
+afterAll(() => {
+  if (prevHc === undefined) delete process.env.SHEPHERDR_HC; else process.env.SHEPHERDR_HC = prevHc;
+  rmSync(dir, { recursive: true, force: true });
+});
+beforeEach(() => { forgetAll(); forgetHeld(true); });
+
+/** A space whose Assistant (t1, Codex) is still starting: the real Hub.send over a fake core link, whose
+ *  terminal.send refuses with herdr-core's "still starting" until settle() is called, then takes each message. */
+function starting() {
+  const T: any = { address: "t1", state: "live", agent: "codex", argv: ["codex"], foreground: { name: "codex", argv: ["codex"], pid: 10 }, status: { state: "idle", app: "codex" }, labels: SPACE };
+  let settled = false;
+  const sent: string[] = [], tries: string[] = [];
+  const hub = new Hub("hc");
+  (hub as any).client = {
+    call: async (m: string, p: any) => {
+      if (m === "terminal.get") return T;
+      if (m === "terminal.read") return { text: IDLE };
+      if (m === "terminal.send") {
+        tries.push(p.text);
+        if (!settled) throw Object.assign(new Error(STARTING), { kind: "invalid_state" });
+        sent.push(p.text);
+        return { started: true };
+      }
+      throw new Error(`${m}: not in this test`);
+    },
+  };
+  hub.terminals.set("t1", T);
+  const compat = new Compat() as any;
+  compat.spaceList = [{ id: "sp1", machine: null, folder: "/srv/shop", assistant: "t1" }];
+  compat.addrOf = (k: string) => (k === "p:sp1" ? "t1" : null);
+  compat.tasksFor = () => [];
+  compat.asks = { of: () => [], open: new Map() };
+  return { hub, compat, sent, tries, settle: () => { settled = true; } };
+}
+
+test("a send to an agent still starting is held for its turn, then goes in once when the start settles, and reads went", async () => {
+  const w = starting();
+  const r: any = await act(w.hub, { type: "send", chat: "p:sp1", text: "build the shop", cid: "st-1" }, w.compat);
+  // held, as a busy agent's send is: never an error, never lost
+  expect(r).toMatchObject({ ok: true, waiting: true, waitsFor: "turn" });
+  expect(w.sent).toEqual([]);
+  // asked about by its id while the start goes on: waiting, never unknown, never went
+  await tick();
+  expect(await act(w.hub, { type: "send-state", cid: "st-1" }, w.compat)).toMatchObject({ ok: true, state: "waiting", waitsFor: "turn" });
+  expect(wentIn("st-1")).toBeNull();
+  // the start settles: it goes in, once
+  w.settle();
+  await tick();
+  await tick();
+  expect(w.sent).toEqual(["build the shop"]);
+  expect(await act(w.hub, { type: "send-state", cid: "st-1" }, w.compat)).toMatchObject({ ok: true, state: "went" });
+  await tick();
+  expect(w.sent).toEqual(["build the shop"]);
+});
+
+test("a second message sent while the first waits for the start goes behind it, in order, each once", async () => {
+  const w = starting();
+  expect(await act(w.hub, { type: "send", chat: "p:sp1", text: "first", cid: "st-2" }, w.compat)).toMatchObject({ waiting: true, waitsFor: "turn" });
+  const tries = w.tries.length;
+  // the second never jumps ahead of the first: it waits too, without trying the agent itself
+  expect(await act(w.hub, { type: "send", chat: "p:sp1", text: "second", cid: "st-3" }, w.compat)).toMatchObject({ waiting: true, waitsFor: "turn" });
+  expect(w.tries.length).toBe(tries);
+  expect(await act(w.hub, { type: "send-state", cid: "st-3" }, w.compat)).toMatchObject({ state: "waiting" });
+  w.settle();
+  await tick();
+  await tick();
+  expect(w.sent).toEqual(["first", "second"]);
+  expect(wentIn("st-2")).not.toBeNull();
+  expect(wentIn("st-3")).not.toBeNull();
+  // once the line is empty, a new message goes straight in, as before
+  const r: any = await act(w.hub, { type: "send", chat: "p:sp1", text: "third", cid: "st-4" }, w.compat);
+  expect(r.ok).toBe(true);
+  expect(r.waiting).toBeUndefined();
+  expect(w.sent).toEqual(["first", "second", "third"]);
+});

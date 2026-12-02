@@ -78,7 +78,11 @@ export function refusal(r) {
   return { kind: /"kind":"blocked"/.test(text) ? "blocked" : null, message: text || "It didn't go through." };
 }
 
-const attr = (v) => String(v ?? "").replace(/\s*\n\s*/g, " ").replace(/"/g, "”");
+// hc's refusal while its agent's program is still starting ("t8 is still starting: its output has not settled"):
+// nothing was typed, and it can go once the start settles (dmalis/shepherdr#921). Told by hc's words.
+export const stillStarting = (r) => r?.code !== 0 && /\bis still starting: its output has not settled\b/.test(refusal(r).message);
+
+const attr = (v) =>String(v ?? "").replace(/\s*\n\s*/g, " ").replace(/"/g, "”");
 
 // A mentioned task's tag line: <hc task=… title=… state=… folder=…>its prompt</hc>.
 export function taskTag(x, ref) {
