@@ -950,8 +950,7 @@ def leftovers(home=None, state=None, hc=True, cli=True, env=None, session=None, 
     waiting = old_agents(c, terminals)
     in_use = {str(k.get("template")) for k in waiting if k.get("template")}
     for path in _old_bins(c):
-        if True:
-            out.append(f"{_short(c, path)}" + (" (a stand-in until older agents restart)" if is_bridge(path) else ""))
+        out.append(f"{_short(c, path)}" + (" (a stand-in until older agents restart)" if is_bridge(path) else ""))
     if os.path.lexists(c.p(OLD_TOOLS_HOME)):
         out.append(f"~/{OLD_TOOLS_HOME}" + (" (a stand-in link until older agents restart)" if os.path.islink(c.p(OLD_TOOLS_HOME)) else ""))
     d = c.p(TEMPLATES)

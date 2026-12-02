@@ -98,7 +98,6 @@ def _install_done(line):
 # The web app's optional plugins (Settings › Plugins; service/next.ts PLUGINS): one switched off is in Everywhere's
 # "plugins_off" in the settings file (or SHEPHERDR_TASK_SETTINGS). shepherdr-task obeys the two that are its own work:
 # "schedules" off, the scheduler starts no schedule's run; "screens" off, a worker gets no browser.
-PLUGINS = ("terminal", "screens", "voice", "schedules", "reactions")
 # 3.1's add-on names still asked for by callers, as the plugin that took their place.
 _PLUGIN_OF = {"browser": "screens"}
 

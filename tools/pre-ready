@@ -10,7 +10,8 @@ app: GitHub's build job makes it with --prepare-only and its next step passes --
 a command `{base}` is the ref the branch is compared with, `{branch}` and `{title}` the pull request's own; an argument
 naming a value that isn't there is left out, and a check that needs one it hasn't is skipped (and said). It prints what
 each check said and, when any failed, the end of each one's words last; exits 1 then. A check skipped is said on stderr.
---merged checks the branch merged with the base in a scratch copy, as GitHub's run does. Standard library only. docs/develop.md, "The pre-ready checks"."""
+--merged runs the checks, by the merged tree's own copy of this file, in a clean checkout of the branch merged with the
+base, as GitHub's run does (committed work only). Standard library only. docs/develop.md, "The pre-ready checks"."""
 import argparse
 import os
 import signal
@@ -47,24 +48,50 @@ def execute(argv, root, timeout=TIMEOUT):
         return 124, p.communicate()[0] + f"\n(it didn't finish in {timeout} seconds and was stopped)"
 
 
-def merged(root, base):
-    """A scratch copy of `root` with `base` merged in, as GitHub checks a pull request: none when base is in it already, or
-    isn't a commit here, or doesn't merge (ready refuses a conflict itself)."""
+def snapshot(root, base):
+    """(path, why): a clean checkout of HEAD in a scratch folder, with `base` merged in unless it is in HEAD already: what
+    GitHub checks, committed work only and the merged tree's own list of checks. Nothing in `root` that isn't committed is
+    in it. No base (none given, or a branch's first push) is none to merge. (None, why) when it can't be made."""
     def git(*a, cwd=root):
-        return subprocess.run(["git", "-c", "user.name=pre-ready", "-c", "user.email=pre-ready@localhost", *a], cwd=cwd,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT).returncode
-    if git("merge-base", "--is-ancestor", base or "-", "HEAD") != 1:
-        return None
+        r = subprocess.run(["git", "-c", "user.name=pre-ready", "-c", "user.email=pre-ready@localhost", *a], cwd=cwd,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        return r.returncode, r.stdout.strip()
     path = tempfile.mkdtemp(prefix="pre-ready-")
-    if git("worktree", "add", "--detach", path, "HEAD") == 0 and git("merge", "--no-edit", base, cwd=path) == 0:
-        return path
-    drop(root, path)
-    return None
+    steps = [(("worktree", "add", "--detach", path, "HEAD"), root)]
+    if set(base or "") - {"0"}:
+        ancestor = git("merge-base", "--is-ancestor", base, "HEAD")[0]
+        steps += [(("merge", "--no-edit", base), path)] if ancestor == 1 else [(("rev-parse", "--verify", "--quiet", base + "^{commit}"), root)]
+    for step, cwd in steps:
+        code, out = git(*step, cwd=cwd)
+        if code:
+            drop(root, path)
+            return None, f"git {' '.join(step[:2])}: {out or 'failed'}"
+    return path, None
 
 
 def drop(root, path):
     subprocess.run(["git", "worktree", "remove", "--force", path], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     shutil.rmtree(path, ignore_errors=True)
+
+
+def in_snapshot(argv, base):
+    """The checks as the snapshot's own copy of this file runs them (the merged tree may have changed the list)."""
+    path, why = snapshot(ROOT, base)
+    if not path:
+        print(f"couldn't make the merged tree to check ({why}). Fix that, then run this again.")
+        return 1
+    try:
+        r = subprocess.run([os.path.join(path, "tools", "pre-ready"), *argv], cwd=path, stdout=subprocess.PIPE, universal_newlines=True)
+        print(r.stdout, end="")
+        code = r.returncode
+    except OSError as e:
+        print(f"the merged tree has no runnable tools/pre-ready ({e.strerror})")
+        code = 1
+    finally:
+        drop(ROOT, path)
+    if code:   # last, with the numbers: where a caller keeping only an output's end still says which tree it was
+        print(f"(checked on this branch merged with {base or 'no base'}, in a clean copy, as GitHub does)")
+    return code
 
 
 def run(checks, root, base=None, branch=None, title=None, only=None, prepare=True, timeout=TIMEOUT, check=True):
@@ -99,13 +126,9 @@ def main(argv=None):
     unknown = set(a.only or []) - {c["id"] for c in CHECKS}
     if unknown:
         p.error(f"no check named {', '.join(sorted(unknown))}")
-    tree = merged(ROOT, a.base) if a.merged else None
-    try:
-        ran, skipped = run(CHECKS, tree or ROOT, a.base, a.branch, a.title, a.only, not a.no_prepare, check=not a.prepare_only)
-    finally:
-        if tree:
-            drop(ROOT, tree)
-    print(f"(checked with {a.base} merged in, as GitHub does)\n" if tree else "", end="")
+    if a.merged:
+        return in_snapshot([x for x in (argv if argv is not None else sys.argv[1:]) if x != "--merged"], a.base)
+    ran, skipped = run(CHECKS, ROOT, a.base, a.branch, a.title, a.only, not a.no_prepare, check=not a.prepare_only)
     for r in ran:
         print(f"{'ok' if r['ok'] else 'FAILED'}: {r['title']} (`{r['command']}`)\n{r['output'].rstrip()}\n")
     failed = [r for r in ran if not r["ok"]]

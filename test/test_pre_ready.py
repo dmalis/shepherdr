@@ -7,6 +7,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -161,16 +162,27 @@ class ReadyAsksIt(Scratch):
         self.executable(f'printf "%s\\n" "$@" > {out}\n')
         self.assertIsNone(self.refusal())
         with open(out) as f:
-            self.assertEqual(f.read().split("\n")[:-1], ["--merged", "--base", "refs/heads/main", "--title", "Fix it", "--branch", "task/fix-it"])
+            self.assertEqual(f.read().split("\n")[:-1], ["--merged", "--base", "refs/heads/main", "--branch", "task/fix-it", "--title", "Fix it"])
 
-    def test_the_pull_request_it_took_is_the_branch_the_ratchet_is_told(self):
-        """GitHub passes a pull request's own head branch: a task that took layer-3b's (ready --pr) is that layer's."""
+    def test_a_taken_pull_requests_own_title_is_the_one_the_ratchet_is_told(self):
+        """GitHub passes the existing pull request's title (layer 3b's own says "Layer 3b: ..."), not one made from the task."""
+        from unittest import mock
         self.git_repo()
         out = os.path.join(self.root, "argv")
         self.executable(f'printf "%s\\n" "$@" > {out}\n')
-        self.assertIsNone(self.refusal(pr={"number": 7, "taken": True, "branch": "layer-3b/rebuild"}))
+        taken = {"number": 7, "taken": True, "repo": "flow/shop", "branch": "layer-3b/rebuild"}
+        with mock.patch("shepherdr_task.github.gh", return_value=(True, "Layer 3b: Rebuild", "")) as gh:
+            self.assertIsNone(self.refusal(pr=taken))
+        self.assertEqual(gh.call_args[0][:4], ("pr", "view", "7", "--repo"))
         with open(out) as f:
-            self.assertEqual(f.read().split("\n")[-3:-1], ["--branch", "layer-3b/rebuild"])
+            self.assertEqual(f.read().split("\n")[-5:-1], ["--branch", "layer-3b/rebuild", "--title", "Layer 3b: Rebuild"])
+        with mock.patch("shepherdr_task.github.gh", return_value=(False, "no", "")) as gh:   # unread: the task's own
+            self.assertIsNone(self.refusal(pr=taken))
+        with open(out) as f:
+            self.assertEqual(f.read().split("\n")[-3:-1], ["--title", "Fix it"])
+        with mock.patch("shepherdr_task.github.gh") as gh:   # a title edit of this hand-in is the title
+            self.assertIsNone(self.refusal(pr=taken, pr_title="Layer 3b: Better", pr_title_new=True))
+        gh.assert_not_called()
 
     def test_a_failure_refuses_with_its_numbers_and_nothing_is_handed_in(self):
         self.git_repo()
@@ -219,7 +231,9 @@ class ThisRepo(unittest.TestCase):
     def test_check_yml_runs_the_list_and_keeps_no_copy_of_its_commands(self):
         with open(os.path.join(ROOT, ".github", "workflows", "check.yml")) as f:
             yml = f.read()
-        self.assertEqual(yml.count("run: tools/pre-ready"), 3)   # the build job twice (makes the tree, then checks), the flow job once
+        self.assertEqual(re.findall(r"run: tools/pre-ready(.*)", yml),
+                         [" --only first-screen --prepare-only", " --only first-screen --no-prepare",
+                          ' --only ratchet-ceiling --only ratchet-counts --no-prepare --base "$RATCHET_BASE" --branch "$RATCHET_BRANCH" --title "$RATCHET_TITLE"'])
         for copy in ("test/ratchet.py --not-above", "bun web/first-screen.ts"):
             self.assertNotIn(copy, yml)
 
@@ -235,10 +249,13 @@ class TheRatchetOver(Scratch):
         put(self.root, "test/ratchet.json", json.dumps(ceiling))
         put(self.root, "service/a.ts", "export const a = 1\n" * 3)
         put(self.root, pre_ready.FILE, open(SCRIPT).read(), 0o755)
-        for cmd in (["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"]):
+        for cmd in (["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"], ["checkout", "-q", "-b", "task/x"]):
             subprocess.run(["git", *cmd], cwd=self.root, check=True, capture_output=True)
 
     def ask(self):
+        """As ready does, after the work is committed: a clean copy holds committed work only, as GitHub's checkout does."""
+        for cmd in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "work"]):
+            subprocess.run(["git", *cmd], cwd=self.root, check=True, capture_output=True)
         return pre_ready.refusal(ReadyAsksIt.S(self.root), {"branch": "task/x", "title": "Fix it"}, self.root)
 
     def test_a_ceiling_above_main_s_refuses_with_the_check_s_own_words(self):
@@ -302,7 +319,7 @@ class TheListsWords(Scratch):
 
 
 class Merged(Scratch):
-    """GitHub checks a pull request merged with its base: so does `--merged`, in a scratch copy."""
+    """GitHub checks a pull request as a clean checkout of it merged with its base: so does `--merged`."""
 
     def git(self, *args):
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=self.root, check=True,
@@ -323,27 +340,75 @@ class Merged(Scratch):
         self.commit("theirs.txt")
         self.git("checkout", "-q", "task")
 
+    def files(self, path):
+        return sorted(f for f in os.listdir(path) if f.endswith(".txt"))
+
     def test_a_branch_behind_its_base_is_checked_with_the_base_in_it_and_left_as_it_was(self):
-        path = LIST.merged(self.root, "main")
-        self.assertEqual(sorted(f for f in os.listdir(path) if f.endswith(".txt")), ["base.txt", "mine.txt", "theirs.txt"])
-        self.assertEqual(sorted(f for f in os.listdir(self.root) if f.endswith(".txt")), ["base.txt", "mine.txt"])
+        path, why = LIST.snapshot(self.root, "main")
+        self.assertEqual((self.files(path), why), (["base.txt", "mine.txt", "theirs.txt"], None))
+        self.assertEqual(self.files(self.root), ["base.txt", "mine.txt"])
         LIST.drop(self.root, path)
         self.assertFalse(os.path.exists(path))
         self.assertNotIn("pre-ready-", self.git("worktree", "list"))
 
-    def test_nothing_to_merge_when_the_base_is_in_it_already_or_is_no_commit_here(self):
-        self.git("merge", "-q", "--no-edit", "main")
-        self.assertIsNone(LIST.merged(self.root, "main"))
-        for base in (None, "", "0" * 40, "no-such-ref"):
-            self.assertIsNone(LIST.merged(self.root, base))
+    def test_only_what_is_committed_is_in_it_as_on_github(self):
+        put(self.root, "untracked.txt", "x\n")
+        for base in ("main", None, "", "0" * 40):
+            path, _ = LIST.snapshot(self.root, base)
+            self.assertEqual(self.files(path)[:2], ["base.txt", "mine.txt"])
+            self.assertNotIn("untracked.txt", self.files(path))
+            self.assertEqual("theirs.txt" in self.files(path), base == "main")
+            LIST.drop(self.root, path)
 
-    def test_a_conflict_leaves_the_branch_as_it_is_and_no_scratch_copy(self):
+    def test_a_base_in_it_already_is_not_merged_again(self):
+        self.git("merge", "-q", "--no-edit", "main")
+        head = self.git("rev-parse", "HEAD")
+        path, _ = LIST.snapshot(self.root, "main")
+        self.assertEqual(subprocess.run(["git", "rev-parse", "HEAD"], cwd=path, capture_output=True, text=True).stdout, head)
+        LIST.drop(self.root, path)
+
+    def test_what_cannot_be_made_is_said_and_leaves_no_scratch_copy(self):
         self.git("checkout", "-q", "main")
         self.commit("clash.txt", "theirs\n")
         self.git("checkout", "-q", "task")
         self.commit("clash.txt", "mine\n")
-        self.assertIsNone(LIST.merged(self.root, "main"))
+        for base in ("main", "no-such-ref"):
+            path, why = LIST.snapshot(self.root, base)
+            self.assertIsNone(path)
+            self.assertTrue(why.startswith("git "), why)
         self.assertNotIn("pre-ready-", self.git("worktree", "list"))
+
+    def run_merged(self, base):
+        import contextlib
+        import io
+        from unittest import mock
+        out = io.StringIO()
+        with mock.patch.object(LIST, "ROOT", self.root), contextlib.redirect_stdout(out):
+            code = LIST.main(["--merged", "--base", base])
+        return code, out.getvalue()
+
+    def test_the_merged_trees_own_list_runs_in_a_clean_copy_and_says_which_tree_it_was(self):
+        """The base changed the list (its first-screen command, say): ready runs the base's, not the branch's old one."""
+        self.git("checkout", "-q", "main")
+        put(self.root, pre_ready.FILE, "#!/bin/sh\necho \"the base's list sees $(ls *.txt | tr '\\n' ' ')\"\nexit 3\n", 0o755)
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "its list")
+        self.git("checkout", "-q", "task")
+        put(self.root, pre_ready.FILE, "#!/bin/sh\nexit 0\n", 0o755)
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "the branch's list")
+        self.git("checkout", "-q", "main", "--", pre_ready.FILE)   # the one list, as the base has it, for the merge to meet
+        self.git("commit", "-q", "-m", "take the base's list")
+        put(self.root, "untracked.txt", "x\n")
+        code, out = self.run_merged("main")
+        self.assertEqual(code, 3)
+        self.assertIn("the base's list sees base.txt mine.txt theirs.txt", out)
+        self.assertEqual(out.strip().splitlines()[-1], "(checked on this branch merged with main, in a clean copy, as GitHub does)")
+
+    def test_a_tree_that_cannot_be_made_is_a_refusal_not_a_pass(self):
+        code, out = self.run_merged("no-such-ref")
+        self.assertEqual(code, 1)
+        self.assertIn("couldn't make the merged tree", out)
 
 
 class ReadyCommand(unittest.TestCase):
@@ -430,7 +495,7 @@ class ReadyCommand(unittest.TestCase):
         self.commit(wt, {"service/mine.ts": "export const m = 1\n" * 6})   # 9 lines of 10: passes alone
         self.commit(repo, {"service/theirs.ts": "export const t = 1\n" * 6})
         self.git(repo, "push", "-q", "origin", "main")
-        self.refused(wt, "Above the ceiling by", "merged in, as GitHub does")
+        self.refused(wt, "Above the ceiling by", "in a clean copy, as GitHub does")
 
     def test_a_branch_under_every_check_is_handed_in(self):
         wt = self.task(self.repo())
@@ -438,6 +503,13 @@ class ReadyCommand(unittest.TestCase):
         r = self.ready(wt)
         self.assertEqual(r["code"], 0, r["err"])
         self.assertTrue(self.on_remote(self.th.tasks()[0]["branch"]) or self.th.tasks()[0]["state"] == "done", r["out"])
+
+    def test_an_untracked_file_is_no_part_of_what_github_checks(self):
+        wt = self.task(self.repo())
+        self.commit(wt, {"service/b.ts": "export const b = 1\n" * 2})
+        put(wt, "service/scratch.ts", "".join(f"export const v{i} = {i}\n" for i in range(40)))   # never committed
+        r = self.ready(wt)
+        self.assertEqual(r["code"], 0, r["out"] + r["err"])
 
     def test_a_repo_without_a_list_is_handed_in_as_before(self):
         wt = self.task(self.repo(with_list=False))
