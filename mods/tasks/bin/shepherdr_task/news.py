@@ -732,16 +732,6 @@ TYPING_KEEP_MS = 5 * 60000     # unsent words untouched this long hold nothing a
 # The person's last message to an agent: the web chat labels its task worker's terminal shepherdr.said=<ms> as it
 # sends (service/actions.ts saidTo; dmalis/shepherdr#741: their message carries a stopped task's review wake on).
 SAID = "shepherdr.said"
-CHATTING_MS = 5 * 60000        # a message this recent: the person is chatting with it
-
-
-def chatting(k):
-    """Whether the person wrote to this agent (k: its hc get) in the last CHATTING_MS."""
-    try:
-        at = int(((k or {}).get("labels") or {}).get(SAID) or 0)
-    except ValueError:
-        return False
-    return bool(at) and now() - at < CHATTING_MS
 HELD = os.path.join(STORE, ".held.json")  # {address: [{text, how, at}]}: held_pass sends them
 ESCAPES = re.compile(r"\x1b(?:\[([0-9;:?<=>!]*)[ -/]*([@-~])|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\|[()*+][0-9A-Za-z]|.)"
                      r"|[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]|[\r\n]|[^\x1b\x00-\x1f\x7f]+", re.S)

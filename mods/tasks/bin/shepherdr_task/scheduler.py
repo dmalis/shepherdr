@@ -118,18 +118,13 @@ def real_entry(path):
         return False
 
 
-def scheduler_argv(argv, program=None):
-    """Whether argv is the shepherdr-task scheduler's own command line: `<python> <shepherdr-task> scheduler`, exactly
-    what `ensure_scheduler` starts and the scheduler re-execs itself as. Not any process that has the word `scheduler`
-    among its arguments (a shell's $0, a python script's argument, an editor), and whose script is the real entry
-    point (real_entry), not another file with its name. `program` is the process's executable where the command line was
-    flattened (ps), whose words can't be told apart exactly: its tail is then checked, the script being what lies
-    between the interpreter and `scheduler`."""
-    return bool(script_of(argv, program))
-
-
 def script_of(argv, program=None):
-    """The script of a scheduler command line (see scheduler_argv), or None when argv isn't one. Only an absolute
+    """The script of the shepherdr-task scheduler's own command line, or None when argv isn't one. That line is
+    `<python> <shepherdr-task> scheduler`, exactly what `ensure_scheduler` starts and the scheduler re-execs itself as.
+    Not any process that has the word `scheduler` among its arguments (a shell's $0, a python script's argument, an
+    editor), and whose script is the real entry point (real_entry), not another file with its name. `program` is the
+    process's executable where the command line was flattened (ps), whose words can't be told apart exactly: its tail
+    is then checked, the script being what lies between the interpreter and `scheduler`. Only an absolute
     path counts: what `ensure_scheduler` starts and the scheduler re-execs itself as always is one. A relative one is
     never accepted: resolving it needs the process's folder, which can change after it started (a chdir, a symlink
     moved), ps flattens spaces on macOS, and lsof, the macOS way to read the folder, can time out and look dead. It is
@@ -154,7 +149,7 @@ def same_file(a, b):
 
 def alive(pid, since=None, budget=10, entry=None):
     """Whether pid is a running shepherdr-task scheduler: its command line is `<python> <shepherdr-task> scheduler`
-    (scheduler_argv; read exactly from /proc where there is one, else from ps, whole: without -ww Linux's ps cuts it at
+    (script_of; read exactly from /proc where there is one, else from ps, whole: without -ww Linux's ps cuts it at
     the terminal's width), and, when `since` (the epoch second its record was written) is given, it began no later than
     that (to the second ps says, or to 1/100 s from /proc): a scheduler writes its record just after it starts, so a
     process begun after it is another one that took the pid. A process that isn't a scheduler, or a pid reused by one, never passes. `budget`: the seconds all of its

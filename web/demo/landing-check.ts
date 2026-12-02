@@ -25,9 +25,6 @@
 //   bun run build && bun web/demo/landing-check.ts
 import { chromium, type Browser, type Page } from 'playwright-core'
 import { chrome } from './tap-check.ts'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 
 async function startDemo() {
   const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() })
@@ -150,14 +147,26 @@ async function recover(browser: Browser, url: string, kase: (typeof CASES)[numbe
 }
 
 /** #883's follow-up: the real take-back (shepherdr-task alert --settled, as service/actions.ts task-land runs it) on
- *  scratch task lists holding the landing question (landing-lists.py): SHOP-21's, and SHOP-15's twin in a second list */
-function realLists() {
-  const dir = mkdtempSync(join(tmpdir(), 'landing-lists-')), helper = new URL('./landing-lists.py', import.meta.url).pathname
-  const py = (...a: string[]) => Bun.spawnSync(['python3', helper, ...a, dir], { stderr: 'inherit' }).stdout.toString()
-  const lead = JSON.parse(py('setup')).lead as string
-  const env = { HOME: process.env.HOME ?? dir, PATH: process.env.PATH ?? '/usr/bin:/bin', SHEPHERDR_TASK_STORE: join(dir, 'tasks'),
-    SHEPHERDR_TASK_SETTINGS: join(dir, 'settings.json'), SHEPHERDR_NO_MIGRATE: '1', HC_SESSION: 'landing-check', SHEPHERDR_SESSION: 'landing-check',
-    SHEPHERDR_TASK_THROWAWAY: '1', XDG_RUNTIME_DIR: dir, TMPDIR: dir }
+ *  real task lists holding the landing question: SHOP-21's, and SHOP-15's twin in a second list. They live in one
+ *  landing-lists.py for the step, a throwaway Shepherdr of the test harness's; shepherdr-task runs in its environment
+ *  alone, never the caller's, and `done()` ends it, a lock it holds with it, whatever the step's end */
+async function realLists() {
+  const helper = Bun.spawn(['python3', new URL('./landing-lists.py', import.meta.url).pathname],
+    { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: process.env.HOME ?? '/' } })
+  const out = helper.stdout.getReader(), text = new TextDecoder()
+  let buf = ''
+  const line = async () => {
+    for (let at = buf.indexOf('\n'); ; at = buf.indexOf('\n')) {
+      if (at >= 0) { const one = buf.slice(0, at); buf = buf.slice(at + 1); return one }
+      const { value, done } = await out.read()
+      if (done) throw new Error('landing-lists.py ended')
+      buf += text.decode(value, { stream: true })
+    }
+  }
+  const ask = (cmd: string) => { helper.stdin.write(`${cmd}\n`); helper.stdin.flush(); return line() }
+  const done = async () => { helper.stdin.end(); await Promise.race([helper.exited, Bun.sleep(10_000)]); helper.kill() }
+  let lead = '', env: Record<string, string> = {}
+  try { ({ lead, env } = JSON.parse(await line())) } catch (e) { await done(); throw e }
   return {
     /** the take-back, answered as the service answers the page: its error said after "Answered, but its question is still up" */
     async back(): Promise<Record<string, unknown>> {
@@ -169,29 +178,29 @@ function realLists() {
       return { ok: false, error: `Answered, but its question is still up: ${said}` }
     },
     /** what the lists hold now: each task's wait */
-    read: () => JSON.parse(py('read')) as Record<'SHOP-21' | 'SHOP-15', { up?: { settled?: number } }>,
+    read: async () => JSON.parse(await ask('read')) as Record<'SHOP-21' | 'SHOP-15', { up?: { settled?: number } }>,
     /** another writer on SHOP-15's list: its lock held until let go */
     async lock() {
-      const p = Bun.spawn(['python3', helper, 'lock', dir], { stdin: 'pipe', stdout: 'pipe' })
-      await p.stdout.getReader().read()
-      return async () => { p.stdin.end(); await p.exited }
+      await ask('lock')
+      return async () => { await ask('unlock') }
     },
-    done: () => rmSync(dir, { recursive: true, force: true }),
+    done,
   }
 }
 
 /** #883's follow-up, ?case=landinggroup: SHOP-15, at its own prompt, holds the question too, in a list that is busy on
  *  the take-back. Every read after Merge is what the real take-back left: the row keeps the saved pick and Retry (the
- *  lead is never touched while a sibling's list is busy); Retry takes it back; SHOP-15's prompt stays, and once that
- *  prompt is answered the row stays gone only if the real take-back reached SHOP-15 too */
+ *  lead is never touched while a sibling's list is busy); Retry takes it back, SHOP-15's saved record too (the row alone
+ *  can't tell: it goes once SHOP-15 is off its prompt either way); SHOP-15's prompt stays, and once it is answered the
+ *  row stays gone */
 async function group(browser: Browser, url: string, kase: (typeof CASES)[number], phone: boolean): Promise<string[]> {
-  const bad: string[] = [], lists = realLists()
+  const bad: string[] = [], lists = await realLists()
   try {
     const { ctx, page, row, sent, at } = await opened(browser, url, kase, phone)
     const prompt = page.locator('.banner', { hasText: 'Bigger checkout button on phones' })
     // the next read, from the lists as the take-back left them (the answer itself saved: its typed ask answered, Merge kept)
     const fromLists = async () => {
-      const w = lists.read()
+      const w = await lists.read()
       await reread(url, { typedAsk: null, landed: { wait: WAIT, how: 'merge' }, wait: w['SHOP-21'] })
       await reread(url, { wait: w['SHOP-15'] }, 'SHOP-15')
       return w
@@ -207,10 +216,11 @@ async function group(browser: Browser, url: string, kase: (typeof CASES)[number]
     await row.getByText('“Merge” is saved, but its question wasn’t taken back.').waitFor({ timeout: 5000 })
     await row.getByRole('button', { name: 'Retry', exact: true }).click()
     await sentN(page, sent, 2)
-    for (let i = 0; i < 100 && !lists.read()['SHOP-21'].up?.settled; i++) await page.waitForTimeout(50)
+    for (let i = 0; i < 100 && !(await lists.read())['SHOP-21'].up?.settled; i++) await page.waitForTimeout(50)
     const want = [MERGE, { ...MERGE, again: true }]
     if (JSON.stringify(sent) !== JSON.stringify(want)) bad.push(`it sent ${JSON.stringify(sent)}, not ${JSON.stringify(want)}`)
     const after = await fromLists()
+    if (!after['SHOP-15'].up?.settled) bad.push('the take-back left SHOP-15 holding the question')
     if (!(await gone(page, kase))) bad.push('the row stayed after its question was taken back')
     if (!(await prompt.count())) bad.push("SHOP-15's prompt went with it")
     // SHOP-15's prompt answered: it works again, its wait (as the take-back left it) open again: the row stays gone
@@ -221,7 +231,7 @@ async function group(browser: Browser, url: string, kase: (typeof CASES)[number]
     if (await prompt.count()) bad.push("SHOP-15's prompt didn't clear")
     if (!(await gone(page, kase))) bad.push('the row came back once SHOP-15 was off its prompt')
     await ctx.close()
-  } finally { lists.done() }
+  } finally { await lists.done() }
   return bad
 }
 
