@@ -653,9 +653,10 @@ def scheduler_now(path):
     return tasks_module("scheduler").record(path)
 
 
-def scheduler_alive(pid):
-    """Whether pid is a running shepherdr-task scheduler (shepherdr-task's scheduler.alive)."""
-    return tasks_module("scheduler").alive(pid)
+def scheduler_alive(pid, since=None):
+    """Whether pid is a running shepherdr-task scheduler (shepherdr-task's scheduler.alive: its own command line, and
+    begun no later than `since`, the second its record was written), never any process with `scheduler` in its words."""
+    return tasks_module("scheduler").alive(pid, since)
 
 
 def scheduler_line(s, since=None, sleep=time.sleep):

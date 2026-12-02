@@ -212,7 +212,10 @@ def scheduler(root, env=None, home=None, wait=45, poll=1.0, deadline=None):
     from . import scheduler as tasks_scheduler
     end = time.monotonic() + left(deadline, wait)
     while True:
-        rec = tasks_scheduler.record(rec_path)   # the one check, Stable's install health's too
+        look = left(deadline, 10)               # the last look gets what is left of the caller's time, never more
+        if deadline is not None and look <= 0:
+            return False, "its scheduler wasn't checked: the status check's time ran out"
+        rec = tasks_scheduler.record(rec_path, look)   # the one check, Stable's install health's too
         alive = rec["alive"]
         if alive and rec["hash"] == want["hash"]:
             return True, "its scheduler is running the release's code"

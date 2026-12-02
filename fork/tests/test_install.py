@@ -16,6 +16,7 @@ import json  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
 import shutil  # noqa: E402
+import signal  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import time  # noqa: E402
@@ -23,6 +24,7 @@ import unittest  # noqa: E402
 from unittest import mock  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_scheduler  # noqa: E402  (test/)
 from installworld import World, git, store_key  # noqa: E402
 from sync import gate, install, public, state  # noqa: E402
 from sync.state import Refused  # noqa: E402
@@ -1641,16 +1643,85 @@ class FakeTime:
 
 
 def a_scheduler(test):
-    """A running process that looks like shepherdr-task's scheduler to `ps` (its words end in `scheduler`)."""
-    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)", "scheduler"])
-    test.addCleanup(lambda: (p.kill(), p.wait()))
-    return p
+    """A running process with shepherdr-task's scheduler's own command line: `<python> <…/shepherdr-task> scheduler`."""
+    return fake_scheduler.start(test)
 
 
 def an_ended_process():
     p = subprocess.Popen([sys.executable, "-c", "pass"])
     p.wait()
     return p.pid
+
+
+def tasks_scheduler():
+    return install.tasks_module("scheduler")
+
+
+class WhichProcessIsTheScheduler(unittest.TestCase):
+    """install.scheduler_alive (shepherdr-task's scheduler.alive, which Stable's health and Insiders' ask): a process
+    is the scheduler only by its own command line, `<python> <shepherdr-task> scheduler`, and, with the second its
+    record was written, only if it began no later. Not by `scheduler` among its words (dmalis/shepherdr#848)."""
+
+    def spawn(self, argv):
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True)   # its group ends with it
+        self.addCleanup(lambda: (os.killpg(p.pid, signal.SIGKILL), p.wait()))
+        return p
+
+    def entry(self, name="shepherdr-task"):
+        folder = tempfile.mkdtemp(prefix="entry-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, name)
+        with open(path, "w") as f:
+            f.write("import time\ntime.sleep(600)\n")
+        return path
+
+    def test_the_real_command_line_passes(self):
+        p = a_scheduler(self)
+        self.assertTrue(install.scheduler_alive(p.pid))
+
+    def test_a_process_with_scheduler_among_its_words_doesnt(self):
+        sleeper = "import time; time.sleep(600)"
+        unrelated = [
+            [sys.executable, "-c", sleeper, "scheduler"],                        # the reported case
+            [sys.executable, self.entry("cron-helper"), "scheduler"],            # another script
+            [sys.executable, self.entry(), "scheduler", "--once"],               # the entry, but not the running scheduler
+            [sys.executable, self.entry(), "status", "scheduler"],               # another command of the entry
+            [sys.executable, "-c", sleeper, "shepherdr-task", "scheduler"],      # a script's arguments that look like it
+            ["sh", "-c", "sleep 600", "shepherdr-task", "scheduler"],            # a shell's $0
+            ["sleep", "600"],
+        ]
+        for argv in unrelated:
+            with self.subTest(argv=argv[1:]):
+                self.assertFalse(install.scheduler_alive(self.spawn(argv).pid))
+
+    def test_the_same_holds_where_only_ps_has_the_command_line(self):
+        """macOS has no /proc: ps's flattened words are read by their tail and the process's own program."""
+        with mock.patch.object(tasks_scheduler(), "_proc_argv", lambda pid: None):
+            self.assertTrue(install.scheduler_alive(a_scheduler(self).pid))
+            self.assertFalse(install.scheduler_alive(self.spawn([sys.executable, "-c", "import time; time.sleep(600)", "scheduler"]).pid))
+            self.assertFalse(install.scheduler_alive(self.spawn(
+                [sys.executable, "-c", "import time; time.sleep(600)", "shepherdr-task", "scheduler"]).pid))
+            self.assertFalse(install.scheduler_alive(self.spawn(
+                ["sh", "-c", "sleep 600", "shepherdr-task", "scheduler"]).pid))
+
+    def test_a_pid_taken_after_the_record_was_written_isnt_the_scheduler(self):
+        p = a_scheduler(self)
+        wrote = time.time()
+        self.assertTrue(install.scheduler_alive(p.pid, wrote))
+        self.assertFalse(install.scheduler_alive(p.pid, wrote - 600))   # began long after that record: a reused pid
+
+    def test_the_record_ties_its_pid_to_the_process(self):
+        """record(): a scheduler's own file passes; the same file when the pid now belongs to a process begun later
+        (here its mtime is made old) does not."""
+        p = a_scheduler(self)
+        path = os.path.join(tempfile.mkdtemp(prefix="rec-"), ".scheduler.json")
+        self.addCleanup(shutil.rmtree, os.path.dirname(path), True)
+        with open(path, "w") as f:
+            json.dump({"pid": p.pid, "hash": "h"}, f)
+        self.assertTrue(install.scheduler_now(path)["alive"])
+        old = time.time() - 3600
+        os.utime(path, (old, old))
+        self.assertFalse(install.scheduler_now(path)["alive"])
 
 
 class BusyScheduler(unittest.TestCase):
@@ -1732,10 +1803,18 @@ class BusyScheduler(unittest.TestCase):
         self.assertEqual(install.step_words("scheduler", why), "scheduler: ended after re-execing")
 
     def test_a_long_command_line_on_a_narrow_terminal_is_read_whole(self):
-        """Linux's ps cuts `command` at $COLUMNS without -ww: the last word, `scheduler`, must still be read."""
-        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)", "x" * 300, "scheduler"])
+        """Where /proc has no command line (macOS) ps gives it, and Linux's ps cuts it at $COLUMNS without -ww: the
+        last word, `scheduler`, must still be read."""
+        sched = tasks_scheduler()
+        deep = os.path.join(tempfile.mkdtemp(prefix="deep-"), "d" * 150, "e" * 150)
+        self.addCleanup(shutil.rmtree, os.path.dirname(os.path.dirname(deep)), True)
+        os.makedirs(deep)
+        entry = os.path.join(deep, "shepherdr-task")
+        with open(entry, "w") as f:
+            f.write("import time\ntime.sleep(600)\n")
+        p = subprocess.Popen([sys.executable, entry, "scheduler"])
         self.addCleanup(lambda: (p.kill(), p.wait()))
-        with mock.patch.dict(os.environ, {"COLUMNS": "80"}):
+        with mock.patch.dict(os.environ, {"COLUMNS": "80"}), mock.patch.object(sched, "_proc_argv", lambda pid: None):
             self.assertTrue(install.scheduler_alive(p.pid))
 
     def test_an_exit_late_in_the_wait_never_passes_the_ceiling(self):
@@ -2025,7 +2104,7 @@ class OneSchedulerCheck(unittest.TestCase):
         sched = install.tasks_module("scheduler")
         seen = {"hash": "h", "pid": 7, "mtime": None, "alive": True}
         with mock.patch.object(sched, "record", lambda p: dict(seen, path=p)), \
-                mock.patch.object(sched, "alive", lambda pid: pid == 7):
+                mock.patch.object(sched, "alive", lambda pid, since=None: pid == 7):
             self.assertEqual(install.scheduler_now("/x/.scheduler.json"), dict(seen, path="/x/.scheduler.json"))
             self.assertTrue(install.scheduler_alive(7))
             self.assertFalse(install.scheduler_alive(8))

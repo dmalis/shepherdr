@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 from .base import bundle, ENTRY, hc_json, HOME, run, SESSION
 from .store import read_list, store_files
@@ -17,11 +18,12 @@ def script_hash():
 SCHEDULER = "shepherdr-automations"
 
 
-def record(path):
+def record(path, budget=10):
     """What the scheduler's .scheduler.json says ({"hash", "pid", "mtime"}; empty when it can't be read), and
     whether that pid is a running scheduler ("alive"). shepherdr-task's scheduler writes the file once as it starts,
     so a re-exec (os.execv: the same pid) rewrites it and nothing else does. The one check of a running scheduler:
-    Stable's install health (fork/sync install.scheduler_line) and a channel's (channel_core.scheduler) both ask it."""
+    Stable's install health (fork/sync install.scheduler_line) and a channel's (channel_core.scheduler) both ask it.
+    `budget`: the seconds its look at the process may take, for a caller with a time limit of its own."""
     try:
         with open(path, encoding="utf-8") as f:
             rec = json.load(f)
@@ -30,21 +32,90 @@ def record(path):
         rec, mtime = {}, None
     rec = rec if isinstance(rec, dict) else {}
     pid = rec.get("pid")
-    return {"hash": rec.get("hash"), "pid": pid, "mtime": mtime, "alive": alive(pid)}
+    return {"hash": rec.get("hash"), "pid": pid, "mtime": mtime, "alive": alive(pid, mtime, budget)}
 
 
-def alive(pid):
-    """Whether pid is a running shepherdr-task scheduler: its command line's words hold `scheduler` (it runs as
-    `<python> <shepherdr-task> scheduler`). `ps -ww -o command= -p` reads it whole on Linux and macOS (without -ww,
-    Linux's ps cuts it at the terminal's or $COLUMNS's width, and the last word goes first)."""
+ENTRY_NAME = "shepherdr-task"
+START_SLACK_S = 5   # a process's start is read to the second, and the scheduler writes its record just after it starts
+
+
+def _etime_seconds(text):
+    """ps's elapsed time `[[dd-]hh:]mm:ss` in seconds, or None."""
+    days, _, rest = text.strip().rpartition("-")
+    try:
+        parts = [int(x) for x in rest.split(":")]
+        if not 1 <= len(parts) <= 3 or days and not days.isdigit():
+            return None
+        secs = 0
+        for x in parts:
+            secs = secs * 60 + x
+        return secs + (int(days) * 86400 if days else 0)
+    except ValueError:
+        return None
+
+
+def _ps(pid, field, timeout=10):
+    if timeout <= 0:
+        return None
+    try:
+        r = subprocess.run(["ps", "-ww", "-o", f"{field}=", "-p", str(pid)], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+
+
+def _proc_argv(pid):
+    """The process's own argument list, word for word, where /proc has it (Linux); else None."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return [w.decode("utf-8", "replace") for w in f.read().split(b"\0") if w]
+    except OSError:
+        return None
+
+
+def scheduler_argv(argv, program=None):
+    """Whether argv is the shepherdr-task scheduler's own command line: `<python> <shepherdr-task> scheduler`, exactly
+    what `ensure_scheduler` starts and the scheduler re-execs itself as. Not any process that has the word `scheduler`
+    among its arguments (a shell's $0, a python script's argument, an editor). `program` is the process's executable
+    where the command line was flattened (ps), whose words can't be told apart exactly: its tail is then checked."""
+    if not argv:
+        return False
+    if program is None:
+        exact = len(argv) == 3 and os.path.basename(argv[0]).lower().startswith("python")
+        return exact and os.path.basename(argv[1]) == ENTRY_NAME and argv[2] == "scheduler"
+    return (os.path.basename(program).lower().startswith("python") and len(argv) >= 3 and
+            os.path.basename(argv[-2]) == ENTRY_NAME and argv[-1] == "scheduler" and not set(argv[:-2]) & {"-c", "-m"})
+
+
+def alive(pid, since=None, budget=10):
+    """Whether pid is a running shepherdr-task scheduler: its command line is `<python> <shepherdr-task> scheduler`
+    (scheduler_argv; read exactly from /proc where there is one, else from ps, whole: without -ww Linux's ps cuts it at
+    the terminal's width), and, when `since` (the epoch second its record was written) is given, it began no later than
+    that: a scheduler writes its record just after it starts, so a process begun after it is another one that took the
+    pid. A process that isn't a scheduler, or a pid reused by one, never passes. `budget`: the seconds all of its
+    ps calls together may take (a caller with a deadline of its own gives what is left of it); one cut short says no."""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return False
-    try:
-        r = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
+    end = time.monotonic() + budget
+
+    def ps(field):
+        return _ps(pid, field, min(10, end - time.monotonic()))
+    program = ps("comm")
+    if not program:
         return False
-    return r.returncode == 0 and "scheduler" in r.stdout.split()
+    argv = _proc_argv(pid)
+    if argv is None:
+        argv = (ps("command") or "").split()
+    else:
+        program = None
+    if not scheduler_argv(argv, program):
+        return False
+    if since is not None:
+        age = _etime_seconds(ps("etime") or "")
+        if age is None or time.time() - age > since + START_SLACK_S:
+            return False
+    return True
 
 
 def ensure_scheduler(quiet=False, want=False):

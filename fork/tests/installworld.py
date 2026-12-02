@@ -27,6 +27,8 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(ROOT, "fork"))
+sys.path.insert(0, os.path.join(ROOT, "test"))
+import fake_scheduler  # noqa: E402  (test/: a running stand-in with the real scheduler's command line)
 from sync import install, state  # noqa: E402
 
 SYNC = os.path.join(ROOT, "fork", "bin", "sync")
@@ -255,9 +257,8 @@ class World(unittest.TestCase):
             os.chmod(os.path.join(d, name), 0o755)
         self.iw = os.path.join(self.tmp, "iw.json")
         self.log = os.path.join(self.tmp, "iw.log")
-        # the scheduler: a running process `ps` takes for one (its last word is `scheduler`), named in .scheduler.json
-        self.sched = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)", "scheduler"])
-        self.addCleanup(lambda: (self.sched.kill(), self.sched.wait()))
+        # the scheduler: a running process with its command line's shape, named in .scheduler.json
+        self.sched = fake_scheduler.start(self)
         self.cfg = {"root": self.root, "folder": self.folder, "store": self.store, "log": self.log,
                     "sched_pid": self.sched.pid,
                     "tasks": {self.RUN: {"state": "running", "automation": 7}}, "autos": {"7": {"may_update": True}},
