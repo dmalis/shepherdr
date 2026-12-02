@@ -13,14 +13,16 @@ A core never takes a live session's name (dmalis/shepherdr#899): herdr-core's so
 and, under `shepherdr` or `shepherdr-insiders`, holds the live session's name after its throwaway HOME is gone. Three
 layers: the run's XDG_RUNTIME_DIR is a folder of its own (every program a test starts inherits it); a test that starts
 hc or herdr-core for a live session in the real runtime folder fails at once (the audit hook below); and after every
-test, a herdr-core that appeared during it, on a live session in the real runtime folder, fails that test and is
-stopped (a grandchild the hook can't see: the installer's, a scheduler's)."""
+test, a herdr-core that appeared during it, on a live session in the real runtime folder, fails that test and is named
+(a grandchild the hook can't see: the installer's, a scheduler's). Nothing here ends a process by its pid: at the run's
+end each core still listening in the run's own runtime folder is asked to stop through its own socket (`hc server stop`
+with that folder), and one that still answers is reported and fails the run."""
 import atexit
 import os
 import pwd
 import re
 import shutil
-import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -243,130 +245,61 @@ def leaked_cores(before):
         home = env.get("HOME", "")
         if session in LIVE_SESSIONS and in_real_runtime(env.get("XDG_RUNTIME_DIR")) \
                 and os.path.realpath(home or "/nonexistent") != REAL and _ours(pid, env):
-            out.append({"pid": pid, "session": session, "home": home, "command": cmd, "start": _start(pid)})
+            out.append({"pid": pid, "session": session, "home": home, "command": cmd})
     return out
 
 
-def _start(pid):
-    """When a process started (its start time in /proc, field 22): with its pid, who it is. None where unreadable."""
+STOP_WAIT = 10.0   # seconds a core gets to go after its `server stop`
+
+
+def run_sockets(runtime):
+    """The sockets in the run's own runtime folder: [(path, session)]; session is None for a holder's socket (it goes
+    with its core)."""
+    d = os.path.join(runtime, "herdr-core")
     try:
-        with open(f"/proc/{pid}/stat") as f:
-            return f.read().rsplit(")", 1)[1].split()[19]
-    except (OSError, IndexError):
-        return None
+        names = sorted(os.listdir(d))
+    except OSError:
+        return []
+    return [(os.path.join(d, n), None if ".holder." in n else n[:-len(".sock")]) for n in names if n.endswith(".sock")]
 
 
-def _is_core(argv):
-    import throwaway
-    return bool(argv) and (os.path.basename(argv[0]) == "herdr-core" or throwaway.is_core(argv))
-
-
-def _linux_run_cores(runtime):
-    out = {}
-    entry = f"XDG_RUNTIME_DIR={runtime}".encode()
-    for pid in sorted(pids() or ()):
-        if pid == os.getpid():
-            continue
-        try:
-            with open(f"/proc/{pid}/comm") as f:
-                comm = f.read().strip()
-            with open(f"/proc/{pid}/cmdline", "rb") as f:
-                argv = [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
-            if comm != "herdr-core" and not _is_core(argv):
-                continue
-            with open(f"/proc/{pid}/environ", "rb") as f:
-                env = f.read().split(b"\0")
-        except OSError:
-            continue
-        start = _start(pid)
-        if entry in env and start:   # the process's own environment entry, equal to the run's folder
-            out[pid] = start
-    return out
-
-
-def parse_mac_cores(text, runtime):
-    """`ps -axwwE -o pid= -o lstart= -o command=` -> {pid: start} of the herdr-core executables whose command is
-    followed by the environment word XDG_RUNTIME_DIR=<runtime>. A line is: pid, the five words of lstart, the command's
-    words, the environment's words. Any other process (one that only has the run's path as an argument) is not a core
-    and never matches; a folder with whitespace in it can't be told from the next word, so nothing matches."""
-    if not runtime or any(c.isspace() for c in runtime):
-        return {}
-    word, out = f"XDG_RUNTIME_DIR={runtime}", {}
-    for line in text.splitlines():
-        words = line.split()
-        if len(words) < 8 or not words[0].isdigit():
-            continue
-        rest = words[6:]
-        if _is_core(rest) and word in rest[1:]:
-            out[int(words[0])] = " ".join(words[1:6])
-    return out
-
-
-def run_cores(runtime):
-    """{pid: start} of the herdr-core processes whose own XDG_RUNTIME_DIR is exactly this run's runtime folder
-    (Linux: /proc; macOS: ps -E). Never the real runtime folder: a live session's core is nobody's to stop here."""
-    if not runtime or in_real_runtime(runtime):
-        return {}
-    if os.path.isdir("/proc/self"):
-        return _linux_run_cores(runtime)
+def answers(path):
+    """Whether something listens on the unix socket."""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(2)
     try:
-        r = subprocess.run(["ps", "-axwwE", "-o", "pid=", "-o", "lstart=", "-o", "command="],
-                           capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.SubprocessError):
-        return {}
-    return {p: s for p, s in parse_mac_cores(r.stdout, runtime).items() if p != os.getpid()}
+        s.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
 
 
 def stop_run_cores(runtime):
-    """At the run's end: the herdr-core processes still running with this run's own runtime folder (a core a test
-    started and didn't stop, and its holder) are stopped before the folder goes. Before each signal the same pid is
-    looked up again: the same start time and still this run's runtime folder, or no signal.
-    -> (their pids, those still running)."""
-    found = [{"pid": p, "start": s} for p, s in sorted(run_cores(runtime).items())]
-    left = stop_cores(found, lambda c: run_cores(runtime).get(c["pid"]) == c["start"])
-    return [c["pid"] for c in found], left
-
-
-def _gone(pid):
-    """Not running any more. A child of this process that has ended is reaped first: kill(pid, 0) still succeeds for
-    a zombie."""
-    try:
-        if os.waitpid(pid, os.WNOHANG)[0] == pid:
-            return True
-    except OSError:
-        pass   # not our child
-    return not _alive(pid)
-
-
-def stop_cores(found, same):
-    """Ends what was found, by pid (SIGTERM, then SIGKILL). Before every signal `same(c)` says whether the pid is still
-    the process that was found (same start time, still ours): if not, no signal, the pid may be another process's now.
-    -> the pids still running, and still the same, afterwards."""
-    def over(c):
-        return _gone(c["pid"]) or not same(c)
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        for c in found:
-            if not over(c) and same(c):
-                try:
-                    os.kill(c["pid"], sig)
-                except OSError:
-                    pass
-        for _ in range(40):
-            if all(over(c) for c in found):
-                return []
-            time.sleep(0.05)
-    return [c["pid"] for c in found if not over(c)]
-
-
-def _leak_same(c):
-    """Still the core leaked_cores found: the same start time, and still a core of this run on a live session in the
-    real runtime folder."""
-    got = _proc(c["pid"])
-    if not got or _start(c["pid"]) != c["start"]:
-        return False
-    env = got[1]
-    return (env.get("HC_SESSION") or "default") in LIVE_SESSIONS and in_real_runtime(env.get("XDG_RUNTIME_DIR")) \
-        and _ours(c["pid"], env)
+    """At the run's end: each core that still listens in this run's own runtime folder is asked to stop through its own
+    socket (`hc server stop` with that runtime folder and its session), and given STOP_WAIT seconds to go. Nothing is
+    looked up or signalled by pid: a socket outside the run's folder can't be reached this way, so a live core never
+    is. -> (the sockets it asked, the sockets that still answer afterwards)."""
+    if not runtime or in_real_runtime(runtime):
+        return [], []
+    asked = []
+    hc = shutil.which("hc")
+    for path, session in run_sockets(runtime):
+        if session and hc and answers(path):
+            asked.append(path)
+            try:
+                subprocess.run([hc, "server", "stop"], env={**os.environ, "HC_SESSION": session, "XDG_RUNTIME_DIR": runtime},
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                pass
+    if not asked:
+        left = [p for p, _ in run_sockets(runtime) if answers(p)]
+        return [], left
+    deadline = time.time() + STOP_WAIT
+    while time.time() < deadline and any(answers(p) for p, _ in run_sockets(runtime)):
+        time.sleep(0.1)
+    return asked, [p for p, _ in run_sockets(runtime) if answers(p)]
 
 
 def _guarded_run(run):
@@ -375,11 +308,11 @@ def _guarded_run(run):
         out = run(self, result)
         found = leaked_cores(before)
         if found:
-            stop_cores(found, _leak_same)
             names = "; ".join(f"pid {c['pid']} (HOME {c['home'] or 'none'})" for c in found)
             err = RealCore(f"{self.id()} started a herdr-core on the live session {found[0]['session']} in the real "
                            f"runtime folder {REAL_RUNTIME}: {names}. It would hold that session's name after the test "
-                           "(dmalis/shepherdr#899). It was stopped; give what started it the run's own XDG_RUNTIME_DIR "
+                           "(dmalis/shepherdr#899). It is still running (nothing here stops a process by its pid): stop it, "
+                           "and give what started it the run's own XDG_RUNTIME_DIR "
                            f"({os.environ.get('XDG_RUNTIME_DIR')}) (test/home_guard.py)")
             (result if result is not None else out).addError(self, (RealCore, err, None))
         return out
@@ -530,16 +463,19 @@ def end_run(run, shared, before, pid, exit=os._exit, shared_with=False, runtime=
     if os.getpid() != pid:
         return None
     if runtime:   # the run's runtime folder (short_runtime): its cores are stopped before either folder goes
-        stopped, left = stop_run_cores(runtime)
-        if stopped:
-            sys.stderr.write(f"\nA test left herdr-core running in the run's runtime folder (pid {', '.join(map(str, stopped))}): "
-                             f"{'it could not be stopped: pid ' + ', '.join(map(str, left)) if left else 'stopped at the run' + chr(39) + 's end'}. "
+        asked, still = stop_run_cores(runtime)
+        if asked or still:
+            sys.stderr.write(f"\nA test left herdr-core running in the run's runtime folder ({', '.join(asked + still)}): "
+                             f"{'still answering after its stop: ' + ', '.join(still) if still else 'stopped at the run' + chr(39) + 's end'}. "
                              "Stop what a test starts when it ends (test/home_guard.py).\n")
             sys.stderr.flush()
     shutil.rmtree(run, ignore_errors=True)
     if runtime:
         shutil.rmtree(runtime, ignore_errors=True)
     left = sorted(shep_entries(shared) - before)
+    if runtime and still:
+        exit(1)   # a core that would not stop fails the run
+        return left
     if not left:
         return left
     shared_with = shared_with or bool(other_runs(shared, pid)) or any(n.startswith(OLD_RUN_FOLDERS) for n in left)

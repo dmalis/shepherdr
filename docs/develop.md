@@ -96,9 +96,11 @@ name that class's new file (`test_task_delivery.TaskFlow`), never import the cla
   `XDG_RUNTIME_DIR` to a short folder of its own (`rt<pid>-*` beside the run's folder; a test that builds an
   environment from scratch passes it on, as `test_channel_install.py`'s `env_for` does), fails a test that starts `hc`
   or `herdr-core` for a live session in the real runtime folder (Linux and macOS), and after every test fails it if a
-  herdr-core appeared on a live session there and stops that core (Linux only: it reads `/proc`). At the run's end,
-  any herdr-core still running with the run's own runtime folder is stopped before the folder goes (Linux and macOS,
-  `throwaway.with_env`). `LIVE_SESSIONS` is one list (`test/live_sessions.py`, read from `layout.py`).
+  herdr-core appeared on a live session there and names its pid (Linux only: it reads `/proc`; it never stops it). At
+  the run's end, each core still listening in the run's own runtime folder is asked to stop through its own socket
+  (`hc server stop` with that folder and session: Linux and macOS) before the folders go; one that still answers is
+  named and fails the run. Nothing in the guard ends a process by its pid (`test_repo.py` checks), so a live core can't
+  be hit. `LIVE_SESSIONS` is one list (`test/live_sessions.py`, read from `layout.py`).
 
 ## The test harness
 
