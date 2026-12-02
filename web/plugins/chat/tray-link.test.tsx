@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Snapshot } from '@shared/types.ts'
 import { snapshot } from '../../demo/data.ts'
@@ -8,10 +8,15 @@ import { snapshot } from '../../demo/data.ts'
 
 ;(globalThis as { location?: unknown }).location ??= new URL('http://127.0.0.1/')
 const { getState, registry } = await import('@client/kernel.ts')
+const { putBack } = await import('@client/mock-module.ts')
 const { QuestionTray, linkedDecision } = await import('./tray.tsx')
 const { DecisionCard } = await import('../tasks/client.tsx')
 
-afterEach(() => void Object.assign(getState(), { snap: null, ui: { ...getState().ui, jump: null, chatLink: null, task: null, max: null } }))
+// the kernel's store as this file found it, for the next file: the registry's views, the snapshot and the UI
+putBack(registry)
+const was = { snap: getState().snap, ui: getState().ui }
+afterEach(() => void Object.assign(getState(), { ...was, ui: { ...was.ui } }))
+afterAll(() => void Object.assign(getState(), was))
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#39;/g, "'").replace(/\s+/g, ' ').trim()
 const parts = { QuestionCard: () => null, HandUpCard: () => null, handUpOf: () => null } as never
 

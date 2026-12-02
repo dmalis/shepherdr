@@ -42,13 +42,14 @@ function ringSvg(r: Ring): string {
  * the green (Done: grey) check. Working with no % yet: the turning ring (a calm pulse with reduced motion). `time`:
  * under the icon (a row with a second line) or beside it (a one-line row); `dim`: its machine can't be reached.
  */
-export function StatusIcon({ t, dim, time = 'under' }: { t: Task; dim?: boolean; time?: 'under' | 'side' | 'none' }) {
+/** still: its ring drawn, never turning (a chat's task line marks a moment, not the work going on: dmalis/shepherdr#898) */
+export function StatusIcon({ t, dim, still, time = 'under' }: { t: Task; dim?: boolean; still?: boolean; time?: 'under' | 'side' | 'none' }) {
   // fork #596: Shepherdr can't be reached: the status is last known, said so, its mark dimmed and still, no time left
   const past = useLastKnown()
   const r = ringOf(t)
   const left = time === 'none' || past ? '' : leftShort(etaOf(t))
   const spoken = `${past ? lastKnownSaid(r.label) : r.label}${left ? `, ${leftWords(etaOf(t))}` : ''}`
-  const alive = r.kind === 'ring' && r.tone === 'working' && r.pct === null && !dim && !past
+  const alive = r.kind === 'ring' && r.tone === 'working' && r.pct === null && !dim && !past && !still
   return (
     <span className={cx('tring', `t-${dim ? 'mute' : r.tone}`, time === 'side' && 'tside', past && 'past')} role="img" aria-label={spoken} data-pct={r.pct ?? undefined}>
       {/* c-own: its colour is the ring's own, never a row's grey icon colour (ds.css .row .i) */}

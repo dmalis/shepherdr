@@ -7,6 +7,8 @@
     "web/plugins/tasks/client.tsx",
     "web/plugins/tasks/chat-line.css",
     "web/plugins/chat/tray.tsx",
+    "web/plugins/chat/tray.css",
+    "web/plugins/tasks/icon.tsx",
     "web/plugins/chat/news.ts",
     "web/plugins/chat/client.tsx",
     "web/src/card-group.tsx",

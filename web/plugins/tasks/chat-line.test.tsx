@@ -11,6 +11,7 @@ const { getState, has, installPlugins } = await import('@client/kernel.ts')
 const pluginList = (await import('../../plugins.json')).default
 const tasksPlugin = (await import('./client.tsx')).default
 const { DecisionCard, HandInFiles } = await import('./client.tsx')
+const { StatusIcon } = await import('./icon.tsx')
 
 ;(globalThis as { location?: unknown }).location ??= new URL('http://127.0.0.1/')
 afterEach(() => void Object.assign(getState(), { snap: null }))
@@ -80,6 +81,13 @@ test("every task line's link lands somewhere: the top of its task's page, with o
   const { cards, views } = setup()
   const html = render(cards(s, own(t)).find((c) => c.key === 'done:BLOG-6')!.node)
   expect(buttons(html)).toEqual(['Done and merged'])
+  // a line marks a moment: its task's mark never turns, a working one's neither (web/demo/still-check.ts)
+  const working = { ...s.tasks.find((x) => x.id === 'SHOP-25')!, pr: undefined, checksWait: undefined, report: undefined } as Task
+  const queue = render(cards(s, own(working)).find((c) => c.key === 'queue:SHOP-25')!.node)
+  expect(queue).toContain('class="tring t-working')
+  // the same mark elsewhere turns while it works
+  expect(render(<StatusIcon t={working} time="none" />)).toContain('turn')
+  expect(queue).not.toContain('turn')
   const top = render(<views.taskTop task={t} />)
   expect(top).toContain('data-card="record:BLOG-6"')
   // a run that handed in nothing (found nothing to do): no record, only its status, and its link still lands there

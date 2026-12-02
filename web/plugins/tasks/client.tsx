@@ -609,7 +609,7 @@ export function TaskLine({ t, l, own }: { t: Task; l: ChatLine; own: boolean }) 
   const card = l.kind === 'decision' ? `review:${t.id}` : l.key
   const words = (
     <>
-      <StatusIcon t={t} time="none" />
+      <StatusIcon t={t} time="none" still />
       <span className="kline">
         {/* in the task's own chat, what changed is the link to its record at the top of the page */}
         {own ? <button type="button" className="lk chlw" aria-label={`${l.what}: see its hand-in and status`} onClick={() => openRecord(t)}>{l.what}</button> : <KindName t={t} name={t.name} state={l.what} />}
