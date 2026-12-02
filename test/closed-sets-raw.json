@@ -819,6 +819,9 @@
   "Chats.tick: [\"working\", \"blocked\"].includes(t.status?.state)": 2,
   "Chats.tick: current?.status?.state !== \"working\"": 1
  },
+ "service/core-link.ts": {
+  "over.setDoc: (e as any).kind !== \"conflict\"": 1
+ },
  "service/compat.ts": {
   "Compat.chat.screens: c.state === \"open\"": 1,
   "Compat.chat: [\"user\", \"agent\", \"tools\", \"sent\", \"ask\", \"artifact\"].includes(x.kind)": 1,
@@ -964,16 +967,12 @@
   "createScreens.sweep: name === \"machine\"": 1
  },
  "service/secrets-move.ts": {
-  "<module>: e?.scope === \"machine\"": 1,
-  "setDoc: (e as any).kind !== \"conflict\"": 1
+  "<module>: e?.scope === \"machine\"": 1
  },
  "service/secrets.ts": {
   "Secrets.entries: [\"everywhere\", \"machine\", \"space\"].includes(e.scope)": 1,
   "Secrets.entries: e.scope === \"machine\"": 1,
   "secretValue.pick: x?.scope === \"machine\"": 1
- },
- "service/serve-from.ts": {
-  "setDoc: (e as any).kind !== \"conflict\"": 1
  },
  "service/settings.ts": {
   "Settings.machines: [\"machine\", \"home\"].includes(k)": 1,

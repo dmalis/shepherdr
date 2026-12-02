@@ -22,7 +22,7 @@ import subprocess
 import sys
 import time
 
-from .base import ENTRY, Fail, now, STORE
+from .base import ENTRY, Fail, log_tail, now, STORE
 
 TIMEOUT_S = 30 * 60          # an update still running after this is stopped, and counts as failed
 WAIT_S = 35 * 60             # how long the asking command waits for its outcome
@@ -145,6 +145,19 @@ def cmd_update_shepherdr(args):
     return {"ok": 0, "running": 75}.get(u.get("state"), 1)
 
 
+def finish(p, log):
+    """Waits for a started process whose whole output goes to `log` (it began it with "$ <command>"), up to TIMEOUT_S, and
+    stops it then: (exit code or None when it timed out, the end of its output). The one wait of Stable's update and of
+    a channel's install (channel_run.py)."""
+    try:
+        code = p.wait(timeout=TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        code = None
+    return code, log_tail(log, TAIL_CHARS)
+
+
 def run_update(root, log):
     """(exit code or None when it timed out, the end of its output). Its whole output goes to log."""
     os.makedirs(os.path.dirname(log), exist_ok=True)
@@ -157,20 +170,7 @@ def run_update(root, log):
         except OSError as e:
             out.write(f"Couldn't start it: {e}\n".encode())
             return 127, f"Couldn't start it: {e.strerror or e}"
-        try:
-            code = p.wait(timeout=TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait()
-            code = None
-    try:
-        with open(log, "rb") as f:
-            f.seek(max(0, os.path.getsize(log) - 4 * TAIL_CHARS))
-            text = f.read().decode(errors="replace")
-    except OSError:
-        text = ""
-    lines = [x.rstrip() for x in text.splitlines() if x.strip() and not x.startswith("$ ")]
-    return code, "\n".join(lines)[-TAIL_CHARS:]
+        return finish(p, log)
 
 
 def cmd_run(args):

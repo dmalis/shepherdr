@@ -8,17 +8,15 @@ space, as SHEP-49's <shepherdr-setting> line: an Assistant by assistant_settings
 agent its hook taught by reactions_pass here. A reviewer runs as its worker's helper agent (SHEP-54):
 taught like any other, it seldom gets the person's messages to react to."""
 
-import json
 import os
 
 from .base import hc_json, now, run, STORE
-from .settings import bare, reactions_on, read_settings, SETTINGS
+from .settings import bare, pass_due, reactions_on, read_settings, SETTINGS
 from .launch import is_coordinator
 
 # What an agent was last taught, on its terminal: "on" or "off".
 LABEL = "shepherdr.reactions"
 STATE = os.path.join(STORE, ".reactions.json")
-EVERY_MS = 60000  # looked at again this often, and at once when the settings file changes
 
 GUIDE = ("Reactions (on in Settings): react to some of the person's messages with one emoji, as a person would in a chat: "
          "pick the most specific, delightful or funny emoji that fits that message, not a generic 👍 or 👀 by default: "
@@ -91,21 +89,8 @@ def reactions_pass(report, quiet):
     """Tells each live agent here that isn't an Assistant once when Reactions changed for its space
     since it was last taught (its LABEL). One started before this (no label) isn't told: its next
     start teaches it. quiet: news_pass's {address: {turn, at}}, so a no-reply leaves a read chat read."""
-    try:
-        mtime = os.path.getmtime(SETTINGS)
-    except OSError:
-        mtime = 0
-    try:
-        with open(STATE) as f:
-            st = json.load(f)
-    except (OSError, ValueError):
-        st = {}
-    if st.get("mtime") == mtime and now() - (st.get("at") or 0) < EVERY_MS:
+    if not pass_due(SETTINGS, STATE):
         return
-    tmp = f"{STATE}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump({"mtime": mtime, "at": now()}, f)
-    os.replace(tmp, STATE)
     from .news import news_send, READ
     d = read_settings()
     for addr in agents():

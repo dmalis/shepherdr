@@ -16,12 +16,12 @@
 // backup back and names it again (what was added since then on the other one isn't in it). Once the other one is back,
 // `shepherdr secrets move-to here` there hands it the newer record (each service does that too).
 // shepherdr secrets where [--json]: which machine keeps them.
-import { CoreClient } from "./hc/client.ts";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, renameSync, writeFileSync, copyFileSync, chmodSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { HOME, where } from "./paths.ts";
-import { SESSION, useSession } from "./session.ts";
+import { useSession } from "./session.ts";
+import { openCore } from "./core-link.ts";
 import { SH } from "../core/paths.js";
 import * as SC from "../core/secrets.js";
 import * as HC from "../core/host.js";
@@ -43,23 +43,7 @@ const PATHS = 'PATH="$HOME/.local/bin:$HOME/.local/share/shepherdr/bin:${HERDR_A
 
 // Shepherdr's own herdr-core session (session.ts), where the record and the machines are, as shepherdr-secret reads them
 useSession();
-const c = await CoreClient.endpoint({ binary: process.env.SHEPHERDR_HC || "hc", ...(SESSION ? { session: SESSION } : {}) }).catch((e) => fail(`herdr-core isn't answering here: ${(e as Error).message}`));
-const call = <T = any>(method: string, params: Record<string, unknown> = {}, timeout = 20_000) => c.call<T>(method, params, timeout);
-const at = (on: string | null) => (on ? { on } : {});
-const getDoc = (name: string, on: string | null) => call<{ value: any; version: number }>("doc.get", { name, ...at(on) });
-async function setDoc(name: string, value: unknown, on: string | null) {
-  for (let i = 0; i < 5; i++) {
-    const d = await getDoc(name, on);
-    try { return await call("doc.set", { name, value, version: d.version, ...at(on) }); }
-    catch (e) { if ((e as any).kind !== "conflict") throw e; }
-  }
-  throw new Error(`${name} kept changing`);
-}
-async function exec(argv: string[], on: string | null, input?: string, timeout = 60) {
-  const r = await call<{ code: number; stdout: string; stderr: string }>("machine.exec", { argv, ...at(on), timeout, ...(input !== undefined ? { input: Buffer.from(input).toString("base64") } : {}) }, (timeout + 5) * 1000);
-  const text = (b: string) => Buffer.from(b ?? "", "base64").toString("utf8");
-  return { code: r.code, stdout: text(r.stdout), stderr: text(r.stderr) };
-}
+const { c, call, getDoc, setDoc, exec } = await openCore(fail);
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
 

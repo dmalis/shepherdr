@@ -490,6 +490,19 @@ def later(module, name, folder=False):
     return run
 
 
+def log_tail(log, chars, skip=("$ ",)):
+    """The end (`chars` characters) of the non-blank lines of a command's log, without the lines that start with `skip`
+    (the command's own first line). The one reader of what a background command (after_accept, self_update, channel_run)
+    keeps on its task."""
+    try:
+        with open(log, "rb") as f:
+            f.seek(max(0, os.path.getsize(log) - 4 * chars))
+            text = f.read().decode(errors="replace")
+    except OSError:
+        text = ""
+    return "\n".join(x.rstrip() for x in text.splitlines() if x.strip() and not x.startswith(skip))[-chars:]
+
+
 def json_dict(path):
     """A state file's JSON object: {} when it is missing, unreadable, not JSON or not an object. The one reader of
     the modules' own state files (daily_note, switch_offer, reviewers, triage_gh, triage_public, ghbudget, held_marks,

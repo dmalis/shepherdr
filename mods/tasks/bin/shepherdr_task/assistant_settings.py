@@ -13,7 +13,7 @@ import os
 import sys
 
 from .base import hc_json, now, run, STORE
-from .settings import DEFAULTS, LOCAL_MACHINE, MUST_WORDS, REPO_SECTIONS, SETTINGS, TEMPLATES, agent_key, bare, read_settings, repo_own
+from .settings import DEFAULTS, LOCAL_MACHINE, MUST_WORDS, REPO_SECTIONS, SETTINGS, TEMPLATES, agent_key, bare, pass_due, read_settings, repo_own
 from .launch import coordinators, is_coordinator
 from . import asking, asks, build_to_last, overrides, reactions, urgent, who_decides
 from .reply_note import SETTINGS_ON
@@ -21,7 +21,6 @@ from .reply_note import SETTINGS_ON
 # What an Assistant was last told, on its terminal: "review:1a2b3c,merge:…", a short hash of each line.
 LABEL = "shepherdr.settings"
 STATE = os.path.join(STORE, ".assistant-settings.json")
-EVERY_MS = 60000  # looked at again this often, and at once when the settings file changes
 
 HEAD = ("Your settings: (Shepherdr settings, the truth for every task you add. A task gets the settings of the repo or folder "
         "it works in, whichever space adds it; the task lines below are {where}'s, and Repo settings lists the repos that set "
@@ -400,21 +399,8 @@ def settings_pass(report, quiet):
     LABEL), in one message. One without the label (started before this) gets the whole block once
     it has had a turn. quiet: news_pass's {address: {turn, at}}, so a no-reply to this leaves a read
     chat read."""
-    try:
-        mtime = os.path.getmtime(SETTINGS)
-    except OSError:
-        mtime = 0
-    try:
-        with open(STATE) as f:
-            st = json.load(f)
-    except (OSError, ValueError):
-        st = {}
-    if st.get("mtime") == mtime and now() - (st.get("at") or 0) < EVERY_MS:
+    if not pass_due(SETTINGS, STATE):
         return
-    tmp = f"{STATE}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
-        json.dump({"mtime": mtime, "at": now()}, f)
-    os.replace(tmp, STATE)
     from .news import news_send, READ
     d = read_settings()
     for addr in coordinators():
