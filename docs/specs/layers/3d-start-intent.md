@@ -35,13 +35,17 @@ Two fields on the task record, each with one writer (`launch_gate.py`):
     `vision_hold.by_person`; one reader instead of two.
 - **When** it was added is its `created`. A task moved to another folder (`move_into`) keeps its `added_by` and its
   first `created` (today the copy gets a new one: kept as `added_at` on the copy, read before `created`).
-- **Older records, no migration.** A record from before this layer has no `added_by`; every record from this layer
-  on has one. So:
-  - `intent_of(t)`: its `start_intent`; else, **only for a record with no `added_by`** (an older one), queued means
-    `after` and scheduled means `at` (every path that set those states before this layer was a start, `--after` or
-    `--at`); else none. A new record that reached queued or scheduled without an intent has none, and the gate
-    holds it (section 2), so a path that forgets to write it is found, never let through.
-  - Its row says "Not started" without "added by".
+- **Older writers, no migration.** `intent_of(t)`: its `start_intent`; else queued means `after` and scheduled means
+  `at`, for any record; else none. The pending start is read from the write that made it, not from who created the
+  task: a record queued or scheduled by an older install (before this layer, or the previous install tag during a
+  rollback, which writes `scheduled_for` and no intent on a task 3d added) still starts after the upgrade. (Round 1
+  had the fallback only for records with no `added_by`; round 2 showed a rollback then strands authorized work.)
+  - What catches a new path that sets queued or scheduled and forgets the intent is the guard test, not the gate at
+    run time: `OneStartIntent` fails on any assignment of `"queued"` or `"scheduled"` to a task's state outside
+    `launch_gate.py`'s two helpers, `queue(t, plan, when, by)` and `schedule_at(t, at, by)`, which write the state and
+    the intent in one call. `schedule()`, `queue_at_add`, `start_in`, the tick's due pass (scheduled → queued keeps its
+    intent), `automations.fire`, `after_merge` and `put_back` go through them.
+  - A To do task's row says "Not started" without "added by" when the record has no `added_by`.
 - **Who writes and clears the intent.** Every path that authorizes, through `intend`:
   - `schedule()`, the one place a task becomes scheduled (`add --at`, `start --at`, `edit --at`): `at`;
   - `queue_at_add` (`add --after`, `edit --after` does not queue: it stays inert, as today): `after`;
@@ -96,13 +100,17 @@ alone), so there it would test nothing; the launch is where a forgotten intent w
 
 **The Assistant's command contract.** `add --start` takes `start`'s routing flags, `--space` and `--parent` (`add`
 already has `--space`, `--agent`, `--model` and the rest; `--parent` is new on `add`, used only with `--start`). Its
-`--json` answer is `start`'s, plus `ref`: `{ref, terminal, parent, folder, branch}` when it started, `{ref,
-queued: true, reason}` when it waits, and on a failed start `{ref, started: false, error}` with a non-zero exit, so
-the template can tell a saved task that didn't start from a start. The template's block becomes:
+`--json` answer is `start`'s, plus `ref` and `started`: `{ref, started: true, terminal, parent, folder, branch}` when
+it started, `{ref, started: false, queued: true, reason}` when it waits, and on a failed launch `{ref, started:
+false, queued: true, error}` with exit 1; a refused check is `{error}` with exit 1 and no `ref` (nothing saved). The
+template keeps the whole answer and the exit, never only `.ref`:
 
 ```sh
-A=$(shepherdr-task add "Add the API route" --prompt "…" --folder "$REPO" --start --space "$SPACE" --parent "$HC_TERMINAL_ID" --json | jq -r .ref)
-C=$(shepherdr-task add "Release" --prompt "…" --after "$A,$B" --folder "$REPO" --start --space "$SPACE" --parent "$HC_TERMINAL_ID" --json | jq -r .ref)
+out=$(shepherdr-task add "Add the API route" --prompt "…" --folder "$REPO" --start --space "$SPACE" --parent "$HC_TERMINAL_ID" --json); code=$?
+A=$(printf '%s' "$out" | jq -r '.ref // empty')
+# code 0 and started: it works; code 0 and queued: it starts by itself (reason says after what); code 1 with a ref:
+# saved and queued, its start failed (error says why: tell the person, never add it again); code 1 without a ref:
+# nothing was added (error says why)
 ```
 
 and "Add a task to …, don't start it yet" stays a plain `add`. The words the Assistant is sent change, so
@@ -110,29 +118,43 @@ and "Add a task to …, don't start it yet" stays a plain `add`. The words the A
 
 ## 4. `add --start`: the order of the writes
 
-The design round's first finding: a worker must never run before its task and intent are saved. So `add --start` is
-two steps, the first one durable:
+Round 1: a worker must never run before its task and intent are saved. Round 2: nor may the scheduler take a start
+the command hasn't checked, or launch a second worker when the first one's reply was lost. So `add --start` (and
+`start`, which shares `start_in`) is a checked plan, a claim, then one launch:
 
-1. **Write 1, under the store's lock:** the task, `added_by`, the intent (`now`, or `after` with `--after`), state
-   queued with its plan (`space`, `parent`, `added: True`, as `queue_at_add`'s, so its first start still waits for a
-   busy machine as a To do one's would). Saved before anything is launched.
-2. **The start, `start_in`,** in a second store session, exactly as `start` on that queued task: the checks, then
-   queue or `begin`. `start_in` is `cmd_start`'s body, now one function used by `start` and by `add --start`.
+1. **Write 1, under the store's lock:** `start_in` runs every check `start` runs today (channel, already running,
+   done, the `--here` worktree refusal, branch, pull request, agent CLI) and works out the full plan (argv, space,
+   parent). Only then does it save the task, `added_by`, the intent and state queued with that plan, plus a
+   **launch claim** `launching: {id, at}` (a fresh id per attempt). A refusal saves nothing (`add --start`: no task;
+   `start`: the task as it was).
+2. **The launch, under the lock again:** the command re-reads the task, finds its own claim, and calls `begin` with the
+   saved plan. `begin` passes the claim's id to the launch, which labels the new terminal `shepherdr.launch=<id>`
+   beside today's `shepherdr.task`. The save clears the claim and records the agent.
+
+The scheduler and the claim:
+- **The queue skips a task with a fresh claim** (younger than `STARTING_MS`, 120 s): the command owns that launch, so
+  a scheduler pass between the steps neither starts it nor makes the command say "already running".
+- **A claim older than that is reconciled before any retry:** the queue (or a later `start`) asks herdr-core, through
+  the port, for a terminal labelled with the claim's id. Found: the launch happened and only its save was lost; the
+  task records that agent as started (state running), and nothing is launched again. Not found: the claim is dropped
+  and the task starts as any queued one.
 
 What each failure leaves:
-- **A crash before write 1 is saved:** nothing (no task, no intent).
-- **A crash after write 1, before the launch:** a queued task with its intent. The scheduler's next round starts it
-  (the queue already does this for any queued task); `add --start` also wakes the scheduler. Nothing is lost and the
-  task is never inert by accident.
-- **A start that fails with words** (a refusal, a launch error): the task stays queued with its intent, the queue's
-  own failed-start record says why on its row (`queue_stall.couldnt_start`, Needs you after a while), and the answer
-  says: added, couldn't start, the words, and that it stays queued. The earlier draft's "back to To do" is turned
-  down: it would make an authorized task inert, which is the run's failure.
-- **A launch whose result is lost** (the agent started, the record of it not saved): today's `start` has the same
-  window. `just_started()` and the queue's start check read the agent's labels from herdr-core, so the scheduler
-  doesn't start a second one (DoubleStart's tests pin it). Agent state's `starting` (communication lane) closes the
-  rest; not this layer's.
-- **A provider's stop:** held in the queue, as `start` today (`Held`).
+- **A crash before write 1, or a refused check:** nothing new on disk.
+- **A crash after write 1, before the launch:** a queued task with its intent and a claim; after 120 s the queue finds
+  no terminal with the claim's id and starts it. Nothing is lost and the task is never inert by accident.
+- **A crash after the launch, before its save (the lost reply):** the queue finds the terminal by the claim's id and
+  adopts it: one worker, never two, also while that terminal is still in its setup.
+- **A launch that fails with words:** the claim is dropped, the task stays queued with its intent, the queue's own
+  failed-start record says why on its row (`queue_stall.couldnt_start`), and the answer says: added, couldn't start,
+  the words, and that it stays queued. (Round 1's "back to To do" was turned down: an authorized task would be inert.)
+- **A provider's stop:** held in the queue, as `start` today (`Held`), its claim dropped.
+
+**The launch seam for the tests** (round 2's follow-up): the herdr-core port gains `run(argv, name, labels, parent,
+cwd, env) -> terminal record`, implemented by `HcCore` (today's `hc run --bg`, moved from `launch.py` behind
+`launch_gate.task_start`) and by `MemoryCore` (adds a live terminal with those labels, its status "starting"). The
+tests then go through the command, the real gate and the scheduler, with herdr-core as data; `terminals()` with a
+label filter is what the reconcile reads.
 
 **The dependency hold** (finding 4): `add --start --after` keeps the dependency it just declared. `start_in` skips
 `go_past()` (the release past predecessors that ended without merging) when the start is `add --start`'s own; only a
@@ -152,17 +174,20 @@ Insiders. This layer asks for an exception, to be decided by the Assistant (Who 
   `added_by` and `start_intent`, and a queued task still starts there).
 - The template change is the one part that changes how the Assistant works. Its rollback is the previous install tag.
 
-If the exception is turned down: a plugin switch `start-intent` (off) in `web/plugins.json` until 3c's declaration
-exists, gating the row's words and the template's `add --start` lines; the record is written either way (one writer,
-no second path), and the switch goes in this layer's last pull request.
+If the exception is turned down: a plugin switch `start-intent`, landing **off**, in `web/plugins.json` until 3c's
+declaration exists. Off keeps today's behaviour whole: no gate entry is asked (`may_start` returns None), `switch`
+keeps today's start of a To do task, the row and the template are as today, and `add --start` is refused with "not
+on yet". The fields are written either way (one writer; older code ignores them). The Assistant turns it on in
+Insiders after the proof (Part 4, step 10), and a later pull request of this layer deletes the switch and the off
+path. **This is a decision for the Assistant (Who decides) before the build starts.**
 
 ## 6. The row
 
 `service/model.ts` passes `added_by` (closed set, else dropped) and `added_at` into the snapshot's `x`;
 `service/next.ts` gives the app `added: {by, at}` for a task not started yet. `web/shared/view.ts`'s row line for a
 task not started (To do, no agent, never started) is "Not started · added by the Assistant", or "Not started" when
-who is unknown; a To do task that waits on tasks it comes after (`edit --after`, inert) says "Not started · after
-<title>", never only "Starts after" (it won't start by itself). The time at the row's right is how long ago it was
+who is unknown; a To do task with tasks it comes after but no intent (`edit --after`, inert) keeps both facts: "Not
+started · added by the Assistant · after <title>", never "Starts after" (it won't start by itself). The time at the row's right is how long ago it was
 added. `web/shared/types.ts` gains the one field (3c owns the rest of that file; small, and whoever merges second
 rebases). Built with frontend-design and better-typography; the line follows docs/design.md's row (`l2 one`, muted),
 as Linear's Backlog rows name their creator.
@@ -176,9 +201,14 @@ adapter where it can, never a fake of hc or gh):
 - `test_a_plain_add_starts_nothing` (deep-modules.md's open item 1): To do with no intent through any number of
   ticks; its record says who added it; its answer says it is not started.
 - `test_add_start_saves_the_task_and_intent_before_the_launch`: when the launch runs, write 1 is already on disk.
-- `test_add_start_starts_with_one_command`, and its `--json` answer for started, queued and failed.
+- `test_add_start_starts_with_one_command`, and its `--json` answer and exit for started, queued, failed, refused.
+- `test_a_refused_check_saves_nothing` (`--here` in another worktree: nothing on disk, nothing launched).
+- `test_a_scheduler_pass_between_the_steps_leaves_the_launch_to_the_command`.
 - `test_a_crash_after_the_first_write_is_started_by_the_queue` and `test_a_crash_before_it_leaves_neither`.
+- `test_a_lost_launch_reply_is_adopted_not_started_again` (the first terminal still in its setup).
 - `test_a_failed_add_start_stays_queued_and_says_why`.
+- `test_a_rollback_schedule_then_upgrade_still_starts` (a record 3d added, then scheduled by the previous install's
+  writer with no intent).
 - `test_add_start_after_keeps_its_dependency` (a predecessor ended without merging: it still waits).
 - `test_add_start_with_at_is_refused`.
 - `test_add_at_starts_nothing_before_its_time` (the must-add) and starts at it; `test_add_after_records_after`.
@@ -186,13 +216,12 @@ adapter where it can, never a fake of hc or gh):
   `test_reopen_to_todo_drops_it`.
 - `test_begin_without_an_intent_is_refused` and `test_switch_never_starts_a_task_added_for_later` (and a scheduled
   one early); `test_resume_and_switch_of_a_started_task_still_work`.
-- `test_an_older_queued_and_scheduled_task_still_start` (a saved record with no `added_by`) and
-  `test_a_new_record_queued_without_an_intent_is_held`.
+- `test_an_older_queued_and_scheduled_task_still_start` (a saved record with no `added_by`).
 - `test_who_added_it`: person, Assistant, agent, a forwarded call (`--by-agent`), schedule, Triage.
 - `test_a_moved_task_keeps_who_added_it_and_when`.
 - `test_no_setting_changes_either_answer`: the same cases with Settings › Tasks keys at other values.
-- The guard, `test_repo.py`'s `OneStartIntent`: `start_intent` and `added_by` are written only in `launch_gate.py`,
-  and `may_start` is asked in `task_start` and `begin`.
+- The guard, `test_repo.py`'s `OneStartIntent`: `start_intent`, `added_by` and a queued or scheduled state are
+  written only in `launch_gate.py`, and `may_start` is asked in `task_start` and `begin`.
 - Web: `web/shared/view.test.ts`, the row's words for each `by`, an older task, an inert `--after` one, queued and
   scheduled ones. The template: its `add --start` lines and `test/flow/differences/829.json`.
 
@@ -213,8 +242,9 @@ them passing, and `test_who_added_it`'s forwarded case covers the `--by-agent` s
 ## 9. Numbers and proof
 
 - The timing flow `task start` against layer 1's baseline (seen 407 / 438 ms, received 267 / 294 ms, p50 / p95),
-  rerun alone; written under "Measured" below. `add --start` adds one store write before the launch: expected
-  within noise.
+  rerun alone; written under "Measured" below. That flow times the app's Start on a task already added, which this
+  layer changes by the claim's extra write. `add --start` as one command has no baseline: it is measured once beside
+  `add` then `start` and written as its own figure, not as a comparison.
 - The ratchet: `python3 test/ratchet.py --not-above origin/main`, net zero or down (no open layer).
 - Screenshots from the demo (`web/demo/data.ts` gets a row added by the Assistant): the Tasks list at 390 px and
   desktop, light and dark.
@@ -236,6 +266,18 @@ yet), a need for a hold (Needs, later), and `caller()` from the kernel (5b).
 | A forwarded agent call read as the person; Triage's start | section 1: `--by-agent`, `--by triage` |
 | No rollout switch | section 5: the exception asked of the Assistant, and the switch if it is turned down |
 | Follow-ups: the real gate in tests, the row after edits and moves, the command contract | sections 7, 6 and 1, 3 |
+
+## Design round 2, taken in (no third round: Part 4, step 4)
+
+| Finding | Where |
+|---|---|
+| The scheduler could take a start the command hadn't checked | section 4: checks before write 1, the launch claim the queue skips |
+| A lost launch reply could start a second worker | section 4: the claim's id on the terminal, reconciled before any retry |
+| A rollback could strand authorized work | section 1: the pending start read from its write, any record; the guard test catches a forgetful path |
+| The switch fallback left the new behaviour on | section 5: off keeps today's behaviour whole; the exception goes to Who decides first |
+| The template dropped the start's outcome | section 3: the whole answer and the exit kept, each outcome named |
+| An inert `--after` row dropped who added it | section 6: both facts on the row |
+| Follow-ups: the launch seam, the timing claim | sections 4 and 9 |
 
 ## Measured
 
