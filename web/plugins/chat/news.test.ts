@@ -27,6 +27,10 @@ test('started, ready and done draw nothing; every other event is one row', () =>
   expect(newsRow(said('accept-failed', '"Research" accept-failed: the merge hit a conflict'), 'Research')?.label).toBe('Accept failed: the merge hit a conflict')
 })
 
+test('an earlier merge queue entry to check is said once: by the task’s own line, never a news row as well', () => {
+  expect(newsRow(said('queue-entry', '"Research" queue-entry: an earlier merge queue entry may still be active'), 'Research')).toBeNull()
+})
+
 
 // dmalis/shepherdr#114: "Your need me is not mine to see until it's mine." The "you" in news is the Assistant.
 // The tiers' words come from their one copy table.

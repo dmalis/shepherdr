@@ -52,7 +52,36 @@ test("a task's own chat: its line says what to do, with the one tap it needs at 
   Object.assign(getState(), { snap })
   const html = render(setup().cards(snap, own(t)).find((c) => c.key === 'stopped:SHOP-12')!.node)
   expect(text(html)).toBe('Stopped Its session ended. Restart it to carry on. Restart')
-  expect(buttons(html)).toEqual(['Restart'])
+  // what changed opens its record; the one tap restarts it
+  expect(buttons(html)).toEqual(['Stopped', 'Restart'])
+})
+
+test("a task's own chat: a decision's line links to its record, and is where a link to its hand-in lands", () => {
+  const s = day()
+  Object.assign(getState(), { snap: s })
+  const t = s.tasks.find((x) => x.id === 'SHOP-12')!
+  const html = render(setup().cards(s, own(t)).find((c) => c.key === 'decision:SHOP-12')!.node)
+  expect(buttons(html)).toEqual(['Waits for you'])
+  // Needs you, a push and the Glance link to review:<task>
+  expect(html).toContain('data-card="review:SHOP-12"')
+})
+
+test("merged: the task's record still holds what it did and its proof, with no choices left", () => {
+  const s = day()
+  const t = { ...s.tasks.find((x) => x.id === 'SHOP-12')!, status: 'done', state: 'done', merged: true, doneAt: Date.now() } as Task
+  Object.assign(getState(), { snap: { ...s, tasks: s.tasks.map((x) => (x.id === t.id ? t : x)) } })
+  Object.assign(getState().ui, { jump: 'record:SHOP-12' })
+  try {
+    const { views } = setup()
+    const top = render(<views.taskTop task={t} />)
+    expect(text(top)).toContain('Hand-in and status')
+    expect(top).toContain('aria-expanded="true"')
+    expect(text(top)).toContain(t.summary!)
+    expect(buttons(top)).not.toContain('Merge into main')
+    expect(text(top)).not.toContain('Merge its changes into main?')
+  } finally {
+    Object.assign(getState().ui, { jump: null })
+  }
 })
 
 test("the task's page: its hand-in is in its record, folded, never in its chat", () => {

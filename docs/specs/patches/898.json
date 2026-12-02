@@ -21,6 +21,7 @@
     "web/plugins/tasks/ready-words.test.tsx",
     "web/plugins/chat/assistant-waits.test.ts",
     "web/plugins/chat/news.test.ts",
+    "web/plugins/chat/tray-link.test.tsx",
     "web/plugins/chat/kind.test.tsx",
     "web/src/card-group.test.tsx",
     "web/demo/pins.test.ts"

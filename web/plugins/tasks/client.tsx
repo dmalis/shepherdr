@@ -31,7 +31,7 @@ import { StatusIcon } from './icon.tsx'
 import { AfterMergeCard } from './after-merge.tsx'
 import { handUpCards } from '@plugins/alerts/hand-up.tsx'
 import { overrideCards } from '@plugins/alerts/override-ask.tsx'   // fork #617
-import { decisionsOf, reviewerWaits, stoppedOnItsOwn, taskLines, type ChatLine, type LineAct } from '@shared/chat-lines.ts'
+import { decisionsOf, ended as taskEnded, reviewerWaits, stoppedOnItsOwn, taskLines, type ChatLine, type LineAct } from '@shared/chat-lines.ts'
 import { fromSpace, rowWhere, TaskWhere } from './where.tsx'
 import { shortcutOf, shortcutRow, ShortcutBtn } from './shortcut.tsx'
 import { afterMergeNote, offersAfterMerge } from '@shared/after-merge.ts'
@@ -377,6 +377,8 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'thread' | 'pin' }) {
   const past = useLastKnown()
   if (!snap) return null
   const pin = ctx === 'pin'
+  // its task merged or closed: what it did and its proof stay, with no question and no choices
+  const ended = taskEnded(t)
   const down = placeDown(snap, t.place)
   const branch = onBranch(t)
   const merging = t.status === 'merging' || !!t.accepting
@@ -403,8 +405,8 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'thread' | 'pin' }) {
         </>
       ) : (
         <>
-          {!pin && <span className="t">{rw.ask}</span>}
-          {t.waitsWhy && <span className="s">{t.waitsWhy}</span>}
+          {!pin && !ended && <span className="t">{rw.ask}</span>}
+          {!ended && t.waitsWhy && <span className="s">{t.waitsWhy}</span>}
         </>
       )}
       {/* dmalis/shepherdr#616: the exact pair a vision hold is for; its Accept below sends it */}
@@ -436,8 +438,8 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'thread' | 'pin' }) {
         </div>
       )}
       {t.mergeFailed && <span className="s c-red">{t.mergeFailed}</span>}
-      {!hw && later.has(t.id) && <span className="s">It stays under Needs you until you answer. Say what to change in the box below.</span>}
-      {down ? (
+      {!hw && !ended && later.has(t.id) && <span className="s">It stays under Needs you until you answer. Say what to change in the box below.</span>}
+      {ended ? null : down ? (
         <span className="s">Can't reach {down.name}: this waits until the link is back</span>
       ) : hw ? (
         <HoldChoices t={t} hw={hw} acts={acts} merging={merging} past={!!past} />
@@ -582,8 +584,10 @@ function taskCards(snap: Snapshot, thread: Thread): { key: string; at?: number; 
   return [...lines, ...(alert ? [{ key: `alert:${alert.id}`, at: alert.at, after: () => true, node: <AlertCard a={alert} /> }] : []), ...handUpCards(snap, t), ...overrideCards(t)]
 }
 
-/** the one tap a task's own chat offers on its line, and what it says while it goes */
-const LINE_ACTS: Record<LineAct, { label: string; busy: string; done?: string; run: (t: Task) => Record<string, unknown> & { type: string } }> = {
+/** the one tap a task's own chat offers on its line, and what it says while it goes. (Written with no generic in
+ *  angle brackets: test_repo's tooltip scan reads one as an open tag.) */
+type LineTap = { label: string; busy: string; done?: string; run: (t: Task) => { type: string; [k: string]: unknown } }
+const LINE_ACTS: { [k in LineAct]: LineTap } = {
   restart: { label: 'Restart', busy: 'Restarting…', run: (t) => ({ type: 'task-resume', chat: taskChat(t) }) },
   retry: { label: 'Try again', busy: 'Starting its reviewer…', run: (t) => ({ type: 'task-reviewer-retry', chat: taskChat(t), reviewer: t.reviewerHeld?.find((x) => x.agent)?.agent }) },
   checked: { label: 'I checked GitHub', busy: 'Saving…', run: (t) => ({ type: 'task-queue-checked', chat: taskChat(t) }) },
@@ -595,28 +599,40 @@ const LINE_ACTS: Record<LineAct, { label: string; busy: string; done?: string; r
  *  the task's own chat its name goes (it is the page), and the one tap it needs is a link at its end. */
 export function TaskLine({ t, l, own }: { t: Task; l: ChatLine; own: boolean }) {
   const a = own && l.act ? LINE_ACTS[l.act] : null
+  // a decision's line is where every link to its hand-in lands (Needs you, a push, the Glance: review:<task>), as its pin is
+  const card = l.kind === 'decision' ? `review:${t.id}` : l.key
   const words = (
     <>
       <StatusIcon t={t} time="none" />
       <span className="kline">
-        {own ? <span className="chlw">{l.what}</span> : <KindName t={t} name={t.name} state={l.what} />}
+        {/* in the task's own chat, what changed is the link to its record at the top of the page */}
+        {own ? <button type="button" className="lk chlw" aria-label={`${l.what}: see its hand-in and status`} onClick={() => openRecord(t)}>{l.what}</button> : <KindName t={t} name={t.name} state={l.what} />}
         {l.todo && <span className="kw">{l.todo}</span>}
         {/* its one tap at the words' end, wrapping with them */}
         {a && <>{' '}<button type="button" className="lk chla" onClick={() => void tryAct(a.run(t), a.done, a.busy)}>{a.label}</button></>}
       </span>
     </>
   )
-  if (!own) return <button type="button" className="ref chl" data-card={l.key} onClick={() => open(t)}>{words}</button>
-  return <div className="ref chl" data-card={l.key}>{words}</div>
+  if (!own) return <button type="button" className="ref chl" data-card={card} onClick={() => open(t)}>{words}</button>
+  return <div className="ref chl" data-card={card}>{words}</div>
 }
+
+/** opens a task's record and brings it into view: the chat scrolls to it as to any linked card (ui.jump) */
+const recordCard = (t: { id: string }) => `record:${t.id}`
+const openRecord = (t: Task) => setUI({ jump: recordCard(t) })
 
 /** dmalis/shepherdr#898: the task's record, folded at the top of its page in Tasks: its full hand-in, its checks, what
  *  its merge waits for, a stop, a reviewer that waits, and what came after its merge. The chat says each change in one
  *  line; here is the whole of it, as Linear's and GitHub's item pages hold the detail a notification links to.
  *  Closed at first, so the developer opens it only when they want the detail. */
 function TaskRecord({ t }: { t: Task }) {
-  const [open, setOpen] = useState(false)
-  const handIn = tstate(t) === 'ready' || t.status === 'merging' || !!t.accepting || onHoldCard(t)
+  // a line's link (openRecord) opens it, on a page drawn fresh too
+  const linked = useUI((u) => u.jump === recordCard(t))
+  const [open, setOpen] = useState(linked)
+  useLayoutEffect(() => { if (linked) setOpen(true) }, [linked])
+  // its hand-in stays once it merged or closed: what it did and its proof, with no choices left
+  const ended = taskEnded(t) && !!(t.summary || t.details || t.proof)
+  const handIn = tstate(t) === 'ready' || t.status === 'merging' || !!t.accepting || onHoldCard(t) || ended
   const cards = [
     handIn && <ReviewCard key="review" t={t} ctx="thread" />,
     t.checksWait && <ChecksCard key="checks" t={t} />,
@@ -630,7 +646,7 @@ function TaskRecord({ t }: { t: Task }) {
   if (!cards.length) return null
   const id = `trec-${t.id.replace(/[^\w-]/g, '-')}`
   return (
-    <div className="trec">
+    <div className="trec" data-card={recordCard(t)}>
       <button type="button" className="fold" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
         <I n={open ? 'down' : 'right'} c="s16" />
         {handIn ? 'Hand-in and status' : 'Status'}

@@ -1377,11 +1377,10 @@
   "projectAttention: t.status === 'ready'": 1
  },
  "web/shared/chat-lines.ts": {
-  "decisionsOf: a.kind === 'review'": 1,
+  "ended: tstate(t) === 'done'": 1,
   "reviewerWaits: s === 'ask'": 1,
   "reviewerWaits: s === 'working'": 1,
-  "stoppedOnItsOwn: tstate(t) === 'ask'": 1,
-  "taskLines: s === 'done'": 1
+  "stoppedOnItsOwn: tstate(t) === 'ask'": 1
  },
  "web/shared/decides.ts": {
   "decidesAbout: v === 'assistant'": 1,

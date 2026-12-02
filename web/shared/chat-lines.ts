@@ -8,10 +8,9 @@
 // (checks running or failed back to its agent, its base branch, a merge going, a wait Shepherdr handles, a review
 // round) makes no line at all. Whose a decision is comes from Needs you's one rule (attention.ts): a hand-in the
 // Assistant lands (#882) is not the developer's, so it is no "Waits for you" line and no pin.
-import { attentionOf } from './attention.ts'
 import { afterMergeNote, offersAfterMerge } from './after-merge.ts'
 import { redMergeHead } from './main-breaks.ts'
-import { decisionWhat } from './open-questions.ts'
+import { allQuestions, decisionWhat, type QuestionSnap } from './open-questions.ts'
 import type { Task } from './types.ts'
 import { statusWord, tstate, withShepherdr } from './view.ts'
 
@@ -28,7 +27,8 @@ export interface ChatLine {
   task: string
   /** when it came up, so it stands among the messages there (none: at the chat's end) */
   at?: number
-  /** what changed, in a few words: "Merged", "Stopped", "Waits for you" */
+  /** what changed, in a few words: "Merged", "Stopped", "Waits for you". Short: it stays on one line beside the
+   *  task's name (KindName), and only what follows wraps */
   what: string
   /** what the developer must do, or more of what happened: "Merge its changes into main?" */
   todo?: string
@@ -39,6 +39,9 @@ export interface ChatLine {
 const stopWhy = (t: Task) => t.stopped?.why || (t.stopped?.by === 'limit' ? 'it hit its plan’s limit' : 'its agent is no longer running')
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/[.\s]+$/, '')
 
+/** merged, closed or done: nothing left to decide, what it did stays */
+export const ended = (t: Task) => tstate(t) === 'done'
+
 /** stopped by an error or its plan's limit (a stop of the developer's own says nothing new) */
 export const stoppedOnItsOwn = (t: Task) => tstate(t) === 'ask' && !!t.stopped && t.stopped.by !== 'you'
 
@@ -48,19 +51,19 @@ export function reviewerWaits(t: Task): boolean {
   return !!t.reviewerHeld?.length && (s === 'working' || s === 'ask')
 }
 
-/** the hand-ins that wait on the developer's own decision (Needs you's review actions that are theirs) */
-export function decisionsOf(snap: Parameters<typeof attentionOf>[0], now = Date.now()): Set<string> {
-  return new Set(attentionOf(snap, now).actions.filter((a) => a.kind === 'review' && a.owner === 'you' && a.task).map((a) => a.task!))
+/** the hand-ins that wait on the developer's own decision: the tasks of the pinned decisions themselves
+ *  (open-questions.ts), so a line and its pin can never disagree on whose a decision is */
+export function decisionsOf(snap: QuestionSnap, now = Date.now()): Set<string> {
+  return new Set(allQuestions(snap, now).filter((q) => q.kind === 'decision').flatMap((q) => q.tasks))
 }
 
 /** one task's lines now. theirs: its hand-in waits on the developer's own decision (decisionsOf) */
 export function taskLines(t: Task, theirs: boolean): ChatLine[] {
-  const s = tstate(t)
   const line = (kind: LineKind, at: number | undefined, what: string, todo?: string, act?: LineAct): ChatLine =>
     ({ key: `${kind}:${t.id}`, kind, task: t.id, ...(at !== undefined ? { at } : {}), what, ...(todo ? { todo } : {}), ...(act ? { act } : {}) })
   // archived: put away, nothing more to say
   if (t.archived) return []
-  if (s === 'done') {
+  if (ended(t)) {
     // a schedule's run that had nothing to do, or only something to say, said it in its own words already
     if (t.quiet) return []
     // with no time it ended, it has no place among the messages: never piled up at the chat's end
@@ -78,17 +81,19 @@ export function taskLines(t: Task, theirs: boolean): ChatLine[] {
     const since = t.settings?.onHold ? t.settings.onHoldAt ?? t.needsAt : t.needsAt ?? t.needsAtWas
     out.push(line('decision', since, t.mergeFailed ? 'Merge failed' : 'Waits for you', decisionWhat(t)))
   }
-  // stopped by an error or its plan's limit (a stop of the developer's own says nothing new): whose restart it is
-  if (stoppedOnItsOwn(t))
-    out.push(line('stopped', t.needsAt, 'Stopped', `${sentence(stopWhy(t))}. ${withShepherdr(t) ? 'Shepherdr handles it first.' : 'Restart it to carry on.'}`, 'restart'))
+  // stopped by an error or its plan's limit (a stop of the developer's own says nothing new). One its space's
+  // Shepherdr handles first is not the developer's: no line, and the stop and its reason stay in the task's record
+  if (stoppedOnItsOwn(t) && !withShepherdr(t))
+    out.push(line('stopped', t.needsAt, 'Stopped', `${sentence(stopWhy(t))}. Restart it to carry on.`, 'restart'))
   // a reviewer that waits for the developer's word: Herdr never starts it again on its own
   if (reviewerWaits(t)) {
-    const n = t.reviewerHeld!.length
-    const can = t.reviewerHeld!.some((x) => x.agent)
-    out.push(line('reviewer', t.needsAt ?? t.at, n === 1 ? 'A reviewer waits for your word' : `${n} reviewers wait for your word`,
-      can ? 'Try it again, or answer its agent to go on without it.' : 'Answer its agent to go on without it.', can ? 'retry' : undefined))
+    // the line's one tap only when it names the reviewer it starts again; several: the record's card names each choice
+    const held = t.reviewerHeld!
+    const one = held.length === 1 && held[0]!.agent ? held[0]! : null
+    out.push(line('reviewer', t.needsAt ?? t.at, held.length === 1 ? 'Reviewer waits' : `${held.length} reviewers wait`,
+      one ? `Try ${one.who} again, or answer its agent to go on without it.` : held.length > 1 ? 'Choose in its record, or answer its agent to go on without them.' : `${held[0]!.who} waits for your word: answer its agent to go on without it.`, one ? 'retry' : undefined))
   }
   // an earlier merge queue entry nobody can name (dmalis/shepherdr#576): only the developer can look on GitHub
-  if (t.queueUnsure) out.push(line('queue', t.needsAt ?? t.at, 'An earlier merge queue entry may still be active', 'Look on GitHub, then say you checked.', 'checked'))
+  if (t.queueUnsure) out.push(line('queue', t.needsAt ?? t.at, 'Merge queue', 'An earlier entry may still be active: look on GitHub, then say you checked.', 'checked'))
   return out
 }

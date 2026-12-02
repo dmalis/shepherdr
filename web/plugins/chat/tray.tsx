@@ -9,7 +9,7 @@
 // (web/shared/open-questions.ts), never from the messages, so scrolling, older pages, newer messages, another chat or
 // a reload leave them as they are. No motion: a row comes and goes at once.
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { openTask, registry, useSnap, type Thread } from '@client/kernel.ts'
+import { openTask, registry, useSnap, useUI, type Thread } from '@client/kernel.ts'
 import { focusBox } from '@client/commands.ts'
 import { I } from '@client/ui.tsx'
 import { assistantDown, openQuestions, type OpenQuestion, type TrayScope } from '@shared/open-questions.ts'
@@ -40,13 +40,25 @@ export function whoOf(snap: Pick<Snapshot, 'tasks'>, q: Pick<OpenQuestion, 'task
   return q.tasks.length > 1 ? `${first} +${q.tasks.length - 1}` : first
 }
 
+/** dmalis/shepherdr#898: the pinned decision a link opens. Needs you, a push and the Glance still link to a hand-in's
+ *  card (review:<task>); its decision is now this pin, so the link opens it here, in place */
+export function linkedDecision(qs: Pick<OpenQuestion, 'id' | 'kind' | 'tasks'>[], link: string | null | undefined): string | null {
+  if (!link?.startsWith('review:')) return null
+  return qs.find((q) => q.kind === 'decision' && `review:${q.tasks[0]}` === link)?.id ?? null
+}
+
 /** the list folded away in a chat, kept while the page is open (opening another chat and back keeps it) */
 const folded = new Set<string>()
 
 export function QuestionTray({ thread, parts }: { thread: Thread; parts: TrayParts }) {
   const snap = useSnap()
+  const scope = snap ? trayScope(snap, thread) : null
+  const qs = snap && scope ? openQuestions(snap, scope, Date.now()) : []
+  // a link to a hand-in (a fresh page's ?focus=, or a jump from Needs you) opens its decision
+  const link = useUI((u) => u.jump ?? u.chatLink?.focus ?? null)
+  const linked = linkedDecision(qs, link)
   // the open row and the fold are this chat's: the tray of another chat (React keeps the component) starts as its own
-  const [opened, setOpened] = useState<{ chat: string; id: string | null }>({ chat: thread.chat, id: null })
+  const [opened, setOpened] = useState<{ chat: string; id: string | null }>(() => ({ chat: thread.chat, id: linked }))
   const open = opened.chat === thread.chat ? opened.id : null
   const setOpen = (id: string | null) => setOpened({ chat: thread.chat, id })
   const [, setFolds] = useState(0)
@@ -56,8 +68,11 @@ export function QuestionTray({ thread, parts }: { thread: Thread; parts: TrayPar
   const focused = useRef<string | null>(null)
   const togFocused = useRef(false)
   const listId = useId()
-  const scope = snap ? trayScope(snap, thread) : null
-  const qs = snap && scope ? openQuestions(snap, scope, Date.now()) : []
+  useLayoutEffect(() => {
+    if (!linked) return
+    folded.delete(thread.chat)
+    setOpened({ chat: thread.chat, id: linked })
+  }, [linked, thread.chat])
   const ids = qs.map((q) => q.id).join('\n')
   const many = qs.length > 1
   // a row with focus that leaves (answered here or anywhere): focus goes to the row now in its place, else to the box.

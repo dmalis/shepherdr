@@ -35,6 +35,9 @@ export function newsRow(n: News, title: string, theirs = false): NewsRow | null 
   // Herdr's event names the row ("stalled": "Stalled"); a line from before it rode along, the words it said
   const what = (n.event || n.what || (n.mark === 'needs' ? 'needs you' : 'news')).trim().toLowerCase().replace(/-/g, ' ')
   if (what === 'feedback') return { label: `Feedback noted from ${title || n.ref}`, body: said }
+  // an earlier merge queue entry to look at is the task's own line while it stands (web/shared/chat-lines.ts), with
+  // its link and its one tap: never said twice
+  if (what === 'queue entry') return null
   if (WAITS.has(what)) {
     // the "you" in news is the Assistant: a wait reads by whose it is, never "Needs you" unless it is the person's
     const text = OLD_STOCK[said] ?? said

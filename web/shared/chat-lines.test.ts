@@ -58,22 +58,27 @@ test('merged: one line, with what came after, and a follow-up to start', () => {
   expect(said(task('SHOP-11', { status: 'done', state: 'done', merged: true }))).toEqual([])
 })
 
-test('stopped: why, and whose restart it is', () => {
+test('stopped: why, and the restart that is the developer’s', () => {
   const mine = task('SHOP-12', { status: 'need', state: 'need', needsAt: NOW - 2 * min, stopped: { by: 'error', why: 'its session ended' } })
   expect(said(mine)).toEqual(['Stopped · Its session ended. Restart it to carry on.'])
   expect(taskLines(mine, false)[0]!.act).toBe('restart')
+  // one its space's Shepherdr handles first is not the developer's: no line, and no Restart offered them
   const shepherdrs = { ...mine, action: { owner: 'shepherdr' } }
-  expect(said(shepherdrs)).toEqual(['Stopped · Its session ended. Shepherdr handles it first.'])
+  expect(said(shepherdrs)).toEqual([])
   // stopped by the developer: nothing new to say
   expect(said(task('SHOP-13', { status: 'need', state: 'need', stopped: { by: 'you' } }))).toEqual([])
 })
 
 test('a reviewer waiting for the developer’s word, and an earlier merge queue entry to check', () => {
   const held = task('SHOP-14', { reviewerHeld: [{ who: 'Codex', why: 'refused', agent: 'codex' }] })
-  expect(said(held)).toEqual(['A reviewer waits for your word · Try it again, or answer its agent to go on without it.'])
+  expect(said(held)).toEqual(['Reviewer waits · Try Codex again, or answer its agent to go on without it.'])
   expect(taskLines(held, false)[0]!.act).toBe('retry')
+  // two held: the line never picks one to start again; the record's card names each
+  const two = task('SHOP-17', { reviewerHeld: [{ who: 'Codex', why: 'refused', agent: 'codex' }, { who: 'Claude', why: 'refused', agent: 'claude' }] })
+  expect(said(two)).toEqual(['2 reviewers wait · Choose in its record, or answer its agent to go on without them.'])
+  expect(taskLines(two, false)[0]!.act).toBeUndefined()
   const queue = task('SHOP-15', { queueUnsure: true })
-  expect(said(queue)).toEqual(['An earlier merge queue entry may still be active · Look on GitHub, then say you checked.'])
+  expect(said(queue)).toEqual(['Merge queue · An earlier entry may still be active: look on GitHub, then say you checked.'])
 })
 
 test('working, up next and archived tasks make no line', () => {
