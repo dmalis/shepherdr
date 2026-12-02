@@ -197,6 +197,10 @@ it stays a local word.
 **Named with the layer whose module first uses them** (each a comment on that layer's issue):
 
 - A hold beyond its one task (a project, everything): layer 10, authority and fan-out (#834).
+- The landing decision's parent: layer 15, continue the hand-in (#836). Proven here: a landing decision that is open
+  and linked to its hand-in (`re`) must be taken back before the hand-in closes. communication.md puts the decision
+  id in `re` instead, which today's readers refuse as `unknown-conversation`, and a landing asked after its hand-in
+  closed is accepted. Layer 15 defines the parent and proves a late card can't be answered.
 - One shape for a many-part question, and its answer: layer 9, the typed form (#833).
 - The three delivery states a sender sees (delivered, not delivered, not yet confirmed) from the seven marks, with
   their assertions: layer 9, where Delivered comes only from evidence (#833).
