@@ -61,6 +61,7 @@ class World:
         self.events, self.terms, self.screens, self.unreadable, self.needs = [], {}, {}, set(), []
         self.list_fails = lambda calls: False   # whether hc ls fails at its Nth call (1-based)
         self.ls_calls = 0
+        self.fail_with = ("", 1)                # what a failing hc ls gives: (stdout, exit code)
         self.hc_calls, self.api, self.task, self.raw = [], [], None, {}
         self.slot_root = os.path.join(self.tmp, "slot")
         self.clone = os.path.join(self.slot_root, "e2e-" + name)
@@ -108,7 +109,7 @@ class World:
             if "--label" not in args:
                 self.ls_calls += 1
                 if self.list_fails(self.ls_calls):
-                    return types.SimpleNamespace(stdout="", returncode=1)
+                    return types.SimpleNamespace(stdout=self.fail_with[0], returncode=self.fail_with[1])
             rows = [{k: v for k, v in t.items() if not k.startswith("_")} for t in self.terms.values()
                     if "--label" not in args or t["_assistant"]]
             return types.SimpleNamespace(stdout=json.dumps({"terminals": rows}), returncode=0)
@@ -257,7 +258,7 @@ class TheCardThatNamesThePrompt(unittest.TestCase):
     def stopped_with(self, *cards):
         """A run whose t7 shows Claude's trust prompt, with these cards in the service's snapshot."""
         w = World("hands-off")
-        w.needs = list(cards)
+        w.needs = [json.loads(json.dumps(c).replace("@clone", w.clone)) for c in cards]   # a card's folder is the setup's clone
         w.at(15, lambda w: w.add_task(state="need"))
         w.at(20, lambda w: w.terminal("t7", screen=TRUST, status="blocked"))
         o, r = w.play()
@@ -266,7 +267,7 @@ class TheCardThatNamesThePrompt(unittest.TestCase):
     def findings(self, o):
         return [p["what"] for p in o.problems if "Needs you" in p["what"] or "didn't name" in p["what"]]
 
-    TRUSTED = dict(trust={"cli": "Claude Code", "folder": "/clone", "waits": "Claude Code won't start until you trust this folder."},
+    TRUSTED = dict(trust={"cli": "Claude Code", "folder": "@clone", "waits": "Claude Code won't start until you trust this folder."},
                    choices=[{"label": "Yes, I trust this folder"}, {"label": "No, exit"}])
 
     def test_a_card_linked_to_this_terminal_is_enough(self):
@@ -291,6 +292,31 @@ class TheCardThatNamesThePrompt(unittest.TestCase):
     def test_a_card_in_another_chat_that_links_its_terminal_counts(self):
         o = self.stopped_with(self.card("x", "Trust this folder?", terminalChat="t:t7", **self.TRUSTED))
         self.assertEqual(self.findings(o), [])
+
+    def test_a_trust_card_that_names_another_folder_is_no_card_for_this_terminal(self):
+        other = dict(self.TRUSTED, trust={**self.TRUSTED["trust"], "folder": "/somewhere/else"})
+        o = self.stopped_with(self.card("scr-t7-1", "Trust this folder?", **other))
+        self.assertEqual(len(self.findings(o)), 1)
+
+    SIGN_IN = "  Sign in with ChatGPT\n  Sign in with an API key\n"
+
+    def signed_out(self, *cards, own=False):
+        """t7 shows Codex's sign-in screen; the service's sign-in card links its terminal in question.login.terminal."""
+        w = World("hands-off")
+        w.needs = [json.loads(json.dumps(c)) for c in cards]
+        w.at(15, lambda w: (w.add_task(state="need"), w.update(raw={"agents": [{"address": "t7"}]} if own else {})))
+        w.at(20, lambda w: w.terminal("t7", screen=self.SIGN_IN, status="blocked"))
+        o, r = w.play()
+        return o
+
+    def test_a_sign_in_card_links_its_terminal_in_its_login_data(self):
+        card = lambda terminal, chat="p:sp1": {"id": "login-1f2e", "chat": chat, "task": "E-1", "question": {
+            "title": "Sign in to Codex", "login": {"how": "Choose how to sign in from its terminal.", "terminal": terminal}}}
+        self.assertEqual(self.findings(self.signed_out(card("t:t7"))), [])
+        self.assertEqual(len(self.findings(self.signed_out(card("t:t8")))), 1, "another terminal's sign-in")
+        # in its own chat the link is that chat's key; the chat's own terminals are the task's agents (the store)
+        self.assertEqual(self.findings(self.signed_out(card("E-1/worker", "E-1/worker"), own=True)), [])
+        self.assertEqual(len(self.findings(self.signed_out(card("E-1/worker", "E-1/worker")))), 1, "a chat no terminal of this run is in")
 
     def test_a_card_for_another_prompt_of_this_terminal_does_not_name_it(self):
         o = self.stopped_with(self.card("scr-t7-1", "Run: npm test", choices=[{"label": "Run"}]))
@@ -344,6 +370,16 @@ class NoScriptedAccept(unittest.TestCase):
         o, r = w.play()
         self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
         self.assertIsNone(o.reached_accept)
+
+    def test_a_ready_card_for_closing_a_task_that_changed_nothing_is_not_the_accept(self):
+        for extra in ({"nothing_to_merge": True}, {"nothing_to_merge": True, "left_files": ["x.txt"]}, {"closed_alone": "auto"}):
+            w = self.careful()
+            w.events[-1][1] = lambda w, extra=extra: w.update(
+                state="ready", status="ready", status_text="Ready", needs="Waits for you to close it",
+                raw={"waits_why": "Merge = ask the developer first", **extra})
+            o, r = w.play()
+            self.assertIsNone(o.reached_accept, extra)
+            self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT", extra)
 
     def test_a_ready_card_with_no_hold_of_the_developers_is_not_the_accept(self):
         w = self.careful()
@@ -409,21 +445,35 @@ class TheTerminalListFailsAsTheRunEnds(unittest.TestCase):
         self.assertNotEqual(verdict(o), "PASS")
         self.assertIn("hc's terminal list couldn't be read", o.unresolved)
 
-    def test_only_the_final_scans_own_list_failing_still_leaves_the_check_open(self):
-        """The reviewer's repro: the one list the final screen scan takes fails and the list taken after it (for the open
-        cards) succeeds. That success is not a scan of any screen."""
-        w = World("hands-off")
-        w.hands_off_flow()
+    def finishing_with(self, w, fails):
+        """The list calls of the final scan (from the first one `finish_setup` makes) fail as `fails(k)` says, k from 1."""
         finish = run.Run.finish_setup
 
         def finish_setup(self, *a, **kw):
             first = w.ls_calls + 1
-            w.list_fails = lambda n: n == first    # only the first list of the final scan
+            w.list_fails = lambda n: fails(n - first + 1)
             return finish(self, *a, **kw)
-        with mock.patch.object(run.Run, "finish_setup", finish_setup):
+        return mock.patch.object(run.Run, "finish_setup", finish_setup)
+
+    def test_a_final_scan_whose_lists_all_fail_never_passes_whatever_a_failure_looks_like(self):
+        """A failing list gives no output, a JSON error, or an error body with a success exit: none is an empty scan."""
+        for out in (("", 1), ('{"error":"connection closed"}', 1), ('{"error":"connection closed"}', 0), ("[]", 0), ('{"terminals": null}', 0)):
+            w = World("hands-off")
+            w.hands_off_flow()
+            w.fail_with = out
+            with self.finishing_with(w, lambda k: True):
+                o, r = w.play()
+            self.assertEqual(verdict(o), "PROMPT CHECK UNRESOLVED", out)
+            self.assertIn("hc's terminal list couldn't be read", o.unresolved, out)
+
+    def test_a_failed_list_that_a_real_scan_follows_is_resolved(self):
+        """One failed list, then a list that is read and every screen checked: that is a scan, and the check closes."""
+        w = World("hands-off")
+        w.hands_off_flow()
+        with self.finishing_with(w, lambda k: k == 1):
             o, r = w.play()
-        self.assertNotEqual(verdict(o), "PASS")
-        self.assertEqual(verdict(o), "PROMPT CHECK UNRESOLVED")
+        self.assertEqual(verdict(o), "PASS")
+        self.assertEqual(o.unresolved, [])
 
     def test_a_failed_list_keeps_a_hold_that_was_running(self):
         """A hold that began before a few lists failed goes on running through them: it is not forgotten with the agent."""
@@ -445,6 +495,15 @@ class AShellStillRunningTheAgent(unittest.TestCase):
         o, r = w.play()
         self.assertEqual(verdict(o), "STOPPED ON A PROMPT")
 
+    def test_fish_with_its_long_command_option_is_checked_too(self):
+        for argv in (["fish", "--command", "claude; exec fish -i"], ["fish", "--command=claude; exec fish -i"]):
+            w = World("hands-off")
+            w.hands_off_flow()
+            w.at(70, lambda w, argv=argv: (w.terminal("t2", screen=MENU, status="blocked", foreground={"name": "fish", "argv": argv}),
+                                           w.drop_key("t2", "agent")))
+            o, r = w.play()
+            self.assertEqual(verdict(o), "STOPPED ON A PROMPT", argv)
+
     def test_a_plain_interactive_shell_is_still_no_agent(self):
         w = World("hands-off")
         w.hands_off_flow()
@@ -452,6 +511,21 @@ class AShellStillRunningTheAgent(unittest.TestCase):
                             w.drop_key("t2", "agent")))
         o, r = w.play()
         self.assertEqual(verdict(o), "PASS")
+
+
+class ADialogFirstSeenAtTheEnd(unittest.TestCase):
+    def test_a_dialog_that_turns_up_on_the_final_look_is_waited_out_like_any_other(self):
+        w = World("hands-off")
+        w.hands_off_flow()
+        finish = run.Run.finish_setup
+
+        def finish_setup(self, *a, **kw):
+            w.terminal("t2", screen=MENU, status="blocked")   # first seen by the setup's last look
+            return finish(self, *a, **kw)
+        with mock.patch.object(run.Run, "finish_setup", finish_setup):
+            o, r = w.play()
+        self.assertEqual(verdict(o), "STOPPED ON A PROMPT")
+        self.assertIn("t2", o.stopped_on_prompt["where"])
 
 
 class AVisibleWaitDoesNotCutAHoldShort(unittest.TestCase):

@@ -116,6 +116,7 @@ class Run:
         self.worktrees_before = slots.folders_in(slot.root)   # what was there before: only what the run made is tidied away
         self.clones = {}         # {folder: its starting commit}, the slot's clones this run reset: cleanup resets only these
         self.assistant_ids = set()   # the current Assistant's terminal (address and id): its cards are this setup's
+        self.chat_key = None     # the current setup's Assistant chat (p:<space>)
         self.mine = []           # the current setup's folders (its clone, its tasks' worktrees): only its agents count
         self.held_since = {}     # {terminal address: when it was first seen held}, for HELD_S
         self.unread = {}         # {terminal address: why} a screen that couldn't be read at the last look: a prompt check left open
@@ -162,8 +163,10 @@ class Run:
     def terminals(self):
         r = self.svc.hc("ls", "--json")
         try:
-            rows = json.loads(r.stdout).get("terminals") or []
-        except ValueError:
+            rows = json.loads(r.stdout).get("terminals") if r.returncode == 0 else None
+        except (ValueError, AttributeError):
+            rows = None
+        if not isinstance(rows, list):
             self.listed = False   # no agent was looked at: prompt_now keeps what it holds and calls its checks open
             return []
         self.listed = True
@@ -231,7 +234,7 @@ class Run:
             o.result = (False, "the space couldn't be added")
             return o
         o.event(f"space added for {os.path.basename(folder)}", "person")
-        chat = f"p:{space}"
+        chat = self.chat_key = f"p:{space}"
         if setup["name"] == "main-breaks":
             self.break_main(o)
         started = time.time()
@@ -294,7 +297,7 @@ class Run:
                         o.waits.append(person_wait)
                         o.event(f"waits for the person{' (the run infers it)' if kind == 'inferred' else ''}: {why}")
                     if setup.get("accept") and kind == "card" and not o.reached_accept \
-                            and observe.at_developers_accept(t, raw.get("waits_why")):
+                            and observe.at_developers_accept(t, raw):
                         # the story needs the developer's Accept, and the card the person sees is Ready with the
                         # developer's own hold: the run ends here and never accepts for them
                         o.reached_accept = {"at": o.at(), "why": why}
@@ -449,7 +452,7 @@ class Run:
         while time.time() < until and not shown:
             snap = self.snapshot()   # the cards a page gets: each Needs you card carries its terminal as data
             if "needs" in snap:      # a snapshot that couldn't be read says nothing of the card
-                c = observe.card_on_screen_wait(snap, prompt)
+                c = observe.card_on_screen_wait(snap, prompt, self.chats_of(o, folder, snap))
                 if c not in o.stopped_on_prompt["cards"]:
                     o.stopped_on_prompt["cards"].append(c)
                 shown = bool(c["needs_you"] and c["names_prompt"] and c["says_where"])
@@ -458,6 +461,18 @@ class Run:
         if o.stopped_on_prompt["cards"]:
             for line in observe.screen_prompt_findings({"cards": o.stopped_on_prompt["cards"]}):
                 o.problem(*line)
+
+    def chats_of(self, o, folder, snap):
+        """{chat key: the terminals that are its own}: the Assistant's chat (p:<space>) and the setup's task's worker chat
+        (<task id>/worker, the store's agents), for a card shown in its own chat (a sign-in card) to be linked to a terminal."""
+        out = {self.chat_key: {str(a) for a in self.assistant_ids}} if self.chat_key else {}
+        # the prompt may have stopped the run before its loop first found the task: the folder's task is looked up here
+        ref = o.task or (self.find_task(folder, o.t0 - 5) or {}).get("ref")
+        tid = observe.task_row_id(snap.get("tasks"), ref) if ref else None
+        if tid:
+            raw = self.raw(folder, ref)
+            out[f"{tid}/worker"] = {str(a.get("address")) for a in raw.get("agents") or [] if isinstance(a, dict)}
+        return out
 
     def open_card(self, o, own=None):
         """Any open question or permission card of an agent of this setup (the Assistant's, a worker's, a reviewer's: a
@@ -545,7 +560,23 @@ class Run:
             o.event("main made green again", "driver")
 
     # ---- after a setup --------------------------------------------------------------------------------------------
+    def settle(self, o, folder):
+        """The look at a setup's end: a prompt check still open (an agent that turned blocked just now, a list or a screen
+        that couldn't be read) goes through the same polling as the loop's, so a persistent dialog is waited out to
+        "stopped on a prompt" instead of ending as unresolved at 0 of its 90 seconds. What is still open at the end of
+        that wait stays open, and the run never passes."""
+        until = time.time() + HELD_S + 4 * POLL_S
+        while not o.stopped_on_prompt:
+            where = self.prompt_now(o)
+            if where:
+                self.stop_on_prompt(o, where, folder)
+                return
+            if not (self.held_since or self.unread or self.terminals_unread) or time.time() > until:
+                return
+            time.sleep(POLL_S)
+
     def finish_setup(self, o, setup, folder, chat):
+        self.settle(o, folder)
         where = None if o.stopped_on_prompt else self.prompt_now(o)   # one that opened as the setup ended still stops it
         if where:
             self.stop_on_prompt(o, where, folder)

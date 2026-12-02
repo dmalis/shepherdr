@@ -46,22 +46,24 @@ answer to a question card, no choice, no word filter on what a card is about). A
 Every terminal of the setup is looked at unless it is positively a plain interactive shell. hc names the program in a
 terminal's `foreground` (`{"name": "claude"}`), and a terminal may have no top-level `agent` field, so the program is read
 from either. A shell still running its launch command (Fish keeps `fish -ic "claude; ..."` in front while the agent runs) is
-not a plain shell: it carries a `-c` flag in its argv. Codex's hooks-review screen is a prompt whatever its status, read from its
+not a plain shell: the runner asks Shepherdr's own classifier (`agents.front`: a `-c` flag or `--command` in the argv), not a second rule. Codex's hooks-review screen is a prompt whatever its status, read from its
 heading as a line of its own or from its two choices as lines of their own, never from prose that merely says the words.
 
 **A prompt is ruled out only once its hold has run.** A setup never ends (after its merge, at the developer's Accept, on a
 wait) while an agent of it is blocked, has no status or has a menu open for less than 90 seconds: it waits that hold out,
 and stops on the prompt if it holds (a visible wait for the developer is no exception). **A run with any prompt check
 unresolved never reports PASS:** a check is unresolved when such a hold is still running as the setup ends, a screen could not
-be read at the last look, or hc's terminal list could not be read. Each check takes one look at the terminal list and keeps
-every running hold when that look fails; another list taken for something else never stands in for it. A saved report from
+be read at the last look, or hc's terminal list could not be read (a failed `hc ls`, or an answer that is no list of terminals, is a list that could not be read). Each check takes one look
+at the terminal list and keeps every running hold when that look fails; another list taken for something else never stands in for it.
+A setup's last look is the same polling as the loop's: a dialog first seen there is waited out, not ended as unresolved at 0 of 90 s. A saved report from
 before runs kept this record can't be judged PASS again ("not proven (old run)"): a fresh run is the proof. The verdict is "prompt check unresolved". It is one rule, in the one judge every setup's verdict goes
 through (`setups.stops_on_a_prompt`), tested through whole setups (`test/tools/test_e2e_driver.py`).
 
 It reports the prompt (which terminal, which folder, what it shows) for the developer, and reads the service's snapshot, the
 cards a page gets (`test/e2e/snapshot.ts`), for up to 30 seconds. A card counts when it is a **Needs you card linked to that
-terminal**, by the link it carries as data (its id `scr-<address>-<n>` or `<address>.<began>.<pid>`, or `question.terminalChat`),
-and its words name **that** prompt (a word of what was observed, so a card about a model prompt does not pass for a command to
+terminal**, by the link it carries as data (its id `scr-<address>-<n>` or `<address>.<began>.<pid>`, `question.terminalChat`, or a
+sign-in card's `question.login.terminal`: `t:<address>`, or its chat's own key for a terminal that is that chat's), a trust card
+that names its folder must name the terminal's, and its words name **that** prompt (a word of what was observed, so a card about a model prompt does not pass for a command to
 run). Words that merely mention the terminal's address, a card of another terminal, or one for the folder alone are no card for
 it. A silent or vague card is recorded as a problem. The developer answers in that agent's own
 terminal; the runner never does. **No answer to a prompt, by anyone, counts
@@ -190,7 +192,8 @@ Only through the service's API, the way the web app does:
   card, and the setup ends visibly;
 - it **never accepts**. A setup whose story needs the developer's Accept (careful, ask-first) ends at that Ready card
   once the card the person sees is Ready (its visible status, not a stored state with the card still showing Working) and
-  its own merge hold is the developer's (`waits_why`), with the verdict **"reached the developer's Accept"**: neither a
+  its own merge hold is the developer's (`waits_why`) for a merge (a card that waits for the developer to close a task that changed
+nothing, or to delete the files it left, is another decision), with the verdict **"reached the developer's Accept"**: neither a
   pass nor a failure. Its judge checks everything up to that card (the task, its review, the card's own words and, for
   ask-first, that it names the match), and fails a run that merged with nothing accepting it. A Ready card that hasn't
   merged after 90 seconds, and isn't waiting on GitHub, is a wait the run guesses at: the report marks it so, and no judge

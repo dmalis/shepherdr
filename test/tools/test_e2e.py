@@ -185,12 +185,13 @@ class StoppingOnAPrompt(unittest.TestCase):
     def meeting(self, screen, status="blocked", agent="claude-code", needs=None, held_for=0, **term_kw):
         r = run.Run.__new__(run.Run)
         r.svc, r.mine, r.assistant_ids, r.held_since = FakeHc(), ["/clone"], set(), {}
-        r.unread, r.terminals_unread, r.listed = {}, False, True
+        r.unread, r.terminals_unread, r.listed, r.chat_key = {}, False, True, None
         term = {"address": "t7", "state": "live", "agent": agent, "status": status, "cwd": "/clone", "template": "worker", **term_kw}
         if agent is None:
             del term["agent"]
         r.terminals, r.screen = (lambda: [term]), (lambda address: screen)
         r.snapshot = lambda: {"needs": needs or []}   # what a page gets: the service's Needs you cards
+        r.tasks = lambda folder: []
         if held_for:
             r.held_since["t7"] = time.time() - held_for
         return r, observe.Observed(setups.BY_NAME["mvp"])
