@@ -694,9 +694,8 @@ def checks_done(s, t, v, word, missing=None):
     into = retarget(t, v)
     asks = withdraw_stale(s, t, into) or ready
     if into:
-        if t.get(SHOWN, into) != into:
-            base_held(t, into)   # a #730 card says where GitHub shows it now, a second retarget too: the Accept is for it
-        return None
+        # a #730 card says where GitHub shows it now, a second retarget too: the Accept is for it
+        return base_held(t, into) and None if t.get(SHOWN, into) != into else None
     head = v.get("headRefOid")
     rows = v.get("statusCheckRollup") or []
     none = not word and not rows and not missing
@@ -744,8 +743,7 @@ def last_closed(t, how):
 def retarget(t, v):
     """#730: the branch the pull request read now (v) merges into, when it isn't the one its landing is decided for: a
     release, the developer's Accept (view_hold), never its Assistant's Merge. -> that branch, or None."""
-    into = (v or {}).get("baseRefName")
-    return into if into and into != base_of(t) else None
+    return into if (into := (v or {}).get("baseRefName")) and into != base_of(t) else None
 
 
 def to_accept(s, t, into):
