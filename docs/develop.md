@@ -315,14 +315,15 @@ bun run dead-code          # the same, as a package script
   so the tool does. A plugin's `client.tsx` is an entry point only when `web/plugins.json` names it.
 - **vulture 2.16** (pinned by hash in `tools/dead-code-config/requirements.txt`) reads all the Python and reports
   `mods/tasks/` and `tools/`: unused functions, classes, methods, attributes and variables, each with its confidence
-  (60% is a name nothing mentions, 100% a certainty). The tool runs the running Python's vulture when it is that version (CI pip-installs it) or makes
-  a venv once in `$SHEPHERDR_DEAD_CODE_CACHE` (default `~/.cache/shepherdr-dead-code`), with `uv` or `venv` + `pip`.
+  (60% is a name nothing mentions, 100% a certainty). The tool runs the running Python's vulture when it is that
+  version (CI pip-installs it) or makes a venv once in `$SHEPHERDR_DEAD_CODE_CACHE` (default `~/.cache/shepherdr-dead-code`), with `uv` or `venv` + `pip`.
 - **Used only by a test counts as used:** both finders treat tests as users, so a report is code nothing at all calls.
   Code only tests call is a separate question the report does not ask.
 - **A false positive is a missing line, never an ignore of a real finding.** Code reached by a string or a library goes in
   `knip.ts` (entry points: the plugin registry's `client.tsx` files, scripts and programs started by path, Herdr's mods)
   or `tools/dead-code-config/allow.py` (names reached by `getattr`, a table of strings, or Python's import system), each
-  with why. Vulture matches by name, so an allowlisted name also hides a dead one of the same name: list only what is reached.
+  with why. A JS export only a Python test reads (through `bun -e`) says so with a `@public` tag in its doc comment.
+  Vulture matches by name, so an allowlisted name also hides a dead one of the same name: list only what is reached.
 - `test/test_dead_code.py` plants an unused export and an unused function and shows them reported, and a registry-only plugin
   and a string-dispatched command left alone.
 

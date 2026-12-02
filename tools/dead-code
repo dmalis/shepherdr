@@ -107,7 +107,7 @@ def namespace_users(root, files):
                 text = f.read()
         except OSError:
             continue
-        text = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith(("//", "/*", "*")))    # a comment is no use
+        text = without_comments(text)
         for ns, spec in NAMESPACE.findall(text):
             for prefix, folder in aliases.items():
                 if spec.startswith(prefix):
@@ -122,6 +122,13 @@ def namespace_users(root, files):
                 if key in keys and keys[key] != p:
                     users.setdefault(keys[key], []).append((ns, text))
     return users
+
+
+def without_comments(text):
+    """`text` with its comments taken out (a word in one is no use), the code beside them kept: block comments, whole
+    lines that begin `//` or `*`, and a trailing `// ...` after a space (a URL's `//` has none)."""
+    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+    return "\n".join(re.sub(r"\s//.*$", "", l) for l in text.splitlines() if not l.lstrip().startswith(("//", "*")))
 
 
 def used_through_namespace(users, name):

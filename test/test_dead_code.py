@@ -86,10 +86,15 @@ class Finds(unittest.TestCase):
         _, lines = report(files, "--js")
         self.assertIn("core/voice.js:2: unused export reallyUnused", lines)
         self.assertEqual([x for x in lines if "inUse" in x], [])
-        # a word in a comment is no use
-        files["service/dictate.ts"] += "// reallyUnused has no callers\n"
-        _, lines = report(files, "--js")
-        self.assertIn("core/voice.js:2: unused export reallyUnused", lines)
+        # a word in a comment is no use, in any shape; code beside a comment still is
+        said = ["// reallyUnused has no callers\n", "const x = 1 // reallyUnused has no callers\n",
+                "/* reallyUnused */ const y = 1\n", "/**\n * reallyUnused\n */\n"]
+        for comment in said:
+            _, lines = report({**files, "service/dictate.ts": files["service/dictate.ts"] + comment}, "--js")
+            self.assertIn("core/voice.js:2: unused export reallyUnused", lines, comment)
+        beside = "/* the dictation call */ const { reallyUnused: again } = V as any\n"
+        _, lines = report({**files, "service/dictate.ts": files["service/dictate.ts"] + beside}, "--js")
+        self.assertEqual([x for x in lines if "reallyUnused" in x], [], "code after a comment still uses it")
 
     def test_a_broken_import_is_not_counted_as_unused_code(self):
         _, lines = report({**WEB, "web/src/main.tsx": "import './missing.ts'\n"}, "--js")
@@ -134,8 +139,10 @@ class Vulture(unittest.TestCase):
         self.assertTrue(any(pin in s and "--require-hashes" in s for s in steps), steps)
 
     def test_the_pin_file_names_the_version_the_docs_say(self):
-        with open(pin := os.path.join(ROOT, "tools", "dead-code-config", "requirements.txt")) as f:
-            self.assertRegex(f.read(), r"(?m)^vulture==2\.16 \\$")
+        with open(os.path.join(ROOT, "docs", "develop.md")) as f:
+            said = re.search(r"\*\*vulture (\S+)\*\*", f.read())[1]
+        with open(os.path.join(ROOT, "tools", "dead-code-config", "requirements.txt")) as f:
+            self.assertRegex(f.read(), rf"(?m)^vulture=={re.escape(said)} \\$")
 
     def test_a_cache_whose_install_was_cut_short_is_made_again(self):
         cache = tempfile.mkdtemp(prefix="shep-dead-cache-")
