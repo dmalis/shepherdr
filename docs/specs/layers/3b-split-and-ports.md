@@ -247,14 +247,14 @@ those into the adapter when it is rebuilt, and until then there is one reading, 
 ## 7. What it adds, what it deletes, and the ratchet
 
 **Measured** (`python3 test/ratchet.py`, the ceiling the layer started at: 99,305 code lines, 560 duplicated):
-99,304 code lines and 560 duplicated at the end, so the layer opens no allowance and `--write` lowers the ceiling by
-one. The pure moves cost nothing (a function moved is counted once in each tree); what the layer adds is the two ports
+99,300 code lines and 560 duplicated at the end, so the layer opens no allowance and `--write` lowers the ceiling by
+five. The pure moves cost nothing (a function moved is counted once in each tree); what the layer adds is the two ports
 (`github_port.py` 41 lines, `herdr_core_port.py` 87), the two tables (`tick.PASSES`, `automations.ROUND_AFTER`) and
 `service/snapshot.ts` (5). What it deletes, named:
 - `tick.guarded()`: one block for the fifteen `try / except Exception: report[...]` blocks of the tick, the folders'
   turn and the queue's loop, and `base.later()`, the one lazy step that the tick and the round each had.
 - `automations.ended_step`, which repeated `tick.ended_pass`; `HcCore.read` and `MemoryCore.read`, with no caller.
-- Dead code that no test or caller reached: `feedback.gh_with_body`, `issue_link.inside_marks`, `triage.check_worked`,
+- Dead code that no test or caller reached: `machines.edges`, `feedback.gh_with_body`, `issue_link.inside_marks`, `triage.check_worked`,
   `takeover.here_state`, `settings.repo_key`; and the imports no file used (browsers, launch, leftovers, machines, news,
   overdue, queues, review_risk, scheduler, settings, store, tick, triage, triage_public).
 - A function-local `from . import x` repeated in a file, hoisted to the top of it where that makes no cycle

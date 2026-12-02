@@ -61,7 +61,9 @@ class HcCore:
             p.wait()
 
     def _call(self, method, params, timeout=60):
-        """One API call's result, or None where herdr-core didn't answer (`hc connect` failed or said nothing)."""
+        """One API call's result, or None where herdr-core didn't answer (`hc connect` failed or said nothing). The guard's
+        refusal (a terminal reaching another session's core) is not a missing answer: it raises, with its reason."""
+        guard(["hc"])
         try:
             return rpc(self.session, [(method, params)], timeout=timeout)[0]
         except Fail:

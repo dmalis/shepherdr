@@ -147,6 +147,28 @@ class HcCoreCases(InThrowaway, CoreCases, unittest.TestCase):
         p.start()
         self.addCleanup(p.stop)
 
+    def test_a_truncated_exec_says_so_as_herdr_core_reports_it(self):
+        """The same case MemoryCore holds: herdr-core's cut output (its `truncated`) is never taken for whole."""
+        import base64
+        reply = {"code": 0, "stdout": base64.b64encode(b"x" * 10).decode(), "stderr": "", "truncated": True}
+        with mock.patch.object(herdr_core_port, "rpc", return_value=[reply]):
+            got = self.core.exec(["cat", "big"])
+        self.assertEqual((got["stdout"], got["truncated"], got["code"]), ("x" * 10, True, 0))
+
+    def test_events_pass_a_missed_record_on_and_skip_what_is_not_json(self):
+        class P:
+            stdout = iter(['{"type": "created", "terminal": "t1"}\n', "garbage\n", '{"type": "missed"}\n'])
+            def kill(self): pass
+            def wait(self): pass
+        with mock.patch.object(herdr_core_port.subprocess, "Popen", return_value=P()):
+            self.assertEqual([e["type"] for e in self.core.events()], ["created", "missed"])
+
+    def test_the_guards_refusal_is_raised_with_its_reason_and_is_no_missing_answer(self):
+        with mock.patch.object(herdr_core_port, "guard", side_effect=base.Fail("refused: another session's herdr-core")):
+            with self.assertRaises(base.Fail) as e:
+                self.core.doc_get("shepherdr.cases")
+        self.assertIn("refused", str(e.exception))
+
     def test_a_message_reaches_the_terminal_as_hc_send_sends_it(self):
         self.core.send("t1", "hello there")
         self.assertEqual([x for x in self.th.sends() if x.get("to") == "t1"][-1]["text"], "hello there")
