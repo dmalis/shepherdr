@@ -11,9 +11,10 @@
 //     row with Merge marked, its error and Retry, never the hand-up's generic answers ("Answer in chat"); Retry sends
 //     Merge again with no words (`again`), and nothing else; once the service's read has it taken back, the row is gone.
 //   - #883's follow-up, ?case=landinggroup: SHOP-15 waits at its own prompt (its wait paused under it) while its record
-//     holds the same question, and its list is busy on the take-back: the row keeps Merge and Retry (shepherdr-task
-//     takes the lead back last); once the read has it taken back on both, the row is gone, SHOP-15's prompt still
-//     there; once that prompt is answered the row stays gone.
+//     holds the same question, in another task list that is busy on the take-back. The take-back is the real one
+//     (shepherdr-task alert --settled on scratch lists, landing-lists.py), and each read after it shows what it left:
+//     the row keeps Merge and Retry; after Retry the row is gone, SHOP-15's prompt still there; once that prompt is
+//     answered the row stays gone.
 //   - #883's follow-up, both cases: a stale Merge after Hold was saved elsewhere is refused with what was saved (the
 //     words shepherdr-task's answer gives), said on the row, never a success; with the hand-up the next read then
 //     shows Hold saved.
@@ -24,6 +25,9 @@
 //   bun run build && bun web/demo/landing-check.ts
 import { chromium, type Browser, type Page } from 'playwright-core'
 import { chrome } from './tap-check.ts'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 async function startDemo() {
   const probe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() })
@@ -54,7 +58,7 @@ const BUSY = 'Answered, but its question is still up: Not saved: busy, try again
 /** shepherdr-task's refusal of a different pick on a wait answered already (landing.answered_again) */
 const STALE = 'That wait on “Thumbnails on the product list” is answered already with “Put it on hold”, so “Merge” wasn’t saved. Nothing was sent again.'
 
-type Reply = (body: Record<string, unknown>) => Record<string, unknown>
+type Reply = (body: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>
 /** a page of #shop on `kase`, phone or desktop, its tray's SHOP-21 row open; every answer it sends kept in `sent` and
  *  answered by `reply` (the service's yes unless set) */
 async function opened(browser: Browser, url: string, kase: (typeof CASES)[number], phone: boolean) {
@@ -66,7 +70,7 @@ async function opened(browser: Browser, url: string, kase: (typeof CASES)[number
     const body = r.request().postDataJSON() as Record<string, unknown>
     if (!ANSWERS.has(String(body?.type))) return r.continue()
     sent.push(body)
-    return r.fulfill({ contentType: 'application/json', body: JSON.stringify(at.reply(body)) })
+    return r.fulfill({ contentType: 'application/json', body: JSON.stringify(await at.reply(body)) })
   })
   await page.goto(`${url}?case=${kase.kase}&place=p%3Amac-mini%3Ashop`)
   const tray = page.locator('.qtray')
@@ -145,37 +149,79 @@ async function recover(browser: Browser, url: string, kase: (typeof CASES)[numbe
   return bad
 }
 
-/** #883's follow-up, ?case=landinggroup: SHOP-15, at its own prompt, holds the question too. Its list is busy on the
- *  take-back (shepherdr-task takes back every other holder first and its lead last, so SHOP-21's stays up): the row keeps
- *  the saved pick and Retry; Retry takes it back; SHOP-15's prompt stays, and once answered the row doesn't come back */
+/** #883's follow-up: the real take-back (shepherdr-task alert --settled, as service/actions.ts task-land runs it) on
+ *  scratch task lists holding the landing question (landing-lists.py): SHOP-21's, and SHOP-15's twin in a second list */
+function realLists() {
+  const dir = mkdtempSync(join(tmpdir(), 'landing-lists-')), helper = new URL('./landing-lists.py', import.meta.url).pathname
+  const py = (...a: string[]) => Bun.spawnSync(['python3', helper, ...a, dir], { stderr: 'inherit' }).stdout.toString()
+  const lead = JSON.parse(py('setup')).lead as string
+  const env = { HOME: process.env.HOME ?? dir, PATH: process.env.PATH ?? '/usr/bin:/bin', SHEPHERDR_TASK_STORE: join(dir, 'tasks'),
+    SHEPHERDR_TASK_SETTINGS: join(dir, 'settings.json'), SHEPHERDR_NO_MIGRATE: '1', HC_SESSION: 'landing-check', SHEPHERDR_SESSION: 'landing-check',
+    SHEPHERDR_TASK_THROWAWAY: '1', XDG_RUNTIME_DIR: dir, TMPDIR: dir }
+  return {
+    /** the take-back, answered as the service answers the page: its error said after "Answered, but its question is still up" */
+    async back(): Promise<Record<string, unknown>> {
+      const run = Bun.spawn(['python3', new URL('../../mods/tasks/bin/shepherdr-task', import.meta.url).pathname, 'alert', '--task', 'SHOP-21', '--settled', '--wait', WAIT, '--folder', lead, '--json'], { env, stdout: 'pipe', stderr: 'pipe' })
+      const [out, err, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited])
+      if (!code) return { ok: true }
+      let said = err.trim()
+      try { said = JSON.parse(out).error ?? said } catch { /* its words on stderr */ }
+      return { ok: false, error: `Answered, but its question is still up: ${said}` }
+    },
+    /** what the lists hold now: each task's wait */
+    read: () => JSON.parse(py('read')) as Record<'SHOP-21' | 'SHOP-15', { up?: { settled?: number } }>,
+    /** another writer on SHOP-15's list: its lock held until let go */
+    async lock() {
+      const p = Bun.spawn(['python3', helper, 'lock', dir], { stdin: 'pipe', stdout: 'pipe' })
+      await p.stdout.getReader().read()
+      return async () => { p.stdin.end(); await p.exited }
+    },
+    done: () => rmSync(dir, { recursive: true, force: true }),
+  }
+}
+
+/** #883's follow-up, ?case=landinggroup: SHOP-15, at its own prompt, holds the question too, in a list that is busy on
+ *  the take-back. Every read after Merge is what the real take-back left: the row keeps the saved pick and Retry (the
+ *  lead is never touched while a sibling's list is busy); Retry takes it back; SHOP-15's prompt stays, and once that
+ *  prompt is answered the row stays gone only if the real take-back reached SHOP-15 too */
 async function group(browser: Browser, url: string, kase: (typeof CASES)[number], phone: boolean): Promise<string[]> {
-  const bad: string[] = []
-  const { ctx, page, row, sent, at } = await opened(browser, url, kase, phone)
-  const prompt = page.locator('.banner', { hasText: 'Bigger checkout button on phones' })
-  if (!(await prompt.count())) bad.push("SHOP-15's prompt isn't shown")
-  at.reply = () => ({ ok: false, error: BUSY })
-  await row.getByRole('button', { name: 'Merge', exact: true }).click()
-  await row.getByText(BUSY).waitFor({ timeout: 5000 })
-  // the next read: answered, Merge saved, its hand-up still up on SHOP-21 (the lead, last)
-  await reread(url, { typedAsk: null, landed: { wait: WAIT, how: 'merge' } })
-  await row.getByText('“Merge” is saved, but its question wasn’t taken back.').waitFor({ timeout: 5000 })
-  at.reply = () => ({ ok: true })
-  await row.getByRole('button', { name: 'Retry', exact: true }).click()
-  await sentN(page, sent, 2)
-  const want = [MERGE, { ...MERGE, again: true }]
-  if (JSON.stringify(sent) !== JSON.stringify(want)) bad.push(`it sent ${JSON.stringify(sent)}, not ${JSON.stringify(want)}`)
-  // the read after the Retry: taken back on SHOP-15 (still at its prompt) and on SHOP-21
-  await reread(url, { wait: held('w-shop15p', true, true) }, 'SHOP-15')
-  await reread(url, { wait: held(WAIT, true) })
-  if (!(await gone(page, kase))) bad.push('the row stayed after its question was taken back')
-  if (!(await prompt.count())) bad.push("SHOP-15's prompt went with it")
-  // SHOP-15's prompt answered: it works again, its wait back with its hand-up taken back: the row stays gone
-  await reread(url, { status: 'work', state: 'work', blocked: null, wait: held('w-shop15p', true) }, 'SHOP-15')
-  await fetch(`${url}demo/change`, { method: 'POST', body: JSON.stringify({ needs: 'p-shop15', remove: true }) })
-  for (let i = 0; i < 40 && (await prompt.count()); i++) await page.waitForTimeout(50)
-  if (await prompt.count()) bad.push("SHOP-15's prompt didn't clear")
-  if (!(await gone(page, kase))) bad.push('the row came back once SHOP-15 was off its prompt')
-  await ctx.close()
+  const bad: string[] = [], lists = realLists()
+  try {
+    const { ctx, page, row, sent, at } = await opened(browser, url, kase, phone)
+    const prompt = page.locator('.banner', { hasText: 'Bigger checkout button on phones' })
+    // the next read, from the lists as the take-back left them (the answer itself saved: its typed ask answered, Merge kept)
+    const fromLists = async () => {
+      const w = lists.read()
+      await reread(url, { typedAsk: null, landed: { wait: WAIT, how: 'merge' }, wait: w['SHOP-21'] })
+      await reread(url, { wait: w['SHOP-15'] }, 'SHOP-15')
+      return w
+    }
+    if (!(await prompt.count())) bad.push("SHOP-15's prompt isn't shown")
+    const release = await lists.lock()
+    at.reply = () => lists.back()
+    await row.getByRole('button', { name: 'Merge', exact: true }).click()
+    await row.getByText(/^Answered, but its question is still up: Not saved: busy/).waitFor({ timeout: 15000 })
+    await release()
+    const busy = await fromLists()
+    if (busy['SHOP-21'].up?.settled) bad.push('the take-back settled SHOP-21 while SHOP-15\'s list was busy')
+    await row.getByText('“Merge” is saved, but its question wasn’t taken back.').waitFor({ timeout: 5000 })
+    await row.getByRole('button', { name: 'Retry', exact: true }).click()
+    await sentN(page, sent, 2)
+    for (let i = 0; i < 100 && !lists.read()['SHOP-21'].up?.settled; i++) await page.waitForTimeout(50)
+    const want = [MERGE, { ...MERGE, again: true }]
+    if (JSON.stringify(sent) !== JSON.stringify(want)) bad.push(`it sent ${JSON.stringify(sent)}, not ${JSON.stringify(want)}`)
+    const after = await fromLists()
+    if (!(await gone(page, kase))) bad.push('the row stayed after its question was taken back')
+    if (!(await prompt.count())) bad.push("SHOP-15's prompt went with it")
+    // SHOP-15's prompt answered: it works again, its wait (as the take-back left it) open again: the row stays gone
+    const { outcome: _, ...open } = after['SHOP-15'] as Record<string, unknown>
+    await reread(url, { status: 'work', state: 'work', blocked: null, wait: open }, 'SHOP-15')
+    await fetch(`${url}demo/change`, { method: 'POST', body: JSON.stringify({ needs: 'p-shop15', remove: true }) })
+    for (let i = 0; i < 40 && (await prompt.count()); i++) await page.waitForTimeout(50)
+    if (await prompt.count()) bad.push("SHOP-15's prompt didn't clear")
+    if (!(await gone(page, kase))) bad.push('the row came back once SHOP-15 was off its prompt')
+    await ctx.close()
+  } finally { lists.done() }
   return bad
 }
 

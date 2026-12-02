@@ -237,7 +237,8 @@ jobs:
             # web/demo/dict-check.ts with a fake microphone (3.2.3's broken dictation)
             run: bun web/demo/dict-check.ts
           - name: with Shepherdr stopped, a landing decision is answered from the tray straight on its task (the built demo, phone and desktop)
-            # #883: web/demo/landing-check.ts clicks Merge on a typed and a handed-up landing decision and reads the request
+            # #883: web/demo/landing-check.ts clicks Merge on a typed and a handed-up landing decision and reads the request;
+            # its follow-up's group case takes the question back with the real shepherdr-task on scratch lists (python3)
             run: bun web/demo/landing-check.ts
           - name: a phone's message box is two rows, its bar one line (the built demo, 320 and 390 px)
             # fork #105: web/demo/box-check.ts

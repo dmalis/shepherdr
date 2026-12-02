@@ -19,7 +19,6 @@ import { ActBtn, ActError, useCardActs } from '@client/ui.tsx'
 import { OtherBox } from './cards.tsx'
 import { assistantDown } from '@shared/open-questions.ts'
 import type { Snapshot, Task } from '@shared/types.ts'
-type How = NonNullable<Task['landed']>['how']
 
 /** the words a choice drafts in Shepherdr's box */
 export const landingWords = (t: Pick<Task, 'id' | 'name'>, choice: string) => `${t.id} ${t.name}, landing: ${choice}. `
@@ -42,7 +41,7 @@ export function landingPlace(snap: Snapshot, task: string | undefined) {
 
 /** the landing's choices as chips: answered straight on the task's wait while its Shepherdr isn't running, else each
  *  opens its space's Shepherdr chat with that answer drafted. saved: the pick saved already, shown with its Retry */
-export function LandingAnswer({ snap, task, wait, choices, saved }: { snap: Snapshot; task: string | undefined; wait: string; choices: string[]; saved?: How }) {
+export function LandingAnswer({ snap, task, wait, choices, saved }: { snap: Snapshot; task: string | undefined; wait: string; choices: string[]; saved?: NonNullable<Task['landed']>['how'] }) {
   const at = landingPlace(snap, task)
   if (!at || (!choices.length && !saved)) return null
   if (saved) return <LandSaved t={at.t} wait={wait} how={saved} />
@@ -77,7 +76,7 @@ export const landRun = (t: Pick<Task, 'id'>, wait: string, how: string, words?: 
 
 /** a pick saved while its question is still up: that pick, marked, and Retry (the same card's acts, so the error
  *  that brought it here stays said) */
-function LandSaved({ t, wait, how }: { t: Task; wait: string; how: How }) {
+function LandSaved({ t, wait, how }: { t: Task; wait: string; how: NonNullable<Task['landed']>['how'] }) {
   const acts = useCardActs(`landing:${wait}`, wait), c = Object.keys(LANDING_HOW).find((x) => LANDING_HOW[x].how === how) ?? how
   return <><div className="chips"><button type="button" className="chip" aria-pressed disabled>{c}</button></div><span className="s">{`“${c}” is saved, but its question wasn’t taken back.`}</span>
     <div className="acts"><ActBtn acts={acts} id="retry" kind="pri" busy="Sending…" run={landRun(t, wait, how, undefined, true)}>Retry</ActBtn></div><ActError acts={acts} /></>

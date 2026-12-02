@@ -197,8 +197,7 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
   const saved = !got && !mine ? snap.tasks.find((x) => x.landed?.wait === u.lead) : undefined
   const asked = !got && !mine && assistantDown(snap, a.place) ? snap.tasks.find((x) => x.typedAsk?.landing && x.typedAsk.id === u.lead && x.typedAsk.choices?.length) : undefined
   const head = <><span className="t">{tierLabel('person', u.what)}</span>{u.why && <span>{u.why}</span>}{others.length > 0 && <span className="s">{`Also holds ${others.join(', ')}`}</span>}</>
-  const land = saved ?? asked
-  if (land) return <div className="card" data-card={`handup:${u.lead}`} data-ask="">{head}<LandingAnswer snap={snap} task={land.id} wait={u.lead} choices={asked?.typedAsk?.choices ?? []} saved={saved?.landed?.how} /></div>
+  if (saved ?? asked) return <div className="card" data-card={`handup:${u.lead}`} data-ask="">{head}<LandingAnswer snap={snap} task={(saved ?? asked)!.id} wait={u.lead} choices={asked?.typedAsk?.choices ?? []} saved={saved?.landed?.how} /></div>
   // as a question's card (web/plugins/chat/cards.tsx): its answers as chips, then a way to say more in chat
   return (
     <div className="card" data-card={`handup:${u.lead}`} data-ask="">
