@@ -2,6 +2,7 @@
 // it over. The service asks at its start, then every 10 minutes while any is left; the warnings line says so (next.ts
 // warningsOf). An agent started before the update, and the stand-in for the old commands it still uses, are no warning:
 // they go by themselves once it restarts.
+import { taskCommand } from "./paths.ts";
 import { spawn } from "./spawn.ts";
 
 let left: string[] = [];
@@ -27,7 +28,7 @@ async function check(bin: string) {
 }
 
 /** Starts the check (none under test: SHEPHERDR_TASK_STORE or SHEPHERDR_NO_MIGRATE). */
-export function watchOldNames(bin = "shepherdr-task") {
+export function watchOldNames(bin = taskCommand()) {
   if (process.env.SHEPHERDR_TASK_STORE || process.env.SHEPHERDR_NO_MIGRATE || timer) return;
   const round = async () => {
     const got = await check(bin);

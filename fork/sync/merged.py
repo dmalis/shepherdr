@@ -176,7 +176,9 @@ def settle(p, run, folder, repo, now=time.time):
             st["run"]["settled_from"] = came
             st["release"], st["candidate"], st["sync"] = dict(in_main), tip, None
             out["candidate"] = tip
-            out["rehearse"] = not state.rehearsal_passed(st, install.pipeline_hash(repo, tip))
+            # a channel's install skips the rehearsal gate (fork/specs/channels.md): fork/bin/rehearse records into
+            # Stable's state, so the channel's run would ask for it for ever
+            out["rehearse"] = not p.channel and not state.rehearsal_passed(st, install.pipeline_hash(repo, tip))
         elif phase == "settled":
             # a settled run that stopped, then found nothing to install on its resume (main moved back): nothing was
             # installed, so the state goes back to the finished phase it settled from, and finish can end the run

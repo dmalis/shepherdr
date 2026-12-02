@@ -17,7 +17,7 @@ import { join } from "node:path";
 import * as HC from "../core/host.js";
 import { buildId } from "./build.ts";
 import { isBehind, latestCut } from "./host-cut.ts"; // dmalis/shepherdr#563
-import { throwaway, underTest } from "./paths.ts";
+import { ownCommand, throwaway, underTest } from "./paths.ts";
 import { BACKUP_SH, sum } from "./settings-safe.ts";
 import { SH, TEMPLATES_SH } from "../core/paths.js";
 
@@ -108,7 +108,7 @@ const BUILD = buildId();
 let there = await node(to);
 if (!there || there.version !== VERSION || (there.build && there.build !== BUILD) || (!there.build && to !== null)) {
   say(`Installing Shepherdr's web service on ${to ?? "this computer"}…`);
-  const cli = process.env.SHEPHERDR_CLI || "shepherdr";
+  const cli = process.env.SHEPHERDR_CLI || ownCommand("shepherdr");
   const p = spawn([cli, "web", "install-on", to ?? "here"], { stdout: json ? "pipe" : "inherit", stderr: "pipe", stdin: "ignore" });
   const err = await new Response(p.stderr).text();
   if ((await p.exited) !== 0) fail(err.trim().split("\n").pop()?.replace(/^shepherdr: /, "") || `couldn't install it on ${to}`);

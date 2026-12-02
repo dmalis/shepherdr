@@ -10,7 +10,8 @@ import { readDue, type Live } from "./live.ts";
 import { where } from "./paths.ts";
 import { listCut, readTaskLists } from "../core/tasklists.js";
 import { carryOver, IMPORTED } from "./carry-over.ts";
-import { HOME, WORK_HOME } from "./paths.ts";
+import { CHANNEL, HOME, WORK_HOME } from "./paths.ts";
+import { legacySession } from "./channel.ts";
 import * as T from "../core/tasks.js";
 import { checksWait } from "../core/checks-wait.js";
 import { isUrgent } from "../web/shared/urgent.ts";
@@ -188,7 +189,8 @@ export class Model {
   legacySpaces: ((machine: string | null) => Promise<any>) | null = null;
   private async oldSpaces(machine: string | null): Promise<any> {
     if (this.legacySpaces) return this.legacySpaces(machine);
-    const session = process.env.SHEPHERDR_FROM_SESSION || "default";
+    const session = legacySession(CHANNEL.root, process.env);
+    if (!session) return null;
     const state = process.env.XDG_STATE_HOME || join(HOME, ".local", "state");
     if (!existsSync(join(state, "herdr-core", session, "core.json"))) return null;
     const client = await CoreClient.endpoint({ binary: process.env.SHEPHERDR_HC || "hc", ...(session !== "default" ? { session } : {}) });
@@ -201,7 +203,8 @@ export class Model {
   legacyHistory: ((machine: string | null) => Promise<Record<string, { path: string; kind: string }>>) | null = null;
   private async oldHistory(machine: string | null) {
     if (this.legacyHistory) return this.legacyHistory(machine);
-    const session = process.env.SHEPHERDR_FROM_SESSION || "default";
+    const session = legacySession(CHANNEL.root, process.env);
+    if (!session) return {};
     const state = process.env.XDG_STATE_HOME || join(HOME, ".local", "state");
     if (!existsSync(join(state, "herdr-core", session, "core.json"))) return {};
     const client = await CoreClient.endpoint({ binary: process.env.SHEPHERDR_HC || "hc", ...(session !== "default" ? { session } : {}) });

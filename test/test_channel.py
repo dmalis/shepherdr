@@ -113,6 +113,17 @@ class Channel(unittest.TestCase):
         git("config", "--local", "shepherdr.channel", "nightly", cwd=self.other)
         self.assertEqual(channel.of_project(self.other), "stable")   # an unknown name is Stable's, as before
 
+    def test_a_global_git_setting_marks_no_project(self):
+        """Only the repo's own setting counts: a global shepherdr.channel would move every project, and Stable would
+        refuse them all."""
+        g = os.path.join(self.home, "gitconfig")
+        with open(g, "w") as f:
+            f.write("[shepherdr]\n\tchannel = insiders\n")
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": g}), self.stable():
+            self.assertEqual(channel.of_project(self.other), "stable")
+            self.assertIsNone(channel.runs_here(self.other))
+            self.assertEqual(channel.of_project(self.notes), "insiders")
+
 
 class BranchNames(unittest.TestCase):
     """An Insiders task numbers from 1 in its own store: its branch never takes one Stable's tasks have in the repo."""

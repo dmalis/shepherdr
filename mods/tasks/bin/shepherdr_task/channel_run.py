@@ -185,10 +185,12 @@ def cmd_update(args):
     if not os.path.isfile(os.path.join(src, "bin", "shepherdr")):
         raise Fail(f"--source {args.source} isn't a Shepherdr checkout.")
     if args.status:
-        u = _json(outcome_path(root)) or {}
+        u = settle_dead(root)
         say(args, u, f"Shepherdr {layout.marker(root).capitalize()} install: {u.get('state') or 'none yet'}")
         return 0
     key, schedule = check_run(root, args.id, args.folder or os.getcwd())
+    if (settle_dead(root).get("state") == "running"):
+        raise Fail(f"Shepherdr {layout.marker(root).capitalize()}'s install is already running: --status says when it ends.")
     if getattr(args, "check", False):
         say(args, {"ok": True, "run": key}, f"Run {args.id} may ask for Shepherdr {layout.marker(root).capitalize()}'s install.")
         return 0
@@ -210,19 +212,72 @@ def cmd_update(args):
     return {"ok": 0, "running": 75}.get(u.get("state"), 1)
 
 
+STARTING_S = 120   # a "running" outcome whose child never wrote its pid this long after: that child never started
+
+
+def child_alive(pid):
+    """Whether pid is still a channel install's child (not a reused number)."""
+    try:
+        os.kill(int(pid), 0)
+    except (OSError, ValueError, TypeError):
+        return False
+    try:
+        with open(f"/proc/{int(pid)}/cmdline", "rb") as f:
+            return b"_channel-install" in f.read()
+    except OSError:
+        return not os.path.isdir("/proc/self")   # no /proc (macOS): alive is all there is to know
+
+
+def settle_dead(root):
+    """The outcome, after a child that died mid-install (a reboot, a kill) is settled: "failed" with why, and the
+    service and scheduler started again, so the pipeline rolls back instead of waiting on "running" for ever."""
+    u = _json(outcome_path(root)) or {}
+    if u.get("state") != "running":
+        return u
+    pid = u.get("pid")
+    if pid is not None and child_alive(pid):
+        return u
+    if pid is None and now_ms() - int(u.get("at") or 0) < STARTING_S * 1000:
+        return u
+    start_both(root)
+    u.update(state="failed", done_at=now_ms(), code=None,
+             tail="the install's runner ended before it finished (the machine restarted, or it was stopped): its "
+                  "service and scheduler were started again")
+    _write(outcome_path(root), u)
+    return u
+
+
 def stop_both(root):
-    """The channel's service and scheduler stopped while the files change (run in the channel's session)."""
+    """The channel's service and scheduler stopped while the files change (run in the channel's session). Its core is
+    checked first (channel_core): a call that could reach another core stops nothing and raises RootRefused. Before
+    the first boot there is no core, and no scheduler to stop."""
+    from . import channel_core
     ch = layout.CHANNELS[layout.marker(root)]
+    env = dict(os.environ, HC_SESSION=ch["session"])
+    booted = channel_core.recorded(root)
+    why = channel_core.problem(root, env) if booted else channel_core.env_problem(root, env)
+    if why:
+        raise layout.RootRefused(f"{why}: nothing was stopped")
     subprocess.run(["systemctl", "--user", "stop", ch["unit"]], capture_output=True)
-    subprocess.run(["hc", "kill", SCHEDULER], capture_output=True, env=dict(os.environ, HC_SESSION=ch["session"]))
+    if booted:
+        subprocess.run(["hc", "kill", SCHEDULER], capture_output=True, env=env)
 
 
 def start_both(root):
-    """Both started again: the service (whose jobs keep the scheduler going) and the scheduler now."""
+    """Both started again: the core first if it was never booted (core-start, the first install), then the service
+    (whose jobs keep the scheduler going; it connects only to its own core) and the scheduler now, when its core
+    checks out."""
+    from . import channel_core
     ch = layout.CHANNELS[layout.marker(root)]
+    env = dict(os.environ, HC_SESSION=ch["session"])
+    if not channel_core.recorded(root):
+        try:
+            channel_core.start(root, env=env)
+        except layout.RootRefused:
+            pass    # health says so: the service answers without its core
     subprocess.run(["systemctl", "--user", "start", ch["unit"]], capture_output=True)
     cli = os.path.join(root, "bin", "shepherdr-task")
-    if os.path.exists(cli):
+    if os.path.exists(cli) and channel_core.problem(root, env) is None:
         subprocess.run([cli, "scheduler", "--ensure", "--json"], capture_output=True)
 
 
@@ -255,6 +310,8 @@ def cmd_child(args):
     u = _json(outcome_path(root)) or {}
     if u.get("state") != "running" or u.get("run") != args.run:
         return 0
+    u["pid"] = os.getpid()      # settle_dead tells a child that died from one still at work
+    _write(outcome_path(root), u)
     log = os.path.join(root, "state", "installs", f"{time.strftime('%Y%m%d-%H%M%S')}.log")
     os.makedirs(os.path.dirname(log), exist_ok=True)
     code, tail = None, ""

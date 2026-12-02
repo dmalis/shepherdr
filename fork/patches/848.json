@@ -20,7 +20,13 @@
     "fork/sync/channel.py",
     "fork/sync/state.py",
     "fork/sync/install.py",
-    ".agents/skills/upstream-sync/SKILL.md"
+    ".agents/skills/upstream-sync/SKILL.md",
+    "mods/tasks/bin/shepherdr_task/caller.py",
+    "bin/shepherdr",
+    "bin/shepherdr-desktop",
+    "service/hub.ts",
+    "service/model.ts",
+    "service/actions.ts"
   ],
   "tests": [
     "test/test_channel.py",

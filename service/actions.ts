@@ -4,6 +4,7 @@
 import type { Hub } from "./hub.ts";
 import { join } from "node:path";
 import { DATA, HOME, WORK_HOME, appHome, writable, CHANNEL, ownCommand } from "./paths.ts";
+import { assistantRefused } from "./channel.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { save } from "./saves.ts";
 import { homedir } from "node:os";
@@ -369,6 +370,8 @@ async function startFresh(hub: Hub, b: any, compat: Compat): Promise<any> {
   // message as its task, labelled for its space
   const space = b.chat.slice(2).replace(":", "/"), sp = compat.spaceOf(space);
   if (!sp) throw new Error("That space isn't here any more.");
+  const refused = await assistantRefused(CHANNEL, sp, WORK_HOME, HOME);
+  if (refused) throw new Error(refused);
   const bare = String(sp.id).split("/").pop()!;
   const text = str(b.text ?? "").trim();
   if (!text) throw new Error("nothing to send");

@@ -88,6 +88,24 @@ def before_checks(s, st, repo, sha, run_key, folder, env_=None, ours=False):
     return {"record": None}
 
 
+def resume_checks(s, ins, repo, run_key, folder):
+    """A run that died before its ask resumes on the channel's own checks: its checkout clean, and (live) the
+    candidate's runner still lets this run ask. None, or why not. Stable's updater, hook files and folder aren't
+    the channel's."""
+    from .install import fetch_candidate, folder_head
+    if os.path.isdir(s.folder) and not folder_head(s)[2]:
+        return f"the channel's checkout {s.folder} has changes"
+    if s.live or os.environ.get("FORK_SYNC_CHANNEL_RUNNER"):
+        why = may_ask(s, run_key, folder, repo, ins.get("sha"))
+        if why:
+            return why
+    try:
+        fetch_candidate(s, ins.get("sha"))   # the run may have died before its fetch: it moves nothing, so again
+    except Refused as e:
+        return e.why
+    return None
+
+
 def runner(s, code=None):
     """The runner's argv start: the checkout's own (the candidate's while it is checked out there); a test names
     another in FORK_SYNC_CHANNEL_RUNNER."""
@@ -96,8 +114,10 @@ def runner(s, code=None):
 
 
 def call(s, run_key, folder, *more, code=None, timeout=120):
+    """The runner's update-shepherdr, from `code` (default the channel's checkout), which is also the source it
+    checks: the first --check runs before <root>/source exists, so it names the candidate's worktree."""
     from .install import run
-    argv = runner(s, code) + ["update-shepherdr", run_key, "--channel", s.p.channel, "--source", s.folder,
+    argv = runner(s, code) + ["update-shepherdr", run_key, "--channel", s.p.channel, "--source", code or s.folder,
                               "--folder", folder, *more, "--json"]
     return run(argv, env=env(s), timeout=timeout)
 
@@ -195,4 +215,3 @@ def first_rollback(p, cand, ins):
     return {"outcome": "rolled-back", "baseline": None, "quarantined": cand, "lines": [],
             "report": f"The first {p.channel.capitalize()} install of {cand[:12]} failed at {step}: there was nothing "
                       f"to go back to. It is quarantined; the next merge installs again."}
-

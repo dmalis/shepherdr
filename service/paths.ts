@@ -98,6 +98,9 @@ export function command(name: string, stable: string[] = [join(HOME, ".local", "
 /** One of Shepherdr's own commands, as the service runs it: under a root by its path in the root's commands folder,
  *  never looked up on PATH (test/test_repo.py holds it); on Stable by its name on PATH, as before. */
 export const ownCommand = (name: string) => command(name, []);
+/** shepherdr-task as the service runs it: under a root its own (a test's SHEPHERDR_HERDR_TASK fake is Stable's only,
+ *  as an inherited one could name Stable's), else the fake or its name on PATH as before. */
+export const taskCommand = () => (CHANNEL.root ? ownCommand("shepherdr-task") : process.env.SHEPHERDR_HERDR_TASK || "shepherdr-task");
 /** A role template's name in herdr-core's one folder for this channel ("assistant", Insiders' "insiders-assistant"). */
 export const templateName = (role: string) => CHANNEL.prefix + role;
 export const MOUNT = "/shepherdr";                // tailscale serve --set-path; never funnel

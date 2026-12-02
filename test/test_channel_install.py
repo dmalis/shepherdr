@@ -5,6 +5,8 @@ Stable's rename pass, its uninstall, doctor, the entry's refusals, the person's 
 Every shared file of the scratch home (Stable's install, its commands, the agents' config, Stable's templates) is
 read-only while Insiders installs and uninstalls: a write there fails the test."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -13,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -37,7 +40,7 @@ SHARED = {".claude/settings.json": '{"hooks": {"Stop": [{"command": "stable-hook
 
 
 def env_for(home, **more):
-    keep = {k: v for k, v in os.environ.items() if not k.startswith(("SHEPHERDR_", "HC_", "HERDR_", "XDG_"))}
+    keep = {k: v for k, v in os.environ.items() if not k.startswith(("SHEPHERDR_", "HC_", "HERDR_", "XDG_", "CLAUDECODE"))}
     return {**keep, **more}
 
 
@@ -50,6 +53,25 @@ def run(home, *args, ok=True, env=None):
     if ok and p.returncode != 0:
         raise AssertionError(f"shepherdr {' '.join(args)} failed ({p.returncode}):\n{p.stdout}\n{p.stderr}")
     return p
+
+
+def fake_proc(d, procs):
+    """A fake /proc: each (pid, name, environment or None: unreadable), each the parent of the one before; the first
+    is the caller (self-pid)."""
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "self-pid"), "w") as f:
+        f.write(str(procs[0][0]))
+    for i, (pid, name, env) in enumerate(procs):
+        parent = procs[i + 1][0] if i + 1 < len(procs) else 1
+        p = os.path.join(d, str(pid))
+        os.makedirs(p, exist_ok=True)
+        with open(os.path.join(p, "stat"), "w") as f:
+            f.write(f"{pid} ({name}) S {parent} 0 0\n")
+        with open(os.path.join(p, "comm"), "w") as f:
+            f.write(name + "\n")
+        if env is not None:
+            with open(os.path.join(p, "environ"), "wb") as f:
+                f.write(b"".join(f"{k}={v}".encode() + b"\0" for k, v in env.items()))
 
 
 def read(p):
@@ -122,9 +144,12 @@ class InstallUnderItsRoot(Home):
         for f in (".complete", ".healthy", "service/main.ts", "mods/tasks/bin/shepherdr-task", "bin/shepherdr"):
             self.assertTrue(os.path.exists(self.r("releases", rid, f)), f)
         self.assertEqual(layout.marker(self.root), "insiders")
-        # its commands through current, never ~/.local/bin
+        # its commands through current, bound to its root, never ~/.local/bin
         for name in channel_install.COMMANDS:
-            self.assertEqual(os.readlink(self.r("bin", name)), os.path.join(self.r("current"), channel_install.COMMANDS[name]))
+            text = read(self.r("bin", name))
+            self.assertIn(os.path.join(self.r("current"), channel_install.COMMANDS[name]), text)
+            self.assertIn(f"SHEPHERDR_ROOT='{self.root}'", text)
+            self.assertTrue(os.access(self.r("bin", name), os.X_OK), name)
         self.assertEqual(sorted(os.listdir(self.p(".local/bin"))), ["shepherdr-task"])
         # its unit: its own name, root, session and port
         with open(self.p(UNIT)) as f:
@@ -182,6 +207,54 @@ class InstallUnderItsRoot(Home):
         self.assertEqual(sorted(os.listdir(self.p(TPL))), ["worker.md"])
         self.assertTrue(os.path.isdir(self.r("data", "tasks")), "its data stays")
         self.assertEqual(snapshot(self.home), before)
+
+    def test_its_commands_keep_its_root_from_a_plain_shell(self):
+        """<root>/bin/<command> from a shell with no SHEPHERDR_ROOT works on Insiders' own places, the one-file
+        helpers too (they read only the variable): no Insiders command falls back to Stable's stores."""
+        self.install()
+        r = subprocess.run([self.r("bin", "shepherdr"), "where", "--json"], capture_output=True, text=True,
+                           env=env_for(self.home), stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(self.root, r.stdout)
+        self.assertNotIn(os.path.join(".local", "share", "shepherdr", ""), r.stdout)
+        for name in channel_install.COMMANDS:
+            r = subprocess.run([self.r("bin", name), "--help"], capture_output=True, text=True,
+                               env=env_for(self.home, SHEPHERDR_ROOT=self.p("elsewhere")), stdin=subprocess.DEVNULL,
+                               timeout=60)
+            self.assertEqual((r.returncode, "refused" in r.stderr), (2, True), name)
+
+    def test_a_release_whose_root_lost_its_marker_refuses(self):
+        """Code under <root>/releases/ never runs as Stable when the marker is gone: it refuses instead."""
+        self.install()
+        os.remove(self.r("channel.json"))
+        r = subprocess.run([sys.executable, self.r("current", "bin", "shepherdr"), "uninstall", "--dry-run"],
+                           capture_output=True, text=True, env=env_for(self.home), stdin=subprocess.DEVNULL, timeout=60)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("channel.json", r.stderr)
+
+    def test_the_desktop_helper_keeps_a_channels_root(self):
+        """shepherdr-desktop finds its agent-desktop in the root's data folder, as every other helper does."""
+        self.install()
+        d = self.r("data", "agent-desktop", "1.3.1")
+        os.makedirs(d)
+        with open(os.path.join(d, "agent-desktop"), "w") as f:
+            f.write("#!/bin/sh\necho agent-desktop 1.3.1\n")
+        os.chmod(os.path.join(d, "agent-desktop"), 0o755)
+        r = subprocess.run([self.r("bin", "shepherdr-desktop"), "--status"], capture_output=True, text=True,
+                           env=env_for(self.home, HOME=self.home), stdin=subprocess.DEVNULL, timeout=60)
+        self.assertIn(self.r("data", "agent-desktop"), r.stdout + r.stderr)
+
+    def test_uninstall_keeps_an_edited_template(self):
+        """A role template the person edited in Settings stays, as Stable's uninstall keeps edits; the others go."""
+        self.install()
+        edited = self.p(TPL, "insiders-assistant.md")
+        with open(edited, "a") as f:
+            f.write("\nMy own line.\n")
+        r = run(self.home, "uninstall", "--channel", "insiders")
+        self.assertTrue(os.path.exists(edited))
+        self.assertIn("My own line.", read(edited))
+        self.assertFalse(os.path.exists(self.p(TPL, "insiders-worker.md")))
+        self.assertIn("insiders-assistant.md", r.stdout)
 
     def test_doctor(self):
         self.install()
@@ -241,12 +314,15 @@ class Recovery(Home):
         for name in channel_install.COMMANDS:
             os.symlink(os.path.join(self.R.current, channel_install.COMMANDS[name]), os.path.join(self.R.bin, name))
 
-    def release(self, rid, complete=True, healthy=True, age=0):
+    def release(self, rid, complete=True, healthy=True, age=0, knows=layout.LAYOUT):
         d = self.R.release(rid)
         os.makedirs(d)
         for name in channel_install.COMMANDS.values():
             os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
             open(os.path.join(d, name), "w").close()
+        os.makedirs(os.path.join(d, "mods", "tasks", "bin", "shepherdr_task"), exist_ok=True)
+        with open(os.path.join(d, "mods", "tasks", "bin", "shepherdr_task", "layout.py"), "w") as f:
+            f.write(f'ROOT_VAR = "SHEPHERDR_ROOT"\nLAYOUT = {knows}\n')
         if complete:
             open(os.path.join(d, ".complete"), "w").close()
         if healthy:
@@ -281,6 +357,36 @@ class Recovery(Home):
         self.assertFalse(self.R.healthy("b"))
         self.assertIn(mock.call(self.R, "restart"), svc.call_args_list, "both started again on the healthy one")
         self.assertTrue(any("back on a" in n for n in notes), notes)
+
+    def data_on(self, n):
+        w = layout.Where(home=self.home, env={layout.ROOT_VAR: self.root})
+        os.makedirs(os.path.dirname(w.layout_file), exist_ok=True)
+        with open(w.layout_file, "w") as f:
+            f.write(str(n))
+
+    def test_a_failed_activation_never_goes_back_to_code_older_than_the_data(self):
+        """b moved the data to a newer layout, then failed its health: a is too old for that data, so current stays on
+        b (which knows it) and says why, instead of starting a on data it can't read."""
+        self.release("a", age=1, knows=layout.LAYOUT)
+        self.release("b", healthy=False, age=2, knows=layout.LAYOUT + 1)
+        self.data_on(layout.LAYOUT + 1)
+        channel_install.point(self.R, "b")
+        with mock.patch.object(channel_install, "health", return_value=(False, "no answer")), \
+                mock.patch.object(channel_install, "service"):
+            ok, why = channel_install.activate(self.R, "b")
+        self.assertFalse(ok)
+        self.assertEqual(self.R.current_id(), "b")
+        self.assertIn("newer than", why)
+
+    def test_recovery_never_goes_back_to_code_older_than_the_data(self):
+        self.release("a", age=1, knows=layout.LAYOUT)
+        self.release("b", complete=False, healthy=False, age=2, knows=layout.LAYOUT + 1)
+        self.data_on(layout.LAYOUT + 1)
+        channel_install.point(self.R, "b")
+        with mock.patch.object(channel_install, "service"):
+            notes = channel_install.recover(self.R)
+        self.assertEqual(self.R.current_id(), "b")
+        self.assertTrue(any("newer than" in n for n in notes), notes)
 
     def test_current_on_an_incomplete_release_goes_back(self):
         self.release("a", age=1)
@@ -363,7 +469,10 @@ class Allow(Home):
                        "automations": [{"id": "a1", "title": "Install each merge"}],
                        "tasks": [{"id": 7, "automation": "a1", "state": "running"}, {"id": 8, "state": "running"},
                                  {"id": 9, "automation": "a1", "state": "done"}]}, f)
-        self.env = env_for(self.home, SHEPHERDR_CHANNEL_STABLE_STORE=self.store)
+        # the person's own terminal, as a fake process table (caller.py takes one only off the live home)
+        self.person = os.path.join(self.home, "proc")
+        fake_proc(self.person, [(4000, "python3", {}), (3999, "bash", {"TERM": "xterm"}), (3000, "sshd", None)])
+        self.env = env_for(self.home, SHEPHERDR_CHANNEL_STABLE_STORE=self.store, SHEPHERDR_CALLER_PROC=self.person)
 
     def allow(self, *args, env=None):
         return subprocess.run([sys.executable, SHEPHERDR, "insiders", "allow", *args, "--folder", self.proj, "--root", self.home],
@@ -380,10 +489,44 @@ class Allow(Home):
         self.assertEqual(read(self.list), before, "Stable's list is only read")
 
     def test_an_agents_terminal_is_refused(self):
-        for var in ("SHEPHERDR_GUARD_SESSION", "SHEPHERDR_GUARD_LIVE"):
+        for var in ("SHEPHERDR_GUARD_SESSION", "SHEPHERDR_GUARD_LIVE", "HC_TERMINAL_ID"):
             r = self.allow("Install each merge", env=dict(self.env, **{var: "x"}))
             self.assertEqual(r.returncode, 77, var)
         self.assertFalse(os.path.exists(self.root))
+
+    def test_an_agent_above_the_shell_is_refused_by_process_ancestry(self):
+        """No agent variable in the calling shell, but herdr-core, an agent's CLI or an agent's terminal above it:
+        refused all the same, and nothing written."""
+        for above in ([(3998, "herdr-core", {})], [(3998, "claude", {})], [(3998, "bash", {"HC_TERMINAL_ID": "t9"})],
+                      [(3998, "node", {"SHEPHERDR_GUARD_LIVE": "shepherdr"})]):
+            fake = os.path.join(self.home, f"proc-{above[0][1]}-{len(os.listdir(self.home))}")
+            fake_proc(fake, [(4000, "python3", {}), (3999, "bash", {})] + above + [(3000, "sshd", None)])
+            r = self.allow("Install each merge", env=dict(self.env, SHEPHERDR_CALLER_PROC=fake))
+            self.assertEqual(r.returncode, 77, (above, r.stderr))
+            self.assertIn("only the person", r.stderr)
+        self.assertFalse(os.path.exists(self.root))
+
+    def test_a_caller_that_cant_be_told_is_refused(self):
+        """Its processes can't be read (no process table, a broken chain): refused, as it can't be told."""
+        from shepherdr_task import caller
+        for fake in (os.path.join(self.home, "no-proc"), self.half()):
+            r = self.allow("Install each merge", env=dict(self.env, SHEPHERDR_CALLER_PROC=fake))
+            self.assertEqual(r.returncode, 77, r.stderr)
+            self.assertIn("can't be told", r.stderr)
+        self.assertFalse(os.path.exists(self.root))
+        # on the live home a fake table is never taken: the real one is read
+        self.assertIsNotNone(caller.chain())
+        read_from = []
+        with mock.patch.object(caller, "chain", lambda proc="/proc", pid=None: read_from.append(proc) or []):
+            self.assertIsNone(caller.agent_caller(env={caller.PROC_VAR: self.person}, live=True))
+            self.assertIsNone(caller.agent_caller(env={caller.PROC_VAR: self.person}, live=False))
+        self.assertEqual(read_from, ["/proc", self.person])
+
+    def half(self):
+        fake = os.path.join(self.home, "proc-half")
+        fake_proc(fake, [(4000, "python3", {}), (3999, "bash", {})])
+        shutil.rmtree(os.path.join(fake, "3999"))   # its parent ended mid-read: the chain is broken
+        return fake
 
     def test_an_unknown_schedule_is_refused(self):
         r = self.allow("Nope")
@@ -450,6 +593,37 @@ class Allow(Home):
         self.assertEqual(calls, ["stop", "start"])
         self.assertEqual(json.loads(read(channel_run.outcome_path(self.root)))["state"], "failed")
 
+    def test_a_runner_that_died_mid_install_ends_as_failed(self):
+        """A reboot or a killed runner leaves the outcome "running" with no one to finish it: the next --status says
+        failed and starts both again, so the pipeline's rollback asks for the last healthy release (whose install
+        recovers the root first) instead of waiting on it for ever."""
+        layout.write_marker(self.root, "insiders")
+        from shepherdr_task import channel_run
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        args = types.SimpleNamespace(channel="insiders", source=ROOT, status=True, json=True, id="7", folder=None,
+                                     check=False, no_wait=False)
+        calls = []
+        with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root}), \
+                mock.patch.object(channel_run, "start_both", lambda r: calls.append(r)):
+            channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1", "pid": gone.pid,
+                                                                     "at": channel_run.now_ms()})
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                channel_run.cmd_update(args)
+            self.assertIn('"failed"', said.getvalue())
+            u = json.loads(read(channel_run.outcome_path(self.root)))
+            self.assertEqual(u["state"], "failed")
+            self.assertIn("ended before it finished", u["tail"])
+            self.assertEqual(calls, [self.root])
+            # a live child is left alone
+            channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1", "pid": os.getpid(),
+                                                                     "at": channel_run.now_ms()})
+            with mock.patch.object(channel_run, "child_alive", return_value=True), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                channel_run.cmd_update(args)
+            self.assertEqual(json.loads(read(channel_run.outcome_path(self.root)))["state"], "running")
+            self.assertEqual(len(calls), 1)
+
     def test_the_childs_environment_has_only_the_channels_core(self):
         layout.write_marker(self.root, "insiders")
         from shepherdr_task import channel_run
@@ -481,6 +655,51 @@ class OwnCore(Home):
         with self.assertRaises(layout.RootRefused):
             channel_core.start(self.root, self.env, self.home)
 
+    def test_a_terminal_of_the_channels_own_core_passes(self):
+        """An agent in Insiders' own core has its terminal's variables, naming that core's socket: its calls reach
+        Insiders' core, so they pass; a terminal of another core (Stable's socket) is refused."""
+        from shepherdr_task import channel_core
+        self.recorded("core-1")
+        own = os.path.join(self.env["XDG_RUNTIME_DIR"], "herdr-core", "shepherdr-insiders.sock")
+        stable = os.path.join(self.env["XDG_RUNTIME_DIR"], "herdr-core", "shepherdr.sock")
+        self.assertIsNone(channel_core.problem(self.root, dict(self.env, HC_TERMINAL_ID="t1", HC_TERMINAL_SOCKET=own), self.home))
+        self.assertIn("the caller's herdr-core", channel_core.problem(
+            self.root, dict(self.env, HC_TERMINAL_ID="t1", HC_TERMINAL_SOCKET=stable), self.home))
+
+    def recorded(self, cid):
+        from shepherdr_task import channel_core
+        d = self.p(".local/state/herdr-core/shepherdr-insiders")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "core.json"), "w") as f:
+            json.dump({"id": cid}, f)
+        os.makedirs(self.r("state"), exist_ok=True)
+        with open(channel_core.record_path(self.root), "w") as f:
+            json.dump({"id": cid}, f)
+
+    def test_the_runner_checks_the_core_before_its_first_call(self):
+        """The runner stops nothing and calls no herdr-core when its calls could reach another core: the install
+        then fails with why, and the service never runs on Stable's core."""
+        from shepherdr_task import channel_run
+        os.makedirs(self.p(".config/herdr-core"), exist_ok=True)
+        with open(self.p(".config/herdr-core/config.toml"), "w") as f:
+            f.write('socket = "/run/one.sock"\n')
+        with mock.patch.dict(os.environ, dict(self.env, **{layout.ROOT_VAR: self.root})), \
+                mock.patch.object(channel_run.subprocess, "run") as ran, self.assertRaises(layout.RootRefused) as e:
+            channel_run.stop_both(self.root)
+        self.assertIn("pins every session's socket", str(e.exception))
+        self.assertEqual(ran.call_args_list, [])
+
+    def test_the_first_install_boots_the_core_before_the_service(self):
+        """No core recorded yet: the runner's start boots it (core-start's checks), then the service and scheduler."""
+        from shepherdr_task import channel_core, channel_run
+        order = []
+        with mock.patch.dict(os.environ, dict(self.env, **{layout.ROOT_VAR: self.root})), \
+                mock.patch.object(channel_core, "start", lambda root, **k: order.append("core")), \
+                mock.patch.object(channel_run.subprocess, "run", lambda argv, **k: order.append(argv[0]) or mock.Mock(returncode=0)), \
+                mock.patch.object(channel_core, "problem", return_value=None):
+            channel_run.start_both(self.root)
+        self.assertEqual(order[:2], ["core", "systemctl"])
+
     def test_a_callers_core_variable_is_refused(self):
         from shepherdr_task import channel_core
         self.assertIn("HC_TERMINAL_ID", channel_core.problem(self.root, dict(self.env, HC_TERMINAL_ID="t"), self.home))
@@ -502,10 +721,15 @@ class OwnCore(Home):
         self.assertIn("a different core answers there", channel_core.problem(self.root, self.env, self.home))
 
     def test_the_start_environment_is_clean_and_resolved(self):
+        """Only what the core needs, and the channel's own root, session and app home: every terminal, agent and
+        reader the core starts inherits them, so none of them resolves Stable's store, commands or app home."""
         from shepherdr_task import channel_core
         e = channel_core.clean_env(self.root, dict(self.env, HC_SOCKET="/x", CLAUDE_CODE_CHILD_SESSION="1", PATH="/bin"), self.home)
-        self.assertEqual(sorted(e), ["HC_SESSION", "HOME", "LANG", "PATH", "USER", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR",
-                                     "XDG_STATE_HOME"])
+        self.assertEqual(sorted(e), ["HC_SESSION", "HERDR_APP_HOME", "HOME", "LANG", "PATH", "SHEPHERDR_ROOT",
+                                     "SHEPHERDR_SESSION", "USER", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME"])
+        self.assertEqual((e["SHEPHERDR_ROOT"], e["SHEPHERDR_SESSION"], e["HERDR_APP_HOME"]),
+                         (self.root, "shepherdr-insiders", layout.places(self.home, {layout.ROOT_VAR: self.root})["app_home"]))
+        self.assertTrue(e["PATH"].startswith(self.r("bin") + ":"))
         self.assertEqual(e["XDG_STATE_HOME"], self.p(".local/state"))
         # the same three folders every later check reads
         self.assertEqual({k: v for k, v in e.items() if k.startswith("XDG_")}, channel_core.xdg(self.env, self.home))

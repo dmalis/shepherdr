@@ -174,12 +174,14 @@ def channel(env=None):
 
 
 def _release_root(here):
-    """The root a file of an installed release sits in (<root>/releases/<commit>/...), or None (a checkout, Stable)."""
+    """The root a file of an installed release sits in (<root>/releases/<commit>/...), or None (a checkout, Stable).
+    A root is known by its marker, or by its install's own files when the marker is gone (choose_root then refuses:
+    a channel's code never runs as Stable)."""
     parts = os.path.realpath(here).split(os.sep)
     for i in range(len(parts) - 2, 0, -1):
         if parts[i] == "releases":
             r = os.sep.join(parts[:i]) or os.sep
-            if os.path.isfile(os.path.join(r, MARKER)):
+            if any(os.path.lexists(os.path.join(r, f)) for f in (MARKER, "installed.json", "current")):
                 return r
     return None
 

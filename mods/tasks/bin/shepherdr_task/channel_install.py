@@ -110,6 +110,15 @@ class Root:
         ok = [d for d in self.ids() if d != but and self.complete(d) and self.healthy(d)]
         return ok[-1] if ok else None
 
+    def way_back(self, but):
+        """(release, None) to go back to: the last healthy one that knows the data's layout; or (None, why) when there
+        is none, or the last healthy one is older than the data (a rollback never starts code on data it can't read)."""
+        back = self.last_healthy(but=but)
+        if not back:
+            return None, None
+        no = layout_problem(self, self.release(back))
+        return (None, no) if no else (back, None)
+
 
 # ---- the steps ------------------------------------------------------------------------------------
 
@@ -228,18 +237,37 @@ def put_templates(r, new):
     return out
 
 
+def command_text(r, rel):
+    """A channel's command: its root bound (a plain shell still gets the channel's own places, never Stable's; another
+    SHEPHERDR_ROOT is refused, as choose_root refuses it), then the release current names, so a switch moves every
+    command at once."""
+    q = lambda p: "'" + p.replace("'", "'\\''") + "'"
+    return (f"#!/bin/sh\n# Shepherdr {r.name.capitalize()}'s own command (written by its install)\n"
+            f"case \"${{SHEPHERDR_ROOT:-}}\" in ''|{q(r.root)}) ;; *) echo \"SHEPHERDR_ROOT is $SHEPHERDR_ROOT, but this "
+            f"is Shepherdr {r.name.capitalize()}'s command for {r.root}: refused\" >&2; exit 2 ;; esac\n"
+            f"SHEPHERDR_ROOT={q(r.root)}; export SHEPHERDR_ROOT\n"
+            f"exec {q(os.path.join(r.current, rel))} \"$@\"\n")
+
+
 def link_commands(r):
-    """<root>/bin/<name> -> <root>/current/<path>: through current, so a switch moves every command at once."""
+    """<root>/bin/<name>: each command as command_text writes it, replaced in one rename."""
     os.makedirs(r.bin, exist_ok=True)
     for name, rel in COMMANDS.items():
         p = os.path.join(r.bin, name)
-        want = os.path.join(r.current, rel)
-        if os.path.islink(p) and os.readlink(p) == want:
-            continue
+        text = command_text(r, rel)
+        try:
+            if not os.path.islink(p):
+                with open(p) as f:
+                    if f.read() == text:
+                        continue
+        except OSError:
+            pass
         tmp = p + f".new-{os.getpid()}"
         if os.path.lexists(tmp):
             os.remove(tmp)
-        os.symlink(want, tmp)
+        with open(tmp, "w") as f:
+            f.write(text)
+        os.chmod(tmp, 0o755)
         os.replace(tmp, p)
 
 
@@ -272,7 +300,9 @@ def service(r, action):
 
 
 def answers(r, wait=30):
-    """(ok, why): the channel's service on 127.0.0.1:<port> says it is this channel, in its own session."""
+    """(ok, why): the channel's service on 127.0.0.1:<port> says it is this channel, in its own session, connected to
+    its own core (the service checks the core's id before it connects) with its jobs on (they keep the scheduler
+    going)."""
     url = f"http://127.0.0.1:{r.ch['port']}/api/channel"
     why = "no answer"
     for _ in range(max(1, int(wait * 2))):
@@ -280,8 +310,11 @@ def answers(r, wait=30):
             with urllib.request.urlopen(url, timeout=2) as resp:
                 j = json.loads(resp.read().decode())
             if j.get("channel") == r.name and j.get("session") == r.ch["session"]:
-                return True, None
-            why = f"port {r.ch['port']} answers as {j.get('channel') or 'another Shepherdr'} ({j.get('session')})"
+                if j.get("core") is True and j.get("jobs") is True:
+                    return True, None
+                why = f"its service answers, but {'its jobs are off' if j.get('core') else 'not on its own core'}"
+            else:
+                why = f"port {r.ch['port']} answers as {j.get('channel') or 'another Shepherdr'} ({j.get('session')})"
         except Exception as e:  # noqa: BLE001 (not up yet, refused, another app)
             why = f"no answer on port {r.ch['port']} ({e.__class__.__name__})"
         time.sleep(0.5)
@@ -314,12 +347,12 @@ def activate(r, rid):
         rec.setdefault("first", rid)
         r.save(rec)
         return True, None
-    back = r.last_healthy(but=rid)
+    back, no = r.way_back(rid)
     if back:
         point(r, back)
         service(r, "restart")
         return False, f"{why}: current is back on {back}"
-    return False, why
+    return False, f"{why}; current stays on {rid}: {no}" if no else why
 
 
 def recover(r):
@@ -335,11 +368,13 @@ def recover(r):
         ok, why = activate(r, cur)
         notes.append(f"finished the release {cur}" if ok else f"the release {cur} didn't pass ({why})")
     elif cur and not r.complete(cur):
-        back = r.last_healthy(but=cur)
+        back, no = r.way_back(cur)
         if back:
             point(r, back)
             service(r, "restart")
             notes.append(f"current named an incomplete release: back on {back}")
+        elif no:
+            notes.append(f"current names the incomplete release {cur}, and it stays: {no}")
     return notes
 
 
@@ -431,14 +466,22 @@ def install(inst, a, home):
 
 def uninstall(inst, a, home):
     """Removes the channel's install: its service and unit, releases, current, commands and templates. Its data
-    (config, data, state, cache) and marker stay, as Stable's uninstall keeps the person's data."""
+    (config, data, state, cache) and marker stay, as Stable's uninstall keeps the person's data, and so does a template
+    the person edited (its hash isn't the one the install wrote, as Stable's uninstall tells them apart)."""
     r = Root(layout.root(), home)
     gone = [r.unit, r.current, r.bin, r.releases, r.record_path]
-    try:
-        names = [n for n in os.listdir(r.templates) if n.startswith(r.ch["templates"])]
-    except OSError:
-        names = []
-    gone += [os.path.join(r.templates, n) for n in names]
+    wrote = r.record().get("templates") or {}
+    kept = []
+    for n, digest in sorted(wrote.items()):
+        p = os.path.join(r.templates, n)
+        try:
+            with open(p, "rb") as f:
+                same = hashlib.sha256(f.read()).hexdigest() == digest
+        except OSError:
+            continue
+        (gone.append(p) if same else kept.append(n))
+        if os.path.lexists(p + ".new"):
+            gone.append(p + ".new")
     if a.dry_run:
         for p in gone:
             if os.path.lexists(p):
@@ -454,6 +497,8 @@ def uninstall(inst, a, home):
     if r.real:
         systemctl("daemon-reload")
     say(f"Shepherdr {r.name.capitalize()} uninstalled from {r.root}. Its data folders and your own changes stay.")
+    for n in kept:
+        say(f"  kept {n}: you changed it ({r.templates})")
     return 0
 
 

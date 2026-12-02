@@ -1203,7 +1203,9 @@ const server = Bun.serve<{ who: string }>({
     const path = url.pathname.startsWith("/shepherdr/") ? url.pathname.slice(10) : url.pathname;
     // the CLI asks this (bin/shepherdr): jobs says this service runs the background work
     // #848: which Shepherdr answers here (the install's health and the app's chip): its channel and its core's session
-    if (path === "/api/channel") return json({ channel: CHANNEL.name, label: CHANNEL.label, session: SESSION, port: PORT });
+    // the install's activation asks this (channel_install.answers): healthy only with its own core connected (the hub
+    // checks it first) and its jobs, which keep the scheduler going, on
+    if (path === "/api/channel") return json({ channel: CHANNEL.name, label: CHANNEL.label, session: SESSION, port: PORT, core: hub.up, jobs: jobs.on && hub.up });
     if (path === "/api/health") return json({ ok: true, app: "shepherdr", ...(localCaller(req, PORT) ? { id: SERVICE_ID, calls: callsOn() } : {}), version: VERSION, core: hub.up, jobs: jobs.on && hub.up, serving: host.serving(), host: host.hubName() ?? null, reachable: host.reachable(),
       // the other machines this service ticks (Serve from: the host the ones with no service of their own)
       ticks: jobs.on ? host.tickOn() : [] });

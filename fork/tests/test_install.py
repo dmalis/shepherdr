@@ -1968,6 +1968,9 @@ def point(rid):
     os.replace(tmp, os.path.join(root, "current"))
 
 
+if not os.path.isfile(os.path.join(src, "bin", "shepherdr")):
+    print(json.dumps({"error": f"--source {src} isn't a Shepherdr checkout."}))   # as the real runner says
+    sys.exit(1)
 if "--check" in a:
     if cfg.get("refuse"):
         print(json.dumps({"error": "Refused: only the run's own terminal can ask for its install."}))
@@ -2131,7 +2134,10 @@ class ChannelInstall(unittest.TestCase):
         self.assertEqual(self.current(), self.B[:12])
         # the candidate came from the channel's own checkout, the runner was asked from there, doctor ran for the root
         calls = self.calls()
-        self.assertEqual([c[c.index("--source") + 1] for c in calls if "--source" in c][0], os.path.join(self.croot, "source"))
+        sources = {("--check" in c): c[c.index("--source") + 1] for c in calls if "--source" in c}
+        self.assertEqual(sources[False], os.path.join(self.croot, "source"))
+        self.assertNotEqual(sources[True], sources[False], "the first --check runs before the root's checkout exists: "
+                                                           "it checks the candidate's own worktree")
         self.assertIn(["doctor", ["doctor"], self.croot], calls)
         self.assertIn("--check", calls[0])
         # Stable's places: untouched
@@ -2180,11 +2186,27 @@ class ChannelInstall(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.croot, "source")))
         self.assertFalse(os.path.lexists(os.path.join(self.croot, "current")))
 
+    def test_a_run_that_died_before_its_ask_resumes_on_the_channels_own_checks(self):
+        """Phase installing with nothing asked (the run died between its checks and the ask): the next run asks with
+        the channel's own checks, never Stable's updater, hook files or install folder."""
+        self.plan("ok")
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.B)
+        with state.locked(self.p) as st:
+            state.set_phase(st, "installing")
+            st["install"] = {"sha": self.B, "version": "3.2.31", "baseline": None, "base_version": None,
+                             "at": state.stamp(), "before": {"record": None}, "ask": None, "update": None, "health": None}
+        out = self.attempt(install.install, self.p, self.RUN, self.space, self.wt, self.B, live=False)
+        self.assertEqual(out.get("update"), "ok", out)
+        self.assertFalse(os.path.exists(self.stable_folder))
+
     def test_settle_takes_mains_tip_for_the_first_install(self):
         from sync import merged
         install.baseline(self.p, self.RUN, self.space, live=False)
         out = merged.settle(self.p, self.RUN, self.space, self.wt)
         self.assertEqual((out["path"], out["candidate"]), (merged.PATH, self.C), out)
+        self.assertFalse(out["rehearse"], "a channel's install never waits on Stable's rehearsal (it records into "
+                                          "Stable's state, so the channel's run would wait for ever)")
         self.assertFalse(os.path.exists(self.stable.dir))
 
     def test_the_walk_carries_the_channel_and_names_it_in_its_words(self):

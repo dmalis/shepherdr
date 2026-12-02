@@ -40,7 +40,7 @@ def of_project(folder):
     if not folder:
         return "stable"
     try:
-        r = subprocess.run(["git", "-C", folder, "config", "--get", GIT_KEY], stdin=subprocess.DEVNULL,
+        r = subprocess.run(["git", "-C", folder, "config", "--local", "--get", GIT_KEY], stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return "stable"

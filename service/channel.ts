@@ -3,7 +3,8 @@
 // home folder is its own. A channel works only in its own home folder (paths.ts WORK_HOME, Insiders' test folder) and
 // a task worktree of a repo there: everything else is Stable's. The service reads it for the notice that takes a
 // space's message box's place ("This project runs on Stable") and New space's refusal; shepherdr-task refuses the work.
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 import { spawn } from "./spawn.ts";
 
 const LABELS: Record<string, string> = { stable: "Stable", insiders: "Insiders" };
@@ -11,7 +12,7 @@ const LABELS: Record<string, string> = { stable: "Stable", insiders: "Insiders" 
 /** the channel a project runs on: its repo's shepherdr.channel when that names a channel, else "stable" */
 export async function projectChannel(folder: string): Promise<string> {
   try {
-    const p = spawn(["git", "-C", folder, "config", "--get", "shepherdr.channel"], { stdout: "pipe", stderr: "ignore" });
+    const p = spawn(["git", "-C", folder, "config", "--local", "--get", "shepherdr.channel"], { stdout: "pipe", stderr: "ignore" });
     const out = (await new Response(p.stdout).text()).trim();
     return (await p.exited) === 0 && LABELS[out] ? out : "stable";
   } catch {
@@ -74,4 +75,40 @@ export function elsewhereNow(mine: string, folder: string, home: string, work: s
     });
   }
   return known.get(folder)?.label;
+}
+
+const readJson = (p: string): any => { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } };
+const abs = (v: string | undefined) => (v && v.startsWith("/") ? v : undefined);
+
+/** Why herdr-core calls from a channel's root could reach another core than its own, or undefined: shepherdr_task/
+ *  channel_core.py problem()'s socket pin and recorded id (its variables are the unit's own: layout.channel_env).
+ *  hub.ts asks before every connect, so Insiders' service never talks to Stable's core. */
+export function coreProblem(root: string, session: string, env: Record<string, string | undefined>, home: string): string | undefined {
+  const cfg = join(abs(env.XDG_CONFIG_HOME) ?? join(home, ".config"), "herdr-core", "config.toml");
+  let text = "";
+  try { text = readFileSync(cfg, "utf8"); } catch {}
+  for (const raw of text.split("\n")) {
+    const ln = raw.trim();
+    if (ln.startsWith("[")) break;
+    const [k, ...v] = ln.split("=");
+    if (v.length && k.trim() === "socket") return `herdr-core's config.toml pins every session's socket to ${v.join("=").trim()}: the channel's core would be Stable's`;
+  }
+  const want = readJson(join(root, "state", "core.json"))?.id;
+  if (!want) return `the channel's core was never started: run \`${join(root, "bin", "shepherdr")} insiders core-start\``;
+  const have = readJson(join(abs(env.XDG_STATE_HOME) ?? join(home, ".local", "state"), "herdr-core", session, "core.json"))?.id;
+  return have === want ? undefined : `the core of session ${session} isn't the one the channel recorded (${have ?? "none there"}): a different core answers there`;
+}
+
+/** The old core session whose spaces and chat history a fresh service carries over (model.ts), or null: a channel's
+ *  service starts on its own and carries none (an old core's spaces are Stable's projects, outside its home folder). */
+export function legacySession(root: string | null, env: Record<string, string | undefined>): string | null {
+  return root ? null : env.SHEPHERDR_FROM_SESSION || "default";
+}
+
+/** Why a space's Assistant can't start under this channel, or undefined: a channel works only in its home folder and
+ *  on this machine (New space refuses the same; this holds for a space that came some other way). */
+export async function assistantRefused(ch: { label: string; root: string | null }, sp: { folder?: string | null; machine?: string | null }, work: string, home: string): Promise<string | undefined> {
+  if (!ch.root) return undefined;
+  if (sp.machine) return `Shepherdr ${ch.label} has no other machines: its Assistants run on this one.`;
+  return outsideWork(ch.label, sp.folder || work, work, home);
 }

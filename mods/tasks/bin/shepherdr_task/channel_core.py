@@ -4,13 +4,16 @@ herdr-core keeps each session apart (its socket `<XDG_RUNTIME_DIR>/herdr-core/<s
 `<XDG_STATE_HOME>/herdr-core/<session>/`), so Insiders' core is the session `shepherdr-insiders`. Before any herdr-core
 call from a channel's root, `problem()` checks that the call reaches that core:
 - herdr-core's shared config.toml pins no top-level `socket` (it would send every session to one core);
-- none of the caller's herdr-core variables cross (HC_SOCKET, HC_CORE_ID, HC_TERMINAL_ID, HC_TERMINAL_SOCKET);
+- none of the caller's herdr-core variables cross (HC_SOCKET, HC_CORE_ID, HC_TERMINAL_ID, HC_TERMINAL_SOCKET), except
+  a terminal's own of the channel's core (its HC_TERMINAL_SOCKET is that session's socket: an Insiders agent);
 - HC_SESSION is the channel's session;
 - the session's core.json has the id the channel recorded at its first boot.
 
 **First boot:** `<root>/bin/shepherdr insiders core-start` starts the core after the socket and variable checks, from a
 clean environment (HOME, USER, PATH, LANG, HC_SESSION and the resolved XDG_RUNTIME_DIR, XDG_STATE_HOME and
-XDG_CONFIG_HOME, the same every later call uses: `xdg()`), then records the id from that session's core.json.
+XDG_CONFIG_HOME, the same every later call uses: `xdg()`, plus the channel's own SHEPHERDR_ROOT, SHEPHERDR_SESSION and
+HERDR_APP_HOME and its commands first on PATH, which every terminal, agent and reader it starts inherits), then records
+the id from that session's core.json.
 """
 
 import json
@@ -85,10 +88,13 @@ def env_problem(root, env=None, home=None):
     pin = pinned(env, home)
     if pin:
         return f"herdr-core's config.toml pins every session's socket to {pin}: the channel's core would be Stable's"
-    for k in layout.CALLER_VARS:
-        if env.get(k):
-            return f"{k} is set (the caller's herdr-core): it would reach that core, not the channel's own"
     want = env.get("SHEPHERDR_SESSION") or session_of(root)
+    run = xdg(env, home).get("XDG_RUNTIME_DIR")
+    own = os.path.join(run, "herdr-core", want + ".sock") if run else None
+    mine = bool(own and env.get("HC_TERMINAL_SOCKET") == own)    # a terminal of the channel's own core
+    for k in layout.CALLER_VARS:
+        if env.get(k) and not (mine and k in ("HC_TERMINAL_ID", "HC_TERMINAL_SOCKET")):
+            return f"{k} is set (the caller's herdr-core): it would reach that core, not the channel's own"
     if env.get("HC_SESSION") != want:
         return f"HC_SESSION is {env.get('HC_SESSION') or 'not set'}, not the channel's own ({want})"
     return None
@@ -114,8 +120,12 @@ def clean_env(root, env=None, home=None):
     """The core's start environment: only HOME, USER, PATH, LANG, HC_SESSION and the resolved XDG folders."""
     env = os.environ if env is None else env
     home = home or os.path.expanduser("~")
-    out = {"HOME": home, "USER": env.get("USER") or os.path.basename(home), "PATH": env.get("PATH") or "/usr/bin:/bin",
-           "LANG": env.get("LANG") or "C.UTF-8", "HC_SESSION": env.get("SHEPHERDR_SESSION") or session_of(root)}
+    session = env.get("SHEPHERDR_SESSION") or session_of(root)
+    path = [os.path.join(root, "bin")] + [p for p in (env.get("PATH") or "/usr/bin:/bin").split(":") if p]
+    out = {"HOME": home, "USER": env.get("USER") or os.path.basename(home), "PATH": ":".join(dict.fromkeys(path)),
+           "LANG": env.get("LANG") or "C.UTF-8", "HC_SESSION": session,
+           layout.ROOT_VAR: root, "SHEPHERDR_SESSION": session,
+           "HERDR_APP_HOME": layout.places(home, {layout.ROOT_VAR: root})["app_home"]}
     out.update(xdg(env, home))
     return out
 

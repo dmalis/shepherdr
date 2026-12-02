@@ -1200,9 +1200,11 @@ class ChannelRoot(unittest.TestCase):
         finds them with layout.own_command(): under a root, the root's bin, never PATH's (a profile may put Stable's
         ~/.local/bin first)."""
         bad = []
-        bare = re.compile(r"""\[\s*["']shepherdr(-task|-artifact|-secret|-browser|-desktop|-mcp)?["']\s*[,\]]""")
+        # a bare name in an argv, or as a fallback or a default (`|| "shepherdr-task"`, `bin = "shepherdr-task"`)
+        bare = re.compile(r"""\[\s*["']shepherdr(-task|-artifact|-secret|-browser|-desktop|-mcp)?["']\s*[,\]]|"""
+                          r"""(\|\||\?\?|\w\s=)\s*["']shepherdr-(task|artifact|secret|browser|desktop|mcp)["']\s*[,\]);]""")
         for f in sorted(os.listdir(J("service"))):
-            if f.endswith(".ts") and not f.endswith(".test.ts"):
+            if f.endswith(".ts") and not f.endswith(".test.ts") and f != "paths.ts":   # paths.ts owns the names
                 with open(J("service", f), encoding="utf-8") as fh:
                     bad += [f"service/{f}:{i}" for i, ln in enumerate(fh, 1) if bare.search(ln) and not ln.strip().startswith("//")]
         which = re.compile(r"""shutil\.which\(\s*["']shepherdr""")

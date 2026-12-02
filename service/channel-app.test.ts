@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { webFile } from "./static.ts";
-import { projectChannel, elsewhereLabel, outsideWork } from "./channel.ts";
+import { projectChannel, elsewhereLabel, outsideWork, coreProblem, assistantRefused, legacySession } from "./channel.ts";
 
 const root = mkdtempSync(join(tmpdir(), "shep-chapp-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -40,6 +40,18 @@ describe("a project's channel", () => {
     expect(await projectChannel(shop)).toBe("stable");
     expect(await projectChannel(plain)).toBe("stable");
   });
+  test("only the repo's own setting counts: a global one marks no project", async () => {
+    const g = join(root, "gitconfig");
+    writeFileSync(g, "[shepherdr]\n\tchannel = insiders\n");
+    const was = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = g;
+    try {
+      expect(await projectChannel(shop)).toBe("stable");
+      expect(await projectChannel(notes)).toBe("insiders");
+    } finally {
+      if (was === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = was;
+    }
+  });
   test("Insiders labels everything outside its test folder as Stable's, ~ included", async () => {
     expect(await elsewhereLabel("insiders", notes, root, notes)).toBeUndefined();
     expect(await elsewhereLabel("insiders", join(notes, "docs"), root, notes)).toBeUndefined();
@@ -63,5 +75,59 @@ describe("a project's channel", () => {
     expect(await elsewhereLabel("stable", notes, root)).toBe("Insiders");
     expect(await elsewhereLabel("stable", shop, root)).toBeUndefined();
     expect(await elsewhereLabel("stable", root, root)).toBeUndefined();
+  });
+});
+
+describe("Insiders' own core (hub.ts asks before it connects)", () => {
+  const top = mkdtempSync(join(tmpdir(), "shep-core-"));
+  afterAll(() => rmSync(top, { recursive: true, force: true }));
+  const croot = join(top, "root"), env = { XDG_STATE_HOME: join(top, "state"), XDG_CONFIG_HOME: join(top, "config") };
+  const coreJson = (id: string) => {
+    mkdirSync(join(top, "state", "herdr-core", "shepherdr-insiders"), { recursive: true });
+    writeFileSync(join(top, "state", "herdr-core", "shepherdr-insiders", "core.json"), JSON.stringify({ id }));
+  };
+  test("a core never started, one whose id isn't the recorded one, and a pinned socket are refused", () => {
+    expect(coreProblem(croot, "shepherdr-insiders", env, top)).toContain("never started");
+    mkdirSync(join(croot, "state"), { recursive: true });
+    writeFileSync(join(croot, "state", "core.json"), JSON.stringify({ id: "core-1" }));
+    coreJson("core-1");
+    expect(coreProblem(croot, "shepherdr-insiders", env, top)).toBeUndefined();
+    coreJson("core-2");
+    expect(coreProblem(croot, "shepherdr-insiders", env, top)).toContain("a different core answers there");
+    coreJson("core-1");
+    mkdirSync(join(top, "config", "herdr-core"), { recursive: true });
+    writeFileSync(join(top, "config", "herdr-core", "config.toml"), 'socket = "/run/one.sock"\n[x]\n');
+    expect(coreProblem(croot, "shepherdr-insiders", env, top)).toContain("pins every session's socket");
+  });
+  test("the hub checks before every connect, and the channel's health says whether the core passed", () => {
+    const hub = readFileSync(join(import.meta.dir, "hub.ts"), "utf8");
+    expect(hub.indexOf("coreProblem")).toBeGreaterThan(0);
+    expect(hub.indexOf("coreProblem")).toBeLessThan(hub.indexOf("CoreClient.endpoint("));
+    const main = readFileSync(join(import.meta.dir, "main.ts"), "utf8");
+    expect(main).toMatch(/"\/api\/channel"\) return json\(\{[^\n]*core: hub\.up[^\n]*jobs: jobs\.on && hub\.up/);
+  });
+});
+
+describe("a fresh Insiders starts on its own", () => {
+  test("it carries no other core's spaces or chat history; Stable carries its old session's as before", () => {
+    expect(legacySession("/r/insiders", { SHEPHERDR_FROM_SESSION: "default" })).toBeNull();
+    expect(legacySession(null, {})).toBe("default");
+    expect(legacySession(null, { SHEPHERDR_FROM_SESSION: "old" })).toBe("old");
+  });
+  test("an Assistant starts only in its test folder, and on no other machine", async () => {
+    const top = mkdtempSync(join(tmpdir(), "shep-asst-"));
+    try {
+      const work = join(top, "development", "shepherdr-test");
+      mkdirSync(work, { recursive: true });
+      const ins = { name: "insiders", label: "Insiders", root: join(top, "root") };
+      expect(await assistantRefused(ins, { folder: work, machine: null }, work, top)).toBeUndefined();
+      expect(await assistantRefused(ins, { folder: top, machine: null }, work, top)).toBe("Shepherdr Insiders works only in ~/development/shepherdr-test.");
+      expect(await assistantRefused(ins, { folder: work, machine: "vm1" }, work, top)).toContain("no other machines");
+      expect(await assistantRefused({ label: "Stable", root: null }, { folder: top, machine: "vm1" }, top, top)).toBeUndefined();
+      const actions = readFileSync(join(import.meta.dir, "actions.ts"), "utf8");
+      const fresh = actions.slice(actions.indexOf("async function startFresh("));
+      expect(fresh.indexOf("assistantRefused(")).toBeGreaterThan(0);
+      expect(fresh.indexOf("assistantRefused(")).toBeLessThan(fresh.indexOf('hc(["run"'));
+    } finally { rmSync(top, { recursive: true, force: true }); }
   });
 });

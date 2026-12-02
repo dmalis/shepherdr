@@ -2,6 +2,7 @@
 // automation action). dmalis/shepherdr#563: Resume's answer carries the CLI's own words back, for the Scheduled
 // notice and for voice: resumed; its space back while a pause by hand or the provider's still holds; or, as the
 // action's error, why it stays stopped (its space archived, removed, or not checkable now).
+import { taskCommand } from "./paths.ts";
 import { spawn } from "./spawn.ts";
 
 type At = { id: string | number; folder: string; machine?: string | null };
@@ -20,7 +21,7 @@ export const busyCloses = () => [`--busy=${[...busy].join(",")}`, `--issued=${cl
 
 /** The CLI's JSON answer, or its refusal as an Error in its own words. */
 export async function scheduleTool(at: At, args: string[]): Promise<any> {
-  const bin = process.env.SHEPHERDR_HERDR_TASK || "shepherdr-task";
+  const bin = taskCommand();
   const p = spawn([bin, ...(at.machine ? ["--on", at.machine] : []), "auto", ...args, "--folder", at.folder, "--json"], { stdout: "pipe", stderr: "pipe", stdin: "ignore" });
   const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
   let j: any = null;

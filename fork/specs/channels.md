@@ -35,8 +35,9 @@ gets the same, in two phases:
   run's brief; its Insiders installs go by Insiders' own permission (below).
 - **Stable moves up only at the rebuild's checkpoint** (fork/specs/rebuild.md, Part 5), by phase 2's promote. The one
   exception is a fix the developer asks for: the fix alone, cherry-picked onto Stable's own install tag (never a
-  `main` tag that carries rebuild layers), announced, and installed with today's install step at night, when no Stable
-  task is working.
+  `main` tag that carries rebuild layers), first proven on a throwaway copy of that tag (`install --root <scratch>`
+  with the fix, its tests and a health check), then announced and installed with today's install step at night, when
+  no Stable task is working.
 - **Insiders needs no change on Stable's side.** Its installer, runner, pipeline steps and checks all come from the
   commit being installed (below), and every check of a project's channel, the guard's sessions and the tailnet share
   by port reach Stable only when Stable is installed at a tag that has them. Until then each phase 1 rule says what
@@ -147,7 +148,10 @@ the app home `layout.py` resolves for the channel as its own, not as a foreign o
 
 **Not on the tailnet in phase 1:** Stable's old service takes the first `/shepherdr` share it finds on any HTTPS port
 as its own (`service/tailscale.ts`'s `served`), so an Insiders share on another port would make Stable report
-"already shared". Insiders' service listens on 127.0.0.1:7789 only; the Assistant and the proof reach it there. Its
+"already shared". Insiders' service listens on 127.0.0.1:7789 only; the Assistant and the proof reach it there. Phase 1 has no
+browser entry: a browser page on 127.0.0.1 is refused as on Stable (no token for a page), so only agents and the
+proof use it. A fresh Insiders carries over no spaces or chat history from another core (`legacySession`), and its
+Assistants start only in its test folder (`assistantRefused`, at the first message). Its
 share comes with phase 2, once Stable runs a `tailscale.ts` that looks only at its own port.
 
 **No other machines:** Insiders' core links none. In Insiders, `shepherdr-task` and the service refuse to add a
@@ -177,7 +181,10 @@ places themselves stay in `layout.py`.
 ### How Insiders installs every merge
 
 - **Insiders' own permission:** the person allows a schedule to install Insiders with a person-only command
-  (`shepherdr insiders allow "<schedule>"`, refused in an agent's terminal), kept in Insiders' root. Before Insiders
+  (`shepherdr insiders allow "<schedule>"`), kept in Insiders' root. It is refused by process ancestry
+  (`shepherdr_task/caller.py`): when this process or any above it is herdr-core or an agent's CLI, or carries an
+  agent's terminal or guard variables, and when that can't be read (fails closed). So the person runs it from a
+  terminal of their own outside Herdr. Before Insiders
   exists it is run as the candidate's own executable (`python3 <candidate>/bin/shepherdr insiders allow …`), which
   makes the root and its marker; Stable's installed CLI never sees it. It allows nothing
   on Stable. A "Run now" of an allowed schedule is how the first install starts while the schedules are otherwise off.
@@ -197,8 +204,26 @@ places themselves stay in `layout.py`.
   empty record is the first install: no baseline to compare or roll back to. Stable's state stays as it is.
   `fork/sync/channel.py` holds what differs, each piece called from the one place in `install.py` that does Stable's.
   Left out for a channel, since each guards Stable's install folder or agents: the hooks, hold-patch, Triage-pause and
-  rehearsal gates, the sync hold (Insiders syncs to no machine) and the watchdog's timer (its runner always ends, and
-  the next run finishes an activation).
+  rehearsal gates (`fork/bin/rehearse` records into Stable's state, so the channel's run would wait on it for ever),
+  the sync hold (Insiders syncs to no machine) and the watchdog's timer (its runner always ends, and the next run
+  finishes an activation). "Every merge" is every merge that ships something: one that changes only `fork/`, docs,
+  skills, CI or tests installs nothing into Insiders' release (the pipeline runs from the space's checkout of
+  `main`), so it is skipped as Stable skips it.
+- **A runner that dies mid-install** (a reboot, a kill) leaves its outcome "running": the child writes its pid, and
+  the next `--status` turns a "running" whose child is gone into "failed" and starts the service and scheduler again,
+  so the pipeline rolls back (its install of the last healthy release recovers the root first). A run that died
+  before its ask resumes on the channel's own checks (its checkout, the candidate's runner), never Stable's.
+- **The core, before any call:** the runner checks Insiders' core (`channel_core.problem`) before it stops anything;
+  on the first install it boots the core (`core-start`'s checks) before the service. The service checks the same
+  (`service/channel.ts` `coreProblem`) before every connect, and activation is healthy only when `/api/channel` says
+  the service is on its own core with its jobs on. The core's start environment carries Insiders' `SHEPHERDR_ROOT`,
+  `SHEPHERDR_SESSION`, `HERDR_APP_HOME` and its commands first on `PATH`, so every terminal, agent and reader it
+  starts is Insiders'. A terminal of Insiders' own core (its `HC_TERMINAL_SOCKET` is that session's socket) passes
+  the check.
+- **Its commands are bound to its root:** `<root>/bin/<name>` is a small script that sets `SHEPHERDR_ROOT` to the
+  root (refusing another one) and runs the release `current` names, so a plain shell never reaches Stable's stores;
+  code under `<root>/releases/` whose root lost its marker refuses. A rollback never goes back to a release older than
+  the data's layout: `current` stays and says why. Uninstall keeps an `insiders-*` template the person edited.
 - **Releases and a `current` link,** as Capistrano and most deploy tools do: the installer writes the whole new
   install into `<root>/releases/<commit>` and marks it complete, then makes `current` point at it in one step (a new
   link at a temporary name, renamed over `current`). `current` always names a whole release: there is no moment
@@ -322,6 +347,8 @@ From the brief and the earlier designs, left for phase 2 or dropped:
 - **Asks between Assistants on different channels.**
 - **The Mac and other machines** for Insiders, and the real-pair check.
 - **Insiders on the tailnet:** it waits for Stable to run a `tailscale.ts` that looks only at its own port.
+- **A browser page for Insiders:** phase 1 serves 127.0.0.1 only, and a page there gets no token, so only agents and
+  the proof use Insiders' service; the person's page comes with its tailnet share.
 - **Stable's own channel checks** (refusing the notes test project, the chip, protecting Insiders' session): they
   arrive when Stable moves up at the checkpoint (a cherry-picked fix doesn't bring them); until then the switch-over and AGENTS.md hold them.
 - **Isolation:** no second OS user, no bubblewrap view, no container; the two installs are kept apart only by their

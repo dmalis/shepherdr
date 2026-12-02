@@ -1312,6 +1312,8 @@ def resume_checks(s, ins, repo, run_key, folder, env=None):
     """Before a resumed install moves the folder: the updater, the CLI, the source, the folder clean at the
     baseline (or already at the candidate), the agents' hook files as install found them and still not ones the
     update would write, and (live) the ask allowed. None, or why not."""
+    if s.channel:
+        return channel.resume_checks(s, ins, repo, run_key, folder)
     try:
         updater(s)
         installed_cli(s)

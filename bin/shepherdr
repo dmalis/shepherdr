@@ -2923,10 +2923,14 @@ def channel_main(a, home):
     L = layout_mod()
     root = L.root()
     allow = a.cmd == "insiders" and a.action == "allow"
-    if allow and (os.environ.get("SHEPHERDR_GUARD_SESSION") or os.environ.get("SHEPHERDR_GUARD_LIVE")):
-        print("shepherdr: only the person can let a schedule install Shepherdr Insiders: run this from your own "
-              "terminal, not an agent's", file=sys.stderr)
-        return 77
+    if allow:
+        # the person only: by process ancestry, refused when it can't be told (shepherdr_task/caller.py)
+        from shepherdr_task import caller
+        why = caller.agent_caller(live=os.path.realpath(home) == os.path.realpath(real_home()))
+        if why:
+            print(f"shepherdr: only the person can let a schedule install Shepherdr Insiders, from a terminal of their "
+                  f"own outside Herdr (a plain terminal or ssh): {why}. Nothing was changed.", file=sys.stderr)
+            return 77
     if not L.marker(root):   # the first install, or the person's allow: the root and its marker come first
         if a.cmd in ("install", "update") and a.dry_run:
             say(f"would make Shepherdr Insiders' root {root}, then install it there")
