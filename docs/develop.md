@@ -211,7 +211,10 @@ to whoever last changed the schedule; it files nothing yet.
   first**, because `sbom.spdx.json` and `THIRD_PARTY_NOTICES.md` are generated from the lockfile and the bot does not
   regenerate them: the agent that takes the pull request runs `bun install --frozen-lockfile`, `tools/supply-chain sbom
   --write` and `tools/supply-chain notices --write` on its branch and pushes the two files (the check's message names the last
-  two commands). That is the one manual step; a self-hosted Renovate could run them as a post-upgrade task. **It does nothing until
+  two commands). A Renovate pull request that moves OSV-Scanner's version fails `osv` until the checksum beside it in `supply-chain.yml`
+  is the new release's (`osv-scanner_SHA256SUMS`): that is on purpose, and the second manual step. Major updates of
+  different packages can share one major pull request. A self-hosted Renovate could run the regeneration as a
+  post-upgrade task. **It does nothing until
   the Renovate app is installed on dmalis/shepherdr.** Without the app: `npx --yes --package renovate --
   renovate-config-validator --strict` checks the file (CI does, at the version in `supply-chain.yml`), and
   `renovate --platform=local --dry-run=lookup` shows the branches it would open.

@@ -912,7 +912,7 @@ def button_items(src):
 
 def bun_path():
     for p in (shutil.which("bun"), os.path.expanduser("~/.bun/bin/bun")):
-        if p and os.path.isfile(p):
+        if p and os.path.isfile(p) and os.access(p, os.X_OK):
             return p
     return None
 

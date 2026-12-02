@@ -245,7 +245,11 @@ def stamped(doc):
     """SPDX 2.3 requires creationInfo.created, a UTC time to the second: the freshness comparison leaves its value out
     (a regenerated file would differ in it alone), so the shape is checked here."""
     created = (doc.get("creationInfo") or {}).get("created")
-    return isinstance(created, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", created) is not None
+    try:
+        datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def without_created(doc):

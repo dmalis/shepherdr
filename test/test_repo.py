@@ -1355,6 +1355,7 @@ class SupplyChain(unittest.TestCase):
         t = dict(workflows())["supply-chain.yml"]
         jobs = re.findall(r"^  ([a-z-]+):$", t.split("\njobs:\n", 1)[1], re.M)
         self.assertEqual(jobs[:2], ["audit", "osv"], "each scanner is a job of its own: one failing doesn't skip the other")
+        self.assertNotIn("needs:", t, "no job waits for another: a failed scanner would skip the rest")
         for command in ("tools/supply-chain audit", "tools/supply-chain osv --osv-scanner", "tools/supply-chain sbom --check",
                         "tools/supply-chain notices --check", "tools/supply-chain bun-pins", "renovate-config-validator --strict",
                         "sha256sum --check"):
