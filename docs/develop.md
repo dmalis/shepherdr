@@ -120,7 +120,7 @@ with harness.Throwaway() as th:
 
 ### The timing harness
 
-How fast Shepherdr reacts, measured the same way before and after a change (fork/specs/communication.md, Build order
+How fast Shepherdr reacts, measured the same way before and after a change (docs/specs/communication.md, Build order
 row 1, keeps the baseline). Test fixtures only; nothing in the product reads them.
 
 - `python3 test/timing.py flows [FLOW ...] [--runs N] [--idle S] [--no-big] [--json FILE]`: the flows (task start,

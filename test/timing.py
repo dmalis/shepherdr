@@ -1,4 +1,4 @@
-"""The core rebuild's timing harness (fork/specs/communication.md, Build order row 1): how fast Shepherdr reacts, so
+"""The core rebuild's timing harness (docs/specs/communication.md, Build order row 1): how fast Shepherdr reacts, so
 every later row can show it made things faster. Test fixtures only, on throwaway cores and services.
 
     python3 test/timing.py bridge [--runs N]           the bridge measurement and the rule's verdict

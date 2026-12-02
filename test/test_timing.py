@@ -1,5 +1,5 @@
 """The core rebuild's baseline harness (test/timing.py, test/timing_store.py, test/timing_bridge.ts;
-fork/specs/communication.md, Build order row 1): what a later row gets when it reruns it.
+docs/specs/communication.md, Build order row 1): what a later row gets when it reruns it.
 
 - its figures: p50 and p95 by nearest rank, the verdict of the bridge rule at 250 ms;
 - the scratch conversation store: one commit is one change a reader finds once, as it is now, after its cursor;

@@ -1,4 +1,4 @@
-"""A scratch conversation store for the core rebuild's baseline (fork/specs/communication.md, Build order row 1): the
+"""A scratch conversation store for the core rebuild's baseline (docs/specs/communication.md, Build order row 1): the
 bridge measurement's database, its one writer and the bridge command's read. Test fixtures only: the real store is
 row 5's, and its schema may differ; this one is shaped as the spec says (conversations, envelopes, recipient marks and
 a payload-free change log, in one SQLite file, the ordinary rollback journal).

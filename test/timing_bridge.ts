@@ -1,5 +1,5 @@
 // bun test/timing_bridge.ts <db> <chrome> <scratch dir> [--runs N] [--way bridge|compiled|lean|direct]
-// The bridge measurement of the core rebuild's baseline (fork/specs/communication.md, "How the Bun service reaches the
+// The bridge measurement of the core rebuild's baseline (docs/specs/communication.md, "How the Bun service reaches the
 // store" and Build order row 1). A stand-in for the service, built only of what the service already uses: a watch on
 // the writer's wake file, a child process started as service/spawn.ts starts one, a WebSocket to a page, and a real
 // headless Chrome page that draws the patch. Each run: the Python writer commits one change and wakes; the stand-in
