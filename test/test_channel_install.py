@@ -474,21 +474,63 @@ class Recovery(Home):
     def test_a_status_stops_a_release_the_record_lists_failed(self):
         """Codex's second review: a first install whose runner passed and started it, then whose doctor failed in the
         pipeline (which lists it failed), kept running. The runner's --status settles it as after a failed install:
-        stopped, and its outcome says nothing started; a release not listed failed is left alone."""
+        stopped, and its outcome says nothing started; a release not listed failed is left alone. Codex's third review:
+        only --status settles it; what --check and an update read first (settle_dead) stays as it was."""
         from shepherdr_task import channel_run
         self.release("d", healthy=False, age=2)
         channel_install.point(self.R, "d")
         channel_run._write(channel_run.outcome_path(self.root), {"state": "ok", "started": ["its service started"]})
+        args = types.SimpleNamespace(channel="insiders", source=ROOT, status=True, json=True, id="7", folder=None,
+                                     check=False, no_wait=False)
         did = []
-        with mock.patch.object(channel_run, "stop_both", lambda r, **kw: did.append("stop")), \
+
+        def status():
+            with contextlib.redirect_stdout(io.StringIO()):
+                channel_run.cmd_update(args)
+            return json.loads(read(channel_run.outcome_path(self.root)))
+        with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root}), \
+                mock.patch.object(channel_run, "stop_both", lambda r, **kw: did.append("stop")), \
                 mock.patch.object(channel_run, "start_both", side_effect=AssertionError("started d")):
-            self.assertEqual(channel_run.settle_dead(self.root)["started"], ["its service started"])
+            self.assertEqual(status()["started"], ["its service started"])
             self.assertEqual(did, [], "not listed failed: left alone")
             self.R.save(dict(self.R.record(), failed=["d"]))
-            u = channel_run.settle_dead(self.root)
+            self.assertEqual(channel_run.settle_dead(self.root)["started"], ["its service started"])
+            self.assertEqual(did, [], "--check's and an update's first read: never a stop")
+            u = status()
         self.assertEqual(did, ["stop"])
         self.assertTrue(u["started"][0].startswith("nothing started: d didn't pass"), u)
-        self.assertEqual(json.loads(read(channel_run.outcome_path(self.root)))["started"], u["started"])
+
+    def test_both_are_seen_stopped_only_on_a_positive_answer(self):
+        """Codex's third review: with the service manager and the core unreachable, the stop check took the errors for
+        "stopped" and the runner moved current and started. Now only systemd saying inactive or failed, and hc's list
+        with no live scheduler in it, count as stopped; anything else is said, and start_safe moves and starts nothing."""
+        from shepherdr_task import channel_core, channel_run
+        fake = os.path.join(self.home, "fakebin")
+        os.makedirs(fake)
+
+        def stop(active, ls):
+            for name, body in (("systemctl", f'case "$*" in *is-active*) {active};; esac'), ("hc", f'[ "$1" = ls ] && {ls}')):
+                with open(os.path.join(fake, name), "w") as f:
+                    f.write(f"#!/bin/sh\n{body}\nexit 0\n")
+                os.chmod(os.path.join(fake, name), 0o755)
+            with mock.patch.dict(os.environ, {"PATH": fake + os.pathsep + os.environ["PATH"]}), \
+                    mock.patch.object(channel_core, "recorded", lambda r: True), \
+                    mock.patch.object(channel_core, "problem", lambda *a, **k: None):
+                return channel_run.stop_both(self.root, timeout=10, confirm=True)
+        unreachable = "echo 'Failed to connect to bus' >&2; exit 1"
+        listed = lambda state: f"""echo '{{"terminals": [{{"name": "shepherdr-automations", "state": "{state}"}}]}}'"""
+        self.assertIsNone(stop("echo inactive; exit 3", listed("exited")), "a finished scheduler is stopped")
+        self.assertIsNone(stop("echo failed; exit 3", "echo '{\"terminals\": []}'"))
+        self.assertEqual(stop(unreachable, unreachable),
+                         "its service can't be seen stopped; its scheduler can't be seen stopped")
+        self.assertEqual(stop("echo active", listed("live")), "its service still runs; its scheduler still runs")
+        self.release("a", age=1)
+        self.release("d", healthy=False, age=2)
+        channel_install.point(self.R, "d")
+        with mock.patch.object(channel_run, "stop_both", lambda r, **kw: "its service can't be seen stopped"), \
+                mock.patch.object(channel_run, "start_both", side_effect=AssertionError("started")):
+            said = channel_run.start_safe(self.root)
+        self.assertEqual((said, self.R.current_id()), (["d wasn't started again, but its service can't be seen stopped"], "d"))
 
     def test_a_child_whose_install_failed_leaves_a_failed_release_stopped(self):
         """The child's `finally` (cmd_child) goes through start_safe: an install that failed with no release that

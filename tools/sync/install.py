@@ -893,7 +893,7 @@ def ask_once(p, s, key, run_key, folder):
     # off a release that isn't healthy, or nothing is asked (held: a retry checks again)
     why = channel.off_unhealthy(s) if s.channel else None
     if why:
-        raise Refused(why, outcome="held", kind="pipeline", gate=key)
+        raise Refused(channel.held_stopping(s, run_key, folder, why), outcome="held", kind="pipeline", gate=key)
     ask = {"task": run_key, "folder": folder, "asked": int(time.time() * 1000), "sent": False}
     with state.locked(p) as st:
         st[key] = dict(st.get(key) or {}, ask=ask)
@@ -1070,8 +1070,9 @@ def baseline(p, run_key, folder, capture=False, live=True, hostname=None, adopt=
             # a baseline, first or saved (an older pipeline saved one at activation alone), only once doctor passed on
             # it (Codex's reviews); one that differs from the saved one is the adopt branch's, below
             why = channel.first_words(p, s, seen)
-        if why:
-            raise Refused(why, outcome="held", kind="pipeline", gate="baseline", seen=seen)
+        if why:     # held, and a failed release at current stopped all the same (its runner's --status)
+            raise Refused(channel.held_stopping(s, run_key, folder, why), outcome="held", kind="pipeline",
+                          gate="baseline", seen=seen)
     if not have:
         if not capture and not s.channel:       # a channel's own record is the truth: taken as it is
             raise Refused("no baseline is recorded yet: the first run captures it (baseline --capture)",

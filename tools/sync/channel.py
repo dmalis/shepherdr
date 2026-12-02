@@ -254,17 +254,22 @@ def settle_record(p, st):
 def first_words(p, s, seen):
     """A baseline, first or saved (an older pipeline saved one at activation alone), is taken only once doctor passed
     on the release it names (Codex's reviews): one the record lists as passed, or the one `current` names whose doctor
-    passes now (then listed). A doctor that fails here fails the release as an install's health does (unmark: never
-    run, taken or gone back to again). -> None to take it, or why the step holds."""
+    passes now (then listed). A doctor that ran here and failed fails the release as an install's health does (unmark:
+    never run, taken or gone back to again); when `current` names another release (a switch cut short), doctor can't
+    be run on it, and the step only holds, recording nothing (Codex's third review). -> None to take it, or why the
+    step holds."""
     rid = seen.get("release")
     if not seen.get("sha") or rid in (root(p).record().get("passed") or []):
         return None
-    ok = current_id(s) == rid and not doctor(s)
+    name = f"{s.p.channel.capitalize()}'s record names {title(s, seen['sha']) or f'the release {rid}'}"
+    if current_id(s) != rid:
+        return (f"{name}, which no install run passed doctor on, while current names another release: held until it "
+                "is settled, never taken as the baseline")
+    ok = not doctor(s)
     with state.locked(p) as st:
         passed(p, st, seen["sha"]) if ok else unmark(p, seen["sha"])
-    return None if ok else (f"{s.p.channel.capitalize()} runs {title(s, seen['sha']) or f'the release {rid}'}, which "
-                            "no install run passed doctor on, and its doctor doesn't pass now: held until it is "
-                            "settled, never taken as the baseline")
+    return None if ok else (f"{name}, which no install run passed doctor on, and its doctor doesn't pass now: it is "
+                            "failed, held until it is settled, never taken as the baseline")
 
 
 def failed_words(s, st, seen, have):
@@ -397,11 +402,35 @@ def ask_update(s, run_key, folder):
     call(s, run_key, folder, "--no-wait")
 
 
-def update_status(s, task, folder):
+def update_status(s, task, folder, code=None):
     from .install import json_line
-    code, out, _ = call(s, task, folder, "--status", timeout=60)
-    v = json_line(out) if code == 0 else None
+    rc, out, _ = call(s, task, folder, "--status", code=code, timeout=60)
+    v = json_line(out) if rc == 0 else None
     return v if isinstance(v, dict) else None
+
+
+def stop_failed(s, task, folder):
+    """A release the record lists failed, still at `current`, stopped by its own runner's --status
+    (channel_run.settle_failed: stopped and seen stopped, or moved back to a release that passed doctor), whatever the
+    channel's checkout holds now (Codex's third review: a doctor that failed, even with no rollback, stops it).
+    -> (stopped: True when it was stopped here, the runner's outcome or None, None or why it may still run)."""
+    cur = current_id(s)
+    if not cur or cur not in (root(s.p).record().get("failed") or []):
+        return False, None, None
+    u = update_status(s, task, folder, code=os.path.join(s.p.croot, "releases", cur))
+    said = [str(w) for w in (u or {}).get("started") or []]
+    if current_id(s) != cur or (said and said[0].startswith("nothing started")):
+        return current_id(s) == cur, u, None
+    who = title(s, seen_release(s, cur, {}).get("sha")) or f"the release {cur}"
+    return False, u, f"{who} failed and may still run: " + ("; ".join(w.replace(cur, who) for w in said)
+                                                           or "its runner didn't say it stopped")
+
+
+def held_stopping(s, task, folder, why):
+    """A hold's words once a failed release at current was asked to stop (stop_failed), even though nothing else
+    moves: said stopped, or why it may still run (Codex's third review)."""
+    stopped, _, still = stop_failed(s, task, folder)
+    return why + ("; it is stopped" if stopped else f"; {still}" if still else "")
 
 
 def health_lines(s, sha, update, candidate=True):
@@ -444,17 +473,22 @@ def version(s, sha):
 
 def first_rollback(p, s, cand, ins):
     """A failed install with no release that passed doctor to go back to (healthy_now found none). The candidate is
-    quarantined (unmark lists it failed), then its runner's --status is asked once: a release the record lists failed
-    is never left running (channel_run.settle_failed: a first install whose doctor failed after its runner started
-    it is stopped; Codex's second review). The channel then stays stopped, which the words say from the runner's own
-    words (nothing started: channel_run.start_safe), with the last good release's title when the record lists one
-    passed that can't be gone back to (its data's layout is newer, or its mark is gone)."""
+    quarantined (unmark lists it failed), then stopped (stop_failed: a first install whose doctor failed after its
+    runner started it; Codex's second review). One that can't be seen stopped leaves the rollback unresolved, held
+    with the runner's words (Codex's third review); a retry asks again. The channel then stays stopped, which the
+    words say from the runner's own words (nothing started: channel_run.start_safe), with the last good release's
+    title when the record lists one passed that can't be gone back to (its data's layout is newer, or its mark is
+    gone)."""
     from .install import quarantine
     with state.locked(p) as st:
         step = (st.get("install") or {}).get("failed") or "health"
         quarantine(p, st, cand, step)
     ask = (ins or {}).get("ask") or {}
-    u = update_status(s, ask["task"], ask["folder"]) if ask.get("task") else None
+    _, u, why = stop_failed(s, ask.get("task"), ask.get("folder"))
+    if why:
+        raise Refused(f"The {s.p.channel.capitalize()} install of {title(s, cand) or MERGED} failed at {step}, "
+                      f"with nothing to go back to, but {why}: held for the person", outcome="held",
+                      kind="pipeline", gate="rollback")
     started = (u or (ins or {}).get("update") or {}).get("started") or []
     good = [x for x in root(p).record().get("passed") or [] if x != release_of(cand)]
     titles = {"from": title(s, cand), "stopped": any(str(w).startswith("nothing started") for w in started),

@@ -2161,13 +2161,16 @@ if "--status" in a:
     u = json.load(open(out)) if os.path.exists(out) else {}
     rec = json.load(open(os.path.join(root, "installed.json"))) if os.path.exists(os.path.join(root, "installed.json")) else {}
     cur = os.path.basename(os.readlink(os.path.join(root, "current"))) if os.path.islink(os.path.join(root, "current")) else None
-    if not cfg.get("older") and u.get("state") not in (None, "running") and cur in (rec.get("failed") or []):
+    # `older` plays the baseline's installer; a release's own runner (its folder the source) is this fix's
+    older = cfg.get("older") and os.sep + "releases" + os.sep not in src
+    if not older and u.get("state") != "running" and cur in (rec.get("failed") or []):
         sys.path.insert(0, os.environ["FAKE_TASKS_BIN"])    # as channel_run.settle_failed: stopped, never left running
         from shepherdr_task.channel_install import Root
         back = Root(root, os.path.expanduser("~")).last_healthy(but=cur)
-        if back:
+        if back and not cfg.get("still_runs"):
             point(back)
-        u["started"] = ["its service started"] if back else [f"nothing started: {cur} didn't pass"]
+        u["started"] = ([f"{cur} wasn't started again, but its service still runs"] if cfg.get("still_runs") else
+                        ["its service started"] if back else [f"nothing started: {cur} didn't pass"])
         save(out, u)
         with open(cfg["log"], "a") as f:
             f.write(json.dumps(["stopped", cur]) + "\n")
@@ -2572,7 +2575,8 @@ class ChannelInstall(unittest.TestCase):
     def test_a_baseline_whose_doctor_fails_is_failed_and_every_retry_holds(self):
         """Codex's second review: a baseline doctor that failed only held the call, leaving the release marked and
         not listed failed, so the next call, doctor passing then, took it. Now it fails the release as an install's
-        health does (unmarked, listed failed), and every retry holds, saying so, whatever doctor says next."""
+        health does (unmarked, listed failed), and every retry holds, saying so, whatever doctor says next. Codex's
+        third review: it went on running; now its own runner's --status stops it at each hold, and the words say so."""
         for saved in (False, True):
             with self.subTest(saved=saved):
                 self.setUp()
@@ -2582,7 +2586,9 @@ class ChannelInstall(unittest.TestCase):
                 out = self.pipeline("baseline")
                 self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
                 self.assertIn("which no install run passed doctor on, and its doctor doesn't pass now", out["why"])
+                self.assertIn("; it is stopped", out["why"])
                 self.assertNoHash(out["why"])
+                self.assertIn(["stopped", self.B[:12]], self.calls())
                 self.assertFalse(self.marked(self.B))
                 self.assertIn(self.B[:12], self.record().get("failed"))
                 self.cfg["doctor_fails"] = False
@@ -2590,8 +2596,52 @@ class ChannelInstall(unittest.TestCase):
                 out = self.pipeline("baseline")
                 self.assertEqual((out["ok"], out["outcome"]), (False, "held"), out)
                 self.assertIn("v3.2.31, whose doctor failed: held until it is settled", out["why"])
+                self.assertIn("; it is stopped", out["why"])
                 self.assertNoHash(out["why"])
                 self.assertNotIn(self.B[:12], self.record().get("passed") or [])
+
+    def test_a_baseline_current_has_moved_off_is_held_never_failed_without_doctor(self):
+        """Codex's third review: a saved baseline only activated (B) with current on a newer release whose switch was
+        cut short (C, whole, never activated): the step marked B failed without running doctor. Now it holds on the
+        mismatch, saying so, with no doctor run and nothing recorded: B keeps its mark and isn't listed failed."""
+        before = self.only_activated(saved=True)
+        rel = os.path.join(self.croot, "releases", self.C[:12])
+        shutil.copytree(os.path.join(self.croot, "releases", self.B[:12]), rel)
+        os.remove(os.path.join(rel, ".healthy"))
+        os.symlink(os.path.join("releases", self.C[:12]), os.path.join(self.croot, ".current.new"))
+        os.replace(os.path.join(self.croot, ".current.new"), os.path.join(self.croot, "current"))
+        out = self.pipeline("baseline")
+        self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
+        self.assertIn("v3.2.31, which no install run passed doctor on, while current names another release", out["why"])
+        self.assertNoHash(out["why"])
+        self.assertEqual(self.doctors(), before)
+        self.assertTrue(self.marked(self.B))
+        self.assertNotIn(self.B[:12], self.record().get("failed") or [])
+
+    def test_a_first_failure_whose_release_may_still_run_stays_unresolved_saying_why(self):
+        """Codex's third review: when the runner couldn't stop the failed first install (here its service still
+        runs), the rollback still said rolled back, and the hand-in hid it. Now it holds, unresolved, with the
+        runner's words; a retry once it stops rolls back, saying Insiders stays stopped."""
+        self.plan("ok", doctor_fails=True, still_runs=True)
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.B)
+        install.install(self.p, self.RUN, self.space, self.wt, self.B, live=False)
+        got = self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.B, live=False, tag=False)
+        self.assertEqual(got.get("outcome"), "rollback", got)
+        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual((back.get("outcome"), back.get("gate")), ("held", "rollback"), back)
+        self.assertIn("The Insiders install of v3.2.31 failed at", back["refused"])
+        self.assertIn("v3.2.31 failed and may still run: ", back["refused"])
+        self.assertIn("its service still runs", back["refused"])
+        self.assertNoHash(back["refused"])
+        self.assertNotEqual(state.load(self.p).get("phase"), "rolled-back")
+        self.cfg = json.load(open(self.cfg_path))
+        self.cfg["still_runs"] = False
+        self.save()
+        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual((back.get("outcome"), back.get("baseline")), ("rolled-back", None), back)
+        told = gate.finish(self.p, self.RUN, self.space, self.wt)["told"]
+        self.assertIn("Insiders stays stopped until a merge installs and passes", told)
 
     def test_a_failed_install_with_a_healthy_baseline_tells_what_insiders_still_runs(self):
         self.plan("ok")
@@ -2813,7 +2863,8 @@ class ChannelInstall(unittest.TestCase):
     def test_a_rollback_with_no_way_back_first_never_asks_an_older_installer(self):
         """Codex's second review: when current can't be moved off the failed candidate first (no release that passed
         doctor to go back to: here the baseline's mark is gone), the older installer would still find the candidate
-        and finish it. The rollback asks nothing and holds, saying so; current and the marks stay as they were."""
+        and finish it. The rollback asks for no update and holds, saying so; current and the marks stay as they were.
+        Codex's third review: the failed candidate is stopped all the same, by its own runner's --status."""
         self.plan("ok")
         self.go(self.B)
         self.plan("ok", "ok", doctor_fails=True, older=True)
@@ -2827,8 +2878,12 @@ class ChannelInstall(unittest.TestCase):
         back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
         self.assertEqual((back.get("outcome"), back.get("gate")), ("held", "rollback"), back)
         self.assertIn("v3.2.32, which isn't healthy, and has no release that passed doctor to go back to", back["refused"])
+        self.assertIn("; it is stopped", back["refused"])
         self.assertNoHash(back["refused"])
-        self.assertEqual(self.calls()[asked:], [], "nothing asked")
+        calls = self.calls()[asked:]
+        self.assertEqual([c for c in calls if "--no-wait" in c], [], "no update asked")
+        self.assertIn(["stopped", self.C[:12]], calls)
+        self.assertIn(os.path.join(self.croot, "releases", self.C[:12]), calls[0], "by C's own runner")
         self.assertEqual(self.current(), self.C[:12])
         self.assertFalse(self.marked(self.C))
         self.assertIsNone((state.load(self.p).get("rollback") or {}).get("ask"))
