@@ -101,13 +101,8 @@ def namespace_users(root, files):
     aliases = alias_table(root)
     got = run(["git", "ls-files", "-co", "--exclude-standard", "-z"], root, "git")
     users = {}
-    for p in sorted(q for q in got.stdout.split("\0") if q.endswith(SOURCE) and not SKIP & set(q.split("/"))):
-        try:
-            with open(os.path.join(root, p), encoding="utf-8") as f:
-                text = f.read()
-        except OSError:
-            continue
-        text = without_comments(text)
+    paths = sorted(q for q in got.stdout.split("\0") if q.endswith(SOURCE) and not SKIP & set(q.split("/")))
+    for p, text in without_comments(root, paths).items():
         for ns, spec in NAMESPACE.findall(text):
             for prefix, folder in aliases.items():
                 if spec.startswith(prefix):
@@ -124,11 +119,16 @@ def namespace_users(root, files):
     return users
 
 
-def without_comments(text):
-    """`text` with its comments taken out (a word in one is no use), the code beside them kept: block comments, whole
-    lines that begin `//` or `*`, and a trailing `// ...` after a space (a URL's `//` has none)."""
-    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
-    return "\n".join(re.sub(r"\s//.*$", "", l) for l in text.splitlines() if not l.lstrip().startswith(("//", "*")))
+def without_comments(root, paths):
+    """-> {path: its text with the comments blanked} (a word in a comment is no use). TypeScript's own parser says what a
+    comment is (tools/dead-code-config/strip-comments.mjs), so code beside a comment, and a `//` or `/*` inside a string,
+    a template or another comment, stay as they are."""
+    got = subprocess.run(["node", os.path.join(HERE, CONFIG, "strip-comments.mjs")],
+                         input=json.dumps([os.path.join(root, p) for p in paths]), capture_output=True, text=True)
+    if got.returncode:
+        raise Cannot(f"the comment remover failed (exit {got.returncode}): {got.stderr.strip()[:400]}")
+    texts = json.loads(got.stdout)
+    return {p: texts[os.path.join(root, p)] for p in paths if os.path.join(root, p) in texts}
 
 
 def used_through_namespace(users, name):

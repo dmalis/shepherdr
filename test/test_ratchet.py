@@ -120,9 +120,9 @@ class TheVerdict(unittest.TestCase):
 
     def test_a_change_that_is_over_names_the_tool_that_lists_unused_code(self):
         _, say = ratchet.verdict(self.at(101), {"ceiling": self.at(100)})
-        self.assertIn("Above the ceiling by {'code': 1}: delete code, the ceiling never rises. `tools/dead-code` lists unused code.", say)
+        self.assertIn("Above the ceiling by {'code': 1}: delete code, the ceiling never rises. `bun run dead-code` lists unused code.", say)
         data = {"ceiling": self.at(100), "open": {"layer": "2", "started": self.at(100), "budget": {"code": 50, "duplicated": 5}}}
-        self.assertIn("`tools/dead-code` lists unused code.", ratchet.verdict(self.at(151, 15), data)[1])
+        self.assertIn("`bun run dead-code` lists unused code.", ratchet.verdict(self.at(151, 15), data)[1])
 
     def test_an_open_layer_may_run_above_and_is_shown(self):
         data = {"ceiling": self.at(100), "open": {"layer": "2", "started": self.at(100), "budget": {"code": 50, "duplicated": 5}}}

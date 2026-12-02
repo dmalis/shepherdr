@@ -96,6 +96,33 @@ class Finds(unittest.TestCase):
         _, lines = report({**files, "service/dictate.ts": files["service/dictate.ts"] + beside}, "--js")
         self.assertEqual([x for x in lines if "reallyUnused" in x], [], "code after a comment still uses it")
 
+    def test_only_a_real_comment_is_taken_out(self):
+        """what a text filter got wrong: a `/*` inside a `//` comment (service/sync.ts), a `//` right after code, a `//`
+        or `/*` inside a string, template or regex. The expected text is written here."""
+        cases = {
+            "// see /* the rest\nconst { inUse } = V as any\n": "const { inUse } = V as any",
+            "const a = 1// reallyUnused\nconst { inUse } = V as any\n": "const { inUse } = V as any",
+            "const u = 'http://x/*y'; const { inUse } = V as any\n": "const { inUse } = V as any",
+            "const t = `a // b /* c ${1} d`; const { inUse } = V as any\n": "const { inUse } = V as any",
+            "const r = /\\/\\/ and /; const { inUse } = V as any\n": "const { inUse } = V as any",
+            "const j = <p>// not a comment {inUse}</p>\n": "// not a comment {inUse}",
+            "/* a */ const { inUse } = V as any /* reallyUnused */\n": "const { inUse } = V as any",
+        }
+        d = tempfile.mkdtemp(prefix="shep-strip-")
+        try:
+            names = []
+            for i, text in enumerate(cases):
+                names.append(f"f{i}.tsx")
+                with open(os.path.join(d, names[-1]), "w") as f:
+                    f.write(text)
+            got = dc.without_comments(d, names)
+        finally:
+            shutil.rmtree(d, True)
+        for name, (text, kept) in zip(names, cases.items()):
+            self.assertIn(kept, got[name], text)
+            self.assertNotIn("reallyUnused", got[name], text)
+            self.assertNotIn("see", got[name], text)
+
     def test_a_broken_import_is_not_counted_as_unused_code(self):
         _, lines = report({**WEB, "web/src/main.tsx": "import './missing.ts'\n"}, "--js")
         self.assertEqual([x for x in lines if "missing" in x], [])

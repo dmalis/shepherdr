@@ -300,7 +300,7 @@ to whoever last changed the schedule; it files nothing yet.
 
 ## Finding dead code
 
-The code-size ratchet sits at its ceiling, so a change that is over must delete something. `tools/dead-code` lists what
+The code-size ratchet sits at its ceiling, so a change that is over must delete something. `bun run dead-code` (the same as `tools/dead-code`) lists what
 nothing uses, with `file:line`, in a few seconds (issue #905); it reports and never deletes, and the ratchet's message
 names it when a change is over.
 
