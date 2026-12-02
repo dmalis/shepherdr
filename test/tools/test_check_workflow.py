@@ -242,13 +242,15 @@ class CheckWorkflow(unittest.TestCase):
         for name, block in j.items():
             if name != "browser":
                 self.assertNotIn("bun web/demo/", block, name)
-        self.assertIn("        run: bun web/first-screen.ts\n", j["build"])
+        # the first screen's commands are the pre-ready list's (tools/pre-ready, which shepherdr-task ready runs too)
+        self.assertIn("        run: tools/pre-ready --only first-screen --prepare-only\n", j["build"])
+        self.assertIn("        run: tools/pre-ready --only first-screen --no-prepare\n", j["build"])
         # the matrix's command is what the job's last step runs
         self.assertRegex(browser, r"(?m)^      - name: \$\{\{ matrix\.name \}\}\n        run: \$\{\{ matrix\.run \}\}\n\s*\Z")
         for job, lines in (("web", ("python3 bin/sync-shared --check", 'node --input-type=module --check < "$f"',
                                     'python3 -m json.tool "$f"', 'bash -n "$f"', 'sh -n "$f"', "bunx tsc --noEmit -p .",
                                     "bun test --parallel=4 service core web")),
-                           ("build", ("bun run build", './install.sh --root "$root" --dry-run --yes',
+                           ("build", ("tools/pre-ready --only first-screen --prepare-only", './install.sh --root "$root" --dry-run --yes',
                                       './install.sh --root "$root" --yes', 'python3 bin/shepherdr doctor --root "$root"',
                                       'python3 bin/shepherdr uninstall --root "$root"')),
                            ("python", ('          python3 -m unittest -v "$@"\n',))):
@@ -301,7 +303,7 @@ class CheckWorkflow(unittest.TestCase):
         self.assertRegex(j["build"].split(upload, 1)[1], r"^(        #[^\n]*\n)?        with:\n          name: web-dist\n"
                                                          r"          path: web/dist\n")
         # the build comes before the upload, the installer (which installs that build) after it
-        self.assertLess(j["build"].index("bun run build"), j["build"].index(upload))
+        self.assertLess(j["build"].index("tools/pre-ready --only first-screen --prepare-only"), j["build"].index(upload))
         for name in ("python", "browser"):
             self.assertIn("    needs: build\n", j[name], name)
             self.assertRegex(j[name], r"      - uses: actions/download-artifact@[0-9a-f]{40} # v4[.\d]*\n        with:\n"
