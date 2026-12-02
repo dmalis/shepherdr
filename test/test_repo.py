@@ -351,7 +351,7 @@ console.log(JSON.stringify(out));"""
             if f != "github_port.py" and re.search(r"""\(\s*["']pr["']\s*,\s*["']merge["']""", src):
                 bad.append(f"{f}: gh pr merge (use merge_guard.pr_merge)")
             # layer 3b: the call itself is the GitHub port's (GhCli.merge), asked only by merge_guard.pr_merge
-            if f not in ("merge_guard.py", "github_port.py") and re.search(r"\.merge\(\s*\w+\s*,", src) and "GhCli" in src:
+            if f not in ("merge_guard.py", "github_port.py") and re.search(r"\.merge\(", src) and re.search(r"\bGhCli\b|\bgithub_port\b", src):
                 bad.append(f"{f}: GhCli.merge (merge_guard.pr_merge asks it)")
             if f not in ("merge_guard.py", "triage_fix.py") and re.search(r"\bqueue_hold\s*\(", src):
                 bad.append(f"{f}: queue_hold (merge_guard.hold asks it)")

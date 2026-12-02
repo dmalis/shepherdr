@@ -5,6 +5,11 @@ must-keep of #820), lists no finished terminal unless asked, and never types int
 only the head it was asked about and can answer that its request limit ran out."""
 
 import copy
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mods", "tasks", "bin"))
+from shepherdr_task import base  # noqa: E402  (its rule for a status that is only background work: the same one both adapters give)
 
 CAP = 8 * 1024 * 1024        # herdr-core's cut of an exec's output
 DOC_MAX = 1024 * 1024        # herdr-core's cap on one document
@@ -20,6 +25,7 @@ class MemoryCore:
         self.docs = {}         # (name, machine) -> {value, version}
         self.machine_rows = [dict(m) for m in machines]
         self.execs = dict(execs or {})   # (machine, argv...) -> (code, stdout bytes)
+        self.down = False      # herdr-core doesn't answer its API (hc connect fails)
         self.log, self.cut = [], False   # the changes events() replays; cut: some were never sent
         for k in terminals:
             self.add(**k)
@@ -36,11 +42,11 @@ class MemoryCore:
         return next((k for k in self.records.values() if ref in (k["address"], k.get("name"))), None)
 
     def terminals(self, all=False):
-        return [copy.deepcopy(k) for k in self.records.values() if all or k["state"] != "finished"]
+        return [base.rest_record(copy.deepcopy(k)) for k in self.records.values() if all or k["state"] != "finished"]
 
     def terminal(self, ref):
         k = self._find(ref)
-        return copy.deepcopy(k) if k else None
+        return base.rest_record(copy.deepcopy(k)) if k else None
 
     def status(self, ref):
         return (self.terminal(ref) or {}).get("status")
@@ -84,10 +90,12 @@ class MemoryCore:
         self.cut = True
 
     def doc_get(self, name, on=None):
-        d = self.docs.get((name, on))
-        return dict(d) if d else None
+        d = None if self.down else self.docs.get((name, on))
+        return copy.deepcopy(d) if d else None
 
     def doc_set(self, name, value, version, on=None):
+        if self.down:
+            return {"error": {"kind": "unreachable", "message": "herdr-core didn't answer"}}
         have = self.docs.get((name, on)) or {"value": None, "version": 0}
         if version != have["version"]:
             return {"error": {"kind": "stale", "message": f"{name} is at version {have['version']}"}}
@@ -98,10 +106,10 @@ class MemoryCore:
         return {"version": version + 1}
 
     def machines(self):
-        return [dict(m) for m in self.machine_rows]
+        return [] if self.down else [dict(m) for m in self.machine_rows]
 
     def exec(self, argv, on=None, timeout=60):
-        got = self.execs.get((on, *argv))
+        got = None if self.down else self.execs.get((on, *argv))
         if got is None:
             return None
         code, out = got

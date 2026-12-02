@@ -20,6 +20,10 @@ test("no stages is the model's snapshot as it is", () => {
 
 test("main.ts lists the stages in the order that keeps its rules: Triage and questions before the alerts, stalls after, Feedback last", () => {
   const main = readFileSync(join(import.meta.dir, "main.ts"), "utf8");
+  // the one place the snapshot is made: through the list, from the model's snapshot, the build as its last argument
+  expect(main).toContain("live.setSnapshot(buildSnapshot(compat.snapshot({");
+  expect(main).toContain("}), STAGES, b));");
+  expect(main.match(/live\.setSnapshot\(/g)?.length).toBe(1);
   const list = /const STAGES[^=]*= \[([^\]]*\)[^\]]*)\];/.exec(main)?.[1] ?? "";
   const names = ["withNext", "withTriage", "withAsks", "alertNewAnd", "stalls.apply", "withFeedback"].map((n) => list.indexOf(n));
   expect(names.every((i) => i >= 0)).toBe(true);

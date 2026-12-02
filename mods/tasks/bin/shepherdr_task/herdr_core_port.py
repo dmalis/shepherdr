@@ -7,7 +7,7 @@ import base64
 import json
 import subprocess
 
-from .base import guard, hc_json, run, SESSION
+from .base import Fail, guard, hc_json, run, SESSION
 from .carry_over import rpc
 
 
@@ -60,27 +60,34 @@ class HcCore:
             p.kill()
             p.wait()
 
+    def _call(self, method, params, timeout=60):
+        """One API call's result, or None where herdr-core didn't answer (`hc connect` failed or said nothing)."""
+        try:
+            return rpc(self.session, [(method, params)], timeout=timeout)[0]
+        except Fail:
+            return None
+
     def doc_get(self, name, on=None):
-        """A document: {value, version}, or None where there is none (or the call failed)."""
-        [d] = rpc(self.session, [("doc.get", {"name": name, **({"on": on} if on else {})})])
+        """A document: {value, version}, or None where there is none (or herdr-core didn't answer)."""
+        d = self._call("doc.get", {"name": name, **({"on": on} if on else {})})
         return None if not isinstance(d, dict) or "error" in d else d
 
     def doc_set(self, name, value, version, on=None):
-        """Writes a document at the version read: {version: the new one}, or {error: …} when it changed since."""
-        [d] = rpc(self.session, [("doc.set", {"name": name, "value": value, "version": version, **({"on": on} if on else {})})])
-        return d
+        """Writes a document at the version read: {version: the new one}, or {error: …} when it changed since or herdr-core
+        didn't answer (kind "unreachable": the write may or may not have gone, so read again)."""
+        d = self._call("doc.set", {"name": name, "value": value, "version": version, **({"on": on} if on else {})})
+        return d if d is not None else {"error": {"kind": "unreachable", "message": "herdr-core didn't answer"}}
 
     def machines(self):
         """The machines added here, each with its state."""
-        [d] = rpc(self.session, [("machine.list", {})])
+        d = self._call("machine.list", {})
         return [] if not isinstance(d, dict) or "error" in d else d.get("machines") or []
 
     def exec(self, argv, on=None, timeout=60):
         """Runs a program with no terminal, here or on a machine `on`: {code, stdout, stderr, truncated} with the output as
         text. herdr-core cuts it at 8 MiB and says `truncated`; a caller that needs all of it must refuse a cut one. None
         when herdr-core didn't answer."""
-        [d] = rpc(self.session, [("machine.exec", {"argv": list(argv), "timeout": timeout, **({"on": on} if on else {})})],
-                  timeout=timeout + 5)
+        d = self._call("machine.exec", {"argv": list(argv), "timeout": timeout, **({"on": on} if on else {})}, timeout + 5)
         if not isinstance(d, dict) or "error" in d:
             return None
         text = lambda b: base64.b64decode(b or "").decode(errors="replace")

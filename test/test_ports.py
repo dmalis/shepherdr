@@ -27,7 +27,12 @@ class CoreCases:
         self.assertIsNone(self.core.terminal("t99"))
 
     def test_terminals_lists_the_live_ones(self):
-        self.assertEqual(sorted(k["address"] for k in self.core.terminals()), ["t1", "t2"])
+        self.assertEqual(sorted(k["address"] for k in self.core.terminals()), ["t1", "t2", "t3"])
+
+    def test_a_status_that_is_only_background_work_is_at_rest(self):
+        """Claude Code says "working" while only its own background work runs: both adapters say what it really is."""
+        self.assertEqual(self.core.status("t3"), {"state": "done", "bg": "1 shell still running"})
+        self.assertEqual({k["address"]: k["status"] for k in self.core.terminals()}["t3"], {"state": "done", "bg": "1 shell still running"})
 
     def test_status_is_what_the_terminal_reports(self):
         self.assertEqual(self.core.status("t1"), {"state": "idle"})
@@ -61,15 +66,35 @@ class CoreCases:
     def test_the_machines_are_listed(self):
         self.assertIsInstance(self.core.machines(), list)
 
+    def test_a_refused_write_keeps_the_value_and_version_a_read_gave(self):
+        self.core.doc_set("shepherdr.cases", {"items": [1]}, 0)
+        got = self.core.doc_get("shepherdr.cases")
+        got["value"]["items"].append(2)   # a caller's own copy: never the document
+        self.assertIn("error", self.core.doc_set("shepherdr.cases", got["value"], 0))
+        again = self.core.doc_get("shepherdr.cases")
+        self.assertEqual((again["value"], again["version"]), ({"items": [1]}, 1))
+
+    def test_when_herdr_core_does_not_answer_nothing_is_read_and_no_write_is_taken(self):
+        self.core.doc_set("shepherdr.cases", {"n": 1}, 0)
+        self.go_down()
+        self.assertIsNone(self.core.doc_get("shepherdr.cases"))
+        self.assertEqual(self.core.doc_set("shepherdr.cases", {"n": 2}, 1)["error"]["kind"], "unreachable")
+        self.assertEqual(self.core.machines(), [])
+        self.assertIsNone(self.core.exec(["cat", "small"]))
+
 
 class MemoryCoreCases(CoreCases, unittest.TestCase):
     def setUp(self):
-        self.core = MemoryCore([{"address": "t1", "status": {"state": "idle"}}, {"address": "t2", "status": {"state": "blocked"}}])
+        self.core = MemoryCore([{"address": "t1", "status": {"state": "idle"}}, {"address": "t2", "status": {"state": "blocked"}},
+                                {"address": "t3", "status": {"state": "working", "msg": "1 shell still running"}}])
+
+    def go_down(self):
+        self.core.down = True
 
     def test_a_finished_terminal_is_listed_only_when_asked(self):
         self.core.kill("t1")
-        self.assertEqual([k["address"] for k in self.core.terminals()], ["t2"])
-        self.assertEqual(sorted(k["address"] for k in self.core.terminals(all=True)), ["t1", "t2"])
+        self.assertEqual([k["address"] for k in self.core.terminals()], ["t2", "t3"])
+        self.assertEqual(sorted(k["address"] for k in self.core.terminals(all=True)), ["t1", "t2", "t3"])
 
     def test_it_never_types_into_a_blocked_program(self):
         self.assertFalse(self.core.send("t2", "answer"))
@@ -78,9 +103,9 @@ class MemoryCoreCases(CoreCases, unittest.TestCase):
     def test_events_are_each_change_in_order_and_a_gap_says_missed_first(self):
         self.core.label("t1", {"a": "b"})
         self.core.send("t1", "hi")
-        self.assertEqual([e["type"] for e in self.core.events()], ["created", "created", "labels", "sent"])
+        self.assertEqual([e["type"] for e in self.core.events()], ["created", "created", "created", "labels", "sent"])
         self.assertEqual([e["type"] for e in self.core.events(terminal="t1")], ["created", "labels", "sent"])
-        self.core.forget(2)
+        self.core.forget(3)
         self.assertEqual([e["type"] for e in self.core.events()], ["missed", "labels", "sent"])
 
     def test_an_execs_output_is_cut_where_herdr_core_cuts_it_and_says_so(self):
@@ -112,8 +137,15 @@ class HcCoreCases(InThrowaway, CoreCases, unittest.TestCase):
         self.addCleanup(self.th.close)
         self.th.terminal("t1")
         self.th.terminal("t2", status={"state": "blocked"})
+        self.th.terminal("t3", status={"state": "working", "msg": "1 shell still running"})
         self.use(self.th)
         self.core = herdr_core_port.HcCore(self.th.session)
+
+    def go_down(self):
+        """`hc connect` exits with no reply (a refused connection): the API call raises Fail, which the port turns into no answer."""
+        p = mock.patch.object(herdr_core_port, "rpc", side_effect=base.Fail("connection refused"))
+        p.start()
+        self.addCleanup(p.stop)
 
     def test_a_message_reaches_the_terminal_as_hc_send_sends_it(self):
         self.core.send("t1", "hello there")
