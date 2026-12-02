@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""The checks a pull request here must pass on GitHub anyway, in one list (dmalis/shepherdr#897): `shepherdr-task ready`
+runs this file first (mods/tasks/bin/shepherdr_task/pre_ready.py), so a failure is told to the agent before it hands in,
+and .github/workflows/check.yml runs it too, a job at a time (`--only <id>`): a command is written once, here.
+
+    .shepherdr/pre-ready [--base REF] [--branch BRANCH] [--title TITLE] [--only ID ...] [--no-prepare]
+
+CHECKS: `run` is a command, `prepare` the commands that make the tree ready to check (the first screen's needs the built
+app: GitHub's build job has built it already, so it passes --no-prepare), `needs` the values a check cannot do without. In
+a command `{base}` is the ref the branch is compared with, `{branch}` and `{title}` the pull request's own; an argument
+naming a value that isn't there is left out, and a check that needs one it hasn't is skipped (and said). It prints what
+each check said, and exits 1 when any failed. Standard library only. docs/develop.md, "The pre-ready checks"."""
+import argparse
+import os
+import signal
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TIMEOUT = 300   # seconds a command may take: a check that hangs is a failure that says so, never a ready that doesn't return
+
+CHECKS = [
+    {"id": "ratchet-ceiling", "title": "The code-size ceiling was not raised", "needs": ["base"],
+     "run": ["python3", "test/ratchet.py", "--not-above", "{base}", "--pr={branch}", "--title={title}"]},
+    {"id": "ratchet-counts", "title": "The code is not above the code-size ceiling", "run": ["python3", "test/ratchet.py"]},
+    {"id": "first-screen", "title": "The first screen's script is under its budget",
+     "prepare": [["bun", "install", "--frozen-lockfile"], ["bun", "web/build-plugins.ts"], ["bun", "run", "build"]],
+     "run": ["bun", "web/first-screen.ts"]},
+]
+
+
+def execute(argv, root, timeout=TIMEOUT):
+    """(exit code, output): stdout and stderr together. A program that isn't there, or that hangs, is a failure with words."""
+    try:
+        p = subprocess.Popen(argv, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, start_new_session=True)
+    except OSError as e:
+        return 127, f"couldn't run {argv[0]}: {e.strerror}"
+    try:
+        out = p.communicate(timeout=timeout)[0]
+        return p.returncode, out
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)   # its children too (a build's)
+        return 124, p.communicate()[0] + f"\n(it didn't finish in {timeout} seconds and was stopped)"
+
+
+def run(checks, root, base=None, branch=None, title=None, only=None, prepare=True, timeout=TIMEOUT):
+    """-> (the checks that ran, each {id, title, command, ok, output}; the ids skipped for want of a base). The zeros GitHub
+    gives a branch's first push are no base."""
+    values = {"base": "" if set(base or "") <= {"0"} else base, "branch": branch or "", "title": title or ""}
+    ran, skipped = [], []
+    for c in checks:
+        if only and c["id"] not in only:
+            continue
+        if any(not values[k] for k in c.get("needs", [])):
+            skipped.append(c["id"])
+            continue
+        for argv in [*(c.get("prepare", []) if prepare else []), c["run"]]:
+            argv = [a.format(**values) for a in argv if not any("{%s}" % k in a and not v for k, v in values.items())]
+            code, out = execute(argv, root, timeout)
+            if code:
+                break
+        ran.append({"id": c["id"], "title": c["title"], "command": " ".join(argv), "ok": not code, "output": out})
+    return ran, skipped
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="pre-ready", description=__doc__.split("\n\n")[0])
+    for name in ("base", "branch", "title"):
+        p.add_argument("--" + name)
+    p.add_argument("--only", action="append", metavar="ID", help="only this check (again for more)")
+    p.add_argument("--no-prepare", action="store_true", help="the tree is made already: skip each check's prepare")
+    a = p.parse_args(argv)
+    unknown = set(a.only or []) - {c["id"] for c in CHECKS}
+    if unknown:
+        p.error(f"no check named {', '.join(sorted(unknown))}")
+    ran, skipped = run(CHECKS, ROOT, a.base, a.branch, a.title, a.only, not a.no_prepare)
+    for r in ran:
+        print(f"{'ok' if r['ok'] else 'FAILED'}: {r['title']} (`{r['command']}`)\n{r['output'].rstrip()}\n")
+    for c in skipped:
+        print(f"not run, with no base to compare with: {c}")
+    return 1 if any(not r["ok"] for r in ran) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
