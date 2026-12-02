@@ -36,8 +36,9 @@ class TrustStop(Exception):
 
 # ---- the slots and their lock ---------------------------------------------------------------------------------------
 class Slot:
-    def __init__(self, n, root, lock_fds):
+    def __init__(self, n, root, lock_fds, previous=()):
         self.n, self.root, self._fds = n, root, list(lock_fds)
+        self.previous = [p for p in previous if p != root]   # slot folders of the last holder(s) of the scratch lock
 
     @property
     def worktrees(self):
@@ -80,7 +81,8 @@ def take_slot(test_folder, say, count=SLOTS, poll_s=5, scratch_lock=None):
                 if fd is not None:
                     root = os.path.join(base, f"slot-{n}")
                     os.makedirs(root, exist_ok=True)
-                    return Slot(n, root, [fd] + ([shared] if shared is not None else []))
+                    return Slot(n, root, [fd] + ([shared] if shared is not None else []),
+                                _swap_holder(shared, root) if shared is not None else ())
             if shared is not None:
                 os.close(shared)
         if not told:
@@ -88,6 +90,18 @@ def take_slot(test_folder, say, count=SLOTS, poll_s=5, scratch_lock=None):
             say(f"waiting for a free slot: another run holds {'the slot' if count == 1 else 'every one of the ' + str(count) + ' slots'}"
                 f" under {base}" + (" or the scratch repository" if scratch_lock else ""))
         time.sleep(poll_s)
+
+
+def _swap_holder(fd, root):
+    """The scratch lock file keeps the slot folder of whoever held it last: -> what was there, with `root` written in its
+    place. A run killed hard leaves its throwaway running while the lock goes, so the next holder, in any test folder,
+    looks for that one's leftovers (`prepare`)."""
+    os.lseek(fd, 0, os.SEEK_SET)
+    before = os.read(fd, 4096).decode("utf-8", "replace").split("\n")
+    os.ftruncate(fd, 0)
+    os.lseek(fd, 0, os.SEEK_SET)
+    os.write(fd, root.encode())
+    return [p for p in before if p.strip()]
 
 
 def busy(root):
@@ -142,9 +156,13 @@ def reset_clone(folder, url, to=None):
         raise SlotError(f"{folder} is a clone of {origin or 'no remote'}, not of {url}: not touched")
     rows = [line[len("worktree "):] for line in git(folder, "worktree", "list", "--porcelain").splitlines()
             if line.startswith("worktree ")]
+    own = os.path.realpath(os.path.join(os.path.dirname(folder), "worktrees"))   # the slot's worktrees folder: the runner's
+    foreign = [p for p in rows[1:] if not os.path.realpath(p).startswith(own + os.sep)]
+    if foreign:   # a worktree somebody made elsewhere is theirs: refused before anything is removed
+        raise SlotError(f"{folder} has a worktree outside {own}: {', '.join(foreign)}: not touched")
     for path in rows[1:]:   # the first row is the clone itself
         git(folder, "worktree", "remove", "--force", "--force", path, check=False)
-        shutil.rmtree(path, True)   # one git could not remove (a folder a run left behind)
+        shutil.rmtree(path, True)   # one git could not remove (a folder a run left behind), inside the slot
     git(folder, "worktree", "prune")
     git(folder, "fetch", "-q", "--prune", "--force", "origin")
     target = to or f"origin/{BRANCH}"
@@ -190,7 +208,8 @@ def untrusted(folders, record):
 def trust_stop(folders):
     lines = "\n".join(f"  {f}" for f in folders)
     return (f"trust these folders first:\n{lines}\n"
-            "Run `claude` in each and answer \"Yes, I trust this folder\" (test/e2e/README.md, \"The developer's step\"). "
+            "Run `env -u CLAUDE_CONFIG_DIR claude` in each (the run's agents read $HOME/.claude.json, no other profile) and "
+            "answer \"Yes, I trust this folder\" (test/e2e/README.md, \"The developer's step\"). "
             "The runner never answers it for you.")
 
 
@@ -201,10 +220,11 @@ def prepare(test_folder, setup_names, say, record, poll_s=5, scratch_lock=None):
     trusted: that one keeps the slot held, in `.slot`, until its catcher releases it."""
     slot = take_slot(test_folder, say, poll_s=poll_s, scratch_lock=scratch_lock)
     try:
-        running = busy(slot.root)
-        if running:
-            raise SlotError("something still runs in " + slot.root + " (a run that was killed?): "
-                            + ", ".join(f"pid {p} in {c}" for p, c in running[:5]) + ". Stop it, then run again.")
+        for root in [slot.root, *slot.previous]:   # this slot, and the slot the scratch repo's last holder used
+            running = busy(root)
+            if running:
+                raise SlotError("something still runs in " + root + " (a run that was killed?): "
+                                + ", ".join(f"pid {p} in {c}" for p, c in running[:5]) + ". Stop it, then run again.")
         missing = untrusted([slot.clone(n) for n in setup_names], record)
     except BaseException:
         slot.release()

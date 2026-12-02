@@ -595,15 +595,16 @@ def reviewer_arg(text):
 
 
 def make_clones(folders, repo):
-    """The folders a trust stop names must exist, so the developer can run `claude` in each: clone the missing ones. The
-    scratch repo is made only when there is none; an existing one is never reset or touched here. Starts no agent and
-    writes no trust. The caller holds the slot's lock meanwhile."""
+    """The folders a trust stop names must exist, so the developer can run `claude` in each: clone the missing ones, and
+    nothing at all when none is missing. The scratch repo is made only when GitHub says there is none; an existing one
+    is never reset or touched here. Starts no agent and writes no trust. The caller holds the slot's locks meanwhile."""
+    missing = [f for f in folders if not os.path.isdir(os.path.join(f, ".git"))]
+    if not missing:
+        return
     try:
-        if repo.view() is None:
-            repo.ensure()
-        for f in folders:
-            if not os.path.isdir(os.path.join(f, ".git")):
-                slots.ready_clone(f, repo.url)
+        repo.create_if_missing()
+        for f in missing:
+            slots.ready_clone(f, repo.url)
     except Exception as e:  # the stop above already said what to trust: this only helps
         print(f"(the folders could not be cloned for you: {type(e).__name__}: {e})", file=sys.stderr)
 

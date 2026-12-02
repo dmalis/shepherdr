@@ -79,25 +79,27 @@ between jobs. One slot, `slot-1`, holds one clone of the scratch repo per setup:
   killed run lets go of them. With no free slot it prints "waiting for a free slot" once and waits; it resets nothing and
   touches no GitHub until it has them;
 - **refuses a slot something still runs in**: a run killed hard (SIGKILL) can leave its throwaway's agents running
-  while the lock is gone. If any process has its working folder inside the slot (Linux `/proc`), the run stops naming
-  the pids and resets nothing: stop them, then run again;
+  while the locks are gone. The scratch lock file remembers the slot folder of whoever held it last, so the next run,
+  from any test folder, looks at its own slot and at that one: if any process has its working folder inside either (Linux
+  `/proc`; it sees nothing elsewhere), the run stops naming the pids and resets nothing: stop them, then run again;
 - **checks Claude Code's own record before any agent starts**: it reads `$HOME/.claude.json`, read only, the file the
   throwaway's agents read (they start with `HOME` and no `CLAUDE_CONFIG_DIR`), for each picked setup's folder. When one
   isn't trusted it stops at once with "trust these folders first:" and the exact folders, rather than meeting the prompt
-  in the middle of a run. While it still holds the slot, that stop clones any of those folders that don't exist yet (it
-  makes the scratch repo only if there is none, and never resets an existing one), so you can run `claude` in each. The
-  runner never writes trust;
+  in the middle of a run. While it still holds the slot, that stop clones any of those folders that don't exist yet and
+  touches nothing when they all exist (it makes the scratch repo only when GitHub says there is none, and never resets
+  an existing one), so you can run `claude` in each. The runner never writes trust;
 - **resets each clone to the starting commit** when its setup starts: `git fetch`, then `checkout -B main` and `reset
   --hard` to the remote main (which the run's scratch-repo reset has just made), `git clean -ffdx` (files, ignored
   files, nested repositories), its other branches and extra worktrees removed, stashes cleared. At the end of the run
   (not with `--keep`) each clone goes back to that same starting commit, not to a main its landed tasks moved on. The
-  reset checks first that the folder is a clone of the scratch repo; one that isn't is refused and left alone, never
-  wiped.
+  reset checks first that the folder is a clone of the scratch repo and that its worktrees all sit in the slot's own
+  `worktrees/` folder; a folder that fails either is refused and left alone, never wiped.
 
 **The developer's step, once, in each agent's own configuration:**
 
-- **Claude Code:** run `claude` in each of the five folders above and answer "Yes, I trust this folder". Claude Code
-  keeps it in `~/.claude.json`. The folders are the same on every run, so this is once. A task's worktrees of a trusted
+- **Claude Code:** run `env -u CLAUDE_CONFIG_DIR claude` in each of the five folders above and answer "Yes, I trust this
+  folder". Claude Code keeps it in `~/.claude.json`; the run's agents start with `HOME` and no `CLAUDE_CONFIG_DIR`, so
+  that is the profile to trust in. The folders are the same on every run, so this is once. A task's worktrees of a trusted
   clone are covered as a worktree of any trusted project is (**not verified here**: if Claude Code asks in one, the run
   stops on it and its stop names the terminal and the folder).
 - **Codex:** in `~/.codex/config.toml` add, for each of the same five folders, with the real absolute path:

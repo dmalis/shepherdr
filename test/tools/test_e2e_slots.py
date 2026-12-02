@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 import home_guard  # noqa: E402,F401  (first: a throwaway HOME)
 
 import json  # noqa: E402
+import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import threading  # noqa: E402
@@ -19,6 +20,8 @@ import unittest  # noqa: E402
 
 sys.path.insert(0, os.path.join(ROOT, "test", "e2e"))
 import run  # noqa: E402
+import scratch_repo  # noqa: E402
+import setups  # noqa: E402
 import slots  # noqa: E402
 
 
@@ -151,6 +154,27 @@ class Clone(unittest.TestCase):
             slots.ready_clone(self.folder, self.remote.url)
         self.assertTrue(os.path.exists(os.path.join(self.folder, "mine.txt")))
 
+    def test_a_worktree_somebody_made_elsewhere_is_refused_and_nothing_is_removed(self):
+        slots.ready_clone(self.folder, self.remote.url)
+        theirs = os.path.join(self.tmp.name, "my-own-worktree")
+        git(self.folder, "worktree", "add", "-q", "-b", "my-branch", theirs)
+        write(theirs, "work.txt", "a developer's work\n")
+        write(self.folder, "left.txt")
+        with self.assertRaises(slots.SlotError) as e:
+            slots.ready_clone(self.folder, self.remote.url)
+        self.assertIn(theirs, str(e.exception))
+        self.assertEqual(read(os.path.join(theirs, "work.txt")), "a developer's work\n")
+        self.assertTrue(os.path.exists(os.path.join(self.folder, "left.txt")), "nothing was reset")
+        self.assertIn("my-branch", git(self.folder, "branch", "--list"))
+
+    def test_a_stale_worktree_record_inside_the_slots_worktrees_folder_is_cleared(self):
+        slots.ready_clone(self.folder, self.remote.url)
+        wt = os.path.join(self.tmp.name, "slot-1", "worktrees", "e2e-careful", "task-1")
+        git(self.folder, "worktree", "add", "-q", "-b", "task/x", wt)
+        shutil.rmtree(wt)
+        slots.ready_clone(self.folder, self.remote.url)
+        self.assertEqual(git(self.folder, "worktree", "list", "--porcelain").count("worktree "), 1)
+
     # the destructive step checks what it resets, whoever calls it, and goes back to the commit it was given
     def test_a_reset_of_a_folder_that_is_not_the_scratch_clone_touches_nothing(self):
         other = Remote(os.path.join(self.tmp.name, "other"))
@@ -272,6 +296,28 @@ class ScratchLock(unittest.TestCase):
         t.join(5)
         self.assertEqual(len(got), 1)
         got[0].release()
+
+    def test_a_killed_run_in_another_test_folder_still_holds_the_scratch_repository(self):
+        """A run killed hard drops its locks while its throwaway's agents run on in its slot, still using the shared
+        scratch repo. The next run, from any test folder, finds them through the scratch lock and stops."""
+        a, b = tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        self.addCleanup(b.cleanup)
+        lock = os.path.join(a.name, "locks", "owner-repo.lock")
+        old = slots.take_slot(a.name, lambda *_: None, scratch_lock=lock)
+        agent = subprocess.Popen(["sleep", "60"], cwd=old.root)
+        self.addCleanup(agent.wait)
+        self.addCleanup(agent.kill)
+        old.release()   # the kernel's drop of a killed process's locks
+        with self.assertRaises(slots.SlotError) as e:
+            slots.prepare(b.name, ["careful"], lambda *_: None, os.path.join(b.name, "none.json"), scratch_lock=lock)
+        self.assertIn(str(agent.pid), str(e.exception))
+        self.assertIn(old.root, str(e.exception))
+        agent.kill()
+        agent.wait()
+        with self.assertRaises(slots.TrustStop) as t:   # the leftovers are gone: on to the trust check
+            slots.prepare(b.name, ["careful"], lambda *_: None, os.path.join(b.name, "none.json"), scratch_lock=lock)
+        t.exception.slot.release()
 
     def test_releasing_a_slot_lets_both_locks_go(self):
         a = tempfile.TemporaryDirectory()
@@ -427,6 +473,68 @@ class Prepare(unittest.TestCase):
         self.assertEqual(len(said), 1)
 
 
+class FakeGh(unittest.TestCase):
+    """The scratch repo's provisioning against a fake `gh` that logs every call."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.log = os.path.join(self.tmp.name, "calls.log")
+        self.bin = os.path.join(self.tmp.name, "bin")
+        os.makedirs(self.bin)
+
+    def gh(self, view):
+        """A gh that answers `repo view` with `view` (a shell snippet) and logs every call."""
+        path = os.path.join(self.bin, "gh")
+        with open(path, "w") as f:
+            f.write(f'#!/bin/sh\necho "$*" >> {self.log}\ncase "$1 $2" in\n"repo view") {view};;\n*) exit 0;;\nesac\n')
+        os.chmod(path, 0o755)
+        patch = mock.patch.dict(os.environ, {"PATH": self.bin + os.pathsep + os.environ["PATH"]})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def calls(self):
+        return read(self.log).splitlines() if os.path.exists(self.log) else []
+
+    def test_an_existing_repo_is_never_touched(self):
+        self.gh('echo \'{"visibility":"PRIVATE"}\'')
+        repo = scratch_repo.Scratch("me/shepherdr-e2e-scratch")
+        with mock.patch.object(scratch_repo.Scratch, "reset_main") as reset:
+            self.assertFalse(repo.create_if_missing())
+        reset.assert_not_called()
+        self.assertEqual([c for c in self.calls() if not c.startswith("repo view")], [])
+
+    def test_a_lookup_that_fails_is_not_taken_for_a_missing_repo(self):
+        self.gh('echo "HTTP 502: bad gateway" >&2; exit 1')
+        with mock.patch.object(scratch_repo.Scratch, "reset_main") as reset:
+            with self.assertRaises(scratch_repo.RepoError):
+                scratch_repo.Scratch("me/shepherdr-e2e-scratch").create_if_missing()
+        reset.assert_not_called()
+        self.assertEqual([c for c in self.calls() if not c.startswith("repo view")], [])
+
+    def test_a_repo_that_is_not_there_is_made_private(self):
+        self.gh('echo "GraphQL: Could not resolve to a Repository with the name me/x" >&2; exit 1')
+        with mock.patch.object(scratch_repo.Scratch, "reset_main") as reset:
+            self.assertTrue(scratch_repo.Scratch("me/shepherdr-e2e-scratch").create_if_missing())
+        reset.assert_called_once()
+        self.assertTrue(any(c.startswith("repo create me/shepherdr-e2e-scratch --private") for c in self.calls()))
+
+    def test_a_trust_stop_with_every_clone_there_touches_no_github(self):
+        folder = os.path.join(self.tmp.name, "slot-1", "e2e-careful")
+        os.makedirs(os.path.join(folder, ".git"))
+        repo = mock.Mock()
+        run.make_clones([folder], repo)
+        self.assertEqual(repo.mock_calls, [])
+
+    def test_a_trust_stop_clones_what_is_missing_without_resetting_the_repo(self):
+        remote = Remote(self.tmp.name)
+        folder = os.path.join(self.tmp.name, "slot-1", "e2e-careful")
+        repo = mock.Mock(url=remote.url)
+        run.make_clones([folder], repo)
+        self.assertEqual([c[0] for c in repo.mock_calls], ["create_if_missing"])
+        self.assertEqual(git(folder, "rev-parse", "HEAD"), remote.start())
+
+
 class RunCleanup(unittest.TestCase):
     """What a run does to the folders at its end (run.Run.cleanup), on real throwaway repos."""
 
@@ -449,6 +557,18 @@ class RunCleanup(unittest.TestCase):
             slots.ready_clone(folder, self.remote.url)   # what run_setup does first; it never registers the folder
         self.r.cleanup()
         self.assertEqual(read(os.path.join(folder, "mine.txt")), "someone's work\n")
+
+    def test_a_setup_that_refuses_its_folder_leaves_it_out_of_the_cleanup(self):
+        """run_setup, then cleanup, on a folder that is another repository's clone: the setup stops, cleanup resets nothing."""
+        other = Remote(os.path.join(self.tmp.name, "other"))
+        folder = self.slot.clone("careful")
+        slots.ready_clone(folder, other.url)
+        write(folder, "mine.txt")
+        with self.assertRaises(slots.SlotError):
+            self.r.run_setup(setups.BY_NAME["careful"])
+        self.assertEqual(self.r.clones, {})
+        self.r.cleanup()
+        self.assertTrue(os.path.exists(os.path.join(folder, "mine.txt")))
 
     def test_even_a_registered_clone_of_another_repository_is_left_alone(self):
         other = Remote(os.path.join(self.tmp.name, "other"))
