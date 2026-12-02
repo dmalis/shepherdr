@@ -2453,6 +2453,30 @@ class ChannelInstall(unittest.TestCase):
             state.take_lease(st, self.RUN, self.space, owner=lambda *a: "done")
         self.assertEqual(install.baseline(self.p, self.RUN, self.space, live=False)["baseline"]["sha"], self.B)
 
+    def test_a_candidate_that_passed_activation_but_fails_health_goes_back_to_the_release_before_it(self):
+        """The reviewer's repro: the run's installer finished B, then C passed its activation (Insiders' record now
+        names C healthy) and the pipeline's doctor failed on C. The rollback goes back to B, the last healthy release
+        other than the candidate, never "nothing to go back to"."""
+        self.plan("failed")
+        self.go(self.B, then=("health", "rollback"))
+        self.plan("ok", "ok", finish=self.B[:12], doctor_fails=True)
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.C)
+        install.install(self.p, self.RUN, self.space, self.wt, self.C, live=False)
+        self.assertEqual(self.current(), self.C[:12], "C passed its activation")
+        got = self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.C, live=False, tag=False)
+        self.assertEqual(got.get("outcome"), "rollback", got)
+        self.cfg = json.load(open(self.cfg_path))
+        self.cfg["doctor_fails"] = False
+        self.save()
+        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual((back.get("outcome"), back.get("baseline")), ("rolled-back", self.B), back)
+        self.assertEqual(self.current(), self.B[:12])
+        self.assertEqual(state.load(self.p)["baseline"]["sha"], self.B)
+        told = gate.finish(self.p, self.RUN, self.space, self.wt)["told"]
+        self.assertIn("Insiders still runs: v3.2.31", told)
+        self.assertNoHash(told)
+
     def test_a_failed_install_with_a_healthy_baseline_tells_what_insiders_still_runs(self):
         self.plan("ok")
         self.go(self.B)

@@ -82,15 +82,33 @@ def marked(s, rid, mark):
 def read_baseline(s):
     """What the channel runs: the commit of the healthy release `current` names (its record's), or the first install
     (sha None) while no release is healthy. Never a hold: the channel's own record is the truth."""
-    from .install import git, record, version_at
+    from .install import record
     rec = record(s) or {}
     rid = rec.get("healthy")
     if not rid or not marked(s, rid, HEALTHY):
         return {"sha": None, "first": True, "channel": s.p.channel}
+    return seen_release(s, rid, rec)
+
+
+def seen_release(s, rid, rec):
+    """A healthy release as a baseline: its commit (and VERSION) when the channel's checkout has it."""
+    from .install import git, version_at
     ok, sha, _ = git(s.folder, "rev-parse", "--verify", f"{rid}^{{commit}}") if os.path.isdir(s.folder) else (False, "", "")
     sha = sha.strip() if ok else None
     return {"sha": sha, "release": rid, "version": version_at(s.folder, sha) if sha else None,
             "channel": s.p.channel, "at": rec.get("at")}
+
+
+def last_healthy(s, but):
+    """The newest release the channel's installer marked whole and healthy, other than `but` (channel_install's
+    Root.last_healthy: the one its activation points `current` back at), or None."""
+    rels = os.path.join(s.p.croot, "releases")
+    try:
+        ids = [d for d in os.listdir(rels) if not d.startswith(".") and d != but and
+               marked(s, d, COMPLETE) and marked(s, d, HEALTHY)]
+    except OSError:
+        return None
+    return max(ids, key=lambda d: os.path.getmtime(os.path.join(rels, d))) if ids else None
 
 
 def own_healthy(s, seen):
@@ -104,9 +122,18 @@ def own_healthy(s, seen):
 
 def healthy_now(s, cand):
     """Insiders' own record read again at rollback: the healthy release it names (read_baseline's), when its own
-    installer marked one that isn't the candidate; else None (no release was ever healthy: nothing to go back to)."""
+    installer marked one that isn't the candidate. When it names the candidate (it passed its activation, then a
+    later check failed), the last healthy release before it, as its activation would go back to. Else None: no
+    release other than the candidate was ever healthy, nothing to go back to."""
+    from .install import record
     seen = read_baseline(s)
-    return seen if own_healthy(s, seen) and seen["sha"] != cand else None
+    if not own_healthy(s, seen):
+        return None
+    if seen["sha"] != cand:
+        return seen
+    rid = last_healthy(s, but=seen.get("release"))
+    back = seen_release(s, rid, record(s) or {}) if rid else None
+    return back if back and back.get("sha") and back["sha"] != cand else None
 
 
 def title(s, sha):
