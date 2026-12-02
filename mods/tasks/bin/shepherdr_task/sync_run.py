@@ -4,7 +4,7 @@ A run of the fork's sync pipeline (the "Upstream sync" and "Install each merge" 
 its sync's own pull request, which `tools/pipeline merge` merges after its gates. Its task branch is never a second
 pull request: ready with --summary or --pr is refused before anything is pushed or opened, naming the sync's pull
 request (or its branch, before the pipeline recorded the number), and the run ends with `ready --nothing` or
-`--told "…"`, the command `tools/pipeline finish` prints. `--nothing` and `--told` (commands.quiet_ready) open none and
+`--told "…"`, the command `tools/pipeline finish` prints. `--nothing` and `--told` (hand_in.quiet_ready) open none and
 are untouched.
 
 A task is a sync run when the pipeline's own state names it: its run record or its lease (tools/sync/state.py), which

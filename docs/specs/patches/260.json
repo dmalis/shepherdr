@@ -6,8 +6,8 @@
     "mods/tasks/bin/shepherdr_task/commands.py"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::UnpublishedBase",
-    "test/test_shepherdr_task.py::RebasedPush",
+    "test/test_task_delivery.py::UnpublishedBase",
+    "test/test_task_delivery.py::RebasedPush",
     "test/test_flow.py"
   ]
 }

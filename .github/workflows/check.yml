@@ -126,8 +126,8 @@ jobs:
         run: bun test/asyncapi-check.ts
 
   python:
-    # test_shepherdr_task and test_install are the two long files: each has a job, and every other test file runs in the
-    # third, so a new file is never left out
+    # shepherdr-task's tests (test_shepherdr_task and the test_task_<module> files, one per module) and test_install are the
+    # two long groups: each has a job, and every other test file runs in the third, so a new file is never left out
     name: tests (${{ matrix.part }})
     needs: build
     runs-on: ubuntu-latest
@@ -164,9 +164,9 @@ jobs:
           SHEPHERDR_PROTOCOL_REFERENCE: ${{ matrix.part == 'repo rules and the rest' && '1' || '' }}
         run: |
           case "${{ matrix.part }}" in
-            shepherdr-task) set -- test_shepherdr_task ;;
+            shepherdr-task) set -- test_shepherdr_task $(ls test_task_*.py | sed 's/\.py$//' | grep -vx test_task_tmp) ;;
             installer) set -- test_install ;;
-            *) set -- $(ls test_*.py | sed 's/\.py$//' | grep -vx -e test_shepherdr_task -e test_install -e test_flow) ;;
+            *) set -- $(ls test_*.py | sed 's/\.py$//' | grep -vx -e test_shepherdr_task -e test_install -e test_flow $(ls test_task_*.py | sed 's/\.py$//' | grep -vx test_task_tmp | sed 's/^/-e /')) ;;
           esac
           python3 -m unittest -v "$@"
 

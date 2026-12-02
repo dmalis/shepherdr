@@ -13,8 +13,8 @@
   ],
   "tests": [
     "test/test_answer_first.py",
-    "test/test_shepherdr_task.py::Next32.test_stop_pauses_and_the_next_message_carries_on",
-    "test/test_shepherdr_task.py::Next32.test_no_on_the_folder_trust_screen_stops_it_saying_why",
-    "test/test_shepherdr_task.py::TypedAsks"
+    "test/test_task_schedules.py::Next32.test_stop_pauses_and_the_next_message_carries_on",
+    "test/test_task_schedules.py::Next32.test_no_on_the_folder_trust_screen_stops_it_saying_why",
+    "test/test_task_schedules.py::TypedAsks"
   ]
 }

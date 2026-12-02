@@ -674,7 +674,7 @@ def carry(main, start, shas, branch):
 def cmd_follow_up(args):
     """A merged task's commits after its merge, as a new task from its base (above): added and started (or queued, as
     start would)."""
-    from .commands import begin
+    from .start_gate import begin
     from .launch import branch_for, default_space, fresh_start
     from .output import say, view
     from .queues import queue_reason

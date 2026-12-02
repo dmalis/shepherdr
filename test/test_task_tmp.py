@@ -960,7 +960,7 @@ class TestsInATasksTerminal(unittest.TestCase):
     TMPDIR lives under the home: it passes, says nothing of RealHome, and leaves the task's folder empty."""
 
     REPORTED = (("test", "test_layout.ProjectId"), ("test/tools", "test_rules_loaded"),
-                ("test", "test_shepherdr_task.Schedules32"))
+                ("test", "test_task_schedules.Schedules32"))
 
     def run_in(self, rel):
         home = os.path.realpath(tempfile.mkdtemp(prefix="fh-"))

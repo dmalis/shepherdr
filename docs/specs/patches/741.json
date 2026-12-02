@@ -22,8 +22,8 @@
   ],
   "tests": [
     "test/test_dialog_hold.py",
-    "test/test_shepherdr_task.py::HeldForTheTrueReason",
-    "test/test_shepherdr_task.py::TypedAsks",
+    "test/test_task_agent_state.py::HeldForTheTrueReason",
+    "test/test_task_schedules.py::TypedAsks",
     "service/dialog-hold.test.ts",
     "core/send.test.js",
     "core/asking.test.js",

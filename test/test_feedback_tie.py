@@ -238,7 +238,7 @@ class Tied(World):
         # review round 1: after finalize() and its refusals (a pull request naming no issue, a gone worktree), and
         # never when its push or pull request failed; never in ready's way (#370)
         import inspect
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         src = inspect.getsource(commands.cmd_ready)
         # review round 2: three hand-ins that went through: already merged, nothing to merge and closed alone, a pull request
         # review round 3: each only once the task list saved the hand-in (AfterSave's steps)
@@ -259,7 +259,7 @@ class Tied(World):
 
     def test_after_save_runs_its_steps_only_once_a_real_task_list_saved(self):
         # review round 3: a real task list on disk; its save failing (a full disk) runs no step, nor does an error
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         from shepherdr_task import durable
         folder = os.path.join(self.dir, "shop")
         os.makedirs(folder)

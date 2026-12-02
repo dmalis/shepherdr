@@ -9,7 +9,7 @@
     "mods/tasks/bin/shepherdr_task/tick.py"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::RebasedPush",
-    "test/test_shepherdr_task.py::MergeableAfterAPush"
+    "test/test_task_delivery.py::RebasedPush",
+    "test/test_task_merge_gate.py::MergeableAfterAPush"
   ]
 }

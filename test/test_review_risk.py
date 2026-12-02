@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
 from shepherdr_task import review_log, review_records, review_risk  # noqa: E402
-import shepherdr_task.commands as commands  # noqa: E402
+from cmdspace import commands  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
 import test_review_records  # noqa: E402  (its class reused below, never imported by name: it would run here too)
 

@@ -10,7 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mods", "tasks", "bin"))
 
-import test_shepherdr_task  # noqa: E402  (its news classes reused below, never bound to a name here: it would run here too)
+import test_task_needs  # noqa: E402
 
 
 class TrayToNews(unittest.TestCase):
@@ -18,8 +18,8 @@ class TrayToNews(unittest.TestCase):
     in the question tray; once one runs, the row leaves the tray (web/shared/open-questions.ts typedTheirs) and the ask
     goes to that Assistant as news. TypedAskOutlivesOtherWaits' throwaway news file and fakes, reused as class
     attributes (never subclassed: its tests would run here too)."""
-    setUp = test_shepherdr_task.AcceptCommandNews.setUp
-    tick, asked = test_shepherdr_task.TypedAskOutlivesOtherWaits.tick, test_shepherdr_task.TypedAskOutlivesOtherWaits.asked
+    setUp = test_task_needs.AcceptCommandNews.setUp
+    tick, asked = test_task_needs.TypedAskOutlivesOtherWaits.tick, test_task_needs.TypedAskOutlivesOtherWaits.asked
 
     def test_the_ask_reaches_the_assistant_as_news_once_it_runs(self):
         from shepherdr_task.base import now

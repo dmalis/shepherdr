@@ -11,7 +11,7 @@ import subprocess
 import time
 
 from . import layout
-from .base import Fail, git, HOME, WHERE
+from .base import Fail, HOME, WHERE
 from . import flags as FLAGS
 from . import review_sandbox
 from .reply_note import SETTINGS_ON
@@ -98,11 +98,6 @@ def reactions_on(space=None, d=None):
 # space started it: settings.json "repos" -> <folder> (this machine's; another machine's are "<machine>:<folder>" in the
 # serving machine's file, pushed there by their bare folder, as spaces are). A space keeps only what is about itself.
 REPO_SECTIONS = ("tasks", "worker", "reviewer")
-
-
-def repo_key(folder, machine=None):
-    """A repo's key in settings.json "repos": its folder here, "<machine>:<folder>" for another machine's."""
-    return f"{machine}:{folder}" if machine else folder
 
 
 def repo_own(d, folder, space=None):

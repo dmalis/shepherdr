@@ -315,7 +315,7 @@ class CompletionPin(unittest.TestCase):
 
     def setUp(self):
         sys.path.insert(0, BIN)
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         import shepherdr_task.github as github
         import shepherdr_task.tick as tick
         from shepherdr_task.base import Fail

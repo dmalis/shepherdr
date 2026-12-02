@@ -2,8 +2,8 @@
 
 #411: a hold that one kind of task needed (a Triage fix that must not merge while Triage is paused, nor locally) had to
 be added in four places, and a first version missed three. Now there is one call per kind of merge:
-- pr_merge(): the only `gh pr merge` of a task, whoever asks for it: ready's merge on its own (commands.finalize),
-  the tick's (Merge once checks pass), shepherdr-task merge and Accept (all through commands._merge_now), and the merge
+- pr_merge(): the only `gh pr merge` of a task, whoever asks for it: ready's merge on its own (hand_in.finalize),
+  the tick's (Merge once checks pass), shepherdr-task merge and Accept (all through merge_gate._merge_now), and the merge
   queue's requeues (github.queue_merge: tick.queue_pass, systemic.dropped and systemic.let_go). hold() runs first.
 - local(): a merge here, in the folder (Accept's fast-forward, or its agent asked to merge): what holds it, or None.
 The holds live in hold() and local(), in one place; a new one is added there and holds every path.
@@ -196,8 +196,8 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
         why = landing.saved_first(s, t)   # on disk before GitHub merges: a failed save after it can't lose the record
         if why:
             return False, why, True
-    pr = t["pr"]
-    ok, _, err = (call or github.gh)("pr", "merge", str(pr["number"]), "--repo", pr["repo"], method, "--match-head-commit", head or "")
+    from .github_port import GhCli
+    ok, err = GhCli(call).merge(t["pr"]["repo"], t["pr"]["number"], head, method)   # the GitHub port: the one door's one call
     return ok, err, False
 
 

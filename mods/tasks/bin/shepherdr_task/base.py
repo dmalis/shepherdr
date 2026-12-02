@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import zipfile
+from importlib import import_module
 
 
 from . import layout
@@ -454,7 +455,7 @@ _hc_limit = []  # seconds each hc read may take while hc_bounded() is open (else
 
 class hc_bounded:
     """dmalis/shepherdr#591: each hc read in this block (hc_json) gives up after `seconds`, read as no answer: for a
-    caller that holds a lock all held delivery waits on (commands.cmd_stop)."""
+    caller that holds a lock all held delivery waits on (delivery.cmd_stop)."""
 
     def __init__(self, seconds):
         self.seconds = seconds
@@ -479,6 +480,14 @@ def _hc_raw(*args, hc="hc"):
         return json.loads(r.stdout)
     except ValueError:
         return None
+
+
+def later(module, name, folder=False):
+    """The pass `name` of `module` as (report, where), imported when it runs (a file that needs this one is not loaded first)."""
+    def run(report, where=None):
+        fn = getattr(import_module(f".{module}", __package__), name)
+        fn(report, where) if folder else fn(report)
+    return run
 
 
 def hc_json(*args, hc="hc"):

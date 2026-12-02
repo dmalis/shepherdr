@@ -19,6 +19,7 @@ Nothing here reads a screen or types into an agent: it writes the task list (AGE
 import secrets
 
 from .base import Fail, now
+from . import wait_record, review_records, review_ledger
 
 KEY = "assistant_rounds"
 MAX = 3   # the row's choices, None to 3 (web/shared/overrides.ts)
@@ -165,7 +166,7 @@ def check_edit(args):
     labels = caller_labels()
     if kind(labels) == "person":
         return {"by": "person", "how": "direct", "at": now()}
-    from .commands import open_store
+    from .store import open_store
     with open_store(args) as s:
         t = s.find(args.id)
         fields, t2 = trial(s, t, args)
@@ -401,7 +402,6 @@ def decision(s, t, wait=None):
     else, when ready's own review check refuses its recorded head, the wait opened now for it (as ready would have).
     -> its id, or None: nothing blocks it (a normal last-fix hand-in). Fail: the wait named is no review decision, or
     a final check is still due (its worker runs it; nothing is decided before it)."""
-    from . import wait_record, review_records
     if wait:
         if review_wait(t, wait):
             return wait
@@ -419,9 +419,8 @@ def decision(s, t, wait=None):
         if review_records.final_check(s, t)[0] and final_left(t):
             raise Fail(f"{s.name(t)}'s Final check is still due: its worker has its last fix checked (reviewed) before "
                        "anything is decided. Nothing was added.")
-        from . import commands as c
         wt = t.get("worktree")
-        why = review_records.refusal(s, t, wt, c.review_refusal, c.carried_over) if t.get("head") else None
+        why = review_records.refusal(s, t, wt, review_ledger.review_refusal, review_ledger.carried_over) if t.get("head") else None
         if not why:
             return None
         a = wait_record.open_ask(t)
@@ -441,7 +440,6 @@ def decision(s, t, wait=None):
 
 def review_wait(t, wid):
     """Whether wid is task t's used-up review decision (review_decide.wait's ask, open or answered just now)."""
-    from . import wait_record
     a = wait_record.open_ask(t)
     if a and a.get("review") and a.get("id") == wid:
         return True
@@ -466,7 +464,6 @@ def final_due(s, t):
     """Whether a final check is still due on task t: Final check on, one left (review_decide.final_left), and its
     newest commit now newer than its last review record (a commit after a decision's wait: ready asks for that
     check)."""
-    from . import review_records
     from .review_decide import final_left
     if not (review_records.on(t) and review_records.final_check(s, t)[0] and final_left(t)):
         return False
@@ -480,22 +477,19 @@ def still_blocks(s, t):
     run on a copy: a wait it would open or a mark it would make is not kept. A task whose reviews Herdr doesn't record:
     True (nothing to read it by)."""
     import copy
-    from . import review_records
-    from . import commands as c
     if not review_records.on(t):
         return True
     t2 = copy.deepcopy(t)
     t2["head"] = head_now(t)
     if not t2["head"]:
         return False
-    return bool(review_records.refusal(s, t2, t.get("worktree"), c.review_refusal, c.carried_over))
+    return bool(review_records.refusal(s, t2, t.get("worktree"), review_ledger.review_refusal, review_ledger.carried_over))
 
 
 def settle_stale(t, wid):
     """A review wait whose hold is gone, closed as settled by Herdr: answered "settled" (wait_record.settle_answered),
     its hand-up taken back so no card shows it, its ask's outcome kept, the task out of Needs you' review list. A
     review that holds again later opens a new wait (review_decide.wait: this one is answered)."""
-    from . import wait_record
     at = now()
     w = wait_record.open_wait(t)
     if w and w.get("id") == wid and not wait_record.answered(w):
@@ -567,7 +561,7 @@ def escalate(s, t, wid, n, recommend=None):
     wait they took back (a choice that went to Shepherdr's chat) is a new question again: this one is theirs. A wait
     answered already (its answer didn't settle the review, which still holds ready) can take no card answer: the
     decision gets a fresh wait (review_decide.wait), and that one goes up."""
-    from . import hand_up, wait_record
+    from . import hand_up
     from .review_decide import CHOICES
     w = wait_record.open_wait(t)
     if w and w.get("id") == wid and wait_record.answered(w):
@@ -595,7 +589,6 @@ def escalate(s, t, wid, n, recommend=None):
 def bind_acts(t, wid):
     """Which of a review wait's hand-up choices Herdr does itself, bound to that wait: the card runs them as the
     developer (answer --wait <id> --review-more / --final-check off), never as chat words."""
-    from . import wait_record
     w = wait_record.open_wait(t)
     if w and w.get("id") == wid and isinstance(w.get("up"), dict):
         w["up"]["acts"] = {c: a for c, a in ACTS.items() if c in (w["up"].get("choices") or [])}
@@ -662,8 +655,8 @@ def cmd_override(args):
     """The developer confirms (--yes) or declines (--no) a request an agent made to change one of a task's guarded
     settings: Shepherdr's app runs it from the task's card. Refused from any herdr-core terminal."""
     from .feedback_page import in_agent_terminal
-    from .commands import open_store, view
-    from .output import say
+    from .store import open_store
+    from .output import say, view
     if in_agent_terminal():
         raise Fail("Only the person answers a task's settings request, on its card in Shepherdr's app. Nothing was changed.")
     if bool(args.yes) == bool(args.no):

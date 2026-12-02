@@ -16,16 +16,16 @@ from unittest import mock
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
-import test_shepherdr_task as H  # noqa: E402  (Scheduled's throwaway task list)
+import test_task_schedules  # noqa: E402
 
 ASSISTANT = {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}
 
 
 class PersonAsks(unittest.TestCase):
-    run_cmd, add, task = H.Scheduled.run_cmd, H.Scheduled.add, H.Scheduled.task
+    run_cmd, add, task = test_task_schedules.Scheduled.run_cmd, test_task_schedules.Scheduled.add, test_task_schedules.Scheduled.task
 
     def setUp(self):
-        H.Scheduled.setUp(self)
+        test_task_schedules.Scheduled.setUp(self)
         import shepherdr_task.person_ask as pa
         import shepherdr_task.news as news
         import shepherdr_task.launch as launch

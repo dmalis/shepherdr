@@ -337,7 +337,8 @@ console.log(JSON.stringify(out));"""
 
     def test_every_task_merge_goes_through_the_one_merge_guard(self):
         """dmalis/shepherdr#411: a hold one kind of task needed was once added to four merge paths, and three were
-        missed. shepherdr-task asks GitHub to merge a task's pull request only in merge_guard.pr_merge(), and Triage's
+        missed. shepherdr-task asks GitHub to merge a task's pull request only in merge_guard.pr_merge(), which asks the GitHub port's
+        GhCli.merge (the one file that holds the gh call: github_port.py), and Triage's
         merge-call hold (triage_fix.queue_hold) is asked only there (the fork's sync merges its own way: tools/sync)."""
         bad = []
         folder = J("mods", "tasks", "bin", "shepherdr_task")
@@ -347,8 +348,11 @@ console.log(JSON.stringify(out));"""
             with open(os.path.join(folder, f), encoding="utf-8") as fh:
                 src = fh.read()
             # a call's first arguments ("pr", "merge", ...), not a list naming the command (ghbudget.held(["pr", "merge"]))
-            if f != "merge_guard.py" and re.search(r"""\(\s*["']pr["']\s*,\s*["']merge["']""", src):
+            if f != "github_port.py" and re.search(r"""\(\s*["']pr["']\s*,\s*["']merge["']""", src):
                 bad.append(f"{f}: gh pr merge (use merge_guard.pr_merge)")
+            # layer 3b: the call itself is the GitHub port's (GhCli.merge), asked only by merge_guard.pr_merge
+            if f not in ("merge_guard.py", "github_port.py") and re.search(r"\.merge\(", src) and re.search(r"\bGhCli\b|\bgithub_port\b", src):
+                bad.append(f"{f}: GhCli.merge (merge_guard.pr_merge asks it)")
             if f not in ("merge_guard.py", "triage_fix.py") and re.search(r"\bqueue_hold\s*\(", src):
                 bad.append(f"{f}: queue_hold (merge_guard.hold asks it)")
         self.assertEqual(bad, [])
@@ -1110,6 +1114,29 @@ class ClosedSets(unittest.TestCase):
         self.assertEqual(now, allowed, "fewer raw compares now: write the file again (see ClosedSets)")
 
 
+class CommandSeam(unittest.TestCase):
+    """Layer 3b: `test/cmdspace.py` stands in for the old commands.py in the tests that patched its names. It is
+    transitional: no new test file imports it (a rebuilt module's tests take the ports or the arguments instead), and a
+    file leaves this list when its module's rebuild moves it off."""
+
+    ALLOWED = {"cmdspace.py", "task_kit.py", "test_answer_first.py", "test_feedback_tie.py", "test_hand_up.py", "test_landing.py",
+               "test_main_breaks.py", "test_project_vision.py", "test_prompts.py", "test_queue_owed.py", "test_review_records.py",
+               "test_review_risk.py", "test_review_wake.py", "test_task_agent_state.py", "test_task_delivery.py",
+               "test_task_merge_gate.py", "test_task_needs.py", "test_task_review_ledger.py", "test_task_schedules.py",
+               "test_task_start_gate.py", "test_triage.py", "test_triage_fix.py", "test_vision_hold.py", "test_who_decides.py",
+               "test_whole_words.py", "tools/test_after_merge.py", "tools/test_finish.py", "tools/test_nothing_to_merge.py"}
+
+    def test_no_new_test_file_imports_it(self):
+        found = set()
+        for f in [*os.listdir(J("test")), *("tools/" + x for x in os.listdir(J("test", "tools")))]:
+            if f.endswith(".py") and f != "test_repo.py":
+                with open(J("test", *f.split("/")), encoding="utf-8") as fh:
+                    if re.search(r"\bcmdspace\b", fh.read()):
+                        found.add(f)
+        self.assertEqual(sorted(found - self.ALLOWED), [], "a new test file stands in for a module's names through cmdspace: "
+                         "give it the module's port or argument instead (docs/specs/layers/3b-split-and-ports.md, 5)")
+
+
 class OneProjectOneLayout(unittest.TestCase):
     """#859: there is no `fork/` any more. The fork's scripts are in tools/, its specs in docs/specs/, its tests in
     test/tools/ and test/e2e/; AGENTS.md is the one instructions file. Three stubs stay at the old paths a saved
@@ -1421,7 +1448,10 @@ FIXTURE_FILES = {
         "test/test_leftovers.py": {"demo"},
         "test/test_running_cmd.py": {"u"},
         "test/test_shepherdr_browser_libs.py": {"someone"},
-        "test/test_shepherdr_task.py": {"demo", "jane", "me", "x"},
+        "test/task_kit.py": {"me"},
+        "test/test_task_agent_state.py": {"demo", "me", "x"},
+        "test/test_task_delivery.py": {"me"},
+        "test/test_task_hand_in.py": {"jane"},
         "test/test_task_tmp.py": {"someone-else", "x"},
         "test/tools/test_e2e.py": {"p"},
         "web/plugins/tasks/from-space.test.tsx": {"sam"},

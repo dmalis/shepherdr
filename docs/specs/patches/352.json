@@ -5,7 +5,7 @@
     "mods/tasks/bin/shepherdr_task/github.py"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::PushedRepo",
+    "test/test_task_delivery.py::PushedRepo",
     "test/test_flow.py"
   ]
 }

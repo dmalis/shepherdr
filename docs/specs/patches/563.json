@@ -20,9 +20,9 @@
     "docs/agents-and-terms.md"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::SpaceResume",
-    "test/test_shepherdr_task.py::Schedules32",
-    "test/test_shepherdr_task.py::ScheduleCheck",
+    "test/test_task_schedules.py::SpaceResume",
+    "test/test_task_schedules.py::Schedules32",
+    "test/test_task_schedules.py::ScheduleCheck",
     "test/test_schedule_action.py",
     "service/schedule-tool.test.ts",
     "service/voice-tools.test.ts",

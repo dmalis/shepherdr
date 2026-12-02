@@ -6,7 +6,7 @@
     "mods/tasks/bin/shepherdr_task/pr_elsewhere.py"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::WorkOnARenamedBranch",
-    "test/test_shepherdr_task.py::WorkAfterTheMerge"
+    "test/test_task_delivery.py::WorkOnARenamedBranch",
+    "test/test_task_merge_gate.py::WorkAfterTheMerge"
   ]
 }

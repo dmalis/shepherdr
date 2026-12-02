@@ -640,7 +640,7 @@ def handed_in(before, t, mark=True):
     `ready_base` (dmalis/shepherdr#635, review round 3): what each key it changed held at the last hand-in that went
     through, carried over an earlier ready's save that never did (one stopped by this newer one, or one that failed), so a
     refusal puts back what the pull request last said, never an unconfirmed hand-in's words. Cleared once a ready goes
-    through (commands.cmd_ready) or is rolled back (unsaved). mark: write it (false when ready refused it at once)."""
+    through (hand_in.cmd_ready) or is rolled back (unsaved). mark: write it (false when ready refused it at once)."""
     if not mark:
         return {"before": before, "wrote": _plain(t)}
     base = _plain(before.get("ready_base")) or {"had": {}, "new": []}
@@ -703,11 +703,11 @@ def unsaved(s, t, handed, e):
     words = ""
     if refused:
         # Working until a ready goes through (the person's call on #635): Accept is refused and nothing of Herdr's merges
-        # or queues it, as after a failed link (commands.link_failed), and the stall check watches it meanwhile
+        # or queues it, as after a failed link (hand_in.link_failed), and the stall check watches it meanwhile
         if isinstance(e, Unsaid):   # a refused Part of #n edit (issue_link.LinkRefused) took it out already
             from .queue_owed import out_of_queue
             words = out_of_queue(t, pr.get("number"), pr.get("repo"))
-        from .commands import back_to_work
+        from .agent_state import back_to_work
         back_to_work(s, t, "GitHub refused an edit of its pull request", "Fixing: a refused pull request edit")
         for k in ("auto_merge", "merge_queued", "dequeued"):
             t.pop(k, None)
@@ -736,13 +736,13 @@ def round_name(r):
 
 def check_words(s, t):
     """Whether a reviewer checked the change against the vision, in a plain line: "checked" only for a round given the
-    vision on the commit handed in (or one whose review carries over to it, as ready's own rule: commands.carried_over);
+    vision on the commit handed in (or one whose review carries over to it, as ready's own rule: review_ledger.carried_over);
     a round on an earlier commit says the last change wasn't checked again. #623: with answers handed in, "checked" only
     when such a round saw these same answers (same_form): a round Herdr started by the vision part of the description
     its reviewer got, a round its worker recorded (`reviewed --report`) by its own --vision, said as its own. One that
     saw other answers is named; one with no record of them is never "checked"."""
     from .review_records import launches
-    from .commands import carried_over, moved_reviewed, rounds_this_run
+    from .review_ledger import carried_over, moved_reviewed, rounds_this_run
     rows = {x.get("id"): x for x in launches(t)}
 
     def seen(r):

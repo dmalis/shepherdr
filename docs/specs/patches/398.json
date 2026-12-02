@@ -14,6 +14,6 @@
     "test/test_ready_reviewed_again.py::ReviewedWithUncommittedChanges",
     "test/test_ready_reviewed_again.py::MergedTaskKeepsItsRounds",
     "test/test_ready_reviewed_again.py::BriefCapsTheRounds",
-    "test/test_shepherdr_task.py::ReviewedNamesItsCommit"
+    "test/test_task_review_ledger.py::ReviewedNamesItsCommit"
   ]
 }

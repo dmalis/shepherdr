@@ -31,7 +31,6 @@ too, unbounded, in `.stall-view/waits.json` (stalls.keep), and `shepherdr-task o
 (LIMITS, the service's own): the overflow line names it, so no wait is hidden unseen."""
 import hashlib
 import json
-import os
 
 from .base import now
 

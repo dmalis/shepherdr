@@ -17,6 +17,6 @@
   ],
   "tests": [
     "service/trust-tip.test.ts",
-    "test/test_shepherdr_task.py::TaskFlow.test_a_reviewers_add_dir_trust_screen_is_a_trust_ask"
+    "test/test_task_delivery.py::TaskFlow.test_a_reviewers_add_dir_trust_screen_is_a_trust_ask"
   ]
 }

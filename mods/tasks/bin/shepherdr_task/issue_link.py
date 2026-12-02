@@ -15,6 +15,7 @@ import re
 
 from .base import Fail
 from . import ghbudget
+from . import queue_owed
 
 BRIEF_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?issues?(?:\*\*)?[ \t]*:(?:\*\*)?(.*)$", re.I | re.M)
 
@@ -90,14 +91,6 @@ def with_part_of(body, issues):
     return "\n".join(missing) + ("\n\n" + body if body.strip() else "")
 
 
-def inside_marks(body, issues, start):
-    """Shepherdr's own description (it starts with its mark): the lines it lacks go first inside its marks."""
-    missing = lines_for(body, issues)
-    if not missing or not body.startswith(start):
-        return with_part_of(body, issues)
-    return start + "\n" + "\n".join(missing) + "\n\n" + body[len(start):].lstrip("\n")
-
-
 class Unlinked(Fail):
     """Ready couldn't make its pull request's description show its `Part of #n` lines on GitHub (a read, the edit or the
     read-back failed): it isn't Ready, nothing of Herdr's merges or queues it, and its agent runs ready again. The task
@@ -116,14 +109,12 @@ def _out_of_queue(task, there):
     """A pull request already in GitHub's merge queue (or set to merge by itself) merges there without Herdr: out of it,
     with nothing recorded that puts it back. When GitHub couldn't say or take it out (its request limit), the dequeue is
     owed for that pull request (queue_owed.py, #576), never a merge. Words for the person when it couldn't, else ""."""
-    from . import queue_owed
     return queue_owed.out_of_queue(task, (task.get("pr") or {}).get("number"), there)
 
 
 def owed_dequeue(s, t, report):
     """The tick, for a task whose failed ready couldn't take its pull request out of GitHub's merge queue (A4 round 5):
     out once GitHub answers, then nothing more is owed (queue_owed.owed_pass). It never queues or merges anything."""
-    from . import queue_owed
     queue_owed.owed_pass(s, t, report)
 
 
@@ -167,7 +158,7 @@ def after_unsaid(task, repo, gh, refused):
     its Part of #n lines, which that refused edit carried too, are read on GitHub (read only: an edit of its own now would
     leave the failed hand-in queued with them). Missing or unconfirmed, it goes the way a failed link goes: out of
     GitHub's merge queue, or owed, and the task list kept. -> (what ready raises, its original refusal first; whether
-    the link failed: commands.link_failed then)."""
+    the link failed: hand_in.link_failed then)."""
     pr = task.get("pr") or {}
     issues = issues_of(task, repo)
     if not issues or not pr.get("number"):

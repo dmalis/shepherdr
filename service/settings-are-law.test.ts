@@ -149,7 +149,7 @@ test("#617: the seams: the card's choices, shepherdr-task's commands and the one
   expect(py("review_decide.py")).toContain('"Turn Final check off for it"');
   expect(py("cli.py")).toContain('cmd("override", overrides.cmd_override');
   expect(py("cli.py")).toContain('c.add_argument("--review-more"');
-  expect(py("commands.py")).toContain("overrides.keep_grant(t, overrides.plan(s, t, labels, wait, why))");
+  expect(py("review_ledger.py")).toContain("overrides.keep_grant(t, overrides.plan(s, t, labels, wait, why))");
   const actions = readFileSync(join(import.meta.dir, "actions.ts"), "utf8");
   expect(actions).toContain('case "task-decide":');
   expect(actions).toContain('case "task-override":');

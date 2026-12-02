@@ -19,7 +19,7 @@ import re
 import socket
 import subprocess
 
-from .base import GH, HOME, hc_json, now, STORE
+from .base import HOME, hc_json, now, STORE
 from .feedback import task_keys
 
 DAY_MS = 24 * 3600000

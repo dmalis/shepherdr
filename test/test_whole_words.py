@@ -154,7 +154,8 @@ class StoredWordsStayWhole(unittest.TestCase):
             return "SD-1"
 
     def test_a_follow_up_keeps_the_words_whole(self):
-        from shepherdr_task import commands, review_records
+        from shepherdr_task import review_records
+        from cmdspace import commands
         t = {"id": 1, "worktree": "/wt", "started": 1}
         with mock.patch.object(review_records, "on", lambda t: True), \
                 mock.patch.object(commands, "rounds_this_run", lambda t: [{"launch": "l1", "verdict": "must_fix", "head": "b" * 40}]), \

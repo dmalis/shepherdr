@@ -11,7 +11,7 @@
     "docs/specs/revert.md"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::DoubleStart",
+    "test/test_task_schedules.py::DoubleStart",
     "test/test_flow.py"
   ]
 }

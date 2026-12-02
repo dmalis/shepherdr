@@ -14,13 +14,13 @@ issue).
   two runs can't start the same issue. Checked under it: Triage not stopped (plugin, level, pause), `ready` still on
   the issue read fresh, main's required checks not red, no other open fix of the repo, fewer than fixes a day added
   today (counted at creation), no task already linked to the issue, and no task here stopped by a usage limit.
-- **At launch** (commands.begin, queued and recovered starts included): the pause, the plugin, the owner's `labeled`
+- **At launch** (start_gate.begin, queued and recovered starts included): the pause, the plugin, the owner's `labeled`
   event and an approved hash are checked again; a launch they refuse removes the task (a removed `ready` cancels a
   queued start; a changed text asks again). Started, `ready` becomes `fixing` in one edit.
 - **Blocked, never retried:** a linked fix that is stopped (by the person, an error or a usage limit), idle over 24
   hours, done without merging, or whose merge failed or conflicts gets `merge=ask` and the issue `blocked`. Nothing
   hands it back to a worker or starts it again; a usage limit also pauses the schedule.
-- **At the merge call** (commands._merge_now, every merge path): a paused Triage holds the merge (it waits under Ready
+- **At the merge call** (merge_gate._merge_now, every merge path): a paused Triage holds the merge (it waits under Ready
   and merges on Resume); `merge=ask` merges only on the person's Accept, at the commit they accepted.
 
 Every GitHub call goes through triage_gh (the privacy check, the budget gate, the pace)."""
@@ -37,6 +37,8 @@ import sys
 
 from .base import Fail, now
 from . import triage as tri
+from . import triage_gh as tgh
+from .store import locate, Store
 
 LINK = "triage_fix"                 # the task's field: {repo, issue, kind, hash?, blocked?, labelled?, accepted_head?}
 IDLE_MS = 24 * 3600000
@@ -75,7 +77,7 @@ def day_start(at=None):
 
 def store_tasks(folder):
     """The folder's task list, read only: [task]."""
-    from .store import locate, read_list, store_path
+    from .store import read_list, store_path
     d = read_list(store_path(locate(folder)["folder"])[1]) or {}
     return [t for t in d.get("tasks") or [] if isinstance(t, dict)]
 
@@ -94,7 +96,6 @@ def start_lock(repo):
 
 
 def _json(r):
-    from . import triage_gh as tgh
     try:
         rows = tgh.pages(r.out)
     except ValueError:
@@ -106,7 +107,6 @@ def _json(r):
 
 def issue_now(repo, n, ctx):
     """The issue as GitHub has it now (read fresh). -> dict, or Fail."""
-    from . import triage_gh as tgh
     r = tgh.read(["api", f"repos/{repo}/issues/{n}"], repo=repo, ctx=ctx)
     if not r.ok:
         raise Fail(f"GitHub couldn't read issue #{n}: " + (r.err or r.why or "no answer")[:200])
@@ -119,7 +119,6 @@ def issue_now(repo, n, ctx):
 
 def events_of(repo, n, ctx):
     """The issue's events, every page, oldest first. -> list, or Fail."""
-    from . import triage_gh as tgh
     r = tgh.read(["api", f"repos/{repo}/issues/{n}/events?per_page=100", "--paginate"], repo=repo, ctx=ctx)
     if not r.ok:
         raise Fail(f"GitHub couldn't read issue #{n}'s events: " + (r.err or r.why or "no answer")[:200])
@@ -167,7 +166,6 @@ def start_answer(repo, n, title, body):
 
 def comments_before(repo, n, until, ctx):
     """The owner's comments on the issue made before `until` (an ISO time), oldest first: [text]."""
-    from . import triage_gh as tgh
     r = tgh.read(["api", f"repos/{repo}/issues/{n}/comments?per_page=100", "--paginate"], repo=repo, ctx=ctx)
     if not r.ok:
         raise Fail(f"GitHub couldn't read issue #{n}'s comments: " + (r.err or r.why or "no answer")[:200])
@@ -179,7 +177,6 @@ def comments_before(repo, n, until, ctx):
 def main_red(repo, ctx):
     """Whether the default branch's required checks are red at its tip: (red, why). The rules read from GitHub (its
     rulesets); none required: every check at the tip counts. Unreadable: Fail (nothing starts)."""
-    from . import triage_gh as tgh
     r = tgh.read(["api", f"repos/{repo}"], repo=repo, ctx=ctx)
     rows = _json(r) if r.ok else None
     base = (rows[0] if rows else {}).get("default_branch") if rows and isinstance(rows[0], dict) else None
@@ -221,7 +218,6 @@ def main_red(repo, ctx):
 
 def signed_in(repo, ctx):
     """The GitHub account Triage writes as (its `ready` edits are this one's), lower case; unreadable: Fail."""
-    from . import triage_gh as tgh
     r = tgh.read(["api", "user", "--jq", ".login"], repo=repo, ctx=ctx)
     login = (r.out or "").strip()
     if not r.ok or not re.fullmatch(r"[A-Za-z0-9-]+", login):
@@ -434,7 +430,7 @@ _adding = None
 
 
 def adding():
-    """The link the task being added now carries (commands.cmd_add, inside reserve's call)."""
+    """The link the task being added now carries (start_gate.cmd_add, inside reserve's call)."""
     return _adding
 
 
@@ -502,7 +498,6 @@ def start(folder, ref, space):
 
 def edit_labels(repo, n, add, remove, ctx, folder=None):
     """One label edit, from Triage's list only."""
-    from . import triage_gh as tgh
     allowed = set(tri.FLOW)
     assert set(add) <= allowed and set(remove) <= allowed
     if not add and not remove:
@@ -522,7 +517,7 @@ def to_fixing(repo, n, labels, ctx):
     return edit_labels(repo, n, ["fixing"], [l for l in ("ready", "decision", "blocked", "later") if l in labels], ctx)
 
 
-# ---- the launch check (commands.begin) -------------------------------------------------------
+# ---- the launch check (start_gate.begin) -------------------------------------------------------
 
 def launch_refusal(s, t):
     """Why a linked fix can't launch now, or None: Triage's pause and plugin, and, read fresh, the owner's `ready` and
@@ -639,7 +634,7 @@ def stale_why(t, at=None):
     return None
 
 
-# ---- the merge call (commands._merge_now) ----------------------------------------------------
+# ---- the merge call (merge_gate._merge_now) ----------------------------------------------------
 
 def merge_hold(s, t, v=None, accept=False):
     """What holds a linked fix's merge now, or None: Triage paused (or off), then `merge=ask`, which merges only on the
@@ -690,7 +685,6 @@ def hold_merges(folder, repo):
     (`risk_out`) isn't asked again. Each hold's `queue_pending` names the ones GitHub hasn't confirmed yet (`triage
     status`). -> {issue: ["#pr", ...]} still pending"""
     from . import queue_owed
-    from .store import locate, Store
     try:
         rec = tri.record_read()
     except tri.Unreadable:
@@ -777,7 +771,7 @@ NO_PR = ("A Triage fix merges only through its pull request, and this one has no
 
 
 def mode_refusal(s, t):
-    """commands.begin, once its folder mode is known: a fix Triage starts works in its own worktree and merges by pull
+    """start_gate.begin, once its folder mode is known: a fix Triage starts works in its own worktree and merges by pull
     request, where the pause and Accept hold it. Not so here: refused, and the reservation taken away."""
     if linked(t) and t.get("mode") != "worktree":
         forget(s, t)
@@ -800,7 +794,7 @@ def keep_pr(repo, n, t):
 
 
 def merge_failed(s, t, why):
-    """commands.merge_failed for a linked fix: blocked, never handed back to its agent. -> whether it was one."""
+    """merge_gate.merge_failed for a linked fix: blocked, never handed back to its agent. -> whether it was one."""
     return block(s, t, f"its merge failed: {why}") if linked(t) else False
 
 
@@ -810,7 +804,6 @@ def reconcile(folder, repo, by_n, ctx):
     """The linked fixes, read against their issues (by_n: the open issues by number): a todo one (a crash after the add)
     is started or taken away; a queued one whose `ready` went is taken away; a started one's `ready` becomes `fixing`;
     a stopped, idle, failed or closed-unmerged one is blocked. -> (words, [refs to start])"""
-    from .store import locate, Store
     out, to_start, labels, pause = [], [], [], False
     with Store(locate(folder)) as s:
         for t in list(s.data["tasks"]):
@@ -957,7 +950,6 @@ def after_start(folder, repo, ref, n, ok, said, ctx):
         return
     if ok:
         return  # queued: its launch checks again when its turn comes
-    from .store import locate, Store
     with Store(locate(folder)) as s:
         t = next((y for y in s.data["tasks"] if linked(y, repo) and linked(y)["issue"] == n and s.ref(y) == ref), None)
         if t is not None and t.get("state") == "todo":
@@ -1012,7 +1004,6 @@ def due_reasons(folder, repo, r, d, ctx):
 
 def ready_rows(repo, r, ctx):
     """The open issues labelled `ready`: one conditional read (a 304 costs nothing). -> list, or Fail."""
-    from . import triage_gh as tgh
     q = f"repos/{repo}/issues?labels=ready&state=open&per_page=100"
     tag = (r.get("etag") or {}).get("ready")
     args = ["api", "-i", q] + (["-H", f"If-None-Match: {tag}"] if tag else [])

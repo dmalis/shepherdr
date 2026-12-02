@@ -23,6 +23,8 @@ sign-in files, and nothing is typed into an agent.
 """
 
 from .base import Fail, now, run
+from . import provider_stop
+from .tick import last_cut, launch_held
 
 PERSON_ACTIONS = ("start", "resume", "switch", "restart", "write", "run now")
 
@@ -47,7 +49,6 @@ def by_person(action, args=None):
 
 def stop_words(by, why, agent=None, at=None):
     """"Stopped by Claude Code's plan limit since Tue 14:02", as a schedule's stop says it (provider_stop.words)."""
-    from . import provider_stop
     return provider_stop.words({"provider_stop": {"by": by, "why": why, "at": at, **({"agent": agent} if agent else {})}})
 
 
@@ -60,8 +61,6 @@ def task_stop(s, t, pressed=None, own=False):
     """The open provider stop that holds an automatic start of task t's agent, read now: its words, or None.
     pressed: the stop id a Run now was pressed on (else the one its run's record keeps), counted only while no launch
     used it (provider_stop.unused); own: it is this very launch's, already spent on it (recheck)."""
-    from . import provider_stop
-    from .tick import last_cut, launch_held
     hold = t.get("stop_hold")
     if isinstance(hold, dict):
         return f"{hold.get('words') or 'Stopped by its provider'}, and its schedule was removed or left it: it waits for you to start it"
@@ -80,8 +79,6 @@ def task_stop(s, t, pressed=None, own=False):
 def own_stop(s, t):
     """Task t's own provider stop: its last worker's log ends on one, or its row keeps one (stopped_by, saved when it was
     seen). The saved one holds by itself, its log gone or unreadable too, until the person's own start (fail closed)."""
-    from . import provider_stop
-    from .tick import last_cut
     stop = last_cut(s, t)[0] if t.get("agents") else None
     saved = (t.get("stopped_by"), t.get("stopped_why")) if provider_stop.restricted(t.get("stopped_by"), t.get("stopped_why")) else None
     if not (stop or saved):
@@ -110,7 +107,6 @@ def source_stop(s, ids):
 def log_stop(kind, log):
     """An agent's session log that ends on its provider's stop (a plan's limit, a rate limit, a sign-out, a refusal):
     its words, or None. For an Assistant or an agent moved between sessions, which have no task."""
-    from . import provider_stop
     from .provider import provider_cut
     from .tick import cut_stop
     cut = provider_cut(log) if log else None
@@ -146,7 +142,6 @@ def noted(s, t, why):
 
 def released(s, t, by):
     """The person's own action let this start through: kept on the task, with the stop it went past."""
-    from . import provider_stop
     over = task_stop(s, t)
     a = schedule_of(s, t)
     stop = provider_stop.acted_on(a) if a else None  # the schedule's stop it went past: recheck binds to it
@@ -177,7 +172,6 @@ def check_task(s, t, by=None, pressed=None):
 def spend(s, t, pressed=None):
     """A launch that went past an open stop on the person's Run now uses it up (`run_now` on the task): no later launch
     of this run passes on it again (provider_stop.unused), only this launch's own setup check once (recheck)."""
-    from . import provider_stop
     a = schedule_of(s, t)
     if not (a and provider_stop.of(a)):
         return
@@ -233,8 +227,6 @@ def recheck(s, t, by=None, pressed=None):
     minutes after the launch's own check). Bound to that launch: the person's own start released the stop open then
     (launch_by's `stop`), so only a stop since holds it; any other start is read as at its launch (task_stop).
     -> words, or None."""
-    from . import provider_stop
-    from .tick import launch_held
     if not (by and by != "run now"):
         spent = t.get("run_now") or {}
         if spent.get("stop") and not spent.get("checked"):

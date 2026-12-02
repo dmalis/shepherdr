@@ -11,9 +11,9 @@
     "docs/agents-and-terms.md"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::ReviewerAtItsStartScreen",
-    "test/test_shepherdr_task.py::ReviewerThatNeverAnswers",
-    "test/test_shepherdr_task.py::CodexBatch278",
+    "test/test_task_review_ledger.py::ReviewerAtItsStartScreen",
+    "test/test_task_review_ledger.py::ReviewerThatNeverAnswers",
+    "test/test_task_start_gate.py::CodexBatch278",
     "test/test_guard.py::Refuses",
     "service/trust-tip.test.ts"
   ]

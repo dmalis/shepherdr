@@ -26,7 +26,7 @@ import threading
 import time
 
 from .base import ASK_HOME, OLD_SESSION, SESSION, SHARE, sync_held, bundle, ENTRY, Fail, guard, HOME, hc_json, layout, now, PACKAGE, run, STORE, WHERE
-from .news import NO_AGENT, is_assistant, news_send, send_or_hold, typing
+from .news import NO_AGENT, is_assistant, send_or_hold, typing
 from .agents import front, status_word
 from .revive import restart_assistant
 from .settings import TEMPLATES
@@ -1120,18 +1120,6 @@ def route_text(route):
     """How a route is written: laptop, or laptop>vm-x for a hop (each name as the machine
     before it calls the next)."""
     return ">".join(r["to"] for r in route)
-
-
-def edges(graph):
-    """Every link in the map, as seen from where it starts: [{from, to, how, ok, state, over}]."""
-    rows = []
-    for n in nodes(graph):
-        frm = n["node"].get("core", {}) or {}
-        for l in n["node"].get("links") or []:
-            rows.append({"from": frm.get("name") or n["node"].get("host"), "from_route": route_text(n["route"]), "to": l["to"],
-                         "how": l["how"], "ok": bool(l.get("ok")), "state": l.get("state"), "over": l.get("over"), "target": l.get("target"),
-                         "core": l.get("core") or ((l.get("next") or {}).get("core") or {}).get("name")})
-    return rows
 
 
 def cmd_reach(args):

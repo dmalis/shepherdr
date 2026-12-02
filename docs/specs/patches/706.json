@@ -19,8 +19,8 @@
     "web/demo/data.ts"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::QueueStall",
-    "test/test_shepherdr_task.py::StartAfter.test_another_machines_task_is_asked_once_a_minute_and_an_unreachable_one_keeps_it_waiting",
+    "test/test_task_schedules.py::QueueStall",
+    "test/test_task_schedules.py::StartAfter.test_another_machines_task_is_asked_once_a_minute_and_an_unreachable_one_keeps_it_waiting",
     "test/test_filing_gate.py",
     "test/test_wait_record.py",
     "core/tasks.test.js",

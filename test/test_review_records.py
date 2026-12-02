@@ -23,7 +23,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
 from shepherdr_task import review_log, review_records, review_since, review_slots, sessions  # noqa: E402
-import shepherdr_task.commands as commands  # noqa: E402
+from cmdspace import commands  # noqa: E402
 
 HOME = os.environ["HOME"]
 LAUNCH = "rv-0123456789ab"
@@ -219,7 +219,7 @@ class ReviewedStartsAndRecords(unittest.TestCase):
 
     def setUp(self):
         sys.path.insert(0, os.path.join(ROOT, "test"))
-        from test_shepherdr_task import Store
+        from task_kit import Store
         self.root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.root, True)
         main, self.wt = os.path.join(self.root, "repo"), os.path.join(self.root, "wt")

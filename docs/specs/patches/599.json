@@ -39,12 +39,12 @@
     "service/saves-answers.test.ts"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::ConfirmedSaves",
-    "test/test_shepherdr_task.py::ConfirmedSavesCli",
-    "test/test_shepherdr_task.py::OlderHerdrTaskReadsNewLists",
-    "test/test_shepherdr_task.py::TaskListSaveSeams",
-    "test/test_shepherdr_task.py::DoubleStart",
-    "test/test_shepherdr_task.py::ReadOnlyStore",
+    "test/test_task_schedules.py::ConfirmedSaves",
+    "test/test_task_records.py::ConfirmedSavesCli",
+    "test/test_task_agent_state.py::OlderHerdrTaskReadsNewLists",
+    "test/test_task_records.py::TaskListSaveSeams",
+    "test/test_task_schedules.py::DoubleStart",
+    "test/test_task_records.py::ReadOnlyStore",
     "test/test_flow.py",
     "test/test_answer_first.py::AnAnswerReachesTheWorkerFirst",
     "service/saves.test.ts",

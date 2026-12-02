@@ -2,7 +2,7 @@
 
 "Wait for my Accept" (the default): a pull request whose change adds, changes, renames or removes the task's vision file
 never merges on its own, whatever Merge says; Accept merges it. "Like any other change": it follows Merge. Bound to the
-exact head. Run in test_shepherdr_task.TaskFlow's throwaway git repo and store (its setUp reused, never subclassed); gh is
+exact head. Run in test_task_delivery.TaskFlow's throwaway git repo and store (its setUp reused, never subclassed); gh is
 always a fake."""
 
 import home_guard  # noqa: F401  (first: a throwaway HOME)
@@ -17,15 +17,15 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 
 from shepherdr_task import merge_guard, vision, vision_hold  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
-import shepherdr_task.commands as commands  # noqa: E402
+from cmdspace import commands  # noqa: E402
 from no_base_ci import setUpModule, tearDownModule  # noqa: F401,E402  (When main breaks: a base with no CI here)
-import test_shepherdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
+import test_task_delivery  # noqa: E402
 
 PLAIN = "# Vision\n\nShips small, readable changes.\n"
 
 
 class Base(unittest.TestCase):
-    _f = test_shepherdr_task.TaskFlow
+    _f = test_task_delivery.TaskFlow
     setUp_flow, patch, git, commit, settings = _f.setUp, _f.patch, _f.git, _f.commit, _f.settings
 
     def setUp(self):

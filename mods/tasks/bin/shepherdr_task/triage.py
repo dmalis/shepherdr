@@ -33,6 +33,7 @@ import time
 
 from .base import Fail, git, hc_json, now, plugin_off, run, STORE
 from .settings import bare, read_settings
+from . import feedback as fbm, triage_gh as tgh
 
 UPSTREAM = "eliasstravik/shepherdr"
 RECORD = os.path.join(STORE, ".triage.json")
@@ -457,7 +458,7 @@ def publisher(d=None):
 
 def start_refusal(s, t):
     """Why a queued or scheduled run of Triage's schedule can't start now (its pause, the plugin), or None
-    (commands.begin): the check when a task is added holds again when it starts. A fix Triage started is checked again
+    (start_gate.begin): the check when a task is added holds again when it starts. A fix Triage started is checked again
     at its launch (triage_fix.launch_refusal: the pause, the owner's `ready`, an approved hash)."""
     if isinstance(t.get("triage_fix"), dict):
         from .triage_fix import launch_refusal
@@ -638,7 +639,6 @@ def prepare(folder, repo=None):
     repo = repo or github_of(folder)
     if not repo:
         raise Fail("This checkout has no GitHub remote (origin): Triage works on a GitHub repo.")
-    from . import feedback as fbm
     # under the feedback record's lock, the one an old --file takes to reserve its post (feedback_post.file_rev, which
     # checks the fence again there): a post either was reserved before this (reconciled below, or by the publisher once
     # it's stale) or never goes out
@@ -695,18 +695,11 @@ def check_failed_alert(a, said):
         return alert("Triage can't check its repo", "Its check failed and its record can't be read. Nothing is scored.")
 
 
-def check_worked(repo):
-    with record() as d:
-        repo_rec(d, repo).pop("failing", None)
-
-
 # ---- reading issues --------------------------------------------------------------------------
 
 def ctx_for(folder, repo, d=None):
     """What the privacy check needs for this repo: the deny list, the repo's own words, redaction."""
-    from . import feedback as fbm
     from . import triage_public as public
-    from . import triage_gh as tgh
     d = read_settings() if d is None else d
 
     def daily_read(args):
@@ -717,7 +710,6 @@ def ctx_for(folder, repo, d=None):
 
 def open_issues(repo, ctx, label=None):
     """The repo's open issues (not pull requests), every page; label: only those with it. -> list, or Fail."""
-    from . import triage_gh as tgh
     q = f"repos/{repo}/issues?state=open&per_page=100" + (f"&labels={label}" if label else "")
     r = tgh.read(["api", q, "--paginate"], repo=repo, ctx=ctx)
     if not r.ok:
@@ -755,7 +747,6 @@ def part_of(body):
 def merged_parts(repo, ctx):
     """{issue: [merged pull requests naming it with `Part of #n`]}: work already merged for it. Such an issue is never
     scored nor started without the owner's `ready`; the digest asks whether it's done. Unreadable: Fail."""
-    from . import triage_gh as tgh
     r = tgh.read(["api", f"repos/{repo}/pulls?state=closed&per_page=100", "--paginate"], repo=repo, ctx=ctx)
     if not r.ok:
         raise Fail("GitHub couldn't list the merged pull requests: " + (r.err or r.why or "no answer")[:200])
@@ -1018,7 +1009,6 @@ def score_cmd(args):
     """`triage score <file|->`: checks the scorer's list and applies only the allowlist, one edit per issue, to every
     entry. A ban risk holds that issue from any fix and alerts once per issue and text, before anything is applied;
     nothing pauses (#721). Then `act`."""
-    from . import triage_gh as tgh
     folder, repo = where(args)
     d = read_settings()
     why = stopped(folder, d)
@@ -1063,7 +1053,6 @@ def score_cmd(args):
 
 def link_same(repo, n, other, ctx):
     """One advisory comment linking another issue, once per pair; nothing is closed or merged."""
-    from . import triage_gh as tgh
     pair = f"{n}:{other}"
     if pair in ((record_read().get("repos") or {}).get(repo.lower()) or {}).get("linked", {}):
         return "already"
@@ -1130,7 +1119,6 @@ def digest_due(r, at=None):
 def waiting_count(repo, r, ctx):
     """How many open needs-triage issues there are: one conditional read (a 304 doesn't count against the limit).
     -> (count, etag) or Fail."""
-    from . import triage_gh as tgh
     q = f"repos/{repo}/issues?labels=needs-triage&state=open&per_page=100"
     etag = (r.get("etag") or {}).get("needs-triage")
     args = ["api", "-i", q] + (["-H", f"If-None-Match: {etag}"] if etag else [])
@@ -1231,7 +1219,7 @@ def titled(x):
 
 
 def section(head, items):
-    """One sentence: the chat's --told is one paragraph (commands.quiet_ready joins lines)."""
+    """One sentence: the chat's --told is one paragraph (hand_in.quiet_ready joins lines)."""
     if not items:
         return []
     more = len(items) - LIST_MAX
@@ -1249,7 +1237,6 @@ def waiting_yes():
 
 
 def digest_text(folder, repo, ctx, at=None):
-    from . import triage_gh as tgh
     at = at or now()
     rows = open_issues(repo, ctx)
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime((at - 7 * 24 * 3600000) / 1000))
@@ -1306,7 +1293,7 @@ def digest_cmd(args):
     if not getattr(args, "task", None):
         return {"due": True, "text": text}, text
     import argparse
-    from .commands import quiet_ready
+    from .hand_in import quiet_ready
     quiet_ready(argparse.Namespace(id=args.task, folder=folder, told=text, nothing=False, json=False))
     with record() as rec:
         repo_rec(rec, repo)["digest"] = {"week": week, "at": now()}
@@ -1469,7 +1456,6 @@ def read_list_arg(path):
 def stale_cmd(args):
     """`triage stale`, read only (#428): the repo's open issues whose every report predates a likely fix on main, with
     the evidence. It posts, labels and closes nothing: the list is for the person or the Assistant to act on."""
-    from . import feedback as fbm
     from .triage_stale import sweep
     folder, repo = where(args)
     there = None

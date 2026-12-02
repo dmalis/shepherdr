@@ -120,7 +120,7 @@ def held_back(x):
 def worker_of(s, t):
     """The address of the task's own worker that runs now (its latest agent, else its newest running terminal that is
     no reviewer or helper), else None."""
-    from .commands import workers
+    from .agent_state import workers
     live = [k for k in workers(s, t) if (k.get("labels") or {}).get("shepherdr.role") not in ("reviewer", "helper")]
     last = ((t.get("agents") or [{}])[-1] or {}).get("address")
     mine = [k for k in live if k.get("address") == last]

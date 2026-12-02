@@ -22,6 +22,6 @@
     "service/review-rows.test.ts",
     "core/tasklists.test.js",
     "web/shared/applies.test.ts",
-    "test/test_shepherdr_task.py::TaskFlow.test_rounds_inherited_overridden_and_kept_from_the_brief"
+    "test/test_task_delivery.py::TaskFlow.test_rounds_inherited_overridden_and_kept_from_the_brief"
   ]
 }

@@ -376,7 +376,8 @@ class LimitWait(unittest.TestCase):
     """commands.merge_now: GitHub's request limit holds the merge; an old entry still owed out is said beside it."""
 
     def test_the_wait_keeps_the_old_entry_s_words(self):
-        from shepherdr_task import commands, ghbudget
+        from shepherdr_task import ghbudget
+        from cmdspace import commands
         t = {"pr": {"number": 3, "repo": REPO}}
         queue_owed.owe(t, 3, REPO)
 
@@ -396,7 +397,8 @@ class LimitWait(unittest.TestCase):
 
     def test_the_wait_says_what_another_task_owes_for_it(self):
         """The budget's preflight stops before the guard takes it over: the wait reads the whole store."""
-        from shepherdr_task import commands, ghbudget
+        from shepherdr_task import ghbudget
+        from cmdspace import commands
         a, b = {"pr": {"number": 5, "repo": REPO}}, {"pr": {"number": 3, "repo": REPO}}
         queue_owed.owe(a, 3, REPO)
 
@@ -427,18 +429,19 @@ class Seam(unittest.TestCase):
         self.assertIn(" {nothingWords(lv.merge)} {QUEUE_OUT_WORDS}</small>", src)   # after Merge's own hint (#730)
 
 
-import test_shepherdr_task as H  # noqa: E402  (the home Assistant's overview fixture)
+import test_task_agent_state  # noqa: E402
+import task_kit  # noqa: E402
 
 
 class QueueEntryOverview(unittest.TestCase):
     """The home Assistant's overview (home.py): a queue-entry line, told to its project's own Assistant, never removes
     a wait still queued for Everything about the same task. Only a newer line about its wait does (test_wait_record
     OverviewWaits)."""
-    setUp, round, overview = H.HomeLead.setUp, H.HomeLead.round, H.HomeLead.overview
-    CFG = H.HomeLead.CFG
+    setUp, round, overview = test_task_agent_state.HomeLead.setUp, test_task_agent_state.HomeLead.round, test_task_agent_state.HomeLead.overview
+    CFG = test_task_agent_state.HomeLead.CFG
 
     def test_a_queue_entry_line_keeps_everything_s_queued_wait(self):
-        world, t = {"mini": dict(H.home_world()["mini"], links=[], linked_by=0)}, 10 ** 12
+        world, t = {"mini": dict(task_kit.home_world()["mini"], links=[], linked_by=0)}, 10 ** 12
         with open(os.path.join(self.store, ".home-mini.json"), "w") as f:
             json.dump({"at": 0, "outbox": [{"to": "home:local", "line": '<shepherdr-overview task="SHOP-7" event="waiting" wait="w1">~/shop: Which colour?</shepherdr-overview>',
                                             "at": t - 60000, "wait": "w1", "of": ["", "SHOP-7"]}]}, f)

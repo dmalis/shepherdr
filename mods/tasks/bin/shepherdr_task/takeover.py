@@ -81,7 +81,3 @@ def cli_check_pass(report=None, force=False):
         report["cli_check"] = {"": {k: v for k, v in machines[""].items() if k in ("claude", "codex")}}
     return d
 
-
-def here_state(kind):
-    """This machine's word on a CLI: checked now when the last check is older than CHECK_EVERY."""
-    return ((cli_check_pass().get("machines") or {}).get("") or {}).get(kind)

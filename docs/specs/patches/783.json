@@ -12,7 +12,7 @@
     "docs/install.md"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::MachineAlert",
+    "test/test_task_agent_state.py::MachineAlert",
     "service/machine-alert.test.ts"
   ]
 }

@@ -1,6 +1,6 @@
 """When main breaks (dmalis/shepherdr#730, slice 3a; shepherdr_task/main_breaks.py): merges wait while their base is red.
 
-Run in test_shepherdr_task.TaskFlow's throwaway git repo and store (its setUp reused, never subclassed): the base's
+Run in test_task_delivery.TaskFlow's throwaway git repo and store (its setUp reused, never subclassed): the base's
 commits are the repo's real ones, and a fake gh answers GitHub's reads of them (their checks, the base's rules, the merge
 queue) from what each test says, logging every call. hc is never run, nor the real gh."""
 
@@ -17,8 +17,8 @@ sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
 from shepherdr_task import agents, github, landing, main_breaks, merge_guard, settings as settings_mod  # noqa: E402
-import shepherdr_task.commands as commands  # noqa: E402
-import test_shepherdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
+from cmdspace import commands  # noqa: E402
+import test_task_delivery  # noqa: E402
 
 MIN = 60_000
 RUN = "https://github.com/o/r/actions/runs/{}/job/1"
@@ -89,7 +89,7 @@ class FakeGH:
 
 
 class Base(unittest.TestCase):
-    _f = test_shepherdr_task.TaskFlow
+    _f = test_task_delivery.TaskFlow
     setUp_flow, patch, git, commit, settings = _f.setUp, _f.patch, _f.git, _f.commit, _f.settings
 
     def setUp(self):

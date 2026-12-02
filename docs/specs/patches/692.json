@@ -8,6 +8,6 @@
     "templates/worker.md"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::ReadyAndPrFlow"
+    "test/test_task_delivery.py::ReadyAndPrFlow"
   ]
 }

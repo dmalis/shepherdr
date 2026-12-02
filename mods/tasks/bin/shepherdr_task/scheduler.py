@@ -8,7 +8,7 @@ import sys
 import time
 import zipfile
 
-from .base import bundle, ENTRY, hc_json, HOME, run, SESSION
+from .base import bundle, ENTRY, hc_json, HOME, run
 from .store import read_list, store_files
 
 

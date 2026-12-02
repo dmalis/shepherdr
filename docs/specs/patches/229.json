@@ -13,7 +13,7 @@
   ],
   "tests": [
     "service/schedule-check.test.ts",
-    "test/test_shepherdr_task.py::ScheduleCheck",
-    "test/test_shepherdr_task.py::ScheduleFold"
+    "test/test_task_schedules.py::ScheduleCheck",
+    "test/test_task_schedules.py::ScheduleFold"
   ]
 }

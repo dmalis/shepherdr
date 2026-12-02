@@ -14,7 +14,6 @@ from contextlib import ExitStack, contextmanager
 
 from . import analytics, durable
 from .base import beside_store, Fail, git, hc_json, HOME, LEGACY, now, run, STORE
-from .settings import settings_for
 from .agents import agent_running, live_agents, live_helpers
 from .sessions import session_of
 from .launch import retag_tabs

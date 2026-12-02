@@ -1,7 +1,7 @@
 """GitHub's request limit (dmalis/shepherdr#201): the account's hourly budget, shared by every task, agent and tool
 signed in to it (5000 REST calls an hour, and 5000 GraphQL points apart from it). Herdr's own reads slow down while
 little is left, and none goes out once GitHub said the limit was reached, until the hour resets; a refusal for the
-limit is never a task's failure (its merge waits for the reset, commands.merge_now()).
+limit is never a task's failure (its merge waits for the reset, merge_gate.merge_now()).
 
 What is left is read only from GitHub's documented answers: `gh api rate_limit` (which never counts against the limit)
 and the GraphQL rateLimit field of Herdr's own batched read (github.pr_views()). Kept per machine in the store."""
@@ -11,6 +11,7 @@ import os
 import time
 
 from .base import now, run
+from . import github
 
 LIMIT = "GitHub's request limit"   # the words every wait for it starts with (merge_waits())
 LOOK_EVERY = 5 * 60000              # how often the REST budget is read while Herdr reads GitHub (rate_limit is free)
@@ -23,7 +24,6 @@ WORDS = ("rate limit exceeded", "rate limit already exceeded", "secondary rate l
 
 
 def path():
-    from . import github
     return os.path.join(github.STORE, ".github-budget.json")
 
 
@@ -212,7 +212,6 @@ NO_WATCH = ("GitHub's request limit is the account's, shared by every task and a
 def brief_line(s, task):
     """dmalis/shepherdr#201: a task in a GitHub repo hears, in its brief, not to watch GitHub itself (a gh run watch polls
     every 3 s by default, several calls each time); None elsewhere."""
-    from . import github
     if task.get("mode") != "worktree" or s.loc.get("kind") != "repo":
         return None
     known = (s.data.get("github") or {}).get("repo")

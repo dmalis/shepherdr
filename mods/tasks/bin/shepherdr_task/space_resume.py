@@ -31,6 +31,10 @@ import shlex
 from .base import Fail
 from .settings import bare
 from . import space_check, space_close
+from . import provider_stop, automations as au
+from .automations import quoted
+from .tick import stop_at_start
+from .launch_gate import Refused
 
 HELD = ("checking", "retry", "folded", "spaced")  # schedule_gate's kept reasons
 WATCHED = ("space", "space_paused", "space_pause_mark", "paused", "every", "on", "parent")
@@ -76,7 +80,6 @@ def own_space(value):
 
 
 def space_words(v, space):
-    from .automations import quoted
     return quoted(v["name"]) if v.get("name") else str(space)
 
 
@@ -100,7 +103,6 @@ def _unsaved(a, space, doing):
 
 
 def _quoted(a):
-    from .automations import quoted
     return quoted(a["title"])
 
 
@@ -121,7 +123,6 @@ def _queued_elsewhere(s, a, space):
 
 
 def _pause_words(a):
-    from . import provider_stop
     stop = provider_stop.words(a)  # dmalis/shepherdr#754: whose stop, since when
     if stop:
         return f"still {stop[0].lower()}{stop[1:]}"
@@ -130,8 +131,6 @@ def _pause_words(a):
 
 def _expired(s, a, now):
     """A one-off whose time has passed: words, else None."""
-    from . import automations as au
-    from . import provider_stop
     rule = a.get("every") or {}
     if rule.get("kind") == "once" and not a.get("on") and au.next_run(rule, now) is None:
         if provider_stop.of(a) and provider_stop.waiting(s, a):
@@ -144,7 +143,6 @@ def _expired(s, a, now):
 def _checked(s, a, space, doing, closes, **kw):
     """space_check's answer for `space`, or Fail: not live, or a close of it not saved yet (its archive or removal shown
     as soon as the serving machine's list has it)."""
-    from . import automations as au
     v = space_check.check(space, au.now(), **kw)
     if v["state"] in ("archived", "removed") or (v["state"] == "unknown" and not closes["open"]):
         raise Fail(refusal(s, a, v, space, doing))
@@ -155,16 +153,12 @@ def _checked(s, a, space, doing, closes, **kw):
 
 def resume(args):
     """auto resume <id>: see the module's words."""
-    from . import automations as au
     with au.open_store(args) as s:
         a = au.find_auto(s, args.id)
         aid, before, space, stopped = a["id"], snapshot(a), a.get("space"), bool(a.get("space_paused"))
-        from . import provider_stop
-        from .tick import stop_at_start
         pressed = provider_stop.acted_on(a)  # dmalis/shepherdr#754: the stop the person resumed it on, as they saw it
         stop_at_start(s, a)  # its runs' logs read first: a line no list noted renews the id (fail closed), refused below
         if provider_stop.acted_on(a) != pressed:
-            from .launch_gate import Refused  # what it read is kept (save_store): the next Resume is on that stop
             raise Refused(f"{_quoted(a)} was stopped again just now ({provider_stop.words(a)}), so nothing was changed: look "
                           "at it again, then resume it.")
         before = snapshot(a)  # as it is once read
@@ -195,12 +189,10 @@ def resume(args):
         why = _expired(s, a, now)
         if why:
             raise Fail(why)
-        from .tick import stop_at_start
         # dmalis/shepherdr#754: its runs' logs read again after every check of its space, right before the stop is lifted:
         # a line newer than the press, logged at any point while it was checked, holds everything (fail closed)
         stop_at_start(s, a)
         if provider_stop.acted_on(a) not in (None, pressed):
-            from .launch_gate import Refused  # kept (save_store), as above
             raise Refused(f"{_quoted(a)} was stopped again while its space was checked ({provider_stop.words(a)}), so "
                           "nothing was changed: look at it again, then resume it.")
         still = None
@@ -212,7 +204,6 @@ def resume(args):
                 still = _pause_words(a)
         lifted = None
         if not still:
-            from . import provider_stop
             lifted = provider_stop.words(a)  # dmalis/shepherdr#754: the person's Resume lifts its provider's stop
             if lifted and (a.get("every") or {}).get("kind") == "once" and au.next_run(a.get("every"), now) is None:
                 a["spent"] = True  # its time passed: it leaves the list once its waiting run starts
@@ -235,7 +226,6 @@ class Move:
     """auto edit <id> --space <id> for a schedule stopped with its space: the new space checked first (see the module)."""
 
     def __init__(self, args, alias=None):
-        from . import automations as au
         self.before = None
         with au.open_store(args) as s:
             a = au.find_auto(s, args.id)
@@ -265,7 +255,6 @@ class Move:
         """After its fields are set: the old space's parent goes, and the words say it is still stopped."""
         if not self.before:
             return ""
-        from . import automations as au
         if not args.parent:
             a.pop("parent", None)
         # its new space counts for its whole past, as the move checked it (space_check's stopped_at)

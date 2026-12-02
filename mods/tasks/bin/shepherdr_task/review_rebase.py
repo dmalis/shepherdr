@@ -1,7 +1,7 @@
 """A rebase onto the base that Herdr asked for, and the review round before it (dmalis/shepherdr#398).
 
 Herdr tells a task's agent to rebase when its branch collides with its base's newest (SHEP-320). A rebase that only
-replays the task's commits keeps their round (commands.carried_over: the same own changes against the base); a line
+replays the task's commits keeps their round (review_ledger.carried_over: the same own changes against the base); a line
 changed to resolve a conflict is new code nobody reviewed, so while rounds are left ready asks for a round. Before,
 that round was a whole new review (the reviewed commit is off the branch, so ready gave no "since" range) and Herdr's
 ask to rebase never said a round might follow. Now the ask says it, and ready's refusal names the range-diff of the

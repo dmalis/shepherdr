@@ -36,13 +36,13 @@
     "test/test_machine_disk_files.py",
     "test/test_review_sandbox.py",
     "service/shells-tmp.test.ts",
-    "test/test_shepherdr_task.py::CleanEnv",
-    "test/test_shepherdr_task.py::DetachedActions",
-    "test/test_shepherdr_task.py::CodexAsksOnTheCard",
-    "test/test_shepherdr_task.py::ReviewerLine",
-    "test/test_shepherdr_task.py::CodexBatch278",
-    "test/test_shepherdr_task.py::SquashMergedWorktreesGo",
-    "test/test_shepherdr_task.py::DoneWorktreesGo",
-    "test/test_shepherdr_task.py::DiskHoldSaysWhatFillsIt"
+    "test/test_task_start_gate.py::CleanEnv",
+    "test/test_task_start_gate.py::DetachedActions",
+    "test/test_task_start_gate.py::CodexAsksOnTheCard",
+    "test/test_task_review_ledger.py::ReviewerLine",
+    "test/test_task_start_gate.py::CodexBatch278",
+    "test/test_task_merge_gate.py::SquashMergedWorktreesGo",
+    "test/test_task_merge_gate.py::DoneWorktreesGo",
+    "test/test_task_agent_state.py::DiskHoldSaysWhatFillsIt"
   ]
 }

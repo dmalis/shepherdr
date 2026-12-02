@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from .base import guard, hc_json, now, run, STORE
 from .settings import bare, settings_for
 from .agents import (
-    agent_log, agent_running, asking, detail, fit, from_person, front, last_question, live_agents, log_tail, said, starting,
+    agent_log, agent_running, asking, fit, from_person, front, last_question, live_agents, log_tail, said, starting,
     status_word, REASONS, STATUSES, startup_asked, task_agents, turn_began, written_since,
 )
 from .sessions import session_of
@@ -29,6 +29,7 @@ from . import running_cmd
 from . import queue_owed
 from . import queue_stall  # dmalis/shepherdr#745
 from . import person_ask  # dmalis/shepherdr#756: answers to the Assistant still to hand over
+from . import ask_closed
 
 
 # ---- news -----------------------------------------------------------------------------------
@@ -421,7 +422,6 @@ def news_pass(report, folder=None):
                 # dmalis/shepherdr#639: an ask that closed unanswered is never silent, even once its task is archived:
                 # its worker hears why, its Assistant gets the question (ask_closed.py)
                 if s.write and t.get("space"):
-                    from . import ask_closed
                     ask_closed.tell(s, t, live, outbox, state, {"key": key, "space": told_in(bare(t["space"])), "status": v["status"],
                                     "folder": os.path.basename(s.loc["folder"]), "urgent": marks[key]})
                 if (first and not failed and not told and not asked and not unnamed and not settle and not late) or t.get("archived") or not t.get("space"):
@@ -506,7 +506,6 @@ def news_pass(report, folder=None):
             return False
         return bool(c) and (c["stall"] == x["stall"] if x["event"] == "stalled" else c["status"] == x["status"])
     # (a typed ask's line keeps while its ask is open: holds() drops it once it is over, feedback 5e26511521)
-    from . import ask_closed  # dmalis/shepherdr#639: a closed question's line waits for its Assistant
     outbox[:] = [x for x in outbox if holds(x) and (ask_of(x) or ask_closed.kept(x, now(), NEWS_KEEP_MS))]
     try:
         from .ask_wait import confirm

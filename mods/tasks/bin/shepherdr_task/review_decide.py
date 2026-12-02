@@ -21,6 +21,7 @@ import re
 import secrets
 
 from .base import Fail, git, now
+from . import review_ledger
 
 FINAL_MAX = 2          # final checks per task, ever (#558): the first, and one of its fix
 FINDINGS_MAX = 1500    # of the findings in the wait's question (the whole of them: shepherdr-task show)
@@ -65,7 +66,8 @@ def wait(s, t, what, findings=None, choices=None, person=False):
         return a   # the same unanswered decision: quiet, the same wait
     # else a new one: none yet, or that one was answered or closed and the review still holds ready (a commit after
     # a follow-up, say): a decision the deciding side can reach, never a closed wait's id
-    from .commands import review_limits, rounds_used
+    from .settings import review_limits
+    from .review_ledger import rounds_used
     rounds = review_limits(s, t)[1]
     text = " ".join(str(findings if findings is not None else (recs[-1].get("text") if recs else "") or "").split())
     if len(text) > FINDINGS_MAX:
@@ -129,7 +131,7 @@ def follow_up(s, t, issue, words, by):
         raise Fail(f"--follow-up takes the issue the must-fix moves to: 548, '#548' (quoted: a shell drops a bare #548), "
                    f"owner/repo#548 or its GitHub link (got \"{issue}\"). Nothing was answered.")
     from . import review_records
-    from .commands import rounds_this_run
+    from .review_ledger import rounds_this_run
     if not review_records.on(t):
         raise Fail(f"{s.name(t)}'s rounds aren't recorded by Herdr, so ready never holds it for a must-fix: answer "
                    "without --follow-up. Nothing was answered.")
@@ -164,11 +166,10 @@ def covers(s, t, wt, head, carried=None):
     f = moved(t)
     if not f or not head:
         return False
-    from . import commands as c
-    if head == f["head"] or head in c.moved_reviewed(t, {f["head"]}):
+    if head == f["head"] or head in review_ledger.moved_reviewed(t, {f["head"]}):
         return True
     import os
-    return bool(wt) and os.path.isdir(wt) and bool((carried or c.carried_over)(s, t, wt, {f["head"]}, head))
+    return bool(wt) and os.path.isdir(wt) and bool((carried or review_ledger.carried_over)(s, t, wt, {f["head"]}, head))
 
 
 def note(t):
@@ -193,8 +194,7 @@ def unread(t, head):
     f = moved(t)
     if not f or not f.get("on") or f["head"] == f["on"]:
         return None
-    from . import commands as c
-    if f["head"] in c.moved_reviewed(t, {f["on"]}):
+    if f["head"] in review_ledger.moved_reviewed(t, {f["on"]}):
         return None
     return UNREAD.format(issue=f["issue"]) + "."
 

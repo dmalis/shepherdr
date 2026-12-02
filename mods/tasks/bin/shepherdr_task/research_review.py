@@ -3,26 +3,26 @@ round of a task with no commit of its own. A research task changes no files and 
 artifact. `reviewed` recorded its round on the folder's HEAD, a commit that had nothing to do with it (main's newest).
 Now its round is recorded on the artifact its reviewer read (`reviewed --proof <id>`, else the proof it published for
 this run), by id and version, and never on a commit. ready already asks no round of a task that changed nothing
-(commands.review_refusal); a task with commits of its own is reviewed by its commit, as before, and --proof is refused
+(review_ledger.review_refusal); a task with commits of its own is reviewed by its commit, as before, and --proof is refused
 there."""
 
-from .base import Fail
+from .base import Fail, git
 
 
 def no_commit_of_its_own(s, t, wt, where=None):
     """Its work holds no change of its own: a worktree task whose branch is all in its base, or a task in the folder
     itself that left it as it started (other tasks' merges aside). Outside a git repo there is no commit to review.
-    where: where commands.work_tree found its work; a worktree of its worker's own (#1443) is work of its own."""
+    where: where review_ledger.work_tree found its work; a worktree of its worker's own (#1443) is work of its own."""
     import os
-    from . import commands
+    from . import merge_gate, review_ledger
     if s.loc.get("kind") != "repo":
         return True
     if not wt and where and os.path.realpath(where) != os.path.realpath(s.loc["folder"]):
         return False
     if wt:
-        dirty = commands.git(wt, "status", "--porcelain")[1]  # its own worktree: a new file in it is its work too
-        return bool(t.get("start")) and not dirty and commands.in_base(s, t)
-    return bool(t.get("folder_start")) and commands.unchanged_folder(s, t)
+        dirty = git(wt, "status", "--porcelain")[1]  # its own worktree: a new file in it is its work too
+        return bool(t.get("start")) and not dirty and merge_gate.in_base(s, t)
+    return bool(t.get("folder_start")) and review_ledger.unchanged_folder(s, t)
 
 
 def artifact(s, t, given=None):

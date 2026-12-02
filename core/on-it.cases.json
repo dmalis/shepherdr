@@ -1,5 +1,5 @@
 {
- "about": "A task Herdr found a problem with (attention: failing checks, a conflict) while its agent is or isn't on it (SHEP-8): core/tasks.js place() and shepherdr-task's task_status() both pass these (core/tasks.test.js, test/test_shepherdr_task.py). now is fixed; each agent is { address, status, turn, role }; why QUESTION is the standard asking reason.",
+ "about": "A task Herdr found a problem with (attention: failing checks, a conflict) while its agent is or isn't on it (SHEP-8): core/tasks.js place() and shepherdr-task's task_status() both pass these (core/tasks.test.js, test/test_task_agent_state.py). now is fixed; each agent is { address, status, turn, role }; why QUESTION is the standard asking reason.",
  "now": 1800000000000,
  "cases": [
   {

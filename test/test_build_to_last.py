@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
 from shepherdr_task import assistant_settings, build_to_last, switch_offer  # noqa: E402
 import shepherdr_task.settings as settings_mod  # noqa: E402
-import test_shepherdr_task  # noqa: E402  (its classes reused below, never imported by name: they would run here too)
+import test_task_delivery  # noqa: E402
 import test_review_records  # noqa: E402
 import test_project_vision  # noqa: E402
 
@@ -54,7 +54,7 @@ MARKS = ("Build for the next change", "read the change as whoever changes this a
 
 class TheBrief(unittest.TestCase):
     """The worker's brief: its Settings block's Build to last line (`show` prints the same block)."""
-    _f = test_shepherdr_task.TaskFlow
+    _f = test_task_delivery.TaskFlow
     setUp, patch, git, commit, settings = _f.setUp, _f.patch, _f.git, _f.commit, _f.settings
 
     def block(self, d, sources=True):

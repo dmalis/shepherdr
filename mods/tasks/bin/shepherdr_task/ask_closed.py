@@ -28,6 +28,8 @@ import hashlib
 import json
 import os
 import re
+from .base import STORE, now
+from .agents import from_person
 
 EVENT = "ask-closed"
 TOLD = "ask_closed_told"  # news state: "<task key>|<wait id>" -> when an Assistant took its line
@@ -70,7 +72,6 @@ def _parts(line):
 
 
 def _record_path():
-    from .base import STORE
     return os.path.join(STORE, RECORD)
 
 
@@ -106,7 +107,6 @@ def _change(edit):
     """Runs edit(entries) on the record's entries under its lock (False: nothing changed), the old ones dropped, and
     saves it. False when it can't be written (an id it lacks leaves an ask open then: _own)."""
     import fcntl
-    from .base import now
     p, at = _record_path(), now()
     try:
         os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -134,7 +134,6 @@ def _change(edit):
 def _keep(made):
     """Puts made ({id: hash}) in the record before they go anywhere. One whose write fails is unknown: it leaves an
     ask open (_own)."""
-    from .base import now
     at = now()
     _change(lambda got: got.update({n: {"h": h, "at": at} for n, h in made.items()}))
 
@@ -143,7 +142,7 @@ def sent_to(text, address, via=None):
     """Herdr sends or holds text for the agent at address: each notice of it the record has, and no agent yet, is for
     that agent (the first send is Herdr's own: a copy someone makes of a notice comes after it reached its agent). via:
     Herdr moves a held message on to address from the one it was held for (a stopped task's next agent starts with what
-    was kept for it, commands.start_again; a notice held behind a wait goes to the task's new worker, answer_first.rehome):
+    was kept for it, start_gate.start_again; a notice held behind a wait goes to the task's new worker, answer_first.rehome):
     only its notices that were for via are for address too, never a copy held there."""
     rec, got = _record(), ids(text)
 
@@ -232,7 +231,6 @@ def first_logged(log, entries, when):
     """The notice ids the session log `log` carries, each with when (ms) the line that first carries it was logged, as
     bind() takes them. entries: the parsed tail of the log (written_since's), when(d) its line's ms; an id the tail's
     own first line carries may have been logged earlier, so the whole log is searched for it."""
-    from .agents import from_person
     out = {}
     for d in entries:
         for n in ids(from_person(d)):
@@ -264,7 +262,6 @@ def first_logged(log, entries, when):
 
 def marked(text):
     """text with each of its lines marked as Herdr's own (MARK), each with an id of its own put in the record first."""
-    from .base import now
     lines, made = str(text).split("\n"), {}
     for i, x in enumerate(lines):
         if x.strip() and not _parts(x):
@@ -289,7 +286,6 @@ def notice(build):
 
 def _flag(name=".shepherdr-notices-marked-2"):
     """The upgrade's done flag: #653's own (#639's, ".shepherdr-notices-marked", may sit beside a queue it never saved)."""
-    from .base import STORE
     return os.path.join(STORE, name)
 
 
@@ -393,7 +389,6 @@ def already_told(batch, k):
         return []
     if not log:
         return []
-    from .agents import from_person
     waits, got = [_wait(x).encode() for x in want.values()], set()
     try:
         with open(log, "rb") as f:
@@ -470,7 +465,6 @@ def tell(s, t, live, outbox, state, entry):
     the task; for each other one its worker's line is held once for its agent's next rest (live: its running agents;
     none, kept for the agent that restarts the task), and its Assistant's line is queued unless the outbox has one for
     that wait already. entry: the outbox fields news_pass gives a line of this task (key, space, folder, status, urgent)."""
-    from .base import now
     key, told = entry["key"], state.setdefault(TOLD, {})
     notes = [n for n in t.get("ask_closed") or [] if isinstance(n, dict) and n.get("id")]
     ids = {n["id"] for n in notes}

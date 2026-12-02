@@ -19,7 +19,7 @@
   "tests": [
     "service/plain-ask.test.ts",
     "service/attention.test.ts",
-    "test/test_shepherdr_task.py::AskingThePerson",
-    "test/test_shepherdr_task.py::AssistantSettings"
+    "test/test_task_needs.py::AskingThePerson",
+    "test/test_task_needs.py::AssistantSettings"
   ]
 }

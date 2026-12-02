@@ -15,13 +15,14 @@ sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
 from shepherdr_task import who_decides  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
-import test_shepherdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
+import test_task_delivery  # noqa: E402
+import test_task_schedules  # noqa: E402
 
 
 
 
 class WhoDecides(unittest.TestCase):
-    _f = test_shepherdr_task.TaskFlow
+    _f = test_task_delivery.TaskFlow
     setUp, patch, git, commit, settings = _f.setUp, _f.patch, _f.git, _f.commit, _f.settings
 
     def brief(self):
@@ -143,7 +144,7 @@ class KeptFromItsBrief(unittest.TestCase):
     """Final check's finding: a setting changed after a task's brief was written split it (its note said the Assistant,
     GitHub news and a Ready ask the person). What its brief said is kept on the task; the real ask command on a Ready
     task, a real task list on disk (TypedAsks' harness; hc, the caller's labels and delivery faked)."""
-    _t = test_shepherdr_task.TypedAsks
+    _t = test_task_schedules.TypedAsks
     run_cmd, add, task, setUp, edit, caller_now, ask, store_key = (_t.run_cmd, _t.add, _t.task, _t.setUp, _t.edit,
                                                                    _t.caller_now, _t.ask, _t.store_key)
 
@@ -181,7 +182,8 @@ class KeptFromItsBrief(unittest.TestCase):
         `show` said today's setting while the worker's brief, label and GitHub news said its Assistant. dmalis/shepherdr#617
         changed the rule: the person's own change applies from the task's next decision, with no new brief, so
         routing, show and its card read one value; a Ready ask still works."""
-        from shepherdr_task import commands, launch
+        from shepherdr_task import launch
+        from cmdspace import commands
         self.settings_file({"repos": {self.folder: {"tasks": {"decides": "assistant"}}}})
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             launch.closing_line(s, s.find(self.ref))   # its brief is written

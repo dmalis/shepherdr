@@ -318,7 +318,7 @@ MOVED = "Waits for your Accept: its pull request is at another commit than the o
 
 
 def park(t, at, why):
-    """Parked for the person (commands.merge_waits): the card shows the pair this hold is for, and why."""
+    """Parked for the person (merge_gate.merge_waits): the card shows the pair this hold is for, and why."""
     t.pop("auto_merge", None)
     t.pop("vision_for", None)   # an Accept for another pair is never spent on this one
     t["vision_held"] = {**at, "why": why}
@@ -327,7 +327,7 @@ def park(t, at, why):
 
 
 def merge_hold(s, t, head, accept=False, call=None):
-    """Right before GitHub's merge call (merge_guard.pr_merge), and on a head pushed after ready (commands._merge_now):
+    """Right before GitHub's merge call (merge_guard.pr_merge), and on a head pushed after ready (merge_gate._merge_now):
     the pull request's head and base are read again from GitHub, and a merge of head goes on only for the very pair
     the person's Accept was for (vision_for), or for a pair whose change leaves the vision file alone. Any other pair:
     nothing merges, it is judged again and its card shows it (its vision change, or MOVED where an Accept was for
@@ -380,7 +380,7 @@ AGENT = "Only the person's own Accept merges a change to the project's vision fi
 
 
 def refused(s, t, args):
-    """commands.cmd_accept, before anything is accepted: an Accept of a pull request that changes the vision file, held
+    """merge_gate.cmd_accept, before anything is accepted: an Accept of a pull request that changes the vision file, held
     or not, in any Merge mode, is the person's own, and a vision hold's only for the pair its card shows now (--head
     and --base, as every Accept of theirs sends them). -> the words, or None. An agent's Accept let through (nothing
     changes the file now) is marked (vision_agent), so its merge binds no pair unchecked (asked, merge_hold)."""
@@ -409,7 +409,7 @@ def refused(s, t, args):
 
 
 def offer(t, head=None, base=None):
-    """The pair the person's card showed, sent with their Accept (commands.cmd_accept, before the merge): asked() takes
+    """The pair the person's card showed, sent with their Accept (merge_gate.cmd_accept, before the merge): asked() takes
     it."""
     at = card_pair(head, base)
     if at:
@@ -419,7 +419,7 @@ def offer(t, head=None, base=None):
 
 
 def asked(s, t):
-    """The person's Accept (commands._merge_now, before anything can wait): it is for one exact pair, the one its card
+    """The person's Accept (merge_gate._merge_now, before anything can wait): it is for one exact pair, the one its card
     sent (offer()) when that is the pair held now; without it, or for another pair, nothing is accepted. Nothing held:
     Merge "ask me first" accepts the pair GitHub shows at its merge, once that pair's diff is checked (merge_hold); a
     merge on its own accepts nothing here, so a vision change GitHub shows later holds and its card shows it."""
@@ -457,7 +457,7 @@ def settle(s, t, v):
 
 
 def pin(t, v, accept=False):
-    """The commit an Accept's pair binds the merge to (commands._merge_now: in place of the commit Herdr pushed,
+    """The commit an Accept's pair binds the merge to (merge_gate._merge_now: in place of the commit Herdr pushed,
     merge_wait.pinned), or None: its head, only while GitHub still shows it (v); every other merge keeps upstream's
     pin to the commit pushed (merge_wait.head_waits). Its base is checked at the merge itself (merge_hold). Its
     retries, checks still pending at the Accept, go by it too: the risk the person took is bound to it as well

@@ -15,7 +15,7 @@
     "docs/agents-and-terms.md"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::CodexTrustsTaskFolders",
+    "test/test_task_start_gate.py::CodexTrustsTaskFolders",
     "service/codex-trust.test.ts"
   ]
 }

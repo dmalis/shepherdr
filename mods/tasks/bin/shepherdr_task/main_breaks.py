@@ -28,7 +28,7 @@
   turns red: GitHub's queue merges on its own checks of the merge group, so it can land an entry before then (only a
   rule on GitHub itself could stop that).
 - **Only the person's own Accept passes it** (bypass(), GitHub's admin bypass): their Accept of the very commit being
-  merged (commands.cmd_accept's landing_accepted, never set from an agent's terminal) lets the fix land whatever the
+  merged (merge_gate.cmd_accept's landing_accepted, never set from an agent's terminal) lets the fix land whatever the
   base's state. Nothing else does: not their Merge, not an agent's or reviewer's Accept, not a task Shepherdr added. It
   is kept on the task (red_merge) and shows on its card once merged: "Merged while main was red, on your Accept".
 - **The setting** "When main breaks" (`tasks.main_breaks`: hold, the default, or off), its repo's, then Everywhere's.
@@ -360,7 +360,7 @@ def waits(err):
 
 def bypass(t, head):
     """Whether task t merges while its base holds (GitHub's admin bypass): only on the person's own Accept of head, the
-    commit being merged (landing.accepted: commands.cmd_accept keeps landing_accepted only for an Accept from the
+    commit being merged (landing.accepted: merge_gate.cmd_accept keeps landing_accepted only for an Accept from the
     person, never from an agent's terminal, and drops it when the task is handed in again). Their Merge is no Accept."""
     from .landing import accepted
     return t.get("merge_by") == "person" and accepted(t, head)

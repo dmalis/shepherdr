@@ -9,7 +9,7 @@
     "test/test_review_records.py"
   ],
   "tests": [
-    "test/test_shepherdr_task.py::ReviewerPacketCarriesTheProof",
+    "test/test_task_review_ledger.py::ReviewerPacketCarriesTheProof",
     "test/test_review_records.py"
   ]
 }

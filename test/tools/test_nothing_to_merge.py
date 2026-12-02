@@ -16,7 +16,8 @@ import inspect  # noqa: E402
 import unittest  # noqa: E402
 
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-from shepherdr_task import commands, github, news, settings, waits  # noqa: E402
+from shepherdr_task import github, news, settings, waits  # noqa: E402
+from cmdspace import commands  # noqa: E402
 
 
 def read(*path):
