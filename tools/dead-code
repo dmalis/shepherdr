@@ -45,6 +45,9 @@ KINDS = {"files": "file", "exports": "export", "types": "exported type", "nsExpo
 EXPORTS = ("export", "exported type", "enum member", "namespace member")
 NAMESPACE = re.compile(r"""import\s+\*\s+as\s+(\w+)\s+from\s+["']([^"']+)["']""")
 SOURCE = (".ts", ".tsx", ".js", ".mjs", ".cjs")
+# The programs that copy or start files by a name written as a string (machines.py copies core/markup.js to other machines;
+# the installer and install.sh lay files down): a file they name is used, whatever imports it.
+NAMERS = ("mods/tasks/bin/shepherdr_task/machines.py", "bin/shepherdr", "install.sh")
 
 
 class Cannot(Exception):
@@ -78,7 +81,24 @@ def knip(root):
             for hit in issue.get(key) or []:
                 out.append((issue["file"], hit.get("line") or 1, kind, hit.get("name") or issue["file"]))
     named = namespace_users(root, {f for f, _, k, _ in out if k in EXPORTS})
-    return [(f, n, k, name) for f, n, k, name in out if not (k in EXPORTS and used_through_namespace(named.get(f, ()), name))]
+    strings = named_by_string(root, {f for f, _, k, _ in out if k == "file"})
+    return [(f, n, k, name) for f, n, k, name in out
+            if not (k in EXPORTS and used_through_namespace(named.get(f, ()), name)) and not (k == "file" and f in strings)]
+
+
+def named_by_string(root, files):
+    """-> the `files` (repo paths) that a program which copies or runs files by name writes as a string: a bare file name
+    (`for extra in ("ARTIFACTS.md", "markup.js")` in machines.py copies core/markup.js beside shepherdr-artifact) or a path
+    that ends in its repo path. Knip cannot see these, and a name here is used."""
+    texts = []
+    for p in NAMERS:
+        try:
+            with open(os.path.join(root, p), encoding="utf-8", errors="replace") as f:
+                texts.append(f.read())
+        except OSError:
+            pass
+    text = "\n".join(texts)
+    return {f for f in files if re.search(rf"""["'](?:[^"'\n]*/)?{re.escape(os.path.basename(f))}["']""", text)}
 
 
 def alias_table(root):

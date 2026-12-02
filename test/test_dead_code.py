@@ -133,6 +133,24 @@ class Finds(unittest.TestCase):
             shutil.rmtree(d, True)
         self.assertEqual(got, "    \r  \u2028  \u2029  \n     const x = 1\n")
 
+    def test_a_file_a_program_names_as_a_string_is_used_and_one_nothing_names_is_not(self):
+        # machines.py copies core/markup.js by name: no import of it exists for Knip to follow
+        files = {**WEB, "core/markup.js": "export const m = 1\n", "core/orphan.js": "export const o = 1\n",
+                 "mods/tasks/bin/shepherdr_task/machines.py": 'for extra in ("ARTIFACTS.md", "markup.js"):\n    pass\n'}
+        _, lines = report(files, "--js")
+        self.assertEqual([x for x in lines if "markup.js" in x], [])
+        self.assertIn("core/orphan.js:1: unused file core/orphan.js", lines)
+        without = {k: v for k, v in files.items() if not k.endswith("machines.py")}
+        _, lines = report(without, "--js")
+        self.assertIn("core/markup.js:1: unused file core/markup.js", lines)
+
+    def test_core_markup_is_never_reported_in_this_repo(self):
+        """core/markup.js is copied beside shepherdr-artifact on other machines (machines.py): another task nearly deleted it"""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            dc.main(["--js"])
+        self.assertEqual([x for x in out.getvalue().splitlines() if "core/markup.js" in x], [])
+
     def test_a_broken_import_is_not_counted_as_unused_code(self):
         _, lines = report({**WEB, "web/src/main.tsx": "import './missing.ts'\n"}, "--js")
         self.assertEqual([x for x in lines if "missing" in x], [])

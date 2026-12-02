@@ -340,6 +340,9 @@ bun run dead-code          # the same, as a package script
   version (CI pip-installs it) or makes a venv once in `$SHEPHERDR_DEAD_CODE_CACHE` (default `~/.cache/shepherdr-dead-code`), with `uv` or `venv` + `pip`.
 - **Used only by a test counts as used:** both finders treat tests as users, so a report is code nothing at all calls.
   Code only tests call is a separate question the report does not ask.
+- **A file a program names as a string is used:** `mods/tasks/bin/shepherdr_task/machines.py`, `bin/shepherdr` and
+  `install.sh` copy and lay down files by name (`core/markup.js` goes beside shepherdr-artifact on other machines), so a
+  file whose name they write in quotes is never reported as unused (`NAMERS` in `tools/dead-code`).
 - **A false positive is a missing line, never an ignore of a real finding.** Code reached by a string or a library goes in
   `knip.ts` (entry points: the plugin registry's `client.tsx` files, scripts and programs started by path, Herdr's mods)
   or `tools/dead-code-config/allow.py` (names reached by `getattr`, a table of strings, or Python's import system), each
