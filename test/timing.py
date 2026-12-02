@@ -292,6 +292,16 @@ def per_hour(idle):
         out["service list reads"] = round(idle["service list reads"] * k)
     if "tasks at work" in idle:
         out["tasks at work"] = idle["tasks at work"]
+    w = idle.get("wire")      # the service's list-read polls over its link to herdr-core: the window's measured sums, scaled to an hour
+    if w:
+        out["wire"] = w if w.get("no sample") else {
+            "window seconds": idle["seconds"], "polls": w["polls"], "request bytes": w["request bytes"],
+            "response bytes": w["response bytes"],
+            "per hour": {"polls": round(w["polls"] * k), "request bytes": round(w["request bytes"] * k),
+                         "response bytes": round(w["response bytes"] * k)},
+            "by machine, per hour": {m: {"polls": round(v["polls"] * k), "request bytes": round(v["request bytes"] * k),
+                                         "response bytes": round(v["response bytes"] * k)}
+                                     for m, v in w["by machine"].items()}}
     if idle.get("messages"):   # the page's: {type: [messages, bytes]} per hour
         out["messages"] = {t: [round(n * k), round(b * k)] for t, (n, b) in idle["messages"].items()}
     return out
@@ -330,6 +340,34 @@ def print_flows(rep):
             for k, v in f.items():
                 if isinstance(v, dict) and ("p50" in v or v.get("no sample")):
                     print(f"    {name}, {k:14} {line(v)}")
+
+
+def idle_report(seconds=600, say=print):
+    """The idle count with the service's list-read polls counted in bytes over its link to herdr-core, both ways (timing_tap.py),
+    on a rig for each size of timing_tasks.SIZES (the 1 MB list and the largest real one): `seconds` of each case (page open,
+    no page, a task at work). Measured over the window, then scaled to an hour: the report says the window.
+    -> {label: {"list bytes", "tasks", "idle": timing_flows.idle's}}."""
+    import time
+    import timing_flows as tf
+    import timing_tasks
+    out = {}
+    for tasks, size, label in timing_tasks.SIZES:
+        say(f"  idle on the {label} ({tasks} tasks, about {size} bytes): 3 cases of {seconds} s ...")
+        with tf.Rig(tap=True) as rig:
+            got = tf.big_list(rig, tasks, size)
+            time.sleep(tf.SETTLE_S)
+            out[label] = {"list bytes": got, "tasks": tasks, "idle": tf.idle(rig, seconds)}
+    return out
+
+
+def print_idle(rep):
+    for label, r in rep.items():
+        print(f"  {label}: {r['tasks']} tasks, {r['list bytes']} bytes")
+        for case, c in r["idle"].items():
+            ph = per_hour(c)
+            print(f"    {case}: window {c['seconds']} s, load {c['load']}, tasks at work {c['tasks at work']}, "
+                  f"list reads (programs) {c['service list reads']} in the window")
+            print(f"      the service's polls over the window and per hour: {ph.get('wire')}")
 
 
 def fresh_report(runs=5, say=print):
@@ -391,12 +429,22 @@ def main(argv=None):
     f.add_argument("--idle", type=int, default=60, help="seconds of each idle count (0: none)")
     f.add_argument("--no-big", action="store_true", help="without the big-list fixture's runs")
     f.add_argument("--json")
+    i = sub.add_parser("idle", help="the idle count with the service's list-read polls counted in bytes, both ways")
+    i.add_argument("--seconds", type=int, default=600, help="seconds of each case (default 600: 10 minutes)")
+    i.add_argument("--json")
     for name, runs, what in (("fresh", 5, "a fresh install and a task the whole way"), ("store", 10, "the task store"),
                              ("thin", 30, "a thin client's start")):
         x = sub.add_parser(name, help=what)
         x.add_argument("--runs", type=int, default=runs)
         x.add_argument("--json")
     a = p.parse_args(argv)
+    if a.cmd == "idle":
+        rep = idle_report(a.seconds, say=lambda s: print(s, flush=True))
+        if a.json:
+            with open(a.json, "w") as out:
+                json.dump(rep, out, indent=1)
+        print_idle(rep)
+        return 0
     if a.cmd in ("fresh", "store", "thin"):
         import timing_flows
         import timing_tasks

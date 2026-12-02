@@ -2064,18 +2064,23 @@ harness"). Each figure is p50 / p95 in ms unless it says otherwise.
   snapshot after the network is back was **not current in 10 of 10**. It reaches a page 1.8 / 2.8 after it is open
   again, and the snapshot that has the task added while away comes 31 / 59 after (the next push). The app shows the
   row in 786 / 790. Row 11's resume by revision is what turns "not current" to "current".
-- **Pause everything** (3 runs, load 10.4 to 27.3: other agents were working on the machine; a space with three tasks
+- **Pause everything** (3 runs, load 5.2 to 29.2: other agents were working on the machine; a space with three tasks
   at work, each agent held in a turn for longer than a task counts as just started, and one schedule). Today it is
   `auto pause --space --all` and one `stop` for each working task: four commands one after another, run through
-  `shepherdr-task` from the person's shell. From the first command's start: the four commands are done at 961 / 2 241,
-  the page's socket shows the schedule off at 360 / 599, the last agent's terminal has taken its interrupt at 931 /
-  2 115, and **every row of the web app, drawn, says Paused at 1 096 / 2 534**. **Agent turns: 0.** Nothing is typed
+  `shepherdr-task` from the person's shell. From the first command's start (p50 / p95): the four commands are done at
+  891 / 915, the page's socket shows the schedule off at 338 / 341, the last agent's terminal has taken its interrupt at
+  864 / 886, and **every row of the web app, drawn, says Paused at 21 072 / 21 093**. **Agent turns: 0.** Nothing is typed
   into any agent (`stop` sends an interrupt, which the stand-in notes), so a pause costs no tokens, and the person's
-  wait is the commands one after another, each a fresh Python start (about 0.2 s on a quiet machine). A real agent
-  mid-turn would take its own time to rest, which is not measured. **A task stopped less than 90 s after it started
-  does not show it:** in a try, a row stopped soon after its start still read Working 70 s later, though its record said
-  stopped at once (`core/tasks.js` counts a task as just started for 90 s, `STARTING_MS`; the likely cause, not
-  confirmed). The figures above are for tasks older than that.
+  wait for the commands is the commands one after another, each a fresh Python start (about 0.2 s on a quiet machine).
+  **The rows take 21 s because of the 20 s grace** (`GRACE_MS`, `core/tasks.js`): an agent that has just gone quiet
+  still reads as at work for 20 s before its row says Paused. A one-task probe of the same run showed its rows at
+  `Idle` from 1.4 s and `Paused` from 20.9 to 21.4 s. **The first set of three runs of this flow, with the same code,
+  said 1 096 / 2 534 (load 10 to 27) and does not reproduce: all three runs here, and the probe, are 21 s.** What made
+  the first set fast was not found (a guess, not tested: an agent whose status had changed more than 20 s before the stop would be shown at once);
+  take 21 s as the figure. A real agent mid-turn would take its own time to rest, which is not measured. **A task
+  stopped less than 90 s after it started does not show it:** in a try, a row stopped soon after its start still read
+  Working 70 s later, though its record said stopped at once (`core/tasks.js` counts a task as just started for 90 s,
+  `STARTING_MS`; the likely cause, not confirmed). The figures above are for tasks older than that.
 - **A review round as a flow** (3 runs of three rounds each on one task, no screen, load 5.0 to 5.8; a round is a
   commit, `reviewed`, the reviewer's verdict, and `wait-for` and `reviewed` again). The reviewer has its prompt at 289 /
   358, 309 / 351 and 299 / 308 in rounds 1, 2 and 3; the worker's `reviewed` has the verdict 944 / 965, 920 / 922 and
@@ -2170,16 +2175,33 @@ harness"). Each figure is p50 / p95 in ms unless it says otherwise.
     stamp changed, and nothing was saved. The scheduler's pass reads every list, which its code does twice a pass
     (`store_files` and the pass's own read); that matches one a second, but which process opens the file was not
     traced.
-  - **What goes over the wire per machine** is the service's list read, in both directions. Every poll sends the
-    script and the hashes of the tasks it has (5.1 KB with no list, 8.0 KB with the 1 MB list, 13.4 KB with the
-    largest) and gets back 100 bytes when nothing changed: **the request is 50 to 130 times the answer.** At the
-    800 to 1 440 polls an hour counted above that is 4 to 8 MB an hour a machine with nothing changing (5.2 KB a poll
-    with the small list, 8.1 KB with the 1 MB list: 7.8 to 9.1 MB at 960 to 1 120 polls), and 13.5 KB a poll, about
-    13 MB an hour at 1 000 polls, with the largest list. A save adds its changed tasks to one answer (5.2 KB, or 13.9 KB
-    on the largest): 320 saves an hour on the 1 MB list is at most 1.7 MB more. The first read after a restart is the whole
-    list: 978 KB in one call, and 8.56 MB in three calls for the largest, whose first call stops at its 4 MiB budget
-    (the reads' cap is herdr-core's 8 MiB). The wire traffic is computed from these measured per-call sizes and the
-    polls counted in each case; it was not counted on `hc exec`'s own link, whose framing is not in these figures.
+  - **What goes over the wire per machine, measured.** A tap on the service's link to herdr-core (`test/timing_tap.py`;
+    `timing.py idle`) counted every list-read poll as it went: whole frames, request and answer, over a 600 s window of
+    each case on each list, then scaled to an hour (the window's sum × 6). The rig has one machine, the local one;
+    no linked machine was run, so "per machine" here is that machine's own figure. Load was 7 to 12 (one window began
+    at 50 and ended at 10):
+
+    | Per hour, by the tap | Polls | Sent by the service | Answered |
+    |---|---|---|---|
+    | **1 MB list**, no tasks, page open | 1 338 | 12.6 MB | 0.39 MB |
+    | 1 MB list, no tasks, no page | 1 320 | 12.4 MB | 0.38 MB |
+    | 1 MB list, one task at work, page open | 1 356 | 13.0 MB | 0.64 MB |
+    | **Largest list (634 tasks)**, no tasks, page open | 1 086 | 18.0 MB | 0.31 MB |
+    | Largest list, no tasks, no page | 1 110 | 18.4 MB | 0.32 MB |
+    | Largest list, one task at work, page open | 1 146 | 19.2 MB | 0.59 MB |
+
+    A poll sends 9.4 KB on the 1 MB list and 16.6 KB on the largest, and gets back 289 bytes when nothing changed:
+    **the request is 30 to 60 times the answer, and it is nearly all of the traffic.** The sums are the 600 s windows'
+    own (for example 223 polls, 2 100 654 bytes sent and 64 441 back for the first row); only the hour is scaled.
+    The tap counts more polls than the programs seen in `/proc` (223 against 169, 181 against 145): a short-lived
+    program is sometimes between two looks, so the "service's own list reads (programs started)" rows above are
+    undercounts and the tap's polls are the count.
+  - **One read, call by call** (`test/timing_transfer.ts`, the reader run by hand on each list; its sizes are the
+    script, arguments and stdin it was given and the output it printed, before the link's own encoding, so they
+    are smaller than the tap's): the first read, request / answer, is 5.1 KB / 978 KB (1 call) for the 1 MB list and
+    27.5 KB / 8.56 MB (3 calls, each stopping at its 4 MiB budget) for the largest. When nothing changed it is
+    8.0 KB / 106 bytes and 13.4 KB / 107 bytes. When one task changed it is 8.0 KB / 5.2 KB and 13.4 KB / 13.9 KB.
+    These are single calls, not rates: no figure above is a rate computed from them.
   - "The one page's socket bytes" is that page's traffic only, so none with no page. The traffic of the machine's own
     programs (`hc exec`, git, gh) beyond the list read is not counted.
   - The earlier idle counts of this document, taken after flows with their tasks left at work, were higher (14 list

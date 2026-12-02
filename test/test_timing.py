@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -599,7 +600,94 @@ class StoreWatching(unittest.TestCase):
         self.assertEqual((got["reads"], got["saves"]), (1, 1))
 
 
+class WireCount(unittest.TestCase):
+    """timing_tap.py counts the service's list-read polls as they go over its link to herdr-core (whole frames, both ways)."""
+
+    def frame(self, obj, kind=0, channel=0):
+        import timing_tap
+        b = json.dumps(obj).encode()
+        return timing_tap.HEADER.pack(channel, kind, len(b)) + b
+
+    def tap(self):
+        import timing_tap
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        log = os.path.join(d, "tap.jsonl")
+        t = timing_tap.Tap(log)
+        t.feed("up", b'{"id":1,"method":"hello","params":{}}\n')
+        t.feed("down", b'{"id":1,"result":{"framed":true}}\n')
+        return t, log
+
+    def lines(self, log):
+        return [json.loads(x) for x in open(log).read().splitlines()] if os.path.exists(log) else []
+
+    def test_a_poll_is_counted_with_its_whole_request_and_its_whole_answer_even_when_cut_across_reads(self):
+        t, log = self.tap()
+        poll = self.frame({"id": 7, "method": "machine.exec", "params": {"argv": ["sh", "-c", "import hashlib"], "on": "m1"}})
+        other = self.frame({"id": 8, "method": "terminal.list"})
+        answer = self.frame({"id": 7, "result": {"code": 0, "stdout": "PQ=="}})
+        t.feed("up", other + poll[:5])
+        t.feed("up", poll[5:])
+        t.feed("down", answer[:11])
+        t.feed("down", answer[11:] + self.frame({"id": 8, "result": {}}))
+        got = self.lines(log)
+        self.assertEqual(len(got), 1)                         # the other call is no poll
+        self.assertEqual((got[0]["on"], got[0]["request"], got[0]["response"]), ("m1", len(poll), len(answer)))
+
+    def test_a_poll_here_has_no_machine_name_and_an_unanswered_poll_is_not_logged(self):
+        t, log = self.tap()
+        t.feed("up", self.frame({"id": 3, "method": "machine.exec", "params": {"argv": ["sh", "-c", "import hashlib"]}}))
+        self.assertEqual(self.lines(log), [])
+        t.feed("down", self.frame({"id": 3, "result": {}}))
+        self.assertEqual(self.lines(log)[0]["on"], "local")
+
+    def test_every_other_call_runs_the_real_hc_as_it_is(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        real = os.path.join(d, "hc")
+        with open(real, "w") as f:
+            f.write('#!/bin/sh\necho "real hc: $*"\n')
+        os.chmod(real, 0o755)
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "timing_tap.py"), "label", "t1", "a=b"],
+                           env={"PATH": "/usr/bin:/bin", "HOME": d, "TIMING_REAL_HC": real, "TIMING_TAP_LOG": os.path.join(d, "x")},
+                           capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.stdout.strip(), "real hc: label t1 a=b")
+
+    def test_a_window_sums_its_polls_in_both_directions_by_machine(self):
+        import timing_flows as tf
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        log = os.path.join(d, "tap.jsonl")
+        with open(log, "w") as f:
+            for at, on, req, res in ((100, "local", 8000, 106), (200, "local", 8000, 5193), (250, "mac", 5000, 100), (900, "local", 8000, 106)):
+                f.write(json.dumps({"at": at, "on": on, "request": req, "response": res}) + "\n")
+        got = tf.wire_between(log, 150, 300)
+        self.assertEqual((got["polls"], got["request bytes"], got["response bytes"]), (2, 13000, 5293))
+        self.assertEqual(got["by machine"]["mac"], {"polls": 1, "request bytes": 5000, "response bytes": 100})
+        self.assertEqual(tf.wire_between(os.path.join(d, "none"), 0, 1000)["polls"], 0)
+
+    def test_a_rig_without_a_tap_has_no_sample_and_the_hour_scales_the_measured_window(self):
+        import timing
+        import timing_flows as tf
+        self.assertTrue(tf.Rig.wire(types.SimpleNamespace(tap=False), 0, 1)["no sample"])
+        w = {"polls": 10, "request bytes": 80_000, "response bytes": 1_060, "by machine": {"local": {"polls": 10, "request bytes": 80_000, "response bytes": 1_060}}}
+        ph = timing.per_hour({"seconds": 600, "programs": {}, "bytes": 0, "turns": 0, "wire": w})["wire"]
+        self.assertEqual(ph["per hour"], {"polls": 60, "request bytes": 480_000, "response bytes": 6_360})
+        self.assertEqual(ph["window seconds"], 600)
+
+
 class NewFlows(unittest.TestCase):
+    def test_a_frame_past_the_deadline_counts_as_never_whether_the_page_sent_an_integer_or_a_float(self):
+        import timing_flows as tf
+        t0 = 1_700_000_000_000
+        for late in (t0 + 90_001, float(t0 + 90_001), t0 + 90_500.5, t0 + 600_000):
+            self.assertIsNone(tf.within(late, t0, 90), late)
+        for early in (t0 + 90_000, float(t0 + 1200), t0 + 5):
+            self.assertEqual(tf.within(early, t0, 90), early, early)
+        # no time, a failure of the browser and a bool are not times: kept as they are
+        self.assertIsNone(tf.within(None, t0, 90))
+        self.assertEqual(tf.within(tf.UNMEASURED, t0, 90), tf.UNMEASURED)
+
     def test_every_new_flow_has_its_figures_and_the_fresh_install_adds_its_own(self):
         import timing_flows as tf
         for name in ("task completes", "pause everything", "review rounds"):

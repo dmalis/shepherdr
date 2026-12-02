@@ -167,6 +167,11 @@ row 1, keeps the baseline). Test fixtures only; nothing in the product reads the
   lists read and saved and the programs started in that time, and `show` and `edit` of an active task as it runs. Also what
   the service's own list read (core/tasklists.js's program) puts on the wire for a first read, a read when nothing changed
   and one when a task changed. Every attempt is kept in the JSON, failures too, with its outcome and the load it ended in. The Storage choice (rebuild.md) waits on these.
+- `python3 test/timing.py idle [--seconds N] [--json FILE]` (default 600 s per case, about an hour in all): the idle count on
+  a 1 MB list and on the largest real one, with a tap on the service's link to herdr-core (`test/timing_tap.py`: the
+  service starts it as its `hc`, it runs the real `hc connect` and counts each list-read poll in whole frames, both ways).
+  Each case reports the window's own sums (polls, bytes sent, bytes answered, by machine) and the hour scaled from them;
+  a rig made without `tap=True` says "no sample". The tap adds one program to the link, so only this run uses it.
 - `python3 test/timing.py thin [--runs N] [--json FILE]`: a command's start through a thin client (one line over a
   Unix socket to a stand-in owner: Python with the standard library only, and a Bun script) beside `shepherdr-task`'s
   `where`, `show` and `list` today, and the interpreters' own floors.
@@ -183,7 +188,7 @@ row 1, keeps the baseline). Test fixtures only; nothing in the product reads the
   terminal), `test/timing_screen.ts` (the web app in Chrome, with the Tasks pane open, and its looks),
   `test/timing_page.ts` (a page on the service's WebSocket, which applies patches as the app does),
   `test/timing_bridge.ts`, `test/timing_tasks.py` (the store and thin-client measurements, and the big list's
-  fixture), `test/timing_transfer.ts` (the service's own list read, every call and both directions counted). `cd test && python3 -m unittest test_timing` checks them; `bunx tsc` type-checks the
+  fixture), `test/timing_transfer.ts` (the service's own list read, every call and both directions counted), `test/timing_tap.py` (the link's byte count). `cd test && python3 -m unittest test_timing` checks them; `bunx tsc` type-checks the
   TypeScript ones.
 - What it leaves out: the person's own shell start (the rig sets `SHELL=/bin/sh`), a real agent's thinking time,
   and other machines: a figure from one machine is not another's, and the bridge's rule decides on the machine that

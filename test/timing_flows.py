@@ -50,6 +50,15 @@ def now():
 UNMEASURED = timing.UNMEASURED
 
 
+def within(t, t0, limit_s):
+    """A time (ms since the epoch) the flow waited for -> the same time if it came within `limit_s` seconds of `t0`, else
+    None (it never came in time). An integer and a float count alike (the page's JSON gives either); None, a failure
+    (UNMEASURED) and anything not a number are kept as they are."""
+    if isinstance(t, bool) or not isinstance(t, (int, float)):
+        return t
+    return t if t - t0 <= limit_s * 1000 else None
+
+
 def since(t0, t):
     return t if t is None or t == UNMEASURED else round(t - t0, 1)
 
@@ -378,21 +387,49 @@ def what(argv):
 class Service(throwaway.Service):
     """The throwaway service with /bin/sh as the person's shell and the flow check's fake GitHub. shepherdr-task starts
     an agent inside $SHELL -ic (launch.in_shell), and the person's own shell profile would put the installed agents
-    back first on PATH: the shell's own start is so left out of a task start's figures."""
+    back first on PATH: the shell's own start is so left out of a task start's figures.
+    `tap_log` (set by a Rig made with tap=True): the service reaches herdr-core through test/timing_tap.py, which counts
+    every list-read poll's bytes, both ways, into that file; every other hc call runs the real hc as it is."""
+
+    tap_log = None
 
     def env(self, **more):
         gh = os.path.join(self.root, "gh")
+        if self.tap_log:
+            more = {"SHEPHERDR_HC": os.path.join(self.bin, "hc-tap"), "TIMING_TAP_LOG": self.tap_log,
+                    "TIMING_REAL_HC": shutil.which("hc", path=throwaway.unguarded(os.environ.get("PATH", "/usr/bin:/bin"))), **more}
         return super().env(SHELL="/bin/sh", SHEPHERDR_TASK_GH=os.path.join(self.bin, "gh"), FLOW_GH_DIR=gh,
                            FLOW_GH_REMOTE=os.path.join(self.root, "remote.git"), GIT_CONFIG_NOSYSTEM="1",
                            GIT_AUTHOR_NAME="T", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="T",
                            GIT_COMMITTER_EMAIL="t@example.invalid", **more)
 
 
+def wire_between(log, a, b):
+    """The tap's log (timing_tap.py: a line per poll with "at", "on", "request", "response") -> its polls with `a` <= at
+    <= `b`, summed, in all and by machine."""
+    out = {"polls": 0, "request bytes": 0, "response bytes": 0, "by machine": {}}
+    try:
+        rows = [json.loads(x) for x in open(log).read().splitlines() if x.strip()]
+    except OSError:
+        rows = []
+    for r in rows:
+        if not a <= r["at"] <= b:
+            continue
+        m = out["by machine"].setdefault(r["on"], {"polls": 0, "request bytes": 0, "response bytes": 0})
+        for t in (out, m):
+            t["polls"] += 1
+            t["request bytes"] += r["request"]
+            t["response bytes"] += r["response"]
+    return out
+
+
 class Rig:
     """A throwaway service, its page, a scratch GitHub-like repo and a space's Assistant, every agent a stand-in."""
 
-    def __init__(self, tree=ROOT):
-        """`tree`: the code it runs: this checkout, or a fresh install's folder (fresh_install)."""
+    def __init__(self, tree=ROOT, tap=False):
+        """`tree`: the code it runs: this checkout, or a fresh install's folder (fresh_install). `tap`: count the service's
+        list-read polls to herdr-core in bytes, both ways (wire()); off by default, since it puts one more program on the
+        link, which the other flows' timings should not carry."""
         import timing
         self.chrome = timing.chrome()
         if not self.chrome:
@@ -417,10 +454,30 @@ class Rig:
         for name in ("gh", "whole.py"):
             shutil.copy(os.path.join(FLOW, name), os.path.join(s.bin, name))
         os.chmod(os.path.join(s.bin, "gh"), 0o755)
+        self.tap = tap
+        if tap:
+            s.tap_log = os.path.join(s.root, "tap.jsonl")
+            real = shutil.which("hc", path=throwaway.unguarded(os.environ.get("PATH", "/usr/bin:/bin")))
+            if not real:
+                raise RuntimeError("no hc on PATH: the wire count has nothing to tap")
+            wrapper = os.path.join(s.bin, "hc-tap")
+            with open(wrapper, "w") as f:
+                f.write(f'#!/bin/sh\nexec "{sys.executable}" "{os.path.join(HERE, "timing_tap.py")}" "$@"\n')
+            os.chmod(wrapper, 0o755)
         self.settings({})
         self.page = self.screen = self.procs = self.store = None
         self.asks = 0
         self.workers = {}
+
+    def wire(self, a, b):
+        """The service's list-read polls (core/tasklists.js's reader, one `machine.exec` each) that came back between `a`
+        and `b` (ms since the epoch), as they went over the link to herdr-core, whole frames counted, both ways: {"polls",
+        "request bytes", "response bytes", "by machine": {name: {"polls", "request bytes", "response bytes"}}}. Without a
+        tap there is no sample: {"no sample": True, "why"}. A poll is counted when its answer arrives; the one that
+        was on its way at `a` or at `b` falls in the window it ended in."""
+        if not self.tap:
+            return {"no sample": True, "why": "this rig has no tap on the service's link to herdr-core"}
+        return wire_between(self.svc.tap_log, a, b)
 
     def settings(self, tasks):
         """The settings file: every start limit off, worktrees inside the rig, `tasks` over them."""
@@ -1034,8 +1091,7 @@ def pause_everything(rig, n):
                                          for a in v), t0)
     reached = [rig.event(w, "interrupt", t0, 30) for _, w in workers]
     stopped, why = rig.drawn(look, max(1, STOP_LIMIT_S - (now() - t0) / 1000), t0)    # the deadline is from the first command
-    if isinstance(stopped, float) and stopped - t0 > STOP_LIMIT_S * 1000:     # a frame past the deadline is no sample
-        stopped = None
+    stopped = within(stopped, t0, STOP_LIMIT_S)    # a frame past the deadline is no sample
     out = {"commands done": since(t0, ended), "paused on the socket": since(t0, paused),
            "interrupts reached": since(t0, max(e["at"] for e in reached)) if all(reached) else None,
            "rows show stopped": since(t0, stopped),
@@ -1230,7 +1286,7 @@ BIG_TASKS = 220
 BIG_BYTES = 1_000_000
 
 
-def big_list(rig):
+def big_list(rig, tasks=None, size=None):
     """The big-list fixture (upstream's 900 KB list re-read per tab; a big list that hung status, dmalis/shepherdr#820):
     a second folder whose task list holds BIG_TASKS done tasks and about BIG_BYTES, made by `add` once and copied, as
     a busy project's year of tasks. -> the list file's size in bytes."""
@@ -1241,7 +1297,7 @@ def big_list(rig):
     if r.returncode != 0:
         raise RuntimeError(f"add: {r.stderr or r.stdout}")
     path = next(p for p in timing_tasks.list_files(rig.svc.store) if folder in open(p).read())
-    return timing_tasks.inflate(path, BIG_TASKS, BIG_BYTES)
+    return timing_tasks.inflate(path, tasks or BIG_TASKS, size or BIG_BYTES)
 
 
 def idle(rig, seconds=60):
@@ -1250,6 +1306,7 @@ def idle(rig, seconds=60):
     then with no page at all (both gone), then with the page open and one task at work (its agent mid-turn). -> {"page
     open": {...}, "no page": {...}, "task at work": {...}}, each {"seconds", "programs": {name: count}, "from", "bytes",
     "messages", "turns", "tasks at work" (how many: none, none, one), "store": {"reads", "read bytes", "saves"},
+    "wire" (the service's list-read polls to herdr-core, both directions, from a Rig made with tap=True: Rig.wire),
     "load": [at its start, at its end]}. Run it on a rig no flow has used, so the count is the tasks it names. The programs
     are what /proc shows (Procs): a read the service makes in its own process is not one, so the lists' own count is the
     kernel's (StoreWatch). "bytes" is the one page's incoming socket traffic, none with no page: the traffic of the
@@ -1283,7 +1340,7 @@ def idle(rig, seconds=60):
                      "service list reads": sum(c for p, c in progs.items() if p.startswith("python3 -c import hashlib")),
                      "from": rig.procs.parents(a, b), "bytes": rig.page.bytes_between(a, b),
                      "messages": rig.page.kinds_between(a, b),
-                     "turns": rig.turns(a, b), "store": rig.store.between(a, b),
+                     "turns": rig.turns(a, b), "store": rig.store.between(a, b), "wire": rig.wire(a, b),
                      "load": [round(load, 1), round(os.getloadavg()[0], 1)]}
     rig.tell(held, {"done": True})
     rig.tell(held, {"exit": 0})
