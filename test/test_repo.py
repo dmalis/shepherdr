@@ -1300,9 +1300,9 @@ class OneBunVersion(unittest.TestCase):
 
 # A home path with a name in it. A `<user>`, `${user}`, `...` or `~/` is generic and never matches.
 HOME_PATH = re.compile(r"(?<![\w.-])/(?:home|Users)/([A-Za-z0-9_][A-Za-z0-9_.-]*)")
-# The user names tracked files may hold in a home path: made-up ones in test fixtures and examples. A real person's
-# name is never one of them. A fixture that needs a new made-up name adds it here, with the reason; a real one is
-# written as `~/` or `<home>` instead.
+# The user names a fixture may use in a home path: made up, in tests and the demo's fictional day. A real person's name
+# is never one of them. A fixture that needs a new made-up name adds it here, with the reason; real ones are written
+# `~/` or `<home>`.
 MADE_UP_HOME_NAMES = {
     "me", "sam", "jane", "someone", "someone-else", "localuser",  # a person's name in a path test (paths, trust, privacy)
     "demo", "dev",  # a folder in a fake task list or a fake space
@@ -1310,10 +1310,27 @@ MADE_UP_HOME_NAMES = {
 }
 
 
-def home_path_names(text):
-    """The names in the text's home paths that aren't made-up ones, as [(line number, name)]."""
+def is_fixture(rel):
+    """Where made-up names may stand: the tests and the demo's fictional data. Nowhere else (docs, sources, records)."""
+    return rel.startswith(("test/", "web/demo/")) or re.search(r"\.test\.(ts|tsx|js)$", rel) is not None
+
+
+def home_path_names(text, made_up=frozenset()):
+    """The names in the text's home paths that aren't in `made_up`, as [(line number, name)]."""
     return [(n, m.group(1)) for n, line in enumerate(text.split("\n"), 1) for m in HOME_PATH.finditer(line)
-            if m.group(1).strip(".") and m.group(1) not in MADE_UP_HOME_NAMES]
+            if m.group(1).strip(".") and m.group(1) not in made_up]
+
+
+def tracked_text(path):
+    """What Git tracks at a path, as text: a symlink's target, else the file's content with any bytes that aren't
+    UTF-8 replaced (so what comes after them is still read). None for a binary file or a missing one."""
+    if os.path.islink(path):
+        return os.readlink(path)
+    if not os.path.isfile(path):
+        return None
+    with open(path, "rb") as f:
+        raw = f.read()
+    return None if b"\0" in raw[:8000] else raw.decode("utf-8", errors="replace")
 
 
 class NoHomePathsInTrackedFiles(unittest.TestCase):
@@ -1324,26 +1341,42 @@ class NoHomePathsInTrackedFiles(unittest.TestCase):
         raw = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, stdout=subprocess.PIPE).stdout
         bad = []
         for rel in raw.decode("utf-8").split("\0"):
-            if not rel or not os.path.isfile(J(rel)):
-                continue
-            try:
-                with open(J(rel), encoding="utf-8") as f:
-                    text = f.read()
-            except UnicodeDecodeError:
-                continue
-            bad += [f"{rel}:{n}" for n, _ in home_path_names(text)]
-        self.assertEqual(bad, [], "a home path with a real name: write `~/` or `<home>`, or add a made-up name to "
-                                  "MADE_UP_HOME_NAMES with its reason")
+            text = tracked_text(J(rel)) if rel else None
+            if text is not None:
+                names = MADE_UP_HOME_NAMES if is_fixture(rel) else frozenset()
+                bad += [f"{rel}:{n}" for n, _ in home_path_names(text, names)]
+        self.assertEqual(bad, [], "a home path with a real name (or a made-up one outside the tests and the demo): write "
+                                  "`~/` or `<home>`, or add a made-up name to MADE_UP_HOME_NAMES with its reason")
 
     def test_it_sees_a_review_record_like_the_leaked_one(self):
         record = "### Must fix\n- **Blocker.** [Ownership check](" + "/home/" + "alice/.local/share/shepherdr/test/x.py#L9)\n"
         self.assertEqual(home_path_names(record), [(2, "alice")])
         self.assertEqual(home_path_names("see " + "/Users/" + "alice/dev/shop"), [(1, "alice")])
 
-    def test_generic_forms_and_made_up_names_pass(self):
-        text = "\n".join(["~/dev/shop", "<home>/dev", "/home/<user>/x", "/Users/${user}/x", "`/home/...`", "web/home/x",
-                          "/home/me/dev/shop", "/Users/sam/dev"])
+    def test_a_made_up_name_passes_only_in_a_fixture(self):
+        path = "see " + "/home/" + "sam/dev/shop"
+        self.assertEqual(home_path_names(path, MADE_UP_HOME_NAMES), [])
+        self.assertEqual(home_path_names(path), [(1, "sam")])
+        self.assertTrue(is_fixture("test/test_repo.py") and is_fixture("service/next.test.ts") and is_fixture("web/demo/data.ts"))
+        self.assertFalse(is_fixture(".review-last.md") or is_fixture("docs/develop.md") or is_fixture("service/next.ts"))
+
+    def test_generic_forms_pass_everywhere(self):
+        text = "\n".join(["~/dev/shop", "<home>/dev", "/home/<user>/x", "/Users/${user}/x", "`/home/...`", "web/home/x"])
         self.assertEqual(home_path_names(text), [])
+
+    def test_a_symlink_target_and_what_follows_a_non_utf8_byte_are_read(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            link, odd, blob = (os.path.join(d, n) for n in ("link", "odd.txt", "blob.bin"))
+            os.symlink("/home/" + "alice/notes", link)
+            with open(odd, "wb") as f:
+                f.write(b"caf\xe9\nsee /Users/" + b"alice/dev\n")
+            with open(blob, "wb") as f:
+                f.write(b"\0\x01/home/" + b"alice/x")
+            self.assertEqual(home_path_names(tracked_text(link)), [(1, "alice")])
+            self.assertEqual(home_path_names(tracked_text(odd)), [(2, "alice")])
+            self.assertIsNone(tracked_text(blob))
+            self.assertIsNone(tracked_text(os.path.join(d, "missing")))
 
     def test_a_review_record_is_ignored(self):
         out = subprocess.run(["git", "check-ignore", "-q", ".review-last.md"], cwd=ROOT)
