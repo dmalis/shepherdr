@@ -3,7 +3,6 @@
 import contextlib
 import datetime
 import fcntl
-import importlib
 import fnmatch
 import json
 import os
@@ -16,7 +15,7 @@ import threading
 import time
 
 from . import analytics, rename
-from .base import core_listening, core_socket, ENTRY, Fail, git, guard, hc_json, layout, now, plugin_off, STORE, WHERE
+from .base import core_listening, core_socket, ENTRY, Fail, git, guard, hc_json, later, layout, now, plugin_off, STORE, WHERE
 from .durable import SaveError  # dmalis/shepherdr#599: a list that can't be saved ends its own turn, never the round
 from .when import parse_at
 from .settings import bare, check_automatic_agent, set_task, settings_for, SET_KEYS, worker_argv, worktrees_on
@@ -32,7 +31,7 @@ from .scheduler import ensure_scheduler, process_start, script_hash
 from .start_gate import begin, Held
 from .start_after import nap
 from .news import news_pass
-from .tick import end_done_pass, lost_logs_pass, memory_guard, stopped_pass, tick_store
+from .tick import ended_pass, lost_logs_pass, stopped_pass, tick_store
 from .machines import machines_pass
 from .takeover import cli_check_pass
 from . import schedule_gate
@@ -1112,27 +1111,17 @@ def take_lock(f, wait):
             time.sleep(0.2)
 
 
-def ended_step(report):
-    end_done_pass(report)
-    memory_guard(report)
-
-
-def later_step(module, name):
-    """A step of the round imported when it runs: (the file that needs this one is not loaded first)."""
-    return lambda report: getattr(importlib.import_module(f".{module}", __package__), name)(report)
-
-
 # What the round does after the folders, in this order: (the label its error is printed under, the step). One that raises
 # is said and the rest run.
 ROUND_AFTER = (
     ("archive", lambda report: archive_pass(report)),
     ("news", lambda report: news_pass(report)),
-    ("ending done agents", lambda report: ended_step(report)),
-    ("task temp folders", later_step("task_tmp", "sweep")),   # dmalis/shepherdr#216: nothing needs them now, a crashed one's too
+    ("ending done agents", lambda report: ended_pass(report)),
+    ("task temp folders", later("task_tmp", "sweep")),   # dmalis/shepherdr#216: nothing needs them now, a crashed one's too
     ("lost logs", lambda report: lost_logs_pass(report)),
     ("cli check", lambda report: cli_check_pass(report)),
     ("machines", lambda report: machines_pass(report)),
-    ("home", later_step("home", "home_pass")),
+    ("home", later("home", "home_pass")),
 )
 
 

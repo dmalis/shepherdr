@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 import zipfile
+from importlib import import_module
 
 
 from . import layout
@@ -479,6 +480,14 @@ def _hc_raw(*args, hc="hc"):
         return json.loads(r.stdout)
     except ValueError:
         return None
+
+
+def later(module, name, folder=False):
+    """The pass `name` of `module` as (report, where), imported when it runs (a file that needs this one is not loaded first)."""
+    def run(report, where=None):
+        fn = getattr(import_module(f".{module}", __package__), name)
+        fn(report, where) if folder else fn(report)
+    return run
 
 
 def hc_json(*args, hc="hc"):

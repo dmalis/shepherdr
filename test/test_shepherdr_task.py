@@ -204,7 +204,7 @@ class SchedulerRound(unittest.TestCase):
         patches = [mock.patch.object(au, "STORE", store), mock.patch.object(au, "SEEN", os.path.join(store, ".seen.json")),
                    mock.patch.object(au, "store_files", lambda *a: []), mock.patch.object(home, "home_pass", ran.append)]
         patches += [mock.patch.object(au, n, lambda *a, **k: None) for n in (
-            "stopped_pass", "archive_pass", "news_pass", "end_done_pass", "memory_guard", "cli_check_pass", "machines_pass")]
+            "stopped_pass", "archive_pass", "news_pass", "ended_pass", "cli_check_pass", "machines_pass")]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -7685,7 +7685,7 @@ class AutomationFromAnotherMachine(unittest.TestCase):
                    mock.patch.object(home, "home_pass", lambda r: None),
                    mock.patch.dict(os.environ, {"HC_TERMINAL_ID": ""})]
         patches += [mock.patch.object(au, n, lambda *a, **k: None) for n in (
-            "tick_store", "stopped_pass", "archive_pass", "news_pass", "end_done_pass", "memory_guard",
+            "tick_store", "stopped_pass", "archive_pass", "news_pass", "ended_pass",
             "cli_check_pass", "machines_pass")]
         for p in patches:
             p.start()
@@ -25337,7 +25337,7 @@ class ConfirmedSaves(unittest.TestCase):
                 mock.patch.object(automations, "SEEN", os.path.join(self.tmp, "seen.json")), \
                 mock.patch.object(automations, "STORE", self.store_mod.STORE), \
                 self.steps(fail="replace", where=bad) as seen, self.redirect(self.io.StringIO()) as said:
-            for name in ("stopped_pass", "archive_pass", "news_pass", "end_done_pass", "memory_guard", "lost_logs_pass",
+            for name in ("stopped_pass", "archive_pass", "news_pass", "ended_pass", "lost_logs_pass",
                          "cli_check_pass", "machines_pass"):
                 stack = mock.patch.object(automations, name, lambda *a, **k: None)
                 stack.start()
@@ -25793,7 +25793,7 @@ class ProviderStopKept(unittest.TestCase):
                    m.patch.object(self.au, "feeds_for", feeds), m.patch.object(self.au, "tick_store", lambda s, r: None),
                    m.patch.object(home, "home_pass", lambda r: None)]
         patches += [m.patch.object(self.au, n, lambda *a, **k: None) for n in (
-            "archive_pass", "news_pass", "end_done_pass", "memory_guard", "lost_logs_pass", "cli_check_pass", "machines_pass")]
+            "archive_pass", "news_pass", "ended_pass", "lost_logs_pass", "cli_check_pass", "machines_pass")]
         with contextlib.ExitStack() as stack:
             for p in patches:
                 stack.enter_context(p)

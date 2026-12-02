@@ -37,6 +37,7 @@ import { checkFlags } from "./flags.ts";
 import { watchOldNames } from "./old-names.ts";
 import { keepBefore } from "./settings-before.ts";
 import type { Snapshot } from "../web/shared/types.ts";
+import { buildSnapshot, type Stage } from "./snapshot.ts";
 import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats, withForeground } from "./chats.ts";
@@ -621,7 +622,10 @@ const stalls = new Stalls(() => pluginOn("stalls"), () => live.anyone(), (m, arg
 stalls.changed = () => model.rebuild();
 stalls.start();
 live.onFirstPage(() => void stalls.read());
-const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live.setSnapshot(withFeedback(stalls.apply(alertNewAnd(withAsks(withTriage(withNext(compat.snapshot({
+// what each module adds to the snapshot, in this order: Triage's cards and the open questions reach Needs you before alertNewAnd
+// counts the alerts; the stall view goes on after them so it never counts or pushes; Feedback last (service/snapshot.ts)
+const STAGES: Stage<Parameters<NonNullable<typeof model.onBuild>>[0]>[] = [withNext, withTriage, withAsks, alertNewAnd, (snap, b) => stalls.apply(snap, b.rows), withFeedback];
+const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live.setSnapshot(buildSnapshot(compat.snapshot({
   host: me?.host ?? "this machine", user: me?.name ?? "You", spaces: b.spaces, sections: b.sections, rows: b.rows, artifacts: artifacts.list, automations: b.automations,
   settings: [...settings.sections(webNow ?? ownLink(), b.spaces.map((s: any) => ({ id: s.id, name: s.name, machine: s.machine ?? null, repo: spaceRepo(s) })), b.machines, me?.host ?? "this machine"),
     // Secrets (Everywhere's and each space's own): every kept secret and where, and the agents waiting on one
@@ -631,7 +635,7 @@ const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live
   // in the order the person dragged them into (SHEP-153): this computer first until then
   machines: (SPm.byMachineOrder as any)([{ name: me?.host ?? "this machine", here: true, state: "connected" }, ...b.known.map((m) => ({ name: m.name, here: false, state: m.state, why: m.why }))],
     (SPm.machineOrderOf as any)(model.value("spaces-chat")), (m: { name: string; here: boolean }) => (m.here ? null : m.name)),
-}), b)), b)), b.rows)));
+}), STAGES, b));
 // a task that moved on (accepted, done) changes its news lines in its Assistant's chat, whose conversation may not move:
 // open chats are told again (compat.chat reads the rows the snapshot just took)
 let newsWas: string | null = null;

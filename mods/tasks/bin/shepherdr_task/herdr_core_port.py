@@ -39,11 +39,6 @@ class HcCore:
         """Pastes text into the terminal and presses Enter: True when it went (never forced into a blocked program)."""
         return run(["hc", "send", ref, text]).returncode == 0
 
-    def read(self, ref, lines=0):
-        """The terminal's screen and `lines` of history above it, or None."""
-        r = run(["hc", "read", ref, "--lines", str(lines)])
-        return r.stdout if r.returncode == 0 else None
-
     def kill(self, ref):
         return run(["hc", "kill", ref]).returncode == 0
 

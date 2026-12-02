@@ -3,14 +3,13 @@ stopped: nothing restarts an agent by itself)."""
 
 import contextlib
 import fcntl
-import importlib
 import json
 import os
 import secrets
 import subprocess
 import time
 
-from .base import Fail, git, guard, hc_json, now, PR_EVERY, run, SHELLS, STORE, stop_note
+from .base import Fail, git, guard, hc_json, later, now, PR_EVERY, run, SHELLS, STORE, stop_note
 from .settings import check_automatic_agent, machine_name, worker_argv
 from .agents import (
     agent_log, agent_running, busy_again, carried_on, clear_stopped, detail, error_words, GONE, held_ask, last_question, live_agents,
@@ -1121,14 +1120,6 @@ def pause_restricted_schedule(s, task, by, reason):
     provider_stop.record(s, task, by, reason, now())
 
 
-def later(module, name, folder=False):
-    """The pass `name` of `module`, imported when it runs (a file that needs this one is not loaded first), as (report, folder)."""
-    def run(report, where):
-        fn = getattr(importlib.import_module(f".{module}", __package__), name)
-        fn(report, where) if folder else fn(report)
-    return run
-
-
 def folders_pass(report, folder):
     """Each folder with something waiting on it takes its turn (tick_store)."""
     for p in store_files(folder):
@@ -1143,7 +1134,7 @@ def folders_pass(report, folder):
             tick_store(s, report)
 
 
-def ended_pass(report, folder):
+def ended_pass(report, folder=None):
     end_done_pass(report, folder)
     memory_guard(report)
 

@@ -62,10 +62,6 @@ class MemoryCore:
         self.log.append({"type": "sent", "terminal": k["address"], "data": {"text": text}})
         return True
 
-    def read(self, ref, lines=0):
-        k = self._find(ref)
-        return None if not k else self.screens.get(k["address"], "")
-
     def kill(self, ref):
         k = self._find(ref)
         if not k or k["state"] == "finished":

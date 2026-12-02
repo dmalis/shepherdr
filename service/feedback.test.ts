@@ -195,7 +195,7 @@ test("pins: the action's case and the snapshot's field are where the page needs 
   const actions = readFileSync(join(import.meta.dir, "actions.ts"), "utf8");
   expect(actions).toContain('case "feedback": return feedback.act(b);');
   const main = readFileSync(join(import.meta.dir, "main.ts"), "utf8");
-  expect(main).toContain("live.setSnapshot(withFeedback(");
+  expect(main).toContain("alertNewAnd, (snap, b) => stalls.apply(snap, b.rows), withFeedback];");
   const next = readFileSync(join(import.meta.dir, "next.ts"), "utf8");
   expect(next).toContain('{ id: "feedback", name: "Feedback" }');
 });
