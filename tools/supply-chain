@@ -5,7 +5,7 @@
   audit            the ignore file is well formed, then `bun audit` on bun.lock (each ignored advisory passed on)
   osv              the same ignore file checked, then OSV-Scanner on bun.lock with it (--osv-scanner PATH)
   sbom   --check|--write     sbom.spdx.json: an SPDX 2.3 inventory of every package in bun.lock
-  notices --check|--write    THIRD_PARTY_NOTICES.md: the licenses of what ships (needs `bun install --frozen-lockfile`)
+  notices --check|--write    THIRD_PARTY_NOTICES.txt: the licenses of what ships (needs `bun install --frozen-lockfile`)
   bun-pins         the Bun checksums in bin/shepherdr match the release's own SHASUMS256.txt (online)
 
 The ignore file is osv-scanner.toml, the one place an accepted vulnerability is written down for both scanners: each
@@ -30,7 +30,7 @@ import urllib.parse
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-LOCK, IGNORES, SBOM, NOTICES = "bun.lock", "osv-scanner.toml", "sbom.spdx.json", "THIRD_PARTY_NOTICES.md"
+LOCK, IGNORES, SBOM, NOTICES = "bun.lock", "osv-scanner.toml", "sbom.spdx.json", "THIRD_PARTY_NOTICES.txt"
 GHSA = re.compile(r"^GHSA(-[2-9cfghjmpqrvwx]{4}){3}$")
 ACCEPTED = re.compile(r"^(\d{4}-\d{2}-\d{2}): \S")
 LICENSE_FILE = re.compile(r"^(licen[sc]e|copying|notice)([-._].*)?$", re.I)
@@ -249,7 +249,7 @@ def stamped(doc):
         datetime.datetime.strptime(created, "%Y-%m-%dT%H:%M:%SZ")
     except (TypeError, ValueError):
         return False
-    return True
+    return re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", created) is not None   # strptime accepts 2026-2-3T4:5:6Z
 
 
 def without_created(doc):

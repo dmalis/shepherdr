@@ -9,7 +9,7 @@
   "creators": [
    "Tool: tools/supply-chain"
   ],
-  "comment": "Every package in bun.lock (sha256 9d1fc01da9cb556223731105dad62309214e484ee5c24278fb42fa5a88848ea4). Licenses are in THIRD_PARTY_NOTICES.md, not here."
+  "comment": "Every package in bun.lock (sha256 9d1fc01da9cb556223731105dad62309214e484ee5c24278fb42fa5a88848ea4). Licenses are in THIRD_PARTY_NOTICES.txt, not here."
  },
  "packages": [
   {

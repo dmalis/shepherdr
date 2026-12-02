@@ -863,9 +863,9 @@ def share_items(src):
     `shepherdr web install-on` packs it)."""
     items = [("share", f"{SHARE}/{f}", os.path.join(src, f)) for f in ("package.json", "install.sh")]
     # the third-party licenses travel with what ships them (the built web app carries its dependencies' code)
-    notices = os.path.join(src, "THIRD_PARTY_NOTICES.md")
+    notices = os.path.join(src, "THIRD_PARTY_NOTICES.txt")
     if os.path.isfile(notices):
-        items.append(("share", f"{SHARE}/THIRD_PARTY_NOTICES.md", notices))
+        items.append(("share", f"{SHARE}/THIRD_PARTY_NOTICES.txt", notices))
     # the service, the shared core, and the web app's shared code the service runs too (alerts, types' helpers)
     for top in ("service", "core", "web/shared"):
         for f in walk_files(os.path.join(src, top)) if os.path.isdir(os.path.join(src, top)) else []:

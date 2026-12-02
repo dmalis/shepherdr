@@ -1365,7 +1365,7 @@ class SupplyChain(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/supply-chain.yml", dict(workflows())["check.yml"])
 
     def test_the_files_the_checks_read_are_there(self):
-        for f in ("osv-scanner.toml", "sbom.spdx.json", "THIRD_PARTY_NOTICES.md", "tools/supply-chain", ".github/renovate.json5"):
+        for f in ("osv-scanner.toml", "sbom.spdx.json", "THIRD_PARTY_NOTICES.txt", "tools/supply-chain", ".github/renovate.json5"):
             self.assertTrue(os.path.isfile(J(f)), f)
 
 

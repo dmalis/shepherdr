@@ -954,11 +954,11 @@ class Install(unittest.TestCase):
     def test_the_third_party_notices_travel_with_the_app(self):
         sh = installer()
         with tempfile.TemporaryDirectory() as src:
-            for f in ("package.json", "install.sh", "THIRD_PARTY_NOTICES.md"):
+            for f in ("package.json", "install.sh", "THIRD_PARTY_NOTICES.txt"):
                 with open(os.path.join(src, f), "w") as fh:
                     fh.write("x")
             there = [rel for _, rel, _ in sh.share_items(src)]
-        self.assertIn(f"{sh.SHARE}/THIRD_PARTY_NOTICES.md", there)
+        self.assertIn(f"{sh.SHARE}/THIRD_PARTY_NOTICES.txt", there)
 
     def test_pack_installs_another_machine(self):
         """Serve from: what `shepherdr web install-on` sends (pack) installs from itself, the installed folder is a

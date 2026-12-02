@@ -202,13 +202,13 @@ to whoever last changed the schedule; it files nothing yet.
   compares them online in CI). Renovate leaves those to it. `oven-sh/setup-bun` in CI still downloads Bun itself: the
   installer's check doesn't reach that.
 - **Inventory:** `sbom.spdx.json` (SPDX 2.3: every package in `bun.lock`, with its checksum and what depends on what) and
-  `THIRD_PARTY_NOTICES.md` (the license texts of what ships: the production packages and what they need, and
+  `THIRD_PARTY_NOTICES.txt` (the license texts of what ships: the production packages and what they need, and
   `emojibase-data`, whose data is committed into the tree). After a lockfile change run `tools/supply-chain sbom --write` and,
   with the packages installed (`bun install --frozen-lockfile`), `tools/supply-chain notices --write`; `--check` is what CI runs.
 - **Renovate** (`.github/renovate.json5`): one weekly window (Monday, UTC), packages and Actions each in one pull request
   for minor and patch updates and a major update in its own, the lockfile refreshed in the same window, a security update
   at once in a pull request of its own. **A Renovate pull request that changes `bun.lock` fails the inventory check at
-  first**, because `sbom.spdx.json` and `THIRD_PARTY_NOTICES.md` are generated from the lockfile and the bot does not
+  first**, because `sbom.spdx.json` and `THIRD_PARTY_NOTICES.txt` are generated from the lockfile and the bot does not
   regenerate them: the agent that takes the pull request runs `bun install --frozen-lockfile`, `tools/supply-chain sbom
   --write` and `tools/supply-chain notices --write` on its branch and pushes the two files (the check's message names the last
   two commands). A Renovate pull request that moves OSV-Scanner's version fails `osv` until the checksum beside it in `supply-chain.yml`

@@ -11,7 +11,11 @@ sys.path.insert(0, os.path.join(ROOT, "test"))
 import home_guard  # noqa: E402,F401  (first: a throwaway HOME, the agent's own terminal dropped)
 
 import glob  # noqa: E402
+import importlib.machinery  # noqa: E402
+import importlib.util  # noqa: E402
+import shutil  # noqa: E402
 import subprocess  # noqa: E402
+import tempfile  # noqa: E402
 import unittest  # noqa: E402
 
 CHECK_YML = os.path.join(ROOT, ".github", "workflows", "check.yml")
@@ -27,6 +31,36 @@ def jobs(t):
     body = t.split("\njobs:\n", 1)[1]
     parts = re.split(r"(?m)^  ([\w-]+):\n", body)
     return dict(zip(parts[1::2], parts[2::2]))
+
+
+def push_runs_for(path):
+    """Whether a push to main that changes only `path` runs Check: its `on.push.paths-ignore`, read as the install gate
+    reads it (tools/sync/gate.py)."""
+    from tools.sync import gate
+    return gate.ignored(path, gate.push_paths_ignore(text())) is not True
+
+
+class PushFilter(unittest.TestCase):
+    def test_every_file_the_install_step_ships_runs_check_on_a_push(self):
+        """tools/sync/merged.py treats a path outside its skip list as shipped, and the install gate reads Check's result for
+        that commit: a push Check skips would let the gate reuse the commit before's green."""
+        from tools.sync import merged
+        loader = importlib.machinery.SourceFileLoader("shepherdr_installer", os.path.join(ROOT, "bin", "shepherdr"))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        scratch = tempfile.mkdtemp(prefix="check-filter-")
+        self.addCleanup(shutil.rmtree, scratch, True)
+        shipped = sorted({os.path.relpath(src, ROOT) for _, _, src in mod.source_items(ROOT, scratch)})
+        self.assertGreater(len(shipped), 50)
+        shipped.append("THIRD_PARTY_NOTICES.txt")
+        self.assertEqual([f for f in shipped if not merged.installs_nothing(f) and not push_runs_for(f)], [])
+
+    def test_a_push_of_only_docs_is_still_not_checked_again(self):
+        for f in ("README.md", "docs/develop.md", "CHANGELOG.md"):
+            self.assertFalse(push_runs_for(f), f)
+        for f in ("bin/shepherdr", "THIRD_PARTY_NOTICES.txt", "templates/worker.md", "mods/artifacts/ARTIFACTS.md", "tools/supply-chain"):
+            self.assertTrue(push_runs_for(f), f)
 
 
 class CheckWorkflow(unittest.TestCase):

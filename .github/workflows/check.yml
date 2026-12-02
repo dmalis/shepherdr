@@ -23,9 +23,17 @@ on:
     branches: [main]
   push:
     branches: [main]
+    # a push that changes only docs, or Markdown nothing installs, is not checked again. Markdown the installer ships
+    # (templates/, mods/) is checked: tools/sync/merged.py's installs_nothing says what installs, and test_check_workflow
+    # holds the two together, as the install gate reads this run for the commit it installs.
     paths-ignore:
-      - '**/*.md'
+      - '*.md'
       - 'docs/**'
+      - '.agents/**/*.md'
+      - '.claude/**/*.md'
+      - '.github/**/*.md'
+      - 'test/**/*.md'
+      - 'tools/**/*.md'
   workflow_dispatch:
 
 concurrency:

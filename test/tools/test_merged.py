@@ -64,7 +64,7 @@ class SkipList(unittest.TestCase):
             self.assertTrue(merged.installs_nothing(path), path)
         for path in ("bin/shepherdr", "service/main.ts", "web/src/app.tsx", "mods/tasks/bin/shepherdr_task/cli.py",
                      "mods/artifacts/ARTIFACTS.md", "package.json", "install.sh", "templates/worker.md", "LICENSE",
-                     "THIRD_PARTY_NOTICES.md"):
+                     "THIRD_PARTY_NOTICES.txt"):
             self.assertFalse(merged.installs_nothing(path), path)
 
 

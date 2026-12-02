@@ -78,7 +78,7 @@ jobs:
         run: bun install --frozen-lockfile
       - name: sbom.spdx.json lists every package in bun.lock
         run: tools/supply-chain sbom --check
-      - name: THIRD_PARTY_NOTICES.md carries the licenses of what ships
+      - name: THIRD_PARTY_NOTICES.txt carries the licenses of what ships
         run: tools/supply-chain notices --check
       - name: the Bun checksums in bin/shepherdr are the release's own
         run: tools/supply-chain bun-pins

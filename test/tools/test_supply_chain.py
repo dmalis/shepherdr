@@ -254,7 +254,7 @@ class Sbom(Fixtures):
         path = os.path.join(r, "sbom.spdx.json")
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
-        for bad in (None, "", "yesterday", "2026-02-30T00:00:00Z"):
+        for bad in (None, "", "yesterday", "2026-02-30T00:00:00Z", "2026-2-3T4:5:6Z"):
             broken = json.loads(json.dumps(doc))
             if bad is None:
                 del broken["creationInfo"]["created"]

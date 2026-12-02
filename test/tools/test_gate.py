@@ -268,7 +268,7 @@ class MainChecks(World):
 
     def test_a_code_change_expects_check(self):
         old, sha = self.candidate("bin/tool.py")
-        self.assertEqual(gate.check_expected(self.wt, sha, old), (True, ["**/*.md", "docs/**"]))
+        self.assertEqual(gate.check_expected(self.wt, sha, old), (True, ["*.md", "docs/**", ".agents/**/*.md", ".claude/**/*.md", ".github/**/*.md", "test/**/*.md", "tools/**/*.md"]))
         self.set_gh(checks={sha: [GREEN[1]]})
         self.assertEqual(gate.main_checks(self.p, self.wt, sha, old)[0], "wait")
         self.set_gh(checks={sha: GREEN})
@@ -422,7 +422,7 @@ class Workflows(unittest.TestCase):
 
     def test_upstreams_push_trigger_and_job_name(self):
         text = self.read("check.yml")
-        self.assertEqual(gate.push_paths_ignore(text), ["**/*.md", "docs/**"])
+        self.assertEqual(gate.push_paths_ignore(text), ["*.md", "docs/**", ".agents/**/*.md", ".claude/**/*.md", ".github/**/*.md", "test/**/*.md", "tools/**/*.md"])
         self.assertRegex(text, r"(?m)^  check:\n    name: check$")
 
     def test_our_fork_check_has_no_paths_ignore(self):
