@@ -77,15 +77,20 @@ class Refused(Exception):
 CHANNELS = ("insiders",)   # a channel the pipeline installs into (dmalis/shepherdr#848); none: Stable, as before
 
 
-def channel_root(channel, home):
-    """The channel's root under this home, from this checkout's layout.py (the one place it is named)."""
+def layout():
+    """This checkout's layout.py (shepherdr_task's): the one place the folders and channel roots are named."""
     import sys
     tasks_bin = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "mods",
                              "tasks", "bin")
     if tasks_bin not in sys.path:
         sys.path.insert(0, tasks_bin)
-    from shepherdr_task import layout
-    return layout.channel_root(channel, home)
+    from shepherdr_task import layout as module
+    return module
+
+
+def channel_root(channel, home):
+    """The channel's root under this home, from this checkout's layout.py (the one place it is named)."""
+    return layout().channel_root(channel, home)
 
 
 class Paths:

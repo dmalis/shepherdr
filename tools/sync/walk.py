@@ -362,18 +362,45 @@ class Walk:
         except Exception:  # noqa: BLE001  (a title is a nicety)
             return "a merged task"
 
+    def stable_store(self):
+        """The folder of Stable's task lists, named without touching it: SHEPHERDR_TASK_STORE (either name), else
+        this home's layout. Never a channel's own (an Insiders run reads Stable's tasks: the merged work is theirs)."""
+        e = dict(os.environ if self.env is None else self.env)
+        own = names.env("TASK_STORE", e)
+        if own:
+            return own
+        lay = state.layout()
+        e.pop(lay.ROOT_VAR, None)
+        if self.root:       # a scratch home: its own places, whatever this process's variables say
+            return lay.Where(home=self.root, env={}).path("tasks")
+        return lay.Where(env=e).path("tasks")
+
+    def space_tasks(self):
+        """This space's stored tasks, read from Stable's task list file opened read only: `shepherdr-task list` saves
+        session notes into the list it reads, and an Insiders run must never write to Stable's store. Unreadable or
+        no list for this folder: []."""
+        folder, store = os.path.realpath(os.path.expanduser(self.folder)), self.stable_store()
+        try:
+            files = sorted(f for f in os.listdir(store) if f.endswith(".json"))
+        except OSError:
+            return []
+        for f in files:
+            try:
+                with open(os.path.join(store, f), encoding="utf-8") as fh:
+                    d = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if isinstance(d, dict) and isinstance(d.get("folder"), str) and isinstance(d.get("tasks"), list) \
+                    and os.path.realpath(d["folder"]) == folder:
+                return [t for t in d["tasks"] if isinstance(t, dict)]
+        return []
+
     def summaries(self):
         """{pull request number: the merged task's ready summary}, from this space's task list (read only)."""
         if self.tasks is not None:
             return self.tasks
-        try:
-            r = subprocess.run([names.task(), "list", "--json", "--folder", self.folder], capture_output=True,
-                               text=True, timeout=60, env=self.env)
-            data = json.loads(r.stdout) if r.returncode == 0 else {}
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            data = {}
         out = {}
-        for t in (data.get("tasks") if isinstance(data, dict) else None) or []:
+        for t in self.space_tasks():
             n = (t.get("pr") or {}).get("number") if isinstance(t.get("pr"), dict) else None
             if isinstance(n, int) and t.get("merged") and t.get("summary"):
                 out[n] = " ".join(str(t["summary"]).split())

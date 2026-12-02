@@ -14,6 +14,7 @@ import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import unittest  # noqa: E402
+from unittest import mock  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import syncworld  # noqa: E402
@@ -369,6 +370,76 @@ class Walk(unittest.TestCase):
                      "In tools/sync/walk the words", "retry_after is kept", "shepherdr-task answer takes it",
                      "hc wait ends sooner", "Fixed in 4fd69690", "~/.config/shepherdr/settings is read"):
             self.assertFalse(walk.plain(text), text)
+
+
+class StablesStoreStaysAsItIs(unittest.TestCase):
+    """dmalis/shepherdr#848: an Insiders run tells what the install brought from the merged tasks' own summaries, kept
+    in Stable's task list. `shepherdr-task list` saves session notes into the list it reads, so the walk reads that
+    file itself, opened read only: Stable's store is byte for byte the same after the summary."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="fork-walk-home-")
+        self.repo = tempfile.mkdtemp(prefix="fork-walk-")
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        git(self.repo, "init", "-q", "-b", "main")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty",
+            "-m", "base")
+        self.base = git(self.repo, "rev-parse", "HEAD")
+        git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty",
+            "-m", "Radar follows the space (#432)")
+        self.cand = git(self.repo, "rev-parse", "HEAD")
+        self.space = os.path.join(self.home, "space")
+        os.makedirs(self.space)
+        # Stable's task lists on a scratch home that never moved to the new folders: <home>/.herdr/tasks
+        self.store = os.path.join(self.home, ".herdr", "tasks")
+        os.makedirs(self.store)
+        self.write("space.json", {"folder": self.space, "tasks": [
+            {"id": 1, "state": "done", "merged": True, "pr": {"number": 432}, "summary": "Radar follows the space."},
+            {"id": 2, "state": "running", "pr": {"number": 433}, "summary": "Not merged yet."}]})
+        self.write("other.json", {"folder": os.path.join(self.home, "other"), "tasks": [
+            {"id": 1, "state": "done", "merged": True, "pr": {"number": 432}, "summary": "Another space's words."}]})
+        # a `shepherdr-task` that does what `list` does to a list: it saves into it
+        self.bin = tempfile.mkdtemp(prefix="fork-walk-bin-")
+        self.addCleanup(shutil.rmtree, self.bin, True)
+        fake = os.path.join(self.bin, "shepherdr-task")
+        with open(fake, "w") as f:
+            f.write(f"#!/bin/sh\necho saved >> '{os.path.join(self.store, 'space.json')}'\necho '{{\"tasks\": []}}'\n")
+        os.chmod(fake, 0o755)
+        patch = mock.patch.dict(os.environ, {"PATH": self.bin + os.pathsep + os.environ.get("PATH", "")})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def write(self, name, data):
+        with open(os.path.join(self.store, name), "w") as f:
+            json.dump(data, f)
+
+    def snapshot(self):
+        out = {}
+        for name in sorted(os.listdir(self.store)):
+            p = os.path.join(self.store, name)
+            with open(p, "rb") as f:
+                out[name] = (f.read(), os.stat(p).st_mtime_ns)
+        return out
+
+    def walk(self, channel):
+        return walk.Walk("SD-9", self.space, self.repo, root=self.home, env={}, channel=channel)
+
+    def test_an_insiders_summary_leaves_stables_store_untouched(self):
+        before = self.snapshot()
+        items = self.walk("insiders").items_for(self.base, self.cand)
+        self.assertEqual(items, [{"pr": 432, "title": "Radar follows the space",
+                                  "summary": "Radar follows the space."}])
+        self.assertEqual(self.snapshot(), before, "Stable's task lists: bytes and times as they were")
+
+    def test_the_summaries_are_this_spaces_merged_tasks_only(self):
+        self.assertEqual(self.walk("insiders").summaries(), {432: "Radar follows the space."})
+
+    def test_no_list_for_the_space_says_nothing_and_writes_nothing(self):
+        os.remove(os.path.join(self.store, "space.json"))
+        before = self.snapshot()
+        self.assertEqual(self.walk("insiders").summaries(), {})
+        self.assertEqual(self.snapshot(), before)
 
 
 class TheCommand(syncworld.World):

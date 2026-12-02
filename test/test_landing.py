@@ -1447,7 +1447,9 @@ class AskedOnce(Base):
         self.side("docs/specs/last-mile.md", "the spec says it")
         self.assertIsNone(self.ready(), "a specs document: the answer holds")
         self.assertTrue(landing.side_file("docs/specs/last-mile.md"))
+        self.assertFalse(landing.side_file("docs/specs/build.py"), "code in docs/specs is product code, asked again")
         self.assertFalse(landing.side_file("service/specs/build.py"), "a specs folder's code is product code")
+        self.assertTrue(landing.side_file("docs/develop.md"), "the other documents under docs stay docs")
         self.assertFalse(landing.side_file("templates/worker.md"), "a document in another folder can be product (a prompt)")
 
     def test_an_open_request_carries_over_a_tests_only_commit(self):
