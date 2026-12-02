@@ -44,8 +44,9 @@ LIVE_MARK = "<!-- shepherdr-live {} -->"
 UPSTREAM_MARK = "<!-- shepherdr-upstream {} -->"
 # our own files: a pull request that changes only these ships nothing (the fork check's workflow and the issue forms
 # among them)
-OWN_FILES = ("AGENTS.md", "VISION.md", ".github/workflows/fork-check.yml")
-OWN_DIRS = ("tools/", "docs/specs/", "test/tools/", "test/e2e/", ".agents/", ".claude/skills/", ".github/ISSUE_TEMPLATE/")   # .claude/skills: AGENTS.md's (#375)
+OWN_FILES = ("AGENTS.md", "VISION.md", "FORK.md", ".github/workflows/fork-check.yml")   # FORK.md: before #859
+OWN_DIRS = ("tools/", "docs/specs/", "test/tools/", "test/e2e/", "fork/", ".agents/", ".claude/skills/",
+            ".github/ISSUE_TEMPLATE/")   # fork/: before #859   # .claude/skills: AGENTS.md's (#375)
 SYNC_BRANCH = "sync/"
 LIST_LIMIT = "500"
 PR_LIMIT = "100"
@@ -85,6 +86,18 @@ def changed_paths(repo, a, b):
     return [f for f in out.splitlines() if f] if ok else None
 
 
+def umbrella_of(repo, spec):
+    """The umbrella a patch record names (None when it names none), or False when the record can't be read."""
+    ok, text, _ = git(repo, "show", spec)
+    if not ok:
+        return False
+    try:
+        umbrella = json.loads(text).get("umbrella")
+    except (ValueError, AttributeError):
+        return False
+    return umbrella if isinstance(umbrella, int) and not isinstance(umbrella, bool) and umbrella > 0 else None
+
+
 def patch_issues(repo, paths, at):
     """The issues the changed patch files name: each file's own number, and the umbrella its line at `at` names (a
     removed file's at its parent, read by the caller)."""
@@ -92,9 +105,13 @@ def patch_issues(repo, paths, at):
     # a patch file removed from fork/patches/ and added to docs/specs/patches/ (#859) moved: it names no issue's fix
     old = {int(m[1]) for m in map(OLD_PATCH_FILE.match, paths or []) if m}
     new = {int(m[1]) for m in map(NEW_PATCH_FILE.match, paths or []) if m}
+    # only a plain move is owed nothing: a record whose umbrella changed in the move still names it
+    moved = {n for n in old & new
+             if (u := umbrella_of(repo, f"{at}^:fork/patches/{n}.json")) is not False
+             and u == umbrella_of(repo, f"{at}:docs/specs/patches/{n}.json")}
     for f in paths or []:
         m = PATCH_FILE.match(f)
-        if not m or int(m[1]) in old & new:
+        if not m or int(m[1]) in moved:
             continue
         out.add(int(m[1]))
         for where in (at, f"{at}^"):

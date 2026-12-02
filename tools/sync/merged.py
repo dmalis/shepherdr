@@ -34,7 +34,7 @@ from .state import Refused
 PATH = "install-merged"
 # Paths that install nothing: the fork's own files, docs, the agents' skills and settings, CI, upstream's tests, and a
 # Markdown file at the root. Anything else may be shipped, so it installs.
-SKIP_DIRS = ("tools/", "docs/", ".agents/", ".claude/", ".github/", "test/")
+SKIP_DIRS = ("tools/", "docs/", ".agents/", ".claude/", ".github/", "test/", "fork/")   # fork/: commits from before #859
 PENDING_KEEP = 20                     # the newest merged tasks' titles a pending record keeps
 
 CI_NAMES = ("check", "fork-check")

@@ -47,7 +47,7 @@ function fork(tags: boolean, syncFix = false): string {
   git(d, 'merge', '-q', '--no-ff', '-m', 'Merge pull request #3 from o/sync/v1.1.0', '-m', 'Take upstream v1.1.0', 'upstream')
   commit(d, 'Fork rule: follow standards (#4)', 'web/src/b.ts')
   commit(d, 'Sidebar: move a space above groups (#5)')
-  commit(d, 'Spec the next thing (#6)', 'docs/specs/next.md')
+  commit(d, 'Spec the next thing (#6)', 'fork/specs/next.md')   // a commit from before #859 (docs/specs/ now)
   git(d, 'checkout', '-q', '-b', 'side')
   commit(d, 'Alerts a', 'service/alerts.ts')
   git(d, 'checkout', '-q', 'main')

@@ -884,7 +884,7 @@ yes, a separate one.
 | 3 | Failure, unknown outcome, failed rollback | JSON state read, not exit codes; 40-minute unknown; health; rollback verified separately; `unknown` and `broken` outcomes | [Reading the outcome](#reading-the-outcome), [Health](#health-codex-point-3), [Outcomes](#outcomes) |
 | 4 | Install vs live-service and agent-config rules | One restart, by the update only; hook writes simulated on copies and held; propagation held by the run's own hold until health, the installer kept off it by one patch at `hold_paths` | [Narrow exceptions](#narrow-exceptions); build task 5 |
 | 5 | Two runs move the same checkout | `flock` plus a lease by task; phases resume | [Serialised runs](#serialised-runs), [Phases](#phases) |
-| 6 | Trial isolation incomplete | Named core and session, clean env, scratch templates and worktree root, candidate executables, localhost, no machines, made-list cleanup | [tools/trial](#forkbintrial) |
+| 6 | Trial isolation incomplete | Named core and session, clean env, scratch templates and worktree root, candidate executables, localhost, no machines, made-list cleanup | [tools/trial](#toolstrial) |
 | 7 | Alternate GitHub write paths | `-R` on every call; no `ready` PR for syncs (ready refuses one, #738); feedback never filed by the run | [GitHub destinations](#github-destinations-and-public-text-codex-points-7-and-8) |
 | 8 | Private details and raw output going public | `public-check` before GitHub; fixed words from state | same |
 | 9 | Unreleased upstream deployed | Tags from `ls-remote upstream`, exact pattern, peeled SHA, on upstream main; baseline release checked | [Release selection](#release-selection-codex-point-9) |

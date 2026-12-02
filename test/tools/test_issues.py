@@ -386,6 +386,17 @@ class PartOf(World):
         gone = self.commit("Drop one")
         self.assertEqual(issues.part_of_missing(self.repo, moved, gone, ""), ["Part of #12", "Part of #13"])
 
+    def test_a_moved_patch_file_that_changed_its_umbrella_is_still_owed(self):
+        """The move exempts a record only while it names the same umbrella: a move that also retargets it is a change."""
+        old = os.path.join(self.repo, "fork/patches")
+        os.makedirs(old)
+        os.replace(os.path.join(self.repo, "docs/specs/patches/13.json"), os.path.join(old, "13.json"))
+        before = self.commit("Before the move")
+        os.remove(os.path.join(old, "13.json"))
+        self.put("docs/specs/patches/13.json", patch(13, umbrella=11))
+        moved = self.commit("Move it and retarget it")
+        self.assertEqual(issues.part_of_missing(self.repo, before, moved, ""), ["Part of #11", "Part of #12", "Part of #13"])
+
     def test_a_sync_pull_request_is_exempt(self):
         self.assertEqual(issues.part_of_missing(self.repo, self.c0, self.c2, "", branch="sync/v3.2.23"), [])
 

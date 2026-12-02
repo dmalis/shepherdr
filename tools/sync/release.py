@@ -20,6 +20,7 @@ UPSTREAM = "eliasstravik/shepherdr"
 # The last upstream release this fork took (2026-12-01, #774): {"tag", "sha"}, read at the commit being installed.
 # Installs name main's release from it, never from upstream's live tags, since no release merges in any more.
 LAST_SYNC = "tools/sync/last-sync.json"
+OLD_LAST_SYNC = "fork/sync/last-sync.json"   # a commit from before #859 keeps it here
 GITHUB = re.compile(r"^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/]+/[^/]+?)(?:\.git)?/?$")
 VERSION = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
@@ -100,6 +101,8 @@ def last_sync(repo, sha):
     """The last sync's release as {tag, sha}, from LAST_SYNC at that commit, or None when the commit has no record (a
     tree from before the fork stopped syncing). A record that can't be read is a stop, never a guess."""
     ok, text, _ = git(repo, "show", f"{sha}:{LAST_SYNC}")
+    if not ok:
+        ok, text, _ = git(repo, "show", f"{sha}:{OLD_LAST_SYNC}")
     if not ok:
         return None
     try:

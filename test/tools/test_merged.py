@@ -59,7 +59,8 @@ class SkipList(unittest.TestCase):
 
     def test_the_list(self):
         for path in ("tools/sync/state.py", "docs/develop.md", ".agents/skills/x/SKILL.md", ".claude/settings.json",
-                     ".github/workflows/check.yml", "test/test_install.py", "README.md", "CHANGELOG.md"):
+                     ".github/workflows/check.yml", "test/test_install.py", "README.md", "CHANGELOG.md",
+                     "fork/specs/rebuild.md", "fork/bin/sync"):    # the last two: a commit from before #859
             self.assertTrue(merged.installs_nothing(path), path)
         for path in ("bin/shepherdr", "service/main.ts", "web/src/app.tsx", "mods/tasks/bin/shepherdr_task/cli.py",
                      "mods/artifacts/ARTIFACTS.md", "package.json", "install.sh", "templates/worker.md", "LICENSE"):
@@ -157,6 +158,15 @@ class Settle(syncworld.World):
         out = self.settle()
         self.assertEqual((out["path"], out["candidate"]), ("install-merged", tip))
         self.assertEqual(out["release"], {"tag": "v3.2.21", "sha": self.v21})
+
+    def test_a_commit_from_before_the_move_keeps_its_record_at_the_old_path(self):
+        """#859: fork/sync/last-sync.json became tools/sync/last-sync.json; a commit before it still names its release."""
+        sha = self.v21
+        git = syncworld.git
+        git(self.ours, "pull", "-q", "--no-rebase", "origin", "main")
+        self.write(self.ours, "fork/sync/last-sync.json", json.dumps({"tag": "v3.2.21", "sha": sha}))
+        old = self.commit(self.ours, "the record, at its old place")
+        self.assertEqual(release.last_sync(self.ours, old), {"tag": "v3.2.21", "sha": sha})
 
     def test_a_last_sync_record_that_cant_be_read_stops(self):
         self.last_sync_on_main("{not json")

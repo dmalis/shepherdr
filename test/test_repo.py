@@ -1119,12 +1119,24 @@ class OneProjectOneLayout(unittest.TestCase):
                          "new files go to tools/ (scripts), docs/specs/, test/tools/ or test/e2e/, never fork/ or FORK.md")
 
     def test_each_stub_runs_its_new_path(self):
+        """What a saved schedule needs: the stub passes its arguments on and answers with the new script's exit status."""
+        import shutil
+        import tempfile
         for old, new in self.STUBS.items():
-            with open(os.path.join(ROOT, old), encoding="utf-8") as f:
-                text = f.read()
-            self.assertTrue(os.access(os.path.join(ROOT, old), os.X_OK), old)
             self.assertTrue(os.path.isfile(os.path.join(ROOT, new)), new)
-            self.assertIn(f'exec "$(dirname "$0")/../../{new}" "$@"', text, old)
+            with tempfile.TemporaryDirectory() as scratch:
+                for rel, body in ((old, None), (new, '#!/bin/sh\nprintf "%s|" "$@"\nexit 7\n')):
+                    path = os.path.join(scratch, rel)
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    if body is None:
+                        shutil.copy(os.path.join(ROOT, rel), path)
+                    else:
+                        with open(path, "w", encoding="utf-8") as f:
+                            f.write(body)
+                    os.chmod(path, 0o755)
+                r = subprocess.run([os.path.join(scratch, old), "--json", "two words"], stdout=subprocess.PIPE,
+                                   universal_newlines=True)
+                self.assertEqual((r.returncode, r.stdout), (7, "--json|two words|"), old)
 
 
 class E2ERunnerAnswersNoPrompt(unittest.TestCase):

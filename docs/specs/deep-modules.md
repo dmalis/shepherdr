@@ -58,7 +58,7 @@ two candidates as they were and points there. What this plan takes from it, and 
 7. [Where a slice can't stay in one module's files](#where-a-slice-cant-stay-in-one-modules-files)
 8. [What herdr-core already offers](#what-herdr-core-already-offers)
 9. [Open issues and Feedback: the module each waits for](#open-issues-and-feedback-the-module-each-waits-for)
-10. [The AGENTS.md rule](#the-forkmd-rule)
+10. [The AGENTS.md rule](#the-agentsmd-rule)
 11. [Codex's view](#codexs-view)
 12. [Nothing that risks a ban](#nothing-that-risks-a-ban)
 
