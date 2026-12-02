@@ -577,11 +577,11 @@ Each layer section below lists only what is its own. Every layer also:
   - Its two numbers are code lines and duplicated lines, summed over the trees, with each tree's own shown.
   - **Its baseline is pinned:** the counts on the commit that layer 1's ratchet merges on. Code merged before it,
     layer 2's first pull request (#852) among it, is in that baseline, not owed. Layer 2's later pull requests are
-    held to it, and their offsets are named: Ajv replaces the own TypeScript checker (`service/protocol/schema.ts`),
-    the build-time generated Python checker replaces the own one in `protocol.py` once parity holds (generated code
-    isn't counted; in the end the own Python checker stayed, narrowed), and the generated enums replace the raw
-    closed-set strings `test/closed-sets-raw.json` lists (in the end none moved in layer 2: each moves with the layer
-    that rebuilds its module, see layer 2's section).
+    held to it, and their offset is named: Ajv replaces the own TypeScript checker (`service/protocol/schema.ts`). The
+    other two offsets first named here did not happen in layer 2: the build-time generated Python checker was turned
+    down (the own one stayed, narrowed), and the raw closed-set strings `test/closed-sets-raw.json` lists were not
+    replaced, since none reads a contract message yet. They are replaced by enums in the layers that rebuild their
+    modules (5, 6, 7, 8, 9 and 12, in their "Must add", "from layer 2").
   - A layer ends, with its last pull request, at or below both numbers as they stood when it started. The counts
     file then takes the new numbers as the ceiling.
   - Between a layer's first and last pull requests its new path stands beside the old one, so CI shows how far
@@ -948,7 +948,8 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   compares in `test/closed-sets-raw.json` (from layer 2).
   Covered: ready checks a merge's own edits (#625, #771, #382). Gap 5: the same ledger cap on brief reviews.
   deep-modules.md's open items 2 (a refused reviewer holds whatever the switch) and 3 (the record before the merge).
-- **Proof:** two slots keep two verdicts; a refused review holds; a task's end (`merged`, `closed` or `abandoned`) is refused while a reviewer launch is live (layer 2's must-add); no stale head or base lands. Numbers: check to
+- **Proof:** two slots keep two verdicts; a refused review holds; a task's end (`merged`, `closed` or `abandoned`), valid in every other way with nothing open under it, is refused
+  only because the ledger holds a live reviewer launch, and accepted once the launch is gone (layer 2's must-add); no stale head or base lands. Numbers: check to
   screen, GitHub requests per hour, the review round flow. Cheap end-to-end run.
 - **Libraries:** the `gh` CLI with conditional requests (ETags, kept per endpoint and token; a 304 costs nothing
   against the limit) and the existing GraphQL batch. Octokit with its throttling plugin considered (a large
