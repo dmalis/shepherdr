@@ -18,7 +18,7 @@ from unittest import mock  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import syncworld  # noqa: E402
-from sync import walk  # noqa: E402
+from sync import state, walk  # noqa: E402
 
 CAND, CAND2 = "c" * 40, "d" * 40
 OK = {"ok": True}
@@ -389,12 +389,15 @@ class StablesStoreStaysAsItIs(unittest.TestCase):
         git(self.repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty",
             "-m", "Radar follows the space (#432)")
         self.cand = git(self.repo, "rev-parse", "HEAD")
-        self.space = os.path.join(self.home, "space")
+        self.space = os.path.realpath(os.path.join(self.home, "space"))
         os.makedirs(self.space)
         # Stable's task lists on a scratch home that never moved to the new folders: <home>/.herdr/tasks
         self.store = os.path.join(self.home, ".herdr", "tasks")
         os.makedirs(self.store)
-        self.write("space.json", {"folder": self.space, "tasks": [
+        state.layout()
+        from shepherdr_task.store import slug_of
+        self.list_file = slug_of(self.space) + ".json"     # how Stable names a folder's list
+        self.write(self.list_file, {"folder": self.space, "tasks": [
             {"id": 1, "state": "done", "merged": True, "pr": {"number": 432}, "summary": "Radar follows the space."},
             {"id": 2, "state": "running", "pr": {"number": 433}, "summary": "Not merged yet."}]})
         self.write("other.json", {"folder": os.path.join(self.home, "other"), "tasks": [
@@ -404,7 +407,7 @@ class StablesStoreStaysAsItIs(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.bin, True)
         fake = os.path.join(self.bin, "shepherdr-task")
         with open(fake, "w") as f:
-            f.write(f"#!/bin/sh\necho saved >> '{os.path.join(self.store, 'space.json')}'\necho '{{\"tasks\": []}}'\n")
+            f.write(f"#!/bin/sh\necho saved >> '{os.path.join(self.store, self.list_file)}'\necho '{{\"tasks\": []}}'\n")
         os.chmod(fake, 0o755)
         patch = mock.patch.dict(os.environ, {"PATH": self.bin + os.pathsep + os.environ.get("PATH", "")})
         patch.start()
@@ -435,8 +438,31 @@ class StablesStoreStaysAsItIs(unittest.TestCase):
     def test_the_summaries_are_this_spaces_merged_tasks_only(self):
         self.assertEqual(self.walk("insiders").summaries(), {432: "Radar follows the space."})
 
+    def test_a_channels_lease_lookups_read_stables_store_read_only(self):
+        """The existing-lease paths too (precheck, the lease and the 24-hour question): the lease's owner is looked up
+        in Stable's list, never with `shepherdr-task show`, which saves into it."""
+        from sync import precheck
+        self.write(self.list_file, {"folder": self.space, "tasks": [
+            {"id": 1, "state": "running"}, {"id": 2, "state": "done"}]})
+        before = self.snapshot()
+        owner = state.owner_for(state.Paths(self.home, channel="insiders"))
+        self.assertEqual([owner("SD-1", self.space), owner("SD-2", self.space), owner("SD-3", self.space)],
+                         ["open", "done", "missing"])
+        self.assertEqual(owner("SD-1", os.path.join(self.home, "nowhere")), "unknown", "no list: never a guess")
+        self.assertEqual(self.snapshot(), before)
+        p = state.Paths(self.home, channel="insiders")
+        with state.locked(p) as st:
+            st["baseline"] = {"sha": self.base}
+            st["lease"] = {"run": "SD-1", "folder": self.space, "at": state.stamp()}
+        code, lines = precheck.check(p, self.repo)
+        self.assertIn("holds the install's lease", " ".join(lines))
+        self.assertEqual(self.snapshot(), before, "Stable's task lists: bytes and times as they were")
+
+    def test_stables_own_lease_lookup_stays_as_it_was(self):
+        self.assertIs(state.owner_for(state.Paths(self.home)), state.task_state)
+
     def test_no_list_for_the_space_says_nothing_and_writes_nothing(self):
-        os.remove(os.path.join(self.store, "space.json"))
+        os.remove(os.path.join(self.store, self.list_file))
         before = self.snapshot()
         self.assertEqual(self.walk("insiders").summaries(), {})
         self.assertEqual(self.snapshot(), before)

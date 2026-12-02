@@ -94,7 +94,7 @@ def preflight(a, p):
             if st.get("phase") == "broken":
                 raise Refused("the last rollback failed (phase broken): only the person clears it "
                               "(tools/pipeline clear-broken)", outcome="broken")
-            took = state.take_lease(st, a.run, a.folder)
+            took = state.take_lease(st, a.run, a.folder, owner=state.owner_for(p))
         except Refused as e:
             if a.pending is None:
                 raise
@@ -153,7 +153,7 @@ def hold(a, p):
     with state.locked(p) as st:
         state.owns_lease(st, a.run, a.folder)
         if a.asked:
-            rec = state.ask(st, a.blocker, a.run, a.folder)
+            rec = state.ask(st, a.blocker, a.run, a.folder, owner=state.owner_for(p))
             return {"held": shown(rec)}
         if a.answer is not None:
             rec = state.answer(st, a.blocker, a.answer)
@@ -196,7 +196,7 @@ def held(a, p):
     with state.locked(p) as st:
         recs = [shown(h) for h in st.get("held") or []]
     for h in recs:
-        h["due"] = state.question_due(h)
+        h["due"] = state.question_due(h, owner=state.owner_for(p))
     return {"held": recs}
 
 

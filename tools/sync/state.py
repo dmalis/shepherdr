@@ -308,6 +308,38 @@ def task_state(run, folder):
     return "done" if t["state"] == "done" else "open"
 
 
+def stable_list(folder, home=None, env=None):
+    """(the project's main folder, Stable's task list for it, its key prefix slug), opened read only (shepherdr_task's
+    channel_run.stable_list: the one reader of Stable's store for a channel). Raises its Fail when Stable has none."""
+    layout()
+    from shepherdr_task import channel_run
+    return channel_run.stable_list(folder, home=home, env=env)
+
+
+def task_state_read_only(run, folder, home=None):
+    """task_state for a channel's run (Insiders): the task's state read from Stable's task list file, opened read only.
+    `shepherdr-task show` saves into the list it reads (session notes), and a channel never writes to Stable's store.
+    'open', 'done', 'missing' or 'unknown' (no list, or one that can't be read: never a guess)."""
+    try:
+        from shepherdr_task.store import parse_ref
+        _main, data, _slug = stable_list(folder, home=home)
+        _prefix, n = parse_ref(run)
+    except Exception:  # noqa: BLE001  (shepherdr_task's Fail among them)
+        return "unknown"
+    t = next((x for x in data.get("tasks") or [] if isinstance(x, dict) and x.get("id") == n), None)
+    if t is None:
+        return "missing"
+    return "done" if t.get("state") == "done" else "open"
+
+
+def owner_for(p):
+    """How this run's lease owner is looked up: a channel's runs read Stable's store only (task_state_read_only), Stable's
+    own the way they always did."""
+    if p.channel:
+        return lambda run, folder: task_state_read_only(run, folder, home=p.home)
+    return task_state
+
+
 def take_lease(st, run, folder, owner=task_state, now=None):
     """The run takes the lease. Another run's holds while that task is open (or can't be read: never a guess);
     a done or missing owner is taken over, and the caller resumes its unfinished phase. Returns who was taken over

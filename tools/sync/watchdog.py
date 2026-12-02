@@ -358,8 +358,9 @@ def finish_it(p, run, folder, repo, live, now, sleep):
         return words(), st.get("phase"), None
 
 
-def watchdog(p, repo, live=True, now=time.time, sleep=time.sleep, owner=state.task_state):
+def watchdog(p, repo, live=True, now=time.time, sleep=time.sleep, owner=None):
     """`watchdog`: one look, from the timer. Returns its JSON fields; refused only when another watchdog runs."""
+    owner = owner or state.owner_for(p)
     with state.steps(p) as mine:
         if not mine:
             raise Refused("another install step holds the install (the run, or another look)", outcome="nothing")
