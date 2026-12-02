@@ -239,10 +239,14 @@ def settle_dead(root):
         return u
     if pid is None and now_ms() - int(u.get("at") or 0) < STARTING_S * 1000:
         return u
-    started = start_both(root)
-    u.update(state="failed", done_at=now_ms(), code=None, started=started,
-             tail="the install's runner ended before it finished (the machine restarted, or it was stopped). Then: "
-                  + "; ".join(started))
+    # failed first, before anything is started: a restart that stalls, or a --status cut off by its caller's deadline,
+    # never leaves "running" behind; the pipeline's rollback then installs the last healthy release, and its runner
+    # starts both again whatever happens here
+    dead = ("the install's runner ended before it finished (the machine restarted, or it was stopped)")
+    u.update(state="failed", done_at=now_ms(), code=None, started=[], tail=f"{dead}. Starting its service and scheduler again.")
+    _write(outcome_path(root), u)
+    started = start_both(root, wait=0)
+    u.update(started=started, tail=f"{dead}. Then: " + "; ".join(started))
     _write(outcome_path(root), u)
     return u
 
@@ -275,11 +279,11 @@ def boot(root, env=None):
         return f"its core didn't start: {e}"    # health says so too: the service answers without its core
 
 
-def start_both(root):
+def start_both(root, wait=45):
     """Both started again, in the channel's own environment (child_env, also when --status settles a dead runner from
     another terminal): the core first if it was never booted, then the service (it connects only to its own core),
-    then the scheduler (channel_core.scheduler, once the core checks out). -> what was done, in words, as it
-    happened."""
+    then the scheduler (channel_core.scheduler, once the core checks out; wait: how long to wait to see it run). ->
+    what was done, in words, as it happened."""
     from . import channel_core
     ch = layout.CHANNELS[layout.marker(root)]
     env = child_env(root)
@@ -287,7 +291,7 @@ def start_both(root):
     r = subprocess.run(["systemctl", "--user", "start", ch["unit"]], capture_output=True, text=True)
     said.append("its service started" if r.returncode == 0
                 else f"its service didn't start ({(r.stderr or '').strip()[-200:] or f'exit {r.returncode}'})")
-    said.append(channel_core.scheduler(root, env)[1])
+    said.append(channel_core.scheduler(root, env, wait=wait)[1])
     return said
 
 

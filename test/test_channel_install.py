@@ -632,7 +632,8 @@ class Allow(Home):
         calls = []
         with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root}), \
                 mock.patch.object(channel_run, "start_both",
-                                  lambda r: calls.append(r) or ["its service started", "its scheduler is running"]):
+                                  lambda r, wait=45: calls.append((r, wait, json.loads(read(channel_run.outcome_path(r)))["state"]))
+                                  or ["its service started", "its scheduler is running"]):
             channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1", "pid": gone.pid,
                                                                      "at": channel_run.now_ms()})
             with contextlib.redirect_stdout(io.StringIO()) as said:
@@ -642,7 +643,9 @@ class Allow(Home):
             self.assertEqual(u["state"], "failed")
             self.assertIn("ended before it finished", u["tail"])
             self.assertIn("its service started; its scheduler is running", u["tail"])   # what start_both said it did
-            self.assertEqual(calls, [self.root])
+            # failed is written before anything starts (a stalled restart can't leave "running"), and the restart
+            # takes one look, never waiting
+            self.assertEqual(calls, [(self.root, 0, "failed")])
             # a live child is left alone
             channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1", "pid": os.getpid(),
                                                                      "at": channel_run.now_ms()})
@@ -754,7 +757,7 @@ class OwnCore(Home):
         caller = dict(self.env, HC_SESSION="shepherdr", SHEPHERDR_SESSION="shepherdr", HC_TERMINAL_ID="t9",
                       HC_TERMINAL_SOCKET=stable, **{layout.ROOT_VAR: self.root})
         seen = {}
-        def sched(root, env=None, home=None):
+        def sched(root, env=None, home=None, wait=45):
             seen.update(env)
             return False, "its scheduler didn't start: no room"
         with mock.patch.dict(os.environ, caller, clear=True), \
@@ -767,46 +770,72 @@ class OwnCore(Home):
         self.assertNotIn("HC_TERMINAL_SOCKET", seen)
         self.assertEqual(said, ["its service started", "its scheduler didn't start: no room"])
 
-    def fake_task(self, *answers):
-        """<root>/bin/shepherdr-task answering `scheduler --ensure --json` with each answer in turn, its calls logged."""
+    def fake_release(self, answer, code="h1"):
+        """<root>/bin/shepherdr-task answering `scheduler --ensure --json` with answer (its calls logged), and a release
+        whose shepherdr-task says its code's hash is code and its store is <root>/store."""
         os.makedirs(self.r("bin"), exist_ok=True)
         log = self.r("calls")
-        for i, a in enumerate(answers):
-            with open(self.r(f"answer{i}"), "w") as f:
-                f.write(json.dumps(a))
+        with open(self.r("answer"), "w") as f:
+            f.write(json.dumps(answer))
         with open(self.r("bin", "shepherdr-task"), "w") as f:
-            f.write(f'#!/bin/sh\nn=$(wc -l < "{log}" 2>/dev/null || echo 0); echo "$HC_SESSION $*" >> "{log}"\n'
-                    f'cat "{self.r("answer")}$(( n < {len(answers) - 1} ? n : {len(answers) - 1} ))"\n')
+            f.write(f'#!/bin/sh\necho "$HC_SESSION $*" >> "{log}"\ncat "{self.r("answer")}"\n')
         os.chmod(self.r("bin", "shepherdr-task"), 0o755)
+        pkg = self.r("releases", "a", "mods", "tasks", "bin", "shepherdr_task")
+        os.makedirs(pkg, exist_ok=True)
+        for name, text in (("__init__.py", ""), ("base.py", f"STORE = {self.r('store')!r}\n"),
+                           ("scheduler.py", f"def script_hash():\n    return {code!r}\n")):
+            with open(os.path.join(pkg, name), "w") as f:
+                f.write(text)
+        if not os.path.lexists(self.r("current")):
+            os.symlink("releases/a", self.r("current"))
+        os.makedirs(self.r("store"), exist_ok=True)
         return log
 
+    def scheduler_record(self, pid, code):
+        with open(self.r("store", ".scheduler.json"), "w") as f:
+            json.dump({"pid": pid, "hash": code}, f)
+
     def test_the_scheduler_check(self):
-        """channel_core.scheduler: ok when it runs or nothing needs it yet; not ok when it can't start (asked again
-        first) or the core doesn't check out, and then nothing is asked."""
+        """channel_core.scheduler: ok when nothing needs it yet, or when the scheduler's own record names a live
+        scheduler on the release's code; hc taking the launch isn't enough. Not ok, with why, when the core doesn't
+        check out (nothing asked then), it couldn't start, it isn't running, or it runs older code."""
         from shepherdr_task import channel_core
-        with mock.patch.object(channel_core.time, "sleep"):
-            log = self.fake_task({"running": True, "needed": True})
-            ok, words = channel_core.scheduler(self.root, self.env, self.home)
-            self.assertFalse(ok)
-            self.assertIn("never started", words)
-            self.assertFalse(os.path.exists(log))
-            self.recorded("core-1")
-            self.assertEqual(channel_core.scheduler(self.root, self.env, self.home), (True, "its scheduler is running"))
-            self.assertEqual(read(log).split(), ["shepherdr-insiders", "scheduler", "--ensure", "--json"])
-            self.fake_task({"running": False, "started": False, "needed": False})
-            self.assertTrue(channel_core.scheduler(self.root, self.env, self.home)[0])
-            os.remove(log)
-            self.fake_task({"running": False, "needed": True, "note": "Couldn't start the scheduler: busy"},
-                           {"running": True, "needed": True})
-            self.assertEqual(channel_core.scheduler(self.root, self.env, self.home), (True, "its scheduler is running"))
-            os.remove(log)
-            self.fake_task({"running": False, "needed": True, "note": "Couldn't start the scheduler: busy"})
-            ok, words = channel_core.scheduler(self.root, self.env, self.home)
-            self.assertFalse(ok)
-            self.assertIn("busy", words)
-            self.assertEqual(len(read(log).splitlines()), 3)
-            self.assertIn("Stable's live session", channel_core.scheduler(
-                self.root, dict(self.env, SHEPHERDR_SESSION="shepherdr"), self.home)[1])
+        log = self.fake_release({"running": True, "started": True, "needed": True})
+        ok, words = channel_core.scheduler(self.root, self.env, self.home, wait=0)
+        self.assertFalse(ok)
+        self.assertIn("never started", words)
+        self.assertFalse(os.path.exists(log))
+        self.recorded("core-1")
+        # hc took the launch, but no scheduler ever wrote its record
+        self.assertEqual(channel_core.scheduler(self.root, self.env, self.home, wait=0),
+                         (False, "its scheduler isn't running: hc took the launch, but no live scheduler wrote its record"))
+        self.assertEqual(read(log).split(), ["shepherdr-insiders", "scheduler", "--ensure", "--json"])
+        live = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "scheduler"])
+        self.addCleanup(live.wait)
+        self.addCleanup(live.kill)
+        self.scheduler_record(live.pid, "h1")
+        self.assertEqual(channel_core.scheduler(self.root, self.env, self.home, wait=0),
+                         (True, "its scheduler is running the release's code"))
+        self.scheduler_record(live.pid, "h0")
+        self.assertEqual(channel_core.scheduler(self.root, self.env, self.home, wait=0),
+                         (False, "its scheduler still runs older code than the release's"))
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self.scheduler_record(gone.pid, "h1")
+        self.assertFalse(channel_core.scheduler(self.root, self.env, self.home, wait=0)[0])
+        # one that starts while it waits is seen
+        with mock.patch.object(channel_core.time, "sleep", lambda s: self.scheduler_record(live.pid, "h1")):
+            self.assertTrue(channel_core.scheduler(self.root, self.env, self.home, wait=5, poll=0)[0])
+        self.fake_release({"running": False, "started": False, "needed": False})
+        self.assertEqual(channel_core.scheduler(self.root, self.env, self.home, wait=0),
+                         (True, "nothing is at work yet: it needs no scheduler"))
+        self.fake_release({"running": False, "needed": True, "note": "Couldn't start the scheduler: busy"})
+        self.scheduler_record(gone.pid, "h1")
+        ok, words = channel_core.scheduler(self.root, self.env, self.home, wait=0)
+        self.assertFalse(ok)
+        self.assertIn("busy", words)
+        self.assertIn("Stable's live session", channel_core.scheduler(
+            self.root, dict(self.env, SHEPHERDR_SESSION="shepherdr"), self.home, wait=0)[1])
 
     def test_a_callers_core_variable_is_refused(self):
         from shepherdr_task import channel_core

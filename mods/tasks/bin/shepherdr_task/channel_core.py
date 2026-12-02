@@ -19,6 +19,7 @@ the id from that session's core.json.
 import json
 import os
 import subprocess
+import sys
 import time
 
 from . import layout
@@ -157,11 +158,33 @@ def start(root, env=None, home=None, wait=20):
     return f"Started the core of {session} ({cid}) and recorded it."
 
 
-def scheduler(root, env=None, home=None, tries=3):
+
+# the release's shepherdr-task says its code's hash and its store, as the scheduler records them (scheduler.py, automations.py)
+_PROBE = ("import json, sys; sys.path.insert(0, sys.argv[1]); from shepherdr_task import base, scheduler; "
+          "print(json.dumps({'hash': scheduler.script_hash(), 'store': base.STORE}))")
+
+
+def _running(pid):
+    """Whether pid is a running shepherdr-task scheduler (`<python> <shepherdr-task> scheduler`), as fork/sync's
+    scheduler_alive tells."""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return "scheduler" in f.read().decode(errors="replace").split("\0")
+    except OSError:
+        pass
+    r = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+    return r.returncode == 0 and "scheduler" in r.stdout.split()
+
+
+def scheduler(root, env=None, home=None, wait=45, poll=1.0):
     """(ok, words): the channel's scheduler checked, and started when it is needed (`shepherdr-task scheduler --ensure`
-    from the root's commands, in the core's clean environment), only once the core checks out. ok when it runs, or
-    when nothing is at work yet (a fresh channel needs none). Asked again a little later when it couldn't start, as the
-    service's own first round may be starting it at the same moment."""
+    from the root's commands, in the core's clean environment), only once the core checks out. ok when nothing is at
+    work yet (a fresh channel needs none), or once the scheduler's own record (.scheduler.json in the channel's store,
+    written as it starts and again as it re-execs) names a live scheduler running the code of the release current
+    names, as Stable's health asks (fork/sync install.scheduler_line): hc taking the launch isn't enough. wait: how
+    long to wait for it (0: one look, for a caller that mustn't block)."""
     env = os.environ if env is None else env
     ce = clean_env(root, env, home)
     if ce["HC_SESSION"] in layout.STABLE_SESSIONS:
@@ -169,23 +192,42 @@ def scheduler(root, env=None, home=None, tries=3):
     why = problem(root, ce, home)
     if why:
         return False, f"its scheduler wasn't checked: {why}"
-    cli = os.path.join(root, "bin", "shepherdr-task")
-    if not os.path.exists(cli):
-        return False, f"its scheduler wasn't checked: no shepherdr-task in {os.path.dirname(cli)}"
-    note = "no answer"
-    for n in range(tries):
-        if n:
-            time.sleep(2)
+    cli = layout.own_command("shepherdr-task", env=ce)
+    if not cli:
+        return False, f"its scheduler wasn't checked: no shepherdr-task in {os.path.join(root, 'bin')}"
+    try:
+        r = subprocess.run([cli, "scheduler", "--ensure", "--json"], env=ce, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=20)
+        out = json.loads(r.stdout or "{}")
+    except (subprocess.TimeoutExpired, OSError, ValueError) as e:
+        return False, f"its scheduler's check failed ({e.__class__.__name__})"
+    if out.get("needed") is False:
+        return True, "nothing is at work yet: it needs no scheduler"
+    try:
+        p = subprocess.run([sys.executable, "-c", _PROBE, os.path.join(root, "current", "mods", "tasks", "bin")],
+                           env=ce, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+        want = json.loads(p.stdout or "{}")
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        want = {}
+    if not want.get("hash") or not want.get("store"):
+        return False, "its scheduler wasn't checked: the release's shepherdr-task can't say its code's hash"
+    rec_path = os.path.join(want["store"], ".scheduler.json")
+    end = time.monotonic() + wait
+    while True:
         try:
-            r = subprocess.run([cli, "scheduler", "--ensure", "--json"], env=ce, stdin=subprocess.DEVNULL,
-                               capture_output=True, text=True, timeout=60)
-            out = json.loads(r.stdout or "{}")
-        except (subprocess.TimeoutExpired, OSError, ValueError) as e:
-            note = f"its check failed ({e.__class__.__name__})"
-            continue
-        if out.get("running"):
-            return True, "its scheduler is running"
-        if out.get("needed") is False:
-            return True, "nothing is at work yet: it needs no scheduler"
-        note = out.get("note") or (r.stderr or "").strip()[-300:] or note
-    return False, f"its scheduler didn't start: {note}"
+            with open(rec_path) as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            rec = {}
+        rec = rec if isinstance(rec, dict) else {}
+        alive = _running(rec.get("pid"))
+        if alive and rec.get("hash") == want["hash"]:
+            return True, "its scheduler is running the release's code"
+        if time.monotonic() >= end:
+            break
+        time.sleep(poll)
+    if not out.get("running"):
+        return False, f"its scheduler didn't start: {out.get('note') or (r.stderr or '').strip()[-300:] or 'no answer'}"
+    if not alive:
+        return False, "its scheduler isn't running: hc took the launch, but no live scheduler wrote its record"
+    return False, "its scheduler still runs older code than the release's"
