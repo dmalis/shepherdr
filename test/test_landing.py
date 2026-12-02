@@ -877,6 +877,16 @@ class LandedOnItsCardWithShepherdrStopped(Base):
         d = self.task["landing_decision"]
         self.assertEqual((d["answer"], d["by"], d["words"]), ("fix", "person", "-1 off the refund: round it down"))
 
+    def test_handed_up_before_it_stopped_it_still_takes_the_persons_answer(self):
+        """review round 3: its Assistant handed the decision up (shepherdr-task alert), then stopped"""
+        self.must_fix_used()
+        w = self.task["wait"]
+        self.assertEqual(w["id"], self.task["ask"]["id"])
+        w["up"] = {"at": w["first"] + 1, "what": "Merge, follow-up or one fix?", "lead": w["id"]}
+        self.land("follow-up", "The stale comment in the refund rules")
+        d = self.task["landing_decision"]
+        self.assertEqual((d["answer"], d["by"]), ("follow_up", "person"))
+
     def test_merge(self):
         self.must_fix_used()
         self.land("merge", "Merge")

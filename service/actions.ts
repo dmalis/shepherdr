@@ -1020,6 +1020,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       let out: any = null;
       try { out = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't go through." };
+      // a wait handed up before its Shepherdr stopped: taken back now it is answered, only while it is that question
+      if (b.up === true) await task(["alert", "--task", ref, "--settled", "--wait", wait], folder, machine).catch(() => null);
       return { ok: true };
     }
     // dmalis/shepherdr#730: an On hold task's card, One more review round: the person's own round (review-more), as

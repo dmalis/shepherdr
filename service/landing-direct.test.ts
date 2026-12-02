@@ -48,3 +48,12 @@ test("only the card's own answers, words where they are needed; a refusal is sai
     expect(await land({ how: "merge" })).toEqual({ ok: false, error: "That wait on Doc links is over or was replaced: nothing sent." });
   } finally { spy.mockRestore(); }
 });
+
+test("a landing handed up before its Assistant stopped: answered, then its hand-up taken back, only while it is that question", async () => {
+  const { ran, spy } = spawned("{}");
+  try {
+    expect(await land({ how: "merge", up: true })).toEqual({ ok: true });
+  } finally { spy.mockRestore(); }
+  const calls = ran.filter((a) => a[0] === "shepherdr-task").map((a) => a.slice(1, 7));
+  expect(calls).toEqual([["answer", "AGEN-11", "--wait", "bd11aa", "--land", "merge"], ["alert", "--task", "AGEN-11", "--settled", "--wait", "bd11aa"]]);
+});

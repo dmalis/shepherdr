@@ -1345,7 +1345,9 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
 - **A limit decides nothing.** It never drops, closes, moves or sends a message, never starts an agent's turn, and
   never stops an agent (decision 4: Late after only marks a question late and nudges its Assistant once). It raises one stall, as a need with the agent or the
   message as its subject, shown on screen at once. It is display-only: no message is queued for any agent, not even
-  for its next turn. That is how it differs from today's 6, 12 and 24 hour limits, which drop a message
+  for its next turn. The one exception is Late after on a question the Assistant decides (#883): past it, the
+  Assistant that holds the question gets one news line saying it is late, once per question, so it can settle it or
+  hand it up. That line moves, closes and decides nothing either. That is how it differs from today's 6, 12 and 24 hour limits, which drop a message
   (decision 4).
 - **The limits, read from one place:** the kinds file's `stall_limits` (slice 1: every agent state, mark and held
   cause, a number of minutes or an explicit none), read by Python and

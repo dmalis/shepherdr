@@ -632,13 +632,16 @@ const pinsDay = (s: Snapshot, stopped: boolean): Snapshot => ({
 
 // dmalis/shepherdr#799, ?case=landing: SHOP-21's landing decision waits and #shop's Shepherdr isn't running, so it is the
 // person's (#883: past its deadline alone it would stay Shepherdr's, late): its card in #shop's tray carries the choices
-// its Assistant had, each opening the Assistant's chat with that answer drafted
+// its Assistant had, each answering the task's wait itself (#883: never a draft to the stopped Assistant).
+// ?case=landingup: the same decision handed up (shepherdr-task alert) before #shop's Shepherdr stopped: its hand-up card
+// answers it the same way
 export const LANDING_TYPED = { id: 'w-shop21l', q: 'Thumbnails on the product list: review isn’t fully green on 4c1d2e8 (1 finding left: a stale comment). Decide its landing.', choices: ['Merge', 'Merge and file a follow-up', 'One targeted fix'], first: NOW - 12 * min, deadline: NOW - 2 * min, landing: true as const }
-const landingDay = (s: Snapshot): Snapshot => ({
+const landingDay = (s: Snapshot, up = false): Snapshot => ({
   ...s,
   places: s.places.map((p) => (p.id === P.shop ? { ...p, shepherdr: 'stopped' as const } : p)),
   tasks: s.tasks.map((t) => (t.id === 'SHOP-21' ? { ...t, ...PINS['SHOP-21'], report: { msg: LANDING_TYPED.q }, typedAsk: LANDING_TYPED,
-    wait: { id: LANDING_TYPED.id, gen: 1, kind: 'reply', first: LANDING_TYPED.first, deadline: LANDING_TYPED.deadline } } as Task : t)),
+    wait: { id: LANDING_TYPED.id, gen: 1, kind: 'reply', first: LANDING_TYPED.first, deadline: LANDING_TYPED.deadline,
+      ...(up ? { up: { at: NOW - 4 * min, what: 'Thumbnails on the product list: land it as is, with a follow-up, or after one fix?', why: 'One finding is left (a stale comment); its checks pass.', lead: LANDING_TYPED.id, choices: ['Merge', 'Fix the comment first'] } } : {}) } } as Task : t)),
   needs: [...s.needs, { id: 'attention', chat: 'SHOP-21/worker', place: P.shop, task: 'SHOP-21', at: NOW - 6 * min, text: LANDING_TYPED.q, assistantFirst: true as const }],
 })
 
@@ -669,10 +672,10 @@ export const PERSON_ASKS: PersonAsk[] = [
 ]
 const personAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: PERSON_ASKS })
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'landing' | 'insiders' | 'late' | 'latestop' = 'normal'): Snapshot {
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'landing' | 'landingup' | 'insiders' | 'late' | 'latestop' = 'normal'): Snapshot {
   if (mode === 'late' || mode === 'latestop') return lateDay(snapshot('normal'), mode === 'latestop')  // #883
   if (mode === 'insiders') return insidersDay(snapshot('normal'))  // dmalis/shepherdr#848
-  if (mode === 'landing') return landingDay(snapshot('normal'))  // dmalis/shepherdr#799
+  if (mode === 'landing' || mode === 'landingup') return landingDay(snapshot('normal'), mode === 'landingup')  // dmalis/shepherdr#799, #883
   if (mode === 'personask') return personAskDay(snapshot('normal'))  // dmalis/shepherdr#756
   if (mode === 'pins' || mode === 'pinstop') return pinsDay(snapshot('normal'), mode === 'pinstop')
   if (mode === 'asks') return asksDay(snapshot('normal'))

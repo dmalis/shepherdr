@@ -29,7 +29,7 @@
 // `?case=pinstop` the same with #shop's Shepherdr stopped, so all four are yours, one of each kind (dmalis/shepherdr#592:
 // the question tray over the box).
 // `?case=landing` (dmalis/shepherdr#799): SHOP-21's landing decision with #shop's Shepherdr stopped, the person's card in
-// #shop's tray. `?case=late` (#883): SHOP-30's decision late with Shepherdr, a stall and not Needs you; `?case=latestop`
+// #shop's tray, answered straight on its wait (#883); `?case=landingup` the same, handed up first. `?case=late` (#883): SHOP-30's decision late with Shepherdr, a stall and not Needs you; `?case=latestop`
 // the same with #shop's Shepherdr stopped, so it is yours.
 // `?case=saves` (dmalis/shepherdr#599): the warnings line names a save of the person's settings the service couldn't
 // make, and when they were last saved.
@@ -62,7 +62,7 @@ let CASE = caseCookie(port), BUILD = `demo-build-${port}`
 const cookieOf = (req: Request, name: string) => new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(req.headers.get('cookie') ?? '')?.[1]
 /** the days a page can be opened on (?case=…, each its own snapshot in data.ts); any other case (fail, nopics,
  *  slowfiles) shows the normal day and changes only how the demo answers */
-const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'landing', 'insiders', 'late', 'latestop'] as const
+const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'landing', 'landingup', 'insiders', 'late', 'latestop'] as const
 type Mode = (typeof MODES)[number]
 const modeOf = (c: string | undefined): Mode => ((MODES as readonly string[]).includes(c ?? '') ? (c as Mode) : 'normal')
 type Sock = { send(s: string): void; data: { mode: Mode; watch: string[]; app?: string; build?: string } }

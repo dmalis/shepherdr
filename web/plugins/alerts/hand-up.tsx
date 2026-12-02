@@ -14,6 +14,8 @@ import { useSyncExternalStore } from 'react'
 import { act, attempt, go } from '@client/kernel.ts'
 import { HOLD_MAX, shortError } from '@client/pending.ts'
 import { replyToTask } from '@plugins/chat/slide.tsx'
+import { LandingAnswer } from '@plugins/chat/landing-answer.tsx'
+import { assistantDown } from '@shared/open-questions.ts'
 import { ActBtn, ActError, useCardActs, type CardActs } from '@client/ui.tsx'
 import { attentionOf, leadOf, type Action } from '@shared/attention.ts'
 import { tierLabel } from '@shared/needs-words.ts'
@@ -188,6 +190,18 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
   // the pick shown: the service's answer, else this page's on its way
   const shown = got?.choice ?? mine?.choice
   const pick = (c: string) => () => send({ lead: u.lead, what: u.what, asked: u.at, choice: c, task: t.id, tasks: a.tasks?.length ? a.tasks : [t.id], ...(chat && !u.acts?.[c] ? { chat } : {}) })
+  // #883 (VISION promise 6): this task's landing decision, handed up and then its Shepherdr stopped: answered straight on
+  // its wait (answer --land), as its typed ask's card does, never as words to the stopped Shepherdr's chat
+  const land = !got && !mine && t.typedAsk?.landing && t.typedAsk.id === u.lead && t.typedAsk.choices?.length && assistantDown(snap, a.place) ? t.typedAsk : null
+  if (land) {
+    return (
+      <div className="card" data-card={`handup:${u.lead}`} data-ask="">
+        <span className="t">{tierLabel('person', u.what)}</span>
+        {u.why && <span>{u.why}</span>}
+        <LandingAnswer snap={snap} task={t.id} wait={u.lead} choices={land.choices!} up />
+      </div>
+    )
+  }
   // as a question's card (web/plugins/chat/cards.tsx): its answers as chips, then a way to say more in chat
   return (
     <div className="card" data-card={`handup:${u.lead}`} data-ask="">

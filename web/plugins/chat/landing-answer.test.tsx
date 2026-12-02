@@ -89,3 +89,42 @@ test("the tray's typed answer gives a landing its card, with its wait (tray.tsx)
   expect(src).toContain("import { LandingAnswer, landingPlace } from './landing-answer.tsx'")
   expect(src).toContain('if (q.typed?.landing && picks?.length && landingPlace(snap, q.tasks[0])) return <LandingAnswer snap={snap} task={q.tasks[0]} wait={q.typed.id} choices={picks} />')
 })
+
+// review round 3: the tray's own routing (tray.tsx Answer, with the real cards it is given), so a question that reaches
+// the person some other way (a hand-up made before its Assistant stopped) can't route around the direct answer
+const { Answer } = await import('./tray.tsx')
+const { QuestionCard } = await import('./cards.tsx')
+const { HandUpCard, handUpOf } = await import('@plugins/alerts/hand-up.tsx')
+const opened = (s: Snapshot) => {
+  const q = allQuestions(s, T0 + 600_000)
+  expect(q).toHaveLength(1)
+  return renderToStaticMarkup(<Answer snap={s} q={q[0]} thread={{ chat: 'agen/assistant', place: 'agen' } as never} parts={{ QuestionCard, HandUpCard, handUpOf }} />)
+}
+const direct = (html: string) => [...html.matchAll(/data-land="bd11aa ([^"]*)"/g)].map((m) => m[1])
+
+test("#883 round 3: the tray opens a stopped Assistant's landing decision on its direct answer, typed or handed up", () => {
+  // its typed ask, the person's because no Shepherdr runs
+  const typed = opened(snap(task(), 'stopped'))
+  expect(direct(typed)).toEqual(CHOICES)
+  expect(typed).toContain('Your pick goes straight to Doc links.')
+  // handed up (shepherdr-task alert) before its Assistant stopped: its hand-up card, answered the same way
+  const t = task()
+  ;(t as any).wait = { ...(t as any).wait, up: { at: T0 + 1000, what: 'Doc links: merge, follow-up or one fix?', lead: 'bd11aa', choices: ['Merge it', 'Fix first'] } }
+  const up = opened(snap(t, 'stopped'))
+  expect(up).toContain('data-card="handup:bd11aa"')
+  expect(direct(up)).toEqual(CHOICES)
+  expect(up).toContain('Your pick goes straight to Doc links.')
+  expect(up).not.toContain('Fix first')
+  // with its Assistant running the hand-up card is as before: its own choices, sent to Shepherdr
+  const running = opened(snap(t))
+  expect(direct(running)).toEqual([])
+  expect(running).toContain('Fix first')
+})
+
+test("#883 round 3: a handed-up landing answered on its card takes the hand-up back (up)", async () => {
+  const sent: unknown[] = []
+  const was = globalThis.fetch
+  globalThis.fetch = (async (_url: string, init: RequestInit) => (sent.push(JSON.parse(String(init.body))), new Response('{"ok":true}'))) as typeof fetch
+  try { expect(await landRun({ id: 'AGEN-11' }, 'bd11aa', 'merge', undefined, true)()).toBeNull() } finally { globalThis.fetch = was }
+  expect(sent).toEqual([{ type: 'task-land', chat: 'AGEN-11/worker', wait: 'bd11aa', how: 'merge', up: true }])
+})

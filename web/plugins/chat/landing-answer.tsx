@@ -36,10 +36,10 @@ export function landingPlace(snap: Snapshot, task: string | undefined) {
 
 /** the landing's choices as chips: answered straight on the task's wait while its Shepherdr isn't running, else each
  *  opens its space's Shepherdr chat with that answer drafted */
-export function LandingAnswer({ snap, task, wait, choices }: { snap: Snapshot; task: string | undefined; wait: string; choices: string[] }) {
+export function LandingAnswer({ snap, task, wait, choices, up }: { snap: Snapshot; task: string | undefined; wait: string; choices: string[]; up?: true }) {
   const at = landingPlace(snap, task)
   if (!at || !choices.length) return null
-  if (assistantDown(snap, at.p.id)) return <LandDirect t={at.t} wait={wait} choices={choices} />
+  if (assistantDown(snap, at.p.id)) return <LandDirect t={at.t} wait={wait} choices={choices} up={up} />
   const { t, p } = at, chat = p.chat
   return (
     <>
@@ -63,17 +63,24 @@ export function LandingAnswer({ snap, task, wait, choices }: { snap: Snapshot; t
   )
 }
 
-/** the person's own landing answer, straight to the task's wait (the service's task-land) */
-export const landRun = (t: Pick<Task, 'id'>, wait: string, how: string, words?: string) => () =>
-  attempt({ type: 'task-land', chat: `${t.id}/worker`, wait, how, ...(words ? { words } : {}) })
+/** the person's own landing answer, straight to the task's wait (the service's task-land); up: that wait was handed
+ *  up, so the service takes the hand-up back once it is answered */
+export const landRun = (t: Pick<Task, 'id'>, wait: string, how: string, words?: string, up?: true) => () =>
+  attempt({ type: 'task-land', chat: `${t.id}/worker`, wait, how, ...(words ? { words } : {}), ...(up ? { up } : {}) })
 
-function LandDirect({ t, wait, choices }: { t: Task; wait: string; choices: string[] }) {
+function LandDirect({ t, wait, choices, up }: { t: Task; wait: string; choices: string[]; up?: true }) {
   const acts = useCardActs(`landing:${wait}`, wait)
   const [open, setOpen] = useState<string | null>(null)
   const [words, setWords] = useState('')
   const busy = waiting(acts.now)
   const which = open ? LANDING_HOW[open] : undefined
-  const send = () => landRun(t, wait, which!.how, words.trim())
+  const send = () => landRun(t, wait, which!.how, words.trim(), up)
+  // Cancel and Escape: back to the choices, focus on the one opened (as a menu's Escape returns to its button)
+  const cancel = () => {
+    const c = open
+    setOpen(null)
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-land="${CSS.escape(`${wait} ${c ?? ''}`)}"]`)?.focus())
+  }
   return (
     <>
       <p className="qtray-s">{`Your pick goes straight to ${t.name}.`}</p>
@@ -81,9 +88,9 @@ function LandDirect({ t, wait, choices }: { t: Task; wait: string; choices: stri
         <div className="chips">
           {choices.filter((c) => LANDING_HOW[c]).map((c, i) =>
             LANDING_HOW[c].words ? (
-              <button key={c} type="button" className="chip" disabled={busy} onClick={() => (setOpen(c), setWords(''))}>{c}</button>
+              <button key={c} type="button" className="chip" data-land={`${wait} ${c}`} disabled={busy} onClick={() => (setOpen(c), setWords(''))}>{c}</button>
             ) : (
-              <ActBtn key={c} acts={acts} id={`c${i}`} chip busy="Sending…" run={landRun(t, wait, LANDING_HOW[c].how)}>{c}</ActBtn>
+              <ActBtn key={c} acts={acts} id={`c${i}`} chip busy="Sending…" data-land={`${wait} ${c}`} run={landRun(t, wait, LANDING_HOW[c].how, undefined, up)}>{c}</ActBtn>
             ),
           )}
         </div>
@@ -102,14 +109,15 @@ function LandDirect({ t, wait, choices }: { t: Task; wait: string; choices: stri
             value={words}
             onChange={(e) => setWords(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') return setOpen(null)
+              // its own: the tray's row (tray.tsx) folds on an Escape that reaches it
+              if (e.key === 'Escape') return void (e.stopPropagation(), cancel())
               if (e.key !== 'Enter' || e.nativeEvent.isComposing || !words.trim() || busy) return
               e.preventDefault()
               void press(acts.card, acts.at, 'send', send())
             }}
           />
           <div className="acts">
-            <Btn disabled={busy} onClick={() => setOpen(null)}>Cancel</Btn>
+            <Btn disabled={busy} onClick={cancel}>Cancel</Btn>
             <ActBtn acts={acts} id="send" kind="pri" busy="Sending…" disabled={!words.trim()} run={send()}>{open}</ActBtn>
           </div>
         </div>

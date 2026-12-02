@@ -141,8 +141,8 @@ function Row({ snap, q, named, open, toggle }: { snap: Snapshot; q: OpenQuestion
   )
 }
 
-/** the opened question's way to answer it, under its whole words (the row's) */
-function Answer({ snap, q, thread, parts }: { snap: Snapshot; q: OpenQuestion; thread: Thread; parts: TrayParts }) {
+/** the opened question's way to answer it, under its whole words (the row's): which card answers it (exported for its routing test) */
+export function Answer({ snap, q, thread, parts }: { snap: Snapshot; q: OpenQuestion; thread: Thread; parts: TrayParts }) {
   const { QuestionCard } = parts
   const c = q.question
   // scrolled into the tray's view when it opens (its row kept in view), so its answers are in reach in a short tray;
