@@ -25,8 +25,9 @@
 // one overdue wait of each kind under them (dmalis/shepherdr#597, data.ts STALL_WAITS).
 // `?case=law` (dmalis/shepherdr#617): Shepherdr may add 2 rounds everywhere and none in shop; SHOP-21's review decision at
 // that cap is yours, with Shepherdr's recommendation, and SHOP-25's agent asks to turn its Final check off.
-// `?case=pins` has four questions waiting on you in #shop at once, one of each kind; `?case=pinstop` the same with #shop's
-// Shepherdr stopped (dmalis/shepherdr#592: the question tray over the box).
+// `?case=pins` has three questions waiting on you in #shop at once, and SHOP-21's typed ask late with Shepherdr (#883);
+// `?case=pinstop` the same with #shop's Shepherdr stopped, so all four are yours, one of each kind (dmalis/shepherdr#592:
+// the question tray over the box).
 // `?case=landing` (dmalis/shepherdr#799): SHOP-21's landing decision with #shop's Shepherdr stopped, the person's card in
 // #shop's tray. `?case=late` (#883): SHOP-30's decision late with Shepherdr, a stall and not Needs you; `?case=latestop`
 // the same with #shop's Shepherdr stopped, so it is yours.
