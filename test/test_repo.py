@@ -2,12 +2,17 @@
 app, the shared core is plain JavaScript, every web plugin has its page, the one Herdr mod parses, the version is the
 same everywhere it's stated, and every shell script parses."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import contextlib
+import io
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
+import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 J = lambda *p: os.path.join(ROOT, *p)
@@ -622,6 +627,367 @@ class TestsOnAThrowawayHome(unittest.TestCase):
         # this repo's own files are fine, wherever its worktree lives
         open(J("README.md")).close()
         subprocess.run(["true"], check=True)
+
+
+class ATestsCoreNeverTakesALiveName(unittest.TestCase):
+    """dmalis/shepherdr#899: a core a test starts lives in the run's own runtime folder, never the real one under a live
+    session's name (a leaked one held the live Insiders session's socket and blocked its first install)."""
+
+    @staticmethod
+    def core_script(d):
+        """A script named herdr-core that runs until it is told to stop (a process answers to its script's name)."""
+        core = os.path.join(d, "herdr-core")
+        with open(core, "w") as f:
+            f.write("#!/bin/sh\ntrap 'exit 0' TERM\nwhile :; do sleep 0.2; done\n")
+        os.chmod(core, 0o755)
+        return core
+
+    class Orphan:
+        """A process this test didn't start as its child (it was reparented), as another run's core is."""
+
+        def __init__(self, pid):
+            self.pid = pid
+
+        def poll(self):
+            return None if os.path.exists(f"/proc/{self.pid}") else 0
+
+        def kill(self):
+            try:
+                os.kill(self.pid, 9)
+            except OSError:
+                pass
+
+        def wait(self, timeout=None):
+            for _ in range(100):
+                if self.poll() is not None:
+                    break
+                time.sleep(0.05)
+
+    def fake_core(self, session, runtime=None, home=None, child=True):
+        """A process named herdr-core, started the way a leak starts one: out of a test's sight (a shell the test
+        runs, which execs it), HOME throwaway, HC_SESSION the live name, no runtime folder of its own. child=False:
+        started in the background of a shell that then ends, so it is no child of this test's process."""
+        import tempfile
+        d = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(shutil.rmtree, d, True)
+        core = self.core_script(d)
+        env = {"PATH": os.environ["PATH"], "HOME": home or os.environ["HOME"], "HC_SESSION": session}
+        if runtime:
+            env["XDG_RUNTIME_DIR"] = runtime
+        if not child:
+            r = subprocess.run(["sh", "-c", f'"{core}" >/dev/null 2>&1 </dev/null & echo $!'], env=env, capture_output=True, text=True)
+            p = self.Orphan(int(r.stdout.strip()))
+        else:
+            p = subprocess.Popen(["sh", "-c", f'exec "{core}"'], env=env)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        for _ in range(100):   # until it is the process the guard looks for
+            try:
+                with open(f"/proc/{p.pid}/comm") as f:
+                    if f.read().strip() == "herdr-core":
+                        break
+            except OSError:
+                pass
+            time.sleep(0.02)
+        return p
+
+    def test_the_live_sessions_are_one_list(self):
+        sys_path = os.path.join(ROOT, "mods", "tasks", "bin")
+        import sys
+        sys.path.insert(0, sys_path)
+        from shepherdr_task import layout
+        import throwaway
+        live = set(layout.STABLE_SESSIONS) | {c["session"] for c in layout.CHANNELS.values()}
+        self.assertIn("shepherdr-insiders", live)
+        self.assertEqual(set(home_guard.LIVE_SESSIONS), live)
+        self.assertIs(home_guard.LIVE_SESSIONS, throwaway.LIVE_SESSIONS)
+        self.assertEqual(set(throwaway.LIVE_SESSIONS), live)
+
+    def test_the_run_has_a_runtime_folder_of_its_own(self):
+        run = os.environ.get("XDG_RUNTIME_DIR")
+        self.assertTrue(run and os.path.isdir(run), run)
+        self.assertNotEqual(os.path.realpath(run), os.path.realpath(home_guard.REAL_RUNTIME))
+        self.assertFalse(home_guard.in_real_runtime(run))
+        self.assertTrue(home_guard.in_real_runtime(home_guard.REAL_RUNTIME))
+        # a socket of the longest herdr-core name fits in it
+        self.assertLessEqual(len(os.fsencode(run)) + 1 + 52, 103)
+
+    def harmless_hc(self):
+        """A script named hc that does nothing, in the run's own folder, standing where the real hc would: if the guard
+        failed to refuse the call, this test would run nothing (never a real hc, which would start a core)."""
+        d = os.path.join(os.environ["TMPDIR"], "harmless")
+        os.makedirs(d, exist_ok=True)
+        self.addCleanup(shutil.rmtree, d, True)
+        for name in ("hc", "herdr-core"):
+            with open(os.path.join(d, name), "w") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            os.chmod(os.path.join(d, name), 0o755)
+        return d
+
+    def socket_core(self, runtime, session, obeys=True):
+        """A process listening on <runtime>/herdr-core/<session>.sock as a core does. It ends when the fake hc on PATH
+        is told `server stop` with that runtime folder and session (obeys), else the stop does nothing."""
+        import sys
+        script = os.path.join(self.bin, "listen.py")
+        if not os.path.exists(script):
+            with open(script, "w") as f:
+                f.write("import os, socket, sys, time\np = sys.argv[1]\nos.makedirs(os.path.dirname(p), exist_ok=True)\n"
+                        "s = socket.socket(socket.AF_UNIX)\ns.bind(p)\ns.listen(5)\n"
+                        "open(p[:-5] + '.pid', 'w').write(str(os.getpid()))\nwhile True:\n    s.accept()[0].close()\n")
+        path = os.path.join(runtime, "herdr-core", f"{session}.sock")
+        for leftover in (path, path[:-5] + ".pid", path[:-5] + ".obey"):   # an earlier stand-in's
+            if os.path.exists(leftover):
+                os.unlink(leftover)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        p = subprocess.Popen([sys.executable, "-I", script, path])
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        for _ in range(200):
+            if os.path.exists(path[:-5] + ".pid"):
+                break
+            time.sleep(0.02)
+        else:
+            self.fail("the stand-in core did not start")
+        self.obeys[path] = obeys
+        return p, path
+
+    def fake_hc(self):
+        """A script named hc first on PATH: it logs `session runtime args`, and ends the stand-in core of that runtime
+        folder and session when told to (a real core stops itself on `server stop`)."""
+        import tempfile
+        self.bin = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(shutil.rmtree, self.bin, True)
+        self.log = os.path.join(self.bin, "log")
+        self.obeys = {}
+        with open(os.path.join(self.bin, "hc"), "w") as f:
+            f.write(f'#!/bin/sh\necho "$HC_SESSION $XDG_RUNTIME_DIR $* socket=${{HC_SOCKET-unset}}" >> {self.log}\n'
+                    f'[ -e "{self.bin}/refuse" ] && {{ cat "{self.bin}/refuse" >&2; exit 77; }}\n'
+                    f'[ -e "$XDG_RUNTIME_DIR/herdr-core/$HC_SESSION.obey" ] && kill "$(cat "$XDG_RUNTIME_DIR/herdr-core/$HC_SESSION.pid")"\n'
+                    "exit 0\n")
+        os.chmod(os.path.join(self.bin, "hc"), 0o755)
+        patch = mock.patch.dict(os.environ, {"PATH": f"{self.bin}:{os.environ['PATH']}"})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def an_obedient(self, runtime, session):
+        p, path = self.socket_core(runtime, session)
+        open(path[:-5] + ".obey", "w").close()
+        return p, path
+
+    def end_a_run_with_a_core_left(self, nested, obeys=True, refuse=None, link=False, silent=False):
+        """end_run on a run whose runtime folder is inside its own folder (the fallback) or beside it, with a core a
+        test left in it and another elsewhere. -> what was seen at the stop, what end_run said, whether it exited."""
+        import tempfile
+        self.fake_hc()
+        base = home_guard.SHARED_TMP or "/tmp"
+        run = tempfile.mkdtemp(prefix="rn", dir=base)
+        shared = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        for d in (run, shared):
+            self.addCleanup(shutil.rmtree, d, True)
+        mine = os.path.join(run, "rt") if nested else home_guard.short_runtime(run)
+        if nested:
+            os.mkdir(mine)
+        self.addCleanup(shutil.rmtree, mine, True)
+        left, path = (self.an_obedient if obeys else self.socket_core)(mine, "th123x1")
+        elsewhere, there = self.an_obedient(os.environ["XDG_RUNTIME_DIR"], "th123x2")   # beside the run's folder: not its core
+        if refuse:
+            with open(os.path.join(self.bin, "refuse"), "w") as f:
+                f.write(refuse)
+        if link:   # a socket of the run's folder that is a link to the other folder's core
+            os.symlink(there, os.path.join(mine, "herdr-core", "evil.sock"))
+        order, exits = [], []
+        real_stop = home_guard.stop_run_cores
+
+        def stopping(runtime):   # what exists when the cores are stopped: both folders, still
+            order.append((os.path.exists(run), os.path.exists(mine)))
+            return real_stop(runtime)
+
+        class Silent:   # a socket that can't be probed: it times out
+            def __init__(self, *a, **k):
+                pass
+
+            def settimeout(self, t):
+                pass
+
+            def connect(self, path):
+                raise socket.timeout("timed out")
+
+            def close(self):
+                pass
+        with mock.patch.object(home_guard, "stop_run_cores", stopping), mock.patch.object(home_guard, "STOP_WAIT", 0.5), \
+                mock.patch.dict(os.environ, {"HC_SOCKET": "/nonexistent/hc.sock"}), \
+                mock.patch.object(home_guard.socket, "socket", Silent if silent else home_guard.socket.socket), \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            home_guard.end_run(run, shared, set(), os.getpid(), exit=exits.append, runtime=mine)
+        self.assertEqual(order, [(True, True)])
+        self.assertFalse(os.path.exists(run))
+        self.assertFalse(os.path.exists(mine))
+        self.assertIsNone(elsewhere.poll())      # the other folder's core was never asked
+        with open(self.log) as f:
+            self.logged = f.read().splitlines()
+        return left, path, said.getvalue(), exits
+
+    def test_a_core_left_in_the_runs_runtime_folder_is_stopped_through_its_socket_before_the_folders_go(self):
+        for nested in (True, False):
+            with self.subTest(nested=nested):
+                left, path, said, exits = self.end_a_run_with_a_core_left(nested)
+                # asked once, through that folder and session, and HC_SOCKET (set in this process) did not reach it
+                self.assertEqual(self.logged, [f"th123x1 {os.path.dirname(os.path.dirname(path))} server stop socket=unset"])
+                self.assertIsNotNone(left.wait(timeout=10))
+                self.assertIn("stopped at the run's end", said)
+                self.assertEqual(exits, [])
+
+    def test_a_socket_that_does_not_answer_the_stop_is_reported_and_fails_the_run_but_nothing_is_killed(self):
+        for nested in (True, False):
+            with self.subTest(nested=nested):
+                left, path, said, exits = self.end_a_run_with_a_core_left(nested, obeys=False)
+                self.assertIn(f"still there after its stop: {path}", said)
+                self.assertEqual(exits, [1])
+                self.assertIsNone(left.poll())   # no signal by pid: it runs on
+
+    def test_a_link_in_the_runs_socket_folder_is_not_followed_but_reported(self):
+        for nested in (True, False):
+            with self.subTest(nested=nested):
+                left, path, said, exits = self.end_a_run_with_a_core_left(nested, link=True)
+                self.assertEqual(len(self.logged), 1)               # th123x1 only: never evil, never the other folder's core
+                self.assertIn("evil.sock (a link or an unreadable folder, not followed)", said)
+                self.assertEqual(exits, [1])
+
+    def test_a_socket_that_cannot_be_probed_is_a_leftover_never_skipped(self):
+        for nested in (True, False):
+            with self.subTest(nested=nested):
+                left, path, said, exits = self.end_a_run_with_a_core_left(nested, silent=True)
+                self.assertIn(f"still there after its stop: {path}", said)
+                self.assertEqual(exits, [1])
+
+    def test_only_a_socket_plainly_gone_is_gone(self):
+        for error, gone in ((FileNotFoundError, True), (ConnectionRefusedError, True), (socket.timeout, False),
+                            (PermissionError, False), (OSError, False)):
+            class Fake:
+                def __init__(self, *a, **k):
+                    pass
+
+                def settimeout(self, t):
+                    pass
+
+                def connect(self, path):
+                    raise error("x")
+
+                def close(self):
+                    pass
+            with self.subTest(error=error.__name__), mock.patch.object(home_guard.socket, "socket", Fake):
+                self.assertEqual(home_guard.present("/any"), not gone)
+
+    def test_a_stop_the_guard_refuses_is_a_leftover_with_the_guards_words(self):
+        for nested in (True, False):
+            with self.subTest(nested=nested):
+                left, path, said, exits = self.end_a_run_with_a_core_left(
+                    nested, refuse="shepherdr-task: server stop on the protected session is refused")
+                self.assertIn(f"{path} (shepherdr-task: server stop on the protected session is refused)", said)
+                self.assertEqual(exits, [1])
+                self.assertIsNone(left.poll())
+
+    def test_nothing_in_the_guard_ends_a_process_by_its_pid(self):
+        with open(os.path.join(ROOT, "test", "home_guard.py")) as f:
+            code = f.read()
+        self.assertNotRegex(code, r"SIGTERM|SIGKILL|os\.killpg|os\.kill\([^)]*,\s*(?!0\))[^)\s]")
+
+    def test_the_real_runtime_folder_is_never_asked_to_stop(self):
+        self.fake_hc()
+        self.assertEqual(home_guard.stop_run_cores(home_guard.REAL_RUNTIME), ([], [], {}))
+        self.assertFalse(os.path.exists(self.log))
+
+    def test_a_killed_runs_runtime_folder_goes_with_the_next_run_but_a_live_ones_stays(self):
+        import tempfile
+        d = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(shutil.rmtree, d, True)
+        done = subprocess.Popen(["true"])
+        done.wait()
+        dead, live, other = (os.path.join(d, n) for n in (f"rt{done.pid}-abcdefgh", f"rt{os.getpid()}-abcdefgh", "rt-notarun"))
+        for p in (dead, live, other):
+            os.mkdir(p)
+            os.utime(p, (0, 0))
+        self.assertEqual(home_guard.clean_stale_runs(d, os.getpid() + 1), [os.path.basename(dead)])
+        self.assertEqual(sorted(os.listdir(d)), sorted([os.path.basename(live), os.path.basename(other)]))
+
+    def test_a_core_started_in_the_real_runtime_folder_under_a_live_name_fails_at_once(self):
+        d = self.harmless_hc()
+        base = {"HOME": os.environ["HOME"], "PATH": os.environ["PATH"]}
+        # a script in the run's folder counts as a fake; here it stands for the real one
+        with mock.patch.object(home_guard, "_program_is_a_fake", return_value=False):
+            for session in ("shepherdr", "shepherdr-insiders", "default"):
+                for env in (dict(base, HC_SESSION=session),                                              # no runtime folder: the real one
+                            dict(base, HC_SESSION=session, XDG_RUNTIME_DIR=home_guard.REAL_RUNTIME)):    # named, and the same
+                    with self.subTest(session=session, env=sorted(env)):
+                        with self.assertRaises(home_guard.RealCore):
+                            subprocess.Popen([os.path.join(d, "hc"), "server", "start"], env=env)
+            with self.assertRaises(home_guard.RealCore):
+                subprocess.Popen([os.path.join(d, "herdr-core"), "serve"], env=dict(base, HC_SESSION="shepherdr-insiders"))
+            with self.assertRaises(home_guard.RealCore):   # no HC_SESSION: hc's default session, the Herdr app's
+                subprocess.Popen([os.path.join(d, "hc"), "ls"], env=base)
+
+    def test_a_core_in_a_runtime_folder_of_its_own_or_under_a_throwaway_name_is_fine(self):
+        base = {"HOME": os.environ["HOME"], "PATH": os.environ["PATH"]}
+        which = os.path.join(self.harmless_hc(), "hc")
+        for env in (dict(base, HC_SESSION="shepherdr-insiders", XDG_RUNTIME_DIR=os.environ["XDG_RUNTIME_DIR"]),
+                    dict(base, HC_SESSION="th123x1"), dict(base, HC_SESSION="th123x1", XDG_RUNTIME_DIR=home_guard.REAL_RUNTIME)):
+            with self.subTest(env=env):
+                # hc itself would start a core: the guard looks at the call, so this is only checked, never run
+                home_guard._core_call((which, [which, "server", "start"], None, env))
+        # a fake (a script in the run's own folder) starts no core, even for a live name and the real runtime folder
+        subprocess.run([which, "server", "start"], env=dict(base, HC_SESSION="shepherdr-insiders"), check=True)
+
+    def test_the_leaked_core_is_found_and_named(self):
+        if not os.path.isdir("/proc"):
+            self.skipTest("needs /proc")
+        before = home_guard.pids()
+        p = self.fake_core("shepherdr-insiders")
+        found = home_guard.leaked_cores(before)
+        self.assertEqual([(c["pid"], c["session"], c["home"]) for c in found],
+                         [(p.pid, "shepherdr-insiders", os.environ["HOME"])])
+
+    def test_cores_that_are_not_a_leak_are_left_alone(self):
+        if not os.path.isdir("/proc"):
+            self.skipTest("needs /proc")
+        before = home_guard.pids()
+        own = self.fake_core("shepherdr-insiders", runtime=os.environ["XDG_RUNTIME_DIR"])      # the run's own folder
+        throwaway = self.fake_core("th123x1")                                                  # a throwaway name
+        live = self.fake_core("shepherdr-insiders", home="/gone/live-home")                    # the live one, restarted
+        # another test run's leak, beside this one: its HOME is in its own folder, and it is no child of this run
+        other = self.fake_core("shepherdr-insiders", home="/gone/other-runs-home", child=False)
+        with mock.patch.object(home_guard, "REAL", "/gone/live-home"):
+            self.assertEqual(home_guard.leaked_cores(before), [])
+        for p in (own, throwaway, live, other):
+            self.assertIsNone(p.poll())
+
+    def test_a_test_that_leaks_a_core_fails_and_the_core_is_named(self):
+        if not os.path.isdir("/proc"):
+            self.skipTest("needs /proc")
+        import sys
+        import tempfile
+        d = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(shutil.rmtree, d, True)
+        core = self.core_script(d)
+        pidfile = os.path.join(d, "pid")
+        with open(os.path.join(d, "test_leaky.py"), "w") as f:
+            f.write(f"import home_guard\nimport os, subprocess, unittest\n\n\nclass Leaky(unittest.TestCase):\n"
+                    f"    def test_leaks(self):\n"
+                    f"        p = subprocess.Popen(['sh', '-c', 'echo $$ > {pidfile}; exec {core}'],\n"
+                    f"                             env={{'PATH': os.environ['PATH'], 'HOME': os.environ['HOME'], "
+                    f"'HC_SESSION': 'shepherdr-insiders'}},\n"
+                    f"                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                    f"        import time; time.sleep(0.5)\n\n    def test_clean(self):\n        pass\n\n\n"
+                    f"if __name__ == '__main__':\n    unittest.main()\n")
+        r = subprocess.run([sys.executable, "-I", "-c",
+                            f"import sys; sys.path[:0] = [{os.path.join(ROOT, 'test')!r}, {d!r}]; import unittest; "
+                            f"unittest.main(module='test_leaky', argv=['x', '-v'])"],
+                           env=dict(os.environ), capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stderr, r"test_leaks .*ERROR")
+        self.assertRegex(r.stderr, r"test_clean .*ok")        # only the case that leaked fails
+        self.assertIn("live session shepherdr-insiders", r.stderr)
+        with open(pidfile) as f:
+            pid = int(f.read())
+        os.kill(pid, 9)    # the test's own clean-up: the guard names the core, it never ends it by pid
+        self.assertIn(f"pid {pid}", r.stderr)
 
 
 class OneWaitEverywhere(unittest.TestCase):

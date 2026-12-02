@@ -42,7 +42,9 @@ SHARED = {".claude/settings.json": '{"hooks": {"Stop": [{"command": "stable-hook
 
 def env_for(home, **more):
     keep = {k: v for k, v in os.environ.items() if not k.startswith(("SHEPHERDR_", "HC_", "HERDR_", "XDG_", "CLAUDECODE"))}
-    return {**keep, **more}
+    # the run's own runtime folder (test/home_guard.py), kept: with none, a herdr-core call falls back to the real one
+    # (dmalis/shepherdr#899)
+    return {**keep, "XDG_RUNTIME_DIR": os.environ["XDG_RUNTIME_DIR"], **more}
 
 
 def run(home, *args, ok=True, env=None):
@@ -86,6 +88,17 @@ def snapshot(home):
         with open(os.path.join(home, rel)) as f:
             out[rel] = f.read()
     return out
+
+
+class TheInstallerRunsInTheTestsOwnRuntimeFolder(unittest.TestCase):
+    def test_the_installers_environment_names_the_runs_own_runtime_folder(self):
+        """dmalis/shepherdr#899: without XDG_RUNTIME_DIR the installer's herdr-core calls fall back to the real runtime
+        folder (/run/user/<uid>), where a core under `shepherdr-insiders` held the live Insiders session's name. The
+        person's other XDG folders stay out; the runtime folder is the run's own (test/home_guard.py)."""
+        e = env_for("/home-of-no-one")
+        self.assertEqual(e["XDG_RUNTIME_DIR"], os.environ["XDG_RUNTIME_DIR"])
+        self.assertFalse(home_guard.in_real_runtime(e["XDG_RUNTIME_DIR"]))
+        self.assertEqual({k for k in e if k.startswith("XDG_")}, {"XDG_RUNTIME_DIR"})
 
 
 class Home(unittest.TestCase):

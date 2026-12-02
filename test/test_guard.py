@@ -6,6 +6,8 @@ These run the guard's stand-ins with fake commands behind them; RealCore (opt-in
 on PATH) replays the same two calls inside a real throwaway core standing in for the live one."""
 import home_guard  # noqa: F401  (first: a throwaway HOME, the agent's own terminal dropped)
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -14,6 +16,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
@@ -586,7 +589,9 @@ class RealCore(unittest.TestCase):
         self.live, self.try_ = f"shep323live{n}", f"shep323try{n}"
         # a clean environment: the throwaway HOME, no terminal of the real core
         # (and no guard folder of the terminal this runs in on PATH)
-        self.env = {"HOME": os.environ["HOME"], "PATH": unguarded(os.environ["PATH"]), "TERM": "xterm"}
+        # and the run's own runtime folder: without one a core's socket lands in the real one (dmalis/shepherdr#899)
+        self.env = {"HOME": os.environ["HOME"], "PATH": unguarded(os.environ["PATH"]), "TERM": "xterm",
+                    "XDG_RUNTIME_DIR": os.environ["XDG_RUNTIME_DIR"]}
         for s in (self.live, self.try_):
             self.addCleanup(self.hc, s, "server", "stop")
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -683,6 +688,33 @@ echo done >> {out}
                 break
             time.sleep(0.2)
         self.assertNotEqual(self.status(self.live).get("pid"), self.pid)
+
+
+@unittest.skipUnless(HC and os.environ.get("SHEPHERDR_REAL_CORE") == "1", "a real herdr-core: SHEPHERDR_REAL_CORE=1")
+class EndRunStopsARealCore(unittest.TestCase):
+    """dmalis/shepherdr#899: a real throwaway core a test left in the run's own runtime folder is stopped through its
+    socket by home_guard.end_run, before the folders go, never by its pid."""
+
+    def test_a_core_left_in_the_runs_runtime_folder_is_stopped_through_its_socket(self):
+        run = tempfile.mkdtemp(prefix="rn", dir=home_guard.SHARED_TMP or "/tmp")
+        shared = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(shutil.rmtree, run, True)
+        self.addCleanup(shutil.rmtree, shared, True)
+        rt = home_guard.short_runtime(run)
+        self.addCleanup(shutil.rmtree, rt, True)
+        session = f"shep899end{os.getpid()}"
+        env = {"HOME": os.environ["HOME"], "PATH": unguarded(os.environ["PATH"]), "TERM": "xterm",
+               "XDG_RUNTIME_DIR": rt, "HC_SESSION": session}
+        run_hc = lambda *a: subprocess.run([HC, *a], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        self.addCleanup(run_hc, "server", "stop")
+        self.assertEqual(run_hc("server", "start").returncode, 0)
+        sock = os.path.join(rt, "herdr-core", f"{session}.sock")
+        self.assertTrue(home_guard.present(sock))
+        with mock.patch.dict(os.environ, {"PATH": env["PATH"]}), contextlib.redirect_stderr(io.StringIO()) as said:
+            home_guard.end_run(run, shared, set(), os.getpid(), exit=lambda c: self.fail(f"exit {c}"), runtime=rt)
+        self.assertIn("stopped at the run's end", said.getvalue())
+        self.assertFalse(os.path.exists(rt))
+        self.assertFalse(home_guard.present(sock))
 
 
 if __name__ == "__main__":

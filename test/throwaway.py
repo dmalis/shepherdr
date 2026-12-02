@@ -33,8 +33,8 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MARK = "SHEPHERDR_THROWAWAY"
-# the sessions that are never a throwaway's: Shepherdr's and the Herdr app's
-LIVE_SESSIONS = ("shepherdr", "default")
+# the sessions that are never a throwaway's: layout.py's list, the one home_guard.py reads too (live_sessions.py)
+from live_sessions import LIVE_SESSIONS  # noqa: E402
 # a unix socket's path fits in 103 bytes on macOS (107 on Linux); herdr-core's own part of it, for a session of up to
 # 24 bytes: "herdr-core/<session>.holder.<8 hex>.sock"
 SOCKET_MAX = 103
@@ -87,10 +87,15 @@ def _ps(tag):
     return parse_ps(r.stdout, tag, os.getpid())
 
 
+def with_env(tag):
+    """{pid: argv} of every process of this user whose environment carries the word `tag` (bytes, KEY=value):
+    /proc on Linux, `ps -E` on macOS."""
+    return _linux(tag) if os.path.isdir("/proc/self") else _ps(tag)
+
+
 def marked(token):
     """{pid: argv} of every process whose environment carries MARK=token: what that throwaway started, and theirs."""
-    tag = f"{MARK}={token}".encode()
-    return _linux(tag) if os.path.isdir("/proc/self") else _ps(tag)
+    return with_env(f"{MARK}={token}".encode())
 
 
 def is_core(argv):

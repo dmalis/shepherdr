@@ -90,6 +90,18 @@ name that class's new file (`test_task_delivery.TaskFlow`), never import the cla
   folders in `/var/tmp/shepherdr`: `task_tmp.py` uses it only with the account's own HOME. That folder is short so sockets fit (`task_tmp.py`'s `MAX_HOME` and `SOCKET_ROOM`); a test
   that binds a Unix socket makes its folder with `harness.short_dir()` (below): a macOS TMPDIR, or the run's own
   folder inside a task's, can be too long for one.
+- A test's core never takes a live session's name (#899): herdr-core's socket is `<XDG_RUNTIME_DIR>/herdr-core/
+  <session>.sock` whatever HOME is, so a core started with no runtime folder of its own listens in the real one and
+  holds `shepherdr` or `shepherdr-insiders` after its throwaway HOME is gone. `home_guard.py` sets the run's
+  `XDG_RUNTIME_DIR` to a short folder of its own (`rt<pid>-*` beside the run's folder; a test that builds an
+  environment from scratch passes it on, as `test_channel_install.py`'s `env_for` does), fails a test that starts `hc`
+  or `herdr-core` for a live session in the real runtime folder (Linux and macOS), and after every test fails it if a
+  herdr-core appeared on a live session there and names its pid (Linux only: it reads `/proc`; it never stops it). At
+  the run's end, each core still listening in the run's own runtime folder is asked to stop through its own socket
+  (`hc server stop` with that folder and session, in a clean environment: Linux and macOS) before the folders go. A
+  link in that folder is never followed. A socket that is still there, can't be probed, or whose stop the guard refused
+  is named, with the guard's words, and fails the run. Nothing in the guard ends a process by its pid (`test_repo.py`
+  checks), so a live core can't be hit. `LIVE_SESSIONS` is one list (`test/live_sessions.py`, read from `layout.py`).
 
 ## The test harness
 
