@@ -1123,17 +1123,18 @@ class OneProjectOneLayout(unittest.TestCase):
         import shutil
         import tempfile
         for old, new in self.STUBS.items():
-            self.assertTrue(os.path.isfile(os.path.join(ROOT, new)), new)
+            for real in (old, new):
+                self.assertTrue(os.access(os.path.join(ROOT, real), os.X_OK), f"{real} is executable")
             with tempfile.TemporaryDirectory() as scratch:
                 for rel, body in ((old, None), (new, '#!/bin/sh\nprintf "%s|" "$@"\nexit 7\n')):
                     path = os.path.join(scratch, rel)
                     os.makedirs(os.path.dirname(path), exist_ok=True)
                     if body is None:
-                        shutil.copy(os.path.join(ROOT, rel), path)
+                        shutil.copy(os.path.join(ROOT, rel), path)      # copies its mode too
                     else:
                         with open(path, "w", encoding="utf-8") as f:
                             f.write(body)
-                    os.chmod(path, 0o755)
+                        os.chmod(path, 0o755)
                 r = subprocess.run([os.path.join(scratch, old), "--json", "two words"], stdout=subprocess.PIPE,
                                    universal_newlines=True)
                 self.assertEqual((r.returncode, r.stdout), (7, "--json|two words|"), old)

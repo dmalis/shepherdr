@@ -386,16 +386,36 @@ class PartOf(World):
         gone = self.commit("Drop one")
         self.assertEqual(issues.part_of_missing(self.repo, moved, gone, ""), ["Part of #12", "Part of #13"])
 
-    def test_a_moved_patch_file_that_changed_its_umbrella_is_still_owed(self):
-        """The move exempts a record only while it names the same umbrella: a move that also retargets it is a change."""
+    def move_to_old_place(self, *numbers):
         old = os.path.join(self.repo, "fork/patches")
-        os.makedirs(old)
-        os.replace(os.path.join(self.repo, "docs/specs/patches/13.json"), os.path.join(old, "13.json"))
-        before = self.commit("Before the move")
-        os.remove(os.path.join(old, "13.json"))
-        self.put("docs/specs/patches/13.json", patch(13, umbrella=11))
-        moved = self.commit("Move it and retarget it")
-        self.assertEqual(issues.part_of_missing(self.repo, before, moved, ""), ["Part of #11", "Part of #12", "Part of #13"])
+        os.makedirs(old, exist_ok=True)
+        for n in numbers:
+            os.replace(os.path.join(self.repo, f"docs/specs/patches/{n}.json"), os.path.join(old, f"{n}.json"))
+        return self.commit("Before the move")
+
+    def test_a_move_that_also_changed_a_record_is_still_owed(self):
+        """The move exempts a record only while nothing but the rewritten paths changed: its umbrella, files or name
+        changing in the same pull request is a change."""
+        for change in ({"umbrella": 11}, {"files": ["y.txt"]}, {"name": "renamed"}):
+            with self.subTest(change=change):
+                before = self.move_to_old_place(13)
+                os.remove(os.path.join(self.repo, "fork/patches/13.json"))
+                rec = json.loads(patch(13, umbrella=12))
+                rec.update(change)
+                self.put("docs/specs/patches/13.json", json.dumps(rec))
+                moved = self.commit("Move it and change it")
+                self.assertIn("Part of #13", issues.part_of_missing(self.repo, before, moved, ""))
+
+    def test_a_move_in_a_branch_of_several_commits_is_read_at_its_base(self):
+        """part-of reads the pull request's base and head, not the head's parent: a record moved in an earlier commit of
+        the branch and edited in a later one is still owed."""
+        before = self.move_to_old_place(13)
+        os.remove(os.path.join(self.repo, "fork/patches/13.json"))
+        self.put("docs/specs/patches/13.json", patch(13, umbrella=12))
+        self.commit("Move it")
+        self.put("docs/specs/patches/13.json", json.dumps({**json.loads(patch(13, umbrella=12)), "files": ["y.txt"]}))
+        head = self.commit("Then change its files")
+        self.assertIn("Part of #13", issues.part_of_missing(self.repo, before, head, ""))
 
     def test_a_sync_pull_request_is_exempt(self):
         self.assertEqual(issues.part_of_missing(self.repo, self.c0, self.c2, "", branch="sync/v3.2.23"), [])

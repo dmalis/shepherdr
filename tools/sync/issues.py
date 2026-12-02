@@ -86,35 +86,63 @@ def changed_paths(repo, a, b):
     return [f for f in out.splitlines() if f] if ok else None
 
 
-def umbrella_of(repo, spec):
-    """The umbrella a patch record names (None when it names none), or False when the record can't be read."""
+# #859's moves, longest first: a patch record's `files` and `tests` as the move rewrote them
+MOVED = (("fork/bin/sync", "tools/pipeline"), ("fork/bin/", "tools/"), ("fork/sync/", "tools/sync/"),
+         ("fork/tests/", "test/tools/"), ("fork/e2e/", "test/e2e/"), ("fork/specs/", "docs/specs/"),
+         ("fork/REVERT.md", "docs/specs/revert.md"), ("FORK.md", "AGENTS.md"))
+
+
+def moved_path(path):
+    for old, new in MOVED:
+        if isinstance(path, str) and path.startswith(old):
+            return new + path[len(old):]
+    return path
+
+
+def record_at(repo, spec):
     ok, text, _ = git(repo, "show", spec)
     if not ok:
-        return False
+        return None
     try:
-        umbrella = json.loads(text).get("umbrella")
-    except (ValueError, AttributeError):
-        return False
-    return umbrella if isinstance(umbrella, int) and not isinstance(umbrella, bool) and umbrella > 0 else None
+        rec = json.loads(text)
+    except ValueError:
+        return None
+    return rec if isinstance(rec, dict) else None
 
 
-def patch_issues(repo, paths, at):
-    """The issues the changed patch files name: each file's own number, and the umbrella its line at `at` names (a
-    removed file's at its parent, read by the caller)."""
+def plain_moves(repo, numbers, before, at):
+    """The patch records in `numbers` that only moved (#859): the same record at `before` under fork/patches/ and at `at`
+    under docs/specs/patches/, apart from the paths the move itself rewrote. A move that also changes anything else
+    (its umbrella, its files, its name) is a change and names its issue."""
     out = set()
-    # a patch file removed from fork/patches/ and added to docs/specs/patches/ (#859) moved: it names no issue's fix
+    for n in numbers:
+        was = record_at(repo, f"{before}:fork/patches/{n}.json")
+        now = record_at(repo, f"{at}:docs/specs/patches/{n}.json")
+        if was is None or now is None:
+            continue
+        for key in ("files", "tests"):
+            if isinstance(was.get(key), list):
+                was[key] = [moved_path(x) for x in was[key]]
+        if was == now:
+            out.add(n)
+    return out
+
+
+def patch_issues(repo, paths, at, base=None):
+    """The issues the changed patch files name: each file's own number, and the umbrella its line at `at` names (a
+    removed file's at `base`, its parent when not given). A record that only moved to docs/specs/patches/ (#859) names
+    none."""
+    out = set()
+    before = base or f"{at}^"
     old = {int(m[1]) for m in map(OLD_PATCH_FILE.match, paths or []) if m}
     new = {int(m[1]) for m in map(NEW_PATCH_FILE.match, paths or []) if m}
-    # only a plain move is owed nothing: a record whose umbrella changed in the move still names it
-    moved = {n for n in old & new
-             if (u := umbrella_of(repo, f"{at}^:fork/patches/{n}.json")) is not False
-             and u == umbrella_of(repo, f"{at}:docs/specs/patches/{n}.json")}
+    moved = plain_moves(repo, old & new, before, at)
     for f in paths or []:
         m = PATCH_FILE.match(f)
         if not m or int(m[1]) in moved:
             continue
         out.add(int(m[1]))
-        for where in (at, f"{at}^"):
+        for where in (at, before):
             ok, text, _ = git(repo, "show", f"{where}:{f}")
             if not ok:
                 continue
@@ -136,7 +164,7 @@ def part_of_missing(repo, base, head, body, branch=None):
     paths = changed_paths(repo, base, head)
     if paths is None:
         return None
-    need = patch_issues(repo, paths, head)
+    need = patch_issues(repo, paths, head, base)
     return [f"Part of #{n}" for n in sorted(need - body_part_of(body))]
 
 
