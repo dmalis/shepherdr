@@ -73,20 +73,15 @@ const switches = RULE.switches as Record<string, Record<string, number | null | 
  * its switch says no need is raised at all (Ban risk off; When review isn't fully green at Merge anyway).
  */
 export function rule(f: RuleFacts): Ruled | null {
-  const sw = f.source === 'hold' && f.hold ? switches[f.hold] : undefined
+  const sw = f.source === 'hold' && f.hold ? switches[f.hold] : undefined, up = !!f.up && row2.up.includes(f.up)
   if (sw) {
     // a hold that follows a switch: read as saved, else as that switch's own default
-    const value = f.hold === 'ban-risk' ? f.banRisk ?? BAN_DEFAULT : f.reviewNotGreen ?? NOT_GREEN_DEFAULT
-    const to = sw[value]
+    const to = sw[f.hold === 'ban-risk' ? f.banRisk ?? BAN_DEFAULT : f.reviewNotGreen ?? NOT_GREEN_DEFAULT]
     if (to === null || to === undefined) return null
-    if (to === 1) return decided(1)
-    if (f.up && row2.up.includes(f.up)) return decided(2)
-    return to === 3 && personDecides(f) ? decided(3) : decided(4)
+    return decided(to === 1 ? 1 : up ? 2 : to === 3 && personDecides(f) ? 3 : 4)
   }
-  if (f.source === 'hold' ? !!f.hold && row1.holds.includes(f.hold) : row1.sources.includes(f.source)) return decided(1)
-  if (f.up && row2.up.includes(f.up)) return decided(2)
-  if (f.decision && personDecides(f)) return decided(3)
-  return decided(4)
+  const one = f.source === 'hold' ? !!f.hold && row1.holds.includes(f.hold) : row1.sources.includes(f.source)
+  return decided(one ? 1 : up ? 2 : f.decision && personDecides(f) ? 3 : 4)
 }
 
 /** one open need (deep-modules.md, "The record"). `outcome` and `snoozed` come with the ledger and snooze (#674) */

@@ -1160,12 +1160,8 @@ export interface Need {
   reply?: string
 }
 
-/** Done tasks newest first, at the end; the rest keep their order (a stable sort) */
 /** a machine's name as the human reads it ("Mac mini"), from its key, a place's machine ("Mac") */
 export const machineName = (machines: Machine[] | undefined, machine?: string) => machines?.find((m) => m.machine === machine)?.name ?? machine ?? ''
-
-export const doneNewestFirst = <T extends Pick<Task, 'status' | 'doneAt'>>(ts: T[]): T[] =>
-  [...ts.filter((t) => t.status !== 'done'), ...ts.filter((t) => t.status === 'done').sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0))]
 
 /** The brief a task's agent was given, drawn as the first message of its chat (core/chat-view.js taskBrief) */
 export interface TaskBrief {
