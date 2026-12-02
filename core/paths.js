@@ -142,6 +142,7 @@ def SHEP(rel, _t=${pyTable}):
     return os.path.join(H, rel)
 `;
 
-/** A script that prints this machine's paths as JSON, for callers with no environment of their own (the window). */
+/** A script that prints this machine's paths as JSON, for callers with no environment of their own (the window).
+ *  @public read by test/test_other_machines.py through `bun -e`, which no finder sees (tools/dead-code) */
 export const SH_PRINT = SH + TEMPLATES_SH + 'printf \'{"home":"%s","config":"%s","data":"%s","state":"%s","templates":"%s","on":%s}\\n\' "$HOME" "$SHEP_CONFIG" "$SHEP_DATA" "$SHEP_STATE" "$SHEP_TEMPLATES" '
   + `"$( [ "$SHEP_TASKS" = "$SHEP_DATA/tasks" ] && echo true || echo false )"`;

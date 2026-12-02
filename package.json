@@ -10,7 +10,8 @@
     "dev": "vite --config web/vite.config.ts",
     "build": "vite build --config web/vite.config.ts && bun build service/mcp/cli.ts --target=node --outfile web/dist/shepherdr-mcp.mjs",
     "test": "bun test service core web",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "dead-code": "python3 tools/dead-code"
   },
   "dependencies": {
     "@novnc/novnc": "1.7.0",
@@ -30,6 +31,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.1.2",
     "emojibase-data": "17.0.0",
+    "knip": "6.50.0",
     "playwright-core": "1.63.0",
     "postcss": "8.5.32",
     "typescript": "5.9.3",

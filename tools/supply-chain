@@ -32,7 +32,8 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 LOCK, IGNORES, SBOM, NOTICES = "bun.lock", "osv-scanner.toml", "sbom.spdx.json", "THIRD_PARTY_NOTICES.txt"
-PY_REFERENCE = "test/protocol-reference-requirements.txt"  # CI only: the protocol's Python reference (jsonschema)
+# The Python packages pinned by hash: the protocol's reference (jsonschema, CI only) and tools/dead-code's vulture (dev only)
+PY_PINS = ("test/protocol-reference-requirements.txt", "tools/dead-code-config/requirements.txt")
 GHSA = re.compile(r"^GHSA(-[2-9cfghjmpqrvwx]{4}){3}$")
 ACCEPTED = re.compile(r"^(\d{4}-\d{2}-\d{2}): \S")
 LICENSE_FILE = re.compile(r"^(licen[sc]e|copying|notice)([-._].*)?$", re.I)
@@ -105,9 +106,9 @@ def cmd_osv(a):
     binary = a.osv_scanner if os.sep in a.osv_scanner else shutil.which(a.osv_scanner)
     if not binary or not os.path.isfile(binary):
         raise Cannot(f"{a.osv_scanner} isn't installed (the workflow downloads its pinned release first)")
-    argv = [binary, "scan", "source", f"--lockfile={LOCK}", f"--lockfile=requirements.txt:{PY_REFERENCE}",
+    argv = [binary, "scan", "source", f"--lockfile={LOCK}", *(f"--lockfile=requirements.txt:{p}" for p in PY_PINS),
             f"--config={IGNORES}"]
-    print(f"supply-chain: osv-scanner on {LOCK} and {PY_REFERENCE} ({len(ids)} accepted)")
+    print(f"supply-chain: osv-scanner on {LOCK} and {', '.join(PY_PINS)} ({len(ids)} accepted)")
     return subprocess.run(argv, cwd=a.root).returncode
 
 
