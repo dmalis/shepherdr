@@ -7,13 +7,14 @@ baseline. The second, on a green main, uses the same command.
 ```sh
 python3 test/e2e/run.py                 # all five, in order
 python3 test/e2e/run.py careful mvp     # some, by name
-python3 test/e2e/run.py all --out <folder> --keep
+python3 test/e2e/run.py all --out <folder> --keep      # leave the clones as the run left them
 python3 test/e2e/run.py careful --reviewer claude:sonnet   # another reviewer for the one-reviewer setups
 ```
 
 The throwaway keeps Settings › Agents › Trust task folders off, as shipped, and the runner has no option that turns
 trust on: an agent that meets a trust screen stops the run ("stopped on a prompt", below). Two runs share the scratch
-repo and reset its main, so only one runs at a time. Each report names the Shepherdr commit it tested and the main under
+repo and reset its main, so only one runs at a time: a run takes the one slot under a lock, and a second run waits for
+it and says so ("The test folder, the slots and the developer's step", below). Each report names the Shepherdr commit it tested and the main under
 it.
 
 The report goes to `<out>/report.md` and `<out>/report.json`, and a proof page to `<out>/proof/index.html`. The
@@ -49,32 +50,58 @@ terminal; the runner never does. **No answer to a prompt, by anyone, counts
 toward a green task:** every setup's judge, the MVP judge included, fails a run that stopped on a prompt, and a saved run
 from before this rule that answered one is judged red when the report judges it again.
 
-The test projects avoid prompts by configuration instead, under one folder the developer trusts once.
+The test projects avoid prompts by configuration instead: the runner's clones are fixed folders the developer trusts
+once, and a run stops before any agent starts when one isn't trusted.
 
-### The test folder, and the developer's step
+### The test folder, the slots and the developer's step
 
 Test projects live under one folder on the Linux dev machine: `~/development/shepherdr-test/` (the `SHEPHERDR_TEST_FOLDER`
 environment variable moves it; `TEST_FOLDER` in `run.py` is the one constant that reads it). It holds the notes app's
-two clones (`notes-app`, `notes-api`, private repos on the developer's GitHub account) and, under `e2e/`, each run's
-clones. Shepherdr and this runner never trust a folder for anyone.
+two clones (`notes-app`, `notes-api`, private repos on the developer's GitHub account) and, under `e2e/`, the runner's
+**slots** (`slots.py`).
+
+Claude Code trusts each git repository at its own root: a trusted parent folder does **not** cover a repository below it
+(its changelog: "each repository now requires its own trust confirmation"). So a clone made fresh for every run could
+never be trusted ahead of time. The runner keeps fixed folders instead, as CI runners keep a work folder and clean it
+between jobs. One slot, `slot-1`, holds one clone of the scratch repo per setup:
+
+```
+~/development/shepherdr-test/e2e/slot-1/e2e-hands-off
+~/development/shepherdr-test/e2e/slot-1/e2e-careful
+~/development/shepherdr-test/e2e/slot-1/e2e-mvp
+~/development/shepherdr-test/e2e/slot-1/e2e-ask-first
+~/development/shepherdr-test/e2e/slot-1/e2e-main-breaks
+```
+
+(`slot-1/worktrees/` is the throwaway's `tasks.worktree_root`; the runner empties it each run.) Each run:
+- **takes the slot under a lock** (`e2e/slot-1.lock`, a kernel `flock`: a killed run lets go of it). With no free slot it
+  prints "waiting for a free slot" once and waits; it resets nothing and touches no GitHub until it has the slot;
+- **checks Claude Code's own record before any agent starts**: it reads `~/.claude.json` (`CLAUDE_CONFIG_DIR/.claude.json`
+  when that is set), read only, for each picked setup's folder. When one isn't trusted it stops at once with
+  "trust these folders first:" and the exact folders, rather than meeting the prompt in the middle of a run. A trust stop
+  also clones any of those folders that don't exist yet, so you can run `claude` in each. The runner never writes trust;
+- **resets each clone to the starting commit** when its setup starts, and again at the end (not with `--keep`): `git
+  fetch`, then `checkout -B main` and `reset --hard` to the remote main (which the run's scratch-repo reset has just
+  made), `git clean -ffdx` (files, ignored files, nested repositories), its other branches and its extra worktrees
+  removed, stashes cleared. A folder that is not the scratch repo's clone is refused and left alone, never wiped.
 
 **The developer's step, once, in each agent's own configuration:**
 
-- **Claude Code:** run `claude` in `~/development/shepherdr-test` and answer "Yes, I trust this folder". Claude Code
-  keeps it in `~/.claude.json` and applies it to the folders below it ([permissions: workspace
-  trust](https://code.claude.com/docs/en/permissions)).
-- **Codex:** in `~/.codex/config.toml` add, with the real absolute path:
+- **Claude Code:** run `claude` in each of the five folders above and answer "Yes, I trust this folder". Claude Code
+  keeps it in `~/.claude.json`. The folders are the same on every run, so this is once. A task's worktrees of a trusted
+  clone are covered as a worktree of any trusted project is (**not verified here**: if Claude Code asks in one, the run
+  stops on it and its stop names the terminal and the folder).
+- **Codex:** in `~/.codex/config.toml` add, for each of the same five folders, with the real absolute path:
   ```toml
-  [projects."/abs/path/to/development/shepherdr-test"]
+  [projects."/abs/path/to/development/shepherdr-test/e2e/slot-1/e2e-careful"]
   trust_level = "trusted"
   ```
-  **Not verified here:** whether Codex applies that entry to a git clone below it (it keys a repository on its root).
-  If it shows its trust screen in a clone or a worktree, the run stops on it and its stop names the terminal and the
-  folder to trust; the developer then answers it in that terminal, or adds that folder's own entry. The runner sets no
-  trust for Codex or Claude Code, and it has no option that does.
+  **Not verified here:** how Codex treats a worktree of a trusted clone (it keys a repository on its root). If it shows
+  its trust screen, the run stops on it and its stop names the terminal and the folder; the developer then answers it in
+  that terminal, or adds that folder's own entry. The runner sets no trust for Codex or Claude Code, and it has no option
+  that does.
 
-A run's task worktrees sit under the same folder (`e2e/e2e-clones-*/worktrees`: the throwaway's `tasks.worktree_root`),
-so the agents in them start below the trusted folder.
+A run's task worktrees sit in the slot (`slot-1/worktrees`), beside the clones they belong to.
 
 ## What it needs
 
@@ -95,15 +122,16 @@ Only throwaways. `test/throwaway.py`'s `Service` starts a service and a herdr-co
 runtime folder, data folder, task store, settings file and Herdr app home. All of them are removed at the end, or on
 Ctrl-C or SIGTERM sent to the Python process itself. A SIGKILL, or a tool that kills the shell around it, skips that:
 then run `XDG_RUNTIME_DIR=<its run folder> HC_SESSION=<the printed session> hc server stop`, and remove its
-`shep-svc-*`, `shep-svr-*` and `e2e-clones-*` folders and `~/.local/state/herdr-core/<session>`.
+`shep-svc-*` and `shep-svr-*` folders and `~/.local/state/herdr-core/<session>`. The slot's lock needs nothing: the
+kernel drops it with the process, and the next run resets the slot's clones.
 
-Each setup clones the scratch repo into a new, uniquely named folder under the test folder
-(`~/development/shepherdr-test/e2e/e2e-clones-*/`) and adds it as a space. Its task worktrees go beside it, in that
-run's `worktrees/` folder (the throwaway's `tasks.worktree_root`), and are removed with it. The run watches only the
-agents working in a setup's clone or that worktrees folder: an
-earlier setup's agent left on a screen is never the next setup's wait. At the end the run removes exactly the folders it
-made (its clones' folder and that worktrees folder for each clone), never anything matched by a pattern; after a
-`--keep` run, remove them yourself.
+Each setup uses its own fixed clone of the scratch repo, in the slot (`~/development/shepherdr-test/e2e/slot-1/e2e-<setup>/`),
+reset to the starting commit, and adds it as a space. Its task worktrees go in the slot's `worktrees/` folder (the
+throwaway's `tasks.worktree_root`). The run watches only the agents working in a setup's clone or that worktrees folder:
+an earlier setup's agent left on a screen is never the next setup's wait. At the end the run empties the slot's
+worktrees folder, removes the folder named after each clone under Shepherdr's own worktrees folder, and resets each clone,
+by exact names, never anything matched by a pattern. The clone folders stay (they are the trusted ones); `--keep` leaves
+them as the run left them, for you to look at, and the next run resets them.
 
 ## How it plays the person
 
@@ -173,8 +201,9 @@ costs nothing more.
 - the verdict and why.
 
 The files: `run.py` drives the run, `setups.py` holds the setups and their judges, `observe.py` and `report.py` read
-and write what was seen, `person.py` is the person's API, and `scratch_repo.py` handles the private repo. The pure parts
-are tested in `test/tools/test_e2e.py`.
+and write what was seen, `person.py` is the person's API, `scratch_repo.py` handles the private repo, and `slots.py` the
+fixed clone folders, their lock and the trust check. The pure parts are tested in `test/tools/test_e2e.py`, and the slots
+(real throwaway git repos and lock files, a fake trust record) in `test/tools/test_e2e_slots.py`.
 
 **Not here yet:** the setup for a missing reviewer. It comes back in part 2 with Codex left off the PATH (no fake agent
 binary: a real one that can't run).

@@ -1,0 +1,344 @@
+"""The e2e runner's fixed clone folders (test/e2e/slots.py, dmalis/shepherdr#881): a slot's clone is reset to the
+starting commit between runs, a run takes a free slot under a lock, and a run stops before any agent starts when
+Claude Code's own record doesn't trust the slot's folders. Real throwaway git repos and lock files; the trust record is
+a fake config file passed by path, never the real one."""
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "test"))
+import home_guard  # noqa: E402,F401  (first: a throwaway HOME)
+
+import json  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+import unittest  # noqa: E402
+
+sys.path.insert(0, os.path.join(ROOT, "test", "e2e"))
+import slots  # noqa: E402
+
+
+def git(cwd, *args):
+    r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@users.noreply.github.com", *args], cwd=cwd,
+                       capture_output=True, text=True)
+    assert r.returncode == 0, f"git {' '.join(args)}: {r.stderr}"
+    return r.stdout.strip()
+
+
+def read(path):
+    with open(path) as f:
+        return f.read()
+
+
+def write(folder, name, text="x\n"):
+    with open(os.path.join(folder, name), "w") as f:
+        f.write(text)
+
+
+class Remote:
+    """A bare 'GitHub' with main at one commit, in a folder of its own."""
+
+    def __init__(self, root):
+        self.url = os.path.join(root, "remote.git")
+        work = os.path.join(root, "seed")
+        os.makedirs(work)
+        git(work, "init", "-q", "-b", "main")
+        write(work, "app.py", "one\n")
+        write(work, ".gitignore", "*.log\n")
+        git(work, "add", "-A")
+        git(work, "commit", "-q", "-m", "start")
+        git(root, "clone", "-q", "--bare", work, self.url)
+        self.work = work
+
+    def start(self):
+        return git(self.url, "rev-parse", "main")
+
+    def force_new_start(self):
+        """What the scratch repo's reset does each run: main becomes a different commit, by force."""
+        git(self.work, "commit", "-q", "--amend", "-m", "start again", "--date", "2030-01-01T00:00:00")
+        git(self.work, "push", "-q", "--force", self.url, "main")
+
+
+class Clone(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.remote = Remote(self.tmp.name)
+        self.folder = os.path.join(self.tmp.name, "slot-1", "e2e-careful")
+
+    def dirty(self):
+        """Everything a run leaves behind: files, ignored files, branches, worktrees, a commit on main, a stash."""
+        write(self.folder, "app.py", "edited\n")
+        write(self.folder, "new.txt")
+        write(self.folder, "debug.log")
+        os.makedirs(os.path.join(self.folder, "node_modules", "pkg"))
+        write(os.path.join(self.folder, "node_modules", "pkg"), "index.js")
+        git(self.folder, "branch", "task/old-work")
+        wt = os.path.join(self.tmp.name, "slot-1", "worktrees", "e2e-careful", "task-1")
+        git(self.folder, "worktree", "add", "-q", "-b", "task/in-a-worktree", wt)
+        write(wt, "worker.txt")
+        git(self.folder, "commit", "-q", "--allow-empty", "-m", "a commit a run made on main")
+        return wt
+
+    def test_a_missing_clone_is_cloned_at_the_start(self):
+        sha = slots.ready_clone(self.folder, self.remote.url)
+        self.assertEqual(git(self.folder, "rev-parse", "HEAD"), self.remote.start())
+        self.assertEqual(sha, self.remote.start())
+
+    def test_the_reset_removes_files_branches_and_worktrees_a_run_left(self):
+        slots.ready_clone(self.folder, self.remote.url)
+        wt = self.dirty()
+        slots.ready_clone(self.folder, self.remote.url)
+        self.assertEqual(git(self.folder, "rev-parse", "HEAD"), self.remote.start())
+        self.assertEqual(git(self.folder, "status", "--porcelain", "--ignored"), "")
+        self.assertEqual(sorted(os.listdir(self.folder)), [".git", ".gitignore", "app.py"])
+        self.assertEqual(read(os.path.join(self.folder, "app.py")), "one\n")
+        self.assertEqual(git(self.folder, "for-each-ref", "refs/heads", "--format=%(refname:short)"), "main")
+        self.assertEqual(git(self.folder, "branch", "--show-current"), "main")
+        self.assertFalse(os.path.exists(wt))
+        self.assertEqual(git(self.folder, "worktree", "list", "--porcelain").count("worktree "), 1)
+
+    def test_the_reset_works_from_another_branch_and_a_detached_head(self):
+        slots.ready_clone(self.folder, self.remote.url)
+        git(self.folder, "checkout", "-q", "-b", "task/x")
+        write(self.folder, "app.py", "on a branch\n")
+        git(self.folder, "commit", "-q", "-am", "work")
+        git(self.folder, "checkout", "-q", "--detach")
+        slots.ready_clone(self.folder, self.remote.url)
+        self.assertEqual(git(self.folder, "branch", "--show-current"), "main")
+        self.assertEqual(git(self.folder, "rev-parse", "HEAD"), self.remote.start())
+
+    def test_a_nested_repository_a_run_left_goes_too(self):
+        slots.ready_clone(self.folder, self.remote.url)
+        nested = os.path.join(self.folder, "vendor")
+        os.makedirs(nested)
+        git(nested, "init", "-q")
+        slots.ready_clone(self.folder, self.remote.url)
+        self.assertFalse(os.path.exists(nested))
+
+    def test_the_starting_commit_is_the_remote_mains_as_it_is_now(self):
+        slots.ready_clone(self.folder, self.remote.url)
+        before = self.remote.start()
+        self.remote.force_new_start()
+        self.assertNotEqual(self.remote.start(), before)
+        sha = slots.ready_clone(self.folder, self.remote.url)
+        self.assertEqual(sha, self.remote.start())
+        self.assertEqual(git(self.folder, "rev-parse", "HEAD"), self.remote.start())
+
+    def test_the_folder_stays_the_same_one(self):
+        slots.ready_clone(self.folder, self.remote.url)
+        marker = os.stat(os.path.join(self.folder, ".git")).st_ino
+        slots.ready_clone(self.folder, self.remote.url)
+        self.assertEqual(os.stat(os.path.join(self.folder, ".git")).st_ino, marker)
+
+    def test_a_folder_that_is_not_the_scratch_clone_is_refused_not_wiped(self):
+        os.makedirs(self.folder)
+        write(self.folder, "mine.txt", "someone's work\n")
+        with self.assertRaises(slots.SlotError) as e:
+            slots.ready_clone(self.folder, self.remote.url)
+        self.assertIn(self.folder, str(e.exception))
+        self.assertTrue(os.path.exists(os.path.join(self.folder, "mine.txt")))
+
+    def test_a_clone_of_another_repository_is_refused_not_wiped(self):
+        other = Remote(os.path.join(self.tmp.name, "other"))   # a second remote
+        slots.ready_clone(self.folder, other.url)
+        write(self.folder, "mine.txt")
+        with self.assertRaises(slots.SlotError):
+            slots.ready_clone(self.folder, self.remote.url)
+        self.assertTrue(os.path.exists(os.path.join(self.folder, "mine.txt")))
+
+
+class Lock(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def test_a_slot_is_a_numbered_folder_under_the_test_folders_e2e(self):
+        s = slots.take_slot(self.tmp.name, lambda *_: None)
+        self.addCleanup(s.release)
+        self.assertEqual(s.n, 1)
+        self.assertEqual(s.root, os.path.join(self.tmp.name, "e2e", "slot-1"))
+        self.assertTrue(os.path.isdir(s.root))
+        self.assertEqual(s.clone("careful"), os.path.join(self.tmp.name, "e2e", "slot-1", "e2e-careful"))
+        self.assertEqual(s.worktrees, os.path.join(s.root, "worktrees"))
+
+    def test_a_second_run_waits_for_the_slot_and_says_so_then_takes_it(self):
+        first = slots.take_slot(self.tmp.name, lambda *_: None)
+        said, got = [], []
+
+        def second():
+            got.append(slots.take_slot(self.tmp.name, lambda *a: said.append(" ".join(map(str, a))), poll_s=0.01))
+
+        t = threading.Thread(target=second)
+        t.start()
+        deadline = time.time() + 5
+        while not said and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(said, "a run with no free slot says it waits")
+        self.assertIn("wait", said[0].lower())
+        self.assertIn("slot", said[0].lower())
+        time.sleep(0.2)
+        self.assertEqual(got, [], "the second run holds no slot while the first has it")
+        first.release()
+        t.join(5)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0].n, 1)
+        got[0].release()
+
+    def test_it_says_it_waits_once_not_on_every_poll(self):
+        first = slots.take_slot(self.tmp.name, lambda *_: None)
+        said = []
+        t = threading.Thread(target=lambda: slots.take_slot(self.tmp.name, lambda *a: said.append(a), poll_s=0.01).release())
+        t.start()
+        time.sleep(0.3)
+        first.release()
+        t.join(5)
+        self.assertEqual(len(said), 1)
+
+    def test_a_released_slot_can_be_taken_again(self):
+        slots.take_slot(self.tmp.name, lambda *_: None).release()
+        s = slots.take_slot(self.tmp.name, lambda *_: None, poll_s=0.01)
+        self.assertEqual(s.n, 1)
+        s.release()
+
+    def test_the_lock_dies_with_its_process(self):
+        """A run killed in the middle (SIGKILL) holds no slot: the lock is the kernel's, not a file that stays."""
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import slots; "
+                "slots.take_slot(sys.argv[2], lambda *a: None); print('held', flush=True); import time; time.sleep(60)")
+        p = subprocess.Popen([sys.executable, "-I", "-c", code, os.path.join(ROOT, "test", "e2e"), self.tmp.name],
+                             stdout=subprocess.PIPE, text=True)
+        self.addCleanup(p.stdout.close)
+        self.addCleanup(p.kill)
+        self.assertEqual(p.stdout.readline().strip(), "held")
+        said = []
+        t = threading.Thread(target=lambda: said.append(slots.take_slot(self.tmp.name, lambda *a: None, poll_s=0.02)))
+        t.start()
+        time.sleep(0.2)
+        self.assertEqual(said, [])
+        p.kill()
+        p.wait()
+        t.join(5)
+        self.assertEqual(len(said), 1)
+        said[0].release()
+
+
+class Trust(unittest.TestCase):
+    """Claude Code's own record of a trusted folder (~/.claude.json: projects[<folder>].hasTrustDialogAccepted), read
+    only, from a fake file passed by path."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.config = os.path.join(self.tmp.name, "claude.json")
+        self.a, self.b = os.path.join(self.tmp.name, "slot-1", "e2e-careful"), os.path.join(self.tmp.name, "slot-1", "e2e-mvp")
+
+    def record(self, projects):
+        with open(self.config, "w") as f:
+            json.dump({"theme": "dark", "projects": projects}, f)
+
+    def test_trusted_folders_pass(self):
+        self.record({self.a: {"hasTrustDialogAccepted": True}, self.b: {"hasTrustDialogAccepted": True}})
+        self.assertEqual(slots.untrusted([self.a, self.b], self.config), [])
+
+    def test_the_folders_missing_from_the_record_are_named(self):
+        self.record({self.a: {"hasTrustDialogAccepted": True}})
+        self.assertEqual(slots.untrusted([self.a, self.b], self.config), [self.b])
+
+    def test_a_folder_the_dialog_was_declined_for_is_not_trusted(self):
+        self.record({self.a: {"hasTrustDialogAccepted": False}, self.b: {}})
+        self.assertEqual(slots.untrusted([self.a, self.b], self.config), [self.a, self.b])
+
+    def test_a_trusted_parent_does_not_cover_a_repository_below_it(self):
+        """Claude Code asks for each repository's own trust (its changelog), so the test folder's trust is not enough."""
+        parent = os.path.dirname(os.path.dirname(self.a))
+        self.record({parent: {"hasTrustDialogAccepted": True}})
+        self.assertEqual(slots.untrusted([self.a], self.config), [self.a])
+
+    def test_a_missing_or_broken_record_trusts_nothing(self):
+        self.assertEqual(slots.untrusted([self.a, self.b], self.config), [self.a, self.b])
+        with open(self.config, "w") as f:
+            f.write("{not json")
+        self.assertEqual(slots.untrusted([self.a, self.b], self.config), [self.a, self.b])
+        self.record("not an object")
+        self.assertEqual(slots.untrusted([self.a], self.config), [self.a])
+
+    def test_a_link_to_the_folder_is_matched_by_its_real_path(self):
+        real = os.path.join(self.tmp.name, "real")
+        os.makedirs(real)
+        link = os.path.join(self.tmp.name, "link")
+        os.symlink(real, link)
+        self.record({os.path.realpath(real): {"hasTrustDialogAccepted": True}})
+        self.assertEqual(slots.untrusted([link], self.config), [])
+
+    def test_the_check_only_reads_the_record(self):
+        self.record({self.a: {"hasTrustDialogAccepted": True}})
+        before = (read(self.config), os.stat(self.config).st_mtime_ns)
+        slots.untrusted([self.a, self.b], self.config)
+        self.assertEqual((read(self.config), os.stat(self.config).st_mtime_ns), before)
+        os.remove(self.config)
+        slots.untrusted([self.a], self.config)
+        self.assertFalse(os.path.exists(self.config), "a missing record is never made")
+
+    def test_the_stop_names_every_folder_to_trust_and_how(self):
+        text = slots.trust_stop([self.a, self.b])
+        self.assertTrue(text.startswith("trust these folders first:"))
+        for folder in (self.a, self.b):
+            self.assertIn(folder, text)
+        self.assertIn("claude", text)
+        self.assertIn("Yes, I trust this folder", text)
+
+    def test_the_record_is_claude_codes_own_file_unless_its_config_folder_moves_it(self):
+        self.assertEqual(slots.claude_record({}, "/h"), "/h/.claude.json")
+        self.assertEqual(slots.claude_record({"CLAUDE_CONFIG_DIR": "/c"}, "/h"), "/c/.claude.json")
+
+
+class Prepare(unittest.TestCase):
+    """What a run does before any agent starts: take a slot, check its folders' trust, stop with the list when short."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.config = os.path.join(self.tmp.name, "claude.json")
+
+    def test_it_stops_naming_the_folders_and_holds_no_slot_afterwards(self):
+        with open(self.config, "w") as f:
+            json.dump({"projects": {}}, f)
+        with self.assertRaises(slots.TrustStop) as e:
+            slots.prepare(self.tmp.name, ["careful", "mvp"], lambda *_: None, self.config)
+        text = str(e.exception)
+        self.assertTrue(text.startswith("trust these folders first:"))
+        for name in ("careful", "mvp"):
+            self.assertIn(os.path.join(self.tmp.name, "e2e", "slot-1", f"e2e-{name}"), text)
+        self.assertNotIn("e2e-ask-first", text, "only the setups picked")
+        again = slots.take_slot(self.tmp.name, lambda *_: None, poll_s=0.01)   # the lock was let go
+        again.release()
+
+    def test_it_hands_back_the_slot_when_everything_is_trusted(self):
+        folders = [os.path.join(self.tmp.name, "e2e", "slot-1", f"e2e-{n}") for n in ("careful", "mvp")]
+        with open(self.config, "w") as f:
+            json.dump({"projects": {p: {"hasTrustDialogAccepted": True} for p in folders}}, f)
+        s = slots.prepare(self.tmp.name, ["careful", "mvp"], lambda *_: None, self.config)
+        self.addCleanup(s.release)
+        self.assertEqual(s.n, 1)
+
+    def test_it_waits_for_the_slot_before_it_reads_the_record(self):
+        first = slots.take_slot(self.tmp.name, lambda *_: None)
+        said, got = [], []
+        t = threading.Thread(target=lambda: got.append(slots.prepare(self.tmp.name, ["careful"], lambda *a: said.append(a), self.config,
+                                                                    poll_s=0.01)))
+        t.start()
+        time.sleep(0.2)
+        self.assertEqual(got, [])
+        with open(self.config, "w") as f:
+            json.dump({"projects": {os.path.join(self.tmp.name, "e2e", "slot-1", "e2e-careful"): {"hasTrustDialogAccepted": True}}}, f)
+        first.release()
+        t.join(5)
+        self.assertEqual(len(got), 1)
+        got[0].release()
+        self.assertEqual(len(said), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

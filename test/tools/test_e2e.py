@@ -162,14 +162,6 @@ class FakeHc:
         return type("R", (), {"stdout": "{}", "returncode": 0})()
 
 
-class TestFolder(unittest.TestCase):
-    def test_a_runs_clones_live_under_the_test_folder(self):
-        with tempfile.TemporaryDirectory() as root, mock.patch.object(run, "TEST_FOLDER", root):
-            made = run.clones_folder()
-            self.assertEqual(os.path.dirname(os.path.dirname(made)), root)
-            self.assertTrue(os.path.basename(made).startswith("e2e-clones-"))
-
-
 class StoppingOnAPrompt(unittest.TestCase):
     """The runner's own logic (a fake terminal list and screens; the real run needs agents and the private repo)."""
     TRUST = "Do you trust the files?\n❯ 1. Yes, I trust this folder\n  2. No, exit\n"

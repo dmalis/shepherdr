@@ -101,9 +101,6 @@ class Scratch:
         except ValueError:
             return (r.stderr or r.stdout).strip()[-300:]
 
-    def clone(self, into):
-        run(["git", "clone", "-q", self.url, into], timeout=180)
-
     def push_main_change(self, message, files):
         """A commit straight on main (setup 6 makes main red, then green again): files {path: text}. -> its sha."""
         d = tempfile.mkdtemp(prefix="e2e-main-")

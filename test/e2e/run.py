@@ -3,16 +3,18 @@
 
     python3 test/e2e/run.py [all | <setup> ...] [--out <folder>] [--keep]
 
-It starts a throwaway real service and core of its own (test/throwaway.py), resets the private scratch repo
-(scratch_repo.py), and for each setup: clones the repo into a uniquely named folder, sets that repo's switches in the
-throwaway settings file, adds the clone as a space, and plays the person to its Assistant only through the service's API
+It takes a free slot under a lock (slots.py) and stops, before any agent starts, when Claude Code's own record doesn't
+trust the slot's clone folders. It starts a throwaway real service and core of its own (test/throwaway.py), resets the
+private scratch repo (scratch_repo.py), and for each setup: resets the setup's fixed clone folder in the slot to the
+starting commit, sets that repo's switches in the throwaway settings file, adds the clone as a space, and plays the
+person to its Assistant only through the service's API
 (person.py): it sends the setup's words and accepts a Ready task where the setup says the person would. It answers
 nothing an agent asks, by key or by word: an open question card, a trust, permission, sign-in or model screen, or an
 agent held on a screen with no progress, stops the run there as "stopped on a prompt", never a pass (README.md).
 
-It writes <out>/report.json and <out>/report.md (setups.py judges each setup), then removes every folder, clone and
-worktree it made, ends its service and core, and closes any pull request it left open. Nothing reads plan usage or an
-agent's sign-in."""
+It writes <out>/report.json and <out>/report.md (setups.py judges each setup), then resets its clones, empties its
+worktrees folder, ends its service and core, lets the slot go and closes any pull request it left open. Nothing reads
+plan usage or an agent's sign-in, and nothing writes any agent's trust."""
 import argparse
 import glob
 import json
@@ -22,7 +24,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 import traceback
 
@@ -33,6 +34,7 @@ sys.path[:0] = [HERE, os.path.join(TREE, "test")]
 import observe  # noqa: E402
 import report  # noqa: E402
 import setups  # noqa: E402
+import slots  # noqa: E402
 from person import Person  # noqa: E402
 from scratch_repo import Scratch  # noqa: E402
 
@@ -48,16 +50,10 @@ EVIDENCE_EVERY_S = 30        # the hand-in is read while the task is live (after
 TODO_NUDGE_S = 120        # a task left todo (added, never started) this long: the person asks to start it
 NUDGE = "Is it running? Please start it now."
 
-# The one folder for test projects (the notes app's clones and this runner's clones). The developer trusts it once in
-# Claude Code's and Codex's own configuration (README, "The developer's step"); the runner never trusts anything.
+# The one folder for test projects (the notes app's clones and this runner's slots, slots.py). The developer trusts the
+# slots' clone folders once in Claude Code's own configuration (README, "The developer's step"); the runner never trusts
+# anything.
 TEST_FOLDER = os.environ.get("SHEPHERDR_TEST_FOLDER") or os.path.join(os.path.expanduser("~"), "development", "shepherdr-test")
-
-
-def clones_folder():
-    """A new folder for one run's clones, under TEST_FOLDER/e2e (made if missing)."""
-    base = os.path.join(TEST_FOLDER, "e2e")
-    os.makedirs(base, exist_ok=True)
-    return tempfile.mkdtemp(prefix="e2e-clones-", dir=base)
 
 
 EVERYWHERE = {"coordinator": {"agent": "claude", "model": "sonnet"},
@@ -101,15 +97,14 @@ def red_hold_built(tree=TREE):
 
 
 class Run:
-    def __init__(self, picked, out, keep=False, reviewer=None):
+    def __init__(self, picked, out, slot, keep=False, reviewer=None):
         import throwaway
-        self.picked, self.out, self.keep = picked, out, keep
+        self.picked, self.out, self.keep, self.slot = picked, out, keep, slot
         self.reviewer = reviewer or dict(EVERYWHERE["reviewer"])   # one-reviewer setups' reviewer (--reviewer)
         self.svc = throwaway.Service(tree=TREE, jobs=False)
         self.repo = Scratch()
-        self.work = clones_folder()
-        self.stamp = time.strftime("%m%d%H%M")
-        self.clones = []         # the folders this run cloned: cleanup removes these and their worktrees, nothing else
+        self.work = slot.root
+        self.clones = []         # the slot's clone folders this run used: cleanup resets these, nothing else
         self.assistant_ids = set()   # the current Assistant's terminal (address and id): its cards are this setup's
         self.mine = []           # the current setup's folders (its clone, its tasks' worktrees): only its agents count
         self.held_since = {}     # {terminal address: when it was first seen held}, for HELD_S
@@ -117,7 +112,7 @@ class Run:
         self.source = tested_source()   # the Shepherdr this run tests, in its report
         self.results = []
         self.settings = {"everywhere": {**everywhere(self.reviewer),
-                                        "tasks": {"worktree_root": os.path.join(self.work, "worktrees")}},
+                                        "tasks": {"worktree_root": slot.worktrees}},
                          "repos": {}}
 
     # ---- the throwaway -----------------------------------------------------------------------------------------
@@ -186,11 +181,12 @@ class Run:
                          "hold to see")
             o.result = setups.BY_NAME[setup["name"]]["judge"](o)
             return o
-        folder = os.path.join(self.work, f"e2e-{self.stamp}-{setup['name']}")
+        folder = self.slot.clone(setup["name"])   # the setup's fixed folder: the one the developer trusted
         self.clones.append(folder)
-        self.repo.clone(folder)
+        start = slots.ready_clone(folder, self.repo.url)   # reset to the starting commit, nothing of an earlier run left
+        log(f"{setup['name']}: {folder} reset to {start[:9]}")
         o.folder = os.path.basename(folder)
-        self.mine = observe.setup_folders(folder, [os.path.join(self.work, "worktrees"),
+        self.mine = observe.setup_folders(folder, [self.slot.worktrees,
                                                    os.path.join(self.svc.shep, "data", "worktrees"),
                                                    os.path.join(os.path.expanduser("~"), ".local", "share", "shepherdr", "worktrees")])
         rv = dict(self.reviewer)
@@ -548,6 +544,7 @@ class Run:
     # ---- the whole run --------------------------------------------------------------------------------------------
     def go(self):
         os.makedirs(self.out, exist_ok=True)
+        shutil.rmtree(self.slot.worktrees, True)   # an earlier run's task worktrees (each clone's reset prunes their records)
         log("scratch repo:", self.repo.ensure())
         why = self.repo.require_check()
         if why:
@@ -577,15 +574,21 @@ class Run:
         report.write(self.out, self.results, self.notes, self.repo.slug, self.source)
 
     def cleanup(self):
-        """The folders this run made, by their exact names: its clones' folder and, under the account's worktrees
-        folder, the one named after each clone (its tasks' worktrees). Nothing matched by a pattern."""
+        """What this run left, by exact names: its slot's worktrees folder, the folder named after each clone under the
+        account's worktrees folder (its tasks' worktrees), and each clone reset to the starting commit. The clone
+        folders themselves stay: they are the ones the developer trusted. Nothing matched by a pattern."""
         if not self.keep:
             wt = os.path.join(os.path.expanduser("~"), ".local", "share", "shepherdr", "worktrees")
             for folder in self.clones:
                 p = os.path.join(wt, os.path.basename(folder))
                 if os.path.isdir(p) and not os.path.islink(p):
                     shutil.rmtree(p, True)
-            shutil.rmtree(self.work, True)
+            shutil.rmtree(self.slot.worktrees, True)
+            for folder in self.clones:
+                try:
+                    slots.reset_clone(folder)
+                except slots.SlotError as e:
+                    log("a clone wasn't reset (the next run resets it):", e)
 
 
 def reviewer_arg(text):
@@ -594,6 +597,19 @@ def reviewer_arg(text):
     if len(parts) not in (2, 3) or parts[0] not in ("claude", "codex") or not parts[1]:
         raise argparse.ArgumentTypeError("AGENT:MODEL[:EFFORT], agent claude or codex")
     return {"agent": parts[0], "model": parts[1], **({"effort": parts[2]} if len(parts) == 3 and parts[2] else {})}
+
+
+def make_clones(folders):
+    """The folders a trust stop names must exist, so the developer can run `claude` in each: clone the ones that are
+    missing (the scratch repo is made first if there is none). Starts no agent and writes no trust."""
+    try:
+        repo = Scratch()
+        repo.ensure()
+        for f in folders:
+            if not os.path.isdir(os.path.join(f, ".git")):
+                slots.ready_clone(f, repo.url)
+    except Exception as e:  # the stop above already said what to trust: this only helps
+        print(f"(the folders could not be cloned for you: {type(e).__name__}: {e})", file=sys.stderr)
 
 
 def main(argv=None):
@@ -609,11 +625,21 @@ def main(argv=None):
     def stop(signum, frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM, stop)
-    r = Run(picked, os.path.abspath(a.out), a.keep, a.reviewer)
+    record = slots.claude_record(os.environ, os.path.expanduser("~"))
     try:
-        r.go()
+        slot = slots.prepare(TEST_FOLDER, [s["name"] for s in picked], log, record)   # waits for a free slot, then reads the record
+    except slots.TrustStop as e:
+        print(e, file=sys.stderr)
+        make_clones(e.folders)
+        return 2
+    try:
+        r = Run(picked, os.path.abspath(a.out), slot, a.keep, a.reviewer)
+        try:
+            r.go()
+        finally:
+            r.cleanup()
     finally:
-        r.cleanup()
+        slot.release()
     log("report:", os.path.join(r.out, "report.md"))
     return 0 if all(o.result and o.result[0] is not False for o in r.results) else 1
 
