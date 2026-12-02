@@ -492,9 +492,10 @@ class ScratchLock(unittest.TestCase):
         p = subprocess.Popen(["sleep", "60"], cwd=d)
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)
-        with self.assertRaises(slots.TrustStop) as t:
-            slots.prepare(b.name, ["mvp"], lambda *_: None, config, scratch_lock=lock)
-        t.exception.slot.release()
+        with open(config, "w") as f:   # the developer trusts the mvp clone of the retry's own test folder
+            json.dump({"projects": {os.path.join(b.name, "e2e", "slot-1", "e2e-mvp"): {"hasTrustDialogAccepted": True}}}, f)
+        retry = slots.prepare(b.name, ["mvp"], lambda *_: None, config, scratch_lock=lock)   # the trusted mvp retry goes on
+        retry.release()
 
     def test_a_trust_stop_or_a_refusal_leaves_a_killed_runs_record_for_the_retry(self):
         a = tempfile.TemporaryDirectory()
