@@ -732,7 +732,8 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
             with open(script, "w") as f:
                 f.write("import os, socket, sys, time\np = sys.argv[1]\nos.makedirs(os.path.dirname(p), exist_ok=True)\n"
                         "s = socket.socket(socket.AF_UNIX)\ns.bind(p)\ns.listen(5)\n"
-                        "open(p[:-5] + '.pid', 'w').write(str(os.getpid()))\nwhile True:\n    s.accept()[0].close()\n")
+                        "open(p[:-5] + '.pid', 'w').write(str(os.getpid()))\nwhile True:\n    c = s.accept()[0]\n"
+                        "    if c.recv(16) == b'stop' and os.path.exists(p[:-5] + '.obey'):\n        os._exit(0)\n    c.close()\n")
         path = os.path.join(runtime, "herdr-core", f"{session}.sock")
         for leftover in (path, path[:-5] + ".pid", path[:-5] + ".obey"):   # an earlier stand-in's
             if os.path.exists(leftover):
@@ -750,17 +751,24 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
         return p, path
 
     def fake_hc(self):
-        """A script named hc first on PATH: it logs `session runtime args`, and ends the stand-in core of that runtime
-        folder and session when told to (a real core stops itself on `server stop`)."""
+        """A script named hc first on PATH, as the real one picks its socket (HC_SOCKET, else the pin in the config of
+        $XDG_CONFIG_HOME or $HOME/.config, else <XDG_RUNTIME_DIR>/herdr-core/<HC_SESSION>.sock): it logs `session
+        runtime args config= home=`, and tells the core on that socket to stop (a stand-in core that obeys ends)."""
+        import sys
         import tempfile
         self.bin = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
         self.addCleanup(shutil.rmtree, self.bin, True)
         self.log = os.path.join(self.bin, "log")
         self.obeys = {}
+        with open(os.path.join(self.bin, "send.py"), "w") as f:
+            f.write("import socket, sys\ns = socket.socket(socket.AF_UNIX)\ns.connect(sys.argv[1])\ns.sendall(b'stop')\ns.close()\n")
         with open(os.path.join(self.bin, "hc"), "w") as f:
-            f.write(f'#!/bin/sh\necho "$HC_SESSION $XDG_RUNTIME_DIR $* socket=${{HC_SOCKET-unset}}" >> {self.log}\n'
+            f.write(f'#!/bin/sh\necho "$HC_SESSION $XDG_RUNTIME_DIR $* config=${{XDG_CONFIG_HOME-unset}} home=$HOME" >> {self.log}\n'
                     f'[ -e "{self.bin}/refuse" ] && {{ cat "{self.bin}/refuse" >&2; exit 77; }}\n'
-                    f'[ -e "$XDG_RUNTIME_DIR/herdr-core/$HC_SESSION.obey" ] && kill "$(cat "$XDG_RUNTIME_DIR/herdr-core/$HC_SESSION.pid")"\n'
+                    'sock=$HC_SOCKET\n'
+                    '[ -z "$sock" ] && sock=$(sed -n \'s/^socket *= *"\\(.*\\)".*/\\1/p\' "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-core/config.toml" 2>/dev/null)\n'
+                    '[ -z "$sock" ] && sock="$XDG_RUNTIME_DIR/herdr-core/$HC_SESSION.sock"\n'
+                    f'{sys.executable} -I "{self.bin}/send.py" "$sock"\n'
                     "exit 0\n")
         os.chmod(os.path.join(self.bin, "hc"), 0o755)
         patch = mock.patch.dict(os.environ, {"PATH": f"{self.bin}:{os.environ['PATH']}"})
@@ -772,9 +780,13 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
         open(path[:-5] + ".obey", "w").close()
         return p, path
 
-    def end_a_run_with_a_core_left(self, nested, obeys=True, refuse=None, link=False, silent=False):
+    def end_a_run_with_a_core_left(self, nested, obeys=True, refuse=None, link=False, silent=False, pin=False,
+                                   swap=None, vanish=False):
         """end_run on a run whose runtime folder is inside its own folder (the fallback) or beside it, with a core a
-        test left in it and another elsewhere. -> what was seen at the stop, what end_run said, whether it exited."""
+        test left in it and another elsewhere. pin: a herdr-core config in the run's HOME names the other core's socket
+        for every session; swap: "before" or "after" the socket was checked, its path becomes a link to the other core's
+        socket; vanish: the core and its socket are gone once the stop has run.
+        -> what was seen at the stop, what end_run said, whether it exited."""
         import tempfile
         self.fake_hc()
         base = home_guard.SHARED_TMP or "/tmp"
@@ -791,6 +803,12 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
         if refuse:
             with open(os.path.join(self.bin, "refuse"), "w") as f:
                 f.write(refuse)
+        if pin:
+            cfg = os.path.join(os.environ["HOME"], ".config", "herdr-core")
+            os.makedirs(cfg, exist_ok=True)
+            self.addCleanup(shutil.rmtree, os.path.join(os.environ["HOME"], ".config"), True)
+            with open(os.path.join(cfg, "config.toml"), "w") as f:
+                f.write(f'socket = "{there}"\n')
         if link:   # a socket of the run's folder that is a link to the other folder's core
             os.symlink(there, os.path.join(mine, "herdr-core", "evil.sock"))
         order, exits = [], []
@@ -812,7 +830,28 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
 
             def close(self):
                 pass
+        def swapped():   # the path of the checked socket is now a link to the other folder's core
+            os.unlink(path)
+            os.symlink(there, path)
+        real_present, real_run = home_guard.present, subprocess.run
+
+        def present(p):
+            answer = real_present(p)
+            if swap == "before" and p == path and not os.path.islink(path):
+                swapped()
+            return answer
+
+        def the_stop(*a, **k):   # the stop: the core's path is swapped just before it connects, or the core is gone after it
+            if swap == "after":
+                swapped()
+            out = real_run(*a, **k)
+            if vanish:
+                left.kill()
+                left.wait()
+                os.unlink(path)
+            return out
         with mock.patch.object(home_guard, "stop_run_cores", stopping), mock.patch.object(home_guard, "STOP_WAIT", 0.5), \
+                mock.patch.object(home_guard, "present", present), mock.patch.object(home_guard.subprocess, "run", the_stop), \
                 mock.patch.dict(os.environ, {"HC_SOCKET": "/nonexistent/hc.sock"}), \
                 mock.patch.object(home_guard.socket, "socket", Silent if silent else home_guard.socket.socket), \
                 contextlib.redirect_stderr(io.StringIO()) as said:
@@ -821,8 +860,7 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
         self.assertFalse(os.path.exists(run))
         self.assertFalse(os.path.exists(mine))
         self.assertIsNone(elsewhere.poll())      # the other folder's core was never asked
-        with open(self.log) as f:
-            self.logged = f.read().splitlines()
+        self.logged = open(self.log).read().splitlines() if os.path.exists(self.log) else []
         return left, path, said.getvalue(), exits
 
     def test_a_core_left_in_the_runs_runtime_folder_is_stopped_through_its_socket_before_the_folders_go(self):
@@ -830,7 +868,9 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
             with self.subTest(nested=nested):
                 left, path, said, exits = self.end_a_run_with_a_core_left(nested)
                 # asked once, through that folder and session, and HC_SOCKET (set in this process) did not reach it
-                self.assertEqual(self.logged, [f"th123x1 {os.path.dirname(os.path.dirname(path))} server stop socket=unset"])
+                rt = os.path.dirname(os.path.dirname(path))
+                self.assertEqual(len(self.logged), 1)
+                self.assertRegex(self.logged[0], rf"^th123x1 {re.escape(rt)} server stop config=\S+ home=\S+$")
                 self.assertIsNotNone(left.wait(timeout=10))
                 self.assertIn("stopped at the run's end", said)
                 self.assertEqual(exits, [])
@@ -884,6 +924,42 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
                 self.assertIn(f"{path} (shepherdr-task: server stop on the protected session is refused)", said)
                 self.assertEqual(exits, [1])
                 self.assertIsNone(left.poll())
+
+    def test_the_stop_reaches_the_socket_it_checked_whatever_a_config_pins(self):
+        # the real HOME's herdr-core config pins every session to the other core's socket: the stop runs in folders
+        # of the run's own, where no config of the person's is read, and is given the checked socket itself
+        for nested in (True, False):
+            with self.subTest(nested=nested):
+                left, path, said, exits = self.end_a_run_with_a_core_left(nested, pin=True)
+                rt = os.path.dirname(os.path.dirname(path))
+                self.assertEqual(len(self.logged), 1)
+                config, home = re.search(r"config=(\S+) home=(\S+)$", self.logged[0]).groups()
+                self.assertTrue(home.startswith(rt + os.sep) and config.startswith(rt + os.sep), self.logged[0])
+                self.assertIsNotNone(left.wait(timeout=10))   # the checked core stopped; the other (asserted in the helper) did not
+                self.assertEqual(exits, [])
+
+    @unittest.skipUnless(hasattr(os, "O_PATH") and os.path.isdir("/proc/self/fd"), "Linux's /proc fd links")
+    def test_a_link_swapped_in_after_the_check_is_not_followed(self):
+        for nested in (True, False):
+            for swap in ("before", "after"):
+                with self.subTest(nested=nested, swap=swap):
+                    left, path, said, exits = self.end_a_run_with_a_core_left(nested, swap=swap)
+                    # the other core is asserted untouched in the helper; the link is reported, the run fails
+                    self.assertRegex(said, re.escape(path) + r" \([^)]*not followed\)")
+                    self.assertEqual(exits, [1])
+                    if swap == "after":   # the stop holds the socket it checked: that core ends
+                        self.assertIsNotNone(left.wait(timeout=10))
+                    else:                 # the link is no socket: no stop is run at all
+                        self.assertEqual(self.logged, [])
+                        self.assertIsNone(left.poll())
+
+    def test_a_refusal_stays_in_the_report_when_the_socket_is_gone_by_the_final_poll(self):
+        for nested in (True, False):
+            with self.subTest(nested=nested):
+                refusal = "shepherdr-task: server stop on the protected session is refused"
+                left, path, said, exits = self.end_a_run_with_a_core_left(nested, refuse=refusal, vanish=True)
+                self.assertIn(f"{path} ({refusal})", said)
+                self.assertEqual(exits, [])   # nothing is left running: the report is the only trace
 
     def test_nothing_in_the_guard_ends_a_process_by_its_pid(self):
         with open(os.path.join(ROOT, "test", "home_guard.py")) as f:

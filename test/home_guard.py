@@ -23,6 +23,7 @@ import pwd
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -295,33 +296,66 @@ def present(path):
         s.close()
 
 
+def open_checked(path):
+    """The socket at path, opened once without following a link: -> (fd, how hc reaches that very socket). Where the
+    system has O_PATH and /proc (Linux) it is the open file itself (`/proc/self/fd/<fd>`, for a child given the fd):
+    a link or another file put at path afterwards is never reached, and the path is checked to be where the open file
+    really is. Elsewhere (no fd to name) the path, checked to be a socket and no link a moment before; there the
+    fd is None. Raises OSError when what is at path is no socket or not where it should be."""
+    if hasattr(os, "O_PATH") and os.path.isdir("/proc/self/fd"):
+        fd = os.open(path, os.O_PATH | os.O_NOFOLLOW)
+        try:
+            if not stat.S_ISSOCK(os.fstat(fd).st_mode) or os.readlink(f"/proc/self/fd/{fd}") != path:
+                raise OSError("no longer the socket that was checked")
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd, f"/proc/self/fd/{fd}"
+    if not stat.S_ISSOCK(os.lstat(path).st_mode):
+        raise OSError("no longer a socket")
+    return None, path
+
+
 def stop_run_cores(runtime):
     """At the run's end: each core that still listens in this run's own runtime folder is asked to stop through its own
-    socket (`hc server stop`, run with nothing but PATH, HOME, that runtime folder and the session, so no HC_SOCKET or
-    pin of the person's reaches it) and given STOP_WAIT seconds to go. Nothing is looked up or signalled by pid, no
-    link is followed, and a socket outside the run's folder can't be reached this way, so a live core never is.
+    socket (`hc server stop`, run with nothing but PATH, the session, that runtime folder, a HOME and XDG_CONFIG_HOME
+    that are empty folders inside it so no config of the person's is read, and HC_SOCKET set to the socket it checked,
+    opened once without following a link: open_checked) and given STOP_WAIT seconds to go. Nothing is looked up or
+    signalled by pid, no link is followed, and a socket outside the run's folder can't be reached this way, so a live
+    core never is.
     -> (the sockets it asked, the leftovers: those still there, or links and unreadable folders, what the stop said
-    about each)."""
+    about each, also for one that was gone by the end)."""
     if not runtime or in_real_runtime(runtime):
         return [], [], {}
     socks, odd = run_sockets(runtime)
     asked, said = [], {}
     hc = shutil.which("hc")
-    env_of = lambda session: {"PATH": os.environ.get("PATH", ""), "HOME": os.environ.get("HOME", ""),
-                              "XDG_RUNTIME_DIR": runtime, "HC_SESSION": session}
     for path, session in socks:
         if session and present(path):
             asked.append(path)
             if not hc:
                 said[path] = "no hc on PATH to ask it"
                 continue
+            fd = None
             try:
-                r = subprocess.run([hc, "server", "stop"], env=env_of(session), stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, text=True)
+                try:
+                    fd, target = open_checked(path)
+                except OSError as e:
+                    said[path] = f"{e}: not followed"
+                    continue
+                home = tempfile.mkdtemp(prefix="h", dir=runtime)
+                env = {"PATH": os.environ.get("PATH", ""), "HOME": home, "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+                       "XDG_RUNTIME_DIR": runtime, "HC_SESSION": session, "HC_SOCKET": target}
+                r = subprocess.run([hc, "server", "stop"], env=env, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30, text=True,
+                                   pass_fds=(fd,) if fd is not None else ())
                 if r.returncode:
                     said[path] = (r.stdout or f"hc server stop exited {r.returncode}").strip()[:300]
             except (OSError, subprocess.SubprocessError) as e:
                 said[path] = f"hc server stop failed: {e}"
+            finally:
+                if fd is not None:
+                    os.close(fd)
     deadline = time.time() + STOP_WAIT
     while time.time() < deadline and any(present(p) for p, _ in run_sockets(runtime)[0]):
         time.sleep(0.1)
@@ -494,11 +528,15 @@ def end_run(run, shared, before, pid, exit=os._exit, shared_with=False, runtime=
     if runtime:   # the run's runtime folder (short_runtime): its cores are stopped before either folder goes
         asked, still, said = stop_run_cores(runtime)
         if asked or still:
-            what = ("; ".join(f"{p}" + (f" ({said[p]})" if said.get(p) else "") for p in still)
-                    or "stopped at the run" + chr(39) + "s end")
+            told = lambda ps: "; ".join(f"{p} ({said[p]})" for p in ps if said.get(p))
+            if still:
+                what = "still there after its stop: " + "; ".join(p + (f" ({said[p]})" if said.get(p) else "") for p in still)
+            else:
+                what = "stopped at the run" + chr(39) + "s end"
+            if told([p for p in said if p not in still]):   # a stop's own words (a guard's refusal) stay, gone socket or not
+                what += f"; its stop said: {told([p for p in said if p not in still])}"
             sys.stderr.write(f"\nA test left herdr-core running in the run's runtime folder ({', '.join(asked + still)}): "
-                             f"{'still there after its stop: ' + what if still else what}. "
-                             "Stop what a test starts when it ends (test/home_guard.py).\n")
+                             f"{what}. Stop what a test starts when it ends (test/home_guard.py).\n")
             sys.stderr.flush()
     shutil.rmtree(run, ignore_errors=True)
     if runtime:
