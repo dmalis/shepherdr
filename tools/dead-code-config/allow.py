@@ -13,6 +13,7 @@ cmd_update_shepherdr  # cli.py: `__dict__["cmd_update" if a.channel else "cmd_up
 dont_write_bytecode  # sys.dont_write_bytecode, read by the import system
 has_location  # ModuleSpec's attribute, read by the import system
 submodule_search_locations  # ModuleSpec's attribute, read by the import system
+find_spec  # importlib's finder protocol (sys.meta_path calls it: the held package imports through it)
 create_module  # importlib's loader protocol
 get_source  # importlib's loader protocol (tracebacks and `inspect` read it)
 formatter_class  # argparse: set on a subparser, read when it prints its help

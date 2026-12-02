@@ -107,6 +107,7 @@ def namespace_users(root, files):
                 text = f.read()
         except OSError:
             continue
+        text = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith(("//", "/*", "*")))    # a comment is no use
         for ns, spec in NAMESPACE.findall(text):
             for prefix, folder in aliases.items():
                 if spec.startswith(prefix):

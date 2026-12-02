@@ -86,6 +86,10 @@ class Finds(unittest.TestCase):
         _, lines = report(files, "--js")
         self.assertIn("core/voice.js:2: unused export reallyUnused", lines)
         self.assertEqual([x for x in lines if "inUse" in x], [])
+        # a word in a comment is no use
+        files["service/dictate.ts"] += "// reallyUnused has no callers\n"
+        _, lines = report(files, "--js")
+        self.assertIn("core/voice.js:2: unused export reallyUnused", lines)
 
     def test_a_broken_import_is_not_counted_as_unused_code(self):
         _, lines = report({**WEB, "web/src/main.tsx": "import './missing.ts'\n"}, "--js")
@@ -116,13 +120,22 @@ class Finds(unittest.TestCase):
 
 class Vulture(unittest.TestCase):
     def test_a_vulture_of_another_version_is_not_used(self):
-        real = dc.version_of
-        with open(os.path.join(ROOT, "tools", "dead-code-config", "requirements.txt")) as f:
-            pinned = re.search(r"^vulture==(\S+)", f.read(), re.M)[1]
-        with mock.patch.object(dc, "version_of", lambda cmd: "0.1" if cmd[0] == sys.executable else real(cmd)):
-            cmd = dc.vulture_cmd()
+        """the running Python's vulture is 0.1, not the pin: the pinned file is installed into an environment of its own"""
+        cache, steps = tempfile.mkdtemp(prefix="shep-dead-cache-"), []
+        pin = os.path.join(ROOT, "tools", "dead-code-config", "requirements.txt")
+        try:
+            with mock.patch.dict(os.environ, {"SHEPHERDR_DEAD_CODE_CACHE": cache}), \
+                    mock.patch.object(dc, "version_of", lambda cmd: "0.1"), \
+                    mock.patch.object(dc, "run", lambda argv, cwd, what: steps.append(argv) or subprocess.CompletedProcess(argv, 0, "", "")):
+                cmd = dc.vulture_cmd()
+        finally:
+            shutil.rmtree(cache, True)
         self.assertNotEqual(cmd[0], sys.executable)
-        self.assertEqual(real(cmd), pinned)
+        self.assertTrue(any(pin in s and "--require-hashes" in s for s in steps), steps)
+
+    def test_the_pin_file_names_the_version_the_docs_say(self):
+        with open(pin := os.path.join(ROOT, "tools", "dead-code-config", "requirements.txt")) as f:
+            self.assertRegex(f.read(), r"(?m)^vulture==2\.16 \\$")
 
     def test_a_cache_whose_install_was_cut_short_is_made_again(self):
         cache = tempfile.mkdtemp(prefix="shep-dead-cache-")
