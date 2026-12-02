@@ -33,6 +33,14 @@ test('nothing to merge: the decision is to close it, and the button says nothing
   }
 })
 
+// dmalis/shepherdr#861: what the main button does, as a fact, for readers that aren't the card (the end-to-end runner)
+test('what the Accept does: merges a branch, closes a task that changed nothing, marks done one in the folder', () => {
+  expect(readyWords({ ...ready, repo: 'branch', branch: 'task/x' }).does).toBe('merge')
+  expect(readyWords({ ...ready, repo: 'branch', nothingToMerge: true }).does).toBe('close')
+  expect(readyWords({ ...ready, repo: 'branch', nothingToMerge: true, leftFiles: ['x.txt'] }).does).toBe('close')
+  expect(readyWords({ ...ready, repo: 'folder' }).does).toBe('done')
+})
+
 test('on a branch: the button merges into its base, by name', () => {
   const s = text({ repo: 'branch', base: 'main', pr: { number: 3, url: 'https://example.com/pr/3' }, summary: 'Faster search.' })
   expect(s).toContain('Merge its changes into main?')

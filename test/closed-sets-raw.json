@@ -38,8 +38,7 @@
   "sentTo: x?.how === \"fix\"": 1,
   "sentTo: x?.how === \"reply\"": 1,
   "sharedStatus: j.status === \"working\"": 1,
-  "subagentStatus: st === \"working\"": 1,
-  "subagentWord: status === \"working\"": 1
+  "subagentStatus: st === \"working\"": 1
  },
  "core/checks-wait.js": {
   "checksWait: pr.checks === \"failed\"": 2,
@@ -1471,10 +1470,6 @@
   "tally: ['ask', 'ready'].includes(taskGroup(t))": 2,
   "tally: key === 'machine'": 1,
   "toggle: id === 'done'": 1
- },
- "web/shared/types.ts": {
-  "doneNewestFirst: t.status !== 'done'": 1,
-  "doneNewestFirst: t.status === 'done'": 1
  },
  "web/shared/urgent.ts": {
   "urgentWaitsFirst.first: a.owner === 'shepherdr'": 1

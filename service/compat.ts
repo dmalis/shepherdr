@@ -6,7 +6,7 @@ import { signInWords } from "./sign-in-screen.ts";
 //   a space's chat (its Assistant):  p:<space id, "/" as ":">     a task's chat:  <task id>/worker
 // A task id is its ref ("SHEP-7"), "<machine>:<ref>" on another machine, as 2.1 wrote them.
 import { failedOf } from "./send-once.ts";
-import { SEEN_KEY as TIP_SEEN, trustTip, type TrustTip } from "./trust-tip.ts";
+import { SEEN_KEY as TIP_SEEN, trustFolder, trustTip, type TrustTip } from "./trust-tip.ts";
 import type { Snapshot, Place, Task, Need, Section, Machine, Chat, Message, Status, TaskStatus, StepKind, ActivityAnswer, Question, Artifact, SettingSection, Job } from "../web/shared/types.ts";
 import * as T from "../core/tasks.js";
 import { STALE_LINK, staleLink } from "../web/shared/view.ts";
@@ -595,11 +595,14 @@ export class Compat {
     // ask was just answered says so on its row
     holdForPrompts(tasks, needs, this.asks?.open ?? new Map());
     markAnswered(tasks, (t) => { const a = chats.get(`${t.id}/worker`); return a ? (this.asks as any)?.endsOf?.(a) ?? [] : []; });
-    for (const card of (this as any).watch?.openCards?.() ?? []) {
+    // a start screen's card, then an agent's sign-in card: each under the chat it is whose, and holding its task
+    const logins: SignInCard[] = this.loginWatch()?.needs() ?? [];
+    for (const card of [...((this as any).watch?.openCards?.() ?? []), ...logins]) {
       const w = this.trustWho(card.addr, chats);
       if (!w) continue;
       const place = w.task ? tasks.find((x) => x.id === w.task)?.place ?? "" : places.find((p) => p.chat === w.chat)?.id ?? "";
-      const question = this.screenQuestion(card, w.chat, undefined, chats.get(w.chat) === card.addr ? undefined : `t:${card.addr}`);
+      const question = logins.includes(card) ? this.loginQuestion(card, w.chat, undefined, chats.get(w.chat) ?? null)
+        : this.screenQuestion(card, w.chat, undefined, chats.get(w.chat) === card.addr ? undefined : `t:${card.addr}`);
       const need = { id: card.id, chat: w.chat, place, ...(w.task ? { task: w.task } : {}), at: card.opened, question };
       needs.push(need);
       if (w.task) startup.set(w.task, need);
@@ -607,15 +610,6 @@ export class Compat {
       if (w.task && question.trust) rowSub.set(w.task, TRUST.rowFor(this.trustAsker(card.addr)));
       // never-stalls 4a: so does an agent's own menu
       if (w.task && question.menu) rowSub.set(w.task, MENU.rowFor(this.trustAsker(card.addr), agentMenuOf(card)));
-    }
-
-    for (const card of this.loginWatch()?.needs() ?? []) {
-      const w = this.trustWho(card.addr, chats);
-      if (!w) continue;
-      const place = w.task ? tasks.find((x) => x.id === w.task)?.place ?? "" : places.find((p) => p.chat === w.chat)?.id ?? "";
-      const need = { id: card.id, chat: w.chat, place, ...(w.task ? { task: w.task } : {}), at: card.opened, question: this.loginQuestion(card, w.chat, undefined, chats.get(w.chat) ?? null) };
-      needs.push(need);
-      if (w.task) startup.set(w.task, need);
     }
 
     for (const task of tasks) {
@@ -717,20 +711,27 @@ export class Compat {
 
   loginWatch(): SignInWatch | undefined { return (this as any).watch?.login; }
 
-  /** An agent that needs signing in, as a card that says what to run in its own terminal (no taps sign in). */
+  /** An agent that needs signing in, as a card that says what to run in its own terminal (no taps sign in). Its chat
+   *  (terminal) is the chat's own key only while this service routes that chat to the terminal signing in (`address`,
+   *  the live route), else that terminal's own; and it names that terminal, so no reader works the route out again
+   *  (dmalis/shepherdr#861). */
   private loginQuestion(card: SignInCard, key: string, by?: Question["by"], address = this.addrOf(key)): Question {
     const { title, how } = signInWords(card.need);
     const terminal = address === card.addr ? key : `t:${card.addr}`;
     return { id: card.id, to: key, title, kind: "Question", choices: card.choices ?? [], ...(by ? { by } : {}),
-      login: { ...card.need, how: card.choices ? "Choose how to sign in from its terminal." : how, terminal } };
+      login: { ...card.need, how: card.choices ? "Choose how to sign in from its terminal." : how, terminal, address: card.addr } };
   }
 
-  /** The trust card's per-repo tip (service/trust-tip.ts), for its task's repo on its task's machine. */
-  private trustTipOf(c: any, folder: string | null): { tip?: TrustTip } {
-    const w = this.trustWho(c.addr);
-    const row = w?.task ? this.rows.find((r) => taskId(r) === w.task) : null;
+  /** The trust card's folder in full and its per-repo tip (service/trust-tip.ts): which of its asker's own folders the
+   *  screen names (its task's worktree or repo, else its space's folder: trustFolder, the one matcher), and the tip for
+   *  its task's repo on its task's machine. */
+  private trustPlaceOf(c: any, folder: string | null, key: string): { matched?: string; tip?: TrustTip } {
+    const w = this.trustWho(c.addr), row = w?.task ? this.rows.find((r) => taskId(r) === w.task) : null;
+    // an Assistant's: the space its card's chat is (p:<space>)
+    const own = row ? [row.worktree, row.folder] : [key.startsWith("p:") ? this.spaceOf(key.slice(2).replace(":", "/"))?.folder : null];
+    const matched = folder ? trustFolder(folder, own, c.all) : null;
     const tip = trustTip({ cli: c.cli, screen: folder, all: c.all, row, here: this.host, card: c.id, seen: this.shared?.value(TIP_SEEN) });
-    return tip ? { tip } : {};
+    return { ...(matched ? { matched } : {}), ...(tip ? { tip } : {}) };
   }
 
   /** Show what the CLI asks and open the exact terminal where the person can answer. */
@@ -742,7 +743,7 @@ export class Compat {
     const common = { id: c.id, kind: "Question" as const, to: key, press: true, choices, ...(by ? { by } : {}), ...(terminalChat ? { terminalChat } : {}), ...(why ? { onlyTerminal: why } : {}) };
     if (trust) {
       return { ...common, title: TRUST.titleFor(this.trustAsker(c.addr)),
-        trust: { cli: c.cli, ...(trust.folder ? { folder: trust.folder } : {}), waits: TRUST.waits(c.cli, trust.folder), allows: TRUST.allows, ...this.trustTipOf(c, trust.folder) } };
+        trust: { cli: c.cli, ...(trust.folder ? { folder: trust.folder } : {}), waits: TRUST.waits(c.cli, trust.folder), allows: TRUST.allows, ...this.trustPlaceOf(c, trust.folder, key) } };
     }
     // never-stalls 4a: an agent's own menu (Codex's rate-limit switch) names who waits, on what, in which terminal: the
     // same card, its choices only as text, answered in its terminal

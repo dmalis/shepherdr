@@ -3,6 +3,7 @@
 // count and the Tasks panel's Needs you group read them) beside Needs' (web/shared/needs.ts) for one snapshot, and
 // names the fix behind each place they differ. A difference with no name is a silent change: its test fails.
 // Nothing in the app reads this; step 2 moves the readers once the two agree but for these fixes.
+import { assistantLands } from './applies.ts'
 import { attentionOf, taskAlerts, withActions, yours } from './attention.ts'
 import { needsYou, tasksNeedingYou, type Scope } from './needs.ts'
 import type { Snapshot } from './types.ts'
@@ -13,6 +14,7 @@ export const FIXES = {
   'words-raise-nothing': "An Assistant's plain words raise no need and no red dot; its question card does (Feedback d712b176f6)",
   'task-row-follows-its-need': 'A task a need of yours holds is under Needs you, whatever else leads its row (Feedback 9376c683d3)',
   'one-cause-counts-once': 'One hand-up over several tasks counts once, not once per task (deep-modules.md, decision 9)',
+  'landing-is-the-assistants': "A Ready branch waiting on its Assistant's landing decision is the Assistant's until handed up, never Needs you (#883)",
   'each-hold-its-own-need': "Each hold on a task waiting for the person's Accept is its own need: a vision hold and a proof hold on one head are two (deep-modules.md, \"The record\")",
 } as const
 export type Fix = keyof typeof FIXES
@@ -51,7 +53,7 @@ export function compareWithToday(snap: CompareSnap, scope: Pick<Scope, 'place'> 
   const mine = needsYou(snap, { place }, now)
   const needsTasks = [...tasksNeedingYou(snap, { place }, now)]
 
-  const differences: Difference[] = []
+  const differences: Difference[] = [], lands = (id?: string) => assistantLands(snap.tasks.find((x) => x.id === id)?.waitsWhy)
   // a task's Accept holds are one unit today (its review action) and a need each in Needs: pair them by the record's
   // task, so the count compares unit for unit
   const reviewOf = new Map(att.actions.filter((a) => a.kind === 'review' && a.task).map((a) => [a.task!, a.id]))
@@ -64,8 +66,7 @@ export function compareWithToday(snap: CompareSnap, scope: Pick<Scope, 'place'> 
     const a = att.actions.find((x) => x.id === key)
     const fix: Fix | null = a?.kind === 'chat' && a.plain && needs === 0 ? 'words-raise-nothing'
       : (a?.tasks?.length ?? 0) > 1 && today === a!.tasks!.filter((id) => !place || snap.tasks.some((x) => x.id === id && taskInSpace(x, place))).length && needs === 1 ? 'one-cause-counts-once'
-      : a?.kind === 'review' && today === 1 && needs > 1 ? 'each-hold-its-own-need'
-      : null
+      : a?.kind === 'review' ? (today === 1 && needs > 1 ? 'each-hold-its-own-need' : needs === 0 && lands(a.task) ? 'landing-is-the-assistants' : null) : null
     differences.push({ kind: 'count', key, today, needs, fix })
   }
   const inToday = new Set(todayTasks), inNeeds = new Set(needsTasks)
@@ -73,7 +74,7 @@ export function compareWithToday(snap: CompareSnap, scope: Pick<Scope, 'place'> 
     if (inToday.has(key) === inNeeds.has(key)) continue
     // today hides a task an action of the person's holds, because a quiet wait or Paused leads its row
     const held = att.actions.some((a) => a.owner === 'you' && (a.task === key || a.tasks?.includes(key)))
-    differences.push({ kind: 'task', key, today: Number(inToday.has(key)), needs: Number(inNeeds.has(key)), fix: !inToday.has(key) && held ? 'task-row-follows-its-need' : null })
+    differences.push({ kind: 'task', key, today: Number(inToday.has(key)), needs: Number(inNeeds.has(key)), fix: !inToday.has(key) && held ? 'task-row-follows-its-need' : !inNeeds.has(key) && lands(key) ? 'landing-is-the-assistants' : null })
   }
   return { today: { count: todayUnits.length, tasks: todayTasks }, needs: { count: mine.length, tasks: needsTasks }, differences }
 }

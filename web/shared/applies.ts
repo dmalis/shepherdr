@@ -340,10 +340,7 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
     const ww = t.waitsWhy ?? ''
     const ask = /only when you say so/.test(ww)
     const from = ask ? mergeWhere(ww) : 'unknown'
-    // dmalis/shepherdr#882: waiting for its checks, then its Assistant's landing decision (landing.py WAITING_FOR_CHECKS,
-    // MERGE_UNBOUND): Your Assistant decides
-    const decides = /^(Waits for its Assistant['’]s landing decision|Waiting for checks: its Assistant decides)/.test(ww)
-    push('merge', decides ? { value: MERGE_WORDS.decides!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.decides!, from), ...(hold ? { hold } : {}) }
+    push('merge', assistantLands(ww) ? { value: MERGE_WORDS.decides!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.decides!, from), ...(hold ? { hold } : {}) }
       : ask ? { value: MERGE_WORDS.ask!, from, kept: true, when: 'ready', ...today(MERGE_WORDS.ask!, from), ...(hold ? { hold } : {}) }
       : f.holds?.proof ? { value: MERGE_WORDS.checks, from, kept: true, when: 'ready', ...today('', from), ...(hold ? { hold } : {}) }
         : { value: 'Waits for you', from, kept: true, when: 'ready', note: 'What it was set to when it said ready isn’t recorded', ...today('', from), ...(hold ? { hold } : {}) })
@@ -450,6 +447,10 @@ const ITSELF = new Set(['Merging', 'Merges once its checks pass'])
 /** what holds its merge now, in a few words, from what shepherdr-task already keeps (proof_hold, review_risk, a failed
  *  merge, its checks' wait, GitHub's approval, queue or limit as its row says them, why a Ready task waits for the
  *  person). Ready to merge by itself with no such cause kept (an issue line GitHub doesn't show yet, say): not recorded */
+/** dmalis/shepherdr#882: a Ready task's saved line says its merge waits for its checks, then its Assistant's landing
+ *  decision (landing.py WAITING_FOR_CHECKS, MERGE_UNBOUND): Merge is Your Assistant decides, and the wait is its */
+export const assistantLands = (ww?: string) => /^(Waits for its Assistant['’]s landing decision|Waiting for checks: its Assistant decides)/.test(ww ?? '')
+
 export function mergeHold(f: TaskSettingFacts, t: Pick<Task, 'status' | 'checksWait' | 'waitsWhy' | 'mergeFailed'>): string | undefined {
   if (t.status === 'done') return undefined
   if (f.holds?.proof) return 'Waiting for proof'

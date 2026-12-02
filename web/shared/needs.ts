@@ -12,10 +12,11 @@
 // so (the "unclaimed" wait, an agent's own alert). Turned down: applying the table strictly there, which would change
 // red counts in a step that must change none but its named fixes.
 import RULE from './needs-rule.json'
-import { mergeHold } from './applies.ts'
+import { assistantLands, mergeHold } from './applies.ts'
 import { attentionOf, holds, inScope, type Action } from './attention.ts'
 import { DECIDES_DEFAULT, type Decides } from './decides.ts'
 import { BAN_DEFAULT, NOT_GREEN_DEFAULT, type BanRisk, type NotGreen } from './landing.ts'
+import { readyWords, type ReadyWords } from './ready-words.ts'
 import type { Snapshot, Task } from './types.ts'
 import { isEverything, schedulesOf, taskInSpace } from './view.ts'
 
@@ -72,20 +73,15 @@ const switches = RULE.switches as Record<string, Record<string, number | null | 
  * its switch says no need is raised at all (Ban risk off; When review isn't fully green at Merge anyway).
  */
 export function rule(f: RuleFacts): Ruled | null {
-  const sw = f.source === 'hold' && f.hold ? switches[f.hold] : undefined
+  const sw = f.source === 'hold' && f.hold ? switches[f.hold] : undefined, up = !!f.up && row2.up.includes(f.up)
   if (sw) {
     // a hold that follows a switch: read as saved, else as that switch's own default
-    const value = f.hold === 'ban-risk' ? f.banRisk ?? BAN_DEFAULT : f.reviewNotGreen ?? NOT_GREEN_DEFAULT
-    const to = sw[value]
+    const to = sw[f.hold === 'ban-risk' ? f.banRisk ?? BAN_DEFAULT : f.reviewNotGreen ?? NOT_GREEN_DEFAULT]
     if (to === null || to === undefined) return null
-    if (to === 1) return decided(1)
-    if (f.up && row2.up.includes(f.up)) return decided(2)
-    return to === 3 && personDecides(f) ? decided(3) : decided(4)
+    return decided(to === 1 ? 1 : up ? 2 : to === 3 && personDecides(f) ? 3 : 4)
   }
-  if (f.source === 'hold' ? !!f.hold && row1.holds.includes(f.hold) : row1.sources.includes(f.source)) return decided(1)
-  if (f.up && row2.up.includes(f.up)) return decided(2)
-  if (f.decision && personDecides(f)) return decided(3)
-  return decided(4)
+  const one = f.source === 'hold' ? !!f.hold && row1.holds.includes(f.hold) : row1.sources.includes(f.source)
+  return decided(one ? 1 : up ? 2 : f.decision && personDecides(f) ? 3 : 4)
 }
 
 /** one open need (deep-modules.md, "The record"). `outcome` and `snoozed` come with the ledger and snooze (#674) */
@@ -246,10 +242,11 @@ export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): N
       // an id that stays when another hold on the same head clears
       const all = holdsOf(t)
       for (const hold of all) {
-        const facts: RuleFacts = { source: 'hold', hold, ...(hold === 'ban-risk' ? { up: 'asked' as const } : {}) }
+        // a merge held for its Assistant's landing decision is the Assistant's wait, not the developer's Accept (#883)
+        const facts: RuleFacts = hold === 'merge-accept' && assistantLands(t?.waitsWhy) ? { source: 'wait' } : { source: 'hold', hold, ...(hold === 'ban-risk' ? { up: 'asked' as const } : {}) }
         const r = rule(facts)
-        if (r) out.push({ id: holdId(hold, a, t), source: 'hold', hold, ...(facts.up ? { up: facts.up } : {}), ...(a.task ? { task: a.task } : {}),
-          place: a.place, ...(a.chat ? { chat: a.chat } : {}), ...r, why: holdWhy(hold, t, a.what, all), since: a.since, closes: CLOSES.hold, card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) })
+        if (r) out.push({ id: facts.hold ? holdId(hold, a, t) : `landing:${a.task}:${a.since}`, source: facts.source, ...(facts.hold ? { hold } : {}), ...(facts.up ? { up: facts.up } : {}), ...(a.task ? { task: a.task } : {}),
+          place: a.place, ...(a.chat ? { chat: a.chat } : {}), ...r, why: holdWhy(hold, t, a.what, all), since: a.since, closes: facts.hold ? CLOSES.hold : 'its Assistant decides its landing, or hands it up', card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) })
       }
       continue
     }
@@ -276,6 +273,16 @@ export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): N
       out.push({ id: `schedule:${sc.id}:${sc.stop.at}`, source: 'schedule', place: sc.place, ...rule({ source: 'schedule' })!, why: sc.stop.why || 'Its provider stopped it', since: sc.stop.at, closes: CLOSES.schedule, card: null, count: 1 })
   out.sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   return out.filter((n) => inScope(snap, n as unknown as Action, scope.place) && (!scope.task || holds(n, scope.task)))
+}
+
+/** The person's Accept a task waits on, from its needs (dmalis/shepherdr#861): each need of the person's that opens
+ *  its Ready card (attention.ts's Ready for review: a hold of its merge, the plain Accept, the vision file, Proof, Ban
+ *  risk); with what pressing Accept does (ready-words.ts). null when nothing of the person's holds that card: a landing
+ *  decision waits as a wait, whoever's it is, never as an Accept; a red base is a quiet hold; an Accept already pressed
+ *  raises none; and On hold, which opens the same card, is its Assistant's hold of the landing, not a Ready card */
+export function acceptOf(snap: NeedsSnap, task: string, now = Date.now()): { needs: NeedRecord[]; does: ReadyWords['does'] } | null {
+  const t = (snap.tasks ?? []).find((x) => x.id === task), needs = t ? needsOf(snap, { task }, now).filter((n) => n.owner === 'person' && n.card === `review:${task}`) : []
+  return t && needs.length && !needs.some((n) => n.hold === ('on-hold' satisfies Hold)) ? { needs, does: readyWords(t).does } : null
 }
 
 /** the needs that are the person's (Level 2): what every red dot, count and alert reads */

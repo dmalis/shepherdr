@@ -172,12 +172,6 @@ def is_plain_shell(terminal):
     return _agents.front({**(terminal or {}), "state": "live"}) == "shell"
 
 
-def is_helper(terminal, task_agents):
-    """Whether a terminal is a task's helper (its worker's reviewer), never the one its worker chat is routed to:
-    Shepherdr's own rule (agents.is_helper: labelled reviewer or helper, or a child of one of the task's agents)."""
-    return bool(_agents.is_helper(terminal, task_agents))
-
-
 def status_of(terminal):
     """A terminal's status word: hc gives it as a string, or as {"state": …} in a newer shape."""
     st = terminal.get("status")
@@ -226,40 +220,37 @@ def ask_options(req):
 
 # ---- the task's life ------------------------------------------------------------------------------------------
 
-PERSON_WORDS = re.compile(r"\b(your accept|needs you|waits? for you|for the person|your card|ask me first|your yes|"
-                          r"your decision|you decide|accept)\b", re.I)
-WAITS_ON_GITHUB = re.compile(r"github|checks?\b|merging", re.I)   # a Ready card still on its way in by itself
 
 
-INFERRED = "Ready, not merging on its own"   # the run's own guess after READY_IDLE_S, not what a card says
+INFERRED = "Ready, not merging on its own"   # an older run's own guess at a Ready card that sat: read in saved reports only
 RED_BASE = re.compile(r"\b(main|base|its base|the base branch)( branch)? is red\b|\bred (main|base)\b", re.I)
 
 
-def at_developers_accept(t, raw):
-    """Whether a task read (`t`, the list's row; `raw`, the store's) is the Ready card a developer's Accept would merge, as
-    the person sees it: its visible status is Ready (a stored state of ready with the card still showing Working, or checks
-    pending, is not), its merge hold, the card's own `waits_why` (an Ask me first match, Merge = ask me), is the developer's,
-    and what the Accept does is a merge: a task on its own branch (`mode` worktree) that changed something. A card that waits
-    for the developer to close a task that changed nothing, to delete the files it left, or to mark done one that worked in
-    the folder itself (web/shared/ready-words.ts) is a different decision."""
-    raw = raw or {}
-    return (t.get("status") == "ready" and t.get("state") == "ready" and bool(raw.get("waits_why") or t.get("waits_why"))
-            and raw.get("mode") == "worktree"
-            and not any(x.get(k) for x in (t, raw) for k in ("nothing_to_merge", "closed_alone", "left_files")))
+def _asked(snapshot, what, task_id):
+    """snapshot.ts's answer `what` for task `task_id`, or None."""
+    return ((((snapshot or {}).get("asked") or {}).get(what) or {}).get(task_id)) if task_id else None
 
 
-def waits_on_person(t):
-    """Whether a task read shows a wait on the person, and why (its status line), else (False, None). A Ready task's
-    waits_why is the hold its card shows (an Ask me first match, the vision file, Merge = ask)."""
-    text = " · ".join(str(x) for x in (t.get("status_text"), t.get("why"), t.get("needs"),
-                                        t.get("waits_why") if t.get("state") == "ready" else None) if x)
-    if t.get("state") == "ready" and (t.get("needs") or t.get("waits_why") or PERSON_WORDS.search(text)):
-        return True, text
-    if t.get("status") in ("needs", "needs_you", "waiting") and PERSON_WORDS.search(text):
-        return True, text
-    if any(w.get("on") == "person" or "person" in str(w).lower() for w in (t.get("waiting_for") or [])):
-        return True, text or str(t.get("waiting_for"))
-    return False, None
+def person_wait(snapshot, task_id):
+    """Whether task `task_id` waits on the person, and why, as Needs answers over the service's snapshot (snapshot.ts's
+    "asked": needsYou for the task, the needs that are the person's, each with its own why): (True, why) or (False,
+    None). The wait's owner is the Needs module's: a branch held for its Assistant's landing decision is the
+    Assistant's, whatever its saved words say. Nothing here reads the task's words or its record."""
+    needs = _asked(snapshot, "person", task_id)
+    if not isinstance(needs, list) or not needs:
+        return False, None
+    return True, " · ".join(str(n.get("why") or n.get("hold") or n.get("source")) for n in needs if isinstance(n, dict))
+
+
+def developers_accept(snapshot, task_id):
+    """The developer's Accept that task `task_id` waits on, as the modules that own it answer over the service's snapshot
+    (snapshot.ts's "asked"), else None: {holds, does}. Needs says which of the task's needs are the developer's and hold
+    its Ready card (acceptOf: a landing decision is a wait, whoever's it is, never an Accept; On hold leaves Ready), and
+    the card's own words say what the Accept does (ready-words.ts). Only a merge is the Accept a setup's story waits on: a
+    card that closes a task that changed nothing, or marks done one that worked in the folder itself, is another
+    decision. Nothing here reads the task's saved words (its waits_why) or its raw record."""
+    got = _asked(snapshot, "accept", task_id)
+    return got if isinstance(got, dict) and got.get("does") == "merge" else None
 
 
 # Words that every prompt card has and so tell one prompt from another no better than none.
@@ -278,34 +269,26 @@ def names(card_text, what):
     return bool(words(card_text) & words(what))
 
 
-def need_is_for(need, prompt, owners=None):
+def need_is_for(need, prompt):
     """Whether a Needs you card of the service's snapshot is for the terminal that holds `prompt`, by the link the card
     carries and not by words: a screen card's id is `scr-<address>-<n>`, a hook ask's `<address>.<began>.<pid>`, a card
-    shown in another chat links its terminal as `question.terminalChat` (`t:<address>`), a sign-in card as
-    `question.login.terminal` (`t:<address>`, or its own chat's key when the terminal is that chat's: `owners` says which
-    terminals a chat's own are, {chat: {address}}). A card that supplies its folder (a trust card) must name the folder the
-    terminal is in."""
+    shown in another chat links its terminal as `question.terminalChat` (`t:<address>`), and a sign-in card names its own
+    terminal (`question.login.address`) and opens either that terminal (`t:<address>`) or its own chat, which the service
+    sets only while it routes that chat to that terminal (its live route: service/compat.ts loginQuestion). A card that
+    shows its folder (a trust card) counts only when the folder the service matched it to (`trust.matched`, trust-tip.ts's
+    one matcher) is the folder the terminal is in: the runner matches no path itself."""
     n = need if isinstance(need, dict) else {}
     q = n.get("question") if isinstance(n.get("question"), dict) else {}
     login = q.get("login") if isinstance(q.get("login"), dict) else {}
     nid, address = str(n.get("id") or ""), prompt.get("address")
-    own = login.get("terminal") is not None and login.get("terminal") == n.get("chat") and address in (owners or {}).get(n.get("chat"), ())
-    linked = bool(address) and (nid.startswith(f"scr-{address}-") or nid.startswith(f"{address}.") or own
-                                or f"t:{address}" in (q.get("terminalChat"), login.get("terminal")))
-    folder = (q.get("trust") or {}).get("folder") if isinstance(q.get("trust"), dict) else None
-    return linked and (not folder or not prompt.get("cwd") or same_folder(folder, prompt["cwd"]))
-
-
-def same_folder(shown, cwd):
-    """Whether the folder a card shows is the terminal's `cwd`: the same path in full (symlinks resolved, `~` as the home),
-    or, for a path the screen shortened with a leading "…", its visible components as the end of the cwd's. Never by the
-    last name alone: the same name under another slot is another folder."""
-    shown = str(shown).strip()
-    if shown[:1] in ("…", ".") and shown.lstrip("….").startswith("/"):
-        tail = [p for p in shown.lstrip("….").split("/") if p]
-        have = [p for p in os.path.realpath(cwd).split("/") if p]
-        return bool(tail) and have[-len(tail):] == tail
-    return os.path.realpath(os.path.expanduser(shown)) == os.path.realpath(cwd)
+    signs_in = login.get("address") == address and login.get("terminal") in (n.get("chat"), f"t:{address}")
+    linked = bool(address) and (nid.startswith(f"scr-{address}-") or nid.startswith(f"{address}.") or signs_in
+                                or q.get("terminalChat") == f"t:{address}")
+    trust = q.get("trust") if isinstance(q.get("trust"), dict) else {}
+    if not (linked and trust.get("folder") and prompt.get("cwd")):
+        return linked
+    # the same folder, spelt by its real path on both sides (a symlinked slot): no shortened or partial path is read here
+    return bool(trust.get("matched")) and os.path.realpath(trust["matched"]) == os.path.realpath(prompt["cwd"])
 
 
 def need_words(need):
@@ -319,12 +302,12 @@ def need_words(need):
     return " · ".join(str(p) for p in parts if p)
 
 
-def card_on_screen_wait(snapshot, prompt, owners=None):
+def card_on_screen_wait(snapshot, prompt):
     """What the service's snapshot shows while one of an agent's terminals holds a prompt only the developer may answer:
     its Needs you cards (`snapshot["needs"]`), the one linked to THIS terminal (need_is_for), and whether it names this
     prompt (a word of the observed one: {where, address, cwd, text}). The link is the place: a card of another terminal,
     one that names only the folder or one whose words merely mention the address is no card for it."""
-    cards = [n for n in (snapshot or {}).get("needs") or [] if need_is_for(n, prompt, owners)]
+    cards = [n for n in (snapshot or {}).get("needs") or [] if need_is_for(n, prompt)]
     text = " · ".join(need_words(n) for n in cards)
     return {"state": "need" if cards else None, "text": text[:300] or f"no Needs you card is linked to {prompt.get('address')}",
             "needs_you": bool(cards), "names_prompt": bool(cards) and names(text, prompt.get("text")),

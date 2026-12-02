@@ -43,7 +43,8 @@ test("its worker's trust screen has one Needs you card with the original choices
   const [n] = snap.needs;
   expect(n).toMatchObject({ id: "scr-t7-1", chat: "SHOP-1/worker", task: "SHOP-1", place: "sp1" });
   expect(n.question.title).toBe("Trust this folder?");
-  expect(n.question.trust).toEqual({ cli: "Claude Code", folder: "/home/me/dev/shop", waits: "Claude Code won't start in /home/me/dev/shop until you trust this folder.",
+  // its folder in full is its task's own (dmalis/shepherdr#861: trust.matched)
+  expect(n.question.trust).toEqual({ cli: "Claude Code", folder: "/home/me/dev/shop", matched: "/home/me/dev/shop", waits: "Claude Code won't start in /home/me/dev/shop until you trust this folder.",
     allows: "Trusting it lets the folder's project settings and hooks run." });
   expect(n.question.choices.map((x: any) => x.label)).toEqual(["Yes, I trust this folder", "No, exit"]);
 });

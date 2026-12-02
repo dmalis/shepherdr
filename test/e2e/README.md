@@ -53,7 +53,8 @@ heading as a line of its own or from its two choices as lines of their own, neve
 wait) while an agent of it is blocked, has no status or has a menu open for less than 90 seconds: it waits that hold out,
 and stops on the prompt if it holds (a visible wait for the developer is no exception). **A run with any prompt check
 unresolved never reports PASS:** a check is unresolved when such a hold is still running as the setup ends, a screen could not
-be read at the last look, or hc's terminal list could not be read (a failed `hc ls`, or an answer that is no list of terminals, is a list that could not be read). Each check takes one look
+be read at the last look, an agent's card is there but could not be read (named by its file: an open prompt, never no
+card), or hc's terminal list could not be read (a failed `hc ls`, or an answer that is no list of terminals, is a list that could not be read). Each check takes one look
 at the terminal list and keeps every running hold when that look fails; another list taken for something else never stands in for it.
 A setup's last look (`settle`) is the same polling as the loop's, and the one scan at the end: a dialog first seen there is waited out, not ended as unresolved at 0 of 90 s. A saved report from
 before runs kept this record can't be judged PASS again ("not proven (old run)"): a fresh run is the proof. The verdict is "prompt check unresolved". It is one rule, in the one judge every setup's verdict goes
@@ -62,9 +63,10 @@ through (`setups.stops_on_a_prompt`), tested through whole setups (`test/tools/t
 It reports the prompt (which terminal, which folder, what it shows) for the developer, and reads the service's snapshot, the
 cards a page gets (`test/e2e/snapshot.ts`), for up to 30 seconds. A card counts when it is a **Needs you card linked to that
 terminal**, by the link it carries as data (its id `scr-<address>-<n>` or `<address>.<began>.<pid>`, `question.terminalChat`, or a
-sign-in card's `question.login.terminal`: `t:<address>`, or its chat's own key for the one terminal the service routes that chat to:
-the space's live Assistant, or a task's live agent that isn't a helper, the blocked one first), a trust card that shows its folder must
-show the terminal's, in full or by the visible end of a shortened path (never by the last name alone), and its words name **that** prompt (a word of what was observed, so a card about a model prompt does not pass for a command to
+sign-in card's own terminal, `question.login.address`, when the card opens that terminal (`t:<address>`) or its own chat, which the
+service sets only while it routes that chat there), a trust card that shows its folder counts only when the folder the service
+matched it to (`question.trust.matched`, trust-tip.ts's one matcher: in full, cut or shortened, never by the last name alone) is the
+terminal's, and its words name **that** prompt (a word of what was observed, so a card about a model prompt does not pass for a command to
 run). Words that merely mention the terminal's address, a card of another terminal, or one for the folder alone are no card for
 it. A silent or vague card is recorded as a problem. The developer answers in that agent's own
 terminal; the runner never does. **No answer to a prompt, by anyone, counts
@@ -192,13 +194,15 @@ Only through the service's API, the way the web app does:
   question is kept in the report, unanswered. A card the Assistant raises with `shepherdr-task alert` is a wait on the
   card, and the setup ends visibly;
 - it **never accepts**. A setup whose story needs the developer's Accept (careful, ask-first) ends at that Ready card
-  once the card the person sees is Ready (its visible status, not a stored state with the card still showing Working) and
-  its own merge hold is the developer's (`waits_why`) for a merge (a card that waits for the developer to close a task that changed
-nothing, to delete the files it left, or to mark done one that worked in the folder itself, is another decision: only a task on its own branch), with the verdict **"reached the developer's Accept"**: neither a
+  once the Needs module says the developer's Accept is what it waits on (`snapshot.ts`'s `asked.accept`, Needs' `acceptOf`: its
+  card shows Ready and a need of the developer's holds that Ready card) and that Accept merges (`ready-words.ts`: a card that closes
+  a task that changed nothing, or marks done one that worked in the folder itself, is another decision). A branch waiting on its
+  Assistant's landing decision is a wait, never the Accept, whatever its saved words say. The verdict is **"reached the developer's Accept"**: neither a
   pass nor a failure. Its judge checks everything up to that card (the task, its review, the card's own words and, for
-  ask-first, that it names the match), and fails a run that merged with nothing accepting it. A Ready card that hasn't
-  merged after 90 seconds, and isn't waiting on GitHub, is a wait the run guesses at: the report marks it so, and no judge
-  passes on it. **The merge after an Accept is not proven here yet.** The developer's own acts go only through the way their
+  ask-first, that it names the match), and fails a run that merged with nothing accepting it. A Ready card that sits is never guessed to be a wait on the
+  developer: its Assistant's landing decision can take minutes, and only Needs says whose a wait is. An older saved
+  run's guess is still marked so, and never counts as the wait careful and ask-first need (a setup that needs no wait,
+  like hands-off, is judged as before). **The merge after an Accept is not proven here yet.** The developer's own acts go only through the way their
   own tools reach Shepherdr, a request from outside every agent's terminal, which layer 5b gives its caller boundary
   (docs/specs/rebuild.md); the data folder's token alone is never the developer. Once 5b has landed, the Accept and the
   merge after it are proven by a run that gives it that way;
@@ -206,7 +210,9 @@ nothing, to delete the files it left, or to mark done one that worked in the fol
   counts as a person action and is recorded as a problem;
 - it keeps the chat's open-on-a-page flag fresh.
 
-A wait's reason is what the task's card shows (its status, and a Ready task's hold, `waits_why`). It never types into
+Whether a task waits on the person, and why, is the Needs module's answer over the service's snapshot (the needs that
+are the person's, each with its own reason: `asked.person` from `snapshot.ts`), never the task's saved words: a branch held
+for its Assistant's landing decision is the Assistant's, not a wait on the person. It never types into
 an agent's screen or answers a card (see "No prompt is ever answered"). The terms table in
 [docs/agents-and-terms.md](../../docs/agents-and-terms.md) has this run's row.
 
@@ -214,8 +220,8 @@ an agent's screen or answers a card (see "No prompt is ever answered"). The term
 
 - **Landed** means Shepherdr said merged and GitHub's own record of the task's pull request (`gh pr view`) says
   MERGED, with the head Shepherdr knew and no failed checks.
-- **A wait the card shows** comes from the task's own words (its status, needs, or a Ready task's hold). The run's
-  90-second guess and an agent's screen are kept apart, and only the card's words pass careful and ask-first.
+- **A wait the card shows** is a need the Needs module says is the person's, with its reason. An agent's screen (and
+  an older run's guess) are kept apart, and only the card's wait passes careful and ask-first.
 - **Reached the developer's Accept** (careful, ask-first): the card's own wait on the developer, at the Ready card, with
   nothing merged and nothing accepted. A saved run from before this rule that accepted a card is judged red when the report
   judges it again.

@@ -669,7 +669,11 @@ export interface SignIn {
   cli: string
   connector?: string
   how: string
+  /** the chat that opens it: its own chat's key while the service routes that chat to the terminal signing in, else
+   *  t:<that terminal> */
   terminal?: string
+  /** dmalis/shepherdr#861: the terminal that needs signing in (its address), whichever chat shows the card */
+  address?: string
 }
 
 export interface Question {
@@ -698,8 +702,9 @@ export interface Question {
   /** dmalis/shepherdr#670: a card only its terminal can answer: why, in one plain line (core/only-terminal.js) */
   onlyTerminal?: string
   /** #1441: a CLI's folder-trust screen, as its own card: choice 0 trusts the folder and starts, 1 says no. cli: who
-   *  asks; folder: the folder it names; waits and allows: its two plain lines */
-  trust?: { cli: string; folder?: string; waits: string; allows: string; tip?: TrustTip }
+   *  asks; folder: the folder it names; waits and allows: its two plain lines; matched (dmalis/shepherdr#861): which of its
+   *  asker's own folders that is, in full (service/trust-tip.ts trustFolder, the one matcher), none when it names another */
+  trust?: { cli: string; folder?: string; matched?: string; waits: string; allows: string; tip?: TrustTip }
   /** dmalis/shepherdr never-stalls 4a: an agent's own in-session menu (id "rate-limit": Codex's model switch), read off
    *  its screen: the person's to answer in its terminal (core/screens.js agentMenuOf). terminal: its terminal's name */
   menu?: { id: string; cli: string; terminal?: string }
@@ -1155,12 +1160,8 @@ export interface Need {
   reply?: string
 }
 
-/** Done tasks newest first, at the end; the rest keep their order (a stable sort) */
 /** a machine's name as the human reads it ("Mac mini"), from its key, a place's machine ("Mac") */
 export const machineName = (machines: Machine[] | undefined, machine?: string) => machines?.find((m) => m.machine === machine)?.name ?? machine ?? ''
-
-export const doneNewestFirst = <T extends Pick<Task, 'status' | 'doneAt'>>(ts: T[]): T[] =>
-  [...ts.filter((t) => t.status !== 'done'), ...ts.filter((t) => t.status === 'done').sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0))]
 
 /** The brief a task's agent was given, drawn as the first message of its chat (core/chat-view.js taskBrief) */
 export interface TaskBrief {
