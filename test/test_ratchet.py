@@ -245,6 +245,16 @@ class AgainstTheBase(unittest.TestCase):
             f.write("export const a = 1\n")                       # an unrelated one that deletes
         self.assertEqual(ratchet.not_above("HEAD", "task/other-fix", "t"), 0)
 
+    def test_a_title_that_looks_like_an_option_is_read_as_a_title(self):
+        now = ratchet.count()
+        ratchet.save({"ceiling": now, "open": {"layer": "2", "started": now, "budget": {"code": 10, "duplicated": 2}}})
+        self.commit("opens layer 2")
+        with open(os.path.join(self.dir, "service", "a.ts"), "a") as f:
+            f.write("export const c = 3\n")
+        # as the CI step passes them: joined with "=", so a title starting "--" is never an option
+        self.assertEqual(ratchet.main(["--not-above", "HEAD", "--pr=task/layer-2-x", "--title=--no-color"]), 0)
+        self.assertEqual(ratchet.main(["--not-above", "HEAD", "--pr=task/other", "--title=--no-color"]), 1)
+
     def test_opening_a_layer_needs_the_layers_own_pull_request(self):
         now = ratchet.count()
         ratchet.save({"ceiling": now})

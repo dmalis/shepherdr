@@ -186,7 +186,7 @@ jobs:
           case "$RATCHET_BASE" in ''|0000000000000000000000000000000000000000) exit 0 ;; esac
           # a pull request names its branch and title, which say whether it is the open layer's own; the run after a merge doesn't
           if [ -n "$RATCHET_BRANCH" ]; then
-            python3 test/ratchet.py --not-above "$RATCHET_BASE" --pr "$RATCHET_BRANCH" --title "$RATCHET_TITLE"
+            python3 test/ratchet.py --not-above "$RATCHET_BASE" --pr="$RATCHET_BRANCH" --title="$RATCHET_TITLE"
           else
             python3 test/ratchet.py --not-above "$RATCHET_BASE"
           fi
