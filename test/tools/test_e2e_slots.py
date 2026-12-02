@@ -523,6 +523,61 @@ class Prepare(unittest.TestCase):
             slots.prepare(self.tmp.name, ["careful"], lambda *_: None, self.config)
         t.exception.slot.release()
 
+    def _sleeper(self, folder):
+        os.makedirs(folder, exist_ok=True)
+        p = subprocess.Popen(["sleep", "60"], cwd=folder)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        return p
+
+    def _trust_all(self, names):
+        with open(self.config, "w") as f:
+            json.dump({"projects": {os.path.join(self.tmp.name, "e2e", "slot-1", f"e2e-{n}"): {"hasTrustDialogAccepted": True}
+                                    for n in names}}, f)
+
+    def test_a_process_in_a_setup_this_run_does_not_pick_does_not_stop_it(self):
+        """A shell left in another setup's clone is not in anything this run resets or uses: it is named, not a stop."""
+        root = os.path.join(self.tmp.name, "e2e", "slot-1")
+        other = os.path.join(root, "e2e-main-breaks")
+        p = self._sleeper(other)
+        self._trust_all(["mvp"])
+        said = []
+        s = slots.prepare(self.tmp.name, ["mvp"], lambda *a: said.append(" ".join(map(str, a))), self.config)
+        self.addCleanup(s.release)
+        self.assertEqual(s.n, 1)
+        self.assertEqual(len(said), 1, said)
+        self.assertIn("left alone", said[0])
+        self.assertIn(other, said[0])
+        self.assertIn("is in use", said[0])
+        self.assertIn(str(p.pid), said[0])
+
+    def test_a_process_in_a_picked_setups_clone_stops_the_run(self):
+        root = os.path.join(self.tmp.name, "e2e", "slot-1")
+        p = self._sleeper(os.path.join(root, "e2e-mvp", "web"))   # anywhere inside the clone
+        self._trust_all(["mvp"])
+        with self.assertRaises(slots.SlotError) as e:
+            slots.prepare(self.tmp.name, ["mvp"], lambda *_: None, self.config)
+        self.assertIn(str(p.pid), str(e.exception))
+        self.assertIn("still runs", str(e.exception))
+        slots.take_slot(self.tmp.name, lambda *_: None, poll_s=0.01).release()   # the lock was let go
+
+    def test_a_process_in_the_slots_worktrees_folder_stops_the_run(self):
+        root = os.path.join(self.tmp.name, "e2e", "slot-1")
+        p = self._sleeper(os.path.join(root, "worktrees", "task-1"))
+        self._trust_all(["mvp"])
+        with self.assertRaises(slots.SlotError) as e:
+            slots.prepare(self.tmp.name, ["mvp"], lambda *_: None, self.config)
+        self.assertIn(str(p.pid), str(e.exception))
+
+    def test_a_clone_whose_name_starts_like_a_picked_one_is_not_the_picked_one(self):
+        root = os.path.join(self.tmp.name, "e2e", "slot-1")
+        self._sleeper(os.path.join(root, "e2e-mvp-extra"))
+        self._trust_all(["mvp"])
+        said = []
+        s = slots.prepare(self.tmp.name, ["mvp"], lambda *a: said.append(" ".join(map(str, a))), self.config)
+        self.addCleanup(s.release)
+        self.assertEqual(len(said), 1, said)
+
     def test_it_hands_back_the_slot_when_everything_is_trusted(self):
         folders = [os.path.join(self.tmp.name, "e2e", "slot-1", f"e2e-{n}") for n in ("careful", "mvp")]
         with open(self.config, "w") as f:

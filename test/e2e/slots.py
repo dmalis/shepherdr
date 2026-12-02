@@ -89,11 +89,11 @@ def take_slot(test_folder, say, count=SLOTS, poll_s=5, scratch_lock=None):
         time.sleep(poll_s)
 
 
-def busy(root):
-    """The processes (other than this one) whose working folder is inside `root`: [(pid, cwd)]. A run that was killed
-    hard can leave its throwaway's agents there while the kernel lets go of its lock; the next run must not reset
+def busy(*roots):
+    """The processes (other than this one) whose working folder is inside any of `roots`: [(pid, cwd)]. A run that was
+    killed hard can leave its throwaway's agents there while the kernel lets go of its lock; the next run must not reset
     folders under them. Linux (/proc) only: elsewhere nothing is seen."""
-    found, root = [], os.path.realpath(root)
+    found, roots = [], [os.path.realpath(r) for r in roots]
     try:
         pids = [p for p in os.listdir("/proc") if p.isdigit() and int(p) != os.getpid()]
     except OSError:
@@ -103,9 +103,28 @@ def busy(root):
             cwd = os.readlink(f"/proc/{pid}/cwd")
         except OSError:
             continue
-        if cwd == root or cwd.startswith(root + os.sep):
+        if any(cwd == r or cwd.startswith(r + os.sep) for r in roots):
             found.append((int(pid), cwd))
     return found
+
+
+def touched(slot, setup_names):
+    """The folders of `slot` this run resets or uses: the picked setups' clones and the slot's worktrees folder (the
+    throwaway's tasks.worktree_root, emptied each run). Nothing else in the slot is changed: another setup's clone is
+    not reset here, and the scratch repository's own pushes (`push_main_change`) go through a temporary clone of their
+    own, not a slot folder."""
+    return [slot.clone(n) for n in setup_names] + [slot.worktrees]
+
+
+def untouched_clones(slot, setup_names):
+    """The clones in `slot` that exist and that this run does not touch (a setup it did not pick), as paths."""
+    picked = {slot.clone(n) for n in setup_names}
+    try:
+        names = sorted(os.listdir(slot.root))
+    except OSError:
+        return []
+    return [os.path.join(slot.root, n) for n in names
+            if n.startswith("e2e-") and os.path.join(slot.root, n) not in picked and os.path.isdir(os.path.join(slot.root, n))]
 
 
 # ---- a slot's clone -------------------------------------------------------------------------------------------------
@@ -262,15 +281,20 @@ def trust_stop(folders):
 
 def prepare(test_folder, setup_names, say, record, poll_s=5, scratch_lock=None):
     """What a run does before anything starts: take a free slot (waiting, and saying so), make sure nothing still runs
-    in it, then check that Claude Code's record trusts every clone folder of the picked setups. -> the slot, held.
-    Raises SlotError (the slot let go) when something runs in the slot, and TrustStop naming the folders when any isn't
+    in what this run resets or uses (the picked setups' clones and the slot's worktrees folder; a process in another
+    setup's clone is named, "left alone", and does not stop the run), then check that Claude Code's record trusts every clone folder of the picked setups. -> the slot, held.
+    Raises SlotError (the slot let go) when something runs in what the run touches, and TrustStop naming the folders when any isn't
     trusted: that one keeps the slot held, in `.slot`, until its catcher releases it."""
     slot = take_slot(test_folder, say, poll_s=poll_s, scratch_lock=scratch_lock)
     try:
-        running = busy(slot.root)
+        running = busy(*touched(slot, setup_names))
         if running:
-            raise SlotError("something still runs in " + slot.root + " (a run that was killed?): "
+            raise SlotError("something still runs in what this run resets or uses under " + slot.root
+                            + " (a run that was killed?): "
                             + ", ".join(f"pid {p} in {c}" for p, c in running[:5]) + ". Stop it, then run again.")
+        for clone in untouched_clones(slot, setup_names):   # not this run's to reset: named, never a stop
+            for pid, _cwd in busy(clone)[:3]:
+                say(f"left alone: {clone} is in use (pid {pid}); this run does not touch it")
         missing = untrusted([slot.clone(n) for n in setup_names], record)
     except BaseException:
         slot.release()
