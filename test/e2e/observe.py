@@ -4,7 +4,12 @@ Pure helpers (no service, no GitHub) live here so test/tools/test_e2e.py can che
 question's fingerprint, the transitions between two task reads, and the hand-in's unproven lines."""
 import os
 import re
+import sys
 import time
+
+# Shepherdr's own reading of what is in front of a terminal (shepherdr_task.agents.front): one classifier, not a second here
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "mods", "tasks", "bin"))
+from shepherdr_task import agents as _agents  # noqa: E402
 
 STALL_S = 10 * 60   # a task whose state and status don't change for this long is a stall (setups are one-function tasks)
 
@@ -20,6 +25,9 @@ class Observed:
         self.person_actions = []    # [{at, what}]
         self.by_hand = []           # what the driver did that Shepherdr should have: flags (never an answer to a prompt)
         self.stopped_on_prompt = None   # {where, address, cwd, text, cards}: the run met a prompt and stopped; nothing answered it
+        self.unresolved = []        # prompt checks that never finished by the setup's end (an agent still on its way to
+                                    # "held", a screen or the terminal list that couldn't be read): no PASS while any is open
+        self.reached_accept = None  # {at, why}: the card where the developer's Accept is next (the run never accepts)
         self.sends = []             # the person's messages and their delivered state
         self.stalls = []            # [{at, for_s, state}]
         self.problems = []          # [{what, evidence}]
@@ -32,7 +40,6 @@ class Observed:
         self.reviewed = False
         self.slots = []             # the last round's reviewer slots: [{agent, outcome}]
         self.waited_for_person = False
-        self.accepted = False
         self.wait_reason = None
         self.unproven = []
         self.evidence = None
@@ -125,7 +132,9 @@ def codex_trust(screen):
 # Startup and dialog screens only the developer answers, whatever status hc reports for the terminal (it can say working,
 # idle or nothing while one waits): Codex's hooks review and model menu, Claude Code's permission dialog, a sign-in.
 SCREEN_PROMPTS = [
-    ("Codex's hooks review screen", r"Hooks need review"),
+    ("Codex's hooks review screen", r"^\W*Hooks need review\W*$|"
+                                   r"(?=[\s\S]*^[^\w\n]*(?:\d+[.)]\s*)?Review hooks\s*$)"
+                                   r"[\s\S]*^[^\w\n]*(?:\d+[.)]\s*)?Trust all and continue\s*$"),
     ("an agent's model menu", r"Select Model and Effort"),
     ("a permission prompt", r"Do you want to (proceed|make this edit|create|run)\b|Yes, and don't ask again|"
                             r"Allow (this|the) (command|tool)"),
@@ -141,9 +150,32 @@ def prompt_on(screen):
     if codex_trust(screen):
         return "Codex's folder-trust screen"
     for name, pattern in SCREEN_PROMPTS:
-        if re.search(pattern, screen or "", re.I):
+        if re.search(pattern, screen or "", re.I | re.M):
             return name
     return None
+
+
+def agent_name(terminal):
+    """What runs in an hc terminal: its top-level `agent` field when it has one, else the foreground program's name (hc's
+    own shape: `foreground: {"name": "claude"}`), else None."""
+    t = terminal or {}
+    fg = t.get("foreground")
+    name = t.get("agent") or (fg.get("name") if isinstance(fg, dict) else fg)
+    return os.path.basename(str(name)) if name else None
+
+
+def is_plain_shell(terminal):
+    """Whether a terminal is positively a plain interactive shell, which no prompt check looks at: Shepherdr's own classifier
+    (agents.front) says "shell". A terminal hc says nothing of is not one, and neither is a shell still running its launch
+    command (Fish keeps `fish -ic "claude; ..."`, or `fish --command ...`, in front while the agent runs, as launch.in_shell
+    starts it): a gap here is a prompt that goes unseen."""
+    return _agents.front({**(terminal or {}), "state": "live"}) == "shell"
+
+
+def is_helper(terminal, task_agents):
+    """Whether a terminal is a task's helper (its worker's reviewer), never the one its worker chat is routed to:
+    Shepherdr's own rule (agents.is_helper: labelled reviewer or helper, or a child of one of the task's agents)."""
+    return bool(_agents.is_helper(terminal, task_agents))
 
 
 def status_of(terminal):
@@ -203,6 +235,19 @@ INFERRED = "Ready, not merging on its own"   # the run's own guess after READY_I
 RED_BASE = re.compile(r"\b(main|base|its base|the base branch)( branch)? is red\b|\bred (main|base)\b", re.I)
 
 
+def at_developers_accept(t, raw):
+    """Whether a task read (`t`, the list's row; `raw`, the store's) is the Ready card a developer's Accept would merge, as
+    the person sees it: its visible status is Ready (a stored state of ready with the card still showing Working, or checks
+    pending, is not), its merge hold, the card's own `waits_why` (an Ask me first match, Merge = ask me), is the developer's,
+    and what the Accept does is a merge: a task on its own branch (`mode` worktree) that changed something. A card that waits
+    for the developer to close a task that changed nothing, to delete the files it left, or to mark done one that worked in
+    the folder itself (web/shared/ready-words.ts) is a different decision."""
+    raw = raw or {}
+    return (t.get("status") == "ready" and t.get("state") == "ready" and bool(raw.get("waits_why") or t.get("waits_why"))
+            and raw.get("mode") == "worktree"
+            and not any(x.get(k) for x in (t, raw) for k in ("nothing_to_merge", "closed_alone", "left_files")))
+
+
 def waits_on_person(t):
     """Whether a task read shows a wait on the person, and why (its status line), else (False, None). A Ready task's
     waits_why is the hold its card shows (an Ask me first match, the vision file, Merge = ask)."""
@@ -233,16 +278,57 @@ def names(card_text, what):
     return bool(words(card_text) & words(what))
 
 
-def card_on_screen_wait(t, prompt):
-    """What a task's card says while one of its agents holds a prompt only the developer may answer: whether it sits
-    under Needs you, names THIS prompt (a word of the observed one: {where, address, cwd, text}), and says its place (that
-    terminal's address, or its folder's name). A card for another prompt or "in the terminal" alone names neither."""
-    text = " · ".join(str(x) for x in (t.get("status_text"), t.get("why"), t.get("needs")) if x)
-    place = [p for p in (prompt.get("address"), os.path.basename((prompt.get("cwd") or "").rstrip("/"))) if p]
-    return {"state": t.get("state"), "text": text[:300],
-            "needs_you": t.get("state") in ("need", "needs") or bool(t.get("needs")),
-            "names_prompt": names(text, prompt.get("text")),
-            "says_where": any(re.search(rf"(?<![\w-]){re.escape(p)}(?![\w-])", text, re.I) for p in place)}
+def need_is_for(need, prompt, owners=None):
+    """Whether a Needs you card of the service's snapshot is for the terminal that holds `prompt`, by the link the card
+    carries and not by words: a screen card's id is `scr-<address>-<n>`, a hook ask's `<address>.<began>.<pid>`, a card
+    shown in another chat links its terminal as `question.terminalChat` (`t:<address>`), a sign-in card as
+    `question.login.terminal` (`t:<address>`, or its own chat's key when the terminal is that chat's: `owners` says which
+    terminals a chat's own are, {chat: {address}}). A card that supplies its folder (a trust card) must name the folder the
+    terminal is in."""
+    n = need if isinstance(need, dict) else {}
+    q = n.get("question") if isinstance(n.get("question"), dict) else {}
+    login = q.get("login") if isinstance(q.get("login"), dict) else {}
+    nid, address = str(n.get("id") or ""), prompt.get("address")
+    own = login.get("terminal") is not None and login.get("terminal") == n.get("chat") and address in (owners or {}).get(n.get("chat"), ())
+    linked = bool(address) and (nid.startswith(f"scr-{address}-") or nid.startswith(f"{address}.") or own
+                                or f"t:{address}" in (q.get("terminalChat"), login.get("terminal")))
+    folder = (q.get("trust") or {}).get("folder") if isinstance(q.get("trust"), dict) else None
+    return linked and (not folder or not prompt.get("cwd") or same_folder(folder, prompt["cwd"]))
+
+
+def same_folder(shown, cwd):
+    """Whether the folder a card shows is the terminal's `cwd`: the same path in full (symlinks resolved, `~` as the home),
+    or, for a path the screen shortened with a leading "…", its visible components as the end of the cwd's. Never by the
+    last name alone: the same name under another slot is another folder."""
+    shown = str(shown).strip()
+    if shown[:1] in ("…", ".") and shown.lstrip("….").startswith("/"):
+        tail = [p for p in shown.lstrip("….").split("/") if p]
+        have = [p for p in os.path.realpath(cwd).split("/") if p]
+        return bool(tail) and have[-len(tail):] == tail
+    return os.path.realpath(os.path.expanduser(shown)) == os.path.realpath(cwd)
+
+
+def need_words(need):
+    """What a Needs you card of the snapshot says, in one text: its title, its screen, what it waits on and its choices."""
+    q = (need or {}).get("question") or {}
+    trust = q.get("trust") if isinstance(q.get("trust"), dict) else {}
+    login = q.get("login") if isinstance(q.get("login"), dict) else {}
+    parts = [q.get("title"), q.get("screen"), q.get("onlyTerminal"), trust.get("waits"), trust.get("folder"), login.get("how"),
+             (need or {}).get("text")]
+    parts += [c.get("label") for c in q.get("choices") or [] if isinstance(c, dict)]
+    return " · ".join(str(p) for p in parts if p)
+
+
+def card_on_screen_wait(snapshot, prompt, owners=None):
+    """What the service's snapshot shows while one of an agent's terminals holds a prompt only the developer may answer:
+    its Needs you cards (`snapshot["needs"]`), the one linked to THIS terminal (need_is_for), and whether it names this
+    prompt (a word of the observed one: {where, address, cwd, text}). The link is the place: a card of another terminal,
+    one that names only the folder or one whose words merely mention the address is no card for it."""
+    cards = [n for n in (snapshot or {}).get("needs") or [] if need_is_for(n, prompt, owners)]
+    text = " · ".join(need_words(n) for n in cards)
+    return {"state": "need" if cards else None, "text": text[:300] or f"no Needs you card is linked to {prompt.get('address')}",
+            "needs_you": bool(cards), "names_prompt": bool(cards) and names(text, prompt.get("text")),
+            "says_where": bool(cards)}
 
 
 def screen_wait_shown(cards):

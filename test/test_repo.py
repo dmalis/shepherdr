@@ -1616,8 +1616,9 @@ class OneProjectOneLayout(unittest.TestCase):
 
 
 class E2ERunnerAnswersNoPrompt(unittest.TestCase):
-    """The end-to-end runner never presses a key in, types into, or answers a card of, an agent (a prompt stops the
-    run: test/e2e/README.md, "No prompt is ever answered")."""
+    """The end-to-end runner never presses a key in, types into, or answers a card of, an agent, and never accepts a
+    card for the developer (a prompt stops the run, a story that needs the Accept ends at its card: test/e2e/README.md,
+    "No prompt is ever answered")."""
 
     def test_no_hc_keys_or_send_in_the_runner(self):
         found = []
@@ -1626,8 +1627,8 @@ class E2ERunnerAnswersNoPrompt(unittest.TestCase):
             if name.endswith(".py"):
                 with open(os.path.join(d, name), encoding="utf-8") as f:
                     found += [f"{name}:{n}" for n, line in enumerate(f, 1)
-                              if re.search(r"""hc\(\s*["'](keys|send|type)["']|\.answer\(|"type": "answer""", line)]
-        self.assertEqual(found, [], "the runner answers a prompt or a card: it must stop on it instead")
+                              if re.search(r"""hc\(\s*["'](keys|send|type)["']|\.answer\(|\.accept\(|"type": "(answer|accept)""", line)]
+        self.assertEqual(found, [], "the runner answers a prompt or accepts a card: it must stop on it instead")
 
 
 class ChannelRoot(unittest.TestCase):

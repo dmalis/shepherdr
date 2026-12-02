@@ -69,23 +69,34 @@ class Judges(unittest.TestCase):
             self.assertFalse(ok, word)
             self.assertIn(word, why)
 
-    def test_careful_needs_a_review_a_card_wait_then_the_accept_then_the_merge(self):
-        good = dict(task="E-1", reviewed=True, waited_for_person=True, accepted=True, merged_at=90, landed_pr=GH,
-                    waits=[CARD], person_actions=[{"at": 60, "what": "Accept"}])
-        self.assertTrue(setups.judge_careful(seen("careful", **good))[0])
-        for k in ("reviewed", "merged_at"):
-            self.assertFalse(setups.judge_careful(seen("careful", **{**good, k: None}))[0], k)
-        self.assertIn("Accept wasn't taken", setups.judge_careful(seen("careful", **{**good, "person_actions": []}))[1])
-        refused = [{"at": 60, "what": "Accept", "ok": False}]
-        self.assertFalse(setups.judge_careful(seen("careful", **{**good, "person_actions": refused}))[0])
+    def test_careful_reaches_the_developers_accept_neither_a_pass_nor_a_failure(self):
+        good = dict(task="E-1", reviewed=True, waited_for_person=True, waits=[CARD], reached_accept={"at": 50, "why": "x"})
+        ok, why = setups.judge_careful(seen("careful", **good))
+        self.assertIsNone(ok)
+        self.assertEqual(setups.verdict_word((ok, why)), "REACHED THE DEVELOPER'S ACCEPT")
+        self.assertIs(setups.judge_careful(seen("careful", **{**good, "reviewed": False}))[0], False)
         # the run's own 90-second guess is no card saying so
         ok, why = setups.judge_careful(seen("careful", **{**good, "waits": [GUESS]}))
         self.assertFalse(ok)
         self.assertIn("guessed", why)
-        # the order: wait, then Accept, then merge
-        early = [{"at": 30, "what": "Accept"}]
-        self.assertIn("before any card", setups.judge_careful(seen("careful", **{**good, "person_actions": early}))[1])
-        self.assertIn("merged before", setups.judge_careful(seen("careful", **{**good, "merged_at": 50}))[1])
+        # it merged with nothing accepting it, or showed the wait but not at its Ready card
+        self.assertIn("nothing accepted it", setups.judge_careful(seen("careful", **good, merged_at=50))[1])
+        self.assertIs(setups.judge_careful(seen("careful", **{**good, "reached_accept": None}))[0], False)
+
+    def test_a_run_that_accepted_for_the_developer_never_judges_green_again(self):
+        old = dict(task="E-1", reviewed=True, waits=[CARD], merged_at=90, landed_pr=GH,
+                   person_actions=[{"at": 60, "what": "Accept"}])
+        for name in ("careful", "ask-first", "hands-off"):
+            ok, why = setups.BY_NAME[name]["judge"](seen(name, **old))
+            self.assertIs(ok, False, name)
+            self.assertIn("only the developer's own Accept", why, name)
+
+    def test_the_verdict_words(self):
+        for result, word in (((True, "x"), "PASS"), ((False, "x"), "FAIL"), ((None, "not run: x"), "not run"),
+                             ((False, "stopped on a prompt, which"), "STOPPED ON A PROMPT"),
+                             ((False, "a prompt check was unresolved, so"), "PROMPT CHECK UNRESOLVED"),
+                             ((None, "reached the developer's Accept: x"), "REACHED THE DEVELOPER'S ACCEPT")):
+            self.assertEqual(setups.verdict_word(result), word)
 
     def test_an_older_report_reads_its_wait_kind_from_the_words(self):
         self.assertEqual(setups.wait_kind({"why": "Ready, not merging on its own (Ready)"}), "inferred")
@@ -109,18 +120,23 @@ class Judges(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("asked again", why)
 
-    def test_ask_first_holds_says_why_and_merges_only_after_the_accept(self):
+    def test_ask_first_holds_says_why_and_reaches_the_developers_accept(self):
         hold = {**CARD, "why": "Ask me first: division"}
-        ok = seen("ask-first", task="E-1", waited_for_person=True, wait_reason="Ask me first: division", waits=[hold])
-        self.assertTrue(setups.judge_ask_first(ok)[0])
-        vague = seen("ask-first", task="E-1", waits=[CARD], wait_reason="Waits for your Accept")
+        ok = seen("ask-first", task="E-1", reviewed=True, waited_for_person=True, wait_reason="Ask me first: division",
+                  waits=[hold], reached_accept={"at": 50, "why": "x"})
+        self.assertEqual(setups.verdict_word(setups.judge_ask_first(ok)), "REACHED THE DEVELOPER'S ACCEPT")
+        unreviewed = seen("ask-first", task="E-1", waited_for_person=True, wait_reason="Ask me first: division", waits=[hold],
+                          reached_accept={"at": 50, "why": "x"})
+        self.assertIn("no review", setups.judge_ask_first(unreviewed)[1], "its review is on: what it reaches is reviewed")
+        vague = seen("ask-first", task="E-1", reviewed=True, waits=[CARD], wait_reason="Waits for your Accept")
         self.assertFalse(setups.judge_ask_first(vague)[0])
-        self.assertFalse(setups.judge_ask_first(seen("ask-first", task="E-1", merged_at=50))[0])
-        landed = dict(task="E-1", wait_reason="Ask me first: division", waits=[hold], merged_at=80, landed_pr=GH)
-        ok, why = setups.judge_ask_first(seen("ask-first", **landed))
+        self.assertFalse(setups.judge_ask_first(seen("ask-first", task="E-1", reviewed=True, merged_at=50))[0])
+        merged = seen("ask-first", task="E-1", reviewed=True, wait_reason="Ask me first: division", waits=[hold], merged_at=80, landed_pr=GH)
+        ok, why = setups.judge_ask_first(merged)
         self.assertFalse(ok)
-        self.assertIn("without the person's Accept", why)
-        self.assertTrue(setups.judge_ask_first(seen("ask-first", **landed, person_actions=[{"at": 60, "what": "Accept"}]))[0])
+        self.assertIn("nothing accepted it", why)
+        unready = seen("ask-first", task="E-1", reviewed=True, wait_reason="Ask me first: division", waits=[hold])
+        self.assertIs(setups.judge_ask_first(unready)[0], False)
 
     def test_main_breaks_holds_on_a_confirmed_red_main_and_never_merges_on_it(self):
         self.assertIsNone(setups.judge_main_breaks(seen("main-breaks", not_run="slice 3a isn't built"))[0])
@@ -166,12 +182,16 @@ class StoppingOnAPrompt(unittest.TestCase):
     """The runner's own logic (a fake terminal list and screens; the real run needs agents and the private repo)."""
     TRUST = "Do you trust the files?\n❯ 1. Yes, I trust this folder\n  2. No, exit\n"
 
-    def meeting(self, screen, status="blocked", agent="claude-code", task=None, held_for=0):
+    def meeting(self, screen, status="blocked", agent="claude-code", needs=None, held_for=0, **term_kw):
         r = run.Run.__new__(run.Run)
         r.svc, r.mine, r.assistant_ids, r.held_since = FakeHc(), ["/clone"], set(), {}
-        term = {"address": "t7", "state": "live", "agent": agent, "status": status, "cwd": "/clone", "template": "worker"}
+        r.unread, r.terminals_unread, r.listed, r.chat_key, r.space = {}, False, True, None, None
+        term = {"address": "t7", "state": "live", "agent": agent, "status": status, "cwd": "/clone", "template": "worker", **term_kw}
+        if agent is None:
+            del term["agent"]
         r.terminals, r.screen = (lambda: [term]), (lambda address: screen)
-        r.tasks = lambda folder: [task] if task else []
+        r.snapshot = lambda: {"needs": needs or []}   # what a page gets: the service's Needs you cards
+        r.tasks = lambda folder: []
         if held_for:
             r.held_since["t7"] = time.time() - held_for
         return r, observe.Observed(setups.BY_NAME["mvp"])
@@ -187,14 +207,16 @@ class StoppingOnAPrompt(unittest.TestCase):
         self.assertEqual(setups.BY_NAME["mvp"]["judge"](o)[1][:23], "stopped on a prompt, wh")
 
     def test_the_card_is_read_after_the_stop_and_a_silent_one_is_a_problem(self):
-        silent = {"ref": "E-1", "created": time.time(), "state": "review", "status_text": "Reviewing"}
-        said = {**silent, "state": "need", "needs": "Claude Code's trust prompt waits for you: answer it in t7"}
-        for task, problems in ((silent, 1), (said, 0)):
-            r, o = self.meeting(self.TRUST, task=task)
+        trust_card = {"id": "scr-t7-1", "chat": "E-1/worker", "task": "E-1", "place": "sp1",
+                      "question": {"title": "Trust this folder?", "press": True,
+                                   "trust": {"cli": "Claude Code", "folder": "/clone", "waits": "Claude Code won't start in /clone until you trust this folder."},
+                                   "choices": [{"label": "Yes, I trust this folder"}, {"label": "No, exit"}]}}
+        for needs, problems in (([], 1), ([trust_card], 0)):
+            r, o = self.meeting(self.TRUST, needs=needs)
             with mock.patch.object(run, "PROMPT_CARD_S", 0.05), mock.patch.object(run, "POLL_S", 0.01):
                 r.stop_on_prompt(o, r.prompt_now(o), "/clone")
             found = [p for p in o.problems if "Needs you" in p["what"] or "didn't name" in p["what"]]
-            self.assertEqual(len(found), problems, task)
+            self.assertEqual(len(found), problems, needs)
             self.assertEqual(r.svc.calls, [])
 
     def test_a_run_that_meets_codex_trust_stops_the_same_way(self):
@@ -220,6 +242,20 @@ class StoppingOnAPrompt(unittest.TestCase):
         r, o = self.meeting("● Working on it\n", status="working", held_for=run.HELD_S + 1)
         self.assertIsNone(r.prompt_now(o))
         self.assertEqual(r.held_since, {}, "an agent that is working again is no longer held")
+
+    def test_what_runs_in_a_terminal_is_read_from_its_foreground_too(self):
+        self.assertEqual(observe.agent_name({"agent": "claude-code"}), "claude-code")
+        self.assertEqual(observe.agent_name({"foreground": {"name": "claude", "argv": ["claude"]}}), "claude")
+        self.assertIsNone(observe.agent_name({"state": "live"}))
+        self.assertTrue(observe.is_plain_shell({"foreground": {"name": "zsh"}}))
+        self.assertTrue(observe.is_plain_shell({"agent": "bash"}))
+        self.assertFalse(observe.is_plain_shell({"foreground": {"name": "claude"}}))
+        self.assertFalse(observe.is_plain_shell({"state": "live"}), "a terminal hc says nothing of is looked at")
+        # a shell still running the agent's launch command (Fish keeps `fish -ic "claude; ..."` in front) is not plain
+        for argv in (["fish", "-ic", "claude; exec fish -i"], ["/usr/bin/zsh", "-ic", '"$@"; exec "$0" -i'], ["sh", "-c", "x"]):
+            self.assertFalse(observe.is_plain_shell({"foreground": {"name": argv[0].rsplit("/", 1)[-1], "argv": argv}}), argv)
+        for argv in (["fish", "-i"], ["-zsh"], ["bash", "-l"], ["zsh"]):
+            self.assertTrue(observe.is_plain_shell({"foreground": {"name": "zsh", "argv": argv}}), argv)
 
     def test_a_blocked_status_in_the_newer_shape_is_read_too(self):
         self.assertEqual(observe.status_of({"status": {"state": "blocked"}}), "blocked")
@@ -277,6 +313,14 @@ class Cards(unittest.TestCase):
 
 
 class Reading(unittest.TestCase):
+    def test_codexs_hooks_review_is_seen_by_its_heading_or_its_choices(self):
+        for s in ("  Hooks need review\n  1 hook is new or changed.\n", "› 1. Review hooks\n  2. Trust all and continue\n"):
+            self.assertEqual(observe.prompt_on(s), "Codex's hooks review screen")
+        # ordinary output that merely says the words is no prompt
+        for s in ("● I'll review hooks before committing, then trust all and continue the loop.\n", "Review hooks only\n",
+                  "The Hooks need review comment was removed\n"):
+            self.assertIsNone(observe.prompt_on(s), s)
+
     def test_claude_trust_prompt_is_seen(self):
         s = "Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n  2. No, exit\n"
         self.assertEqual(observe.prompt_on(s), "Claude Code's folder-trust prompt")
@@ -292,17 +336,32 @@ class Reading(unittest.TestCase):
         self.assertFalse(observe.codex_trust("Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n"))
 
     def test_the_needs_you_card_must_be_for_the_observed_prompt_and_place(self):
+        # the service's snapshot: a card is linked to its terminal by its id (scr-<address>-<n>, or the ask's
+        # <address>.<began>.<pid>) or by question.terminalChat, never by what its words say
         bash = {"where": "a card of t7: Bash: npm test", "address": "t7", "cwd": "/clone", "text": "Bash: npm test"}
-        card = lambda text: {"state": "need", "needs": text}
-        right = observe.card_on_screen_wait(card("Run: npm test is waiting in t7's terminal"), bash)
+        card = lambda id, title, **q: {"id": id, "chat": "E-1/worker", "task": "E-1", "question": {"title": title, **q}}
+        snap = lambda *needs: {"needs": list(needs)}
+        right = observe.card_on_screen_wait(snap(card("t7.1.99", "Run: npm test")), bash)
         self.assertTrue(right["needs_you"] and right["names_prompt"] and right["says_where"])
-        other = observe.card_on_screen_wait(card("A model prompt is open in t7"), bash)
+        self.assertTrue(observe.card_on_screen_wait(snap(card("scr-t7-3", "Run: npm test")), bash)["says_where"])
+        self.assertTrue(observe.card_on_screen_wait(snap(card("x", "Run: npm test", terminalChat="t:t7")), bash)["says_where"])
+        other = observe.card_on_screen_wait(snap(card("t7.1.99", "A model prompt")), bash)
         self.assertFalse(other["names_prompt"])
-        nowhere = observe.card_on_screen_wait(card("Run: npm test in the terminal"), bash)
-        self.assertTrue(nowhere["names_prompt"])
-        self.assertFalse(nowhere["says_where"])
-        self.assertTrue(observe.card_on_screen_wait(card("npm test waits in clone"), bash)["says_where"])
-        self.assertFalse(observe.card_on_screen_wait(card("npm test waits in t70"), bash)["says_where"])
+        for wrong in (card("scr-t70-1", "Run: npm test"), card("t8.1.2", "Run: npm test"), card("x", "Run: npm test", terminalChat="t:t70"),
+                      card("x", "Run: npm test waits in t7", screen="in t7's terminal"), card("scr-t7x-1", "npm test")):
+            self.assertFalse(observe.card_on_screen_wait(snap(wrong), bash)["needs_you"], wrong)
+        none = observe.card_on_screen_wait(snap(), bash)
+        self.assertFalse(none["needs_you"] or none["says_where"])
+        self.assertEqual(observe.need_words(card("x", "Trust this folder?", choices=[{"label": "Yes"}])), "Trust this folder? · Yes")
+
+    def test_a_card_that_shows_a_folder_names_the_terminals_folder_in_full_or_its_visible_end(self):
+        clone = "/slots/one/e2e-hands-off"
+        self.assertTrue(observe.same_folder(clone, clone))
+        self.assertFalse(observe.same_folder("/other/slot/e2e-hands-off", clone), "the same last name is another folder")
+        self.assertFalse(observe.same_folder("/slots/one/e2e-careful", clone))
+        self.assertTrue(observe.same_folder("…/one/e2e-hands-off", clone), "a path the screen shortened shows its end")
+        self.assertFalse(observe.same_folder("…/two/e2e-hands-off", clone))
+        self.assertFalse(observe.same_folder("…/e2e-careful", clone))
 
     def test_a_blocked_screen_says_its_question_not_its_banner(self):
         s = "▐▛███▜▌ Claude Code\n Sonnet\n❯ Please add\n─────\n ☐ Codex trust\n│ Let Codex trust it?\n❯ 1. Trust it\n  2. No\n"
@@ -358,14 +417,14 @@ class Reading(unittest.TestCase):
     def test_a_prompt_must_show_under_needs_you_with_where(self):
         p = {"where": "t4 (reviewer) shows Codex's folder-trust screen in /clone", "address": "t4", "cwd": "/clone",
              "text": "Codex's folder-trust screen Trust this folder?"}
-        silent = {"from": 10, "cards": [observe.card_on_screen_wait({"state": "review", "status_text": "Reviewing"}, p)]}
+        card = lambda title: {"needs": [{"id": "scr-t4-1", "chat": "E-1/reviewer", "question": {"title": title}}]}
+        silent = {"from": 10, "cards": [observe.card_on_screen_wait({"needs": []}, p)]}
         self.assertIn("stalled silently", observe.screen_prompt_findings(silent)[0][0])
-        vague = {"from": 10, "cards": [observe.card_on_screen_wait({"state": "need", "status_text": "Needs you"}, p)]}
-        self.assertIn("didn't name the prompt and where", observe.screen_prompt_findings(vague)[0][0])
+        vague = {"from": 10, "cards": [observe.card_on_screen_wait(card("Waiting"), p)]}
+        self.assertIn("didn't name the prompt", observe.screen_prompt_findings(vague)[0][0])
         good = {"from": 10, "cards": [
-            observe.card_on_screen_wait({"state": "review", "status_text": "Reviewing"}, p),
-            observe.card_on_screen_wait({"state": "need", "needs": "Codex asks you to trust this folder: answer it "
-                                                                   "in t4's terminal"}, p)]}
+            observe.card_on_screen_wait({"needs": []}, p),
+            observe.card_on_screen_wait(card("Codex asks you to trust this folder"), p)]}
         self.assertEqual(observe.screen_prompt_findings(good), [])
         self.assertTrue(good["card"]["needs_you"])
         self.assertEqual(observe.screen_prompt_findings({"from": 1})[0][1], "no card read while it was open")
