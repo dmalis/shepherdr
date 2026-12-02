@@ -217,8 +217,7 @@ def ensure_scheduler(quiet=False, want=False):
         # want: dmalis/shepherdr#783, a machine's own alert (machine_alert.py) shows on its terminal
         need = want or main_here()
     k = hc_json("get", SCHEDULER)
-    argv = ((k or {}).get("foreground") or {}).get("argv") or (k or {}).get("argv") or []
-    ok = bool(k and k.get("state") == "live" and "scheduler" in " ".join(argv))
+    ok = bool(k and k.get("state") == "live" and "scheduler" in " ".join(argv := (k.get("foreground") or {}).get("argv") or k.get("argv") or []))
     # moved: a channel's scheduler that runs a release by that release's own path, not through `current` (one an older
     # release started), would never follow the next release: replaced. Never on Stable (LIVE_ENTRY is ENTRY there).
     moved = ok and LIVE_ENTRY != ENTRY and LIVE_ENTRY not in argv
