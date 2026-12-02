@@ -32,7 +32,6 @@ export type Limit = { field: string; limit: number; got: number };
 const ADDRESS = /^([a-z][a-z0-9-]*):(?:([A-Za-z0-9._-]+):)?([A-Za-z0-9._/-]+?)(?:#([0-9]+))?$/;
 const KIND = /^[a-z][a-z0-9-]{0,39}$/;
 const TOPIC = "topic:";
-const WORK: string[] = [Act.REQUEST, Act.SUBMIT];
 // The outcomes that end work as finished, so its landing comes first (the open-under refusal), as protocol.py's _ENDS
 const ENDS: string[] = [ResultOutcome.DONE, ResultOutcome.MERGED, ResultOutcome.CLOSED, ResultOutcome.ABANDONED];
 const PRINT = ["act", "kind", "from", "to", "re", "supersedes", "made", "body", "refs", "payload"]; // print-is-the-whole-envelope
@@ -296,11 +295,8 @@ export class Conversations {
     if (typeof kind === "string" && !(kind in c.kinds) && KIND.test(kind)) return refused(Refusal.UNKNOWN_KIND);
     const errs = schemaErrors(c.schemas, "envelope.schema.json", m);
     if (errs.length || c.kinds[kind].act !== m.act) {
-      const seen = new Map<string, Limit>();
-      for (const [p, k, lim, got] of errs) {
-        if (k === "maxLength") seen.set(canonical([p, lim, got]), { field: p, limit: lim!, got: got! });
-      }
-      const limit = [...seen.values()].sort((a, b) =>
+      const limit: Limit[] = errs.filter(([, k]) => k === "maxLength") // each once: schemaErrors names it once
+        .map(([p, , lim, got]) => ({ field: p, limit: lim!, got: got! })).sort((a, b) =>
         a.field < b.field ? -1 : a.field > b.field ? 1 : a.limit - b.limit || a.got - b.got);
       return new Answer(Expect.INVALID, {}, {}, limit.length ? limit : null);
     }
@@ -393,7 +389,7 @@ export class Conversations {
         }
         if (ENDS.includes(p.outcome as string) && this.under(reId).some((u) => {
           const uc = this.convs.get(u)!;
-          return c.live.includes(uc.state) && WORK.includes(c.kinds[uc.kind].act);
+          return c.live.includes(uc.state);
         })) return refused(Refusal.OPEN_UNDER);
         changes[reId] = moved;
         for (const cid of (op.covers ?? []) as string[]) {

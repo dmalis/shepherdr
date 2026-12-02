@@ -543,7 +543,7 @@ class Conversations:
             return _refused(Refusal.UNKNOWN_KIND)
         errs = schema_errors(c.schemas, "envelope.schema.json", m)
         if errs or c.kinds[kind]["act"] != m["act"]:
-            limits = sorted({(p, lim, got) for p, k, lim, got in errs if k == "maxLength"})
+            limits = sorted((p, lim, got) for p, k, lim, got in errs if k == "maxLength")  # each once: schema_errors
             limit = [{"field": p, "limit": lim, "got": got} for p, lim, got in limits]
             return Answer(Expect.INVALID, limit=limit or None)
         mid = m["id"]
@@ -646,8 +646,7 @@ class Conversations:
                         p.get("head") != op["head"] or p.get("base") != op["base"]):
                     return _refused(Refusal.STALE)
                 if p["outcome"] in _ENDS and any(
-                        self.convs[u]["state"] in c.live and c.kinds[self.convs[u]["kind"]]["act"] in _WORK
-                        for u in self._under(re_id)):
+                        self.convs[u]["state"] in c.live for u in self._under(re_id)):
                     return _refused(Refusal.OPEN_UNDER)
                 changes[re_id] = moved
                 for cid in op.get("covers", []):
@@ -723,4 +722,3 @@ class Conversations:
 
 _KIND = re.compile(r"^[a-z][a-z0-9-]{0,39}\Z")
 _PRINT = ("act", "kind", "from", "to", "re", "supersedes", "made", "body", "refs", "payload")  # print-is-the-whole-envelope
-_WORK = (Act.REQUEST, Act.SUBMIT)

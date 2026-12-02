@@ -360,7 +360,7 @@ export const DATA: ProtocolData = {
    "hand-in": {
     "act": "submit",
     "delivery": "next-turn",
-    "earns": "The worker's candidate: head, summary, choices made, proof, answers to each finding, checks it ran. The gate takes it from there: merged, sent back for a fix, closed (its pull request closed without merging) or abandoned (the task given up), never while a review round under it is open.",
+    "earns": "The worker's candidate: head, summary, choices made, proof, answers to each finding, checks it ran. The gate takes it from there: merged, sent back for a fix, closed (its pull request closed without merging) or abandoned (the task given up). Merged, closed and abandoned wait for everything under it (a review round, the landing decision) to close or be taken back; sent back doesn't.",
     "from": [
      "staff"
     ],
@@ -878,7 +878,7 @@ export const DATA: ProtocolData = {
    "closed": "The conversation is already closed, withdrawn or superseded; the result names what closed it.",
    "invalid": "The envelope does not match its schema. A field over its length limit is named, with the limit and the length it got (G8); a body is never limited: over the inline limit it travels as a reference.",
    "not-allowed": "The sender may not close, accept, withdraw or direct this conversation (the kind's rule, or may_settle now).",
-   "open-under": "A finished end (done, merged, closed, abandoned) for work that still has an open request or hand-in under it (a review round, a candidate): those close first, so an end always has its landing.",
+   "open-under": "A finished end (done, merged, closed, abandoned) for work that still has anything open under it (a review round, a candidate, the gate's landing decision, a question): those close or are taken back first, so an end always has its landing.",
    "same-id-other-print": "A message with this id and different contents exists.",
    "stale": "The act names an older revision or head and base than the conversation's current one, or an amend skips a revision.",
    "unknown-conversation": "re names no conversation this machine knows.",

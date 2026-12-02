@@ -44,8 +44,8 @@ A message is checked in this order, and the first failure is the answer:
 7. `re` names a known conversation (on an inform: a known message, nothing more), else `unknown-conversation`; the act or kind can act on it and the outcome is
    one its kind allows, else `wrong-target`; it is still open, else `closed`; the sender may make this move, else
    `not-allowed`; a landing answer names its exact head and base, and an amend the next revision (the brief is 1,
-   each amend one more), else `stale`; a `done` result has no open request or hand-in under it (a review round, a
-   candidate), else `open-under`.
+   each amend one more), else `stale`; a finished end (`done`, `merged`, `closed`, `abandoned`) has nothing open under
+   it (a review round, a candidate, the gate's landing decision, a question), else `open-under`.
 
 Which states each act moves a conversation from and to is one table, the `moves` of each act in `kinds.json`
 (accept moves only `open` to `accepted`, so a second commitment is `closed`), and an opener's `supersedes` says
