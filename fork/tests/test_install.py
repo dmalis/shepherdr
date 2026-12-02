@@ -1831,10 +1831,11 @@ class BusyScheduler(unittest.TestCase):
             self.write(own.pid, self.NEW)
             self.assertIsNone(self.line(), "the installed shepherdr-task's own scheduler passes")
 
-    def test_a_relative_script_path_is_no_proof_of_the_installed_one(self):
+    def test_a_relative_script_path_is_the_processs_own_not_the_checkers(self):
         """Review round 3: `python ./shepherdr-task scheduler` run from another install's folder passes where the
-        checker stands in the install, if the path were resolved from the checker's folder: the launcher's absolute path
-        is the only form."""
+        checker stands in the install, if the path were resolved from the checker's folder: it is resolved against the
+        process's own folder (/proc/<pid>/cwd, lsof where there is none), so it is the other install's, and the same
+        form run from the installed folder is the installed one."""
         installed, other = (tempfile.mkdtemp(prefix="relative-") for _ in range(2))
         for folder in (installed, other):
             self.addCleanup(shutil.rmtree, folder, True)
@@ -1848,8 +1849,16 @@ class BusyScheduler(unittest.TestCase):
         os.chdir(installed)             # the checker stands in the installed folder, where ./shepherdr-task is the entry
         self.time = FakeTime()
         with mock.patch.object(install, "clock", self.time.clock, create=True):
-            self.assertFalse(install.scheduler_alive(p.pid))
+            self.assertFalse(tasks_scheduler().alive(p.pid, entry=self.entry), "the other folder's script, not the installed one")
             self.assertIsNotNone(self.line(), "another install's scheduler passed the installed one's check")
+            here_ = subprocess.Popen([sys.executable, "./shepherdr-task", "scheduler"], cwd=installed, stdin=subprocess.DEVNULL)
+            self.addCleanup(lambda: (here_.kill(), here_.wait()))
+            os.chdir(other)         # wherever the checker stands
+            self.assertTrue(tasks_scheduler().alive(here_.pid, entry=self.entry), "the installed folder's own relative form")
+            self.write(here_.pid, self.NEW)
+            self.time = FakeTime()
+            with mock.patch.object(install, "clock", self.time.clock, create=True):
+                self.assertIsNone(self.line())
 
     def test_the_record_names_the_start_of_its_own_process(self):
         """A scheduler's record says when its process began; the same pid begun 0.1 s later (a reused pid) isn't it,

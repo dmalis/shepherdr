@@ -118,8 +118,9 @@ def scheduler_argv(argv, program=None):
     return bool(script_of(argv, program))
 
 
-def script_of(argv, program=None):
-    """The script of a scheduler command line (see scheduler_argv), or None when argv isn't one."""
+def script_of(argv, program=None, cwd=None):
+    """The script of a scheduler command line (see scheduler_argv), or None when argv isn't one. A relative script is
+    the process's own, resolved against the folder it runs in (`cwd`, a function giving it), never the reader's."""
     if not argv:
         return None
     if program is None:
@@ -128,9 +129,25 @@ def script_of(argv, program=None):
     else:
         script = " ".join(argv[1:-1]) if (os.path.basename(program).lower().startswith("python") and len(argv) >= 3 and
                                           argv[-1] == "scheduler" and not set(argv[:-2]) & {"-c", "-m"}) else None
-    # an absolute path: what ensure_scheduler starts and the scheduler re-execs as; a relative one means whichever
-    # folder the reader is in
-    return script if script and os.path.isabs(script) and real_entry(script) else None
+    if script and not os.path.isabs(script):
+        where = cwd() if cwd else None
+        script = os.path.join(where, script) if where else None     # unknown: not proven to be anyone's
+    return script if script and real_entry(script) else None
+
+
+def process_cwd(pid, timeout=10):
+    """The folder the process runs in: /proc where there is one, else lsof (macOS); None when it can't be told."""
+    try:
+        return os.readlink(f"/proc/{pid}/cwd")
+    except OSError:
+        pass
+    try:
+        r = subprocess.run(["lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    names = [line[1:] for line in r.stdout.splitlines() if line.startswith("n")]
+    return names[0] if r.returncode == 0 and names else None
 
 
 def same_file(a, b):
@@ -175,7 +192,7 @@ def _look(pid, since, budget, entry, started=None):
         argv = (ps("command") or "").split()
     else:
         program = None
-    script = script_of(argv, program)
+    script = script_of(argv, program, lambda: process_cwd(pid, max(0.1, min(10, end - time.monotonic()))))
     if not script:
         return dict(no, cut=cut["hit"])
     if since is not None or started is not None:
