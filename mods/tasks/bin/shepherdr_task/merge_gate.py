@@ -628,6 +628,8 @@ def cmd_accept(args):
         t = s.find(args.id)
         if t["state"] != "ready":
             raise Fail(f"{s.name(t)} isn't ready ({t['state']}); only a Ready task can be accepted.")
+        if landing.card_moved(t, args):   # dmalis/shepherdr#882: the record checked again under the lock it is saved under
+            raise Fail(f"{s.name(t)} isn't accepted. {landing.card_moved(t, args)}")
         t.pop("attention", None)
         wt = t.get("worktree") if t.get("mode") == "worktree" else None
         t["accepted_at"] = now()
@@ -636,10 +638,9 @@ def cmd_accept(args):
         # merge that first waits on its checks still merges it (landing.merge_hold), never another commit
         t["merge_by"] = "person" if vision_hold.by_person(args) else "agent"
         # #882: the one approval record its card shows (landing.card: its commit, and the branch it merges into), the
-        # one its Accept sent when it named one (landing.refused: never another)
-        card = landing.card(t)
-        if t["merge_by"] == "person" and (getattr(args, "head", None) or card["head"]):
-            t["landing_accepted"] = {"head": getattr(args, "head", None) or card["head"], "base": card["into"]}
+        # one its Accept sent when it named one (landing.card_moved: never another)
+        if t["merge_by"] == "person" and (head := getattr(args, "head", None) or t.get("head")):
+            t["landing_accepted"] = {"head": head, "base": landing.card(t)["into"]}
         if not wt:
             # Worked in the folder itself: nothing to merge.
             finish(s, t)

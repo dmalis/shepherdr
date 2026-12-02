@@ -106,7 +106,7 @@ test("#882: the record reaches a Ready card only, and its Accept sends it", asyn
   const by = (id: string) => out.tasks.find((x: any) => x.id === id);
   expect(by("APP-1").card).toEqual({ head, into: "staging" });
   expect(by("APP-2").card).toBeUndefined(); // not a whole commit: no record, no flags
-  expect(by("APP-3").card).toBeUndefined(); // back at work
+  expect(by("APP-3").card).toEqual({ head, into: "main" }); // kept while it can merge (an On hold card sends it too)
   const c = new Compat() as any;
   c.taskOf = (id: string) => (id === "APP-1" ? { ref: "APP-1", folder: "/srv/app", machine: null } : null);
   const ran: string[][] = [];
@@ -119,5 +119,5 @@ test("#882: the record reaches a Ready card only, and its Accept sends it", asyn
   } finally { spy.mockRestore(); }
   const r = ran.find((a) => a[0] === "shepherdr-task")!;
   expect(r.slice(1, 3)).toEqual(["accept", "APP-1"]);
-  expect(r.join(" ")).toContain(`--commit ${head} --into staging`);
+  expect(r.join(" ")).toContain(`--card --commit ${head} --into staging`);
 });

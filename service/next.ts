@@ -715,9 +715,9 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...(x.closed_alone && t.status === "done" ? { closedAlone: true } : {}),
       ...(x.waits_why && t.status === "ready" ? { waitsWhy: String(x.waits_why).slice(0, 200) } : {}),
       // dmalis/shepherdr#616: the pair a vision hold is for, shown on its card and sent with its Accept
-      // dmalis/shepherdr#882: and, on a Ready card, the one approval record its words name and its Accept sends back
-      ...((p, c) => (t.status === "ready" ? { ...(p && x.waits_why ? { visionHeld: p } : {}), ...(c ? { card: c } : {}) } : {}))(
-        visionPairOf(x.vision_held), cardOf(x.landing_card)),
+      ...((p) => (p && t.status === "ready" && x.waits_why ? { visionHeld: p } : {}))(visionPairOf(x.vision_held)),
+      // dmalis/shepherdr#882: the one approval record its card's words name and its Accept sends back (Ready, On hold)
+      ...((c) => (c ? { card: c } : {}))(cardOf(x.landing_card)),
       // dmalis/shepherdr#48: what came after its merge, offered as a follow-up; Working with its agent idle
       ...((am) => (am && t.status === "done" ? { afterMerge: am } : {}))(afterMergeOf(x.after_merge, t.id)),
       ...(x.idle && t.status === "work" ? { agentIdle: true, ...(x.idle === "none" ? { agentGone: true } : {}) } : {}),

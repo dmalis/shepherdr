@@ -600,6 +600,10 @@ def finalize(s, t):
     person_held = t.get("risk_held") or t.get("vision_held") or t.get("landing_held") or landing.on_hold_line(t)
     if person_held:
         t.pop("dequeued", None)
+    if landing.new(t) and not landing.accepted(t, t.get("head")):
+        # dmalis/shepherdr#882: an Accept binds only its own head: one of an earlier commit (its merge failed, its push
+        # took it out of the queue) asks nothing for this one, which its own Merge decides
+        t.pop("dequeued", None), t.pop("merge_asked", None)
     if t.pop("dequeued", None) and t.get("pr") and policy not in ("auto", "checks"):
         # #1215: its push took it out of GitHub's merge queue, where an Accept had put it: back in once
         # its checks pass and GitHub says it can merge (never while it conflicts: merge_now()).

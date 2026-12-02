@@ -41,12 +41,15 @@ test('every Accept sends the record its card shows', () => {
   expect(src('./client.tsx')).not.toContain('acceptPair(t)')
 })
 
-test('the flags it becomes: only a whole record, never one that reads as a flag', () => {
-  expect(cardArgs({ commit: head, into: 'release/2.0' })).toEqual(['--commit', head, '--into', 'release/2.0'])
-  expect(cardArgs({ commit: head })).toEqual([])
-  expect(cardArgs({ commit: 'not a sha', into: 'main' })).toEqual([])
-  expect(cardArgs({ commit: head, into: '--folder' })).toEqual([])
-  expect(cardArgs(null)).toEqual([])
+test('the flags it becomes: always from a card, the record only when whole, never one that reads as a flag', () => {
+  expect(cardArgs({ commit: head, into: 'release/2.0' })).toEqual(['--card', '--commit', head, '--into', 'release/2.0'])
+  expect(cardArgs({ commit: head, into: 'release/café' })).toEqual(['--card', '--commit', head, '--into', 'release/café'])
+  // none whole: still from a card, so shepherdr-task accepts nothing and the card is shown again
+  expect(cardArgs({ commit: head })).toEqual(['--card'])
+  expect(cardArgs({ commit: 'not a sha', into: 'main' })).toEqual(['--card'])
+  expect(cardArgs({ commit: head, into: '--folder' })).toEqual(['--card'])
+  expect(cardArgs({ commit: head, into: 'a b' })).toEqual(['--card'])
+  expect(cardArgs(null)).toEqual(['--card'])
   expect(cardOf({ head, into: 'main' })).toEqual({ head, into: 'main' })
   expect(cardOf({ head: 7, into: 'main' })).toBeNull()
 })

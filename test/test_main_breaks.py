@@ -60,7 +60,7 @@ class FakeGH:
         if a[:2] == ("pr", "merge"):
             return True, "", ""
         if a[:2] == ("pr", "view"):
-            return True, json.dumps({"baseRefName": self.into}), ""
+            return True, self.into + "\n", ""   # its -q .baseRefName
         if a[0] == "api" and a[1] == "repos/o/r/rules/branches/main":
             return True, json.dumps([{"type": "required_status_checks", "parameters": {"required_status_checks": [
                 {"context": n} if isinstance(n, str) else {"context": n[0], "integration_id": n[1]}
