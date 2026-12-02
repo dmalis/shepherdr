@@ -600,6 +600,13 @@ def finalize(s, t):
     person_held = t.get("risk_held") or t.get("vision_held") or t.get("landing_held") or landing.on_hold_line(t)
     if person_held:
         t.pop("dequeued", None)
+    # dmalis/shepherdr#882: an Accept covers only the commit and branch it was given on: one of an earlier commit (its
+    # merge failed, SHEP-320; its push took it out of the queue, #1215) or another branch asks nothing for this one,
+    # which its own Merge decides, its card saying what the Accept was for. Never carried over, on purpose. The Merge
+    # button's ask (no record) still is.
+    was = a if (a := t.get("landing_accepted")) and not landing.accepted(t, t.get("head")) else None
+    if was:
+        landing.expire(t)
     if t.pop("dequeued", None) and t.get("pr") and policy not in ("auto", "checks"):
         # #1215: its push took it out of GitHub's merge queue, where an Accept had put it: back in once
         # its checks pass and GitHub says it can merge (never while it conflicts: merge_now()).
@@ -657,7 +664,9 @@ def finalize(s, t):
         vision_why = vision_hold.card_words(t)
         held = landing.on_hold_line(t)   # dmalis/shepherdr#730: On hold, its next step the person's
         t["waits_why"] = risky or vision_why or (proof_hold.WHY if t.get("proof_held") else None) or \
-            (held + "." if held else None) or waits_why(s, t, policy)
+            (held + "." if held else None) or (f"Waits for you to merge it: your Accept was for commit "
+            f"{str(was.get('head'))[:7]} into {was.get('base')}, and it is commit {(t.get('head') or '')[:7]} into "
+            f"{landing.shown(t)} now." if was else waits_why(s, t, policy))
         if risky:
             return msg + f" {risky}" + (landing.TOLD if landing.new(t) else review_risk.TOLD)
         if vision_why:

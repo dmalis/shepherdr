@@ -623,6 +623,8 @@ class Store:
             return None
         if self.lock and self.take_progress():
             self.dirty = True
+        from .landing import keep_cards   # dmalis/shepherdr#882: each Ready card's approval record, as the app reads it
+        keep_cards(self.data.get("tasks"))
         text = self.text()
         wrote = self.dirty or text != self.read_as
         receipt = None

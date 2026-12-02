@@ -1518,6 +1518,52 @@ def shown(t):
     return t.get(SHOWN) or base_of(t)
 
 
+CARD = "landing_card"   # the approval record as the app reads it (keep_cards): what a Ready card shows and Accept sends
+
+
+def card(t):
+    """dmalis/shepherdr#882, the one approval record: the commit and the branch a Ready card shows its merge for. Its
+    words say them, its Accept sends them back (merge_gate.cmd_accept: refused when they aren't the record's now, kept
+    as landing_accepted when they are), and the merge checks GitHub against them right before its call (view_hold,
+    github_port.GhCli.merge). -> {head, into}."""
+    return {"head": t.get("head") or "", "into": shown(t)}
+
+
+def carded(t):
+    """#882: a task whose Accept merges a commit while it can (its pull request, or its branch, whether or not a pull
+    request is on record yet): it has an approval record, and an Accept from the app names it."""
+    return bool(t.get("head") and (t.get("pr") or t.get("mode") == "worktree" and not t.get("nothing_to_merge"))
+                and not t.get("merged") and not t.get("closed_unmerged"))
+
+
+def keep_cards(tasks):
+    """The list's save (store.Store.save): each carded task keeps its record (CARD) for the app, written from card()
+    only, never worked out again there (the app shows it on a Ready card); any other has none."""
+    for t in tasks or []:
+        if isinstance(t, dict):
+            t.update({CARD: card(t)}) if carded(t) else t.pop(CARD, None)
+
+
+def expire(t):
+    """#882: the person's Accept (its record) and the merge it asked for (merge_asked; dequeued: back in GitHub's queue)
+    end together, never one without the other: whatever comes next asks for its own Accept."""
+    for k in ("landing_accepted", "merge_asked", "dequeued"):
+        t.pop(k, None)
+
+
+def card_moved(t, args):
+    """merge_gate.cmd_accept, under each lock it holds: an Accept sent from a card (--commit, --into; --card: from the
+    app, which always names one while its pull request can merge) that isn't the record now (a newer hand-in, or GitHub
+    retargeted it since): nothing accepted, the card shown again. None when it is, or when the Accept names no card
+    (the person's own shell: the record now). -> the words, or None."""
+    now, commit, into = card(t), str(getattr(args, "commit", None) or ""), getattr(args, "into", None)
+    if not (commit or into or getattr(args, "card", False) and carded(t)) or (
+            len(commit) >= 7 and now["head"].startswith(commit) and into == now["into"]):
+        return None
+    return (f"Its card showed {f'commit {commit[:7]} into {into}' if commit and into else 'no commit and branch'}; it is "
+            f"commit {now['head'][:7]} into {now['into']} now: nothing accepted. Look at its card again and decide there.")
+
+
 def base_held(t, into, was=None, why=None):
     """#730: a merge into branch `into`, not the one its landing was decided (was: the person's Accept given) for,
     waits for the developer's Accept, its card showing that branch (SHOWN). why: other words (view_hold: its head)."""
@@ -1530,16 +1576,24 @@ def view_hold(t, v, accept=False, s=None):
     """merge_guard.pr_merge, with the view it merges on (read now): a pull request GitHub shows into another base
     than the one its landing was decided (or the person's Accept given) for is held, and (SD-576) one whose base
     commit on GitHub (baseRefOid) moved under its decision in what it touches. -> the wait's words, or None."""
-    if not new(t) or not isinstance(v, dict):
+    if not isinstance(v, dict):
         return None
-    a = t.get("landing_accepted") if isinstance(t.get("landing_accepted"), dict) else {}
+    a = t.get("landing_accepted") if isinstance(t.get("landing_accepted"), dict) else {}   # #882: an older task's too
     into, to, at = retarget(t, v), v.get("baseRefName"), v.get("headRefOid")
+    if a and not accept and at and a.get("head") != at:
+        # dmalis/shepherdr#882: an Accept binds only its own head. One of another commit (a merge that failed, an
+        # earlier hand-in) is no yes for this one, nor a hold on it: dropped, and this commit's own policy decides
+        a = {}
+        expire(t)
+        t.pop("merge_by", None) if t.get("merge_by") == "person" else None
     # the person's Accept is for the head and the branch its card showed: both compared with GitHub's now, every time
     # (its base again too); any difference holds, and its card shows what GitHub shows
     moved = bool(a and at and a.get("head") != at and a.get("base", to) == to)
-    if to and a.get("base", to) != to or moved or into and not accepted(t, at or t.get("head"), into):
-        t.pop("landing_accepted", None)
+    if to and a.get("base", to) != to or moved or new(t) and into and not accepted(t, at or t.get("head"), into):
+        expire(t) if a else None
         return base_held(t, to, a.get("base"), MOVED + "." if moved else None)
+    if not new(t):
+        return None
     t.pop(SHOWN, None) if not into else None   # GitHub shows its own base: no #730 card
     d = t.get("landing_decision")
     head, on = v.get("headRefOid") or t.get("head"), v.get("baseRefOid")
@@ -1688,7 +1742,7 @@ def refused(s, t, args):
     """merge_gate.cmd_accept, before anything is accepted: an agent's Accept of a task that waits for the person (any of
     the holds above, On hold, Merge = Ask me first) is refused. -> the words, or None."""
     from .vision_hold import by_person
-    stale = held_moved(t, getattr(args, "on_hold", None))
+    stale = held_moved(t, getattr(args, "on_hold", None)) or card_moved(t, args)
     if stale:
         return stale
     if by_person(args):

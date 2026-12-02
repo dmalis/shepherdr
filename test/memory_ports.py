@@ -9,7 +9,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mods", "tasks", "bin"))
-from shepherdr_task import base  # noqa: E402  (its rule for a status that is only background work: the same one both adapters give)
+from shepherdr_task import base, github_port  # noqa: E402  (its rule for a status that is only background work: the same one both adapters give)
 
 CAP = 8 * 1024 * 1024        # herdr-core's cut of an exec's output
 DOC_MAX = 1024 * 1024        # herdr-core's cap on one document
@@ -137,12 +137,14 @@ class MemoryForge:
         rows, whole = (self.check_rows.get((repo, sha)) or ([], False)) if not self.limited else ([], False)
         return {"rows": copy.deepcopy(rows), "whole": whole, "limited": self.limited}
 
-    def merge(self, repo, number, head, author_email, method="--squash"):
+    def merge(self, repo, number, head, author_email, method="--squash", base=None):
         p = self.pull.get((repo, number))
         if self.limited:
             return False, self.LIMIT
         if not p or p.get("state") != "OPEN":
             return False, "pull request is not open"
+        if base and p.get("baseRefName") != base:
+            return False, github_port.MOVED + str(p.get("baseRefName"))
         if p.get("headRefOid") != head:
             return False, "Head branch was modified. Review the changes and try the merge again."
         p["state"] = "MERGED"

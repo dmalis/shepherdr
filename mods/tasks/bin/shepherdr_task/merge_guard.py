@@ -219,8 +219,16 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     email, why = author_email(t, s, call or github.gh)
     if why:
         return False, why, True   # a leak is worse than a wait: GitHub is never asked to merge without an author named
-    from .github_port import GhCli
-    ok, err = (forge or GhCli(call)).merge(t["pr"]["repo"], t["pr"]["number"], head, email, method)   # the GitHub port: the one door's one call
+    from .github_port import GhCli, moved
+    # the GitHub port: the one door's one call. dmalis/shepherdr#882: pinned to head, and to the branch it was decided
+    # for (v's, which view_hold just held to its approval record) read again right before the call
+    ok, err = (forge or GhCli(call)).merge(t["pr"]["repo"], t["pr"]["number"], head, email, method,
+                                           base=(into := (v or {}).get("baseRefName")))
+    if moved(err):
+        # GitHub retargeted it since its view was read: #730's hold, the developer's Accept, its card showing that branch
+        from . import landing
+        landing.expire(t)
+        return False, landing.base_held(t, moved(err), into), True
     return ok, err, False
 
 

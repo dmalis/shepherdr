@@ -51,6 +51,7 @@ class FakeGH:
 
     def __init__(self, test):
         self.test, self.checks, self.required, self.queue, self.refuse, self.down, self.calls = test, {}, ["check"], {}, set(), False, []
+        self.into = "main"   # the branch its pull request merges into, as the merge call reads it right before (#882)
 
     def __call__(self, *a, cwd=None):
         self.calls.append(a)
@@ -58,6 +59,8 @@ class FakeGH:
             return False, "", "HTTP 502"
         if a[:2] == ("pr", "merge"):
             return True, "", ""
+        if a[:2] == ("pr", "view"):
+            return True, self.into + "\n", ""   # its -q .baseRefName
         if a[0] == "api" and a[1] == "repos/o/r/rules/branches/main":
             return True, json.dumps([{"type": "required_status_checks", "parameters": {"required_status_checks": [
                 {"context": n} if isinstance(n, str) else {"context": n[0], "integration_id": n[1]}
@@ -131,6 +134,7 @@ class Base(unittest.TestCase):
         """The one merge guard, as every merge reaches it (the tick's, Merge's, Accept's)."""
         t = t or self.task
         v = {"headRefOid": t["head"], "statusCheckRollup": [], "baseRefName": base, "state": "OPEN"}
+        self.gh.into = base
         return merge_guard.pr_merge(t, t["head"], "--squash", v, self.store, call=self.gh, accept=accept)
 
 
@@ -662,9 +666,15 @@ class OnlyTheAccept(Base):
         self.assertNotIn("Accept", err)
 
     def test_an_accept_of_another_commit_waits(self):
+        """#882: it waits for the person's Accept of the commit it is at, before main's colour is even read (landing's
+        approval record holds it for any task, older ones too): no merge, no red merge on their word"""
         self.main_commit("broken", run("check", "FAILURE", 7))
         self.accept(head="0" * 40)   # accepted at an older commit: the one being merged isn't the person's
-        self.held(accept=True)
+        ok, err, held = self.merge(accept=True)
+        self.assertTrue(held, err)
+        self.assertTrue(err.startswith("Waits for your Accept"), err)
+        self.assertEqual(self.gh.merges(), [])
+        self.assertNotIn("red_merge", self.task)
 
     def test_no_task_grants_it_itself(self):
         """The fix-forward mark of the earlier draft is gone: a task's own fields grant nothing, and add refuses the flag"""

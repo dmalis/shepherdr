@@ -9,6 +9,8 @@
 //   Accept) or "decides" (it goes to the Assistant as a landing decision, the reviewer's ban-risk line first; its
 //   hold is still the person's), or "off" (dmalis/shepherdr#801: no ban-risk check at all).
 
+import { acceptPair, type VisionPair } from './vision-changes.ts'
+
 export const NOT_GREEN_KEY = 'review_not_green'
 export type NotGreen = 'decides' | 'ask' | 'merge'
 export const NOT_GREEN_DEFAULT: NotGreen = 'decides'
@@ -57,3 +59,24 @@ export function itemsOf(v: unknown): string[] {
 
 /** the list as its field shows it */
 export const itemsWords = (items: string[]) => items.join(', ')
+
+/** dmalis/shepherdr#882, the one approval record: the commit and the branch a Ready card shows its merge for, as
+ *  shepherdr-task keeps it (landing.card, written to the task as landing_card). The card's words name its branch, and
+ *  every Accept (the card, the E shortcut, voice, the phone's alert) sends both back: shepherdr-task accepts nothing
+ *  when they aren't the record's now, and the card shows the current one again. */
+export type LandingCard = { head: string; into: string }
+// a commit, and a branch git allows (check-ref-format: any letters, no spaces, controls or ~^:?*[\), never read as a flag
+const SHA = /^[0-9a-f]{7,40}$/, BRANCH = /^(?!-)[^\s\x00-\x1f\x7f~^:?*[\\]{1,255}$/u
+
+/** a record as shepherdr-task keeps it, or null */
+export const cardOf = (c: { head?: unknown; into?: unknown } | null | undefined): LandingCard | null =>
+  typeof c?.head === 'string' && typeof c.into === 'string' && SHA.test(c.head) && BRANCH.test(c.into) ? { head: c.head, into: c.into } : null
+
+/** shepherdr-task accept's flags for the record an Accept from the app sent (service/actions.ts): --card always, so one
+ *  that names no whole record (an old tab or alert) accepts nothing while its pull request can merge */
+export const cardArgs = (b: { commit?: unknown; into?: unknown } | null | undefined): string[] =>
+  ((c) => ['--card', ...(c ? ['--commit', c.head, '--into', c.into] : [])])(cardOf({ head: b?.commit, into: b?.into }))
+
+/** what every Accept sends: the record its card shows, and a vision hold's pair (vision-changes.ts acceptPair) */
+export const acceptCard = (t: { card?: LandingCard; visionHeld?: VisionPair }) =>
+  ({ ...(t.card ? { commit: t.card.head, into: t.card.into } : {}), ...acceptPair(t) })

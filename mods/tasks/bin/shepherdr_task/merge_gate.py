@@ -235,7 +235,10 @@ def merge_failed(s, t, why, args=None):
     msg = (f"Task {s.name(t)} couldn't be merged: {why}\n" + (f"{collision_words(c, s, t)}\n" if c else "") +
            f"Fix it in {wt}: for conflicts, rebase {br} onto {c['ref'] if c else base} (or merge it in) and resolve them; for failing "
            f"checks, find out why and fix them. Run the checks, commit, then run `shepherdr-task ready {t['id']} --folder "
-           f"{shlex.quote(main)}` to hand it in again" + (": the merge already asked for then goes through by itself." if t.get("merge_asked") else "."))
+           f"{shlex.quote(main)}` to hand it in again" + (   # #882: an Accept covers only its own commit (hand_in.finalize)
+               ": the person's Accept was for this commit, and the new one lands as its Merge setting says." if
+               t.get("landing_accepted") else
+               ": the merge already asked for then goes through by itself." if t.get("merge_asked") else "."))
     t["fix_requested"] = t["handed_at"] = now()
     s.dirty = True
     try:
@@ -435,7 +438,7 @@ def archived_pr(s, t):
                    "repo on GitHub, or closes that pull request, then try again.")
 
 
-def own_open_pr(s, t):
+def own_open_pr(s, t, anywhere=False):
     """#988: a task with no pull request on record, in a GitHub repo: the open one for its branch (its
     agent opened it, ready never knew) is recorded on the task, so it merges there, never here behind
     it. Refused (nothing merged) when GitHub can't be asked, or when that pull request isn't at the
@@ -449,13 +452,16 @@ def own_open_pr(s, t):
         return None
     # dmalis/shepherdr#201: only GitHub's own "none" lets it merge here; a call it refused or held for its request limit
     # (or any failed call) is no answer, else an open pull request its agent made would be passed by
-    found = pr_for_branch(t, repo, strict=True)
+    found = pr_for_branch(t, repo, strict=True, anywhere=anywhere)
     if not found:
         return None
     if found.get("headRefOid") != branch_tip(s, t):
         raise Fail(f"{s.name(t)} has pull request #{found['number']} open on GitHub, but not at its branch's newest commit "
                    f"here; nothing merged. Its agent pushes it (shepherdr-task ready), then try again.")
     t["pr"] = {"number": found["number"], "url": found["url"], "repo": repo}
+    if (into := found.get("baseRefName")) and into != (t.get("base") or "main"):
+        from .landing import SHOWN
+        t[SHOWN] = into   # #882: into another branch (anywhere): its card names it, and an Accept is for that one
     s.dirty = True
     return t["pr"]
 
@@ -606,9 +612,14 @@ def cmd_accept(args):
             raise Fail(f"{s.name(t)} isn't ready ({t['state']}); only a Ready task can be accepted.")
         from . import vision_hold  # dmalis/shepherdr#616: a vision hold is the person's own Accept, for the pair its card shows
         from . import landing  # dmalis/shepherdr#730 (#274): a merge that waits for the person is theirs alone to accept
+        # #882: an Accept that names a card (the app's): a pull request its agent opened that ready never knew, recorded
+        # before its card is checked (into any branch: its card names it), and kept when it is refused (Stale)
+        found = (getattr(args, "card", False) or getattr(args, "commit", None)) and t.get("mode") == "worktree" \
+            and t.get("worktree") and not t.get("pr") and own_open_pr(s, t, anywhere=True)
         no = vision_hold.refused(s, t, args) or landing.refused(s, t, args)
         if no:
-            raise Fail(f"{s.name(t)} isn't accepted. {no}")
+            from .overrides import Stale
+            raise (Stale if found else Fail)(f"{s.name(t)} isn't accepted. {no}")
         # Its agent at work again since it said ready: never accepted half done. Working again
         # (saved), and refused after the store is.
         if busy_again(t, [detail(k) for k in live_agents(s.key(t))]):
@@ -628,20 +639,27 @@ def cmd_accept(args):
         t = s.find(args.id)
         if t["state"] != "ready":
             raise Fail(f"{s.name(t)} isn't ready ({t['state']}); only a Ready task can be accepted.")
-        t.pop("attention", None)
         wt = t.get("worktree") if t.get("mode") == "worktree" else None
+        # dmalis/shepherdr#882: the record checked again under the lock it is saved under, with a pull request found
+        # since on record first (as above)
+        wt and not t.get("pr") and own_open_pr(s, t, anywhere=True)
+        if landing.card_moved(t, args):
+            from .overrides import Stale
+            raise Stale(f"{s.name(t)} isn't accepted. {landing.card_moved(t, args)}")
+        t.pop("attention", None)
         t["accepted_at"] = now()
         s.dirty = True
         # dmalis/shepherdr#730: who accepted (its landing record says), and the commit the person accepted: kept, so a
         # merge that first waits on its checks still merges it (landing.merge_hold), never another commit
         t["merge_by"] = "person" if vision_hold.by_person(args) else "agent"
-        # #882: the branch its card shows (a #730 hold's, landing.shown: its pull request retargeted), else its base
-        if t["merge_by"] == "person" and (getattr(args, "head", None) or t.get("head")):
-            t["landing_accepted"] = {"head": getattr(args, "head", None) or t.get("head"), "base": landing.shown(t)}
+        # #882: the one approval record its card shows (landing.card: its commit, and the branch it merges into), the
+        # one its Accept sent when it named one (landing.card_moved: never another)
+        if t["merge_by"] == "person" and (head := getattr(args, "head", None) or t.get("head")):
+            t["landing_accepted"] = {"head": head, "base": landing.card(t)["into"]}
         if not wt:
             # Worked in the folder itself: nothing to merge.
             finish(s, t)
-        elif t.get("pr") or own_open_pr(s, t):
+        elif t.get("pr"):
             how = "github"
             t["merge_asked"] = now()  # SHEP-320: as cmd_merge
             vision_hold.offer(t, getattr(args, "head", None), getattr(args, "base", None))

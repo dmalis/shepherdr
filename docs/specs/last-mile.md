@@ -264,6 +264,45 @@ Each landing decision is asked once (`landing.py`, section "asked once").
 
 Not built here: main-red work (slice 3) and the settings regrouping (slice 4).
 
+## One approval record (#882)
+
+What a Ready card says, what its Accept accepts and what the merge call lands are one record (`landing.card(t)`:
+the commit, and the branch it merges into, the #730 hold's `landing_shown` when GitHub retargeted it, else its base).
+
+- **The card reads it.** The list's save writes it to each task whose pull request can still merge
+  (`landing_card`, `landing.keep_cards`); the app shows it on a Ready card only ("Merge into staging"), never works
+  it out again.
+- **Every Accept sends it back** (`acceptCard`: the card, the E shortcut, voice, the phone's alert) as `accept
+  --commit --into`. One that isn't the record now (a newer hand-in, a retarget since the card was drawn) accepts
+  nothing and says what the card showed and what it is now (`landing.card_moved`), checked again under the lock the
+  Accept is saved under. The app always adds `--card`, so one that names no whole record (an old tab or alert)
+  accepts nothing either; an Accept from the person's own shell names no card and binds to the record now. The
+  Accept's own record (`landing_accepted`) is that one.
+- **An Accept binds only its own head.** An Accept kept from another commit (its merge failed, the task went back to
+  its worker) is dropped at the next merge pass (`view_hold`): no yes for the new commit, and no hold on it either;
+  the new commit's own Merge decides it. Ready's hand-in drops the earlier Accept's ask too (`merge_asked`,
+  `dequeued`, hand_in.finalize) when its commit or its branch is another: under Ask me it waits for its own Accept,
+  its card saying "your Accept was for commit A into main, and it is commit B into main now", never "already asked
+  to merge it". Changed on purpose: SHEP-320's fix of a
+  collision and #1215's push out of the merge queue used to merge on the earlier Accept; they keep the task's place
+  (Ready again, pushed, no collision), never the Accept. The Merge button's ask keeps no record and still carries.
+  Every task, older ones too, compares both the commit and the branch of its Accept with GitHub's.
+- **An Accept and the merge it asked for end together** (`landing.expire`: `landing_accepted`, `merge_asked`,
+  `dequeued`), wherever the Accept stops counting: another commit at the merge or at ready, a retarget, the merge
+  call's own destination check. Nothing an earlier Accept asked for merges a later commit.
+- **Every task whose Accept merges a commit has a card** (`landing.carded`: a pull request, or a branch of its own,
+  recorded or not), so an Accept from the app that names no whole record is refused before any merge path, here
+  or on GitHub.
+- **Accept finds a pull request before it checks the card.** One its agent opened that ready never knew
+  (`own_open_pr(anywhere=True)`, into any branch) is recorded first; one into another branch than its base sets
+  the card's branch (`landing_shown`). A refused Accept keeps it for its card (`overrides.Stale` saves the list).
+- **The merge call pins the head and checks the base.** GitHub's merge (`PUT /pulls/{n}/merge`, `gh pr merge
+  --match-head-commit`) pins only the head (`sha`). There is no parameter for the destination. So
+  `github_port.GhCli.merge(base=)` reads the destination again right before the call, and one that changed is not
+  merged: #730's hold, Ready for the developer's Accept, its card naming the new branch. What can't be pinned: a
+  retarget in the moment between that read and GitHub's merge. Turned down: merging and reverting when the merge
+  commit's base turns out wrong (it would land first, then undo, on a shared branch).
+
 
 ## Slice 4 as built
 

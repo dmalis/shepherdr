@@ -15,6 +15,7 @@ import { legacySession } from "./channel.ts";
 import * as T from "../core/tasks.js";
 import { checksWait } from "../core/checks-wait.js";
 import { isUrgent } from "../web/shared/urgent.ts";
+import { cardOf } from "../web/shared/landing.ts";  // dmalis/shepherdr#882
 import { taskFacts } from "./applies.ts";
 import { reviewerHeld } from "./reviewer-held.ts";
 import { readAsks } from "./person-asks.ts"; // dmalis/shepherdr#756
@@ -442,6 +443,8 @@ export class Model {
           nothing_to_merge: !!task.nothing_to_merge, left_files: task.left_files ?? null, closed_alone: task.closed_alone ?? null, waits_why: task.waits_why ?? null,
           // dmalis/shepherdr#616: the pair (head, base) a vision hold is for, as its card shows it and its Accept sends it
           vision_held: task.vision_held && typeof task.vision_held === "object" ? { head: task.vision_held.head ?? null, base: task.vision_held.base ?? null } : null,
+          // dmalis/shepherdr#882: the one approval record a Ready card shows and its Accept sends (shepherdr_task/landing.py card)
+          landing_card: cardOf(task.landing_card),
           // dmalis/shepherdr#48: commits on its branch after its merge (shepherdr_task/after_merge.py), and Working with no
           // agent of its own busy (its live state): a still mark, never the turning ring
           after_merge: task.after_merge ?? null,

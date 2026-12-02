@@ -32,6 +32,7 @@ import { askRecap } from "./recap.ts";
 import { answerAsk } from "./person-asks.ts"; // dmalis/shepherdr#756
 import { tipCopied } from "./trust-tip.ts";
 import { visionPairArgs } from "../web/shared/vision-changes.ts";
+import { cardArgs } from "../web/shared/landing.ts";  // dmalis/shepherdr#882
 import { feedback } from "./feedback.ts";
 import { answerTooLong } from "./answer-size.ts";
 
@@ -905,7 +906,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       // dmalis/shepherdr#616: the pair its card showed held for a vision change, merged only while GitHub shows it
       // dmalis/shepherdr#730: an On hold card's Merge anyway: only the commit it showed held, never a newer hand-in
       const held = typeof b.onHold === "string" && /^[0-9a-f]{7,40}$/.test(b.onHold) ? ["--on-hold", b.onHold] : [];
-      const r = await task(["accept", ref, ...visionPairArgs(b), ...held], folder, machine);
+      // dmalis/shepherdr#882: the approval record its card showed (commit, into): refused, nothing accepted, when it isn't the task's now
+      const r = await task(["accept", ref, ...visionPairArgs(b), ...cardArgs(b), ...held], folder, machine);
       let out: any = null;
       try { out = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || out?.error) throw new Error(out?.error || r.stderr.trim() || "shepherdr-task accept failed");

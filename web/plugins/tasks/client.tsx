@@ -19,7 +19,8 @@ import { alertWhat, taskAlerts, type Alert } from '@shared/needs-you.ts'
 import { askInChat, focusBox, focusChat, focusTask } from '@client/commands.ts'
 import { SpaceIcon } from '@client/space-icon.tsx'
 import type { MergeEvidence, Message, Snapshot, Task } from '@shared/types.ts'
-import { acceptPair, visionPairWords } from '@shared/vision-changes.ts'
+import { visionPairWords } from '@shared/vision-changes.ts'
+import { acceptCard } from '@shared/landing.ts'  // dmalis/shepherdr#882: what every Accept sends
 import { askedWords, isEverything, machineLabel, nowGroups, onBranch, placeDown, reposOf, spaceLabel, spaceOnFolder, spacesOf, etaOf, headLine, leftWords, statusWord, taskChat, taskGroup, taskLine, taskWhen, tasksIn, tstate, workKey, workName, workWords, type Repo } from '@shared/view.ts'
 import { DoneRow } from '@plugins/chat/cards.tsx'
 import { KindName } from '@plugins/chat/kind.tsx'
@@ -473,7 +474,7 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'chat' | 'thread' }) {
             ) : merging ? (
               <Btn kind={ctx === 'chat' ? 'str' : 'pri'} className="busy" aria-disabled aria-busy><I n="working" c="s16" />Merging…</Btn>
             ) : (
-              <ActBtn acts={acts} id="accept" kind={ctx === 'chat' ? 'str' : 'pri'} busy={rw.busy} run={() => attempt({ type: 'accept', task: t.id, ...acceptPair(t) })}>
+              <ActBtn acts={acts} id="accept" kind={ctx === 'chat' ? 'str' : 'pri'} busy={rw.busy} run={() => attempt({ type: 'accept', task: t.id, ...acceptCard(t) })}>
                 {rw.go}
               </ActBtn>
             )}
@@ -494,7 +495,7 @@ export function HoldChoices({ t, hw, acts, merging, past }: { t: Task; hw: HoldW
   const run: Record<Exclude<HoldChoice, 'close'>, () => Promise<string | null>> = {
     review: () => attempt({ type: 'task-review-more', chat: taskChat(t) }),
     // only the commit this card showed held: a newer hand-in, or the hold taken off since, is refused (a new decision)
-    merge: () => attempt({ type: 'accept', task: t.id, ...acceptPair(t), ...(t.settings?.onHoldHead ? { onHold: t.settings.onHoldHead } : {}) }),
+    merge: () => attempt({ type: 'accept', task: t.id, ...acceptCard(t), ...(t.settings?.onHoldHead ? { onHold: t.settings.onHoldHead } : {}) }),
   }
   const added = !!t.settings?.onHoldRound
   const closeLine = hw.choices.find((c) => c.id === 'close')!.line
@@ -1084,7 +1085,7 @@ function taskCommands(): Command[] {
     } },
     { id: 'tasks.done', title: 'Mark as done and merge', area: 'Tasks', icon: 'check', keys: ['E'], words: 'accept merge approve finish', when: () => !!ready(), run: () => {
       const t = ready()
-      if (t) void tryAct({ type: 'accept', task: t.id, ...acceptPair(t) }, undefined, onBranch(t) ? 'Merging…' : 'Marking as done…')
+      if (t) void tryAct({ type: 'accept', task: t.id, ...acceptCard(t) }, undefined, onBranch(t) ? 'Merging…' : 'Marking as done…')
     } },
     { id: 'tasks.later', title: 'Not now', area: 'Tasks', icon: 'clock', keys: ['H'], words: 'later skip review', when: () => !!ready() && !later.has(ready()!.id), run: () => {
       const t = ready()
