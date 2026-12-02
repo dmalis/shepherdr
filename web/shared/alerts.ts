@@ -166,7 +166,6 @@ export type PushAction = { action: string; title: string; type?: 'text'; placeho
 export const REPLY: PushAction = { action: 'reply', title: 'Reply', type: 'text', placeholder: 'Reply…' }
 /** the button on a Ready for review alert: on a branch it merges too, and says so */
 export const ACCEPT: PushAction = { action: 'accept', title: 'Mark as done' }
-export const ACCEPT_MERGE: PushAction = { action: 'accept', title: 'Mark as done and merge' }
 /** #1545: on the alert listing the Assistants a restart of their machine left stopped */
 export const RESTART_ALL: PushAction = { action: 'restart-all', title: 'Restart all' }
 
@@ -182,8 +181,6 @@ export function choiceButtons(q: Question): PushAction[] {
   return first < 0 ? [] : [{ action: String(first), title: clip(short(q, first), ACTION_MAX) }]
 }
 
-/** what came of a button, said on the notification in its place: done, already done elsewhere, or why it didn't go */
-export const PUSH_DONE = { accepted: 'Done ✓', answered: 'Answered ✓', sent: 'Sent ✓', handled: 'Already handled', failed: "Didn't go through" } as const
 /** a refusal that only means it was done already (accepted, answered, gone): nothing to fix */
 export const alreadyHandled = (error: string) => /isn't ready|answered already|isn't here any more|no longer waiting|only a ready task/i.test(error)
 
@@ -224,51 +221,6 @@ export function alertUrl(go: Alert['go']) {
   if (go.task) q.set('task', go.task)
   if (go.focus) q.set('focus', go.focus)
   return `./?${q}`
-}
-
-/** what the service worker gets */
-export interface PushPayload {
-  id: string
-  title: string
-  body: string
-  /** one notification per tag: a newer one replaces it */
-  tag: string
-  /** about something that waits on you (a task, a coordinator's question): it goes once that no longer waits */
-  waits?: true
-  url: string
-  /** the count for the app icon */
-  badge: number
-  /** the tags of what still waits on you: alerts with other tags go */
-  open: string[]
-  /** nothing new: it only takes what no longer waits off the screen, quietly */
-  clear?: true
-  /** the card a button answers, and the buttons (devices that show them) */
-  answer?: { chat: string; question: string }
-  actions?: { action: string; title: string }[]
-}
-
-/** cut to n characters, keeping its lines, never through an emoji */
-const cut = (text: string, n: number) => {
-  const chars = Array.from(text)
-  return chars.length > n ? `${chars.slice(0, n - 1).join('').trimEnd()}…` : text
-}
-
-export function pushPayload(a: Alert, w: { count: number; tags: string[] }): PushPayload {
-  const title = a.from === 'Shepherdr' ? a.title : `${a.from}: ${a.title}`
-  return {
-    id: a.id,
-    title: clip(title, TITLE_MAX + 20),
-    body: cut(a.body, BODY_MAX),
-    tag: a.tag ?? a.id,
-    ...(a.tag ? { waits: true as const } : {}),
-    url: alertUrl(a.go),
-    badge: w.count,
-    open: w.tags,
-    ...(a.clear ? { clear: true as const } : {}),
-    ...(a.card?.choices.length
-      ? { answer: { chat: a.card.chat, question: a.card.question }, actions: a.card.choices.map((c) => ({ action: String(c.choice), title: clip(c.label, ACTION_MAX) })) }
-      : {}),
-  }
 }
 
 /* ---------- phone alerts: what each device is told about (Settings › Notifications) ---------- */

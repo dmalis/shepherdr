@@ -189,25 +189,17 @@ export function HandUpCard({ snap, t }: { snap: Snapshot; t: Task }) {
   const mine = sentOf(snap, u.lead)
   // the pick shown: the service's answer, else this page's on its way
   const shown = got?.choice ?? mine?.choice
-  const pick = (c: string) => () => send({ lead: u.lead, what: u.what, asked: u.at, choice: c, task: t.id, tasks: a.tasks?.length ? a.tasks : [t.id], ...(chat && !u.acts?.[c] ? { chat } : {}) })
+  const held = a.tasks?.length ? a.tasks : [t.id]
+  const pick = (c: string) => () => send({ lead: u.lead, what: u.what, asked: u.at, choice: c, task: t.id, tasks: held, ...(chat && !u.acts?.[c] ? { chat } : {}) })
   // #883 (VISION promise 6): this task's landing decision, handed up and then its Shepherdr stopped: answered straight on
   // its wait (answer --land), as its typed ask's card does, never as words to the stopped Shepherdr's chat
   const land = !got && !mine && t.typedAsk?.landing && t.typedAsk.id === u.lead && t.typedAsk.choices?.length && assistantDown(snap, a.place) ? t.typedAsk : null
-  if (land) {
-    return (
-      <div className="card" data-card={`handup:${u.lead}`} data-ask="">
-        <span className="t">{tierLabel('person', u.what)}</span>
-        {u.why && <span>{u.why}</span>}
-        <LandingAnswer snap={snap} task={t.id} wait={u.lead} choices={land.choices!} up={a.tasks?.length ? a.tasks : [t.id]} />
-      </div>
-    )
-  }
+  const head = <><span className="t">{tierLabel('person', u.what)}</span>{u.why && <span>{u.why}</span>}{others.length > 0 && <span className="s">{`Also holds ${others.join(', ')}`}</span>}</>
+  if (land) return <div className="card" data-card={`handup:${u.lead}`} data-ask="">{head}<LandingAnswer snap={snap} task={t.id} wait={u.lead} choices={land.choices!} up={held} /></div>
   // as a question's card (web/plugins/chat/cards.tsx): its answers as chips, then a way to say more in chat
   return (
     <div className="card" data-card={`handup:${u.lead}`} data-ask="">
-      <span className="t">{tierLabel('person', u.what)}</span>
-      {u.why && <span>{u.why}</span>}
-      {others.length > 0 && <span className="s">{`Also holds ${others.join(', ')}`}</span>}
+      {head}
       <div className="chips">
         {u.choices?.map((c, i) => (
           // once picked, the pick stays marked and the others wait: the first pick is every task's answer

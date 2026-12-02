@@ -42,17 +42,6 @@ export function slugify(name: string) {
     .replace(/-+$/, '')
 }
 
-/** why a space's name can't be (it breaks a rule, or another space on its machine has it), or undefined */
-export function nameProblem(name: string, taken: string[] = []): string | undefined {
-  if (!name) return 'Give it a name.'
-  if (name.length > NAME_MAX) return `At most ${NAME_MAX} characters.`
-  if (/[A-Z]/.test(name)) return 'Lowercase only.'
-  if (/\s/.test(name)) return 'No spaces: use - or _.'
-  if (!/^[a-z0-9_-]+$/.test(name)) return 'Only letters, numbers, - and _.'
-  if (taken.includes(name)) return 'Another space on this machine has that name.'
-  return undefined
-}
-
 /** A space: a folder on a machine with a name and its own coordinator, as herdr's spaces. A machine's home space (its
  *  home folder, ~) is a space like any other: renamed, grouped, archived or removed (New space at ~ brings it back);
  *  while it is there its coordinator also keeps an eye on the machine. On the main machine Everything works there and

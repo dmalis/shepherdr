@@ -225,11 +225,10 @@ LATE_WAIT = ("is late: its wait is past its Late after time. Settle it, or hand 
 
 def late_wait(t):
     """(mark, words) once the task's open wait is late (assistant_wait.late) and not handed up; else None."""
-    w = wait_record.open_wait(t)
-    up = (w or {}).get("up")
-    if not w or (isinstance(up, dict) and up and not up.get("settled")) or not assistant_wait.late(t):
-        return None
-    return f"late-wait:{w['id']}:{w.get('gen', 1)}", LATE_WAIT
+    w = wait_record.open_wait(t) or {}
+    up = w.get("up")
+    handed = isinstance(up, dict) and up and not up.get("settled")
+    return None if handed or not assistant_wait.late(t) else (f"late-wait:{w['id']}:{w.get('gen', 1)}", LATE_WAIT)
 
 
 def news_pass(report, folder=None):

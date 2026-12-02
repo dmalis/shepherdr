@@ -360,6 +360,12 @@ function addr(v: unknown) {
 /** #883: shepherdr-task answer --land's choices (cli.py), the only ones a landing card's direct answer runs, and the
  *  words each takes (landing.answer: none for merge) */
 const LAND_HOWS: Record<string, string> = { merge: "", "follow-up": "the finding to file", fix: "the one fix", hold: "why" };
+/** a shepherdr-task call that didn't go through: its own error, else its last stderr line, else `words`; else null */
+function failed(r: { code: number; stdout: string; stderr: string } | null, words: string): string | null {
+  let out: any = null;
+  try { out = r && JSON.parse(r.stdout); } catch {}
+  return !r || r.code !== 0 || out?.error ? String(out?.error || r?.stderr.trim().split("\n").pop() || words || "failed") : null;
+}
 
 function taskOf(b: any) {
   const ref = str(b.ref, 40), folder = str(b.folder, 4096), machine = b.machine == null ? null : str(b.machine, 80);
@@ -822,11 +828,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     // Stop on a task pauses its agent, like pressing Esc: it drops what it was doing and waits. shepherdr-task records
     // that the person stopped it ("Stopped by you"); the next message carries on from there.
     const t = compat.taskOf(b.chat.split("/")[0])!;
-    const r = await task(["stop", t.ref], t.folder, t.machine);
-    let out: any = null;
-    try { out = JSON.parse(r.stdout); } catch {}
-    if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't stop." };
-    return { ok: true };
+    const error = failed(await task(["stop", t.ref], t.folder, t.machine), "It didn't stop.");
+    return error ? { ok: false, error } : { ok: true };
   }
   else if (b?.type === "stop" && typeof b.chat === "string") b = { ...b, addr: chat(b.chat) };
   else if (b?.type === "stop-job" && typeof b.chat === "string" && typeof b.job === "string") {
@@ -1018,20 +1021,14 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       if (LAND_HOWS[how] && !words) throw new Error(`Say ${LAND_HOWS[how]} first.`);
       // up: the tasks its hand-up holds, when the wait was handed up before its Shepherdr stopped (the card's group)
       const up = Array.isArray(b.up) ? b.up.filter((x: unknown): x is string => typeof x === "string" && !!x).slice(0, 50) : [];
-      const r = await task(["answer", ref, "--wait", wait, "--land", how, ` ${words || "Merge"}`], folder, machine);
-      let out: any = null;
-      try { out = JSON.parse(r.stdout); } catch {}
-      const error = r.code !== 0 || out?.error ? out?.error || r.stderr.trim().split("\n").pop() || "It didn't go through." : null;
+      const error = failed(await task(["answer", ref, "--wait", wait, "--land", how, ` ${words || "Merge"}`], folder, machine), "It didn't go through.");
       // the same pick again after its answer was saved but its hand-up wasn't taken back: that cleanup is tried again
       if (error && !(up.length && /answered already/i.test(error))) return { ok: false, error };
       // taken back on every task the hand-up holds, only while it is that question (--wait: a newer one stays up)
       const left: string[] = [];
       for (const id of up) {
         const h = compat.taskOf(id);
-        const s = h ? await task(["alert", "--task", h.ref, "--settled", "--wait", wait], h.folder, h.machine).catch(() => null) : null;
-        let said: any = null;
-        try { said = s && JSON.parse(s.stdout); } catch {}
-        if (h && (!s || s.code !== 0 || said?.error)) left.push(id);
+        if (h && failed(await task(["alert", "--task", h.ref, "--settled", "--wait", wait], h.folder, h.machine).catch(() => null), "")) left.push(id);
       }
       if (left.length) return { ok: false, error: `Answered, but its hand-up is still up on ${left.join(", ")}: try again.` };
       return { ok: true };

@@ -25,20 +25,6 @@ export function fileIn(stdout, name) {
   return null;
 }
 
-// READ_LISTS's output -> [{ slug, ...list }], task lists only.
-export function taskLists(stdout) {
-  const out = [];
-  for (const x of (stdout ?? "").split("\n@@shepherdr-task-list@@\n")) {
-    if (!x.trim()) continue;
-    const nl = x.indexOf("\n");
-    let d = null;
-    try { d = JSON.parse(x.slice(nl + 1)); } catch {}
-    const slug = x.slice(0, nl).replace(/\.json$/, "");
-    if (slug && isTaskList(d)) out.push({ slug, ...d });
-  }
-  return out;
-}
-
 // ---- the window's panels (#1175) ----------------------------------------------------------------------------------
 // Herdr caps an exec's output at 8 MiB and the window's script runtime stops ("interrupted") on a big string: a busy
 // machine's lists (hundreds of archived tasks, each with its whole prompt) left the Tasks panel empty with no word.

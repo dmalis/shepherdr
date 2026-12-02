@@ -25,12 +25,6 @@ export const NEUTRAL_WORDS = {
   brief: 'Waiting for the brief',
 } as const
 
-/** nothing open for the person */
-export const NOTHING_NEEDS_YOU = 'Nothing needs you'
-
-/** a wait Shepherdr would handle, in a space where no Shepherdr chat runs: the person's */
-export const NO_SHEPHERDR = 'No Shepherdr chat is running here'
-export const START_SHEPHERDR = 'Start it'
 /** #883: a wait of Shepherdr's that is the person's because no Shepherdr runs to settle it: its need says so first */
 export const NOT_RUNNING = "Shepherdr isn't running"
 

@@ -51,10 +51,8 @@ def late(t, at=None):
     """#883: its open wait is past its deadline, not taken back and not a statement (whose deadline means nothing).
     No open wait, or one with no deadline, is never late."""
     w = wait_record.open_wait(t) or {}
-    up = w.get("up")
-    if not w.get("deadline") or (isinstance(up, dict) and up.get("settled")) or w.get("statement"):
-        return False
-    return (now() if at is None else at) >= w["deadline"]
+    settled = isinstance(w.get("up"), dict) and w["up"].get("settled")
+    return bool(w.get("deadline")) and not settled and not w.get("statement") and (now() if at is None else at) >= w["deadline"]
 
 
 def word(t, v, on):
