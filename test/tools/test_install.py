@@ -2447,6 +2447,21 @@ class ChannelInstall(unittest.TestCase):
         self.assertIn("no healthy release", out["why"])
         self.assertIn(self.B[:12], out["why"])
 
+    def test_a_healthy_release_whose_commit_the_checkout_cant_find_is_not_the_empty_baseline(self):
+        """A release installed by hand from a commit the pipeline's checkout lacks is healthy with no sha and no
+        version, still not the empty first baseline: held, never passed (the reviewer's repro)."""
+        self.plan("failed")
+        self.go(self.B, then=("health", "rollback"))
+        rel = os.path.join(self.croot, "releases", "0123456789ab")
+        os.makedirs(rel)
+        open(os.path.join(rel, ".healthy"), "w").write("1\n")
+        with open(os.path.join(self.croot, "installed.json"), "w") as f:
+            json.dump({"healthy": "0123456789ab", "channel": "insiders"}, f)
+        out = self.pipeline("baseline")
+        self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
+        self.assertIn("by hand", out["why"])
+        self.assertIn("0123456789ab", out["why"])
+
     def test_a_baseline_whose_healthy_release_is_gone_holds_in_words(self):
         """The reverse: a recorded healthy baseline and no healthy release to be seen. Held, with a line, no TypeError."""
         self.plan("ok")
@@ -2458,13 +2473,19 @@ class ChannelInstall(unittest.TestCase):
         self.assertIn(self.B[:12], out["why"])
 
     def test_the_walk_reports_a_steps_error_never_a_bare_not_ok(self):
-        """A step that dies without its line (a traceback on stderr) is reported with that error, not as {ok: false}."""
+        """A step that dies without its line (a traceback on stderr) is reported with that error, not as {ok: false}:
+        the walk's step carries it to the agent that decides."""
         from sync import walk
+        crash = os.path.join(self.tmp, "crash.py")
+        with open(crash, "w") as f:
+            f.write("raise KeyError('version')\n")
         w = walk.Walk(self.RUN, self.space, self.wt, root=self.home, channel="insiders", tasks={})
-        out = w.call(["-c", "raise KeyError('version')"], run_args=False)
+        with mock.patch.object(walk, "SYNC", crash):
+            out = w.sync("baseline")
         self.assertFalse(out["ok"])
         self.assertIn("KeyError", out["why"])
         self.assertIn("version", out["why"])
+        self.assertEqual(w.steps, [["baseline", False, "stop"]])
 
     def test_a_refused_ask_holds_before_anything_moves(self):
         self.plan("ok", refuse=True)
