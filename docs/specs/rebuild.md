@@ -579,7 +579,9 @@ Each layer section below lists only what is its own. Every layer also:
     layer 2's first pull request (#852) among it, is in that baseline, not owed. Layer 2's later pull requests are
     held to it, and their offsets are named: Ajv replaces the own TypeScript checker (`service/protocol/schema.ts`),
     the build-time generated Python checker replaces the own one in `protocol.py` once parity holds (generated code
-    isn't counted), and the generated enums replace the raw closed-set strings `test/closed-sets-raw.json` lists.
+    isn't counted; in the end the own Python checker stayed, narrowed), and the generated enums replace the raw
+    closed-set strings `test/closed-sets-raw.json` lists (in the end none moved in layer 2: each moves with the layer
+    that rebuilds its module, see layer 2's section).
   - A layer ends, with its last pull request, at or below both numbers as they stood when it started. The counts
     file then takes the new numbers as the ceiling.
   - Between a layer's first and last pull requests its new path stands beside the old one, so CI shows how far
@@ -666,7 +668,8 @@ A task of its own under #850, Sonnet, 3 rounds, in two parts:
     for length, a test for each (#762); a bounded field (a question's one line, a choice's width, a title) is
     refused before anything is sent, naming its limit and the length it got, a test for each; a typed reason for a
     need (`need`), never a status line; a typed end for a task (`merged`, `closed`, `abandoned`) in place of `done`;
-    the review result typed (`verdict`, `risk`, `escalate`, `cap`, `final`, `not-run`); a `hold` act with its task,
+    the review result typed (the verdict as `outcome`, `round`, the cap as `rounds_max`, `final`, `risk`, `escalate`,
+    `not_run`); a `hold` act with its task,
     until, its kind (#879) and a resume that names the hold it ends; an `amend` with a revision; ids, with the id
     kept on resend (#598); a replyable sender, recipient scope, no sender without a role; a `hand-in` that lists
     what was decided on the way (#594); options that say what they change (#571); `from` set by the caller check,
@@ -686,10 +689,12 @@ A task of its own under #850, Sonnet, 3 rounds, in two parts:
     - ids that never collide across machines, and the space in the envelope (an address names a project or a task,
       not its space): layer 7, where `deliver` mints the id and stamps the space it resolved the recipient in;
       ids kept when a folder is added again: layer 5, rename-safe keys;
-    - the generated enums for words that only share a spelling with the contract's, which take the raw compares in
-      `test/closed-sets-raw.json` (it may only shrink): the layer that rebuilds each word's module, 5 (a task's
-      state and outcome), 6 (an agent's state), 8 (landing actions and verdicts), 7 and 9 (message kinds and
-      marks), 12 (the page's words); and the standalone Ajv code the page would validate with: layer 12.
+    - the raw compares in `test/closed-sets-raw.json` (1 319 in 229 files; it may only shrink): none reads a contract
+      message yet, so none moved in layer 2. Each moves in the layer that rebuilds its module, to the generated enum
+      where that module starts reading contract messages and to an enum of its own where it stays a local word: 5 (a
+      task's state and outcome), 6 (an agent's state and its prompts), 8 (landing actions and verdicts), 7 and 9
+      (message kinds, marks and conversation states), 12 (the page's words); the standalone Ajv code the page would
+      validate with: layer 12.
   - **Where the note and the older list disagreed:** the older list also named "space and recipient scope" as one
     item. The note shows the recipient scope built (invalid.json, researcher.json) and only the space moved, so
     layer 7 takes the space alone.
@@ -809,8 +814,8 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
 - **Must add:** #844's items; the #774 gap 1 (Feedback 631898790e, 7a7ef87883, a85f87e2ee; "task list busy" 94
   times; big lists hung status); #821 (redone narrowly: #826 was held for data-loss risks, and its review's failure
   cases become tests); #820's 8 MiB case kept; #599's leftovers that are the store's (a zero-byte copy never counts
-  as a save); ids kept when a folder is added again, so a re-add never gives a task a new id (from layer 2); the
-  generated enum for a task's state and outcome, replacing those words' raw compares in
+  as a save); ids kept when a folder is added again, so a re-add never gives a task a new id (from layer 2); an
+  enum for a task's state and outcome, replacing those words' raw compares in
   `test/closed-sets-raw.json` (from layer 2). For 5b's design note, one line each, its Codex rounds settle how:
   - the owner starts with no user manager and no CLI traffic;
   - starting the owner is admitted one at a time with the rollback's fence, and a start already admitted finishes
@@ -857,8 +862,8 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   finished turn's last message is the result; idle at turn 0 is not finished, wait by terminal id across a handoff
   (#444); log matching skips CLI-injected first items (#712); a question in a Codex-specific tool shows as a
   question; a dialog highlight told from typing; a blocked role says why (#605); a final message that is only a
-  thinking block read from the session file; weekly limit data on Codex token counts read; the generated enum for an agent's state and its prompts, replacing
-  those words' raw compares in `test/closed-sets-raw.json` (from layer 2). Covered: "Stopped" before
+  thinking block read from the session file; weekly limit data on Codex token counts read; an enum for an agent's state and its
+  prompts, replacing those words' raw compares in `test/closed-sets-raw.json` (from layer 2). Covered: "Stopped" before
   start, rests read as done; a shell-held worker (#715). Gap 6's first half: a held permission prompt shows as an
   ask.
 - **Proof:** on Claude Code, Codex, pi and opencode, each one's signals recorded; a missed event forced and
@@ -890,9 +895,10 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   to its sender; "told" written only after the commit, and a pending row never overwritten (#642, #644, #663); "no
   live Assistant reachable" a held, visible state; the alert's words in the durable row; one pending wake keeps a
   count of what overflowed, shown with its count and cause, and the overflow notice survives the byte cap (#634);
-  ids that never collide across machines, minted by `deliver` (from layer 2); the space in the envelope, stamped by
-  `deliver` from the space it resolved the recipient in, as the caller check stamps `from` (from layer 2); the
-  generated enum for message kinds and marks, shared with layer 9 (from layer 2).
+  ids that never collide across machines, minted by `deliver` on a message's first send, a retry passing the id
+  back (from layer 2); the space in the envelope, stamped by `deliver` from the space it resolved the recipient in,
+  as the caller check stamps `from` (from layer 2); an enum for message kinds, marks and conversation states,
+  shared with layer 9, replacing their raw compares in `test/closed-sets-raw.json` (from layer 2).
   **No clock acts on it** (the developer's decision 4 on #774: only Ask me after acts on a clock): crossing its age
   limit changes only what is shown, never delivery or authority. #831's "expires or escalates" is read that way.
   Covered: no row dropped by age or terminal state; two alerts at once.
@@ -938,11 +944,11 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   the command that accepts a task's end refuses it while a reviewer launch is live, by asking the ledger, since the
   schema can't see a launch (from layer 2); what the gate does with each `risk` level of a review result and with
   none, an omitted one never read as `low` (from layer 2); what a card shows for each hold kind and what ends it
-  (#879, with layer 13; from layer 2); the generated enum for landing actions and verdicts, replacing those words'
-  raw compares in `test/closed-sets-raw.json` (from layer 2).
+  (#879, with layer 13; from layer 2); an enum for landing actions and verdicts, replacing those words' raw
+  compares in `test/closed-sets-raw.json` (from layer 2).
   Covered: ready checks a merge's own edits (#625, #771, #382). Gap 5: the same ledger cap on brief reviews.
   deep-modules.md's open items 2 (a refused reviewer holds whatever the switch) and 3 (the record before the merge).
-- **Proof:** two slots keep two verdicts; a refused review holds; `done` is refused while a reviewer launch is live (layer 2's must-add); no stale head or base lands. Numbers: check to
+- **Proof:** two slots keep two verdicts; a refused review holds; a task's end (`merged`, `closed` or `abandoned`) is refused while a reviewer launch is live (layer 2's must-add); no stale head or base lands. Numbers: check to
   screen, GitHub requests per hour, the review round flow. Cheap end-to-end run.
 - **Libraries:** the `gh` CLI with conditional requests (ETags, kept per endpoint and token; a 304 costs nothing
   against the limit) and the existing GraphQL batch. Octokit with its throttling plugin considered (a large
@@ -974,8 +980,9 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   delivered but doesn't resume it; a plain-text question is not a question call; a send is whole or held, no key
   presses after sends; `messagesOf` says how many it left out (#634); a recommendation on prompt cards (#600); one
   shape for a many-part question, and for its answer (from layer 2); the three delivery states a sender sees
-  (delivered, not delivered, not yet confirmed) read from the seven marks, with a test of each (from layer 2); the
-  generated enum for message kinds and marks, shared with layer 7 (from layer 2).
+  (delivered, not delivered, not yet confirmed) read from the seven marks, with a test of each (from layer 2); an
+  enum for message kinds, marks and conversation states, shared with layer 7, replacing their raw compares in
+  `test/closed-sets-raw.json` (from layer 2).
   Covered: long-unseen questions and the Assistant's blocking question (#714, #756); history names only the hook's
   pick (#732). Gap 10: a worker resumed from a summary can list its open waits. Edge cases 1 (resend evidence never
   authorizes a duplicate chat) and 7 (a reworded retry makes no second operation). Decision 10's lost-message repro
@@ -1076,8 +1083,8 @@ Four pull requests, in this order inside the layer; 3a runs beside layers 1 and 
   #838's comment); 11e two tabs, a reload, a lost response, a stale cursor, a slow tab (#657); 11f patches show
   errors and never drop a section; 11g the 250 ms tests independent of file order; 11h "last confirmed save" (#599);
   11i no key presses rebuilt; the standalone Ajv code the page validates a message with, which layer 2 left out
-  because nothing on the page validated one yet (from layer 2); the generated enum for the page's own words,
-  replacing their raw compares in `test/closed-sets-raw.json` (from layer 2). Covered: 11j "Agent stopped" for a held worker (#715). #837's snooze UI (#674) moves
+  because nothing on the page validated one yet (from layer 2); an enum for the page's own words, replacing their raw compares in
+  `test/closed-sets-raw.json` (from layer 2). Covered: 11j "Agent stopped" for a held worker (#715). #837's snooze UI (#674) moves
   to Roadmap. **The message marks** (the developer, on #837), read from Delivery's marks, never worked out on the
   page:
   - one check when the message is saved and sent;
