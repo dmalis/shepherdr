@@ -19,7 +19,7 @@ import { setChatSide, type Layout, type Side } from './sides.ts'
 import { AskFirstRow, ReviewRows } from './review-rows.tsx'
 import { DecidesRow } from './decides-row.tsx'
 import { AppliesRowButton } from './applies-open.tsx'
-import { MainBreaksRow } from './main-breaks-row.tsx'
+import { MainBreaksRow, Source } from './main-breaks-row.tsx'
 import { BanRiskRow } from './ban-risk-row.tsx'
 import { VisionChangesHere, VisionRow } from './vision-row.tsx'
 import { StartRows } from './start-rows.tsx'
@@ -196,7 +196,7 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
       <ReviewRows place={place} lv={lv} own={own} />
 
       {title('landing')}
-      <SRow label={<>Merge<Own place={place} own={own('merge')} k="merge" /><small>{lv.merge === 'now' ? MERGE_OLD_NOW : MERGE_HINT[merge as 'checks' | 'done']} {nothingWords(lv.merge)} {QUEUE_OUT_WORDS}</small></>} wrap>
+      <SRow label={<>Merge<Source place={place} own={own('merge')} other={!!lv.mergeSet} k="merge" /><small>{lv.merge === 'now' ? MERGE_OLD_NOW : MERGE_HINT[merge]} {nothingWords(lv.merge)} {QUEUE_OUT_WORDS}</small></>} wrap>
         <Seg label="Merge" values={MERGE_CHOICES.map((m) => m[1])} value={MERGE_CHOICES.find((m) => m[0] === merge)![1]}
           onChange={(v) => { const to = MERGE_CHOICES.find((m) => m[1] === v)![0]; if (to !== lv.merge || (repo && !own('merge'))) void set(place, 'merge', to) }} />
       </SRow>

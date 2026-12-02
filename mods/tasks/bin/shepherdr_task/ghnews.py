@@ -135,6 +135,14 @@ def pr_news(s, t, v, report):
         failed = []
     head = v.get("headRefOid") or ""
     mark = f"{head}:" + ",".join(sorted(c.get("name") or c.get("context") or "check" for c in failed)) if failed else None
+    if mark and mark != w.get("failed"):
+        from .landing import red_reopen
+        if red_reopen(s, t, head, failed):
+            # dmalis/shepherdr#882: its Assistant decided to merge it: the red check is that Assistant's decision again
+            w["failed"] = mark
+            pr["watch"] = w
+            s.dirty = True
+            return
     # A conflict with its base goes back to its agent too (SHEP-175), once per commit.
     conflict = (f"{head}:conflict" if v.get("mergeable") == "CONFLICTING"
                 else f"{head}:behind" if v.get("mergeStateStatus") == "BEHIND" else None)

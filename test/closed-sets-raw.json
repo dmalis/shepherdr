@@ -367,11 +367,8 @@
   "at_ready: mode == \"merge\"": 2,
   "at_ready: state in (\"off\", \"passed\")": 2,
   "ban_held: d.get(\"answer\") == \"hold\"": 1,
-  "ban_landed: d.get(\"answer\") in (\"merge\", \"follow_up\")": 1,
-  "ban_open: d.get(\"answer\") in (\"merge\", \"follow_up\")": 1,
   "checks_read: pr.get(\"checks\") in (\"passed\", \"failed\")": 2,
   "close_refused: t.get(\"state\") != \"ready\"": 1,
-  "current: d.get(\"answer\") in (\"merge\", \"follow_up\")": 1,
   "current: not_green(s, t)[0] != \"merge\"": 1,
   "current: result(s, t, head) not in (\"off\", \"passed\")": 1,
   "keep_decision: how == \"fix\"": 1,
@@ -390,12 +387,9 @@
   "request: not_green(s, t)[0] == \"merge\"": 1,
   "request: prev.get(\"answer\") == \"fix\"": 1,
   "request: state in (\"off\", \"passed\")": 1,
-  "review_kind: d.get(\"answer\") in (\"merge\", \"follow_up\")": 1,
   "review_kind: state in (\"off\", \"passed\")": 1,
-  "undecided: d.get(\"answer\") in (\"merge\", \"follow_up\")": 1,
   "undecided: not_green(s, t)[0] == \"merge\"": 1,
-  "undecided: result(s, t, head) in (\"off\", \"passed\")": 1,
-  "view_hold: d.get(\"answer\") in (\"merge\", \"follow_up\")": 2
+  "undecided: result(s, t, head) in (\"off\", \"passed\")": 1
  },
  "mods/tasks/bin/shepherdr_task/launch.py": {
   "adopt_branch: o.get(\"state\") != \"done\"": 1,
@@ -1372,10 +1366,6 @@
  "web/shared/after-merge.ts": {
   "offersAfterMerge: t.status === 'done'": 1
  },
- "web/shared/alerts.ts": {
-  "taskAlert: status === 'done'": 1,
-  "taskAlert: status === 'ready'": 1
- },
  "web/shared/answered.ts": {
   "answeredWords: t.status === 'done'": 1
  },
@@ -1483,9 +1473,6 @@
   "tally: ['ask', 'ready'].includes(taskGroup(t))": 2,
   "tally: key === 'machine'": 1,
   "toggle: id === 'done'": 1
- },
- "web/shared/task-groups.ts": {
-  "mergeChoice: m === 'done'": 1
  },
  "web/shared/types.ts": {
   "doneNewestFirst: t.status !== 'done'": 1,

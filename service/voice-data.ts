@@ -227,32 +227,3 @@ export function search(root: unknown, query: string, n = 30, now = Date.now()): 
   const best = Math.max(0, ...hits.map((h) => h.score));
   return hits.filter((h) => h.score === best).sort((a, b) => a.depth - b.depth).slice(0, n).map((h) => h.line);
 }
-
-// ---- usage insights, summed up ------------------------------------------------------------
-
-/** The usage log's lines (core/usage.js), summed up as the person would ask about them: since when, how much of each,
- *  where time went, which controls and features, errors, how long asks waited. Kinds, ids, counts and times only. */
-export function insightsSummary(lines: string[], on: boolean, days = 30, now = Date.now()) {
-  const since = now - days * 86400_000;
-  const ev = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((e) => e && typeof e.at === "number" && e.at >= since);
-  const count = (xs: string[]) => Object.fromEntries(Object.entries(xs.reduce((m: Record<string, number>, x) => ((m[x] = (m[x] ?? 0) + 1), m), {})).sort((a, b) => b[1] - a[1]).slice(0, 15));
-  const minutes = (pairs: [string, number][]) => Object.fromEntries(Object.entries(pairs.reduce((m: Record<string, number>, [k, ms]) => ((m[k] = (m[k] ?? 0) + ms), m), {}))
-    .sort((a, b) => b[1] - a[1]).slice(0, 15).map(([k, ms]) => [k, `${Math.round(ms / 60000)} min`]));
-  const of = (k: string) => ev.filter((e) => e.kind === k);
-  const asks = of("ask").map((e) => e.ms).filter((x) => typeof x === "number").sort((a, b) => a - b);
-  return {
-    on,
-    days,
-    events: ev.length,
-    first: ev.length ? Math.min(...ev.map((e) => e.at)) : null,
-    last: ev.length ? Math.max(...ev.map((e) => e.at)) : null,
-    kinds: count(ev.map((e) => e.kind)),
-    from: count(ev.map((e) => e.from ?? "unknown")),
-    time_on_screens: minutes(of("view").filter((e) => typeof e.ms === "number").map((e) => [`${e.view ?? "?"}${e.tab ? ` ${e.tab}` : ""}${e.section ? ` ${e.section}` : ""}`, e.ms])),
-    actions: count(of("act").map((e) => e.type ?? "?")),
-    features: count(of("feature").map((e) => e.type ?? "?")),
-    errors: count(of("error").map((e) => `${e.type ?? "?"}${e.status ? ` ${e.status}` : ""}`)),
-    messages_sent: of("send").length,
-    asks: { closed: asks.length, median_wait: asks.length ? `${Math.round(asks[Math.floor(asks.length / 2)] / 60000)} min` : null, by_type: count(of("ask").map((e) => e.type ?? "?")) },
-  };
-}

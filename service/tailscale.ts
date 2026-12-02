@@ -124,10 +124,6 @@ export async function served(dns: string, status?: any): Promise<Served> {
   }
 }
 
-export async function funnelAnywhere(): Promise<boolean> {
-  return Object.values((await serveStatus()).AllowFunnel ?? {}).some(Boolean);
-}
-
 /** Who else holds HTTPS port hp on this machine's tailnet name, in tailscale serve's status: a TCP forward (another
  *  app's raw proxy) or plain TCP; null when it is free or already Tailscale's HTTPS (/shepherdr can join it). */
 export function heldBy(status: any, hp: number): string | null {

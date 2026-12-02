@@ -64,10 +64,6 @@ export function canonical(topics: readonly string[]): PushTopic[] {
   return level ? topicsOf(level) : []
 }
 
-/** the old Notify of a space (All / Needs me / Off, core/notify.js) as Space alerts: All and Needs me are On, Off is
- *  Muted */
-export const spaceAlertsOfNotify = (v: unknown): SpaceAlerts => (v === 'Off' ? 'Muted' : 'On')
-
 /** what a space's Space alerts are: its own (Settings › Space, its menu), else Everything's, else On */
 export type SpaceAlertsSnap = { config?: { all: { alerts?: SpaceAlerts }; spaces: Record<string, { alerts?: SpaceAlerts }> } | null }
 export const spaceAlertsOf = (snap: SpaceAlertsSnap, place: string): SpaceAlerts =>

@@ -214,7 +214,10 @@ def cmd_answer(args):
             # feedback 5e26511521: a crash or a usage limit (not the person's Stop) leaves its typed ask answerable: the
             # answer is kept for the task's next agent
             crashed = t.get("stopped_by") not in (None, "you") and hidden and hidden["id"] == args.wait
-            if t.get("state") != "running" or t.get("stopped_by") and not crashed:
+            # dmalis/shepherdr#882: a Ready task's open decision request for its commit and base is still answered
+            from .landing import ready_answerable
+            deciding = land is not None and ready_answerable(s, t, args.wait)
+            if (t.get("state") != "running" and not deciding) or t.get("stopped_by") and not crashed:
                 raise Fail(f"{name} isn't being worked on now ({'stopped' if t.get('stopped_by') else t.get('state')}): "
                            f"its wait is over, nothing sent.")
             w = wait_record.open_wait(t)

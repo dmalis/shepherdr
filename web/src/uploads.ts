@@ -135,16 +135,6 @@ async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBReq
 /** keep a file picked (by its stand-in id) until its message went in; a private window just doesn't */
 export const keepFile = (id: string, file: File) => tx('readwrite', (s) => s.put({ file, name: file.name, at: Date.now() }, id))
 
-/** a file kept on the device, by its stand-in id */
-export async function keptFile(id: string): Promise<File | undefined> {
-  const v = (await tx('readonly', (s) => s.get(id))) as { file?: Blob; name?: string } | undefined
-  if (!v?.file) return undefined
-  return v.file instanceof File ? v.file : new File([v.file], v.name ?? 'file', { type: v.file.type })
-}
-
-/** its message went in (or was taken out): the device lets them go */
-export const dropFiles = (ids: string[]) => (ids.length ? tx('readwrite', (s) => void ids.forEach((id) => s.delete(id))) : Promise.resolve(undefined))
-
 /** older than a day: let go */
 export async function sweepFiles(now = Date.now()) {
   await tx('readwrite', (s) => {

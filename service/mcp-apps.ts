@@ -15,7 +15,7 @@
 //                                    read there over herdr-core's machine link; the yes is asked here all the same
 import { createHash } from "node:crypto";
 import { brotliCompressSync, constants as zlib } from "node:zlib";
-import { allow, allowed, cspOf, grantedOf, readCall, readHtml, type CallRecord } from "./mcp/records.ts";
+import { allow, allowed, cspOf, grantedOf, readCall, readHtml } from "./mcp/records.ts";
 import { askGateway, callThere, liveGateway } from "./mcp/gateway.ts";
 import { MACHINE, type RemoteCalls } from "./mcp/remote.ts";
 import type { LocalPages } from "./local-pages.ts";
@@ -112,11 +112,6 @@ export function sandboxPage(csp: string, allowAttr: string): string {
 /** the tools of a server the person said Always for */
 const alwaysOf = (key: string, allowList: Record<string, boolean>) =>
   Object.keys(allowList).filter((k) => k.startsWith(`${key}/`)).map((k) => k.slice(key.length + 1));
-
-/** the call as the page reads it: no paths of this machine */
-export function publicCall(r: CallRecord, allowList: Record<string, boolean>) {
-  return { ...callThere(r), always: alwaysOf(r.server, allowList) };
-}
 
 /** A call, wherever it was made: here (read from this service's folder) or on another machine (read there). */
 type Where = {

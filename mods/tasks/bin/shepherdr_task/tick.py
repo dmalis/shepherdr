@@ -288,6 +288,10 @@ def facts(s, t, report):
         # Ready only once its checks are done and GitHub knows it can merge (SHEP-175): Working till then.
         if (v.get("mergeable") or "").upper() == "MERGEABLE" and v.get("headRefOid"):
             pr["mergeable_head"] = v["headRefOid"]  # #1151: its later brief UNKNOWNs are no wait
+        from . import landing   # dmalis/shepherdr#882: Merge is Your Assistant decides: its checks finished, it decides
+        asked = landing.checks_done(s, t, v, word, missing)
+        if asked:
+            report.setdefault("landing", []).append({"task": s.ref(t), "wait": asked["id"]})
         if t["state"] == "ready":
             # dmalis/shepherdr#730: else what its last merge decision found on its base (red, unchecked), kept by the guard
             wait = pr_wait(v, since, expect, pr.get("mergeable_head"), on_its_own) or main_breaks.wait_line(t)

@@ -544,7 +544,7 @@ function lookSchedules(snap: Snapshot, where: Where, id: unknown) {
 }
 
 // dmalis/shepherdr#730 slice 4: Settings › Tasks' words; an older "now" (Right away) reads as On its own, as the page shows it
-const MERGE_WORDS: Record<string, string> = { done: "Ask me", checks: "On its own when checks pass", now: "On its own when checks pass" };
+const MERGE_WORDS: Record<string, string> = Object.fromEntries([...MERGE_CHOICES, ["now", "On its own when checks pass"]]);
 const MERGE_SAID = MERGE_CHOICES.map(([, w]) => w);
 const pickSaid = (p: AgentPick | undefined) => (p ? [p.agent, p.model, p.effort, p.fast === "ultrafast" ? "ultrafast" : p.fast ? "fast" : ""].filter(Boolean).join(", ") : "its own default");
 const onOff = (v: unknown) => (v ? "on" : "off");

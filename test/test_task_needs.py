@@ -93,7 +93,7 @@ class AssistantSettings(unittest.TestCase):
         self.assistant()
         note = self.aset.session_note("t5")
         self.assertTrue(note.startswith("Your settings: "))
-        for label, words in [("Review", "off"), ("Merge", "ask the person first"), ("Proof", "on"), ("Task agent", "claude"),
+        for label, words in [("Review", "off"), ("Merge", "your Assistant decides at ready"), ("Proof", "on"), ("Task agent", "claude"),
                              ("Base branch", "the folder's checked-out branch"), ("Worktrees", "on"),
                              ("Task notes", "none"), ("Before the agent starts", "none"), ("Reactions", "on"),
                              ("Feedback offers", "on (offer once to file a Shepherdr problem as an issue on eliasstravik/shepherdr")]:

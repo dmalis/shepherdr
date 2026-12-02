@@ -38,7 +38,6 @@ export function healthMeters(s) {
 // ok: quiet; busy: over its start limit (new tasks wait); over: past its alert limit.
 const RANK = { ok: 0, busy: 1, over: 2 };
 export const worst = (levels) => levels.reduce((a, b) => (RANK[b] > RANK[a] ? b : a), "ok");
-export const healthLevel = (s) => worst(healthMeters(s).map((m) => m.level));
 // "CPU 12% · Memory 40% · Disk 22%"
 export const healthWords = (s) => healthMeters(s).map((m) => `${m.name} ${m.pct}%`).join(" · ");
 // A meter's line under its bar: its numbers, and what its level means.
@@ -67,7 +66,6 @@ export function planRows(s, now = Date.now()) {
   }
   return rows;
 }
-export const planLevel = (s) => worst(planRows(s).filter((r) => typeof r.pct === "number").map((r) => r.level));
 // The meter's words (the web's label for it): its health, then each plan's least left.
 export const meterWords = (s) => [healthWords(s), ...planRows(s).filter((r) => typeof r.pct === "number").map((r) => `${r.name} ${r.pct}% left`)].join(" · ");
 
@@ -108,11 +106,9 @@ export function windowWords(w, now = Date.now()) {
   const refill = w.resets_at ? `Refills ${when(w.resets_at)} · in ${span(w.resets_at - now)}` : w.resets ? `Refills ${w.resets}` : "No refill time reported";
   return { name: w.name, pct, level: planLevelOf(pct), words: `${pct}% left · ${Math.round(w.used)}% used`, refill };
 }
-export const failedWords = (read) => `Last read failed: ${read.failed}`;
 // A CLI with no numbers: why.
 export const whyWords = (read) =>
   read.state === "signed-out" ? "Not signed in on this machine." : read.state === "no-access" ? read.why ?? "" : read.state === "no-plan" ? "No plan limits: not signed in to a subscription." : `Unknown. ${read.why ?? ""}`;
 export const NO_USAGE = "No usage info.";
-export const READING_MACHINE = "Reading this machine…";
 // A machine header's red dot: its health couldn't be read.
 export const healthErrorWords = (error) => `Couldn't read its health: ${error}`;

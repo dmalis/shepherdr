@@ -21,8 +21,6 @@ export function toggleTaskTerm(task: string) {
   else setUI({ tterm: !ui.tterm })
 }
 
-/** the keys that open your own terminal by default (its command, terminal.mine, may be given others) */
-export const TERM_KEYS = 'Ctrl+`'
 export const spaceTermRow = (ui: UI): MenuRow => ({ icon: 'prompt', label: 'Terminal', on: spaceTermOn(ui), cmd: 'terminal.mine', run: toggleSpaceTerm })
 export const taskTermRow = (ui: UI, task: string): MenuRow => ({ icon: 'prompt', label: 'Terminal', on: taskTermOn(ui), cmd: 'terminal.mine', run: () => toggleTaskTerm(task) })
 

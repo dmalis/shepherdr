@@ -19,15 +19,6 @@ export function taskChatId(chat: string) { const at = chat.lastIndexOf('/'); ret
 /** the longest name a space can be given, as Slack's channels */
 export const NAME_MAX = 80
 
-/** a machine's emoji as given: one emoji, its skin tone and joins kept; '' none; null anything else */
-export function asEmoji(v: unknown): string | null {
-  if (typeof v !== 'string') return null
-  const e = v.trim()
-  if (!e) return ''
-  const one = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(e)].length === 1
-  return one && e.length <= 16 && /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(e) ? e : null
-}
-
 /** a space's name as Slack's channel rules have it: lowercase letters, numbers, hyphens and underscores, no spaces.
  *  What was typed, turned into one ("My Project" → "my-project"); '' when nothing of it is left */
 export function slugify(name: string) {
@@ -259,14 +250,6 @@ export const STATUS_MAX = 40
 /** The most characters a task's summary may have: what changed for the human, in two or three lines of its card on a
     phone. More detail goes in its agent's chat or its proof, the facts (PR, commit, checks…) in the record, not on the card. */
 export const SUMMARY_MAX = 160
-
-/** a summary and its facts line apart: older summaries carried it at their end ("… Facts: PR #3 · commit 1a2b3c4") */
-export function splitFacts(said: string, facts?: string): { said: string; facts?: string } {
-  const at = said.search(/(^|\s)Facts:\s/)
-  if (at < 0) return { said: said.trim(), facts: facts?.trim() || undefined }
-  const tail = said.slice(at).replace(/^\s*Facts:\s*/, '').trim()
-  return { said: said.slice(0, at).trim(), facts: facts?.trim() || tail || undefined }
-}
 
 /** What a task's agent last reported of its job (shepherdr status): a status line, how far through it is, the minutes left. */
 export interface Report {
@@ -841,9 +824,6 @@ export interface ArtifactPost {
   v: number
 }
 
-/** how a reaction or a reply names an artifact: its title and the version posted ("Weekly board · v2") */
-export const artifactQuote = (title: string, v: number) => `${title} · v${v}`
-
 /** an artifact posted with words becomes a message of its own right after them, as a file does; a question that came
  *  with it goes after it, the last thing the chat waits on */
 export const apart = (msgs: Message[]): Message[] =>
@@ -1114,13 +1094,6 @@ export interface Job {
   ended?: number
 }
 
-/** what the screen asks of a chat's activity: a turn's steps, a step's raw output, a background job's steps or output */
-export interface ActivityAsk {
-  chat: string
-  what: 'turn' | 'output' | 'job'
-  id: string
-}
-
 export type ActivityAnswer = { steps: Step[]; more?: number; catchingUp?: boolean; warning?: string } | { output: string; cut?: boolean } | { error: string }
 
 /** A reply's quote of the message it answers */
@@ -1201,19 +1174,6 @@ export const machineName = (machines: Machine[] | undefined, machine?: string) =
 
 export const doneNewestFirst = <T extends Pick<Task, 'status' | 'doneAt'>>(ts: T[]): T[] =>
   [...ts.filter((t) => t.status !== 'done'), ...ts.filter((t) => t.status === 'done').sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0))]
-
-/** a typed /model: the words after it ('' for none); anything else: nothing. A CLI saves its own /model as the device's
- *  default for every later agent, so it never reaches one: it opens Restart, which changes this agent only */
-export const modelCommand = (text: string) => /^\/model(?:\s+([^]*))?$/i.exec(text.trim())?.[1]?.trim() ?? (/^\/model$/i.test(text.trim()) ? '' : undefined)
-
-/** an update card as a message in the chat: its words are what a reaction or a reply quotes */
-export const cardMessage = (card: UpdateCard, at?: number): Message => ({
-  id: card.id,
-  who: 'agent',
-  at,
-  text: `${card.task ?? card.health?.machine ?? card.red ?? ''} ${card.text}`,
-  card,
-})
 
 /** The brief a task's agent was given, drawn as the first message of its chat (core/chat-view.js taskBrief) */
 export interface TaskBrief {
@@ -1430,12 +1390,6 @@ export interface RoleAgent {
 /** compact (fork #219): the token count its CLI compacts at (Claude Code --autocompact, Codex model_auto_compact_token_limit); none: the CLI's own */
 export interface AgentPick { agent: string; model?: string | null; effort?: string | null; fast?: boolean | 'ultrafast'; perm?: string | null; compact?: number | null }
 
-/** Settings › Agents' model menu, as the window's (mods/chat-models, settings mode; core/agents.js menuFor) */
-export interface ModelMenus {
-  menus: Record<string, { name: string; models: { id: string; name: string; efforts: string[]; defaultEffort?: string | null; fast?: boolean; ultrafast?: boolean }[]; perms: { id: string; label: string }[] }>
-  permDefault: Record<string, string>
-}
-
 /** a trigger setting as Settings shows it: in plain words, its next runs (a time rule's), and a few ready-made values
  *  to pick; anything else the coordinator writes from the human's words */
 export interface TriggerRow {
@@ -1519,14 +1473,6 @@ export interface Folders {
   likely?: FolderEntry[]
 }
 
-/** Adding a space from the sidebar: an existing repo, or (create) a new one made there first; its name as given */
-export interface AddSpace {
-  machine: string
-  path: string
-  name?: string
-  create?: boolean
-}
-
 /* ---------- a task's worktree, read only, for its side panel ---------- */
 
 /** the files in a task's worktree: tracked ones and new ones git doesn't ignore */
@@ -1600,9 +1546,6 @@ export interface PullRequest {
   /** Missing access or unreadable checks is different from no checks reported. */
   checksError?: string
 }
-
-/** what the side panel asks of a task's worktree */
-export type WorktreeAsk = { task: string } & ({ what: 'dir'; path?: string } | { what: 'marks' } | { what: 'files' } | { what: 'file'; path: string } | { what: 'diff' } | { what: 'patch'; path: string } | { what: 'pr' })
 
 /** one alert in the alerts list (service/inbox.ts, fork #37): what it said, its space and task, and where it opens;
  *  waits: it waited on you (Needs you, Ready), closed: when it stopped; read on any device, read on all */
@@ -2109,7 +2052,11 @@ export interface LevelConfig {
   /** both Claude Code and Codex review each task, in parallel; it passes only when both pass it */
   reviewBoth: boolean
   /** when a finished task merges: when I mark it as done, when its checks pass, or right away */
-  merge: 'done' | 'checks' | 'now'
+  /** dmalis/shepherdr#882: decides (Your Assistant decides at ready, the default), done (Ask the developer first),
+   *  checks (On its own when checks pass), now (the older Right away) */
+  merge: 'decides' | 'done' | 'checks' | 'now'
+  /** Merge set by hand at this level (Everything shows Reset for it, its default value too) */
+  mergeSet?: boolean
   /** the agent attaches proof whenever there is something to show */
   proof: boolean
   /** fork #11: how many rounds a review has (tasks.review_rounds; 0: no review), and what it must get fixed (tasks.must_fix) */
@@ -2214,7 +2161,7 @@ export interface TaskSettingFacts {
   roundGrants?: { by: 'assistant' | 'person'; n?: number; of?: number }[]
   /** dmalis/shepherdr#617: who set each of its own Review, Review rounds, Final check, Merge and Who decides
    *  (shepherdr-task's overrides; never an agent's words) */
-  overrides?: Partial<Record<'review' | 'review_rounds' | 'final_check' | 'merge' | 'decides', { by: 'person' | 'triage' | 'schedule'; how?: 'direct' | 'confirmed'; asked?: 'shepherdr' | 'agent'; said?: string; rule?: string; title?: string }>>
+  overrides?: Partial<Record<'review' | 'review_rounds' | 'final_check' | 'merge' | 'decides', { by: 'person' | 'triage' | 'schedule' | 'assistant' | 'agent'; how?: 'direct' | 'confirmed' | 'stricter'; asked?: 'shepherdr' | 'agent'; said?: string; rule?: string; title?: string }>>
   /** dmalis/shepherdr#617: changes an agent asked for, waiting for the person's yes on its card */
   overrideAsks?: OverrideAsk[]
   /** the Review rounds its brief's own words set (shepherdr-task brief_rounds): set.review_rounds equal to it is that cap */

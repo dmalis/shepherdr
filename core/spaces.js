@@ -14,14 +14,6 @@ export const machineOf = (address) => (String(address).includes("/") ? String(ad
 export const CHAT = "shepherdr.chat";
 // What goes in shepherdr.chat for a chat pane (an app id: "<machine>/<pane>" for another machine's).
 export const chatLabel = (pane) => (pane ? String(pane).split("/").pop() : "");
-// The chat pane a terminal is parked behind, as this window's app id (null: none). A label an earlier version
-// wrote with a machine in front reads the same.
-export function chatPane(k) {
-  const c = k?.labels?.[CHAT];
-  if (!c) return null;
-  const m = machineOf(k.address ?? ""), id = chatLabel(c);
-  return m ? `${m}/${id}` : id;
-}
 
 // A space's Assistant: the live coordinator terminal labelled for it, on the space's machine (labels hold that
 // machine's own ids, without the "<machine>/" an app id has). null when none runs: one that ended (killed, crashed,
@@ -170,7 +162,6 @@ export function deletedSection(d, id) {
   const at = (d?.sections ?? []).findIndex((s) => s.id === id);
   return at < 0 ? null : { section: d.sections[at], at };
 }
-export const sectionDeletedToast = (name) => ({ title: `Deleted the section “${name}”`, body: "Its spaces moved up to the machine. Click to undo." });
 // Undo: back in its place, with those of its spaces no other section took meanwhile.
 export function withRestoredSection(d, gone) {
   const x = tidyBar(d);

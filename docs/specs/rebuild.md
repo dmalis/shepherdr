@@ -1218,6 +1218,7 @@ closes on its "Live since" check (AGENTS.md), and the layer named keeps its test
 | #827, #828, #829, #846, #844, #830, #831, #832, #833, #834, #847, #837, #835, #845, #836, #838, #839, #840 | The layers | Layers 1 to 18, in that order |
 | #848 | Stable and Insiders | The precondition |
 | #859 | One project, one layout: fold the fork's own files into the repo | One mechanical change after this plan and #848's spec, before any foundation layer's next pull request ([the preconditions](#2-the-layers-in-order)) |
+| #882 | Merge's default: your Assistant decides at ready | Fixed before layer 8 (#832) starts; its tests are must-keeps there, one line each in #832's comment: `test_landing.MergeAssistantDecides` (ready takes it and it waits for its checks; the decision opens once they finish, with their result; its answer lands it, through GitHub's merge call; a red check is its evidence, a passing rerun asks again, a red check after its Merge reopens it; only an answer to this decision merges it; the developer's holds still hold; a task Ready before the switch waits for their Accept), `TheSwitches.test_merges_old_words_still_parse`, and `test_settings_are_law.Overrides`' Merge tests (no card toward the developer, `add` too) |
 | #841 | Stop syncing with upstream | Done (#849 merged); closes on its Live check |
 | #773 | Agentic Shepherdr | The parent of layers 16 and 17; open until both land |
 | #774 | Trustworthy agent communication | The parent of the communication layers; holds the decisions; open until the finish line |

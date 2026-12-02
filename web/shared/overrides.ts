@@ -6,6 +6,7 @@
 //   an agent asked for, which wait for the person's yes on its card. Never an agent's words: those stay in
 //   shepherdr-task show.
 import type { OverrideAsk, TaskSettingFacts } from './types.ts'
+import { MERGE_WORDS } from './merge-words.ts'   // never applies.ts: overrides.ts is on the first screen
 
 export const KEY = 'assistant_rounds'
 export const MAX = 3
@@ -20,20 +21,15 @@ export function extraRoundsOf(v: unknown): number | null {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX ? v : 0
 }
 
-/** a value the app may write: one of the row's choices */
-export const isExtraRounds = (v: unknown): v is number => CHOICES.some(([n]) => n === v)
-
-export const HINT = 'Once a task’s rounds are used and a review decision is left, Shepherdr may add up to this many more on its own. Past them, it asks you, with its recommendation.'
-
-/** What Applies here says of the setting */
-export const extraWords = (n: number) => (n > 0 ? `Up to ${n} more round${n > 1 ? 's' : ''}` : 'None: it asks you')
-
 export const FIELDS = ['review', 'review_rounds', 'final_check', 'merge', 'decides'] as const
 export type Field = typeof FIELDS[number]
 export const NAMES: Record<Field, string> = { review: 'Review', review_rounds: 'Review rounds', final_check: 'Final check', merge: 'Merge', decides: 'Who decides' }
 
 const obj = (x: unknown): Record<string, any> => (x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, any> : {})
 const short = (v: unknown, n = 80) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined)
+
+/** dmalis/shepherdr#882: who may set a Merge that asks more of the developer without their yes, in the app's words */
+const STRICTER_BY: Record<string, string> = { assistant: 'Shepherdr', agent: 'its task agent' }
 
 /** a task list's task: who added its rounds, who set its own guarded settings, what an agent asked for */
 export function overrideFacts(task: unknown): Pick<TaskSettingFacts, 'roundGrants' | 'overrides' | 'overrideAsks'> {
@@ -46,8 +42,10 @@ export function overrideFacts(task: unknown): Pick<TaskSettingFacts, 'roundGrant
   const own: NonNullable<TaskSettingFacts['overrides']> = {}
   for (const f of FIELDS) {
     const r = obj(obj(t.overrides)[f])
-    if (r.by !== 'person' && r.by !== 'triage' && r.by !== 'schedule') continue
-    own[f] = { by: r.by, ...(r.how === 'direct' || r.how === 'confirmed' ? { how: r.how } : {}),
+    // dmalis/shepherdr#882: an agent's change that asks more of the developer applies without their yes: kept as whose
+    const stricter = r.how === 'stricter' && !!STRICTER_BY[String(r.by)]
+    if (r.by !== 'person' && r.by !== 'triage' && r.by !== 'schedule' && !stricter) continue
+    own[f] = { by: r.by, ...(r.how === 'direct' || r.how === 'confirmed' || stricter ? { how: r.how } : {}),
       // who asked for the change the person said yes to: Shepherdr, or a task's agent (never its words)
       ...(r.how === 'confirmed' ? { asked: r.asked_by === 'the Assistant' ? 'shepherdr' as const : 'agent' as const } : {}),
       // the person's own words, when they set it by answering (answer --final-check): theirs to see, never an agent's
@@ -81,17 +79,16 @@ export function whoSet(f: TaskSettingFacts, field: Field): string | undefined {
   if (!r) return undefined
   if (r.by === 'triage') return `Set by Triage: ${r.rule ?? 'its rule'}`
   if (r.by === 'schedule') return `From its schedule${r.title ? ` ${r.title}` : ''}`
+  if (r.how === 'stricter') return `Set by ${STRICTER_BY[r.by] ?? 'its task agent'}: it asks more of you`
   if (r.how !== 'confirmed') return r.said ? `Set by you: “${r.said}”` : 'Set by you'
   return `Set by you, on its card, when ${r.asked === 'shepherdr' ? 'Shepherdr' : 'its task agent'} asked`
 }
 
-const MERGE: Record<string, string> = { ask: 'Ask me first', checks: 'After checks', auto: 'On its own' }
-
-/** an ask's change in words: "Merge to Ask me first" */
+/** an ask's change in words: "Merge to Ask the developer first" (the Settings row's own words) */
 export function askWords(a: OverrideAsk): string {
   const v = a.value
   const to = v === null || v === '' ? 'its setting again'
-    : a.field === 'merge' ? MERGE[String(v)] ?? String(v)
+    : a.field === 'merge' ? MERGE_WORDS[String(v)] ?? String(v)
       : a.field === 'decides' ? (v === 'assistant' ? 'Shepherdr' : v === 'person' ? 'you' : String(v))
         : a.field === 'review_rounds' ? (Number(v) > 0 ? `${v} round${Number(v) > 1 ? 's' : ''}` : 'no review')
           : v === 'on' ? 'On' : v === 'off' ? 'Off' : String(v)

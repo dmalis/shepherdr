@@ -168,4 +168,3 @@ export function hearing(io: HearIO) {
     stop() { for (const k of [...chats.keys()]) drop(k); },
   };
 }
-export type Hearing = ReturnType<typeof hearing>;

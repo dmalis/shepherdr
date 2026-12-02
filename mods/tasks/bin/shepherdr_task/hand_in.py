@@ -260,9 +260,13 @@ def cmd_ready(args):
         if last:
             also = ", summary and details" if not (said or details) else "" if said else " and summary"
             reused = f"{s.name(t)}: reused the vision answers{also} of its last hand-in; give --vision to change them."
+        # dmalis/shepherdr#678: its --proof, for its reviewer's packet, refused too; #882: and for its landing decision
+        from .review_proof import remember
+        remember(s, t, getattr(args, "proof", None))
         refused = unmoved or collides or holds or unlinked or vision.ready_refusal(
             s, t, getattr(args, "vision", None), own_path(), shlex.quote(s.loc["folder"])) or (
-            review_records.refusal(s, t, wt, review_refusal, carried_over) if review_records.on(t) else review_refusal(s, t, wt))
+            review_records.refusal(s, t, wt, review_refusal, carried_over) if review_records.on(t) else review_refusal(s, t, wt)
+        ) or landing.merge_at_ready(s, t, carried_over)   # dmalis/shepherdr#882: Merge is Your Assistant decides
         # dmalis/shepherdr#775: its hand-in never tells its review other than as recorded
         from . import review_slots
         refused = refused or (review_slots.told_wrong(t, s.name(t), [said, details]) or "").replace(
@@ -270,8 +274,6 @@ def cmd_ready(args):
         # dmalis/shepherdr#388: its worktree gone with work of its own: kept as it is, as when refused (below: merged
         # already, else said that the worktree is gone), never its attention, fix asked for and progress cleared
         gone_tree = bool(wt) and not os.path.isdir(wt) and not (t.get("start") and in_base(s, t))
-        from .review_proof import remember   # dmalis/shepherdr#678: its --proof, for its reviewer's packet, refused too
-        remember(s, t, getattr(args, "proof", None))
         if refused or gone_tree:
             # Kept (the task's line says why it waits); refused after the store is saved.
             if undo_issues:
@@ -306,6 +308,13 @@ def cmd_ready(args):
             banned = landing.with_ban_note(s, t, t.get("details"))
             if banned != t.get("details"):
                 t["details"] = banned
+            noted = landing.with_decision_note(s, t, t.get("details"))   # dmalis/shepherdr#882: and its checks then
+            if noted != t.get("details"):
+                t["details"] = noted
+            if landing.merge_decides(s, t):   # dmalis/shepherdr#882: the Merge it was handed in under
+                t[landing.HANDED] = "decides"
+            else:
+                t.pop(landing.HANDED, None)
             if banned and landing.ban_said(s, t):
                 t["ban_landed"] = landing.ban_said(s, t)
             else:
@@ -386,7 +395,8 @@ def cmd_ready(args):
             raise Fail(f"{s.name(t)}'s worktree {wt} is gone, and its work isn't in {base}. "
                        + (f"Bring it back (git -C {q(main)} worktree add {q(wt)} {br}), then run ready again." if has else
                           f"Its branch {br} is gone too: nothing is left here to merge. Tell the person."))
-        policy = merge_policy(s, t)
+        from .settings import merge_value   # dmalis/shepherdr#882: nothing to merge is nothing for its Assistant to decide
+        policy = "decides" if t.get("nothing_to_merge") and merge_value(s, t) == "decides" else merge_policy(s, t)
         left = left_files(wt) if t.get("nothing_to_merge") else []
         if left:
             t["left_files"] = left[:20]
@@ -636,6 +646,9 @@ def finalize(s, t):
             t["attention"] = f"Couldn't ask for the merge: {e}"
     else:
         t.pop("auto_merge", None)
+        asked = landing.local_decision(s, t)   # dmalis/shepherdr#882: no pull request to wait for checks on
+        if asked:
+            return msg + " " + landing.local_asked_words(s, t, asked)
         risky = landing.card_words(t)   # older tasks: review_risk.card_words
         vision_why = vision_hold.card_words(t)
         held = landing.on_hold_line(t)   # dmalis/shepherdr#730: On hold, its next step the person's

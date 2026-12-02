@@ -11,11 +11,6 @@
 
 export const NOTIFY = ["All", "Needs me", "Off"];
 export const NOTIFY_DEFAULT = "Needs me";
-export const NOTIFY_HINT = {
-  All: "Every new message from its Assistant.",
-  "Needs me": "Its Assistant's questions and alerts.",
-  Off: "Nothing from its Assistant. Its row stays quiet.",
-};
 
 const valid = (v) => (NOTIFY.includes(v) ? v : null);
 export const machineOfSpace = (space) => (String(space).includes("/") ? String(space).split("/")[0] : "local");
@@ -23,10 +18,8 @@ export const machineOfSpace = (space) => (String(space).includes("/") ? String(s
 export const everywhereOf = (s) => valid(s?.everywhere) ?? NOTIFY_DEFAULT;
 // A machine's Notify ("local" or its name), and whether it sets its own.
 export const machineLevel = (s, m) => valid(s?.machines?.[m]) ?? everywhereOf(s);
-export const machineOwn = (s, m) => Boolean(valid(s?.machines?.[m]));
 // A space's Notify (an app space id, "vm/sp3" on another machine), and whether it sets its own.
 export const spaceLevel = (s, space) => valid(s?.spaces?.[space]) ?? machineLevel(s, machineOfSpace(space));
-export const spaceOwn = (s, space) => Boolean(valid(s?.spaces?.[space]));
 
 // A change, then dropping what now says what it would get anyway: a machine set to Everywhere's, a space set
 // to its machine's.

@@ -94,6 +94,3 @@ except Exception:
     n = 0
 print(json.dumps({"count": n, "remote": os.path.exists(SHEP(".herdr/secret-remote"))}))
 `;
-
-/** The words for where secrets are kept: "This computer", a machine's name, or its id when it isn't linked. */
-export const keptWhere = (m) => (!m ? "" : m.here ? "This computer" : m.name || "another machine (not linked from here)");

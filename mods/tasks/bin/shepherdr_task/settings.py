@@ -43,7 +43,8 @@ def template_name(role):
 def template_file(role):
     """A role's template file in herdr-core's folder, by its channel's name."""
     return os.path.join(TEMPLATES, template_name(role) + ".md")
-DEFAULTS = {"tasks": {"merge": "ask", "review_rounds": 0, "must_fix": "major", "worktrees": True,
+DEFAULTS = {"tasks": {"merge": "decides",  # dmalis/shepherdr#882: Your Assistant decides at ready (MERGE_DEFAULT)
+                      "review_rounds": 0, "must_fix": "major", "worktrees": True,
                       "start_notes": "", "finish_notes": "", "archive_after": 7, "proof": True, "base": "", "branch": "",
                       "worktree_root": "", "setup": "", "accept_command": "", "claude_flags": [], "codex_flags": [],
                       "decides": "person",  # dmalis/shepherdr#551: who_decides.DEFAULT
@@ -527,7 +528,15 @@ SET_BY = {"task": "set by the assistant for this task", "repo": "this repo's set
 # Where a value comes from, in one word (shepherdr-task show and config, SHEP-335): by -> word; None is Herdr's default.
 FROM_WORDS = {"task": "task", "repo": "repo", "folder": "repo", "space": "space", "machine": "machine", "all": "Everywhere",
               None: "default"}
-MERGE_WORDS = {"ask": "ask the person first: they Accept it on its card, which merges it",
+# dmalis/shepherdr#882: the names say who acts. decides (Your Assistant decides at ready, the default): every ready task
+# is one landing decision of its Assistant once its checks finish (landing.checks_done, the same typed wait as When
+# review isn't fully green: decides);
+# ask (Ask the developer first, once Ask me first): it waits for their Accept. Old words still parse (MERGE_VALUES).
+MERGE_DEFAULT = "decides"
+MERGE_WORDS = {"decides": "your Assistant decides at ready: once you say ready and its checks finish, your Assistant "
+                          "gets one decision with their result (merge, merge and file a follow-up, one targeted fix, or "
+                          "put it on hold) and it merges on that answer; what is the developer's still waits for them",
+               "ask": "ask the developer first: they Accept it on its card, which merges it",
                "checks": "on its own when checks pass: once you say ready, Shepherdr merges it when all its checks pass",
                "auto": "right away (an older setting, kept): once you say ready, Shepherdr merges it, waiting only on checks its base branch requires"}
 MUST_WORDS = {"blocker": "blocker", "major": "major and up (blocker, major)", "minor": "everything (blocker, major, minor)"}
@@ -564,7 +573,11 @@ PROOF_WORDS = {"on": "show verifiable proof in one artifact: it opens with a sho
                      "what is not proven, what you decided on your own), then each proof with a one-line caption, real and "
                      "from this work now, plus a \"Not proven\" list; then say ready with --proof <its id>",
                "off": "not needed for this task: no proof artifact; say in your summary how you checked it"}
-MERGE_VALUES = {"ask": "ask", "ask me": "ask", "ask me first": "ask", "ask first": "ask", "ask the person first": "ask", "wait": "ask",
+MERGE_VALUES = {"decides": "decides", "your assistant decides": "decides", "your assistant decides at ready": "decides",
+                "assistant decides": "decides", "my assistant decides": "decides", "assistant": "decides",
+                "the assistant decides": "decides",
+                "ask": "ask", "ask me": "ask", "ask me first": "ask", "ask first": "ask", "ask the person first": "ask", "wait": "ask",
+                "ask the developer first": "ask", "ask the developer": "ask",
                 "checks": "checks", "after checks": "checks", "after github checks": "checks", "after checks pass": "checks", "after all checks": "checks", "after all checks pass": "checks", "when checks pass": "checks", "on its own when checks pass": "checks", "right away": "auto",
                 "auto": "auto", "on its own": "auto", "merge it": "auto", "at once": "auto"}
 MUST_VALUES = {"blocker": "blocker", "blockers": "blocker", "critical": "blocker", "major": "major",
@@ -657,7 +670,7 @@ def set_task(t, key, value, agent=None):
         sets[field] = MUST_VALUES[low]
     elif field == "merge":
         if low not in MERGE_VALUES:
-            raise Fail('merge is "on its own", "after checks" or "ask me first".')
+            raise Fail('merge is "your assistant decides", "on its own when checks pass" or "ask the developer first".')
         sets[field] = MERGE_VALUES[low]
     elif field in ("speed", "reviewer_speed"):
         if low not in SPEED_VALUES:
@@ -1100,8 +1113,8 @@ def task_settings(s, t, space=None, argv=None, live=False):
         final = final_line(s, t, space)
         if final:
             add("Final check", *final)
-    policy = sets.get("merge") or (k.get("merge") if k.get("merge") in MERGE_WORDS else "ask")
-    m_by = "task" if "merge" in sets else by_layer(s, space, "tasks", "merge", policy, "ask")
+    policy = merge_of(t, sets.get("merge") or k.get("merge"), brief=True)
+    m_by = "task" if "merge" in sets else by_layer(s, space, "tasks", "merge", policy, MERGE_DEFAULT)
     if here:
         add("Merge", "nothing to merge: you work in the folder itself, and the person marks it as done", policy, m_by)
     else:
@@ -1271,9 +1284,40 @@ def branch_pattern_problem(pattern):
 
 
 def merge_policy(s, t):
-    """How a ready task merges: its own --set merge, else Settings' (auto, checks or ask)."""
+    """How a ready task merges now: auto, checks or ask, from its own --set merge, else Settings'. dmalis/shepherdr#882:
+    Your Assistant decides is read through its landing decision (landing.merge_now): checks once it said merge, else
+    ask (it waits), so no reader takes it for a merge on its own. Its value as set: merge_value."""
+    from .landing import merge_now
+    return merge_now(s, t, merge_value(s, t))
+
+
+def merge_value(s, t):
+    """Task t's Merge as it goes by it: decides, auto, checks or ask (merge_of)."""
+    return merge_of(t, merge_setting(s, t))
+
+
+def merge_setting(s, t):
+    """Task t's Merge value as set (its own --set merge, else Settings'), before merge_of reads it for t."""
     p = (t.get("set") or {}).get("merge") or settings_for(s, t.get("space"))["tasks"].get("merge")
-    return p if p in MERGE_WORDS else "ask"
+    return p if p in MERGE_WORDS else MERGE_DEFAULT
+
+
+# dmalis/shepherdr#882: how much each Merge value asks of the developer, least first. An agent may move a task's Merge
+# to one that asks as much or more without their yes (overrides.stricter); one that asks less waits for it.
+MERGE_ASKS = {"auto": 0, "checks": 1, "decides": 2, "ask": 3}
+
+
+def merge_of(t, p, brief=False):
+    """A Merge value as task t goes by it: one of MERGE_WORDS, else the default. dmalis/shepherdr#882: decides needs the
+    landing policy (landing.py) to ask its Assistant, so a task outside it (started before it, landing.new) waits for
+    the developer's Accept, as the default said then. brief: for its Settings block, where a task not briefed yet
+    (landing.covers) takes the policy with its brief."""
+    p = p if p in MERGE_WORDS else MERGE_DEFAULT
+    if p == "decides":
+        from .landing import covers, new
+        if not (covers(t) if brief else new(t)):
+            return "ask"
+    return p
 
 def agent_argv(key, argv_json=None):
     if argv_json:

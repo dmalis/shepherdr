@@ -27,7 +27,6 @@ import re
 import socket
 import subprocess
 import sys
-import tempfile
 import unicodedata
 from contextlib import contextmanager
 

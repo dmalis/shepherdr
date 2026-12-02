@@ -37,7 +37,7 @@ test("#730: Shepherdr may add is retired: its key is no longer set here, and a t
 });
 
 test("#640: the editor and What applies here resolve a repo through the same layers, the older machine one too", () => {
-  const MERGE: Record<string, string> = { done: "Ask me", checks: "On its own when checks pass", now: "On its own when checks pass" };
+  const MERGE: Record<string, string> = { decides: "Your Assistant decides", done: "Ask the developer first", checks: "On its own when checks pass", now: "On its own when checks pass" };
   const same = () => {
     const r = config().repos![0]!;
     expect(MERGE[r.merge]).toBe(byId(r.applies!).merge.value);
@@ -55,7 +55,7 @@ test("#640: the editor and What applies here resolve a repo through the same lay
   // only its task sections: an older layer's Assistant pick isn't the repo's
   expect(r.agents.Chats.agent).toBe("claude");
   // Everywhere's still shows Everywhere's own
-  expect(config().all.merge).toBe("done");
+  expect(config().all.merge).toBe("decides")   // dmalis/shepherdr#882: Shepherdr's default;
   // the editor's small print names the older layer for what it sets (Own reads `older`)
   expect(r.older).toEqual(["merge"]);
   // a pushed file names its machine with "here"
@@ -135,6 +135,17 @@ test("#617: What applies here: who added a task's rounds and who set its own val
   expect(BUILT_IN.filter((b) => b.issue === 617).map((b) => b.label)).toEqual(["Extra review rounds", "Changes to a task", "Triage’s fixes"]);
   // the app's words name Shepherdr, never the Assistant
   for (const b of BUILT_IN.filter((x) => x.issue === 617)) expect(b.words).not.toContain("Assistant");
+});
+
+test("#882: a Merge card says the Settings row's own words, and who asked more of the developer", () => {
+  const ask = (value: string) => ({ id: "abcdef123456", field: "merge" as const, value, by: "its worker", at: 5 });
+  expect(askWords(ask("decides"))).toBe("Merge to Your Assistant decides");
+  expect(askWords(ask("ask"))).toBe("Merge to Ask the developer first");
+  expect(askWords(ask("checks"))).toBe("Merge to On its own when checks pass");
+  const by = (who: string) => taskFacts({ set: { merge: "ask" }, overrides: { merge: { by: who, how: "stricter", asked_by: "the Assistant" } } });
+  expect(whoSet({ repo: "", ...by("assistant") }, "merge")).toBe("Set by Shepherdr: it asks more of you");
+  expect(whoSet({ repo: "", ...by("agent") }, "merge")).toBe("Set by its task agent: it asks more of you");
+  expect(whoSet({ repo: "", ...taskFacts({ set: { merge: "ask" }, overrides: { merge: { by: "agent", how: "direct" } } }) }, "merge")).toBeUndefined();
 });
 
 test("#617: a hand-up's choices Herdr does itself, only those it offers", () => {
