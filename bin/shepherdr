@@ -659,6 +659,10 @@ def find_source(given, record):
 # machine's install), as the sender wrote it; an installed folder sent on, its own record's, while none of its files
 # changed. Else none: a build that can't be known is never guessed.
 BUILD_FILE = ".shepherdr-build.json"
+# The sender's own installer, carried in a pack beside the tree (never part of it) for its Bun step: the tree sent may be
+# older than this CLI and have no `install-bun` (dmalis/shepherdr#878), and the other machine must not fetch Bun any
+# other way than the pinned, checksum-verified release. INSTALL_THERE runs it and removes it before the swap.
+BUN_STEP_FILE = ".shepherdr-install-bun"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
@@ -863,9 +867,10 @@ def share_items(src):
     `shepherdr web install-on` packs it)."""
     items = [("share", f"{SHARE}/{f}", os.path.join(src, f)) for f in ("package.json", "install.sh")]
     # the third-party licenses travel with what ships them (the built web app carries its dependencies' code)
-    notices = os.path.join(src, "THIRD_PARTY_NOTICES.txt")
-    if os.path.isfile(notices):
-        items.append(("share", f"{SHARE}/THIRD_PARTY_NOTICES.txt", notices))
+    # (.txt is the name main uses; a tree that wrote it as .md keeps it too: the pack and the install both read this list)
+    for name in ("THIRD_PARTY_NOTICES.txt", "THIRD_PARTY_NOTICES.md"):
+        if os.path.isfile(os.path.join(src, name)):
+            items.append(("share", f"{SHARE}/{name}", os.path.join(src, name)))
     # the service, the shared core, and the web app's shared code the service runs too (alerts, types' helpers)
     for top in ("service", "core", "web/shared"):
         for f in walk_files(os.path.join(src, top)) if os.path.isdir(os.path.join(src, top)) else []:
@@ -2774,12 +2779,15 @@ def pack(src):
         info = tarfile.TarInfo(BUILD_FILE)
         info.size, info.mtime, info.mode = len(b), int(time.time()), 0o644
         t.addfile(info, io.BytesIO(b))
+        # this CLI's own installer for the Bun step there, whatever version the tree is (BUN_STEP_FILE)
+        t.add(os.path.realpath(__file__), arcname=BUN_STEP_FILE, recursive=False)
     return buf.getvalue()
 
 
-# On the other machine (hc exec has a bare PATH there): Bun when missing (its own installer, into ~/.bun), the pack
-# unpacked as a source beside Shepherdr's folder, then its own installer (a 3.1 install there is switched over, as
-# here), then its doctor, which lets that machine's sync go again once the install is whole.
+# On the other machine (hc exec has a bare PATH there): Bun when missing (the pinned release, checked against its
+# checksum, by this CLI's own installer carried in the pack: the tree sent may be older and have no step for it, #878),
+# the pack unpacked as a source beside Shepherdr's folder, then the tree's own installer (a 3.1 install there is switched
+# over, as here), then its doctor, which lets that machine's sync go again once the install is whole.
 INSTALL_THERE = r"""set -e
 export PATH="$HOME/.local/bin:$HOME/.bun/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
 command -v python3 >/dev/null || { echo "python3 isn't installed there" >&2; exit 3; }
@@ -2788,12 +2796,13 @@ d="$HOME/.local/share/shepherdr-src"
 rm -rf "$d.new"; mkdir -p "$d.new"; tar xzf - -C "$d.new"
 if ! command -v bun >/dev/null; then
   echo "installing Bun BUN_VERSION (the release, checked against its pinned checksum) there"
-  python3 "$d.new/bin/shepherdr" install-bun >/dev/null 2>&1 || { echo "couldn't install Bun there (https://bun.sh)" >&2; exit 4; }
+  python3 "$d.new/BUN_STEP" install-bun >/dev/null 2>&1 || { echo "couldn't install Bun there (https://bun.sh)" >&2; exit 4; }
 fi
+rm -f "$d.new/BUN_STEP"
 rm -rf "$d"; mv "$d.new" "$d"
 python3 "$d/bin/shepherdr" install --yes --source "$d" FLAGS
 python3 "$d/bin/shepherdr" doctor || echo "doctor found something to fix there (above)"
-""".replace("BUN_VERSION", BUN_VERSION)
+""".replace("BUN_VERSION", BUN_VERSION).replace("BUN_STEP", BUN_STEP_FILE)
 
 
 def install_args(**kw):
