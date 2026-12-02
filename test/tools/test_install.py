@@ -2169,9 +2169,19 @@ os.makedirs(os.path.join(rel, "bin"), exist_ok=True)
 with open(os.path.join(src, "bin", "shepherdr")) as f, open(os.path.join(rel, "bin", "shepherdr"), "w") as g:
     g.write(f.read())
 os.chmod(os.path.join(rel, "bin", "shepherdr"), 0o755)
+lay = os.path.join(rel, "mods", "tasks", "bin", "shepherdr_task")      # as a real release: its data layout known
+os.makedirs(lay, exist_ok=True)
+with open(os.path.join(os.environ["FAKE_TASKS_BIN"], "shepherdr_task", "layout.py")) as f, open(os.path.join(lay, "layout.py"), "w") as g:
+    g.write(f.read())
 open(os.path.join(rel, ".complete"), "w").write("1\n")
 rec_path = os.path.join(root, "installed.json")
 rec = json.load(open(rec_path)) if os.path.exists(rec_path) else {}
+cur = os.path.basename(os.readlink(os.path.join(root, "current"))) if os.path.islink(os.path.join(root, "current")) else None
+if cfg.get("older") and cur and not os.path.isfile(os.path.join(root, "releases", cur, ".healthy")):
+    with open(cfg["log"], "a") as f:     # an installer from before #848's fix: its recover finishes what current
+        f.write(json.dumps(["finished", cur]) + "\n")     # names, blind to the record's `failed`
+    open(os.path.join(root, "releases", cur, ".healthy"), "w").write("1\n")
+    rec.update(healthy=cur)
 if cfg.get("finish"):        # the installer's recover(): the release current names, never activated, finished first,
     fin = cfg.pop("finish")  # unless the pipeline found it failed (the record's `failed`): never started again
     json.dump(cfg, open(cfg_path, "w"))
@@ -2677,6 +2687,10 @@ class ChannelInstall(unittest.TestCase):
         self.assertNoHash(out["why"])
         self.assertIsNone(state.load(self.p).get("baseline"), "nothing captured")
         self.assertFalse(self.marked(self.B), "a quarantined release is never left marked healthy")
+        self.assertEqual(self.current(), self.B[:12], "Insiders still runs it")
+        again = self.pipeline("baseline")       # the record no longer names it healthy; current still does
+        self.assertEqual((again["ok"], again["outcome"], again["why"]), (False, "held", out["why"]), again)
+        self.assertIsNone(state.load(self.p).get("baseline"), "never an empty first baseline captured over it")
 
     def test_a_recorded_baseline_that_failed_is_held_never_passed(self):
         """Codex's check: a saved baseline that matches what Insiders runs passed unchecked. Once it failed (here the
@@ -2689,6 +2703,30 @@ class ChannelInstall(unittest.TestCase):
         self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
         self.assertIn("which failed at health on the baseline (doctor)", out["why"])
         self.assertNoHash(out["why"])
+        again = self.pipeline("baseline")
+        self.assertEqual((again["ok"], again["outcome"], again["why"]), (False, "held", out["why"]), again)
+
+    def test_a_rollback_through_an_older_installer_never_starts_the_failed_candidate_again(self):
+        """Codex's review: the rollback's update runs the baseline's own installer, which may be older than this fix.
+        Its recover, blind to the record's `failed`, finishes (starts and marks healthy) a whole release `current`
+        names that isn't healthy: the candidate whose mark the failure took. Before the update is asked, current is
+        moved to the installer's way back, so it never finds one."""
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("ok", "ok", doctor_fails=True, older=True)
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.C)
+        install.install(self.p, self.RUN, self.space, self.wt, self.C, live=False)
+        got = self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.C, live=False, tag=False)
+        self.assertEqual((got.get("outcome"), self.current()), ("rollback", self.C[:12]), got)
+        self.cfg = json.load(open(self.cfg_path))
+        self.cfg["doctor_fails"] = False
+        self.save()
+        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual((back.get("outcome"), back.get("baseline")), ("rolled-back", self.B), back)
+        self.assertNotIn(["finished", self.C[:12]], self.calls(), "the older installer never started C again")
+        self.assertFalse(self.marked(self.C))
+        self.assertEqual(self.current(), self.B[:12])
 
     def test_a_recorded_baseline_meeting_a_release_no_install_run_made_holds_saying_what_was_found(self):
         """A stored healthy baseline (B) and Insiders' record naming C healthy, which no recorded install run of this

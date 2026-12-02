@@ -230,10 +230,33 @@ def unmark_quarantined(p, st):
         unmark(p, q.get("sha"))
 
 
-def failed_words(s, st, seen):
-    """The baseline step's hold when the release the channel runs failed (quarantined, or the broken record names
-    it): recorded as the baseline or not, it is never taken (held_words' words); None when it didn't."""
-    return held_words(s, st, seen) if failed_at(st, seen.get("sha")) else None
+def failed_words(s, st, seen, have):
+    """The baseline step's hold when a release the channel runs failed (quarantined, or the broken record names it):
+    the one its record names healthy, or the one `current` names, which the first hold's unmark took out of the record
+    but which still runs, so every call holds alike (Codex's review). Recorded as the baseline or not, it is never
+    taken (held_words' words); None when neither failed. After a failed first install (`have`, the recorded baseline,
+    is the empty first one) current names the failed release by design and the next merge installs over it
+    (first_rollback): only a record naming a failed release healthy holds then."""
+    cur = None if (have or {}).get("first") else current_id(s)
+    for b in (seen, seen_release(s, cur, {}) if cur else {}):
+        if failed_at(st, b.get("sha")):
+            return held_words(s, st, b)
+    return None
+
+
+def off_unhealthy(s):
+    """Before a rollback's or recover's update: `current` moved off a release that isn't healthy (the failed
+    candidate, whose mark unmark took) onto the installer's own way back (Root.way_back). The update runs the
+    baseline's installer, which may be older than #848's fix: its recover, blind to the record's `failed`, would
+    finish (start and mark) a release current names that isn't healthy (Codex's review). Only the link moves: the
+    update itself stops and starts both."""
+    from .install import tasks_module
+    ci = tasks_module("channel_install")
+    r = ci.Root(s.p.croot, s.p.home)
+    cur = r.current_id()
+    back = cur and not r.healthy(cur) and r.way_back(cur)[0]
+    if back:
+        ci.point(r, back)
 
 
 def adopted_words(s, seen):

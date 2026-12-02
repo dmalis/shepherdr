@@ -892,6 +892,8 @@ def ask_once(p, s, key, run_key, folder):
     ask = {"task": run_key, "folder": folder, "asked": int(time.time() * 1000), "sent": False}
     with state.locked(p) as st:
         st[key] = dict(st.get(key) or {}, ask=ask)
+    if s.channel:
+        channel.off_unhealthy(s)    # the baseline's installer may be older than #848's fix: never let it start one
     ask_update(s, run_key, folder)
     ask = dict(ask, sent=True)
     with state.locked(p) as st:
@@ -1057,7 +1059,7 @@ def baseline(p, run_key, folder, capture=False, live=True, hostname=None, adopt=
         # a release that failed is never the baseline, recorded or not (Codex's check of #848): held, saying what was
         # found; and the quarantine's releases are unmarked, so no way back ever takes one
         with state.locked(p) as st:
-            why = channel.failed_words(s, st, seen)
+            why = channel.failed_words(s, st, seen, have)
             channel.unmark_quarantined(p, st)
         if why:
             raise Refused(why, outcome="held", kind="pipeline", gate="baseline", seen=seen)
