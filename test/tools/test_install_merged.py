@@ -458,6 +458,29 @@ class StablesStoreStaysAsItIs(unittest.TestCase):
         self.assertIn("holds the install's lease", " ".join(lines))
         self.assertEqual(self.snapshot(), before, "Stable's task lists: bytes and times as they were")
 
+    def test_a_channel_has_no_watchdog_to_read_stables_run_with_show(self):
+        """`pipeline watchdog --channel insiders` on a stale lease: refused before any `shepherdr-task show` (which saves
+        into Stable's list); Stable's own look is as it was."""
+        from sync import watchdog
+        p = state.Paths(self.home, channel="insiders")
+        before = self.snapshot()
+        with state.locked(p) as st:
+            st["phase"], st["phase_at"] = "installing", state.stamp(0)
+            st["lease"] = {"run": "SD-1", "folder": self.space, "at": state.stamp(0)}
+        with self.assertRaises(state.Refused) as e:
+            watchdog.watchdog(p, self.repo, live=False)
+        self.assertEqual(e.exception.fields.get("outcome"), "nothing")
+        self.assertEqual(self.snapshot(), before, "Stable's task lists: bytes and times as they were")
+
+    def test_the_summary_follows_the_task_store_the_environment_names(self):
+        """Stable's own code keeps its lists where SHEPHERDR_TASK_STORE says (a scratch run, a moved store)."""
+        moved = os.path.join(self.home, "moved")
+        os.makedirs(moved)
+        os.rename(os.path.join(self.store, self.list_file), os.path.join(moved, self.list_file))
+        w = walk.Walk("SD-9", self.space, self.repo, root=self.home, env={"SHEPHERDR_TASK_STORE": moved},
+                      channel="insiders")
+        self.assertEqual(w.summaries(), {432: "Radar follows the space."})
+
     def test_stables_own_lease_lookup_stays_as_it_was(self):
         self.assertIs(state.owner_for(state.Paths(self.home)), state.task_state)
 
