@@ -145,11 +145,7 @@ def _record_path(scratch_lock):
 def previous_run(scratch_lock):
     """The slot root the last run on this scratch repository recorded (`record_run`), or None. Read under the scratch
     repository's lock, so it is the last run that held it."""
-    try:
-        with open(_record_path(scratch_lock), encoding="utf-8") as f:
-            root = json.load(f).get("slot")
-    except (OSError, ValueError, AttributeError):
-        return None
+    root = _record(scratch_lock).get("slot")
     return root if isinstance(root, str) and root else None
 
 
@@ -403,9 +399,10 @@ def prepare(test_folder, setup_names, say, record, poll_s=5, scratch_lock=None):
                             + " (a run that was killed?): "
                             + ", ".join(f"pid {p} in {c}" for p, c in running[:5]) + ". Stop it, then run again.")
         old = previous_run(slot.scratch_lock) if slot.scratch_lock else None
-        if old and os.path.realpath(old) != os.path.realpath(slot.root):
-            # the last run on this scratch repository used another test folder's slot (a run killed hard, its agents may
-            # run on, in the scratch repo): it cannot be told which setups it picked, so anything in that slot counts
+        if old and (os.path.realpath(old) != os.path.realpath(slot.root) or not _record(slot.scratch_lock).get("token")):
+            # the last run on this scratch repository used another test folder's slot, or left no throwaway id (a record
+            # from before it was kept): a run killed hard may have left agents in the scratch repo, and nothing tells
+            # them from a developer's shell or says which setups it picked, so anything in that slot counts
             running = busy(old)
             if running:
                 raise SlotError("something still runs in " + old + ", the slot of the last run on the scratch repository "

@@ -547,6 +547,7 @@ class ScratchLock(unittest.TestCase):
         config = os.path.join(a.name, "claude.json")
         old = slots.take_slot(a.name, lambda *_: None, scratch_lock=lock)
         slots.record_run(old)
+        slots.record_throwaway(old, "0123456789abcdef")
         old.release()
         d = os.path.join(a.name, "e2e", "slot-1", "e2e-main-breaks")
         os.makedirs(d)
@@ -631,6 +632,21 @@ class ScratchLock(unittest.TestCase):
         self._marked(os.path.join(a.name, "e2e", "slot-1", "e2e-main-breaks"), "fedcba9876543210")   # a test's own throwaway
         config = self._trusting(a)
         slots.prepare(a.name, ["mvp"], lambda *_: None, config, scratch_lock=lock).release()
+
+    def test_a_record_without_a_throwaway_id_cannot_tell_a_survivor_so_anything_in_its_slot_stops_the_retry(self):
+        """A record from before the id was kept (or a run killed before it was written): nothing tells a survivor from a
+        developer's shell, so the retry takes the cautious rule and stops for anything in that slot."""
+        a = tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        lock = self._killed_run(a, token=None)
+        d = os.path.join(a.name, "e2e", "slot-1", "e2e-main-breaks")
+        os.makedirs(d)
+        agent = subprocess.Popen(["sleep", "60"], cwd=d)
+        self.addCleanup(agent.wait)
+        self.addCleanup(agent.kill)
+        with self.assertRaises(slots.SlotError) as e:
+            slots.prepare(a.name, ["mvp"], lambda *_: None, self._trusting(a), scratch_lock=lock)
+        self.assertIn(str(agent.pid), str(e.exception))
 
     def test_a_developers_shell_in_a_clone_this_retry_does_not_pick_is_named_and_does_not_stop_it(self):
         a = tempfile.TemporaryDirectory()
