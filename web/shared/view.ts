@@ -3,7 +3,7 @@
 // row's words and time, a space's "needs you" count. The app, the alerts and the voice all read it from here.
 import type { Artifact, Automation, Machine, Place, Section, Snapshot, Task } from './types.ts'
 import { yours } from './attention.ts'
-import { tierLabel, NEUTRAL_WORDS } from './needs-words.ts'
+import { lateWords, tierLabel, NEUTRAL_WORDS } from './needs-words.ts'
 import { afterMergeNote } from './after-merge.ts'
 import { inSlots, type Slotted } from './group-slots.ts'
 import { answeredWords } from './answered.ts'
@@ -185,6 +185,11 @@ export const paused = (t: Task) => tstate(t) === 'ask' && t.stopped?.by === 'you
 /** fork Needs you 5/6: its wait is one the space's Shepherdr handles first: quiet, never counted */
 export const withShepherdr = (t: Task) => t.action?.owner === 'shepherdr'
 
+/** #883: Shepherdr's own wait past its Late after: a stall, said in amber (waiting, docs/design.md), never Needs you's
+ *  red. "Waiting for Shepherdr since 14:02", since the wait began */
+export const lateWait = (t: Task) => withShepherdr(t) && !!t.action?.late
+const lateLine = (t: Task) => lateWords(day(t.action!.since))
+
 /** fork Needs you 5/6: the group a task is in: Needs you only while an action of yours holds it (a Working task with a
  *  hand-up standing too); a wait Shepherdr handles and Paused go under Working. A task without its projection
  *  (no `action` known, an old snapshot) by its status alone. */
@@ -206,6 +211,7 @@ export function statusWord(t: Task): { word: string; tone: Tone } {
   if (s === 'ready') return { word: 'Ready for review', tone: 'ready' }
   // fork Needs you 5/6: stopped by the person is Paused, no one's; a wait Shepherdr handles first is quiet
   if (paused(t)) return { word: NEUTRAL_WORDS.paused, tone: 'mute' }
+  if (lateWait(t)) return { word: lateLine(t), tone: 'warn' }
   if (s === 'ask' && withShepherdr(t)) return { word: tierLabel('shepherdr'), tone: 'mute' }
   if (t.stopped) return { word: 'Stopped', tone: stoppedTone(t) }
   if (s === 'ask') return { word: 'Needs you', tone: 'ask' }
@@ -249,7 +255,12 @@ function rowLine(t: Task): string {
   if (s === 'ready') return 'Ready for review'
   // dmalis/shepherdr#756: since when, and what it keeps for its resume (its base moved), as a stopped row says why
   if (paused(t)) return [t.stopped?.at ? `${NEUTRAL_WORDS.paused} since ${day(t.stopped.at)}` : NEUTRAL_WORDS.paused, ...(t.stopped?.kept?.length ? [t.stopped.kept.join(", ")] : [])].join(" · ")
+  // #883: late, with its cause after it unless the cause only says the same ("Waiting for Shepherdr's decision")
+  if (lateWait(t)) return [lateLine(t), ...(t.action!.what && !/^waiting for shepherdr\b/i.test(t.action!.what) ? [t.action!.what] : [])].join(' · ')
   if (s === 'ask' && withShepherdr(t)) return tierLabel('shepherdr', t.action!.what)
+  // #883: a wait that is the person's (handed up, or no Shepherdr runs to settle it: its need says so first) names
+  // the question they must answer, never the worker's own "Waiting for Shepherdr's decision" (only a wait is handed up)
+  if (t.action?.up) return t.action.what
   if (s === 'ask' && t.queueHeld) return t.queueHeld  // dmalis/shepherdr#706: in Needs you, still why, never a reply
   if (t.stopped) return `Stopped${t.stopped.why ? ` · ${t.stopped.why}` : ''}`
   if (s === 'ask') return t.report?.msg || (t.blocked === 'prompt' ? 'Waiting at a prompt' : t.blocked === 'permission' ? 'Wants to run a command' : 'Waits for your reply')
@@ -350,7 +361,8 @@ export function ringOf(t: Task): Ring {
   const pct = typeof p === 'number' && Number.isFinite(p) ? Math.max(0, Math.min(100, Math.round(p))) : null
   const done = pct === null ? '' : `, ${pct}% done`
   if (paused(t)) return { kind: 'ring', tone: 'mute', pct, mark: 'stop', label: `${NEUTRAL_WORDS.paused}${done}` }
-  // a wait Shepherdr handles: a still dot, as a pending one, never the tinted ring of Needs you
+  // a wait Shepherdr handles: a still dot, as a pending one, never the tinted ring of Needs you; amber once late (#883)
+  if (lateWait(t) && !t.stopped) return { kind: 'pending', tone: 'warn', pct, label: lateLine(t) }
   if (s === 'ask' && withShepherdr(t)) return t.stopped ? { kind: 'ring', tone: 'mute', pct, mark: 'stop', label: `${tierLabel('shepherdr', 'Stopped')}${done}` } : { kind: 'pending', tone: 'mute', pct, label: tierLabel('shepherdr') }
   if (t.stopped) return { kind: 'ring', tone: stoppedTone(t), pct, mark: 'stop', label: `Stopped${done}` }
   if (s === 'ask') return { kind: 'ring', tone: 'ask', pct, mark: 'tint', label: `Needs you${done}` }

@@ -28,9 +28,10 @@ export const HOLDS = ['vision', 'ask-first', 'ban-risk', 'proof', 'merge-accept'
 export type Hold = (typeof HOLDS)[number]
 
 /** why a need that would be the Assistant's is the person's (the rule's row 2): the Assistant handed it up (or asked
- *  the person itself); its Ask me after deadline passed; no Assistant runs in its space; or a task waits and no source
- *  says whose it is (kept from today: nothing that may need the person is hidden, attention.ts) */
-export type Up = 'asked' | 'deadline' | 'no-shepherdr' | 'unclaimed'
+ *  the person itself); no Assistant runs in its space; or a task waits and no source says whose it is (kept from
+ *  today: nothing that may need the person is hidden, attention.ts). Its deadline passing is never one (#883): the
+ *  wait is late, a stall that stays the Assistant's (`late`) */
+export type Up = 'asked' | 'no-shepherdr' | 'unclaimed'
 
 /** 1 With Shepherdr: quiet, the Assistant's. 2 Needs you: red, listed, one notification */
 export type Level = 1 | 2
@@ -107,8 +108,11 @@ export interface NeedRecord {
   /** one line in the person's words */
   why: string
   since: number
-  /** when Level 1 turns into Level 2 if nothing settled it (Ask me after) */
+  /** when a Level 1 wait is late if nothing settled it (Late after, `tasks.ask_after`): it stays Level 1 */
   deadline?: number
+  /** #883: the Assistant's own wait past its deadline: a stall, shown on its task and in the stall view, never a
+   *  Level 2 need. The Assistant hands it up itself (`up: asked`) when it can't settle it */
+  late?: true
   /** the one fact that ends it, in words */
   closes: string
   /** what a tap opens: its data-card as the app draws it (none: its task or chat) */
@@ -254,7 +258,7 @@ export function needsOf(snap: NeedsSnap, scope: Scope = {}, now = Date.now()): N
     if (!facts || !r) continue
     out.push({ id: a.id, source: facts.source, ...(facts.hold ? { hold: facts.hold } : {}), ...(facts.up ? { up: facts.up } : {}),
       ...(a.task ? { task: a.task } : {}), ...(a.tasks?.length ? { tasks: a.tasks } : {}), place: a.place, ...(a.chat ? { chat: a.chat } : {}),
-      ...r, why: a.what, since: a.since, ...(a.deadline !== undefined && r.level === 1 ? { deadline: a.deadline } : {}),
+      ...r, why: a.what, since: a.since, ...(a.deadline !== undefined && r.level === 1 ? { deadline: a.deadline } : {}), ...(a.late && r.level === 1 ? { late: true as const } : {}),
       closes: CLOSES[facts.source], card: a.card, count: 1, ...(a.stale ? { stale: a.stale } : {}) })
   }
   for (const t of snap.tasks) {

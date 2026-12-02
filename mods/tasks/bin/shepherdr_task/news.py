@@ -23,6 +23,7 @@ from .output import line, minutes, view
 from .answered import prompt_answered
 from . import urgent
 from . import wait_record
+from . import assistant_wait  # #883: a late wait nudges its Assistant (late_wait)
 from . import stall_history
 from . import running_cmd
 from . import queue_owed
@@ -211,8 +212,23 @@ def news_state(s, t, live, helpers=()):
         event = None if v.get("stopped_by") == "you" else "failed"
     elif event == "needs-you" and v["needs"] != "asks":
         event = "waiting"  # #114: the Assistant's to handle first, never "needs you" (as service/compat.ts assistantFirst)
-    stall = stall_of(t, v, live) if v["status"] == "working" else None
+    stall = stall_of(t, v, live) if v["status"] == "working" else late_wait(t) if event == "waiting" else None
     return v, event, stall
+
+
+# #883: an open wait its Assistant handles, past its Late after time and not handed up, is late: a stall, told to its
+# Assistant once (the mark is the wait and its generation) on the same "stalled" line as a quiet task. The clock never
+# makes it the person's: the Assistant settles it, or hands it up when only the person can decide.
+LATE_WAIT = ("is late: its wait is past its Late after time. Settle it, or hand it up with shepherdr-task alert if "
+             "only the person can decide")
+
+
+def late_wait(t):
+    """(mark, words) once the task's open wait is late (assistant_wait.late) and not handed up; else None."""
+    w = wait_record.open_wait(t) or {}
+    up = w.get("up")
+    handed = isinstance(up, dict) and up and not up.get("settled")
+    return None if handed or not assistant_wait.late(t) else (f"late-wait:{w['id']}:{w.get('gen', 1)}", LATE_WAIT)
 
 
 def news_pass(report, folder=None):
@@ -400,13 +416,15 @@ def news_pass(report, folder=None):
                 # Stalls 2d: a typed ask is news even on a first look (its ask command opened it: never old news)
                 # (feedback 5e26511521: also one another wait hides: it is told on its own below)
                 asked = first and bool(ask)
+                # #883: a wait already late is news even on a first look: its Assistant is nudged once, never only marked
+                late = first and bool(stall) and str(stall[0]).startswith("late-wait:")
                 # dmalis/shepherdr#639: an ask that closed unanswered is never silent, even once its task is archived:
                 # its worker hears why, its Assistant gets the question (ask_closed.py)
                 if s.write and t.get("space"):
                     from . import ask_closed
                     ask_closed.tell(s, t, live, outbox, state, {"key": key, "space": told_in(bare(t["space"])), "status": v["status"],
                                     "folder": os.path.basename(s.loc["folder"]), "urgent": marks[key]})
-                if (first and not failed and not told and not asked and not unnamed and not settle) or t.get("archived") or not t.get("space"):
+                if (first and not failed and not told and not asked and not unnamed and not settle and not late) or t.get("archived") or not t.get("space"):
                     continue
                 lines = [("told", news_line(s, t, v, "told", t["told"]))] if told else []
                 if failed:

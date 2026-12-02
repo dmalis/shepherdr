@@ -28,7 +28,7 @@ function AppliesSheet(o: { repo?: string; task?: string; close: () => void }) {
   const repo = key ? snap?.config?.repos?.find((r) => r.key === key) : undefined
   // its open wait as Needs you counts it: the one projection decides whose it is (attention.ts)
   const wait = task && snap ? attentionOf(snap).actions.find((a) => a.kind === 'wait' && holds(a, task.id)) : undefined
-  const rows = !repo?.applies ? null : task?.settings ? taskApplies(repo.applies, task.settings, task, wait ? { owner: wait.owner === 'you' ? 'you' : 'shepherdr', up: wait.up, deadline: wait.deadline } : null) : task ? null : repo.applies
+  const rows = !repo?.applies ? null : task?.settings ? taskApplies(repo.applies, task.settings, task, wait ? { owner: wait.owner === 'you' ? 'you' : 'shepherdr', up: wait.up, deadline: wait.deadline, ...(wait.late ? { late: wait.late } : {}) } : null) : task ? null : repo.applies
   return (
     <div className="ap">
       <PickerHead title="What applies here" close={o.close} />

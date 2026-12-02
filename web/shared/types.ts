@@ -42,17 +42,6 @@ export function slugify(name: string) {
     .replace(/-+$/, '')
 }
 
-/** why a space's name can't be (it breaks a rule, or another space on its machine has it), or undefined */
-export function nameProblem(name: string, taken: string[] = []): string | undefined {
-  if (!name) return 'Give it a name.'
-  if (name.length > NAME_MAX) return `At most ${NAME_MAX} characters.`
-  if (/[A-Z]/.test(name)) return 'Lowercase only.'
-  if (/\s/.test(name)) return 'No spaces: use - or _.'
-  if (!/^[a-z0-9_-]+$/.test(name)) return 'Only letters, numbers, - and _.'
-  if (taken.includes(name)) return 'Another space on this machine has that name.'
-  return undefined
-}
-
 /** A space: a folder on a machine with a name and its own coordinator, as herdr's spaces. A machine's home space (its
  *  home folder, ~) is a space like any other: renamed, grouped, archived or removed (New space at ~ brings it back);
  *  while it is there its coordinator also keeps an eye on the machine. On the main machine Everything works there and
@@ -347,7 +336,7 @@ export interface WaitRecord {
   kind: 'reply' | 'attention' | 'stopped'
   /** when Herdr first confirmed it (ms) */
   first: number
-  /** when it is the person's if it is still open: first + Ask me after (ms) */
+  /** when it is late if it is still open: first + Late after (ms; never the person's by the clock, #883) */
   deadline: number
   /** Stalls 4b: a reply wait read from its worker's words that ask nothing (shepherdr_task/wait_record.py statement()):
    *  its deadline never makes it the person's; only a hand-up does, or no Shepherdr running in its space */
@@ -364,7 +353,7 @@ export interface TypedAsk {
   /** the question, one line */
   q: string
   choices?: string[]
-  /** when its wait opened, and when it is the person's if still open (first + Ask me after), ms */
+  /** when its wait opened, and when it is late if still open (first + Late after), ms */
   first: number
   deadline: number
   /** a later wait (a conflict, failing checks, a stop) holds the task's wait record meanwhile */
@@ -2129,8 +2118,8 @@ export interface LevelConfig {
   /** fork Needs you 3/6: Space alerts (a space's own "alerts" in the settings file): Muted lets only what needs you
    *  reach a device from it */
   alerts?: 'On' | 'Muted'
-  /** fork Needs you 6b: Ask me after (tasks.ask_after), minutes: how long a wait stays Shepherdr's before it is the
-   *  person's; 0: right away */
+  /** fork Needs you 6b: Late after (tasks.ask_after), minutes: how long a wait stays on time before it is late (#883:
+   *  still Shepherdr's); 0: right away */
   askAfter?: number
   /** fork #551: Who decides (tasks.decides): who answers a task's questions, the person (the default) or the Assistant */
   decides?: 'person' | 'assistant'
@@ -2282,7 +2271,7 @@ export interface TaskSettingFacts {
 }
 
 /** a task's open wait as Needs you counts it (web/shared/attention.ts): whose it is, why it is the person's, its deadline */
-export interface WaitOwner { owner: 'you' | 'shepherdr'; up?: string; deadline?: number }
+export interface WaitOwner { owner: 'you' | 'shepherdr'; up?: string; deadline?: number; late?: true }
 
 export interface RepoConfig extends LevelConfig {
   /** dmalis/shepherdr#602: What applies here, the values its tasks get, with their sources and timings */

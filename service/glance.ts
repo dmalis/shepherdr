@@ -205,7 +205,9 @@ export function glanceOf(snap: any, alerts: Map<string, any>, now = Date.now(), 
       : { title: `${spaceOf(w.place)?.name ?? "Shepherdr"} · Needs you`, body: w.action.what, tag: w.key, ...(w.place ? { place: w.place, url: urlOf(w.place) } : {}) });
     const it: Item = { key: w.key, kind: "needs", type: w.type, tag: a.tag, title: clip(a.title, WATCH_TITLE), body: clip(a.body, WATCH_BODY),
       ...(t ? { task: t.id, ...taskRow(t) } : chatRow(w.place)), ...(w.at ? { at: w.at } : {}), alert: !!pushed && !pushed.muted,
-      url: pushed?.url ?? actionUrl(snap, w.action), action: w.action.id, ...textOf(w.need ? needText(w.need) : w.alert?.body ?? a.body) };
+      url: pushed?.url ?? actionUrl(snap, w.action), action: w.action.id,
+      // #883: a wait that is the person's says why (its action's words, as its push), never only its worker's own
+      ...textOf(w.action.up ? w.action.what : w.need ? needText(w.need) : w.alert?.body ?? a.body) };
     if (w.alert?.ops) it.ops = true;
     if (a.accept) it.accept = a.accept;
     if (a.reply) it.reply = a.reply;

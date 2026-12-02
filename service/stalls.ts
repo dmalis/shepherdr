@@ -5,7 +5,7 @@
 //   on each linked one;
 // - and, in the same file, the overdue waits (dmalis/shepherdr#597, shepherdr_task/overdue.py): each wait shepherdr-task
 //   recorded, since when and its recorded cause or none. Each shows only past its kind's LIMITS (display only: no
-//   retry, retention or "Ask me after" reads them), and a read that sees one cross its limit counts as a change.
+//   retry, retention or "Late after" reads them), and a read that sees one cross its limit counts as a change.
 // Nothing new is worked out here. Both are cached snapshots, read from their files and never under a lock (each is
 // written by a rename, so a read sees a whole one), outside the scheduler's tick, and bounded: a file over its size is
 // skipped, a linked machine's read has a deadline, and a read never overlaps the last. Whatever can't be read (missing,
@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { SH } from "../core/paths.js";
 import { HOME, where } from "./paths.ts";
 import type { Snapshot, StallHeld, StallWait, TaskStall, WaitKind } from "../web/shared/types.ts";
+import { lateWait, withShepherdr } from "../web/shared/view.ts";
 
 /** shepherdr-task's stalls file in its task store, in a folder of its own (shepherdr_task/stalls.py STALLS) */
 export const STALLS_FILE = ".stall-view/stalls.json";
@@ -57,7 +58,7 @@ export function stallsOf(text: string, now = Date.now()): Map<string, TaskStall>
 }
 
 /** dmalis/shepherdr#597: how long each kind of wait goes before the overdue list shows it, in ms. Only what the list
- *  shows: never a retry, a retention, an alert or "Ask me after" (each keeps its own). A stall (quiet, late) is shown
+ *  shows: never a retry, a retention, an alert or "Late after" (each keeps its own). A stall (quiet, late) is shown
  *  as soon as shepherdr-task's news finds it: its own rules (QUIET_MS, the late estimate) already waited */
 export const LIMITS: Record<WaitKind, number> = {
   stopped: 0, quiet: 0, late: 0,
@@ -164,6 +165,11 @@ type Held = ReturnType<typeof heldOf>;
 type Read = { stalls: Map<string, TaskStall>; waits: RawWait[]; at: number };
 /** a task's own waits: one row per task */
 const TASK_KINDS = new Set<WaitKind>(["stopped", "waiting", "after", "quiet", "late"]);
+/** #883: a task's wait its Shepherdr settles: a stall exactly while the Needs rule says it is late (its Late after,
+ *  web/shared/attention.ts), its since and cause the wait's action's, never a kept row's (one may be of an earlier
+ *  wait). Turned down: the list's own 5 minutes, which showed a wait still on time under a longer Late after and missed
+ *  one late under a shorter */
+const SETTLES = new Set<WaitKind>(["waiting"]);
 
 export class Stalls {
   /** the last read's stamp: what changed since is told (changed()) */
@@ -272,11 +278,13 @@ export class Stalls {
       ...[...this.there].map(([m, v]): [string, RawWait[]] => [m, fresh(v)?.waits ?? []])];
     const out: StallWait[] = [];
     const one = new Set<string>();
+    const listed = new Set<string>();
     for (const [m, list] of sources) {
       for (const w of list) {
-        if (now < w.since + LIMITS[w.kind]) continue;
         const r = w.task ? byKey.get(`${m ?? ""}|${w.task}`) : null;
         const t = r ? tasks.get(r.machine ? `${r.machine}:${r.ref}` : r.ref) : undefined;
+        // a wait Shepherdr settles comes from the projection below, never from its kept row
+        if ((t && SETTLES.has(w.kind) && withShepherdr(t)) || now < w.since + LIMITS[w.kind]) continue;
         if (TASK_KINDS.has(w.kind)) {
           // a task's own wait needs its task in the snapshot: one removed, done or archived waits on nothing
           if (!t || t.archived || t.status === "done") continue;
@@ -294,9 +302,17 @@ export class Stalls {
           const dest = m ? `${to} on ${m}` : to;
           what = w.kind === "held" ? `A message for ${dest}’s Assistant` : `${w.what || "A request"} to ${dest}`;
         }
+        if (t && TASK_KINDS.has(w.kind)) listed.add(t.id);
         out.push({ id: `${m ?? ""}|${w.id}`, kind: w.kind, what, since: w.since, cause: w.cause, ...(w.observed ? { observed: true as const } : {}),
           ...(t ? { task: t.id } : {}), ...(place ? { place } : {}), ...(w.more ? { more: w.more } : {}) });
       }
+    }
+    // #883: each late wait Shepherdr settles, from the projection: its since and its cause are its task row's (what it
+    // says after "Waiting for Shepherdr since"), one row per task (its stop first). Only an open task has a wait's action
+    for (const t of snap.tasks) {
+      if (listed.has(t.id) || !lateWait(t)) continue;
+      out.push({ id: `|late-wait:${t.action!.id}`, kind: "waiting", what: t.name, since: t.action!.since, cause: t.action!.what || null, task: t.id,
+        ...(t.place ? { place: t.place } : {}) });
     }
     return out.sort((a, b) => a.since - b.since);
   }

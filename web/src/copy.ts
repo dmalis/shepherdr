@@ -8,7 +8,6 @@
 
     It resolves true only when the words really reached the clipboard: a button says "Copied" only then. */
 
-import { useEffect, useRef, useState } from 'react'
 
 export type CopyEnv = {
   /** navigator.clipboard where the page may use it (a secure context), else undefined */
@@ -36,24 +35,6 @@ export function copyText(text: string, at: Element | null = null, env: CopyEnv =
     () => true,
     () => old(),
   )
-}
-
-/** a button's "Copied" for a moment, set only once the copy really worked. copy(text, key, e): key says which */
-export function useCopy(ms = 1500) {
-  const [copied, setCopied] = useState<string | null>(null)
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  useEffect(() => () => clearTimeout(timer.current), [])
-  const copy = (text: string, key = 'copy', e?: { currentTarget: EventTarget | null }) => {
-    const at = e?.currentTarget instanceof Element ? e.currentTarget : null
-    return copyText(text, at).then((ok) => {
-      if (!ok) return false
-      setCopied(key)
-      clearTimeout(timer.current)
-      timer.current = setTimeout(() => setCopied(null), ms)
-      return true
-    })
-  }
-  return { copied, copy }
 }
 
 function browser(): CopyEnv {

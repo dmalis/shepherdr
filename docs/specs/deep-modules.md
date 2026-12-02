@@ -433,7 +433,7 @@ One module, **Needs**, owns the whole concern. Its interface is two writes and t
 
 - the level and owner rule;
 - deduplication;
-- the Ask me after clock and the hand-up;
+- the Late after clock (late, a stall: #883) and the hand-up;
 - the no-Assistant check;
 - grouping;
 - which needs notify, and with what tag;
@@ -453,7 +453,7 @@ Readers never decide Needs you again from task status, raw labels or settings.
 | `level` | Worked out by the rule: 1 or 2 |
 | `why` | One line in the person's words, written by the source |
 | `since` | When the source first raised this id |
-| `deadline` | When Level 1 turns into Level 2 if nothing settled it (Ask me after), or none |
+| `deadline` | When a Level 1 wait is late if nothing settled it (Late after; never Level 2 by the clock, #883), or none |
 | `closes` | The one fact that ends it, in words and as a check: "the prompt leaves the screen", "the task leaves Ready", "the setting is set", "the wait's generation moves on". The source clears the need when that happens. The reconciler (below) clears it if the source never does |
 | `card` | What opens: the task card, the chat card, or the Settings row. One tap lands on it. For an ask it names the asking message too: a tap opens that chat at that message and highlights it, and does the same when the chat is already open (Feedback fa175e12ea; Slack's and Linear's jump to a message) |
 | `count` | How many times the source raised it again while it was open (Opsgenie's count). A repeat shows as "3 times since 10:04", not as three items |
@@ -530,7 +530,7 @@ file, the same way `layout.py`'s paths are shared today, so there is no mirror t
 | In order | When | Level | Owner |
 |---|---|---|---|
 | 1 | `source` is one of the person's four: `prompt` (trust, permission, sign-in); `hold` for the person's own Accept (`vision`, `ask-first`, `merge-accept`, `proof`, `on-hold`, `review-refused`, `review-skipped`, `review-without`, and `ban-risk` and `review-not-green` when their switch leaves them to the person); `override` that only the person may approve; `hands` | 2 Needs you | The person |
-| 2 | The Assistant handed it up (`up: asked`) and hasn't taken it back (`settled`); its `deadline` (Ask me after) passed on a record of an action, never a statement; or no Assistant is running in its space (`up: no-shepherdr`) | 2 Needs you | The person |
+| 2 | The Assistant handed it up (`up: asked`) and hasn't taken it back (`settled`); or no Assistant is running in its space (`up: no-shepherdr`, its words saying so first). Its `deadline` (Late after) passing is never one (#883): the wait is `late`, a stall on its task and in the stall view, Level 1 and the Assistant's | 2 Needs you | The person |
 | 3 | It is a decision, and the repo's settings don't let the Assistant settle it: Who decides is you (`tasks.decides`, `who_decides.py`). A guidance ask (`shepherdr-task ask` under Who decides = you) is not a decision: it stays the Assistant's (`who_decides.py:14-23`) | 2 Needs you | The person |
 | 4 | Anything else | 1 With Shepherdr | The Assistant |
 
@@ -566,7 +566,7 @@ The rule's test pins each of these.
 - **Row 1 is the person's "straight to Needs you" list, and nothing else.** A test fails if any other source reaches
   Level 2 without passing row 2 or 3.
 - **Rows 2 and 3 are the person's definition of Level 2:** the Assistant can't settle it under the repo's settings,
-  or Ask me after passed.
+  or it handed it up, or no Assistant runs. Late after passing is not one (#883): late is a stall, Level 1.
 - **Row 3 keeps "based on the settings you decide whether you can handle it" deterministic.** The Assistant never
   judges whether a question is its to settle; the table does.
 - **The urgent mark is unchanged.** It still orders the Assistant's news (`news.py`'s `urgent`) and adds no level.
@@ -626,8 +626,8 @@ reaches both.
 
 | From | What it does | What fits here | What doesn't |
 |---|---|---|---|
-| **PagerDuty** (Events API v2, escalation policies) | Every event carries a `dedup_key`, and `trigger`, `acknowledge` and `resolve` act on it. An escalation policy moves an unacknowledged incident to the next rule after a timeout | The source-minted id is the `dedup_key`. `raise` and `clear` are trigger and resolve. Ask me after is the escalation timeout | **Acknowledge:** in PagerDuty it stops escalation while someone claims it. Here it would be a claim with no end, and the agreed design has "no claims, leases or renewals" ([needs-you.md](needs-you.md)). Escalation stops only when the source clears. **Urgency levels:** the person decided against an Urgent level for now |
-| **Opsgenie** (alerts, escalations, heartbeats) | An alias dedupes, and a repeat raises the alert's count. "Notify next if not acknowledged." Heartbeats raise an alert when a sender goes silent | The record's `count`: #285's seven filings become one record with a count. Level 1 turns into Level 2 on its deadline. The no-Assistant check and the stall engine's liveness ([never-stalls.md](never-stalls.md), L4) act as the heartbeat | Escalation chains through several people. There is one person here |
+| **PagerDuty** (Events API v2, escalation policies) | Every event carries a `dedup_key`, and `trigger`, `acknowledge` and `resolve` act on it. An escalation policy moves an unacknowledged incident to the next rule after a timeout | The source-minted id is the `dedup_key`. `raise` and `clear` are trigger and resolve. Late after (#883) is a timeout that marks it late and nudges its Assistant, never an escalation to the person: the Assistant's hand-up is | **Acknowledge:** in PagerDuty it stops escalation while someone claims it. Here it would be a claim with no end, and the agreed design has "no claims, leases or renewals" ([needs-you.md](needs-you.md)). Escalation stops only when the source clears. **Urgency levels:** the person decided against an Urgent level for now |
+| **Opsgenie** (alerts, escalations, heartbeats) | An alias dedupes, and a repeat raises the alert's count. "Notify next if not acknowledged." Heartbeats raise an alert when a sender goes silent | The record's `count`: #285's seven filings become one record with a count. Level 1 turns into Level 2 only by a hand-up or with no Assistant running: its deadline makes it late (#883). The no-Assistant check and the stall engine's liveness ([never-stalls.md](never-stalls.md), L4) act as the heartbeat | Escalation chains through several people. There is one person here |
 | **GitHub notifications** | Each notification has a reason: review requested, mention, assigned. A review request stays until the review is given, whatever is read | `why` and `source` give the reason. A need closes on its `closes` fact, never on being seen | "Mark as read" closing things. Reading is not doing |
 | **Linear inbox** | Snooze to a fixed time; a snoozed item comes back early on new activity. Triage decides what enters | Level 1 is Linear's triage step, done by the Assistant. When snooze comes (#674), a new round is a new id, so new activity shows even while the old round is snoozed | Free snooze dates, and snooze in the first build: the person decided "later" |
 

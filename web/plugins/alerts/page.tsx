@@ -1,7 +1,7 @@
 // Settings › Notifications (fork Needs you 3/6): one page for what reaches this device. Its words are
 // web/shared/reach.ts's. In order: why alerts can't be on here (with Turn on); Alerts on this device (Needs you, the
 // default and strict; Needs you and done; Off), what the choice means under its label, as Merge's small print, and that
-// new messages and warnings wait in the bell; the hand-up time (Needs you 6/6, "Ask me after") after it; the bell,
+// new messages and warnings wait in the bell; the late time (Needs you 6/6, "Late after", #883) after it; the bell,
 // which keeps every alert, the silent ones too; then this device's check and test alert and the devices that get
 // alerts (web/plugins/inbox/device-check.tsx). A space is muted from its own menu or Settings › Space (space.tsx).
 // The pattern of iOS's and Slack's notification settings: one choice for the device, the channels muted where they are.
@@ -44,7 +44,7 @@ export function NotificationsPage() {
         </span>
         <Choice<Tell> label={WORDS.reach} values={TELL} value={tell} onChange={(v) => now && void run(() => choose(v, now))} />
       </div>
-      {/* Needs you 6/6: the "Ask me after" row (tasks.ask_after), Everything's, under the device's choice */}
+      {/* Needs you 6/6: the "Late after" row (tasks.ask_after), Everything's, under the device's choice */}
       {snap && <AskAfterRow snap={snap} place="all" />}
       <h3>{WORDS.bell}</h3>
       <p className="hint">{WORDS.bellAbout}</p>

@@ -176,13 +176,17 @@ test('Merge: its choice kept from ready beside what holds it; the chosen value b
   expect(mergeHold({ repo: '/r', holds: { proof: true } }, { status: 'done' })).toBeUndefined()
 })
 
-test('Ask me after: an open wait keeps its own time; whose it is, as Needs you projects it', () => {
+test('Late after: an open wait keeps its own time; whose it is, as Needs you projects it (late is never yours: #883)', () => {
   const project = repoApplies(layers({ tasks: { ask_after: 15 } }))
   const first = new Date(2026, 10, 30, 9, 0).getTime(), deadline = first + 5 * 60_000
   const wait = { id: 'w', gen: 1, kind: 'reply' as const, first, deadline }
   const open = byId(taskApplies(project, { repo: '/r' }, { ...t0, wait }, { owner: 'shepherdr', deadline }, first + 60_000)).ask_after
   expect(open).toMatchObject({ value: '5 minutes', from: 'unknown', kept: true, usual: '15 minutes' })
-  expect(open.hold).toBe(`This wait is yours at ${new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(deadline)}`)
+  const hhmm = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(deadline)
+  expect(open.hold).toBe(`Late at ${hhmm} if Shepherdr hasn't settled it`)
+  expect(open.note).toBe("It's yours only when Shepherdr hands it to you or isn't running.")
+  // past it: late, still Shepherdr's
+  expect(byId(taskApplies(project, { repo: '/r' }, { ...t0, wait }, { owner: 'shepherdr', deadline, late: true }, deadline + 60_000)).ask_after.hold).toBe(`Late since ${hhmm}`)
   // the projection's owner wins over the record's deadline: no Shepherdr in its space makes it yours at once
   expect(byId(taskApplies(project, { repo: '/r' }, { ...t0, wait }, { owner: 'you', up: 'no-shepherdr', deadline }, first + 60_000)).ask_after.hold).toBe('Yours now: no Shepherdr runs in its space')
   const up = { at: first, what: 'x', lead: 'w' } as any
@@ -307,7 +311,7 @@ test('#602 seam: the built-in timings are shepherdr-task’s own', () => {
   expect(cw).toContain(`SLOW_NONE = ${SLOW_NONE_MIN} * MIN`)
   expect(read('mods/tasks/bin/shepherdr_task/settings.py')).toMatch(/"review_rounds": 0, "must_fix": "major"/)
   expect(read('mods/tasks/bin/shepherdr_task/waits.py')).toContain('return (bool(t.get("nothing_to_merge")) and t.get("mode") == "worktree" and not t.get("left_files")')
-  expect(BUILT_IN.map((b) => b.label)).toEqual(['Ask me after', 'Slow checks', 'Review rounds', 'Proof', 'Ban risk', 'Nothing to merge', 'Open questions', 'Extra review rounds', 'Landing record', 'Changes to a task', 'Triage’s fixes', 'Unconfirmed sends'])
+  expect(BUILT_IN.map((b) => b.label)).toEqual(['Late after', 'Slow checks', 'Review rounds', 'Proof', 'Ban risk', 'Nothing to merge', 'Open questions', 'Extra review rounds', 'Landing record', 'Changes to a task', 'Triage’s fixes', 'Unconfirmed sends'])
   expect(BUILT_IN.find((b) => b.label === 'Unconfirmed sends')?.issue).toBe(598)
   // #639: what shepherdr-task does with a worker's open question (ask_closed.py): Herdr's notices never close it, and a
   // close before its answer is told to both

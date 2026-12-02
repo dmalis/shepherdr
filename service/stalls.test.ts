@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { heldOf, heldWords, LIMITS, Stalls, STALE_MS, STALLS_FILE, STALLS_MAX, stallsOf, WAITS_KEPT, waitsOf, type Exec } from "./stalls.ts";
 import { PLUGINS } from "./next.ts";
+import { attend } from "./attention.ts";
 
 // whole seconds: the sync stamps its records to the second
 const NOW = Math.floor(Date.now() / 1000) * 1000;
@@ -451,4 +452,51 @@ test("the waits are quiet: Needs you, cards and alerts are the very same; switch
   expect(out.inbox).toBe(before.inbox);
   on.v = false;
   expect(st.apply(before, ROWS)).toBe(before);
+});
+
+// ---- #883: a wait Shepherdr settles is a stall exactly when the Needs rule says it is late -----------------------------
+
+test("#883: a wait Shepherdr settles shows when its Late after says it is late, never by the list's own limit", async () => {
+  const now = Date.now();
+  // its worker waits on Shepherdr's decision; Shepherdr runs in its space (web/shared/attention.ts decides whose it is)
+  const deciding = (n: number, first: number, lateAfter: number) => ({ id: `SHOP-${n}`, name: `Decision ${n}`, place: "shop", status: "need", state: "need",
+    needsAt: first, report: { msg: "Waiting for Shepherdr's decision" }, wait: { id: `w${n}`, gen: 1, kind: "reply", first, deadline: first + lateAfter } });
+  const tasks = [
+    deciding(41, now - 3 * MIN, 2 * MIN),   // Late after 2 minutes, 3 minutes in: late
+    deciding(42, now - 8 * MIN, 15 * MIN),  // Late after 15 minutes, 8 minutes in: on time, though past the list's 5
+    deciding(43, now - 30 * MIN, 5 * MIN),  // late, and shepherdr-task kept no row of it (yet)
+  ];
+  const snap: any = attend({ places: [{ id: "shop", name: "shop", shepherdr: "running" }], machines: [], alerts: [], tasks,
+    needs: tasks.map((t) => ({ id: "attention", chat: `${t.id}/worker`, place: "shop", task: t.id, at: t.needsAt, text: t.report.msg, assistantFirst: true })) } as any, now);
+  const rows = [41, 42, 43].map((id) => ({ ref: `SHOP-${id}`, slug: "shop", id, folder: "/w/shop", machine: null }));
+  const s = scratch();
+  writeFileSync(stallsAt(s), withWaits([
+    wait("wait:w41", "waiting", 3 * MIN, { what: "Decision 41", cause: "Waits on its Assistant", task: "shop#41" }),
+    wait("wait:w42", "waiting", 8 * MIN, { what: "Decision 42", cause: "Waits on its Assistant", task: "shop#42" }),
+  ]));
+  const st = make(s);
+  await st.read();
+  const shownWaits = ((st.apply(snap, rows, now) as any).stalls?.waits ?? []) as any[];
+  expect(shownWaits.map((w) => [w.task, w.kind, w.cause])).toEqual([
+    ["SHOP-43", "waiting", "Waiting for Shepherdr's decision"],
+    ["SHOP-41", "waiting", "Waiting for Shepherdr's decision"],
+  ]);
+  // its since is when it began to wait, as the task's row says
+  expect(shownWaits[0].since).toBe(now - 30 * MIN);
+});
+
+test("#883: a kept row of an earlier wait never lends its cause or age: the stall is the late wait the task shows now", async () => {
+  const now = Date.now();
+  const first = now - 3 * MIN;
+  const t = { id: "SHOP-44", name: "Decision 44", place: "shop", status: "need", state: "need", needsAt: first,
+    report: { msg: "Waiting for Shepherdr's decision" }, wait: { id: "w44b", gen: 2, kind: "reply", first, deadline: first + 2 * MIN } };
+  const snap: any = attend({ places: [{ id: "shop", name: "shop", shepherdr: "running" }], machines: [], alerts: [], tasks: [t],
+    needs: [{ id: "attention", chat: "SHOP-44/worker", place: "shop", task: t.id, at: first, text: t.report.msg, assistantFirst: true }] } as any, now);
+  const s = scratch();
+  // the tick's last row is of the task's earlier question, twelve minutes old
+  writeFileSync(stallsAt(s), withWaits([wait("wait:w44a", "waiting", 12 * MIN, { what: "Decision 44", cause: "Which branch?", task: "shop#44" })]));
+  const st = make(s);
+  await st.read();
+  const rows = ((st.apply(snap, [{ ref: "SHOP-44", slug: "shop", id: 44, folder: "/w/shop", machine: null }], now) as any).stalls?.waits ?? []) as any[];
+  expect(rows.map((w) => [w.task, w.since, w.cause])).toEqual([["SHOP-44", first, "Waiting for Shepherdr's decision"]]);
 });

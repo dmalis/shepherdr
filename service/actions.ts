@@ -357,6 +357,16 @@ function addr(v: unknown) {
   if (!ADDR.test(a)) throw new Error("bad terminal");
   return a;
 }
+/** #883: shepherdr-task answer --land's choices (cli.py), the only ones a landing card's direct answer runs, and the
+ *  words each takes (landing.answer: none for merge) */
+const LAND_HOWS: Record<string, string> = { merge: "", "follow-up": "the finding to file", fix: "the one fix", hold: "why" };
+/** a shepherdr-task call that didn't go through: its own error, else its last stderr line, else `words`; else null */
+function failed(r: { code: number; stdout: string; stderr: string } | null, words: string): string | null {
+  let out: any = null;
+  try { out = r && JSON.parse(r.stdout); } catch {}
+  return !r || r.code !== 0 || out?.error ? String(out?.error || r?.stderr.trim().split("\n").pop() || words || "failed") : null;
+}
+
 function taskOf(b: any) {
   const ref = str(b.ref, 40), folder = str(b.folder, 4096), machine = b.machine == null ? null : str(b.machine, 80);
   if (!REF.test(ref) || !folder.startsWith("/") || (machine && !MACHINE.test(machine))) throw new Error("bad task");
@@ -818,11 +828,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     // Stop on a task pauses its agent, like pressing Esc: it drops what it was doing and waits. shepherdr-task records
     // that the person stopped it ("Stopped by you"); the next message carries on from there.
     const t = compat.taskOf(b.chat.split("/")[0])!;
-    const r = await task(["stop", t.ref], t.folder, t.machine);
-    let out: any = null;
-    try { out = JSON.parse(r.stdout); } catch {}
-    if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't stop." };
-    return { ok: true };
+    const error = failed(await task(["stop", t.ref], t.folder, t.machine), "It didn't stop.");
+    return error ? { ok: false, error } : { ok: true };
   }
   else if (b?.type === "stop" && typeof b.chat === "string") b = { ...b, addr: chat(b.chat) };
   else if (b?.type === "stop-job" && typeof b.chat === "string" && typeof b.job === "string") {
@@ -831,7 +838,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     if (!r || !b.job.startsWith("b:") || !(await r.stopJob(b.job.slice(2)))) throw new Error("It isn't running any more.");
     return { ok: true };
   }
-  else if ((b?.type === "close" || b?.type === "delete" || b?.type === "archive" || b?.type === "reopen" || b?.type === "follow-up" || b?.type === "task-resume" || b?.type === "schedule" || b?.type === "task-start" || b?.type === "task-move" || b?.type === "task-rename" || b?.type === "task-urgent" || b?.type === "task-handup-settled" || b?.type === "task-queue-checked" || b?.type === "task-decide" || b?.type === "task-review-more" || b?.type === "task-reviewer-retry" || b?.type === "task-override") && typeof b.chat === "string") {
+  else if ((b?.type === "close" || b?.type === "delete" || b?.type === "archive" || b?.type === "reopen" || b?.type === "follow-up" || b?.type === "task-resume" || b?.type === "schedule" || b?.type === "task-start" || b?.type === "task-move" || b?.type === "task-rename" || b?.type === "task-urgent" || b?.type === "task-handup-settled" || b?.type === "task-queue-checked" || b?.type === "task-decide" || b?.type === "task-land" || b?.type === "task-review-more" || b?.type === "task-reviewer-retry" || b?.type === "task-override") && typeof b.chat === "string") {
     // a task's row menu: its chat key is "<task>/worker" (or 2.1's "/Agent")
     const t = compat.taskOf(b.chat.split("/")[0]);
     if (!t) throw new Error("That task isn't here any more.");
@@ -1000,6 +1007,30 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       let out: any = null;
       try { out = JSON.parse(r.stdout); } catch {}
       if (r.code !== 0 || out?.error) return { ok: false, error: out?.error || r.stderr.trim().split("\n").pop() || "It didn't go through." };
+      return { ok: true };
+    }
+    // #883 (VISION promise 6): a landing decision whose Assistant isn't running, answered on its card by the person:
+    // straight to the task's wait as `answer --land <how>`, never drafted to the stopped Assistant. shepherdr-task runs
+    // with no terminal here, so it is the person's. The words go before the --folder and --json task() adds (as
+    // task-decide's), a leading dash spaced off so they are never read as an option (the answer keeps them trimmed)
+    case "task-land": {
+      const { ref, folder, machine } = taskOf(b);
+      const wait = str(b.wait, 80), how = str(b.how, 20);
+      if (!/^[0-9a-f]{6,32}$/.test(wait) || !Object.hasOwn(LAND_HOWS, how)) throw new Error("Not a choice this card offers.");
+      const words = str(b.words ?? "", 1500).trim();
+      if (LAND_HOWS[how] && !words) throw new Error(`Say ${LAND_HOWS[how]} first.`);
+      // up: the tasks its hand-up holds, when the wait was handed up before its Shepherdr stopped (the card's group)
+      const up = Array.isArray(b.up) ? b.up.filter((x: unknown): x is string => typeof x === "string" && !!x).slice(0, 50) : [];
+      const error = failed(await task(["answer", ref, "--wait", wait, "--land", how, ` ${words || "Merge"}`], folder, machine), "It didn't go through.");
+      // the same pick again after its answer was saved but its hand-up wasn't taken back: that cleanup is tried again
+      if (error && !(up.length && /answered already/i.test(error))) return { ok: false, error };
+      // taken back on every task the hand-up holds, only while it is that question (--wait: a newer one stays up)
+      const left: string[] = [];
+      for (const id of up) {
+        const h = compat.taskOf(id);
+        if (h && failed(await task(["alert", "--task", h.ref, "--settled", "--wait", wait], h.folder, h.machine).catch(() => null), "")) left.push(id);
+      }
+      if (left.length) return { ok: false, error: `Answered, but its hand-up is still up on ${left.join(", ")}: try again.` };
       return { ok: true };
     }
     // dmalis/shepherdr#730: an On hold task's card, One more review round: the person's own round (review-more), as

@@ -6,7 +6,7 @@
 // `?case=mainred` (dmalis/shepherdr#730): shop's main is red: SHOP-21 waits for it, SHOP-15 still in the merge queue.
 // `?case=gate` shows the filing gate's verdicts on Feedback rows (#235): being fixed, already open, fixed before, maybe.
 // `?case=post` gives the Feedback page a draft (File it…) and each step of a post after the yes (#94, slice 4).
-// `?case=handup` has Shepherdr's hand-up (with choices, one question over two tasks) and a wait past Ask me after (6b).
+// `?case=handup` has Shepherdr's hand-up (with choices, one question over two tasks) and a wait past Late after, late (6b, #883).
 // `?case=handupsent` (dmalis/shepherdr#731): the same, with a hand-up's answer that didn't go (its Retry) and one whose
 // hand-up was taken back before it was confirmed. DEMO_HANDUP_RACE=1: another device picks Hide them a moment before
 // any pick of the page, so the page's other pick says it lost and what won.
@@ -25,9 +25,12 @@
 // one overdue wait of each kind under them (dmalis/shepherdr#597, data.ts STALL_WAITS).
 // `?case=law` (dmalis/shepherdr#617): Shepherdr may add 2 rounds everywhere and none in shop; SHOP-21's review decision at
 // that cap is yours, with Shepherdr's recommendation, and SHOP-25's agent asks to turn its Final check off.
-// `?case=pins` has four questions waiting on you in #shop at once, one of each kind; `?case=pinstop` the same with #shop's
-// Shepherdr stopped (dmalis/shepherdr#592: the question tray over the box).
-// `?case=landing` (dmalis/shepherdr#799): SHOP-21's landing decision past its deadline, the person's card in #shop's tray.
+// `?case=pins` has three questions waiting on you in #shop at once, and SHOP-21's typed ask late with Shepherdr (#883);
+// `?case=pinstop` the same with #shop's Shepherdr stopped, so all four are yours, one of each kind (dmalis/shepherdr#592:
+// the question tray over the box).
+// `?case=landing` (dmalis/shepherdr#799): SHOP-21's landing decision with #shop's Shepherdr stopped, the person's card in
+// #shop's tray, answered straight on its wait (#883); `?case=landingup` the same, handed up first. `?case=late` (#883): SHOP-30's decision late with Shepherdr, a stall and not Needs you; `?case=latestop`
+// the same with #shop's Shepherdr stopped, so it is yours.
 // `?case=saves` (dmalis/shepherdr#599): the warnings line names a save of the person's settings the service couldn't
 // make, and when they were last saved.
 // `?case=slowfiles` makes Files answer after 4 s (loading); #notes' folder is empty and #blog's can't be read (UI 18).
@@ -59,7 +62,7 @@ let CASE = caseCookie(port), BUILD = `demo-build-${port}`
 const cookieOf = (req: Request, name: string) => new RegExp(`(?:^|;\\s*)${name}=(\\w+)`).exec(req.headers.get('cookie') ?? '')?.[1]
 /** the days a page can be opened on (?case=…, each its own snapshot in data.ts); any other case (fail, nopics,
  *  slowfiles) shows the normal day and changes only how the demo answers */
-const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'landing', 'insiders'] as const
+const MODES = ['normal', 'empty', 'down', 'more', 'long', 'one', 'five', 'post', 'ship', 'machines', 'handup', 'triage', 'drafts', 'cards', 'radar', 'asks', 'stalls', 'gate', 'law', 'pins', 'pinstop', 'saves', 'personask', 'handupsent', 'mainred', 'landing', 'landingup', 'insiders', 'late', 'latestop'] as const
 type Mode = (typeof MODES)[number]
 const modeOf = (c: string | undefined): Mode => ((MODES as readonly string[]).includes(c ?? '') ? (c as Mode) : 'normal')
 type Sock = { send(s: string): void; data: { mode: Mode; watch: string[]; app?: string; build?: string } }

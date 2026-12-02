@@ -12410,6 +12410,46 @@ class AcceptCommandNews(unittest.TestCase):
                 self.assertIn("its earlier question or wait has cleared", resumed[0])
 
 
+class LateWaitNudge(unittest.TestCase):
+    """#883: an Assistant's wait past its Late after nudges its Assistant once, through news_pass and its sends: on the
+    first look at a task list too (a wait already late when news first reads it), never again for the same wait, and
+    again for a new one. The wait record is as shepherdr-task kept it (its tracking held still)."""
+    setUp = AcceptCommandNews.setUp
+    V = {"status": "needs", "needs": "reply", "why": "Waiting for Shepherdr's decision"}
+
+    def told(self, passes=1):
+        import shepherdr_task.wait_record as wr
+        with self.mock.patch.object(self.news, "live_agents", return_value=[]), self.mock.patch.object(self.news, "task_agents", return_value=([], [])), \
+                self.mock.patch.object(self.news, "view", lambda s, t, live=None, helpers=(): dict(self.V)), \
+                self.mock.patch.object(wr, "track", lambda *a, **k: (False, None)):
+            for _ in range(passes):
+                self.news.news_pass({})
+        return [line for _, text in self.sent for line in text.split("\n") if 'event="stalled"' in line]
+
+    def wait(self, wid, deadline, gen=1):
+        return {"id": wid, "gen": gen, "kind": "reply", "first": 1, "deadline": deadline, "why": "Merge?", "mark": "reply:x"}
+
+    def test_already_late_on_the_first_look_is_told_once(self):
+        self.task.update(state="running", merged=False, wait=self.wait("a1b2c3d4e5f60718", 2))
+        told = self.told(3)
+        self.assertEqual(len(told), 1)
+        self.assertIn("is late: its wait is past its Late after time", told[0])
+
+    def test_late_later_is_told_once_per_wait(self):
+        from shepherdr_task.base import now
+        self.task.update(state="running", merged=False, wait=self.wait("a1b2c3d4e5f60718", now() + 3_600_000))
+        self.assertEqual(self.told(2), [])
+        self.task["wait"]["deadline"] = 2
+        self.assertEqual(len(self.told(2)), 1)
+        # a new question (a new wait) late too: told again
+        self.task["wait"] = self.wait("0f1e2d3c4b5a6978", 3, gen=2)
+        self.assertEqual(len(self.told(2)), 2)
+        # handed up, it is the person's: no nudge for it
+        self.sent.clear()
+        self.task["wait"] = {**self.wait("1111222233334444", 3, gen=3), "up": {"at": 4, "what": "Merge?", "lead": "1111222233334444"}}
+        self.assertEqual(self.told(2), [])
+
+
 class WaitChangesHands(unittest.TestCase):
     """dmalis/shepherdr#114: a wait its Assistant handles, then a prompt only the person may answer, then a stop: each is
     told (its status reads Needs you all along), so the chat's newest row never keeps an older wait's words."""
@@ -26854,10 +26894,10 @@ class MachineAlert(unittest.TestCase):
 
 
 class AssistantWaitWords(unittest.TestCase):
-    """dmalis/shepherdr#799: a wait that is its Assistant's (not handed up, before its deadline, its Assistant running)
-    reads as the Assistant's in show and list, never "Needs you" or "needs the person"; a handed-up one, one past its
-    deadline, or one with no Assistant running reads as the person's, as before. TypedAsks' real task list on disk; hc
-    and the space's Assistant are faked."""
+    """dmalis/shepherdr#799: a wait that is its Assistant's (not handed up, its Assistant running) reads as the
+    Assistant's in show and list, never "Needs you" or "needs the person"; a handed-up one, or one with no Assistant
+    running, reads as the person's, as before. #883: past its deadline it stays the Assistant's, said late. TypedAsks'
+    real task list on disk; hc and the space's Assistant are faked."""
     run_cmd, add, task = Scheduled.run_cmd, Scheduled.add, Scheduled.task
     edit, caller_now, ask, store_key = TypedAsks.edit, TypedAsks.caller_now, TypedAsks.ask, TypedAsks.store_key
 
@@ -26908,11 +26948,43 @@ class AssistantWaitWords(unittest.TestCase):
         self.assertIn("needs the person: Merge it, or one targeted fix?", self.shown())
         self.assertIn("Needs you", self.listed())
 
-    def test_past_its_deadline_or_with_no_assistant_it_is_the_persons(self):
+    def test_past_its_deadline_it_stays_the_assistants_said_late(self):
+        """#883: Late after makes a wait late, a stall, never the person's"""
         t = self.task(self.ref)
         self.edit(wait={**t["wait"], "deadline": 1})
-        self.assertIn("needs the person", self.shown())
-        self.edit(wait=t["wait"])
+        show, lst = self.shown(), self.listed()
+        self.assertIn("the Assistant is on it, late: Merge it, or one targeted fix?", show)
+        for text in (show, lst):
+            self.assertNotIn("needs the person", text)
+            self.assertNotIn("Needs you", text)
+            self.assertIn("With Shepherdr · late", text)
+        got = self.run_cmd(self.commands.cmd_show, id=self.ref, evidence=False)
+        self.assertEqual((got["status_text"], got["owner"], got["late"]), ("With Shepherdr · late", "assistant", True))
+
+    def news_now(self):
+        """what the news pass reads of the task now (news_state: its view, event and stall)"""
+        import shepherdr_task.news as news
+        with self.mock.patch.object(news, "view", self.commands.view):
+            with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+                return news.news_state(s, s.find(self.ref), [])
+
+    def test_late_it_nudges_its_assistant_once_per_wait(self):
+        """#883: past its Late after its Assistant is nudged: one stall line on the news path (the same mark is told
+        once), never the person. On time, or handed up, no nudge."""
+        import shepherdr_task.news as news
+        t = self.task(self.ref)
+        self.assertEqual(self.news_now()[1:], ("waiting", None))
+        self.edit(wait={**t["wait"], "deadline": 1})
+        _, event, stall = self.news_now()
+        self.assertEqual(event, "waiting")
+        self.assertEqual(stall, (f"late-wait:{t['wait']['id']}:{t['wait'].get('gen', 1)}", news.LATE_WAIT))
+        self.assertIn("hand it up with shepherdr-task alert", stall[1])
+        self.edit(wait={**t["wait"], "deadline": 1, "up": {"at": 2, "what": "Merge it?", "lead": t["wait"]["id"]}})
+        self.assertIsNone(self.news_now()[2])
+
+    def test_with_no_assistant_running_it_is_the_persons(self):
+        t = self.task(self.ref)
+        self.edit(wait={**t["wait"], "deadline": 1})
         self.running = False
         self.assertIn("needs the person", self.shown())
         self.assertIn("Needs you", self.listed())

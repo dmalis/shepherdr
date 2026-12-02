@@ -80,6 +80,10 @@ the four says what settles it instead.
    - Turned down: one line per message, so one question makes three or more lines.
 4. **Clocks. Decided 2026-12-01 (walkthrough 5): only Ask me after acts.** It hands a question the Assistant hasn't
    settled up to the developer, and its deadline is shown on the item from the first second.
+   - **Changed 2026-12-02 (#883):** "needs me means needs me personally as a human … only when you can't handle it,
+     then it needs me." Late after (was Ask me after) only makes the question late: a stall under its task and in the
+     stall view, with since when and its cause, and its Assistant is nudged once. It reaches the developer only when
+     the Assistant hands it up, or when the Assistant isn't running (that need says so).
    - Every other limit only shows. An agent that works with no sign of progress, or a message not yet confirmed,
      for longer than its limit is shown as stalled, with since when and its cause or "cause unknown" (promise 1).
      Such a limit never drops, sends or closes anything.
@@ -885,7 +889,8 @@ technology. It is one rule and one small store.
   wake-file nap stays as the local wake.
 - **The sweep also reads the clock, for display only** ([G7](#g7-never-stuck-unseen)): blocks, exits and
   disconnects show on their first signal; silence gets an age and, past its limit, "cause unknown". A limit never
-  resends, closes or stops anything. Ask me after stays the one clock that decides.
+  resends, closes or stops anything. Late after (was Ask me after) only marks a question late and nudges its
+  Assistant once (decision 4, changed by #883); no clock moves a question to the developer.
 
 ### What polls today, and what wakes it after
 
@@ -916,7 +921,7 @@ baseline shows a delay a person would feel.
 | A screen read for a prompt | Targeted and bounded, on an output change, never on a timer alone | Only for a harness that can't report the prompt. A screen read never authorizes typing ([G9](#g9-the-developers-protections-hold-at-every-send)) |
 | Thumbnails, the microphone level | Only while their view or session is open | Sampling a live picture or sound is the feature |
 | Heartbeats and reconnect backoff | herdr-core's 15 s; the page's link ping (`web/src/link.ts`) | Only a heartbeat can tell a silent link from a quiet one. It feeds a shown state and decides nothing |
-| Deadlines | One timer at the deadline: schedules, snoozes, an age on screen, Ask me after | Time itself is the event |
+| Deadlines | One timer at the deadline: schedules, snoozes, an age on screen, Late after | Time itself is the event |
 
 ### The page: the WebSocket stays
 
@@ -1231,10 +1236,10 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
   from that moment (promise 8):
   - The developer may always settle a question.
   - The Assistant may too, unless Who decides, as it is now, leaves that question to the developer alone.
-  - Moving up changes who is shown it, never who may settle it. A question moved up by Ask me after, by the
-    Assistant's own hand-up, or because no Assistant was running is the developer's to see, and still the
+  - Moving up changes who is shown it, never who may settle it. A question moved up by the Assistant's own
+    hand-up, or because no Assistant was running, is the developer's to see, and still the
     Assistant's to settle while Who decides lets it. One the switches reserve can't be settled by the Assistant at
-    any level.
+    any level. Late after never moves a question up: it only makes it late (decision 4, changed by #883).
   - `settle` takes the caller from the caller check (#750) and refuses anyone `may_settle` says no to, naming who
     may settle it.
 - **`settle` needs no live recipient.** The answer is a row. An agent that is resting, starting or gone gets it when
@@ -1266,7 +1271,7 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
   - the hand-up closes and its need is cleared.
   - After a crash all of it is there or none of it is.
 - **When the Assistant settles one of its questions first** (it may only while `may_settle` says yes for that question:
-  the hand-up came from Ask me after, from the Assistant itself, or from no Assistant running, and Who decides still
+  the hand-up came from the Assistant itself or from no Assistant running, and Who decides still
   lets it; on a question the switches reserve, then or since, its `settle` is refused, and so is taking that hand-up
   back):
   - That question closes with the Assistant's answer and leaves the card. The card says so: "Fix login was answered
@@ -1338,9 +1343,11 @@ Three layers, the practice of every at-least-once system ([Industry practice](#i
   run since 14:02"), or "cause unknown" (promise 1). A reviewer that has been silent for an hour reads "Working, no
   progress since 14:02 · cause unknown", never plain Working.
 - **A limit decides nothing.** It never drops, closes, moves or sends a message, never starts an agent's turn, and
-  never stops an agent (decision 4: only Ask me after acts). It raises one stall, as a need with the agent or the
+  never stops an agent (decision 4: Late after only marks a question late and nudges its Assistant once). It raises one stall, as a need with the agent or the
   message as its subject, shown on screen at once. It is display-only: no message is queued for any agent, not even
-  for its next turn. That is how it differs from today's 6, 12 and 24 hour limits, which drop a message
+  for its next turn. The one exception is Late after on a question the Assistant decides (#883): past it, the
+  Assistant that holds the question gets one news line saying it is late, once per question, so it can settle it or
+  hand it up. That line moves, closes and decides nothing either. That is how it differs from today's 6, 12 and 24 hour limits, which drop a message
   (decision 4).
 - **The limits, read from one place:** the kinds file's `stall_limits` (slice 1: every agent state, mark and held
   cause, a number of minutes or an explicit none), read by Python and
@@ -1734,7 +1741,7 @@ Primary sources, read for this spec. Where a page could not be read, it says so 
 | Store the message in the same transaction as the change; a relay sends it later; it may send more than once, so consumers must be idempotent | Transactional outbox, microservices.io/patterns/data/transactional-outbox.html | G1, G6 |
 | The client makes the key before the first try; the same key returns the first result; the same key with other content is an error; "a network timeout means no confirmation, not no write" | Stripe's idempotent requests (docs.stripe.com/api/idempotent_requests); the IETF's Idempotency-Key draft (datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header, an Internet-Draft, not a standard); NATS JetStream publishing (docs.nats.io) | The id, the print, `unknown` as its own state |
 | Deliver at least once; the receiver acknowledges; a message not acknowledged comes back; one that keeps failing is set aside where someone sees it | Amazon SQS standard queues and dead-letter queues (docs.aws.amazon.com); NATS JetStream acknowledgements: ack, nak, term, in progress | The marks; `failed` as a shown state and never a silent drop. We take evidence instead of an ack an agent would have to remember |
-| An alert keyed so that the same thing raised again updates the open one; acknowledging stops further notifications; unacknowledged ones escalate after a set time | PagerDuty's events and escalation policies (docs.pagerduty.com) | Natural-key ids; one alert per need; Ask me after as the one escalation clock |
+| An alert keyed so that the same thing raised again updates the open one; acknowledging stops further notifications; unacknowledged ones escalate after a set time | PagerDuty's events and escalation policies (docs.pagerduty.com) | Natural-key ids; one alert per need; escalation only by the Assistant's hand-up or no Assistant running (#883: Late after marks late, never escalates) |
 | A task's states include "input required" and "auth required" as their own interrupted states; messages carry an id made by the sender; outputs are artifacts, not messages; the first event of a subscription is the current state | Google's A2A protocol, v1.0 (a2a-protocol.org/latest/specification) | `asking` with its kind; the review result and the hand-in as records; snapshot first |
 | A typed request for the human's input with accept, decline and cancel; a dropped stream resumes from the last event id; a disconnect is not a cancel | Model Context Protocol, 2025-06-18 and 2025-11-25 (modelcontextprotocol.io/specification) | Every `wants: answer` kind has a closed set of ways to close, "no answer needed" among them |
 | Notify by who it is for: direct messages and mentions alert, the rest is there to read; each notification says why you got it; done removes it | Slack's notification guides (slack.com/help), GitHub's notifications docs (docs.github.com), Linear's inbox docs (linear.app/docs) | The developer's messages alert; agents' messages are lines. The card says why it is theirs |
@@ -2254,7 +2261,7 @@ deep-modules.md cites this file's slices by number; each slice's task is in brac
 | 5 | **The send gate and the marks.** (E) One adapter on `terminal.send`; Delivered only on evidence; applied once | A send to an agent whose own menu is open is `held` and types nothing. A prompt that opens between the status read and the send: herdr-core refuses, nothing is typed, the mark is `held`. A program not proven to report its prompts: `held`, "not safe to type there", nothing typed. Nothing is typed into a starting agent. A send that herdr-core accepted but the agent never started stays Not yet confirmed. Evidence 1 to 3 each turn it Delivered. A send whose answer was lost, then an unrelated turn: the mark stays Not yet confirmed, and the message goes again once the log shows the agent never had it. A crash after the recipient acted: with the id in its log nothing is sent again; with the log unreadable, the same command with the same `--re` changes nothing the second time. A log rotated, cut, replaced by a new session or read only in part after the try, without the id: nothing is typed again on its own, and the mark stays Not yet confirmed. A `chat` whose send answer was lost, with a complete log that holds no id: never typed again on its own; it shows Not yet confirmed with Send again. Two tries, the first landed and the second's answer lost: a log read only from the second try's position proves nothing, and nothing is typed again. Two `add`s with two titles and one `--re` make two tasks; running both again, in either order, makes none more and returns the first results. After a resend, an `add` with a reworded title is refused with the list of what the message already made, and makes a task only with `--op new`. `start` of one task twice with one `--re` starts it once. Two `add`s with one title in one pass make two only with `--op new` on the second |
 | 6 | **One envelope, whole words.** (E) Every non-developer message carries the envelope; limits refuse before sending | An Assistant's plain reply never closes a question. A body over a limit is refused with the limit and its length; none is cut |
 | 7 | **Conversations and `settle`.** (F) Closing once; the need raised and cleared in the same write; several open at once; `wait-for` by id; the ids other modules own | Two different answers at once: one wins, the other is refused with what won. A crash mid-`settle`: all of it or none. A later wait doesn't hide an open question. "No answer needed" closes and clears the need. A `settle` by someone who may not settle that need now is refused. Two reviewers in one round with different verdicts: two results, both recorded and delivered. An approval for an old head or an old base is refused after either changes. With a stub `carries` saying yes, after an approval: a head change keeps the decision id, asks the developer nothing, and records a carried approval for the new pair that names the old one; the gate lands the new pair on it, and the old approval alone lands nothing. With `carries` yes before any answer: the open card moves to the new pair in one write, a tap on the old pair is refused, a tap on the new one lands it, and nothing is carried. Saying no: a new decision id and `landing`, the old one closed as moved on |
-| 8 | **One answer to everyone.** (H) Hand-ups over several tasks; the reviewer; the Assistant | One answer to a hand-up of three tasks: three marks, the same words, one write. One recipient away: two Delivered, one Not yet confirmed with its cause and since when. The developer answers the hand-up while the Assistant answers one of its three: each question closes once, two hold the developer's answer, one holds the Assistant's, and the line says both. On a hand-up the switches reserve for the developer, the Assistant's `settle` of one question and its taking the hand-up back are both refused, and nothing closes. A hand-up made by Ask me after, then Who decides changed to leave that question to the developer: the Assistant's `settle` that was allowed before is now refused, and the card's line for that task changes in the same write. A crash in that write: all of it or none. With no Assistant running, the answer reaches each asker. After 50 later messages the open card is still at the top of the chat and on each covered task's page, and both lose its need in one write; the answered card then stays in both until each asker has the answer |
+| 8 | **One answer to everyone.** (H) Hand-ups over several tasks; the reviewer; the Assistant | One answer to a hand-up of three tasks: three marks, the same words, one write. One recipient away: two Delivered, one Not yet confirmed with its cause and since when. The developer answers the hand-up while the Assistant answers one of its three: each question closes once, two hold the developer's answer, one holds the Assistant's, and the line says both. On a hand-up the switches reserve for the developer, the Assistant's `settle` of one question and its taking the hand-up back are both refused, and nothing closes. A hand-up made by the Assistant, then Who decides changed to leave that question to the developer: the Assistant's `settle` that was allowed before is now refused, and the card's line for that task changes in the same write. A crash in that write: all of it or none. With no Assistant running, the answer reaches each asker. After 50 later messages the open card is still at the top of the chat and on each covered task's page, and both lose its need in one write; the answered card then stays in both until each asker has the answer |
 | 9 | **Held messages go on events.** (I) The tick becomes the sweep; silence has a limit that only shows | A message held for a working agent goes within one event of its rest, with the tick turned off in the test. A send the sweep had to start is counted. A reviewer that stays working, with heartbeats and no sign of progress, shows stalled with "cause unknown" once its limit passes; it raises one need for its Assistant, and crossing the limit sends no message to any agent, queues none for a next turn and starts no turn (a resting Assistant stays resting). A mark Not yet confirmed past its limit shows stalled. On a fake clock, for each row of G7's limits table: one minute under the limit shows no stall, one past shows one, with its cause; an agent starting for longer than its limit shows stalled; a mark held on one cause past that cause's limit does, and a new cause starts its count again. A worker running a silent test for 40 minutes, within its command's own limit, shows "Running <command> since <time>" and no stall; past that limit it shows one. In all of them, nothing is dropped, closed or sent again by the limit, and no turn starts |
 | 10 | **The page.** (M) The quiet line per conversation, the marks, the tap drawn at once and rolled back when refused | Demo shots at 390 px and desktop, light and dark, by named click paths: tap, Sending, marks, fold; a refused tap rolls back; an amber line with Send again. Sending is in the button's own place and nothing else on the page moves; after the fold the scroll position is the same and focus is on the folded line; a line with one recipient Not yet confirmed and one Delivered is amber and names which. A question to the Assistant draws no card and no red dot. An Assistant's `reply` that says "up to you", with no `hand-up`, draws no Needs you row and no red dot. A tap on a Needs you row whose chat is already open scrolls to the asking message and highlights it |
 | 11 | **The service's sends move on.** (M) The developer's chat, held and sent lines through the TypeScript twin | #657's reproductions (a reload mid-send, two tabs, a lost answer) pass through `deliver` and `state` |

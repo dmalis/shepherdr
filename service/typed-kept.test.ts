@@ -1,27 +1,29 @@
 // dmalis/shepherdr#592: a typed ask hidden under a later wait stays the person's question while its machine can't be
 // read, for a page opened during the outage too (nothing shown before): the service's own Needs you projection
 // (attend) and keepTyped, as main.ts runs them on every snapshot, then the tray's selector. Made-up data.
+// #883: a typed ask is the person's only while no Shepherdr runs in its space: its Late after passing never makes it
+// theirs (it is late, Shepherdr's still).
 import { expect, test } from "bun:test";
 import { attend } from "./attention.ts";
-import { keepTyped, nextTyped } from "./typed-kept.ts";
+import { keepTyped } from "./typed-kept.ts";
 import { typedAskOf } from "./typed-ask.ts";
-import { openQuestions } from "../web/shared/open-questions.ts";
+import { allQuestions, openQuestions } from "../web/shared/open-questions.ts";
 
 const NOW = 1_800_000_000_000, min = 60_000;
-const SHOP = "p:box:shop";
+const SHOP = "p:box:shop", DOCS = "p:box:docs";
 const place = (id: string, x: any = {}) => ({ id, name: id.split(":").pop(), machine: "box", level: 0, status: "idle", chat: id, shepherdr: "running", ...x });
 /** the worker's ask (asks.py cmd_ask), then a later checks wait holding the task's wait record (the ask hidden) */
-const task = (id: string, ask: any) => ({ id, name: `Task ${id}`, place: SHOP, status: "need", state: "need", on: "vm", created: "", age: "", at: NOW - 30 * min,
+const task = (id: string, at: string, ask: any) => ({ id, name: `Task ${id}`, place: at, status: "need", state: "need", on: "vm", created: "", age: "", at: NOW - 30 * min,
   agent: { chat: `${id}/worker`, role: "worker", cli: "claude", status: "need", running: true, age: "", note: "" },
   wait: { id: `checks-${id}`, gen: 2, kind: "attention", first: NOW - 2 * min, deadline: NOW + 30 * min }, typedAsk: typedAskOf(ask, true) });
 const snapAt = (vm: "idle" | "off"): any => ({ name: "", host: "box", user: "", demo: false, everything: "p:box:root",
   machines: [{ id: "m:box", machine: "box", name: "box", status: "idle", here: true }, { id: "m:vm", machine: "vm", name: "vm", status: vm, ...(vm === "off" ? { unreachableSince: "14:02" } : {}) }],
-  places: [place("p:box:root", { home: true }), place(SHOP)],
+  // shop's Shepherdr is stopped: its asks are the person's; docs' runs: its asks stay its own, late or not
+  places: [place("p:box:root", { home: true }), place(SHOP, { shepherdr: "stopped" }), place(DOCS)],
   tasks: [
-    // its Ask me after passed before the link dropped: the person's
-    task("SHOP-8", { id: "w8", q: "Keep the old sizes?", choices: ["Keep", "Drop"], at: NOW - 20 * min, first: NOW - 20 * min, deadline: NOW - 5 * min, hidden: true }),
-    // its Ask me after passes only while the machine is away
-    task("SHOP-9", { id: "w9", q: "Rename the flag?", at: NOW - 4 * min, first: NOW - 4 * min, deadline: NOW + 2 * min, hidden: true }),
+    task("SHOP-8", SHOP, { id: "w8", q: "Keep the old sizes?", choices: ["Keep", "Drop"], at: NOW - 20 * min, first: NOW - 20 * min, deadline: NOW - 5 * min, hidden: true }),
+    // its Late after passes while the machine is away
+    task("DOCS-9", DOCS, { id: "w9", q: "Rename the flag?", at: NOW - 4 * min, first: NOW - 4 * min, deadline: NOW + 2 * min, hidden: true }),
   ],
   needs: [], automations: {}, artifacts: [], asks: {}, settings: [] });
 
@@ -36,33 +38,23 @@ test("a hidden typed ask that was the person's stays a row in a page opened duri
   const actions = new Map(), asks = new Map<string, boolean>();
   const live = serve(snapAt("idle"), NOW, actions, asks);
   expect(openQuestions(live, { place: SHOP }, NOW).map((q) => q.id)).toEqual(["typed:w8"]);
-  // the link drops; later a fresh tab (it showed nothing) opens, past SHOP-9's Ask me after too
+  // the link drops; later a fresh tab (it showed nothing) opens, past DOCS-9's Late after too
   const away = serve(snapAt("off"), NOW + 10 * min, actions, asks);
-  expect(openQuestions(away, { place: SHOP }, NOW + 10 * min)).toMatchObject([{ id: "typed:w8", stale: "vm" }]);
+  expect(allQuestions(away, NOW + 10 * min)).toMatchObject([{ id: "typed:w8", stale: "vm" }]);
   expect(openQuestions(away, { task: "SHOP-8" }, NOW + 10 * min).map((q) => q.id)).toEqual(["typed:w8"]);
-  expect(openQuestions(away, { task: "SHOP-9" }, NOW + 10 * min)).toEqual([]);
-  // back: read live again, SHOP-9's passed deadline counts now
+  expect(openQuestions(away, { task: "DOCS-9" }, NOW + 10 * min)).toEqual([]);
+  // back: read live again, DOCS-9 is late, and still its Shepherdr's (#883)
   const back = serve(snapAt("idle"), NOW + 11 * min, actions, asks);
-  expect(openQuestions(back, { place: SHOP }, NOW + 11 * min).map((q) => q.id)).toEqual(["typed:w8", "typed:w9"]);
+  expect(allQuestions(back, NOW + 11 * min).map((q) => q.id)).toEqual(["typed:w8"]);
 });
 
-test("a row is shown only by the service's read, so one shown is one kept: its deadline is read when it passes", () => {
+test("a late typed ask is never the person's while its Shepherdr runs (#883); its Shepherdr stopping makes it theirs", () => {
   const actions = new Map(), asks = new Map<string, boolean>();
-  // read a moment before SHOP-9's Ask me after (NOW + 2 min)
-  const before = serve(snapAt("idle"), NOW + 1 * min, actions, asks);
-  // the page renders that read after the deadline: no row yet (the page's clock makes none), so none can vanish later
-  expect(openQuestions(before, { task: "SHOP-9" }, NOW + 3 * min)).toEqual([]);
-  // the service wakes at the deadline (wakeForTyped) and reads it again: the person's now
-  expect(nextTyped(before, NOW + 1 * min)).toEqual({ at: NOW + 2 * min, machines: ["vm"] });
-  const due = serve(snapAt("idle"), NOW + 2 * min + 250, actions, asks);
-  expect(nextTyped(due, NOW + 2 * min + 250)).toBeUndefined();
-  expect(openQuestions(due, { task: "SHOP-9" }, NOW + 3 * min).map((q) => q.id)).toEqual(["typed:w9"]);
-  // then the link drops: the row stays, saying so
-  const away = serve(snapAt("off"), NOW + 4 * min, actions, asks);
-  expect(openQuestions(away, { task: "SHOP-9" }, NOW + 4 * min)).toMatchObject([{ id: "typed:w9", stale: "vm" }]);
-  // no wake for a machine that can't be read: its deadline is read once it is back
-  const fresh = new Map(), none = new Map<string, boolean>();
-  expect(nextTyped(serve(snapAt("off"), NOW, fresh, none), NOW)).toBeUndefined();
+  const late = serve(snapAt("idle"), NOW + 30 * min, actions, asks);
+  expect(openQuestions(late, { task: "DOCS-9" }, NOW + 30 * min)).toEqual([]);
+  const stopped = snapAt("idle");
+  stopped.places[2].shepherdr = "stopped";
+  expect(openQuestions(serve(stopped, NOW + 31 * min, actions, asks), { task: "DOCS-9" }, NOW + 31 * min).map((q) => q.id)).toEqual(["typed:w9"]);
 });
 
 test("an ask answered or gone is forgotten; its machine's stamp never outlives a live read that says otherwise", () => {

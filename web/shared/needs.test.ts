@@ -7,7 +7,8 @@ import { HOLDS, SOURCES, needsOf, needsYou, rule, tasksNeedingYou, type Hold, ty
 import { FIXES, compareWithToday } from './needs-compare.ts'
 import { plainAskOf } from './plain-ask.ts'
 import { attentionOf, taskAlerts, withActions } from './attention.ts'
-import { needsCount, nowGroups } from './view.ts'
+import { needsCount, nowGroups, statusWord, taskLine } from './view.ts'
+import { openQuestions } from './open-questions.ts'
 import { snapshot as demoDay } from '../demo/data.ts'
 import type { Need, Place, Snapshot, Task, WaitRecord } from './types.ts'
 
@@ -32,10 +33,9 @@ describe('the rule: one table, settings to owner and level', () => {
     ['a settings change only they may approve', { source: 'override' }, 1],
     ...(['vision', 'ask-first', 'merge-accept', 'proof', 'on-hold', 'review-refused', 'review-skipped', 'review-without'] as Hold[])
       .map((hold): [string, RuleFacts, 1] => [`a ${hold} hold`, { source: 'hold', hold }, 1]),
-    // row 2: handed up, Ask me after passed, no Assistant, or nobody says whose
+    // row 2: handed up, no Assistant, or nobody says whose (a deadline passing is none: #883)
     ['a wait the Assistant handles', { source: 'wait' }, 4],
     ['a wait the Assistant handed up', { source: 'hand-up', up: 'asked' }, 2],
-    ['a wait past its Ask me after', { source: 'wait', up: 'deadline' }, 2],
     ['a wait with no Assistant running', { source: 'wait', up: 'no-shepherdr' }, 2],
     ['a wait no source says whose', { source: 'wait', up: 'unclaimed' }, 2],
     ["the Assistant's own question card", { source: 'ask', up: 'asked' }, 2],
@@ -49,7 +49,7 @@ describe('the rule: one table, settings to owner and level', () => {
     ['a red main', { source: 'hold', hold: 'main-red' }, 4],
     ['a moved base', { source: 'hold', hold: 'base-moved' }, 4],
     ['the launch gate', { source: 'hold', hold: 'launch' }, 4],
-    ['a red main past its Ask me after', { source: 'hold', hold: 'main-red', up: 'deadline' }, 2],
+    ['a red main the Assistant handed up', { source: 'hold', hold: 'main-red', up: 'asked' }, 2],
     ['a held reviewer while its task works', { source: 'review' }, 4],
     // Ban risk follows its switch
     ['ban risk at Ask me', { source: 'hold', hold: 'ban-risk', banRisk: 'ask' }, 1],
@@ -111,11 +111,12 @@ describe("needsOf: today's state, one record each", () => {
     expect(needsOf(s, {}, NOW).map((n) => [n.task, n.hold, n.level])).toEqual([['A', 'on-hold', 2], ['B', 'vision', 2]])
   })
 
-  test("today's wait cases hold: a statement never escalates, a taken-back hand-up is quiet, a landing record is quiet a moment", () => {
+  test("today's wait cases hold: a statement is never late, a late wait stays quiet (#883), a taken-back hand-up is quiet, a landing record is quiet a moment", () => {
     const past = T0 + 3_600_001
     const one = (t: Task, now = NOW) => needsOf(snapOf({ tasks: [t], needs: [inferred(t.id)] }), {}, now)[0]!
-    expect(one(task('A', { status: 'need', wait: wait('w', { statement: true }) }), past).level).toBe(1)
-    expect(one(task('A', { status: 'need', wait: wait('w') }), past)).toMatchObject({ level: 2, up: 'deadline' })
+    expect(one(task('A', { status: 'need', wait: wait('w', { statement: true }) }), past)).toMatchObject({ level: 1 })
+    expect(one(task('A', { status: 'need', wait: wait('w', { statement: true }) }), past).late).toBeUndefined()
+    expect(one(task('A', { status: 'need', wait: wait('w') }), past)).toMatchObject({ level: 1, owner: 'assistant', late: true })
     expect(one(task('A', { status: 'need', wait: wait('w', { up: { at: T0, what: 'Which DB?', lead: 'w', settled: T0 + 5 } }) })).level).toBe(1)
     expect(one(task('A', { status: 'need', wait: wait('w', { up: { at: T0, what: 'Which DB?', lead: 'w' } }) }))).toMatchObject({ source: 'hand-up', level: 2, up: 'asked' })
     expect(one(task('A', { status: 'need', waitPending: NOW - 1000 })).level).toBe(1)
@@ -138,6 +139,100 @@ describe("needsOf: today's state, one record each", () => {
     const s = snapOf({ places: [place(), place({ id: 'docs', chat: 'docs/assistant' })], tasks: [task('A', { status: 'ready' }), task('B', { status: 'ready', place: 'docs' })] })
     expect(needsOf(s, { place: 'docs' }, NOW).map((n) => n.task)).toEqual(['B'])
     expect(needsOf(s, { task: 'A' }, NOW).map((n) => n.task)).toEqual(['A'])
+  })
+})
+
+describe("Needs you holds only what is the developer's (#883)", () => {
+  // the developer's words: "needs me means needs me personally as a human. And if something is waiting on Shepherdr
+  // decision, then it doesn't need me per se … only when you can't handle it, then it needs me."
+  const MIN = 60_000
+  const LATE = T0 + 2 * 3_600_000
+  // a worker waiting on its Assistant's landing decision, its Late after (5 minutes) long passed
+  const deciding = (o: Partial<Task> = {}) => task('A', { status: 'need', needsAt: T0, report: { msg: "Waiting for Shepherdr's decision" } as Task['report'], wait: wait('w1', { deadline: T0 + 5 * MIN }), ...o })
+  const day = (s: Snapshot) => withActions(s, attentionOf({ ...s, attention: undefined }, LATE))
+  const row = (s: Snapshot) => day(s).tasks.find((t) => t.id === 'A')!
+
+  test("a late Assistant decision isn't counted: it shows as a stall under its task, since when and its cause", () => {
+    const s = snapOf({ tasks: [deciding()], needs: [inferred('A')] })
+    expect(needsYou(s, {}, LATE)).toEqual([])
+    expect(needsOf(s, {}, LATE).map((n) => [n.id, n.source, n.level, n.owner, n.late])).toEqual([['wait:w1', 'wait', 1, 'assistant', true]])
+    // the sidebar's count, the Tasks button's and the badge's: nothing
+    expect(needsCount(day(s), 'shop')).toBe(0)
+    expect(needsCount(day(s))).toBe(0)
+    // its row is not under Needs you, and says whom it waits for and since when
+    expect(nowGroups(day(s).tasks).find((g) => g.name === 'Needs you')!.tasks).toEqual([])
+    expect(taskLine(row(s))).toMatch(/^Waiting for Shepherdr since \S.*\d:\d\d$/)
+    expect(statusWord(row(s))).toMatchObject({ tone: 'warn' })
+    expect(statusWord(row(s)).word).toMatch(/^Waiting for Shepherdr since /)
+    // a cause of its own words stays on the row after it
+    const checks = snapOf({ tasks: [deciding({ report: { msg: 'Checks failed on lint' } as Task['report'] })], needs: [inferred('A')] })
+    expect(taskLine(row(checks))).toMatch(/^Waiting for Shepherdr since .+ · Checks failed on lint$/)
+    // before its Late after it is the Assistant's too, and not late
+    expect(needsOf(s, {}, T0 + MIN)[0]).toMatchObject({ level: 1, owner: 'assistant' })
+    expect(needsOf(s, {}, T0 + MIN)[0]!.late).toBeUndefined()
+  })
+
+  test('a wait the Assistant handed up (shepherdr-task alert) is a need, counted, late or not', () => {
+    const up = { at: T0 + MIN, what: 'Merge Doc links?', lead: 'w1' }
+    const s = snapOf({ tasks: [deciding({ wait: wait('w1', { deadline: T0 + 5 * MIN, up }) })], needs: [inferred('A')] })
+    expect(needsYou(s, {}, LATE).map((n) => [n.id, n.source, n.up, n.why])).toEqual([['wait:w1', 'hand-up', 'asked', 'Merge Doc links?']])
+    expect(needsCount(day(s), 'shop')).toBe(1)
+    expect(nowGroups(day(s).tasks).find((g) => g.name === 'Needs you')!.tasks.map((t) => t.id)).toEqual(['A'])
+    // an agent's own alert about its task reaches the person too
+    const alerted = snapOf({ tasks: [task('B', { status: 'work' })], alerts: [{ id: 'al1', task: 'B', title: 'B · Needs a sign-in code', what: 'Needs a sign-in code', at: LATE - MIN, notify: true }] as Snapshot['alerts'] })
+    expect(needsYou(alerted, {}, LATE).map((n) => [n.source, n.task])).toEqual([['alert', 'B']])
+    expect(needsCount(withActions(alerted, attentionOf(alerted, LATE)), 'shop')).toBe(1)
+  })
+
+  test("a trust prompt is the developer's at once, counted", () => {
+    const trust = { id: 't1', chat: 'A/worker', place: 'shop', task: 'A', at: T0, question: { id: 't1', title: 'Trust this folder?', kind: 'Question', to: 'A/worker', choices: [], trust: { cli: 'claude', waits: 'its start', allows: 'reading files' } } } as unknown as Need
+    const s = snapOf({ tasks: [task('A', { status: 'need' })], needs: [trust] })
+    expect(needsYou(s, {}, LATE).map((n) => [n.id, n.source, n.row])).toEqual([['need:A/worker:t1', 'prompt', 1]])
+    expect(needsCount(day(s), 'shop')).toBe(1)
+  })
+
+  test('with its Assistant not running, the late wait is a need that says so', () => {
+    const s = snapOf({ places: [place({ shepherdr: 'stopped' })], tasks: [deciding()], needs: [inferred('A')] })
+    const [n] = needsYou(s, {}, LATE)
+    expect([n!.id, n!.up, n!.level]).toEqual(['wait:w1', 'no-shepherdr', 2])
+    expect(n!.why).toBe("Shepherdr isn't running · Waiting for Shepherdr's decision")
+    expect(needsCount(day(s), 'shop')).toBe(1)
+    expect(taskLine(row(s))).toBe("Shepherdr isn't running · Waiting for Shepherdr's decision")
+    // never "late": it is the developer's now, not a stall
+    expect(n!.late).toBeUndefined()
+  })
+
+  test('a row never says one thing while counted as another: it names what the developer must do, or the late cause', () => {
+    // handed up: its row is the hand-up's question, never the worker's "Waiting for Shepherdr's decision"
+    const up = { at: T0 + MIN, what: 'Merge, or one targeted fix?', lead: 'w1' }
+    const handed = snapOf({ tasks: [deciding({ wait: wait('w1', { deadline: T0 + 5 * MIN, up }) })], needs: [inferred('A')] })
+    expect(needsCount(day(handed), 'shop')).toBe(1)
+    expect(taskLine(row(handed))).toBe('Merge, or one targeted fix?')
+    // late, its recorded question (a landing decision's typed ask) is its cause on the row
+    const q = "Review isn't fully green on 4c1d2e8. Decide its landing."
+    const typedAsk = { id: 'w1', q, choices: ['Merge', 'One targeted fix'], first: T0, deadline: T0 + 5 * MIN, landing: true } as Task['typedAsk']
+    const late = snapOf({ tasks: [deciding({ typedAsk })], needs: [inferred('A')] })
+    expect(taskLine(row(late))).toMatch(new RegExp(`^Waiting for Shepherdr since .+ · ${q.replace(/\./g, '\\.')}$`))
+    // and with its Assistant stopped, the need names it after saying so
+    const down = snapOf({ places: [place({ shepherdr: 'stopped' })], tasks: [deciding({ typedAsk })], needs: [inferred('A')] })
+    expect(needsYou(down, {}, LATE)[0]!.why).toBe(`Shepherdr isn't running · ${q}`)
+  })
+
+  test("a typed ask its stopped Assistant can't answer is one need: the tray, the count and Needs you agree", () => {
+    // its worker went back to work after asking: no wait holds the task, its ask is still open
+    const typedAsk = { id: 'w9', q: 'Keep the old image sizes?', choices: ['Keep them', 'Use thumbnails'], first: T0, deadline: T0 + 5 * MIN } as Task['typedAsk']
+    const s = snapOf({ places: [place({ shepherdr: 'stopped' })], tasks: [task('A', { status: 'work', typedAsk })] })
+    expect(openQuestions(s, { place: 'shop' }, LATE).map((q) => q.id)).toEqual(['typed:w9'])
+    expect(needsYou(s, {}, LATE).map((n) => [n.id, n.up, n.why])).toEqual([['wait:w9', 'no-shepherdr', "Shepherdr isn't running · Keep the old image sizes?"]])
+    expect(needsCount(day(s), 'shop')).toBe(1)
+    // with its Assistant running it is the Assistant's: in no tray of the developer's, counted nowhere
+    const running = snapOf({ tasks: [task('A', { status: 'work', typedAsk })] })
+    expect(openQuestions(running, { place: 'shop' }, LATE)).toEqual([])
+    expect(needsCount(day(running), 'shop')).toBe(0)
+  })
+
+  test("the rule has no deadline row: Late after hands nothing to the developer", () => {
+    expect((RULE.rows['2'] as { up: string[] }).up).toEqual(['asked', 'no-shepherdr', 'unclaimed'])
   })
 })
 

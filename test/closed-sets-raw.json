@@ -998,9 +998,6 @@
   "inForceOf: [\"declined\", \"following\"].includes(p.decision)": 1,
   "inForceOf: [\"filed\", \"declined\"].includes(p.state)": 1
  },
- "service/typed-kept.ts": {
-  "nextTyped: t.status === \"done\"": 1
- },
  "service/voice-hear.ts": {
   "needsNow: a.kind === \"review\"": 1
  },

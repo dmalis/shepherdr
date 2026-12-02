@@ -17,7 +17,7 @@ task (`task["wait"]`), written by news_pass inside the tick lock and the task li
   action is `wait:<id>` (web/shared/attention.ts).
 - **gen** counts the task's waits. A new question in the same status (its mark changed) is a new generation, with a
   new id, a new first and a new deadline: nothing of the old one carries over.
-- **first** is when Herdr first confirmed it, and **deadline** first + "Ask me after" (tasks.ask_after, minutes; 5
+- **first** is when Herdr first confirmed it, and **deadline** first + "Late after" (tasks.ask_after, minutes; 5
   until its setting row comes). A restart, a reply from Shepherdr or a held send never moves either.
 - **outcome**: confirmed progress past it, a replacement, the person's Stop, a prompt only the person can answer (it
   is theirs then), or the task gone. Only a fresh read of herdr-core closes or replaces one: when hc can't be read,
@@ -37,7 +37,7 @@ import secrets
 from . import ask_closed
 from .base import now
 
-ASK_AFTER_MIN = 5          # "Ask me after"'s default (its row: Settings › Notifications, and a repo's Tasks page)
+ASK_AFTER_MIN = 5          # "Late after"'s default (its row: Settings › Notifications, and a repo's Tasks page)
 REOPEN_MS = 60_000         # closed this recently and back with the same mark: the same wait (a status flicker), even
                            # past its deadline
 KINDS = ("reply", "attention", "stopped")
@@ -166,7 +166,7 @@ def holds_typed(t, v, wrote=lambda at: False):
 
 def open_typed(t, ask, settings=lambda: None):
     """`shepherdr-task ask`: the task's reply wait opened at once under the ask's own id (its question, first now, its
-    deadline from Ask me after, as an inferred wait's). An open wait it replaces is closed as replaced. Returns the id of
+    deadline from Late after, as an inferred wait's). An open wait it replaces is closed as replaced. Returns the id of
     the wait it replaced, or None."""
     w = t.get("wait") if isinstance(t.get("wait"), dict) else None
     superseded = open_wait(t)["id"] if open_wait(t) else None
@@ -231,7 +231,7 @@ def statement(mark, asked=lambda: True):
     """Stalls 4b (docs/specs/never-stalls.md, "What we build now", step 4): a reply wait read only from its worker's own
     words (its last sentence or its status line) that ask nothing: no "?" in them, no words asking someone for something
     (REQUEST), and its last message asks nothing (asked(): agents.last_question, read only when needed). It records no
-    action only the person can take, so it stays its Shepherdr's, quiet, with no deadline that hands it to the person
+    action only the person can take, so it stays its Shepherdr's, quiet, with no deadline that makes it late
     (web/shared/attention.ts): a typed ask, a prompt on the agent's own screen or a hand-up is how a worker reaches the
     person. A stock or a typed wait is never one."""
     m = str(mark or "")

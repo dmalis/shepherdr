@@ -211,7 +211,7 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
       <SRow label={<>{DAILY_NOTE_LABEL}<Own place={place} own={own(DAILY_NOTE_KEY)} k={DAILY_NOTE_KEY} /><small>{DAILY_NOTE_HINT}</small></>}>
         <Tgl label={DAILY_NOTE_LABEL} on={lv.dailyNote !== false} onChange={(v) => void set(place, DAILY_NOTE_KEY, v)} />
       </SRow>
-      {/* fork Needs you 6b: a repo's own Ask me after (Everything's is on Settings › Notifications) */}
+      {/* fork Needs you 6b: a repo's own Late after (Everything's is on Settings › Notifications) */}
       {place.startsWith('repo:') && <AskAfterRow snap={snap} place={place} />}
     </>
   )

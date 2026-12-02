@@ -233,14 +233,15 @@ type Step = { choice?: number; choices?: number[]; other?: string }
 
 /** "Other…" opened: a one-line box for your own answer, Cancel, and Send (Next on a step that isn't the last); Enter
  *  does the same, Escape cancels */
-function OtherBox({ value, set, busy, last, go, button }: { value: string; set: (v: string | null) => void; busy: boolean; last: boolean; go: (v: string) => void; button: React.ReactNode }) {
+/** label: what to type (Your answer); own: its Escape stops here (an Escape that reaches a tray row folds it) */
+export function OtherBox({ value, set, busy, last, go, button, label = 'Your answer', own }: { value: string; set: (v: string | null) => void; busy: boolean; last: boolean; go: (v: string) => void; button: React.ReactNode; label?: string; own?: true }) {
   return (
     <div className="oth">
       <input
         className="inp"
         name="other"
-        aria-label="Your answer"
-        placeholder="Your answer"
+        aria-label={label}
+        placeholder={label}
         autoComplete="off"
         enterKeyHint={last ? 'send' : 'next'}
         // eslint-disable-next-line jsx-a11y/no-autofocus
@@ -249,7 +250,7 @@ function OtherBox({ value, set, busy, last, go, button }: { value: string; set: 
         value={value}
         onChange={(e) => set(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') return set(null)
+          if (e.key === 'Escape') return void (own && e.stopPropagation(), set(null))
           if (e.key !== 'Enter' || e.nativeEvent.isComposing || !value.trim() || busy) return
           e.preventDefault()
           go(value)

@@ -1,4 +1,5 @@
-// dmalis/shepherdr#592: the demo's ?case=pins day holds four questions in #shop at once, one of each source, and
+// dmalis/shepherdr#592: the demo's ?case=pinstop day holds four questions in #shop at once, one of each source (#883: its
+// Shepherdr stopped, so SHOP-21's late typed ask is the person's; on ?case=pins it stays Shepherdr's), and
 // answers them as the service does: a card's answer drops its need, a typed ask goes once its task no longer keeps it
 // (answered, by its Assistant or in its chat), a hand-up taken back on each task it holds. Read through the tray's own list.
 import { expect, test } from 'bun:test'
@@ -8,7 +9,7 @@ import { openQuestions } from '../shared/open-questions.ts'
 
 const SHOP = 'p:mac-mini:shop'
 
-test('?case=pins: four open in #shop, each leaves every tray once its source says so', async () => {
+test('?case=pinstop: four open in #shop, each leaves every tray once its source says so', async () => {
   const listener = createServer()
   await new Promise<void>((resolve) => listener.listen(0, '127.0.0.1', resolve))
   const port = (listener.address() as { port: number }).port
@@ -21,7 +22,7 @@ test('?case=pins: four open in #shop, each leaves every tray once its source say
       await Bun.sleep(50)
     }
     const snapshots: any[] = []
-    const ws = new WebSocket(`${url.replace('http:', 'ws:')}/api/ws`, { headers: { cookie: `${caseCookie(port)}=pins` } } as never)
+    const ws = new WebSocket(`${url.replace('http:', 'ws:')}/api/ws`, { headers: { cookie: `${caseCookie(port)}=pinstop` } } as never)
     ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); if (m.type === 'snapshot') snapshots.push(m.snapshot) }
     await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error('demo socket failed')) })
     const act = async (body: object) => (await fetch(`${url}/api/action`, { method: 'POST', body: JSON.stringify(body) })).json()

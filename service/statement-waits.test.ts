@@ -37,9 +37,10 @@ test("a statement past its deadline stays its Shepherdr's: quiet, never counted,
   expect([...alertsOf(snap).keys()].filter((k) => String(k).includes("5a7e0e17c0ffee00"))).toEqual([]);
 });
 
-test("the same wait asking something is the person's once its deadline passed, as before", () => {
+test("the same wait asking something is late once its deadline passed, and still its Shepherdr's (#883)", () => {
   const snap = attend(structuredClone(snapOf(rec())), NOW, new Map());
-  expect(yours(snap).map((a) => [a.id, a.up])).toEqual([["wait:5a7e0e17c0ffee00", "deadline"]]);
+  expect(yours(snap)).toEqual([]);
+  expect(actionOf(snap)).toMatchObject({ owner: "shepherdr", late: true });
 });
 
 test("a statement its Shepherdr handed up is the person's at once", () => {

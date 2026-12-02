@@ -25,9 +25,10 @@ const snapOf = (tasks: any[], needs: any[], vm = "idle"): any => ({ name: "", ho
   places: [{ ...place("p:box:root", "box"), home: true }, place("p:box:shop", "box"), place("p:vm:shop", "vm")], tasks, needs, automations: {}, artifacts: [], asks: {}, settings: [] });
 
 /** Fix checkout and Order export wait with Shepherdr; Tidy footer asks the person; Price list is Ready; Old report's
- *  wait passed its deadline, so it is the person's now */
+ *  wait Shepherdr handed up, so it is the person's now (its deadline passing alone would not be: #883) */
 function world(urgent: string[]) {
-  const a = held("SHOP-1", 20), b = held("SHOP-2", 5), e = held("SHOP-5", 30, NOW - 1 * min);
+  const a = held("SHOP-1", 20), b = held("SHOP-2", 5), e0 = held("SHOP-5", 30, NOW - 1 * min);
+  const e = { ...e0, task: { wait: { ...e0.task.wait, up: { at: NOW - 2 * min, what: "Ship the old report?", lead: "wSHOP-5" } } } };
   const u = (id: string) => (urgent.includes(id) ? { urgent: true } : {});
   return snapOf([
     task("SHOP-1", { name: "Fix checkout", ...a.task, ...u("SHOP-1") }),
@@ -72,9 +73,9 @@ test("the person's actions keep their order, place and counts: urgent never move
   // every task urgent: Shepherdr's own waits come first in the one list, and nothing the person sees changes
   const all = seen(world(["SHOP-1", "SHOP-2", "SHOP-3", "SHOP-4", "SHOP-5"]));
   expect(all).toEqual(plain);
-  // Old report's wait passed its deadline: it is the person's, so its place is theirs (oldest first), not Shepherdr's
+  // Old report's wait was handed up: it is the person's, so its place is theirs (oldest first), not Shepherdr's
   const handed = projectAttention(world(["SHOP-5"]), NOW).actions;
-  expect(handed.find((a) => a.task === "SHOP-5")).toMatchObject({ owner: "you", up: "deadline" });
+  expect(handed.find((a) => a.task === "SHOP-5")).toMatchObject({ owner: "you", up: "asked" });
   expect(handed.map((a) => a.id)).toEqual(projectAttention(world([]), NOW).actions.map((a) => a.id));
   expect(plain.yours.map((x) => x[0])).toEqual(["wait:wSHOP-5", "need:SHOP-3/worker:q3", "review:SHOP-4:" + (NOW - 10 * min)]);
 });

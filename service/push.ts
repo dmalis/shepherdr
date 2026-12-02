@@ -67,8 +67,8 @@ export function needAlert(snap: any, n: any, whole = false): Out {
 }
 
 /** fork Needs you 6b: what a handed-up wait's alert says. Shepherdr's hand-up: its one-line ask, and Reply goes to
- *  Shepherdr's chat, which asked; one question over several tasks names the first, and its body the others. A wait whose
- *  deadline passed says why it waits, as before. */
+ *  Shepherdr's chat, which asked; one question over several tasks names the first, and its body the others. A wait with
+ *  no Shepherdr running says so and why it waits (its what). A wait past its deadline sends none (#883). */
 /** dmalis/shepherdr#598: the ref `shepherdr-task show` takes for a task of the snapshot ("" when its row has none) */
 const wholeIn = (snap: any, task: string) => String(snap.tasks?.find((t: any) => t.id === task)?.ref ?? "");
 
@@ -102,7 +102,9 @@ export function alertsOf(snap: any, said: (chat: string) => string | undefined =
     // fork Needs you 3/6: a muted space's (Notify Off) stays in the bell, quiet
     const quiet = snap.settings && !notifies(snap, { go: { place: n.place }, task: n.task ? true : undefined });
     // fork Needs you 4/6: its link opens this action's own card (a step for your hands: the hands card)
-    now.set(needKey(n), { ...needAlert(snap, n, true), ...handUpWords(snap, a), url: actionUrl(snap, a), action: a.id, ...(a.stale ? held : quiet ? { muted: true as const } : {}) });
+    // #883: a wait that is the person's (handed up, or no Shepherdr running) says why, as Needs you does, never only its
+    // worker's own words ("Waiting for Shepherdr's decision")
+    now.set(needKey(n), { ...needAlert(snap, n, true), ...(a.up ? { body: a.what } : {}), ...handUpWords(snap, a), url: actionUrl(snap, a), action: a.id, ...(a.stale ? held : quiet ? { muted: true as const } : {}) });
   }
   // a wait Shepherdr would handle that is the person's (no Shepherdr running in its space) with no need record of its
   // own (a task stopped by an error): as a Needs you alert of its task. (Other alerts come from need records, as before.)
