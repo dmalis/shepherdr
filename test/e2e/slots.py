@@ -18,6 +18,7 @@ import time
 
 SLOTS = 1   # one slot: every run shares the scratch repo's main, which each run resets, so two runs never overlap
 BRANCH = "main"
+MARK = "SHEPHERDR_THROWAWAY"   # the variable test/throwaway.py puts in the environment of everything it starts (a test holds the two equal)
 
 
 class SlotError(RuntimeError):
@@ -115,6 +116,17 @@ def busy(*roots, exact=()):
         if cwd in exact or any(cwd == r or cwd.startswith(r + os.sep) for r in roots):
             found.append((int(pid), cwd))
     return found
+
+
+def started_by_runner(pid):
+    """Whether process `pid` is one a throwaway started (test/throwaway.py gives every process it starts, and theirs, the
+    environment variable MARK): the runner's own service, core and agents, as against a developer's shell. Linux (/proc)
+    only; a process whose environment can't be read (another user's, a zombie) is not counted."""
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            return any(row.startswith(MARK.encode() + b"=") for row in f.read().split(b"\0"))
+    except OSError:
+        return False
 
 
 def touched(slot, setup_names):
@@ -349,7 +361,8 @@ def trust_stop(folders):
 def prepare(test_folder, setup_names, say, record, poll_s=5, scratch_lock=None):
     """What a run does before anything starts: take a free slot (waiting, and saying so), make sure nothing still runs
     in what this run resets or uses (the picked setups' clones and the slot's worktrees folder; a process in another
-    setup's clone is named, "left alone", and does not stop the run), then check that Claude Code's record trusts every clone folder of the picked setups. -> the slot, held.
+    setup's clone is named, "left alone", and does not stop the run, unless it is an agent a throwaway started, `started_by_runner`: that
+    stops it), then check that Claude Code's record trusts every clone folder of the picked setups. -> the slot, held.
     Raises SlotError (the slot let go) when something runs in what the run touches, and TrustStop naming the folders when any isn't
     trusted: that one keeps the slot held, in `.slot`, until its catcher releases it."""
     slot = take_slot(test_folder, say, poll_s=poll_s, scratch_lock=scratch_lock)
@@ -369,8 +382,15 @@ def prepare(test_folder, setup_names, say, record, poll_s=5, scratch_lock=None):
                 raise SlotError("something still runs in " + old + ", the slot of the last run on the scratch repository "
                                 "(a run that was killed?): " + ", ".join(f"pid {p} in {c}" for p, c in running[:5])
                                 + ". Stop it, then run again.")
-        for clone in untouched_clones(slot, setup_names):   # not this run's to reset: named, never a stop
-            pids = [pid for pid, _cwd in busy(clone)]
+        for clone in untouched_clones(slot, setup_names):
+            found = busy(clone)
+            # an agent an earlier run's throwaway started may still use the scratch repository, which this run resets
+            # (closes its pull requests, resets main, deletes branches): that stops the run wherever its clone sits
+            agents = [(p, c) for p, c in found if started_by_runner(p)]
+            if agents:
+                raise SlotError("an agent an earlier run started still runs in " + clone + " (a run that was killed?): "
+                                + ", ".join(f"pid {p} in {c}" for p, c in agents[:5]) + ". Stop it, then run again.")
+            pids = [pid for pid, _cwd in found]   # anything else is not this run's to reset: named, never a stop
             if pids:
                 say(f"left alone: {clone} is in use (pid {', '.join(map(str, pids[:5]))}); this run does not touch it")
         missing = untrusted([slot.clone(n) for n in setup_names], record)

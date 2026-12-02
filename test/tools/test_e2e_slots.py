@@ -557,6 +557,60 @@ class ScratchLock(unittest.TestCase):
             json.dump({"projects": {os.path.join(a.name, "e2e", "slot-1", "e2e-mvp"): {"hasTrustDialogAccepted": True}}}, f)
         slots.prepare(a.name, ["mvp"], lambda *_: None, config, scratch_lock=lock).release()
 
+    def test_an_agent_of_an_earlier_run_in_a_clone_this_retry_does_not_pick_stops_it(self):
+        """The earlier run was killed hard; its Assistant (a process the throwaway marked, test/throwaway.py) still runs in
+        its own clone. A retry in the same slot with a setup that clone is not part of must not reset the scratch
+        repository under it: the run stops, naming the pid and the folder. Nothing was reset or made."""
+        a = tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        lock = os.path.join(a.name, "owner-repo.lock")
+        config = os.path.join(a.name, "claude.json")
+        old = slots.take_slot(a.name, lambda *_: None, scratch_lock=lock)
+        slots.record_run(old)
+        old.release()   # killed: its locks are gone, its record stays
+        d = os.path.join(a.name, "e2e", "slot-1", "e2e-main-breaks")
+        os.makedirs(d)
+        agent = subprocess.Popen(["sleep", "60"], cwd=d, env={**os.environ, "SHEPHERDR_THROWAWAY": "0123456789abcdef"})
+        self.addCleanup(agent.wait)
+        self.addCleanup(agent.kill)
+        with open(config, "w") as f:
+            json.dump({"projects": {os.path.join(a.name, "e2e", "slot-1", "e2e-mvp"): {"hasTrustDialogAccepted": True}}}, f)
+        with self.assertRaises(slots.SlotError) as e:
+            slots.prepare(a.name, ["mvp"], lambda *_: None, config, scratch_lock=lock)
+        self.assertIn(str(agent.pid), str(e.exception))
+        self.assertIn(d, str(e.exception))
+        self.assertFalse(os.path.exists(os.path.join(a.name, "e2e", "slot-1", "e2e-mvp")), "nothing of the retry was made")
+        slots.take_slot(a.name, lambda *_: None, poll_s=0.01, scratch_lock=lock).release()   # the retry let go of its locks
+        agent.kill()
+        agent.wait()
+        slots.prepare(a.name, ["mvp"], lambda *_: None, config, scratch_lock=lock).release()   # gone: the retry goes on
+
+    def test_a_developers_shell_in_a_clone_this_retry_does_not_pick_is_named_and_does_not_stop_it(self):
+        a = tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        lock = os.path.join(a.name, "owner-repo.lock")
+        config = os.path.join(a.name, "claude.json")
+        old = slots.take_slot(a.name, lambda *_: None, scratch_lock=lock)
+        slots.record_run(old)
+        old.release()
+        d = os.path.join(a.name, "e2e", "slot-1", "e2e-main-breaks")
+        os.makedirs(d)
+        env = {k: v for k, v in os.environ.items() if k != "SHEPHERDR_THROWAWAY"}
+        shell = subprocess.Popen(["sleep", "60"], cwd=d, env=env)
+        self.addCleanup(shell.wait)
+        self.addCleanup(shell.kill)
+        with open(config, "w") as f:
+            json.dump({"projects": {os.path.join(a.name, "e2e", "slot-1", "e2e-mvp"): {"hasTrustDialogAccepted": True}}}, f)
+        said = []
+        slots.prepare(a.name, ["mvp"], lambda *x: said.append(" ".join(map(str, x))), config, scratch_lock=lock).release()
+        self.assertEqual(len(said), 1, said)
+        self.assertIn("left alone", said[0])
+        self.assertIn(str(shell.pid), said[0])
+
+    def test_the_mark_the_runner_looks_for_is_the_throwaways_own(self):
+        import throwaway
+        self.assertEqual(slots.MARK, throwaway.MARK)
+
     def test_releasing_a_slot_lets_both_locks_go(self):
         a = tempfile.TemporaryDirectory()
         self.addCleanup(a.cleanup)
