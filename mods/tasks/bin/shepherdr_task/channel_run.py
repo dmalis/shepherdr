@@ -24,11 +24,10 @@ import time
 from . import layout
 from .base import Fail
 from . import channel_core
-from .self_update import finish
+from .self_update import finish, TIMEOUT_S
 
 ALLOW = "install-allow.json"
 OUTCOME = "install-outcome.json"
-TIMEOUT_S = 30 * 60
 FINISHED = ("done",)   # a task's finished state in Stable's list
 SCHEDULER = "shepherdr-automations"   # scheduler.SCHEDULER, named here so this module imports no hc-calling code
 
