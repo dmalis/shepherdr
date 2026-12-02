@@ -1296,3 +1296,55 @@ class OneBunVersion(unittest.TestCase):
         with open(J("bin", "shepherdr"), encoding="utf-8") as f:
             installer = re.search(r'^BUN_VERSION = "([^"]+)"', f.read(), re.M).group(1)
         self.assertEqual({installer}, ci)
+
+
+# A home path with a name in it. A `<user>`, `${user}`, `...` or `~/` is generic and never matches.
+HOME_PATH = re.compile(r"(?<![\w.-])/(?:home|Users)/([A-Za-z0-9_][A-Za-z0-9_.-]*)")
+# The user names tracked files may hold in a home path: made-up ones in test fixtures and examples. A real person's
+# name is never one of them. A fixture that needs a new made-up name adds it here, with the reason; a real one is
+# written as `~/` or `<home>` instead.
+MADE_UP_HOME_NAMES = {
+    "me", "sam", "jane", "someone", "someone-else", "localuser",  # a person's name in a path test (paths, trust, privacy)
+    "demo", "dev",  # a folder in a fake task list or a fake space
+    "p", "u", "x", "y",  # one-letter stand-ins in tests of path handling
+}
+
+
+def home_path_names(text):
+    """The names in the text's home paths that aren't made-up ones, as [(line number, name)]."""
+    return [(n, m.group(1)) for n, line in enumerate(text.split("\n"), 1) for m in HOME_PATH.finditer(line)
+            if m.group(1).strip(".") and m.group(1) not in MADE_UP_HOME_NAMES]
+
+
+class NoHomePathsInTrackedFiles(unittest.TestCase):
+    """Everything here is public (AGENTS.md): a tracked file never holds a path into someone's home folder. A review
+    record with one reached main once (#874)."""
+
+    def test_no_tracked_file_has_a_real_home_path(self):
+        raw = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, stdout=subprocess.PIPE).stdout
+        bad = []
+        for rel in raw.decode("utf-8").split("\0"):
+            if not rel or not os.path.isfile(J(rel)):
+                continue
+            try:
+                with open(J(rel), encoding="utf-8") as f:
+                    text = f.read()
+            except UnicodeDecodeError:
+                continue
+            bad += [f"{rel}:{n}" for n, _ in home_path_names(text)]
+        self.assertEqual(bad, [], "a home path with a real name: write `~/` or `<home>`, or add a made-up name to "
+                                  "MADE_UP_HOME_NAMES with its reason")
+
+    def test_it_sees_a_review_record_like_the_leaked_one(self):
+        record = "### Must fix\n- **Blocker.** [Ownership check](" + "/home/" + "alice/.local/share/shepherdr/test/x.py#L9)\n"
+        self.assertEqual(home_path_names(record), [(2, "alice")])
+        self.assertEqual(home_path_names("see " + "/Users/" + "alice/dev/shop"), [(1, "alice")])
+
+    def test_generic_forms_and_made_up_names_pass(self):
+        text = "\n".join(["~/dev/shop", "<home>/dev", "/home/<user>/x", "/Users/${user}/x", "`/home/...`", "web/home/x",
+                          "/home/me/dev/shop", "/Users/sam/dev"])
+        self.assertEqual(home_path_names(text), [])
+
+    def test_a_review_record_is_ignored(self):
+        out = subprocess.run(["git", "check-ignore", "-q", ".review-last.md"], cwd=ROOT)
+        self.assertEqual(out.returncode, 0, ".review-last.md is in .gitignore")
