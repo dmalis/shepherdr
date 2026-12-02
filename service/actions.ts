@@ -128,7 +128,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   };
   if (asks() || held.some((h) => h.addr === a && h.answer) || inFlight.has(a)) return afterAnswer();
   // one waits for its agent's start: this one goes behind it, never ahead
-  if (held.some((h) => h.addr === a && h.starting)) return forTurn(true);
+  if (held.some((h) => h.addr === a && h.starting) || startingIn.has(a)) return forTurn(true);
   // when it began to go in, by this clock: the page knows it again in the chat by it (web/src/outbox.ts sameAs)
   const at = Date.now();
   // what it was, so the chat knows it again while it waits in the CLI's queue
@@ -216,6 +216,8 @@ export function sendState(cid: string) {
 }
 /** agents a held message is going to right now: a new send waits behind it (dmalis/shepherdr#59) */
 const inFlight = new Set<string>();
+/** agents a message held for their start is going to right now (dmalis/shepherdr#921): a new send waits behind it */
+const startingIn = new Set<string>();
 /** the ids of held messages going in right now (dmalis/shepherdr#671): asked about meanwhile, they say so */
 const onItsWay = new Set<string>();
 let draining: ReturnType<typeof setInterval> | null = null, busy = false;
@@ -244,10 +246,11 @@ function drain() {
         // one that can't go now is told to its page (Chat.failed: Not sent, with Retry), never dropped quietly
         if (alive) m.note?.();
         if (alive && m.answer) inFlight.add(m.addr);
+        if (alive && m.starting) startingIn.add(m.addr);
         if (m.cid) onItsWay.add(m.cid);
         const at = Date.now();
         const r: any = alive
-          ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: m.asks }, m.addr, m.kind, m.body, !!m.again).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); })
+          ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: m.asks }, m.addr, m.kind, m.body, !!m.again).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); if (m.starting) startingIn.delete(m.addr); })
           : { code: 1, stderr: "That agent isn't running." };
         // (what follows is noted before anything else runs: back in the held line, failed, or went in)
         if (m.cid) onItsWay.delete(m.cid);

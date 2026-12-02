@@ -40,7 +40,7 @@ beforeEach(() => { forgetAll(); forgetHeld(true); });
  *  terminal.send refuses with herdr-core's "still starting" until settle() is called, then takes each message. */
 function starting() {
   const T: any = { address: "t1", state: "live", agent: "codex", argv: ["codex"], foreground: { name: "codex", argv: ["codex"], pid: 10 }, status: { state: "idle", app: "codex" }, labels: SPACE };
-  let settled = false;
+  let settled = false, gate: Promise<void> | null = null;
   const sent: string[] = [], tries: string[] = [];
   const hub = new Hub("hc");
   (hub as any).client = {
@@ -49,6 +49,8 @@ function starting() {
       if (m === "terminal.read") return { text: IDLE };
       if (m === "terminal.send") {
         tries.push(p.text);
+        // a slow answer: it is "still starting", as it was when the try began, though the start settles meanwhile
+        if (!settled && gate) { const g = gate; gate = null; await g; throw Object.assign(new Error(STARTING), { kind: "invalid_state" }); }
         if (!settled) throw Object.assign(new Error(STARTING), { kind: "invalid_state" });
         sent.push(p.text);
         return { started: true };
@@ -62,7 +64,7 @@ function starting() {
   compat.addrOf = (k: string) => (k === "p:sp1" ? "t1" : null);
   compat.tasksFor = () => [];
   compat.asks = { of: () => [], open: new Map() };
-  return { hub, compat, sent, tries, settle: () => { settled = true; } };
+  return { hub, compat, sent, tries, settle: () => { settled = true; }, slow: (g: Promise<void>) => { gate = g; } };
 }
 
 test("a send to an agent still starting is held for its turn, then goes in once when the start settles, and reads went", async () => {
@@ -104,4 +106,27 @@ test("a second message sent while the first waits for the start goes behind it, 
   expect(r.ok).toBe(true);
   expect(r.waiting).toBeUndefined();
   expect(w.sent).toEqual(["first", "second", "third"]);
+});
+
+// Review round 1: the held line's try of the first is on its way (out of the line, hc's answer not back yet) when the
+// start settles and a second is sent: the second still waits behind the first, never overtakes it.
+test("a second message sent while the first's try is on its way still goes behind it", async () => {
+  const w = starting();
+  expect(await act(w.hub, { type: "send", chat: "p:sp1", text: "first", cid: "st-5" }, w.compat)).toMatchObject({ waiting: true, waitsFor: "turn" });
+  let release = () => {};
+  w.slow(new Promise<void>((r) => { release = r; }));
+  // the held line's next try of the first is now waiting on hc
+  const tries = w.tries.length;
+  for (let i = 0; i < 30 && w.tries.length === tries; i++) await Bun.sleep(100);
+  expect(w.tries.length).toBe(tries + 1);
+  w.settle();
+  const second = act(w.hub, { type: "send", chat: "p:sp1", text: "second", cid: "st-6" }, w.compat);
+  await Bun.sleep(200);
+  expect(w.sent).toEqual([]);
+  // hc's slow answer comes back "still starting": the first goes back in its place, then both go, in order
+  release();
+  expect(await second).toMatchObject({ waiting: true, waitsFor: "turn" });
+  await tick();
+  await tick();
+  expect(w.sent).toEqual(["first", "second"]);
 });
