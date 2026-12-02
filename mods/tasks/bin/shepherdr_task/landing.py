@@ -691,8 +691,11 @@ def checks_done(s, t, v, word, missing=None):
         return None
     # a request for another commit or base than now's is withdrawn, and a new one asked once its checks finish (Working
     # too: the decision was in progress); none while its pull request merges into another branch (#730: a release)
-    asks = withdraw_stale(s, t, retarget(t, v)) or ready
-    if retarget(t, v):
+    into = retarget(t, v)
+    asks = withdraw_stale(s, t, into) or ready
+    if into:
+        if t.get(SHOWN, into) != into:
+            base_held(t, into)   # a #730 card says where GitHub shows it now, a second retarget too: the Accept is for it
         return None
     head = v.get("headRefOid")
     rows = v.get("statusCheckRollup") or []
@@ -745,19 +748,10 @@ def retarget(t, v):
     return into if into and into != base_of(t) else None
 
 
-def retargeted(t, head):
-    """The branch head's last decision request was withdrawn for (withdraw_stale: its pull request retargeted), while no
-    newer request replaced it and its base wasn't set to that branch since: merge_hold says the developer's Accept, never
-    its Assistant's decision. -> it, or None."""
-    a = last_closed(t, RETARGETED)
-    into = (a.get("outcome") or {}).get("into")
-    return into if a.get("landing") == head and into != base_of(t) else None
-
-
 def to_accept(s, t, into):
     """withdraw_stale's retarget: a task Working only while its Assistant decided (to_decide's, or its ready refused for
     the decision: review_out) is Ready again on the commit it handed in, its card saying #730's hold (base_held): the
-    developer's Accept, bound to that branch (merge_gate.cmd_accept: retargeted), lands it."""
+    developer's Accept, bound to that branch (merge_gate.cmd_accept: shown), lands it."""
     back = t.get("back") or {}
     if t["state"] == "running" and (t.pop("review_out", None) or back and not back.get("auto")):
         from .agents import detail, fit, live_agents, ready_turns
@@ -930,6 +924,7 @@ def open_landing(s, t, ask):
     if had:
         had["outcome"] = {"how": "replaced", "at": ask["at"], "by": ask["id"]}
     wait_record.new_ask(t, ask)
+    t.pop(SHOWN, None)   # its Assistant decides again: no #730 card
 
     def settings():
         from .settings import settings_for
@@ -1452,9 +1447,10 @@ def merge_hold(s, t, head, accept=False):
             t.pop("auto_merge", None)
             t["waits_why"] = MOVED + "."
             return HELD
-    if head and retargeted(t, head):
-        # dmalis/shepherdr#882: its Assistant's decision was withdrawn for a merge into another branch: the developer's
-        return base_held(t, retargeted(t, head))
+    if shown(t) != base_of(t):
+        # #730, dmalis/shepherdr#882: its card shows a merge into another branch (its Assistant's decision withdrawn for
+        # it too): the developer's Accept, never Herdr's own merge, before GitHub is read
+        return base_held(t, shown(t))
     if s is not None and head and undecided(s, t, head):
         t.pop("auto_merge", None)
         t["waits_why"] = UNBOUND + "."
@@ -1486,9 +1482,9 @@ def proof_missing(s, t):
 
 def accepted(t, head, into=None):
     """The person's Accept (merge_gate.cmd_accept's landing_accepted) is of head and the base its pull request has now:
-    into, the branch GitHub shows (view_hold), else the one its card showed (retargeted, or its own base)."""
+    into, the branch GitHub shows (view_hold), else the one its card shows (shown)."""
     a = t.get("landing_accepted")
-    to = into or retargeted(t, head) or base_of(t)
+    to = into or shown(t)
     return bool(head) and isinstance(a, dict) and a.get("head") == head and a.get("base", "") == to
 
 
@@ -1500,10 +1496,19 @@ BASE_COMMIT_MOVED = ("Waits for your Accept: its base on GitHub changed in a fil
                      "was decided")
 
 
-def base_held(t, into):
-    """#730: a merge into branch `into`, not the one its landing was decided for, waits for the developer's Accept."""
+SHOWN = "landing_shown"   # the branch a #730 hold's card shows (base_held): the developer's Accept is for it
+
+
+def shown(t):
+    """The branch the task's card shows its pull request merging into: a #730 hold's (SHOWN), else its base."""
+    return t.get(SHOWN) or base_of(t)
+
+
+def base_held(t, into, was=None):
+    """#730: a merge into branch `into`, not the one its landing was decided (was: the person's Accept given) for,
+    waits for the developer's Accept, its card showing that branch (SHOWN)."""
     t.pop("auto_merge", None)
-    t["waits_why"] = f"{BASE_MOVED} ({base_of(t) or 'main'}, now {into})."
+    t[SHOWN], t["waits_why"] = into, f"{BASE_MOVED} ({was or base_of(t) or 'main'}, now {into})."
     return HELD
 
 
@@ -1513,10 +1518,13 @@ def view_hold(t, v, accept=False, s=None):
     commit on GitHub (baseRefOid) moved under its decision in what it touches. -> the wait's words, or None."""
     if not new(t) or not isinstance(v, dict):
         return None
-    into = retarget(t, v)
-    if into and not accepted(t, v.get("headRefOid") or t.get("head"), into):   # an Accept is for the base its card showed
+    a = t.get("landing_accepted") if isinstance(t.get("landing_accepted"), dict) else {}
+    into, to = retarget(t, v), v.get("baseRefName")
+    # the person's Accept lands only into the branch its card showed, whatever GitHub shows now (its base again too)
+    if to and a.get("base", to) != to or into and not accepted(t, v.get("headRefOid") or t.get("head"), into):
         t.pop("landing_accepted", None)
-        return base_held(t, into)
+        return base_held(t, to, a.get("base"))
+    t.pop(SHOWN, None) if not into else None   # GitHub shows its own base: no #730 card
     d = t.get("landing_decision")
     head, on = v.get("headRefOid") or t.get("head"), v.get("baseRefOid")
     if (s is not None and not accept and isinstance(d, dict) and d.get("answer") in LANDS
@@ -1834,7 +1842,7 @@ def record(s, t, head, accept=False):
     if not new(t):
         return None
     by = merged_by(t, accept)
-    rec = {"head": head, "base": base_of(t), "review": review_kind(s, t, head, by == "person"), "deferred": deferred(t),
+    rec = {"head": head, "base": shown(t), "review": review_kind(s, t, head, by == "person"), "deferred": deferred(t),
            "by": by, "at": now()}
     ban = ban_landed(decision(s, t, head)) if by != "person" else None
     if ban:

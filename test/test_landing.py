@@ -1473,7 +1473,8 @@ class LandingDecisionStaysAnswerable(Base):
                                   by_agent=False)
         quiet = [(issue_link, "merge_hold", None), (queue_owed, "hold", None), (triage_fix, "queue_hold", None),
                  (triage_fix, "merge_hold", None), (vision_hold, "merge_hold", None), (vision_hold, "refused", None),
-                 (vision_hold, "offer", None), (landing, "write", None), (launch, "caller_labels", lambda: {}),
+                 (vision_hold, "offer", None), (landing, "_put", lambda *x, **k: (None, False)),
+                 (launch, "caller_labels", lambda: {}),
                  (feedback_page, "in_agent_terminal", lambda *a: False),
                  (merge_gate, "open_store", lambda args, **k: contextlib.nullcontext(self.store)),
                  (merge_gate, "live_agents", lambda key: []), (merge_gate, "say", None),
@@ -1509,17 +1510,39 @@ class LandingDecisionStaysAnswerable(Base):
         self.assertFalse(self.merge(a, v=v), "Herdr's own merge never lands it")
         self.assertIsNone(landing.checks_done(self.store, self.task, v, "passed"), "nothing asked on the next pass")
         self.assertEqual(self.task["state"], "ready")
-        # its pull request moved again before the Accept's merge: what the card showed isn't what would merge
-        elsewhere = {**v, "baseRefName": "staging"}
-        self.assertFalse(self.accept(elsewhere), "an Accept for release never merges into staging")
-        self.assertIn("now staging", self.task["waits_why"])
+        # GitHub shows its own base again by the Accept's merge: an Accept for release never merges into main either
+        self.assertFalse(self.accept({**v, "baseRefName": "main"}), "an Accept for release never merges into main")
+        self.assertEqual(self.task["waits_why"], f"{landing.BASE_MOVED} (release, now main).", "its card says so")
         self.assertEqual(self.task["state"], "ready", "a hold, never a failure sent to its worker")
         self.assertNotIn("merge_failed", self.task)
-        self.assertTrue(self.accept(v), "the developer's Accept lands it, into the branch its card shows")
-        self.assertEqual(self.task["landing_accepted"], {"head": a, "base": "release"})
+        # the tick reads it retargeted again, to staging: its card says staging, and that card's Accept lands it there
+        staging = {**v, "baseRefName": "staging"}
+        self.assertIsNone(landing.checks_done(self.store, self.task, staging, "passed"))
+        self.assertEqual(self.task["waits_why"], f"{landing.BASE_MOVED} (main, now staging).")
+        self.assertFalse(self.accept(v), "an Accept of the staging card never merges into release")
+        self.assertIn("now release", self.task["waits_why"])
+        self.assertIsNone(landing.checks_done(self.store, self.task, staging, "passed"))
+        self.assertTrue(self.accept(staging), "the developer's Accept lands it, into the branch its card shows")
+        self.assertEqual(self.task["landing_accepted"], {"head": a, "base": "staging"})
+        self.assertEqual(self.task["landings"][-1]["base"], "staging", "its landing record says where it landed")
 
     def test_a_retargeted_pull_request_goes_to_the_developer_whose_accept_lands_it(self):
         self.retargeted_is_the_developers(self.asked())
+
+    def test_any_730_hold_s_card_accept_lands_into_the_branch_it_shows(self):
+        """#730's hold with no request withdrawn: the developer's first Accept was for main, so GitHub's release holds it
+        and the card says release; that card's Accept lands it there (on main before, it was bound to main for ever)."""
+        self.round(NONE)
+        a = self.hand_in()
+        v = {"state": "OPEN", "headRefOid": a, "baseRefName": "release", "mergeable": "MERGEABLE",
+             "mergeStateStatus": "CLEAN",
+             "statusCheckRollup": [{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
+        self.task["pr"].update(checks="passed", checks_at={"head": a})
+        self.assertFalse(self.accept(v), "an Accept given for main never merges into release")
+        self.assertEqual(self.task["waits_why"], f"{landing.BASE_MOVED} (main, now release).")
+        self.assertEqual(self.task["state"], "ready")
+        self.assertTrue(self.accept(v), "the card's Accept lands it into the branch it shows")
+        self.assertEqual(self.task["landings"][-1]["base"], "release")
 
     def test_a_retargeted_review_request_goes_to_the_developer_too(self):
         self.settings({"merge": "checks"})   # Merge on its own; When review isn't fully green: Your Assistant decides

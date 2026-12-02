@@ -134,7 +134,7 @@ def cmd_reply(args):
             s.dirty = True
         elif was == "done":
             # as reopen: Working again (not merged: closed without it, or nothing to merge)
-            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_by", "landing_accepted", "landing_local", "merge_queued", "closed_unmerged", "kept_why",
+            for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_by", "landing_accepted", "landing_shown", "landing_local", "merge_queued", "closed_unmerged", "kept_why",
                       "quiet", "told", "told_sent", "waits_why", "closed_alone", "left_files", "attention"):
                 t.pop(k, None)
             t["state"], t["reopened_at"] = "running", now()
