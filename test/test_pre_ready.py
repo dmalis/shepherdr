@@ -161,11 +161,20 @@ class ReadyAsksIt(Scratch):
         self.executable(f'printf "%s\\n" "$@" > {out}\n')
         self.assertIsNone(self.refusal())
         with open(out) as f:
-            self.assertEqual(f.read().split("\n")[:-1], ["--base", "refs/heads/main", "--branch", "task/fix-it", "--title", "Fix it"])
+            self.assertEqual(f.read().split("\n")[:-1], ["--merged", "--base", "refs/heads/main", "--title", "Fix it", "--branch", "task/fix-it"])
+
+    def test_the_pull_request_it_took_is_the_branch_the_ratchet_is_told(self):
+        """GitHub passes a pull request's own head branch: a task that took layer-3b's (ready --pr) is that layer's."""
+        self.git_repo()
+        out = os.path.join(self.root, "argv")
+        self.executable(f'printf "%s\\n" "$@" > {out}\n')
+        self.assertIsNone(self.refusal(pr={"number": 7, "taken": True, "branch": "layer-3b/rebuild"}))
+        with open(out) as f:
+            self.assertEqual(f.read().split("\n")[-3:-1], ["--branch", "layer-3b/rebuild"])
 
     def test_a_failure_refuses_with_its_numbers_and_nothing_is_handed_in(self):
         self.git_repo()
-        self.executable("echo 'mods/tasks 43349 over its ceiling 43022'\necho 'delete code, the ceiling never rises' >&2\nexit 1\n")
+        self.executable("echo 'mods/tasks 43349 over its ceiling 43022'\necho 'delete code, the ceiling never rises'\nexit 1\n")
         said = self.refusal()
         self.assertIn("mods/tasks 43349 over its ceiling 43022", said)
         self.assertIn("delete code, the ceiling never rises", said)
@@ -210,7 +219,7 @@ class ThisRepo(unittest.TestCase):
     def test_check_yml_runs_the_list_and_keeps_no_copy_of_its_commands(self):
         with open(os.path.join(ROOT, ".github", "workflows", "check.yml")) as f:
             yml = f.read()
-        self.assertEqual(yml.count("tools/pre-ready"), 4)   # a comment and a command in each of the two jobs
+        self.assertEqual(yml.count("run: tools/pre-ready"), 3)   # the build job twice (makes the tree, then checks), the flow job once
         for copy in ("test/ratchet.py --not-above", "bun web/first-screen.ts"):
             self.assertNotIn(copy, yml)
 
@@ -252,6 +261,190 @@ class TheRatchetOver(Scratch):
                             "--only", "ratchet-ceiling", "--only", "ratchet-counts"], cwd=self.root, capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         self.assertIn("ok: The code-size ceiling was not raised", r.stdout)
+
+
+class TheListsWords(Scratch):
+    """What the list prints, as a caller that keeps only the end of it reads it."""
+
+    def main(self, *checks, args=()):
+        import contextlib
+        import io
+        from unittest import mock
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(LIST, "CHECKS", list(checks)), mock.patch.object(LIST, "ROOT", self.root), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = LIST.main(list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_each_failed_check_s_numbers_come_last_whatever_another_one_printed_after_them(self):
+        code, out, _ = self.main(
+            check("ratchet", "print('numbers: 99203 over the ceiling 99186'); print('delete code, the ceiling never rises'); raise SystemExit(1)"),
+            check("build", "print('\\n'.join('build error %d' % i for i in range(65))); raise SystemExit(1)"))
+        self.assertEqual(code, 1)
+        last = "\n".join(out.strip().splitlines()[-100:])
+        self.assertIn("numbers: 99203 over the ceiling 99186", last)
+        self.assertIn("delete code, the ceiling never rises", last)
+        self.assertIn("build error 64", last)
+
+    def test_a_check_skipped_for_want_of_a_base_is_said_on_stderr_and_passing_still_exits_0(self):
+        code, out, err = self.main(check("needs", "pass", needs=["base"]), check("free", "pass"))
+        self.assertEqual(code, 0)
+        self.assertIn("not run, with no base to compare with: needs", err)
+        self.assertNotIn("not run", out)
+
+    def test_prepare_only_makes_the_tree_and_runs_no_check(self):
+        mark = os.path.join(self.root, "made")
+        code, out, _ = self.main(check("built", "raise SystemExit(1)", prepare=[[PY, "-c", "import sys; open(sys.argv[1], 'w').write('x')", mark]]),
+                                 check("other", "raise SystemExit(1)"), args=["--prepare-only"])
+        self.assertEqual(code, 0)
+        self.assertTrue(os.path.exists(mark))
+        self.assertIn("Made ready for: title of built", out)
+
+
+class Merged(Scratch):
+    """GitHub checks a pull request merged with its base: so does `--merged`, in a scratch copy."""
+
+    def git(self, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=self.root, check=True,
+                              capture_output=True, text=True).stdout
+
+    def commit(self, name, text="x\n"):
+        put(self.root, name, text)
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", name)
+
+    def setUp(self):
+        super().setUp()
+        self.git("init", "-q", "-b", "main")
+        self.commit("base.txt")
+        self.git("checkout", "-q", "-b", "task")
+        self.commit("mine.txt")
+        self.git("checkout", "-q", "main")
+        self.commit("theirs.txt")
+        self.git("checkout", "-q", "task")
+
+    def test_a_branch_behind_its_base_is_checked_with_the_base_in_it_and_left_as_it_was(self):
+        path = LIST.merged(self.root, "main")
+        self.assertEqual(sorted(f for f in os.listdir(path) if f.endswith(".txt")), ["base.txt", "mine.txt", "theirs.txt"])
+        self.assertEqual(sorted(f for f in os.listdir(self.root) if f.endswith(".txt")), ["base.txt", "mine.txt"])
+        LIST.drop(self.root, path)
+        self.assertFalse(os.path.exists(path))
+        self.assertNotIn("pre-ready-", self.git("worktree", "list"))
+
+    def test_nothing_to_merge_when_the_base_is_in_it_already_or_is_no_commit_here(self):
+        self.git("merge", "-q", "--no-edit", "main")
+        self.assertIsNone(LIST.merged(self.root, "main"))
+        for base in (None, "", "0" * 40, "no-such-ref"):
+            self.assertIsNone(LIST.merged(self.root, base))
+
+    def test_a_conflict_leaves_the_branch_as_it_is_and_no_scratch_copy(self):
+        self.git("checkout", "-q", "main")
+        self.commit("clash.txt", "theirs\n")
+        self.git("checkout", "-q", "task")
+        self.commit("clash.txt", "mine\n")
+        self.assertIsNone(LIST.merged(self.root, "main"))
+        self.assertNotIn("pre-ready-", self.git("worktree", "list"))
+
+
+class ReadyCommand(unittest.TestCase):
+    """The real `shepherdr-task ready` in a throwaway Shepherdr (test/harness.py), in a repo that keeps this repo's own list
+    and ratchet, a stand-in for bun that says what the first screen weighs: it refuses for each check, goes on when they
+    pass, and a repo without a list is handed in as before."""
+
+    CEILING = {"ceiling": {t: {"code": 10, "duplicated": 0} for t in ("mods/tasks", "service", "core", "web", "total")}}
+
+    def setUp(self):
+        import harness
+        self.th = harness.Throwaway(name="presized", settings={"tasks": {"merge": "auto", "proof": False}})
+        self.addCleanup(self.th.close)
+        put(self.th.bin, "bun", "#!/bin/sh\n[ \"$1\" = web/first-screen.ts ] && [ -e web/over ] && { echo 'the first screen is 3.1 kB over its budget'; exit 1; }\nexit 0\n", 0o755)
+        self.n = 0
+
+    def repo(self, with_list=True):
+        self.n += 1
+        repo = self.th.repo(f"sized{self.n}", github=True)
+        if with_list:
+            put(repo, "test/ratchet.py", open(os.path.join(ROOT, "test", "ratchet.py")).read())
+            put(repo, "test/ratchet.json", json.dumps(self.CEILING))
+            put(repo, "service/a.ts", "export const a = 1\n" * 3)
+            put(repo, "web/first-screen.ts", "// stood in for by the bun on PATH\n")
+            put(repo, pre_ready.FILE, open(SCRIPT).read(), 0o755)
+        if with_list:
+            self.git(repo, "add", "-A")
+            self.git(repo, "commit", "-q", "-m", "its checks")
+            self.git(repo, "push", "-q", "origin", "main")
+        return repo
+
+    def git(self, cwd, *args):
+        return subprocess.run(["git", *args], cwd=cwd, env=self.th.env(), check=True, capture_output=True, text=True).stdout
+
+    def task(self, repo):
+        a = self.th.add_assistant(f"sp{self.n}", address=f"a{self.n}", cwd=repo)
+        r = self.th.ht("add", "Sized", "--prompt", "Do it.", "--json", cwd=repo, terminal=a)
+        self.assertEqual(r["code"], 0, r["err"])
+        r = self.th.ht("start", "1", cwd=repo, terminal=a)
+        self.assertEqual(r["code"], 0, r["err"])
+        return self.th.tasks()[0]["worktree"]
+
+    def commit(self, wt, files):
+        for name, text in files.items():
+            put(wt, name, text)
+        self.git(wt, "add", "-A")
+        self.git(wt, "commit", "-q", "-m", "Work")
+
+    def ready(self, wt):
+        return self.th.ht("ready", "1", "--summary", "Shipped", "--json", cwd=wt)
+
+    def on_remote(self, branch):
+        return branch in self.git(self.th.gh_remote, "branch", "--list", branch)
+
+    def refused(self, wt, *words):
+        r = self.ready(wt)
+        self.assertNotEqual(r["code"], 0, r["out"])
+        for w in words:
+            self.assertIn(w, r["out"] + r["err"])
+        self.assertIn("Nothing was handed in", r["out"] + r["err"])
+        [t] = self.th.tasks()
+        self.assertEqual(t["state"], "running")
+        self.assertFalse(self.on_remote(t["branch"]), "nothing pushed")
+        return t
+
+    def test_a_ceiling_raised_is_refused_with_the_ratchets_words(self):
+        wt = self.task(self.repo())
+        self.commit(wt, {"test/ratchet.json": json.dumps({"ceiling": {t: {"code": 140, "duplicated": 0} for t in self.CEILING["ceiling"]}})})
+        self.refused(wt, "The code-size ceiling was not raised", "the ceiling is raised by")
+
+    def test_counts_over_the_ceiling_are_refused_with_the_numbers(self):
+        wt = self.task(self.repo())
+        self.commit(wt, {"service/b.ts": "".join(f"export const v{i} = {i}\n" for i in range(40))})
+        self.refused(wt, "The code is not above the code-size ceiling", "Above the ceiling by")
+
+    def test_a_first_screen_over_its_budget_is_refused_with_its_words(self):
+        wt = self.task(self.repo())
+        self.commit(wt, {"web/over": ""})
+        self.refused(wt, "The first screen's script is under its budget", "the first screen is 3.1 kB over its budget")
+
+    def test_two_changes_each_under_the_ceiling_and_together_over_it_are_refused_on_the_merged_tree(self):
+        repo = self.repo()
+        wt = self.task(repo)
+        self.commit(wt, {"service/mine.ts": "export const m = 1\n" * 6})   # 9 lines of 10: passes alone
+        self.commit(repo, {"service/theirs.ts": "export const t = 1\n" * 6})
+        self.git(repo, "push", "-q", "origin", "main")
+        self.refused(wt, "Above the ceiling by", "merged in, as GitHub does")
+
+    def test_a_branch_under_every_check_is_handed_in(self):
+        wt = self.task(self.repo())
+        self.commit(wt, {"service/b.ts": "export const b = 1\n" * 2})
+        r = self.ready(wt)
+        self.assertEqual(r["code"], 0, r["err"])
+        self.assertTrue(self.on_remote(self.th.tasks()[0]["branch"]) or self.th.tasks()[0]["state"] == "done", r["out"])
+
+    def test_a_repo_without_a_list_is_handed_in_as_before(self):
+        wt = self.task(self.repo(with_list=False))
+        self.commit(wt, {"service/b.ts": "".join(f"export const v{i} = {i}\n" for i in range(40))})
+        r = self.ready(wt)
+        self.assertEqual(r["code"], 0, r["err"])
+        self.assertNotIn("pre-ready", r["out"] + r["err"])
 
 
 if __name__ == "__main__":

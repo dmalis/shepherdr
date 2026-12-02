@@ -56,10 +56,8 @@ jobs:
         with:
           bun-version: 1.4.5
       - name: the web app's build
-        run: |
-          bun install --frozen-lockfile
-          bun web/build-plugins.ts   # web/generated/ (not in git): the plugin list the app imports
-          bun run build
+        # the commands that make the tree ready for the first screen's check are the pre-ready list's (tools/pre-ready)
+        run: tools/pre-ready --only first-screen --prepare-only
       - name: the first screen's script stays under its budget, sent compressed (docs/design.md, Performance)
         # fork #163: web/first-screen.ts counts the page's module script and what it imports, not what comes later. The
         # command is the pre-ready list's (tools/pre-ready), which `shepherdr-task ready` runs first (#897)

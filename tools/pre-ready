@@ -3,20 +3,24 @@
 runs this file first (mods/tasks/bin/shepherdr_task/pre_ready.py), so a failure is told to the agent before it hands in,
 and .github/workflows/check.yml runs it too, a job at a time (`--only <id>`): a command is written once, here.
 
-    tools/pre-ready [--base REF] [--branch BRANCH] [--title TITLE] [--only ID ...] [--no-prepare]
+    tools/pre-ready [--base REF] [--branch BRANCH] [--title TITLE] [--merged] [--only ID ...] [--no-prepare | --prepare-only]
 
 CHECKS: `run` is a command, `prepare` the commands that make the tree ready to check (the first screen's needs the built
-app: GitHub's build job has built it already, so it passes --no-prepare), `needs` the values a check cannot do without. In
+app: GitHub's build job makes it with --prepare-only and its next step passes --no-prepare), `needs` the values a check cannot do without. In
 a command `{base}` is the ref the branch is compared with, `{branch}` and `{title}` the pull request's own; an argument
 naming a value that isn't there is left out, and a check that needs one it hasn't is skipped (and said). It prints what
-each check said, and exits 1 when any failed. Standard library only. docs/develop.md, "The pre-ready checks"."""
+each check said and, when any failed, the end of each one's words last; exits 1 then. A check skipped is said on stderr.
+--merged checks the branch merged with the base in a scratch copy, as GitHub's run does. Standard library only. docs/develop.md, "The pre-ready checks"."""
 import argparse
 import os
 import signal
+import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LAST = 25       # lines of a failed check's words said again at the end
 TIMEOUT = 300   # seconds a command may take: a check that hangs is a failure that says so, never a ready that doesn't return
 
 CHECKS = [
@@ -43,23 +47,43 @@ def execute(argv, root, timeout=TIMEOUT):
         return 124, p.communicate()[0] + f"\n(it didn't finish in {timeout} seconds and was stopped)"
 
 
-def run(checks, root, base=None, branch=None, title=None, only=None, prepare=True, timeout=TIMEOUT):
+def merged(root, base):
+    """A scratch copy of `root` with `base` merged in, as GitHub checks a pull request: none when base is in it already, or
+    isn't a commit here, or doesn't merge (ready refuses a conflict itself)."""
+    def git(*a, cwd=root):
+        return subprocess.run(["git", "-c", "user.name=pre-ready", "-c", "user.email=pre-ready@localhost", *a], cwd=cwd,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT).returncode
+    if git("merge-base", "--is-ancestor", base or "-", "HEAD") != 1:
+        return None
+    path = tempfile.mkdtemp(prefix="pre-ready-")
+    if git("worktree", "add", "--detach", path, "HEAD") == 0 and git("merge", "--no-edit", base, cwd=path) == 0:
+        return path
+    drop(root, path)
+    return None
+
+
+def drop(root, path):
+    subprocess.run(["git", "worktree", "remove", "--force", path], cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def run(checks, root, base=None, branch=None, title=None, only=None, prepare=True, timeout=TIMEOUT, check=True):
     """-> (the checks that ran, each {id, title, command, ok, output}; the ids skipped for want of a base). The zeros GitHub
     gives a branch's first push are no base."""
     values = {"base": "" if set(base or "") <= {"0"} else base, "branch": branch or "", "title": title or ""}
     ran, skipped = [], []
     for c in checks:
-        if only and c["id"] not in only:
+        if (only and c["id"] not in only) or not (check or c.get("prepare")):
             continue
         if any(not values[k] for k in c.get("needs", [])):
             skipped.append(c["id"])
             continue
-        for argv in [*(c.get("prepare", []) if prepare else []), c["run"]]:
+        for argv in [*(c.get("prepare", []) if prepare else []), *([c["run"]] if check else [])]:
             argv = [a.format(**values) for a in argv if not any("{%s}" % k in a and not v for k, v in values.items())]
             code, out = execute(argv, root, timeout)
             if code:
                 break
-        ran.append({"id": c["id"], "title": c["title"], "command": " ".join(argv), "ok": not code, "output": out})
+        ran.append({"id": c["id"], "title": c["title"] if check else "Made ready for: " + c["title"], "command": " ".join(argv), "ok": not code, "output": out})
     return ran, skipped
 
 
@@ -68,17 +92,28 @@ def main(argv=None):
     for name in ("base", "branch", "title"):
         p.add_argument("--" + name)
     p.add_argument("--only", action="append", metavar="ID", help="only this check (again for more)")
+    p.add_argument("--merged", action="store_true", help="check the branch merged with --base, in a scratch copy")
     p.add_argument("--no-prepare", action="store_true", help="the tree is made already: skip each check's prepare")
+    p.add_argument("--prepare-only", action="store_true", help="only make the tree ready for the checks")
     a = p.parse_args(argv)
     unknown = set(a.only or []) - {c["id"] for c in CHECKS}
     if unknown:
         p.error(f"no check named {', '.join(sorted(unknown))}")
-    ran, skipped = run(CHECKS, ROOT, a.base, a.branch, a.title, a.only, not a.no_prepare)
+    tree = merged(ROOT, a.base) if a.merged else None
+    try:
+        ran, skipped = run(CHECKS, tree or ROOT, a.base, a.branch, a.title, a.only, not a.no_prepare, check=not a.prepare_only)
+    finally:
+        if tree:
+            drop(ROOT, tree)
+    print(f"(checked with {a.base} merged in, as GitHub does)\n" if tree else "", end="")
     for r in ran:
         print(f"{'ok' if r['ok'] else 'FAILED'}: {r['title']} (`{r['command']}`)\n{r['output'].rstrip()}\n")
+    failed = [r for r in ran if not r["ok"]]
+    for r in failed:   # last, where a caller that keeps only an output's end still has each one's numbers and advice
+        print(f"FAILED: {r['title']} (`{r['command']}`)\n" + "\n".join(r["output"].rstrip().splitlines()[-LAST:]) + "\n")
     for c in skipped:
-        print(f"not run, with no base to compare with: {c}")
-    return 1 if any(not r["ok"] for r in ran) else 0
+        print(f"not run, with no base to compare with: {c}", file=sys.stderr)
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

@@ -259,16 +259,20 @@ without the entry the check is strict again.
 ### The pre-ready checks
 
 A repo that has them keeps one executable, `tools/pre-ready`: the list of the checks its pull request must pass on
-GitHub anyway. `shepherdr-task ready` runs it first, in the task's worktree, with `--base` (the base's newest),
-`--branch` and `--title` (the pull request's), and refuses with the end of what it printed when it exits non-zero:
-nothing is pushed, and no review round is spent on code that must change. A repo without the file is as it was.
+GitHub anyway. `shepherdr-task ready` runs it, in the task's worktree, with `--base` (the base's newest, fetched),
+`--branch` (the branch of the pull request it took, else its own) and `--title`, and `--merged`: the checks run on the
+branch merged with that base in a scratch copy, as GitHub's run does, so two changes that are each under a ceiling and
+together over it are refused here. It refuses with the end of what the list printed when it exits non-zero (each failed
+check's own words come last): nothing is pushed. It runs after ready's earlier refusals (a review round still due, a
+conflict) and before the vision and review ones, so no review round is spent on code that must change. A check skipped
+for want of a base is said on stderr. A repo without the file is as it was.
 (`mods/tasks/bin/shepherdr_task/pre_ready.py` is the whole of ready's side.)
 
 This repo's list is the code-size ceiling not raised, the counts not above it (`python3 test/ratchet.py`) and the first
 screen's script under its budget (`bun web/first-screen.ts`, after a build the list makes itself). `check.yml` runs the same
-file, a job at a time (`--only <id>`, `--no-prepare` where the build job built already), so a command is written once, in
-`tools/pre-ready`'s `CHECKS`. `test/test_pre_ready.py` tests it. A check that compares with the base is skipped, and
-said, where there is no base (a branch's first push).
+file, a job at a time (`--only <id>`; the build job makes the tree with `--prepare-only`, its next step runs the check
+with `--no-prepare`), so a command is written once, in `tools/pre-ready`'s `CHECKS`. `test/test_pre_ready.py` tests it.
+A check that compares with the base is skipped, and said, where there is no base (a branch's first push).
 
 ### The supply chain's checks
 
