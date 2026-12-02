@@ -40,8 +40,8 @@
       groupName: "GitHub Actions",
     },
     {
-      description: "Bun moves in one hand-made change: its version in CI, in bin/shepherdr and its checksums (docs/develop.md)",
-      matchPackageNames: ["@types/bun"],
+      description: "Bun moves in one hand-made change: its version in CI and in bin/shepherdr, the installer's checksums, @types/bun (docs/develop.md)",
+      matchDepNames: ["bun", "@types/bun"],
       enabled: false,
     },
   ],

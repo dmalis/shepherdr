@@ -1348,7 +1348,7 @@ class SupplyChain(unittest.TestCase):
         self.assertIn("osvVulnerabilityAlerts: true", body)
         self.assertRegex(body, r'matchManagers: \["github-actions"\],\s*groupName', "Actions grouped")
         self.assertRegex(body, r'matchManagers: \["bun"\],\s*groupName', "packages grouped")
-        self.assertRegex(body, r'matchPackageNames: \["@types/bun"\],\s*enabled: false', "Bun's version moves by hand with its checksums")
+        self.assertRegex(body, r'matchDepNames: \["bun", "@types/bun"\],\s*enabled: false', "Bun's version moves by hand with its checksums")
 
     def test_the_scheduled_workflow_runs_every_check_the_pull_request_does(self):
         t = dict(workflows())["supply-chain.yml"]
