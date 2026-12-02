@@ -106,6 +106,7 @@ def ensure_runner():
     """held_pass runs in the scheduler. Shepherdr keeps one only where tasks, automations or the web app are
     (scheduler.ensure_scheduler): an Assistant's machine with none of them, reached over more than one hop (the web
     app ticks only its direct links), would hold the message for good. So one is wanted here (want=True: the one
-    start, dmalis/shepherdr#848); once running it keeps going. -> whether one runs (or was started)."""
+    start, dmalis/shepherdr#848), and a launch that failed is tried once more (a leftover replaced), so a moment's
+    failure never drops the message. Once running it keeps going. -> whether one runs (or was started)."""
     from .scheduler import ensure_scheduler
-    return bool(ensure_scheduler(quiet=True, want=True).get("running"))
+    return any(ensure_scheduler(quiet=True, want=True).get("running") for _ in range(2))
