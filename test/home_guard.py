@@ -21,6 +21,7 @@ import pwd
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -242,16 +243,87 @@ def leaked_cores(before):
         home = env.get("HOME", "")
         if session in LIVE_SESSIONS and in_real_runtime(env.get("XDG_RUNTIME_DIR")) \
                 and os.path.realpath(home or "/nonexistent") != REAL and _ours(pid, env):
-            out.append({"pid": pid, "session": session, "home": home, "command": cmd})
+            out.append({"pid": pid, "session": session, "home": home, "command": cmd, "start": _start(pid)})
     return out
+
+
+def _start(pid):
+    """When a process started (its start time in /proc, field 22): with its pid, who it is. None where unreadable."""
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def _is_core(argv):
+    import throwaway
+    return bool(argv) and (os.path.basename(argv[0]) == "herdr-core" or throwaway.is_core(argv))
+
+
+def _linux_run_cores(runtime):
+    out = {}
+    entry = f"XDG_RUNTIME_DIR={runtime}".encode()
+    for pid in sorted(pids() or ()):
+        if pid == os.getpid():
+            continue
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                comm = f.read().strip()
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                argv = [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
+            if comm != "herdr-core" and not _is_core(argv):
+                continue
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                env = f.read().split(b"\0")
+        except OSError:
+            continue
+        start = _start(pid)
+        if entry in env and start:   # the process's own environment entry, equal to the run's folder
+            out[pid] = start
+    return out
+
+
+def parse_mac_cores(text, runtime):
+    """`ps -axwwE -o pid= -o lstart= -o command=` -> {pid: start} of the herdr-core executables whose command is
+    followed by the environment word XDG_RUNTIME_DIR=<runtime>. A line is: pid, the five words of lstart, the command's
+    words, the environment's words. Any other process (one that only has the run's path as an argument) is not a core
+    and never matches; a folder with whitespace in it can't be told from the next word, so nothing matches."""
+    if not runtime or any(c.isspace() for c in runtime):
+        return {}
+    word, out = f"XDG_RUNTIME_DIR={runtime}", {}
+    for line in text.splitlines():
+        words = line.split()
+        if len(words) < 8 or not words[0].isdigit():
+            continue
+        rest = words[6:]
+        if _is_core(rest) and word in rest[1:]:
+            out[int(words[0])] = " ".join(words[1:6])
+    return out
+
+
+def run_cores(runtime):
+    """{pid: start} of the herdr-core processes whose own XDG_RUNTIME_DIR is exactly this run's runtime folder
+    (Linux: /proc; macOS: ps -E). Never the real runtime folder: a live session's core is nobody's to stop here."""
+    if not runtime or in_real_runtime(runtime):
+        return {}
+    if os.path.isdir("/proc/self"):
+        return _linux_run_cores(runtime)
+    try:
+        r = subprocess.run(["ps", "-axwwE", "-o", "pid=", "-o", "lstart=", "-o", "command="],
+                           capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    return {p: s for p, s in parse_mac_cores(r.stdout, runtime).items() if p != os.getpid()}
 
 
 def stop_run_cores(runtime):
     """At the run's end: the herdr-core processes still running with this run's own runtime folder (a core a test
-    started and didn't stop, and its holder) are stopped before the folder goes. -> (their pids, those still running)."""
-    import throwaway   # its process lookup (/proc, or ps -E on macOS), the one the throwaway services end by
-    found = [{"pid": p} for p in sorted(throwaway.with_env(f"XDG_RUNTIME_DIR={runtime}".encode()))]
-    left = stop_cores(found)
+    started and didn't stop, and its holder) are stopped before the folder goes. Before each signal the same pid is
+    looked up again: the same start time and still this run's runtime folder, or no signal.
+    -> (their pids, those still running)."""
+    found = [{"pid": p, "start": s} for p, s in sorted(run_cores(runtime).items())]
+    left = stop_cores(found, lambda c: run_cores(runtime).get(c["pid"]) == c["start"])
     return [c["pid"] for c in found], left
 
 
@@ -261,27 +333,40 @@ def _gone(pid):
     try:
         if os.waitpid(pid, os.WNOHANG)[0] == pid:
             return True
-    except ChildProcessError:
-        pass   # not our child
     except OSError:
-        pass
+        pass   # not our child
     return not _alive(pid)
 
 
-def stop_cores(found):
-    """Ends what leaked_cores found: this test's own, by pid (SIGTERM, then SIGKILL), never anything else.
-    -> the pids still running afterwards."""
+def stop_cores(found, same):
+    """Ends what was found, by pid (SIGTERM, then SIGKILL). Before every signal `same(c)` says whether the pid is still
+    the process that was found (same start time, still ours): if not, no signal, the pid may be another process's now.
+    -> the pids still running, and still the same, afterwards."""
+    def over(c):
+        return _gone(c["pid"]) or not same(c)
     for sig in (signal.SIGTERM, signal.SIGKILL):
         for c in found:
-            try:
-                os.kill(c["pid"], sig)
-            except OSError:
-                pass
+            if not over(c) and same(c):
+                try:
+                    os.kill(c["pid"], sig)
+                except OSError:
+                    pass
         for _ in range(40):
-            if all(_gone(c["pid"]) for c in found):
+            if all(over(c) for c in found):
                 return []
             time.sleep(0.05)
-    return [c["pid"] for c in found if not _gone(c["pid"])]
+    return [c["pid"] for c in found if not over(c)]
+
+
+def _leak_same(c):
+    """Still the core leaked_cores found: the same start time, and still a core of this run on a live session in the
+    real runtime folder."""
+    got = _proc(c["pid"])
+    if not got or _start(c["pid"]) != c["start"]:
+        return False
+    env = got[1]
+    return (env.get("HC_SESSION") or "default") in LIVE_SESSIONS and in_real_runtime(env.get("XDG_RUNTIME_DIR")) \
+        and _ours(c["pid"], env)
 
 
 def _guarded_run(run):
@@ -290,7 +375,7 @@ def _guarded_run(run):
         out = run(self, result)
         found = leaked_cores(before)
         if found:
-            stop_cores(found)
+            stop_cores(found, _leak_same)
             names = "; ".join(f"pid {c['pid']} (HOME {c['home'] or 'none'})" for c in found)
             err = RealCore(f"{self.id()} started a herdr-core on the live session {found[0]['session']} in the real "
                            f"runtime folder {REAL_RUNTIME}: {names}. It would hold that session's name after the test "

@@ -741,14 +741,24 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
         patches = []
         if macos:
             real_isdir = os.path.isdir
-            ps = f"{left.pid} herdr-core HC_SESSION=th123x1 XDG_RUNTIME_DIR={mine}\n{elsewhere.pid} herdr-core XDG_RUNTIME_DIR=/elsewhere\n"
-            patches = [mock.patch.object(throwaway.os.path, "isdir", lambda p: False if p == "/proc/self" else real_isdir(p)),
-                       mock.patch.object(throwaway.subprocess, "run", return_value=SimpleNamespace(stdout=ps))]
+            when = "Wed Dec  2 15:28:00 2026"
+            ps = (f"{left.pid} {when} herdr-core serve HC_SESSION=th123x1 XDG_RUNTIME_DIR={mine}\n"
+                  f"{elsewhere.pid} {when} herdr-core serve XDG_RUNTIME_DIR=/elsewhere\n"
+                  f"{os.getpid()} {when} /usr/bin/vim XDG_RUNTIME_DIR={mine}\n")
+            patches = [mock.patch.object(home_guard.os.path, "isdir", lambda p: False if p == "/proc/self" else real_isdir(p)),
+                       mock.patch.object(home_guard.subprocess, "run", return_value=SimpleNamespace(stdout=ps))]
+        order = []
+        real_stop = home_guard.stop_run_cores
+
+        def stopping(runtime):   # what exists when the cores are stopped: both folders, still
+            order.append((os.path.exists(run), os.path.exists(mine)))
+            return real_stop(runtime)
         with contextlib.ExitStack() as stack:
-            for p in patches:
+            for p in patches + [mock.patch.object(home_guard, "stop_run_cores", stopping)]:
                 stack.enter_context(p)
             with contextlib.redirect_stderr(io.StringIO()) as said:
                 home_guard.end_run(run, shared, set(), os.getpid(), runtime=mine)
+        self.assertEqual(order, [(True, True)])
         self.assertIsNotNone(left.wait(timeout=10))
         self.assertIsNone(elsewhere.poll())
         self.assertFalse(os.path.exists(run))
@@ -766,12 +776,42 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
             with self.subTest(nested=nested):
                 self.end_a_run_with_a_core_left(nested, macos=True)
 
+    def test_a_process_with_the_runs_folder_only_in_an_argument_is_not_a_core_of_it(self):
+        import tempfile
+        d = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(shutil.rmtree, d, True)
+        p = subprocess.Popen(["sleep", "60", f"XDG_RUNTIME_DIR={d}"])   # not a core; its environment is not the run's
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        self.assertNotIn(p.pid, home_guard.run_cores(d))
+        # on a Mac the words are one list: the command must be a herdr-core too, and the folder one word, no spaces in it
+        when = "Wed Dec  2 15:28:00 2026"
+        text = f"{p.pid} {when} sleep 60 XDG_RUNTIME_DIR={d}\n7 {when} herdr-core serve XDG_RUNTIME_DIR={d}\n"
+        self.assertEqual(home_guard.parse_mac_cores(text, d), {7: " ".join(when.split())})
+        self.assertEqual(home_guard.parse_mac_cores(text.replace(d, d + " x"), d + " x"), {})
+        self.assertEqual(home_guard.parse_mac_cores(text, d + "/other"), {})
+
+    def test_the_real_runtime_folder_is_never_a_run_cores_folder(self):
+        self.assertEqual(home_guard.run_cores(home_guard.REAL_RUNTIME), {})
+
+    def test_a_pid_that_changed_owner_between_the_lookup_and_the_signal_is_left_alone(self):
+        import tempfile
+        d = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(shutil.rmtree, d, True)
+        p = subprocess.Popen(["sleep", "60"])   # stands for another process that got the pid
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        lookups = [{p.pid: "100"}, {p.pid: "200"}, {p.pid: "200"}, {p.pid: "200"}]   # the start time is not the one found
+        with mock.patch.object(home_guard, "run_cores", side_effect=lambda r: lookups.pop(0) if lookups else {p.pid: "200"}):
+            stopped, left = home_guard.stop_run_cores(d)
+        self.assertEqual(stopped, [p.pid])
+        self.assertEqual(left, [])    # not named as unstoppable: it is not the core any more
+        self.assertIsNone(p.poll())   # no signal reached it
+
     def test_a_core_that_will_not_stop_is_named(self):
         import tempfile
         import throwaway
         d = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
         self.addCleanup(shutil.rmtree, d, True)
-        with mock.patch.object(throwaway, "with_env", return_value={4242: ["herdr-core"]}), \
+        with mock.patch.object(home_guard, "run_cores", return_value={4242: "1"}), \
                 mock.patch.object(home_guard, "stop_cores", return_value=[4242]), \
                 contextlib.redirect_stderr(io.StringIO()) as said:
             home_guard.end_run(d, d, set(), os.getpid(), runtime=d)
@@ -825,7 +865,7 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
         found = home_guard.leaked_cores(before)
         self.assertEqual([(c["pid"], c["session"], c["home"]) for c in found],
                          [(p.pid, "shepherdr-insiders", os.environ["HOME"])])
-        home_guard.stop_cores(found)
+        home_guard.stop_cores(found, home_guard._leak_same)
         self.assertIsNotNone(p.wait(timeout=10))
 
     def test_cores_that_are_not_a_leak_are_left_alone(self):
