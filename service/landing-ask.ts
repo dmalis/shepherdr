@@ -9,10 +9,13 @@ import type { Landed } from "../web/shared/types.ts";
  *  how it lands (shepherdr-task's --land word), else undefined */
 export function landedOf(raw: unknown): Landed | undefined {
   const d = raw && typeof raw === "object" ? raw as Record<string, unknown> : null;
-  const how = typeof d?.answer === "string" ? d.answer.replace("_", "-") : "";
-  if (!d || typeof d.wait !== "string" || !d.wait || !["merge", "follow-up", "fix", "hold"].includes(how)) return undefined;
-  return { wait: d.wait.slice(0, 64), how: how as Landed["how"] };
+  const how = typeof d?.answer === "string" && Object.hasOwn(LANDED, d.answer) ? LANDED[d.answer] : undefined;
+  if (!d || typeof d.wait !== "string" || !d.wait || !how) return undefined;
+  return { wait: d.wait.slice(0, 64), how };
 }
+
+/** shepherdr-task's saved answers (landing.ANSWERS' keys) by their --land word */
+const LANDED: Record<string, Landed["how"]> = { merge: "merge", follow_up: "follow-up", fix: "fix", hold: "hold" };
 
 /** is the task list's raw `ask` a landing decision */
 export const landingAsk = (a: Record<string, unknown>): boolean =>

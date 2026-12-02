@@ -1021,7 +1021,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       // judges it by the choice saved on the wait, a success for the same one and a refusal naming it for another
       const words = str(b.words ?? "", 1500).trim(), again = b.again === true;
       if (LAND_HOWS[how] && !words && !again) throw new Error(`Say ${LAND_HOWS[how]} first.`);
-      const said = words || (how === "merge" ? "Merge" : "");
+      const said = words || (LAND_HOWS[how] ? "" : "Merge");   // Merge, the one that takes no words, says so
       const error = failed(await task(["answer", ref, "--wait", wait, "--land", how, ...(said ? [` ${said}`] : [])], folder, machine), "It didn't go through.");
       if (error) return { ok: false, error };
       // its hand-up, if it was handed up, taken back on every task that question's own records hold (shepherdr-task

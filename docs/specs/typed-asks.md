@@ -139,10 +139,15 @@ Run by the Assistant, for a reply wait, typed or inferred. Under the task list's
   be a second classifier to keep in step.
 - **One accepted answer per wait,** its own marker: `wait.answer = {at, how: answered | settled}`. A second answer is
   refused as answered already, so a rerun never sends twice. It is not `up.settled`: a person's choice on a hand-up
-  card can take the hand-up back first, and the Assistant's answer after it is still accepted.
+  card can take the hand-up back first, and the Assistant's answer after it is still accepted. A landing answer
+  (`--land`) again is judged by the choice saved on that wait (#883's follow-up, `landing.answered_again`): the same
+  choice is a success that sends and decides nothing again (the card's Retry), another is refused naming the one saved
+  (a stale card), never a success.
 - **It settles the wait, quiet.** A hand-up standing on the wait is left as it is: its card is the person's until they
   choose on it or `alert --settled` settles it, for every task it holds (settling one task of a card over several
-  would hide its siblings' card, Codex round 3). So after a hand-up the Assistant settles the card first, then answers
+  would hide its siblings' card, Codex round 3). With `--wait`, `alert --settled` finds those tasks itself, in the
+  named task's list, by each one's own record of that question (`hand_up.holding`, #883's follow-up): never from a list
+  a caller read off Needs you, which shows a task with its own prompt under that prompt instead. So after a hand-up the Assistant settles the card first, then answers
   with the person's words. Else the record gets a settled hand-up, `up = {at, what, lead: <its id>, settled: at, by: "answer"}`:
   the state `alert --settled` leaves today, which the service reads as Shepherdr's, quiet, with no deadline
   (web/shared/attention.ts). The wait stays open, quiet, until the answer (or anyone's words after it) reached its

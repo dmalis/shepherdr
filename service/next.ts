@@ -693,9 +693,9 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...waitOf(x, r.needs, t.status === "need" || !!stopped, r.ref),
       // dmalis/shepherdr#592: its worker's typed ask while it waits on its answer, for the question tray
       ...((a) => (a ? { typedAsk: a } : {}))(typedAskOf(x.ask, !t.archived && (t.status === "need" || t.status === "work"))),
-      // #883's follow-up: its landing decision as saved, while it is open: a landing card whose question is still up
+      // #883's follow-up: its landing decision as saved, unless archived: a landing card whose question is still up
       // shows it with its Retry
-      ...((l) => (l && !t.archived && t.status !== "done" ? { landed: l } : {}))(landedOf(x.landed)),
+      ...((l) => (l && !t.archived ? { landed: l } : {}))(landedOf(x.landed)),
       ...(t.status === "done" && r.ready_at ? { needsAtWas: r.ready_at } : {}),
       ...(x.merge_failed ? { mergeFailed: String(x.merge_failed).slice(0, 200) } : {}),
       // dmalis/shepherdr#581: the vision it started with, only when one was used and the plugin is on; #643: who set its
