@@ -68,7 +68,7 @@ export const TOKEN = join(DATA, "token");         // local callers (the Herdr wi
 export const LOG = join(DATA, "service.log");
 export const PORT = Number(process.env.SHEPHERDR_PORT || 7788);
 
-// dmalis/shepherdr#848 (fork/specs/channels.md): a channel's own install under its root (SHEPHERDR_ROOT, from its unit;
+// dmalis/shepherdr#848 (docs/specs/channels.md): a channel's own install under its root (SHEPHERDR_ROOT, from its unit;
 // the root's channel.json names it). Its commands are <root>/bin's, its role templates carry its prefix in herdr-core's
 // one folder, it shares nothing on the tailnet and links no other machine in phase 1. No root: Stable, today's places.
 const LABELS: Record<string, string> = { stable: "Stable", insiders: "Insiders" };

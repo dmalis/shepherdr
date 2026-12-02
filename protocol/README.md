@@ -2,7 +2,7 @@
 
 The typed messages every Shepherdr agent speaks, whatever its role or harness. This folder is the reference: data
 and schemas, no code. Why each piece exists is in
-[fork/specs/communication.md, "The protocol"](../fork/specs/communication.md#the-protocol); this file says how to
+[docs/specs/communication.md, "The protocol"](../docs/specs/communication.md#the-protocol); this file says how to
 read it and how to extend it.
 
 ## What is here

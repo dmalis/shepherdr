@@ -1,4 +1,4 @@
-// The Feedback page (fork: the friction loop, slice 2, #94, fork/specs/friction-loop.md). The list's Feedback row
+// The Feedback page (fork: the friction loop, slice 2, #94, docs/specs/friction-loop.md). The list's Feedback row
 // shows how many problems wait under Found, as a quiet count (nothing here is urgent: Needs you keeps the only red),
 // and opens the page: the middle column on a computer, the whole screen with Back on a phone. Switched off
 // (Settings › Plugins), the row opens upstream's old Feedback box again, and a failed action's notice has no Report.

@@ -1,4 +1,4 @@
-// dmalis/shepherdr#848 (fork/specs/channels.md, "The app says which one you're in"): Insiders' tab and installed app
+// dmalis/shepherdr#848 (docs/specs/channels.md, "The app says which one you're in"): Insiders' tab and installed app
 // are named "Shepherdr Insiders", and a space whose project runs on another channel says which.
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

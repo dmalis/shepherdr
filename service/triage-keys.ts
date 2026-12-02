@@ -1,4 +1,4 @@
-// Triage's keys (dmalis/shepherdr#235, fork/specs/issue-loop.md, "Settings and the schedule"), as Settings › Triage
+// Triage's keys (dmalis/shepherdr#235, docs/specs/issue-loop.md, "Settings and the schedule"), as Settings › Triage
 // reads and saves them through the settings window's one config action (service/next.ts). The same rules as shepherdr-task's
 // (mods/tasks/bin/shepherdr_task/triage.py value_of and keys): a repo's own value, else Everywhere's (never for the level:
 // each repo is switched on by hand), else the default; a value that doesn't check counts as unset. Only the person's

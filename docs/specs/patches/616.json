@@ -1,0 +1,40 @@
+{
+  "issue": 616,
+  "name": "Changes to the vision file: a setting the merge guard enforces",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/vision_hold.py",
+    "mods/tasks/bin/shepherdr_task/vision.py",
+    "mods/tasks/bin/shepherdr_task/settings.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/merge_guard.py",
+    "mods/tasks/bin/shepherdr_task/tick.py",
+    "test/flow/gh",
+    "web/shared/vision-changes.ts",
+    "web/shared/applies.ts",
+    "web/shared/types.ts",
+    "web/src/vision-changes-row.tsx",
+    "web/src/vision-row.tsx",
+    "web/src/applies-sheet.tsx",
+    "service/next.ts",
+    "service/applies.ts",
+    "docs/settings.md",
+    "docs/plugins.md",
+    "AGENTS.md",
+    "tools/sync/vision.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
+    "service/actions.ts",
+    "service/model.ts",
+    "web/plugins/tasks/client.tsx",
+    "web/demo/data.ts",
+    "service/voice-tools.ts",
+    "service/push.ts",
+    "web/public/sw.js"
+  ],
+  "tests": [
+    "test/test_vision_hold.py",
+    "service/vision-changes.test.ts",
+    "web/plugins/tasks/vision-pair.test.tsx",
+    "web/shared/vision-changes.test.ts",
+    "test/tools/test_vision.py"
+  ]
+}

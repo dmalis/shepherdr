@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""tools/install-merged --run <key> --folder <space> [--channel insiders] [--from finish]: an "Install each merge" run's mechanical
+path, walked by a script (tools/sync/walk.py; the upstream-sync skill's "Install merged"). Prints one JSON line:
+outcome done (run its `before`, then its `command`), again (run its `command`), or agent (follow `do`, then `then`)."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # tools/
+
+from sync import walk  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(walk.main())

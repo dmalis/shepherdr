@@ -9,7 +9,7 @@
 Files changed come from local git against the first parent, never guessed; an empty change never counts. What it
 can't read for sure (a commit not here even after one fetch, a `paths:` filter, a glob it doesn't know, a negation, a
 shape it doesn't read) is never a skip, and always CI: the safe side. Patterns are GitHub's filter globs
-(fork/sync/gate.py reads check.yml the same way for the install's verdict).
+(tools/sync/gate.py reads check.yml the same way for the install's verdict).
 """
 
 import os

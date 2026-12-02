@@ -1,4 +1,4 @@
-"""Typed asks and answers between a task's worker and its Assistant (Stalls 2d; the design: fork/specs/typed-asks.md).
+"""Typed asks and answers between a task's worker and its Assistant (Stalls 2d; the design: docs/specs/typed-asks.md).
 
 - `shepherdr-task ask <task> "<question>" [--choice "<an answer>"]...`: the worker's question, with an id. It opens the
   task's reply wait at once under that id (wait_record.open_typed), and its Assistant's `waiting` news carries the id

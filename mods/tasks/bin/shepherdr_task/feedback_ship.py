@@ -1,4 +1,4 @@
-"""On this machine, and works (friction loop, slice 6, #94: fork/specs/friction-loop.md).
+"""On this machine, and works (friction loop, slice 6, #94: docs/specs/friction-loop.md).
 
 - A followed problem whose issue GitHub closed as fixed (feedback_track; a duplicate's canonical issue, when that one
   is) is looked at further, read only, with the person's own gh: the commit that closed it (its timeline's ClosedEvent

@@ -6,13 +6,13 @@ description: Install this fork's merged work on this machine, and handle an inst
 # Installing our merges
 
 The procedure for one "Install each merge" run. The skill keeps its old name: it once also took upstream's
-releases, which this fork stopped doing on 2026-12-01 (FORK.md: "The aim"); the numbered steps below keep their
-numbers, since `fork/bin/install-merged` names them. FORK.md's rules apply throughout; `fork/specs/sync-pipeline.md`
-is the reference for why each check exists. You decide, and `fork/bin/sync` checks: every step that reads or writes
+releases, which this fork stopped doing on 2026-12-01 (AGENTS.md: "The aim"); the numbered steps below keep their
+numbers, since `tools/install-merged` names them. AGENTS.md's rules apply throughout; `docs/specs/sync-pipeline.md`
+is the reference for why each check exists. You decide, and `tools/pipeline` checks: every step that reads or writes
 the install's state, git refs or GitHub goes through one of its subcommands. The run ends in exactly one outcome:
 **nothing new**, **installed**, **held**, **rolled back** or **unknown**.
 
-**The script walks it.** From this run's worktree: `fork/bin/install-merged --run <this task's key> --folder <this
+**The script walks it.** From this run's worktree: `tools/install-merged --run <this task's key> --folder <this
 space's folder> --title "<the merged task's title, from Set off by>" --channel insiders`. It calls the steps in their order
 ([Install merged](#install-merged)), and writes `--says` from the merged tasks' own summaries, a fix waiting on a
 device check as "not seen on a device yet". It prints one JSON line, by `outcome`:
@@ -26,9 +26,9 @@ device check as "not seen on a device yet". It prints one JSON line, by `outcome
 Only an `agent` outcome needs the steps below; a run that ends `done` needs nothing else. Never move on from an
 `agent` outcome without its `do`.
 
-**Which Shepherdr it installs.** Since the switch-over (fork/specs/channels.md, "The switch-over") the schedule
-installs only Insiders: its saved check is `fork/bin/install-check --channel insiders`, every call above and below
-takes `--channel insiders` (`fork/bin/install-merged`, each `fork/bin/sync` step), and the script carries it into the
+**Which Shepherdr it installs.** Since the switch-over (docs/specs/channels.md, "The switch-over") the schedule
+installs only Insiders: its saved check is `tools/install-check --channel insiders`, every call above and below
+takes `--channel insiders` (`tools/install-merged`, each `tools/pipeline` step), and the script carries it into the
 commands it prints. Stable stays on its install tag and is never updated by a run. With `--channel insiders`:
 - The state is Insiders' own, in its root: its baseline is the commit of its healthy release (none before its first
   install, which installs main's tip), and its holds, quarantine and tags are its own.
@@ -45,20 +45,20 @@ commands it prints. Stable stays on its install tag and is never updated by a ru
   next merge installs again.
 - Its tags are `insiders-<version>-<n>`, counted among Insiders' own: a run never takes a number from Stable's
   `ours-*` sequence.
-- **It reports nothing to Stable.** Step 7.1's `fork/bin/sync issues` and `fork/bin/found installed` and step 7.2's
-  `fork/bin/found` sweep say what Stable has and hand work to Stable's Assistant, so an Insiders run does none of
+- **It reports nothing to Stable.** Step 7.1's `tools/pipeline issues` and `tools/found installed` and step 7.2's
+  `tools/found` sweep say what Stable has and hand work to Stable's Assistant, so an Insiders run does none of
   them (the script skips them; `sync issues --channel insiders` says so and writes nothing; its check doesn't wait
   on a Feedback post). No "Live since" comment, no Triage close, no device check, no word to the Feedback page. A
   Stable issue closes only after Stable receives its fix. The run's `--told` words say "New on Shepherdr Insiders".
 - Never stop, restart or reinstall Insiders by hand: `shepherdr-insiders` is a live session, as `shepherdr` is.
 
-**The first Insiders install** is this same run, once, at the switch-over (fork/specs/channels.md, steps 3 and 4). The
+**The first Insiders install** is this same run, once, at the switch-over (docs/specs/channels.md, steps 3 and 4). The
 person has allowed the schedule, from a terminal of their own, with the merged candidate's own executable (Stable's
 installed `shepherdr` has no `insiders` command): `python3 <a checkout of main's tip>/bin/shepherdr insiders allow
 "Install each merge" --folder <this space's folder>`. The Assistant then starts the schedule with "Run now", which
-doesn't read the saved check; the check (`fork/bin/install-check --channel insiders`) reads an empty record as work
+doesn't read the saved check; the check (`tools/install-check --channel insiders`) reads an empty record as work
 ("No install is recorded yet") for the scheduled runs after it. The run is:
-1. `fork/bin/install-merged --run <this task's key> --folder <this space's folder> --title "<title>" --channel
+1. `tools/install-merged --run <this task's key> --folder <this space's folder> --title "<title>" --channel
    insiders`. Preflight and `baseline` record the channel's empty baseline (no commit, nothing to roll back to);
    `settle` pins `origin/main`'s tip (no rehearsal) as the candidate.
 2. `install` clones the fork into `<root>/source`, has the candidate's runner check this run (`--check`) and starts the
@@ -69,7 +69,7 @@ doesn't read the saved check; the check (`fork/bin/install-check --channel insid
 4. Step 7 without 7.1's issues and Feedback steps and without 7.2's sweep: `finish`, then the `ready --told` it
    prints.
 
-## Calling fork/bin/sync
+## Calling tools/pipeline
 
 - Run it from this run's worktree. Every subcommand except `public-check` and `held` takes `--run <this task's key>
   --folder <this space's folder>`; the steps below leave those out.
@@ -89,18 +89,18 @@ doesn't read the saved check; the check (`fork/bin/install-check --channel insid
 | `stop` | A step came out of order or a fact is missing. Do what `why` names first. If this run can't, go to step 7. |
 
 **Every wait on GitHub is gentle.** GitHub's request limit is one budget for every task and install on the account.
-A wait on GitHub is `fork/bin/sync`'s own loop (one call a minute). Never `gh run watch` without `--interval 60`,
+A wait on GitHub is `tools/pipeline`'s own loop (one call a minute). Never `gh run watch` without `--interval 60`,
 `gh pr checks --watch`, or a loop of `gh run list` or `gh api` of your own.
 
 - Text for GitHub (issues, comments) is written to a file in your scratch folder, never the repo, and passes
-  `fork/bin/sync public-check <file>` before `gh … --body-file <file>`. Outcomes are told in fixed words from the JSON
+  `tools/pipeline public-check <file>` before `gh … --body-file <file>`. Outcomes are told in fixed words from the JSON
   fields: never paste installer output, log lines, paths or host names.
 - Name the repo on every `gh` call: `-R dmalis/shepherdr`.
 
 ## 1. Preflight
 
 1. Note the worktree's HEAD before you change anything: it is the run's **start**, which held runs reset to.
-2. `fork/bin/sync preflight --pending "<the merged task's title, from Set off by>"`. It checks the repo and the
+2. `tools/pipeline preflight --pending "<the merged task's title, from Set off by>"`. It checks the repo and the
    machine and takes the run's lease. `nothing` (or `broken`) with `pending: true`: the merge waits for the lease's
    owner, who installs it. Go to step 7 (it ends `--nothing`).
 3. `resume` set: an earlier run stopped mid-way. `resuming` names its `path`, `candidate` and phase. Carry on from its
@@ -112,11 +112,11 @@ A wait on GitHub is `fork/bin/sync`'s own loop (one call a minute). Never `gh ru
 | `installing` | Step 6's `install <candidate>`: it reads the outcome of the update already asked for, and never asks twice. |
 | `installed` | Step 6's `health <candidate>`. |
 | `rolling-back` | Step 6's `rollback`. |
-| `selected`, `branch-pushed`, `tried`, `merged` | A run of the retired "Upstream sync" stopped there. **Close it out:** leave its state as it is (no `finish`, which refuses these phases, and no other `fork/bin/sync` step). Note its phase and release on the open `pipeline` issue (after `public-check`), alert the person with `shepherdr-task alert "A retired sync holds the install" --body "<its release and phase>"`, and end this run with `shepherdr-task ready <this run's key> --folder <this space> --told "<the same, in plain words>"`. Installs wait until the person or the Assistant clears that state. |
+| `selected`, `branch-pushed`, `tried`, `merged` | A run of the retired "Upstream sync" stopped there. **Close it out:** leave its state as it is (no `finish`, which refuses these phases, and no other `tools/pipeline` step). Note its phase and release on the open `pipeline` issue (after `public-check`), alert the person with `shepherdr-task alert "A retired sync holds the install" --body "<its release and phase>"`, and end this run with `shepherdr-task ready <this run's key> --folder <this space> --told "<the same, in plain words>"`. Installs wait until the person or the Assistant clears that state. |
 
 ## 2. Decide
 
-`fork/bin/sync baseline`. The first run of all is refused with "no baseline is recorded yet": run `baseline
+`tools/pipeline baseline`. The first run of all is refused with "no baseline is recorded yet": run `baseline
 --capture` once. A `held` here means the install folder moved since the last install (someone installed by hand):
 [Before a release is selected](#before-a-release-is-selected). When the person installed it themselves (ask the
 Assistant), `baseline --adopt <the SHA the held line names>` takes their install as the baseline: it must be on the
@@ -130,7 +130,7 @@ skill).
 
 ## 6. Install
 
-1. `fork/bin/sync install <candidate>`. It checks everything before the install folder moves, and asks for the update
+1. `tools/pipeline install <candidate>`. It checks everything before the install folder moves, and asks for the update
    through `shepherdr-task update-shepherdr`. Never run `shepherdr update` or touch the install folder yourself. A
    `held` with kind `permission` is the schedule not yet allowed to update: hold it ([Held](#held)); finish then tells
    the person the version is ready to install.
@@ -145,7 +145,7 @@ skill).
    finish. Merges that came in meanwhile keep the lease with this run: finish then says `again`, and you install them
    as usual. A `rolled-back` whose rollback record says `untouched` moved nothing and quarantined nothing: the
    candidate may be installed by the next run.
-2. `fork/bin/sync health <candidate>`. Pass: **installed**: the candidate is the new baseline, its `ours-*` tag
+2. `tools/pipeline health <candidate>`. Pass: **installed**: the candidate is the new baseline, its `ours-*` tag
    (Insiders: `insiders-*`) is pushed, and the held records it carries are over (`held_over`).
 3. `rollback` (health said so): back to the baseline, verified by health on it. `rolled-back`: the failed commit is
    quarantined; comment `report` (after `public-check`) on the open `pipeline` issue, or open one. Its `mcp`, when
@@ -158,9 +158,9 @@ skill).
 ## 7. Finish and report
 
 1. After a healthy Stable install (never Insiders': "Which Shepherdr it installs" above):
-   `fork/bin/sync issues <candidate>`. It reads our open issues and merged pull requests
+   `tools/pipeline issues <candidate>`. It reads our open issues and merged pull requests
    once and writes only what is still missing; it never rewrites an issue's body. Never comment "live", close an
-   issue or edit a pull request's `Part of #n` by hand: a pass it got wrong is a bug in `fork/sync/issues.py`, fixed
+   issue or edit a pull request's `Part of #n` by hand: a pass it got wrong is a bug in `tools/sync/issues.py`, fixed
    there with a test. What it does, so you can read its line:
    - **Live:** an open issue whose own pull request this install brought gets one comment, "Live since `<tag>`
      (#m)", with a hidden mark so the next install doesn't say it again.
@@ -172,7 +172,7 @@ skill).
    - **Fixed upstream:** an open `fixed-upstream` issue from the sync days that the install no longer carries gets
      "Fixed upstream in `vX.Y.Z`; ours was dropped", once, and stays open for the person.
    - **Which issue a fix is part of:** its pull request's `Part of #n`, else the patch files its merge commit
-     changed (`fork/patches/<n>.json`, plus the `umbrella` a patch file names), else its owner: the one carried patch
+     changed (`docs/specs/patches/<n>.json`, plus the `umbrella` a patch file names), else its owner: the one carried patch
      whose line lists every Shepherdr file it changed (`inferred` in the step's line; a file no patch lists, or files
      that leave more than one patch, infer nothing). A pull request whose body lacked the line gets it added (`linked`
      in the step's line). The fork check fails a pull request that changes a patch file without its `Part of #n`, so
@@ -182,26 +182,26 @@ skill).
      each one's check. Put each in `--says`, never calling it fixed: "not seen on a device yet: please check <that
      check>". When `finish` says `again`, keep these lines: the last healthy round's `--says` carries every round's.
      Only the person's confirmation takes `device-check` off; no install does.
-   - **`unlinked` in its line:** a pull request that changes Shepherdr (any file outside `FORK.md`, `fork/`,
+   - **`unlinked` in its line:** a pull request that changes Shepherdr (any file outside `AGENTS.md`, `tools/`, `docs/specs/`,
      `.agents/`, `.claude/skills/` and the issue forms) and has no issue: none in its body, by a patch file or by a
      single owner. It gets one now (fork-patch skill, step 1), labelled `patch`, its body "What it does: … Try it: …"
      from the pull request, and the issue's link commented on the pull request. It stays open until a
-     `fork/patches/<n>.json` names it.
+     `docs/specs/patches/<n>.json` names it.
    - **`outcome: wait`:** GitHub refused a read or a write: call it again; it writes only what is still different.
      `--dry-run` writes nothing and shows each comment (`comments`), to check a pass before it runs.
-   - **The Feedback page learns what this machine carries:** `fork/bin/found installed <candidate>`. It reads the
+   - **The Feedback page learns what this machine carries:** `tools/found installed <candidate>`. It reads the
      patch list at the candidate, takes each issue's "Device check:" line as its Try it words, and tells shepherdr-task
      (`shepherdr-task feedback --installed <candidate> --issues …`), so each problem filed on one of those issues says
      On this machine. `said.ignored` in its line: the install recorded another build, or none; nothing changed, and
      the run carries on. A `false` `ok` is noted in `--says`'s words only as "the Feedback page wasn't told".
-2. Every Stable run, whatever its outcome (never an Insiders run): `fork/bin/found`. Each new issue the Feedback page (or a chat yes) posted on
-   our repo is handed to this space's Assistant once, and one not taken yet is sent again (FORK.md: "Every post
+2. Every Stable run, whatever its outcome (never an Insiders run): `tools/found`. Each new issue the Feedback page (or a chat yes) posted on
+   our repo is handed to this space's Assistant once, and one not taken yet is sent again (AGENTS.md: "Every post
    becomes work here, once"). Its line's `pending` ones wait for the next run; nothing more to do here.
-3. `fork/bin/sync finish` (an install adds `--says "<what's new, plain words>"`). It checks the worktree and lets go
+3. `tools/pipeline finish` (an install adds `--says "<what's new, plain words>"`). It checks the worktree and lets go
    of the lease when the phase is final.
 4. `outcome: again`: go to [Install merged](#install-merged)'s step 3. No run waits for CI after its install
    (an open run would hold back the next install): `finish` gives the `command` at once. Never read or watch
-   GitHub's runs yourself (`gh run list`, `gh run watch`, `gh api`). `fork/bin/sync ci` and `finish --wait-ci`
+   GitHub's runs yourself (`gh run list`, `gh run watch`, `gh api`). `tools/pipeline ci` and `finish --wait-ci`
    stay for a person who asks to wait on one, and no step calls them.
 5. Run each command in its `before` (an alert for an unknown outcome), then its `command` exactly as printed: a
    `shepherdr-task ready … --nothing` or `--told "…"`. Never `ready --summary` or `--pr`: an install run has no pull
@@ -217,8 +217,8 @@ A task merged in this space, and our main installs right away. No trial runs, an
 the script calls them:
 
 1. Step 1, preflight (`settled` resumes at this section's step 3).
-2. Step 2, `fork/bin/sync baseline`.
-3. `fork/bin/sync settle`. It pins origin/main's tip now, with no waiting:
+2. Step 2, `tools/pipeline baseline`.
+3. `tools/pipeline settle`. It pins origin/main's tip now, with no waiting:
 
 | `path` | Do |
 |---|---|
@@ -227,7 +227,7 @@ the script calls them:
 | `install-merged` | Step 4. |
 
 4. `rehearse: true` in its line: the tip changed the pipeline's own code. In this worktree, `git checkout --detach
-   <candidate>`, then `fork/bin/rehearse <candidate> --own-code` (background; read its last line; it takes minutes).
+   <candidate>`, then `tools/rehearse <candidate> --own-code` (background; read its last line; it takes minutes).
    `PASS` records itself. `FAIL`: **held** (`--blocker main-rehearsal`, below). Then go back with
    `git checkout -`.
 5. Step 6 with the `candidate`: `install`, `health`, `rollback`. No trial and no main's checks: `install` takes
@@ -240,7 +240,7 @@ space's Assistant once when it goes red, with the failing check, to open a fix t
 main's runs once (no waiting) for the installs without a verdict: a pass moves the recovery point (the last install
 CI passed), and a red one or one that never ran is told once in that run's `--told` words (Shepherdr's notice may
 have told a red one first: nothing here can see that it did). Never roll back on red CI. Go back to the recovery
-point only when the person asks, with `fork/bin/sync recover --run <key> --folder <space>` from an open run's own
+point only when the person asks, with `tools/pipeline recover --run <key> --folder <space>` from an open run's own
 terminal (after its finish too; a free lease is taken and let go): it checks first and moves nothing on a refusal (a
 done run is refused: the schedule's next run recovers), holds the install, asks the update from the run's terminal
 and runs health on the recovery point; `rolled-back` makes it the baseline and quarantines the install it left,
@@ -249,7 +249,7 @@ your own.
 
 ## Held
 
-1. Record it: `fork/bin/sync hold --blocker main-<the gate it names> --tag <the release in settle's line> --sha <its
+1. Record it: `tools/pipeline hold --blocker main-<the gate it names> --tag <the release in settle's line> --sha <its
    sha> --kind <kind, as the line says> --head <candidate> --line "<one sanitized line>"` (`main-rehearsal`,
    `main-hooks`, `main-permission`, ...). A `hooks` hold means the update would change an agent's hook file, so the
    person reads what the new hook does and runs `shepherdr update` once themselves. A yes in the chat isn't enough:
@@ -269,7 +269,7 @@ issue in fixed words unless it already says so, then step 7.
 - "Install each merge" runs each time a task in this space is merged: our own merges merge right away, without
   waiting for CI, and install right away; CI on main reports after, and no run waits for it (CI after the install).
   Merges that land during an install fold into one run after it, not one each (the schedule's `--fold`). Its health
-  check also reads the web app and shepherdr-task. Its `--check "fork/bin/install-check --channel insiders"` ends a
+  check also reads the web app and shepherdr-task. Its `--check "tools/install-check --channel insiders"` ends a
   merge with nothing to install before an agent starts (main installed, only files that install nothing, a tip
   quarantined or held, a run holding the lease, which gets the merge in `pending`); a red CI result nobody was told
   of still starts a run. A `--gap <minutes>` (the person's setting) lets one run start at most that often, the merges

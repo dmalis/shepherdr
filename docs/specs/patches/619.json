@@ -1,0 +1,15 @@
+{
+  "issue": 619,
+  "name": "Recover: a tested command puts back the last good install",
+  "files": [
+    "tools/sync/install.py",
+    "tools/sync/state.py",
+    "tools/sync/merged.py",
+    "tools/pipeline",
+    "docs/specs/sync-pipeline.md",
+    ".agents/skills/upstream-sync/SKILL.md"
+  ],
+  "tests": [
+    "test/tools/test_install.py"
+  ]
+}

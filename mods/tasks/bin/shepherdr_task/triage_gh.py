@@ -1,4 +1,4 @@
-"""The one wrapper every GitHub call Triage makes goes through (dmalis/shepherdr#235, fork/specs/issue-loop.md: "Pace",
+"""The one wrapper every GitHub call Triage makes goes through (dmalis/shepherdr#235, docs/specs/issue-loop.md: "Pace",
 "Privacy", "Ban rules"): the person's own `gh`, on the person's own repo, one write at a time.
 
 - **The privacy check** (triage_public.check) runs on the call's exact payload first: its own arguments (the deny list

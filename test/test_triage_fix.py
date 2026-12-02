@@ -1,4 +1,4 @@
-"""Triage at Score and fix (dmalis/shepherdr#235, fork/specs/issue-loop.md phase 4): what starts a fix, the per-repo
+"""Triage at Score and fix (dmalis/shepherdr#235, docs/specs/issue-loop.md phase 4): what starts a fix, the per-repo
 start lock and its gates, the launch check, blocked fixes never retried, the merge-call holds, and issues whose work a
 merged pull request already names. On a throwaway store with the fake gh of test_triage (never a real repo)."""
 

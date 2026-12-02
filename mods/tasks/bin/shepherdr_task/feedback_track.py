@@ -1,4 +1,4 @@
-"""Follow the issue (friction loop, slice 5, #94: fork/specs/friction-loop.md).
+"""Follow the issue (friction loop, slice 5, #94: docs/specs/friction-loop.md).
 
 - `shepherdr-task feedback --track` reads, with the person's own gh and read only, the issue each filed or followed problem
   follows: its state and close reason (`gh issue view`), and for one closed as a duplicate the issue GitHub's timeline

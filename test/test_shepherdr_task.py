@@ -16250,7 +16250,7 @@ class SyncRunOpensNoPullRequest(unittest.TestCase):
                                          {"phase": "tried", "run": self.mine(), "sync": {"pr": 741}})
         self.assertEqual(opened, [])
         self.assertIn("#741", said)
-        self.assertIn("fork/bin/sync finish", said)
+        self.assertIn("tools/pipeline finish", said)
         self.assertIn("--nothing", said)
         self.assertEqual(t["state"], "running")  # nothing of it changed
 
@@ -21611,7 +21611,7 @@ else:
 
 
 class Urgent(unittest.TestCase):
-    """dmalis/shepherdr#119 (fork/specs/urgent-tasks.md, slice 1): a task the person marks urgent. The real CLI on a
+    """dmalis/shepherdr#119 (docs/specs/urgent-tasks.md, slice 1): a task the person marks urgent. The real CLI on a
     throwaway store with a fake hc for the mark, its refusals and what show and list say; news and the settings note
     in-process with hc faked, as AcceptCommandNews and AssistantSettings do."""
 
@@ -22802,7 +22802,7 @@ class AgentOnItsMenu(unittest.TestCase):
 
 
 class NeedsOnlyYours(unittest.TestCase):
-    """dmalis/shepherdr: Needs you only when it's yours (fork/specs/needs-only-yours.md). What the task or Shepherdr can
+    """dmalis/shepherdr: Needs you only when it's yours (docs/specs/needs-only-yours.md). What the task or Shepherdr can
     settle itself never waits for the person: a run cut off at its time limit runs again, a pushed fix is told to say
     ready again, a read-only run is judged by its own commits, a merged task ends, a pull request with no checks merges
     on its own, and workers edit files without a prompt only the person can answer. BackToWork's in-memory store and
@@ -23019,7 +23019,7 @@ class NeedsOnlyYours(unittest.TestCase):
         self.assertFalse(ready_again.nudge(self.store, t, v, {}, "It conflicts with the base branch."))
         self.assertEqual(len(sent), 2)
 
-    # Stalls 2d (fork/specs/typed-asks.md, item 4): a green pull request never waits on an inferred reply wait unheard
+    # Stalls 2d (docs/specs/typed-asks.md, item 4): a green pull request never waits on an inferred reply wait unheard
     def test_a_green_pull_request_tells_its_quiet_worker_once(self):
         import shepherdr_task.ready_again as ready_again
         wt, said, fix = self.git_worktree()
@@ -23397,8 +23397,8 @@ class ScheduleCheck(unittest.TestCase):
         self.assertEqual(len(self.started), 1)
 
     def test_check_and_fold_are_set_and_taken_away(self):
-        a = self.auto("add", title="Watch", prompt="x", when="hourly", check="fork/bin/watch-check", fold=True)
-        self.assertEqual((a["check"], a["fold"]), ("fork/bin/watch-check", True))
+        a = self.auto("add", title="Watch", prompt="x", when="hourly", check="tools/watch-check", fold=True)
+        self.assertEqual((a["check"], a["fold"]), ("tools/watch-check", True))
         a = self.auto("edit", id="1", check="", fold=False)
         self.assertEqual((a["check"], a["fold"]), (None, None))
         with self.assertRaisesRegex(self.Fail, "A one-off runs once"):
@@ -23951,7 +23951,7 @@ class AskingThePerson(unittest.TestCase):
 
 
 class TypedAsks(unittest.TestCase):
-    """Stalls 2d (fork/specs/typed-asks.md): shepherdr-task ask and answer on Scheduled's real task list on disk, the
+    """Stalls 2d (docs/specs/typed-asks.md): shepherdr-task ask and answer on Scheduled's real task list on disk, the
     wait record they keep, and what counts as someone writing to the agent. hc, the caller's labels and delivery are
     faked."""
     run_cmd, add, task = Scheduled.run_cmd, Scheduled.add, Scheduled.task

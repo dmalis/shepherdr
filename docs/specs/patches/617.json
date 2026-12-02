@@ -1,0 +1,42 @@
+{
+  "issue": 617,
+  "name": "Extra review rounds only as a setting allows",
+  "files": [
+    "docs/specs/settings-are-law.md",
+    "mods/tasks/bin/shepherdr_task/overrides.py",
+    "mods/tasks/bin/shepherdr_task/answer_first.py",
+    "mods/tasks/bin/shepherdr_task/asks.py",
+    "mods/tasks/bin/shepherdr_task/assistant_settings.py",
+    "mods/tasks/bin/shepherdr_task/automations.py",
+    "mods/tasks/bin/shepherdr_task/brief_rounds.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/review_decide.py",
+    "mods/tasks/bin/shepherdr_task/settings.py",
+    "mods/tasks/bin/shepherdr_task/triage_fix.py",
+    "service/actions.ts",
+    "service/applies.ts",
+    "service/next.ts",
+    "service/wait-record.ts",
+    "web/shared/overrides.ts",
+    "web/shared/applies.ts",
+    "web/shared/types.ts",
+    "web/src/review-rows.tsx",
+    "web/plugins/alerts/hand-up.tsx",
+    "web/plugins/alerts/override-ask.tsx",
+    "web/plugins/tasks/client.tsx",
+    "web/demo/data.ts",
+    "web/demo/serve.ts",
+    "test/flow/differences/617.json"
+  ],
+  "tests": [
+    "test/test_settings_are_law.py",
+    "test/test_answer_first.py",
+    "test/test_review_risk.py",
+    "test/test_who_decides.py",
+    "test/test_ready_reviewed_again.py",
+    "service/settings-are-law.test.ts",
+    "service/review-rows.test.ts",
+    "web/shared/applies.test.ts"
+  ]
+}

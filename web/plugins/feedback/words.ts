@@ -1,4 +1,4 @@
-// What the Feedback page says (friction loop, slice 2, #94: fork/specs/friction-loop.md), as plain functions the tests
+// What the Feedback page says (friction loop, slice 2, #94: docs/specs/friction-loop.md), as plain functions the tests
 // read. Never "Assistant", "worker" or a key: the person reads these, and an agent's name for itself is not theirs.
 import type { FeedbackDraft, FeedbackList, FeedbackMatch, FeedbackRow } from '@shared/types.ts'
 

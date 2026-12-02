@@ -1,4 +1,4 @@
-"""A channel's own permission and runner (dmalis/shepherdr#848, fork/specs/channels.md "How Insiders installs every
+"""A channel's own permission and runner (dmalis/shepherdr#848, docs/specs/channels.md "How Insiders installs every
 merge").
 
 - **The permission:** `shepherdr insiders allow "<schedule>" [--folder <project>]`, person-only (refused in any
@@ -160,7 +160,7 @@ def child_env(root, env=None):
 
 
 def now_ms():
-    return int(time.time() * 1000)   # the outcome's times, in ms as Stable's runner keeps them (fork/sync reads both)
+    return int(time.time() * 1000)   # the outcome's times, in ms as Stable's runner keeps them (tools/sync reads both)
 
 
 def channel_root(name):
@@ -213,7 +213,7 @@ def cmd_update(args):
 
 
 STARTING_S = 120   # a "running" outcome whose child never wrote its pid this long after: that child never started
-SETTLE_S = 40   # a dead runner's restart, inside the 60 s the pipeline gives --status (fork/sync channel.update_status)
+SETTLE_S = 40   # a dead runner's restart, inside the 60 s the pipeline gives --status (tools/sync channel.update_status)
 
 
 def child_alive(pid):

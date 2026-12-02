@@ -1,4 +1,4 @@
-"""The filing gate (dmalis/shepherdr#235, shepherdr_task/filing_gate.py, fork/specs/issue-loop.md "The gate"): before a new
+"""The filing gate (dmalis/shepherdr#235, shepherdr_task/filing_gate.py, docs/specs/issue-loop.md "The gate"): before a new
 issue, every path checks, in order, being fixed now (a task not done that lists it or says it), already open, already
 fixed, and only then posts. Doubt never posts. Triage's throwaway checkout and fake gh (test_triage.Triaged), the friction
 loop's throwaway store (test_feedback_found.World) and made-up names only; nothing reaches GitHub or the live install."""

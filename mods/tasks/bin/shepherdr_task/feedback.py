@@ -15,7 +15,7 @@ with the person's yes.
   Everywhere) and the repo it files to (agents.feedback_repo, Everywhere's; default upstream).
 
 One problem is the words of its one line (id_of; key_of for a row an older version wrote); each report of it and what
-happened to it are kept in STATE (friction loop, #94: fork/specs/friction-loop.md)."""
+happened to it are kept in STATE (friction loop, #94: docs/specs/friction-loop.md)."""
 
 import fcntl
 import hashlib

@@ -1,4 +1,4 @@
-"""The reviewer owns its verdict (dmalis/shepherdr#4, #255; fork/specs/reviewer-owns-verdict.md).
+"""The reviewer owns its verdict (dmalis/shepherdr#4, #255; docs/specs/reviewer-owns-verdict.md).
 
 shepherdr-task starts a worktree task's reviewer itself, on one commit, with a prompt it writes and a launch id of its own,
 and records the round from that reviewer's own session log: its words and its verdict line, on the commit it was
@@ -77,7 +77,7 @@ def on(t):
     return ENABLED and bool(t.get("review_records")) and t.get("mode") == "worktree"
 
 
-# dmalis/shepherdr#5 (fork/specs/review-risk-final-check.md): the Settings block's Final check line, only when on
+# dmalis/shepherdr#5 (docs/specs/review-risk-final-check.md): the Settings block's Final check line, only when on
 # #558: a must-fix there has its fix checked once more, on its own; only after that does the task wait
 FINAL_WORDS = ("on: once your review rounds are used, `reviewed` has your last fix reviewed once more, only what changed "
                "since the last round; a must-fix there has its fix checked once more the same way (at most two final "

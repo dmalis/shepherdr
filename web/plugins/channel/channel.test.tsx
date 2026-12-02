@@ -1,4 +1,4 @@
-// dmalis/shepherdr#848 (fork/specs/channels.md, "The app says which one you're in"): Insiders names itself in a
+// dmalis/shepherdr#848 (docs/specs/channels.md, "The app says which one you're in"): Insiders names itself in a
 // neutral chip, its tab, About, and says when a space's project runs on the other channel. Stable shows nothing new.
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'

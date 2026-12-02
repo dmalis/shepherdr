@@ -31,7 +31,7 @@ def view(s, task, live=None, helpers=()):
     v["status"], v["needs"], v["why"] = task_status(task, running, helpers)
     base = v["status"]  # before a typed ask's override: its own background work is read from this (own_work below)
     if v["status"] == "working" and task.get("state") == "running" and running and typed_waits(task):
-        # Stalls 2d (fork/specs/typed-asks.md): its worker asked typed (shepherdr-task ask) and nobody answered yet: it waits
+        # Stalls 2d (docs/specs/typed-asks.md): its worker asked typed (shepherdr-task ask) and nobody answered yet: it waits
         # on that answer even while a background job of its own runs (own_work) or its turn goes on, so its Assistant
         # hears the ask, and no "its earlier question cleared" goes out while it is open
         v["status"], v["needs"], v["why"] = "needs", "reply", REASONS["reply"]
@@ -47,7 +47,7 @@ def view(s, task, live=None, helpers=()):
     if v["needs"] == "reply":
         # Refused ready with its rounds used up (review_refusal): the Assistant can add one.
         v["why"] = own_line(task) or (OUT_OF_ROUNDS if task.get("review_out") else None) or last_words(task)
-        # Stalls 2d (fork/specs/typed-asks.md): a typed ask's own question, never a guess from its last words
+        # Stalls 2d (docs/specs/typed-asks.md): a typed ask's own question, never a guess from its last words
         from .agents import fit
         from .wait_record import typed_mark
         if typed_mark(task):

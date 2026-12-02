@@ -229,7 +229,7 @@ is checked again after it, unless that check started the run. A one-off takes ne
 
 ## Triage
 
-Triage (fork #235, [fork/specs/issue-loop.md](../fork/specs/issue-loop.md)) files what agents found as issues in a
+Triage (fork #235, [docs/specs/issue-loop.md](../docs/specs/issue-loop.md)) files what agents found as issues in a
 repo and scores them. It is off for every repo until you switch one on, and only you switch it, in the app's
 Settings › Triage: pick the repo under Applies to (this machine's repos for now), then its level. Each row says "Same as
 Everything", or "Set here" with Reset. From a terminal outside Shepherdr (for example over ssh),
@@ -246,7 +246,7 @@ an Everywhere default (`everywhere.triage`):
 | `rules` | one paragraph | The repo's own "score 5" words (default: what its AGENTS.md says is at risk) |
 | `private_words` | a list | Words a post never carries, beside the ones Triage finds itself (emails, host names, other spaces and repos) |
 
-Switching a repo on fences the old posting off for it (`fork/bin/found`, `feedback --file` and another machine's Post
+Switching a repo on fences the old posting off for it (`tools/found`, `feedback --file` and another machine's Post
 it say "Triage files this repo's findings"), reconciles posts already in flight, and adds its schedule, "Triage",
 checked hourly, in the space on that checkout (the deepest one around it, so Everything's home folder never makes it
 ask which). Its Pause is Triage's pause, on Settings › Triage as on the Schedules page; Off pauses it too. Findings go

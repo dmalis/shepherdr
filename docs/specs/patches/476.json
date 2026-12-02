@@ -1,0 +1,20 @@
+{
+  "issue": 476,
+  "name": "The trust card names who asks",
+  "umbrella": 438,
+  "files": [
+    "core/screens.js",
+    "service/compat.ts",
+    "service/trust-asker.test.ts",
+    "web/plugins/chat/cards.tsx",
+    "web/plugins/chat/trust-tip.css",
+    "web/demo/data.ts",
+    "docs/agents-and-terms.md",
+    "docs/specs/revert.md"
+  ],
+  "tests": [
+    "service/trust-asker.test.ts",
+    "service/trust-card.test.ts",
+    "service/trust-tip.test.ts"
+  ]
+}

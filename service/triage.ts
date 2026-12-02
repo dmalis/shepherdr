@@ -1,4 +1,4 @@
-// Triage, the issue loop (dmalis/shepherdr#235, fork/specs/issue-loop.md): the service's part. The engine is
+// Triage, the issue loop (dmalis/shepherdr#235, docs/specs/issue-loop.md): the service's part. The engine is
 // shepherdr-task's (mods/tasks/bin/shepherdr_task/triage*.py); here are only what must come from the person's signed-in app:
 //
 // - **The app's yes** (`<store>/.triage-yes.json`): written only here, from the person's own call on the Feedback page

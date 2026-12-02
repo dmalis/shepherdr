@@ -338,7 +338,7 @@ console.log(JSON.stringify(out));"""
     def test_every_task_merge_goes_through_the_one_merge_guard(self):
         """dmalis/shepherdr#411: a hold one kind of task needed was once added to four merge paths, and three were
         missed. shepherdr-task asks GitHub to merge a task's pull request only in merge_guard.pr_merge(), and Triage's
-        merge-call hold (triage_fix.queue_hold) is asked only there (the fork's sync merges its own way: fork/sync)."""
+        merge-call hold (triage_fix.queue_hold) is asked only there (the fork's sync merges its own way: tools/sync)."""
         bad = []
         folder = J("mods", "tasks", "bin", "shepherdr_task")
         for f in sorted(os.listdir(folder)):
@@ -862,10 +862,10 @@ class OneLaunchGate(unittest.TestCase):
         ("service/spaces.ts", 1): "the person's own New space starting its Assistant",
         ("service/restart.sh", 3): "the person's own Restart; rename's resumed restart is gated in it "
                                    "(SHEPHERDR_RESTART_GATE: shepherdr-task _log-stop right before any start)",
-        ("fork/sync/watchdog.py", 1): "the install watchdog's alert: shepherdr-task alert, no agent",
-        ("fork/bin/trial", 1): "a throwaway trial's stand-in reviewer (sh -c echo) in its own session: no agent",
+        ("tools/sync/watchdog.py", 1): "the install watchdog's alert: shepherdr-task alert, no agent",
+        ("tools/trial", 1): "a throwaway trial's stand-in reviewer (sh -c echo) in its own session: no agent",
     }
-    TOPS = ("mods", "bin", "hooks", "herdr", "service", "core", "fork/bin", "fork/sync")
+    TOPS = ("mods", "bin", "hooks", "herdr", "service", "core", "tools")
     # an hc run argv in Python or TypeScript: "hc", "run" / ["run", "--bg" / ("run", "--bg"; in shell: hc run at a word
     CODE = re.compile(r"""["']hc["']\s*,\s*["']run["']|[\[(]\s*["']run["']\s*,\s*["']--bg["']""")
     SHELL = re.compile(r"(?:^|[\s$(`;|&])hc run\b")
@@ -939,7 +939,7 @@ class OneLaunchGate(unittest.TestCase):
 
 
 class ClosedSets(unittest.TestCase):
-    """fork/specs/communication.md, "Closed sets": code that speaks the contract compares a closed set's value through
+    """docs/specs/communication.md, "Closed sets": code that speaks the contract compares a closed set's value through
     its generated enum (shepherdr_task.protocol_gen, web/shared/protocol-gen.ts), never as a raw string: a new value goes
     into protocol/'s schema and bin/protocol-gen, never typed in place. Compares are found by syntax (Python's ast; the
     TypeScript parser through test/closed-sets-scan.ts), so parentheses, spacing and comments change nothing. Strict
@@ -1103,13 +1103,37 @@ class ClosedSets(unittest.TestCase):
         self.assertEqual(now, allowed, "fewer raw compares now: write the file again (see ClosedSets)")
 
 
+class OneProjectOneLayout(unittest.TestCase):
+    """#859: there is no `fork/` any more. The fork's scripts are in tools/, its specs in docs/specs/, its tests in
+    test/tools/ and test/e2e/; AGENTS.md is the one instructions file. Three stubs stay at the old paths a saved
+    schedule still calls (each runs the new path); the Assistant updates the saved checks and then deletes them and
+    this list."""
+
+    STUBS = {"fork/bin/install-check": "tools/install-check", "fork/bin/watch-check": "tools/watch-check",
+             "fork/bin/release-check": "tools/release-check"}
+
+    def test_nothing_new_goes_under_fork(self):
+        out = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "fork", "FORK.md"], cwd=ROOT,
+                             stdout=subprocess.PIPE, universal_newlines=True).stdout.split()
+        self.assertEqual(sorted(set(out) - set(self.STUBS)), [],
+                         "new files go to tools/ (scripts), docs/specs/, test/tools/ or test/e2e/, never fork/ or FORK.md")
+
+    def test_each_stub_runs_its_new_path(self):
+        for old, new in self.STUBS.items():
+            with open(os.path.join(ROOT, old), encoding="utf-8") as f:
+                text = f.read()
+            self.assertTrue(os.access(os.path.join(ROOT, old), os.X_OK), old)
+            self.assertTrue(os.path.isfile(os.path.join(ROOT, new)), new)
+            self.assertIn(f'exec "$(dirname "$0")/../../{new}" "$@"', text, old)
+
+
 class E2ERunnerAnswersNoPrompt(unittest.TestCase):
     """The end-to-end runner never presses a key in, types into, or answers a card of, an agent (a prompt stops the
-    run: fork/e2e/README.md, "No prompt is ever answered")."""
+    run: test/e2e/README.md, "No prompt is ever answered")."""
 
     def test_no_hc_keys_or_send_in_the_runner(self):
         found = []
-        d = os.path.join(ROOT, "fork", "e2e")
+        d = os.path.join(ROOT, "test", "e2e")
         for name in sorted(os.listdir(d)):
             if name.endswith(".py"):
                 with open(os.path.join(d, name), encoding="utf-8") as f:
@@ -1119,7 +1143,7 @@ class E2ERunnerAnswersNoPrompt(unittest.TestCase):
 
 
 class ChannelRoot(unittest.TestCase):
-    """dmalis/shepherdr#848 (fork/specs/channels.md): one root per channel, from one variable that only layout.py
+    """dmalis/shepherdr#848 (docs/specs/channels.md): one root per channel, from one variable that only layout.py
     resolves. Three rules hold it: no new hand-built Shepherdr path, Shepherdr's own commands run by their path, and
     every legacy import, move or heal returns under a root before it touches anything."""
 
@@ -1128,17 +1152,17 @@ class ChannelRoot(unittest.TestCase):
                          r"""["']\.config["'],\s*["']shepherdr["']|\.local/state/shepherdr|["']\.local["'],\s*["']state["'],\s*["']shepherdr["']|"""
                          r"""\.cache/shepherdr|\.config/herdr-app|["']\.config["'],\s*["']herdr-app["']|herdr-core/templates|"""
                          r"""["']herdr-core["'],\s*["']templates["']|/var/tmp/shepherdr|\.local/bin/shepherdr|["']\.local["'],\s*["']bin["']|["'/]\.herdr\b""")
-    TOPS = ("mods", "bin", "hooks", "herdr", "service", "core", "web/src", "web/plugins", "web/shared", "fork/bin", "fork/sync")
+    TOPS = ("mods", "bin", "hooks", "herdr", "service", "core", "web/src", "web/plugins", "web/shared", "tools")
     # where the places are resolved (layout.py, its shell and one-file copies, core/paths.js, service/paths.ts' readers)
     # and today's hand-built ones, each Stable's by definition: another machine's shell over hc exec (machines.py,
     # cli.py's --on, home.py, link.py, held_there.py, feedback-machines.ts, jobs.ts, asks*.ts, sync.ts, secrets-move.ts),
     # the installer and the old-name passes (bin/shepherdr, rename.py, machine_system.py), the sync and its trials
-    # (fork/), the old layout's fallbacks (~/.herdr), the words agents read (templates.py), and the guard's live
+    # (tools/), the old layout's fallbacks (~/.herdr), the words agents read (templates.py), and the guard's live
     # checks. Counts only go down: a new one goes through layout.py (Python), core/paths.js or service/paths.ts.
     PINNED = {"bin/shepherdr": 19, "bin/shepherdr-browser": 2, "bin/shepherdr-desktop": 2,
               "bin/shepherdr-secret": 14, "core/agents.js": 1, "core/ask-wait.js": 1, "core/paths.js": 20,
-              "core/secrets.js": 2, "core/voice.js": 2, "fork/bin/rehearse": 3, "fork/bin/trial": 3,
-              "fork/sync/install.py": 3, "fork/sync/issues.py": 1, "herdr/open-shepherdr/main.js": 1,
+              "core/secrets.js": 2, "core/voice.js": 2, "tools/rehearse": 3, "tools/trial": 3,
+              "tools/sync/install.py": 3, "tools/sync/issues.py": 1, "herdr/open-shepherdr/main.js": 1,
               "herdr/window-notice/notice.js": 1, "hooks/ask-hook.sh": 1,
               "mods/artifacts/bin/shepherdr-artifact": 14, "mods/tasks/bin/shepherdr_task/base.py": 4,
               "mods/tasks/bin/shepherdr_task/channel_install.py": 2, "mods/tasks/bin/shepherdr_task/cli.py": 5,
@@ -1245,4 +1269,4 @@ class ChannelRoot(unittest.TestCase):
             src = fh.read()
         if "if not test and not layout.is_root():" not in src:
             bad.append("automations.py: the scheduler's maintenance round runs under a root")
-        self.assertEqual(bad, [], "a legacy entry without the root check (fork/specs/channels.md, 'A root has no old data')")
+        self.assertEqual(bad, [], "a legacy entry without the root check (docs/specs/channels.md, 'A root has no old data')")

@@ -95,7 +95,7 @@ export class Hub {
     let delay = 500;
     for (;;) {
       try {
-        // a channel's service connects only to its own core (fork/specs/channels.md "Its own core, and only its own")
+        // a channel's service connects only to its own core (docs/specs/channels.md "Its own core, and only its own")
         const wrong = CHANNEL.root ? coreProblem(CHANNEL.root, SESSION, process.env, HOME) : undefined;
         if (wrong) throw new Error(`${wrong}: not connecting`);
         const c = await CoreClient.endpoint({ binary: this.binary, ...(SESSION ? { session: SESSION } : {}) });

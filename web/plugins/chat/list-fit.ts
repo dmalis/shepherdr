@@ -1,5 +1,5 @@
 // The @, # and / lists over the message box (mentions.tsx, slash.tsx) fit the room left above the box and keep the
-// chosen row in view (fork, "Writing: the @, # and / lists fit the room"; fork/specs/ui-polish.md slice 9).
+// chosen row in view (fork, "Writing: the @, # and / lists fit the room"; docs/specs/ui-polish.md slice 9).
 // - Room: from the box's top up to its pane's header (the .col it sits in, under its .hd), measured on the page, as
 //   the box and the visible height change. A fixed 40dvh didn't: iOS keeps dvh while the keyboard is up, so the list
 //   ran off the top of what shows. The page is measured, not written in px, so Zoom needs nothing (docs/design.md).

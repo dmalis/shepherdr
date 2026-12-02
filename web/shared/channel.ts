@@ -1,4 +1,4 @@
-// dmalis/shepherdr#848 (fork/specs/channels.md, "The app says which one you're in"): the words the app shows for a
+// dmalis/shepherdr#848 (docs/specs/channels.md, "The app says which one you're in"): the words the app shows for a
 // channel. Stable shows nothing new: a snapshot without `channel` is Stable's.
 import type { Snapshot } from './types.ts'
 

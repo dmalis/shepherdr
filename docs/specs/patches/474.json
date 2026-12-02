@@ -1,0 +1,17 @@
+{
+  "issue": 474,
+  "name": "Kept status survives a crash",
+  "umbrella": 438,
+  "files": [
+    "mods/tasks/bin/shepherdr_task/store.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "test/test_shepherdr_task.py",
+    "test/test_flow.py",
+    "docs/develop.md",
+    "docs/specs/revert.md"
+  ],
+  "tests": [
+    "test/test_shepherdr_task.py::DoubleStart",
+    "test/test_flow.py"
+  ]
+}

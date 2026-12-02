@@ -1,5 +1,5 @@
 """A handed-in task lands by the repo's switches, and waits only for what is the person's (dmalis/shepherdr#730, slice 2;
-fork/specs/last-mile.md, "Slice 2 as built").
+docs/specs/last-mile.md, "Slice 2 as built").
 
 The one policy for whether a handed-in task's merge goes ahead: ready (commands.finalize, review_records.refusal),
 every merge Herdr asks GitHub for (merge_guard.pr_merge, which _merge_now, the tick and Accept all go through),
@@ -704,12 +704,12 @@ def diff_words(s, t, head, reviewed):
     return out
 
 
-# ---- asked once (dmalis/shepherdr#730, fork/specs/last-mile.md "Asked once") ------------------------------------
+# ---- asked once (dmalis/shepherdr#730, docs/specs/last-mile.md "Asked once") ------------------------------------
 
 CARRIES = ("merge", "follow_up", "hold")   # the answers a tests-or-docs commit keeps; a fix asked for gets its own
 TEST_DIRS = {"test", "tests", "__tests__", "testing", "spec"}
 DOC_DIRS = {"docs", "doc"}
-SPEC_DIRS = {"specs"}   # a specs folder's documents (this repo's fork/specs/*.md); its other files are code
+SPEC_DIRS = {"specs"}   # a specs folder's documents (this repo's docs/specs/*.md); its other files are code
 DOC_EXT = (".md", ".mdx", ".rst", ".adoc")
 
 

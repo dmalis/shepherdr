@@ -1,13 +1,13 @@
 """dmalis/shepherdr#738: a sync run never opens a pull request of its own.
 
 A run of the fork's sync pipeline (the "Upstream sync" and "Install each merge" schedules) changes main only through
-its sync's own pull request, which `fork/bin/sync merge` merges after its gates. Its task branch is never a second
+its sync's own pull request, which `tools/pipeline merge` merges after its gates. Its task branch is never a second
 pull request: ready with --summary or --pr is refused before anything is pushed or opened, naming the sync's pull
 request (or its branch, before the pipeline recorded the number), and the run ends with `ready --nothing` or
-`--told "…"`, the command `fork/bin/sync finish` prints. `--nothing` and `--told` (commands.quiet_ready) open none and
+`--told "…"`, the command `tools/pipeline finish` prints. `--nothing` and `--told` (commands.quiet_ready) open none and
 are untouched.
 
-A task is a sync run when the pipeline's own state names it: its run record or its lease (fork/sync/state.py), which
+A task is a sync run when the pipeline's own state names it: its run record or its lease (tools/sync/state.py), which
 outlast the run's finish. A schedule's permission to update Shepherdr says nothing about that."""
 
 import json
@@ -15,7 +15,7 @@ import os
 
 
 def state_path():
-    """The fork's sync state (fork/sync/state.py's Paths), read only."""
+    """The fork's sync state (tools/sync/state.py's Paths), read only."""
     return os.path.join(os.path.expanduser("~"), ".local", "state", "shepherdr-fork", "sync", "state.json")
 
 
@@ -29,7 +29,7 @@ def read_state():
 
 
 def is_this(s, t, key, folder):
-    """Whether the pipeline's run key (as the run gave it to fork/bin/sync: HAT-4, #4, a label's key) and its folder
+    """Whether the pipeline's run key (as the run gave it to tools/pipeline: HAT-4, #4, a label's key) and its folder
     name this task of this store."""
     if not isinstance(key, str) or not key:
         return False
@@ -59,6 +59,6 @@ def refusal(s, t):
     else:
         theirs = "A sync's own pull request merges"
     return (f"{s.name(t)} is a run of the fork's sync: ready opens no pull request for it. "
-            f"{theirs} through `fork/bin/sync merge`. End the run with the command `fork/bin/sync finish` prints "
+            f"{theirs} through `tools/pipeline merge`. End the run with the command `tools/pipeline finish` prints "
             "(`ready --nothing` or `--told \"…\"`); a branch with commits main doesn't hold is reset to the run's start "
             "first.")

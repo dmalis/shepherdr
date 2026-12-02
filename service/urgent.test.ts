@@ -1,4 +1,4 @@
-// dmalis/shepherdr#119 (fork/specs/urgent-tasks.md, slice 2): urgent tasks in the service. The snapshot's field from
+// dmalis/shepherdr#119 (docs/specs/urgent-tasks.md, slice 2): urgent tasks in the service. The snapshot's field from
 // shepherdr-task's raw list, by its one rule (web/shared/urgent.ts); the task-urgent action on the task's own machine (two
 // machines with the same key), read again at once, and an older shepherdr-task's refusal of the flag said plainly. Fake
 // data, Bun.spawn faked: nothing runs.

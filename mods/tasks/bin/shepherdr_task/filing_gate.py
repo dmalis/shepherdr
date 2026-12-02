@@ -1,4 +1,4 @@
-"""The filing gate (dmalis/shepherdr#235, fork/specs/issue-loop.md, "2. File", "The gate"): every path that would post
+"""The filing gate (dmalis/shepherdr#235, docs/specs/issue-loop.md, "2. File", "The gate"): every path that would post
 a finding as a new issue on the person's repo asks here first, so one problem never becomes issue on issue.
 
 On 2026-11-28 Triage filed 182 issues in a day: one problem in other words five to ten times, problems already fixed,

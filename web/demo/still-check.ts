@@ -1,6 +1,6 @@
 // Still check (docs/design.md, Motion and Performance: "an idle page does no repeating visual work"): an artifact's
 // waiting picture pulsed its colour for as long as it showed, about 60 style recalculations a second on a still page,
-// off screen too (fork/specs/ui-polish.md, slice 2). This opens the built demo in a headless Chrome and, with nothing
+// off screen too (docs/specs/ui-polish.md, slice 2). This opens the built demo in a headless Chrome and, with nothing
 // happening, measures the page's own work while its pictures are:
 //   - blocked: the demo answers no picture (`?case=nopics`), so each tile waits, tries again and falls back to its
 //     first lines;

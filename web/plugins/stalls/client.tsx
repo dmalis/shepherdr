@@ -1,4 +1,4 @@
-// The quiet stall view (plugin stalls, dmalis/shepherdr#488; fork/specs/never-stalls.md, "What we build now", step 3).
+// The quiet stall view (plugin stalls, dmalis/shepherdr#488; docs/specs/never-stalls.md, "What we build now", step 3).
 // First an install the sync recorded as held: a quiet line at the top of Tasks › Now with what holds it and for how
 // long, and a tap opens the run that held it. Then each Working task that went quiet or is far past its time says so
 // in its own row and header, "With Shepherdr · …" (web/shared/view.ts, from the task's `stall`). Last, one row per

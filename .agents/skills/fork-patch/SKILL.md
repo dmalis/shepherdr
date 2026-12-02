@@ -5,12 +5,12 @@ description: Build one of this fork's own changes to Shepherdr (a patch). Use wh
 
 # A patch to our Shepherdr
 
-This fork is its own product (FORK.md: "The aim"). Every change we make is a patch: an issue here, a pull request,
+This fork is its own product (AGENTS.md: "The aim"). Every change we make is a patch: an issue here, a pull request,
 and a line in the patch list the install reads. Upstream is read for ideas and fixes, never merged in.
 
 ## 1. Upstream, then the issue
 
-1. **Check upstream first** (FORK.md: "Check upstream first"), before you open the issue, and again when its task
+1. **Check upstream first** (AGENTS.md: "Check upstream first"), before you open the issue, and again when its task
    starts building. It's where an approach or a fix may already exist:
    - **Done there?** `git fetch -q upstream --tags`, then `git log upstream/main --oneline -i --grep <word>` and
      upstream's history on the files involved since our last sync, v3.2.31:
@@ -30,13 +30,13 @@ and a line in the patch list the install reads. Upstream is read for ideas and f
    - **What it does.**
    - **Acceptance criteria:** things a person can see or do.
    - **Where it lives:** files and seams.
-   - **Tests:** its test files (the same ones as its `fork/patches/<n>.json`).
+   - **Tests:** its test files (the same ones as its `docs/specs/patches/<n>.json`).
    - **Upstream:** "Upstream checked: main <short sha>; related: <upstream issues and commits as plain text, or
      none>".
 
 ## 2. Spec, for anything bigger than a small fix
 
-1. Write `fork/specs/<name>.md`: behaviour, acceptance criteria, edge and failure cases, and where the code goes:
+1. Write `docs/specs/<name>.md`: behaviour, acceptance criteria, edge and failure cases, and where the code goes:
    the module that owns it, its interface in words, what moves behind it and what gets deleted, and the tests at
    that interface.
 2. It is a task of its own, reviewed like code. The reviewer checks it against the issue and against the Rules in
@@ -48,29 +48,29 @@ and a line in the patch list the install reads. Upstream is read for ideas and f
 
 - **For every Shepherdr user** where that costs nothing extra. Nothing in it is tied to the person's machines,
   projects or habits, and the default still fits a new user. What only suits them is a setting (below).
-- **UI follows the industry standard** (FORK.md: "Industry standard first"): the common pattern of well-known apps,
+- **UI follows the industry standard** (AGENTS.md: "Industry standard first"): the common pattern of well-known apps,
   standard keys kept on every keyboard layout, and the apps you followed named in the pull request.
-- **UI work uses the UI skills** (FORK.md: "All UI work uses the UI skills"), within Shepherdr's design system
+- **UI work uses the UI skills** (AGENTS.md: "All UI work uses the UI skills"), within Shepherdr's design system
   (`web/src/ds.css`) and those standard patterns: always `frontend-design:frontend-design`, plus every one that fits
   the change, and `web-design-guidelines` before ready. Every animation follows Shepherdr's Motion setting as well as
   `prefers-reduced-motion`. Check it in screenshots at 390px and desktop, light and dark, and name the skills used in
   the summary. Every task brief that touches UI says all of this, naming the skills that fit.
-- **In the module that owns it** (FORK.md: "One module per shared concern"; AGENTS.md: "Built to last"): change
+- **In the module that owns it** (AGENTS.md: "One module per shared concern"; AGENTS.md: "Built to last"): change
   the code that already owns the concern, a plugin under `web/plugins/<name>/` for a feature (docs/plugins.md), our
-  pipeline's scripts in `fork/`.
+  pipeline's scripts in `tools/`.
 - **The repo's conventions.** The Rules in docs/develop.md, its plain wording, its test style.
 - **Settings.** A new setting is a new key in the existing hierarchy (Everywhere, repo, task `--set`), never a
   second config file. The person's private values stay in their settings file, never in this repo.
-- **Its own file in the patch list**, in the patch's pull request: `fork/patches/<n>.json`, `<n>` its issue
+- **Its own file in the patch list**, in the patch's pull request: `docs/specs/patches/<n>.json`, `<n>` its issue
   number, holding `{"issue": <n>, "name": "<short name>", "files": [...], "tests": [...]}`, its files and test files
   as paths in the repo.
-  - Write only that one file. Never edit another patch's file or `fork/tests/test_patches.py` to register yours, so
+  - Write only that one file. Never edit another patch's file or `test/tools/test_patches.py` to register yours, so
     patches built side by side merge without a conflict.
   - The install reads the list at the commit it installs: which issue a fix is part of, and its device check
     (upstream-sync skill, step 7).
-  - `fork/bin/sync patch-tests --issue <n>` checks your file against the tree and runs its tests.
+  - `tools/pipeline patch-tests --issue <n>` checks your file against the tree and runs its tests.
   - A branch from before still adds a line to `fork/patches.json`: on rebase, move that line to
-    `fork/patches/<n>.json` and drop the old file.
+    `docs/specs/patches/<n>.json` and drop the old file.
 - **Tests before ready.** Run only the patch's own tests, plus `bunx tsc` or a build when it could break one
   (AGENTS.md: Tests). The pull request's CI runs the rest.
 
@@ -84,7 +84,7 @@ The upstream-releases skill files these: its issue's "What upstream did" names t
 
 ## 5. Done means
 
-- The pull request links the issue with `Part of #n` (never `Closes`) and adds its `fork/patches/<n>.json`, CI's
+- The pull request links the issue with `Part of #n` (never `Closes`) and adds its `docs/specs/patches/<n>.json`, CI's
   `check` passed, and the reviewer had no must-fix finding left. A slice of a bigger issue names it in its patch
   file as `"umbrella": <n>`, and its pull request says `Part of #<umbrella>` too. `shepherdr-task ready` writes the
   line itself for each issue the task names (its brief's `Issues: #n` line, or `ready --issue <n>`, which replaces
@@ -94,20 +94,20 @@ The upstream-releases skill files these: its issue's "What upstream did" names t
 - **Only a real device can confirm it** (iOS home-screen behaviour, a real keyboard, push on a device, haptics:
   anything our headless checks can't show): the summary and the issue both say what to do on the device and what
   to see. The issue gets it as a line "Device check: <what to do>: <what to see>", e.g. "Device check: open the app
-  from the iPhone home screen: the header's first row is sharp, with no gap above it". The proof lists it under "Not proven". The install then asks the person to check it (FORK.md:
+  from the iPhone home screen: the header's first row is sharp, with no gap above it". The proof lists it under "Not proven". The install then asks the person to check it (AGENTS.md:
   `device-check`).
 - Every fix has its own issue, and merging never closes it. A new fix for a problem an earlier fix covers gets a
   new issue that links the earlier one, even when the earlier one is closed.
 - Before ready, the issue says in plain words what the fix does and how to try it ("What it does: <one line>. Try
   it: <what to open or do, and what you should see>"), in its body or a comment. Nothing rewrites it later.
 - The install that makes it live comments "Live since `ours-…` (#m)" on the issue, once per install tag
-  (`fork/bin/sync issues`, never by hand). It closes the issue only when Triage's fix linked to it is live; the
+  (`tools/pipeline issues`, never by hand). It closes the issue only when Triage's fix linked to it is live; the
   person closes the rest. An issue with a "Device check" line gets `device-check` and stays open.
 
 ## 6. The record on GitHub
 
-The open issues are what we build and what waits on the person; the patch list (`fork/patches/`) is what we carry.
-The full design: fork/specs/issue-loop.md ("Close and tell", "Labels").
+The open issues are what we build and what waits on the person; the patch list (`docs/specs/patches/`) is what we carry.
+The full design: docs/specs/issue-loop.md ("Close and tell", "Labels").
 
 **An issue's body stays the person's words** (or its filer's). What became of each fix is said in comments: the
 install's "Live since `ours-…` (#m)", once per issue and install tag. Upstream links already on an issue stay as
@@ -118,10 +118,10 @@ reads the issue again just before, and leaves one that was reopened or edited af
 check. Every other issue is closed by the person (completed, not planned or duplicate: GitHub's own reasons).
 
 **Undoing a fix,** when the person says so: a revert pull request (`Part of #n`) that undoes it and its part of its
-`fork/patches/<n>.json`, keeping every path and test another carried fix still needs. Reopen the issue first if it
+`docs/specs/patches/<n>.json`, keeping every path and test another carried fix still needs. Reopen the issue first if it
 is closed (`gh issue reopen <n> -R dmalis/shepherdr`) and say in a comment what is being undone and why.
 
-**Labels** (one of each family, at most one flow label; `fork/sync/labels.py` holds the set):
+**Labels** (one of each family, at most one flow label; `tools/sync/labels.py` holds the set):
 - Kind: `bug` (something is broken) or `enhancement` (something new).
 - Area: `patch` (Shepherdr's code, a change we carry) or `pipeline` (this fork's own machinery).
 - Score: `score:1` to `score:5`, from Triage only.

@@ -1,4 +1,4 @@
-# The fork's own check (fork/specs/sync-pipeline.md): the tests and scripts under fork/, on every pull request to main
+# The fork's own check (docs/specs/sync-pipeline.md): the tests and scripts under tools/ and test/tools/, on every pull request to main
 # and every push to main. Its job's name, fork-check, is the check run the sync's merge and install gates read for an
 # exact SHA, so it has no paths-ignore: every push to main gets its run. Upstream's check.yml stays upstream's.
 name: Fork check
@@ -30,11 +30,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: the fork's Python compiles (fork/bin, fork/sync)
-        # a script in fork/bin is Python unless its first line names a shell; those are parsed in the next step
+      - name: the fork's Python compiles (tools, tools/sync)
+        # a script in tools is Python unless its first line names a shell; those are parsed in the next step
         run: |
           fail=0
-          for f in fork/bin/* fork/sync/*.py; do
+          for f in tools/* tools/sync/*.py; do
             [ -f "$f" ] || continue
             head -1 "$f" | grep -qE '^#!.*\b(ba|da)?sh\b' && continue
             python3 -m py_compile "$f" || { echo "::error file=$f::doesn't compile"; fail=1; }
@@ -43,7 +43,7 @@ jobs:
       - name: the fork's shell scripts parse (plain bash, as macOS's bash 3.2 runs them)
         run: |
           fail=0
-          for f in $(find fork -type f ! -path '*/__pycache__/*'); do
+          for f in $(find tools test/tools test/e2e -type f ! -path '*/__pycache__/*'); do
             case "$f" in
               *.sh) ;;
               *) head -1 "$f" | grep -qE '^#!.*\b(ba|da)?sh\b' || continue ;;
@@ -52,9 +52,9 @@ jobs:
           done
           exit $fail
       - name: the fork's tests
-        run: python3 -m unittest discover -s fork/tests -v
+        run: python3 -m unittest discover -s test/tools -v
       - name: a pull request that changes a patch file names its issue (Part of #n)
-        # each fork/patches/<n>.json the branch adds, changes or removes, and the umbrella its line names; the install
+        # each docs/specs/patches/<n>.json the branch adds, changes or removes, and the umbrella its line names; the install
         # finds a fix's issue from it. A sync pull request (sync/*) is exempt.
         if: github.event_name == 'pull_request'
         env:
@@ -62,19 +62,19 @@ jobs:
           BRANCH: ${{ github.head_ref }}
         run: |
           printf '%s' "$BODY" > "$RUNNER_TEMP/body.md"
-          out=$(python3 fork/bin/sync part-of --base HEAD^1 --head HEAD --branch "$BRANCH" --body-file "$RUNNER_TEMP/body.md" --root "$RUNNER_TEMP") && exit 0
+          out=$(python3 tools/pipeline part-of --base HEAD^1 --head HEAD --branch "$BRANCH" --body-file "$RUNNER_TEMP/body.md" --root "$RUNNER_TEMP") && exit 0
           echo "$out"
           why=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("why", ""))')
           echo "::error::$why"
           exit 1
       - name: a pull request that changes VISION.md quotes the person's yes
-        # FORK.md: VISION.md changes only on the person's yes. CI can't see the yes itself, only the line that quotes it
+        # AGENTS.md: VISION.md changes only on the person's yes. CI can't see the yes itself, only the line that quotes it
         if: github.event_name == 'pull_request'
         env:
           BODY: ${{ github.event.pull_request.body }}
         run: |
           printf '%s' "$BODY" > "$RUNNER_TEMP/body.md"
-          out=$(python3 fork/bin/sync vision-yes --base HEAD^1 --head HEAD --body-file "$RUNNER_TEMP/body.md" --root "$RUNNER_TEMP") && exit 0
+          out=$(python3 tools/pipeline vision-yes --base HEAD^1 --head HEAD --body-file "$RUNNER_TEMP/body.md" --root "$RUNNER_TEMP") && exit 0
           echo "$out"
           why=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("why", ""))')
           echo "::error::$why"

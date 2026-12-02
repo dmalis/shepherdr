@@ -1,4 +1,4 @@
-"""The yes for the exact text, posted once (friction loop, slice 4, #94: fork/specs/friction-loop.md).
+"""The yes for the exact text, posted once (friction loop, slice 4, #94: docs/specs/friction-loop.md).
 
 - A draft is the exact post: `{rev, target: {repo, action: "create" or "comment", issue?}, title, body}`, redacted, its
   body ending with a hidden marker `<!-- shepherdr-feedback <id> rev <N> <tag> -->` (tag: random, one per revision). An Assistant writes it with `--file`

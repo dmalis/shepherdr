@@ -1,6 +1,6 @@
-// The quiet stall view (plugin stalls, dmalis/shepherdr#488; fork/specs/never-stalls.md, "What we build now", step 3).
+// The quiet stall view (plugin stalls, dmalis/shepherdr#488; docs/specs/never-stalls.md, "What we build now", step 3).
 // It shows only what Shepherdr already recorded, in this order:
-// - an install already recorded as held: the sync's held records (fork/sync/state.py), on the machine that serves;
+// - an install already recorded as held: the sync's held records (tools/sync/state.py), on the machine that serves;
 // - then the stalls shepherdr-task's news already found (stall_of(), kept by shepherdr_task/stalls.py), on this machine and
 //   on each linked one;
 // - and, in the same file, the overdue waits (dmalis/shepherdr#597, shepherdr_task/overdue.py): each wait shepherdr-task
@@ -112,7 +112,7 @@ export function waitsOf(text: string, now = Date.now()): RawWait[] {
   return out;
 }
 
-/** a held record's reason in plain words: fork/sync/gate.py held_words, without its "Held: " (the line says it) */
+/** a held record's reason in plain words: tools/sync/gate.py held_words, without its "Held: " (the line says it) */
 export function heldWords(rec: any): string {
   const rel = String(rec?.release?.tag || "the release");
   const blocker = String(rec?.blocker ?? "");
@@ -139,7 +139,7 @@ export function heldOf(text: string): { id: string; what: string; since: number;
   return st.held.slice(0, 20).flatMap((rec: any) => {
     const since = stampMs(rec?.first_seen);
     if (!rec || typeof rec !== "object" || !rec.blocker || Number.isNaN(since)) return [];
-    // the run that held it: its own record says (fork/bin/sync hold), else the current run when it is the one held
+    // the run that held it: its own record says (tools/pipeline hold), else the current run when it is the one held
     const own = rec.run && typeof rec.run === "object" ? rec.run : null;
     const by = own ?? (r && r.held?.blocker === rec.blocker ? r : null);
     const run = by && typeof by.key === "string" && typeof by.folder === "string" ? { key: by.key, folder: by.folder } : null;

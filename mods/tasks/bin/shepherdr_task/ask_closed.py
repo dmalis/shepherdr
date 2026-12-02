@@ -1,4 +1,4 @@
-"""dmalis/shepherdr#639: a worker's typed ask (`shepherdr-task ask`, Stalls 2d: fork/specs/typed-asks.md) stays open until
+"""dmalis/shepherdr#639: a worker's typed ask (`shepherdr-task ask`, Stalls 2d: docs/specs/typed-asks.md) stays open until
 it is answered, and one that still closes unanswered is never silent.
 
 - **Herdr's own notices are no one writing.** Herdr tells a worker some things in plain words, never in a tag: a

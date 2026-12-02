@@ -5,7 +5,7 @@ info:
   description: |
     The typed protocol every Shepherdr agent speaks, whatever its role or harness: one envelope, eight acts,
     conversations by `re`. This file is the contract seen from Delivery, the one module that records and sends
-    every message (fork/specs/communication.md). Payloads are the JSON Schemas in `schemas/` (draft-07, which
+    every message (docs/specs/communication.md). Payloads are the JSON Schemas in `schemas/` (draft-07, which
     AsyncAPI 3.1 must support); `kinds.json` says who may send each kind, how each conversation closes and how
     each kind reaches an agent. A receiver refuses what doesn't match, with a reason from `kinds.json`'s refusals.
 

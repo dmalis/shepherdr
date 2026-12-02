@@ -400,7 +400,7 @@ This section is Shepherdr's own, added to the copy above; everything above it is
 
 - **When work merges is a setting, not this skill's rule.** Shepherdr's Review and Merge switches decide whether a
   reviewer checks a task and whether it merges on a yes, when checks pass, or right away; in this space merges land
-  at once and CI reports after (FORK.md). Read "required reviews", "CI must pass before merge" and "failures block
+  at once and CI reports after (AGENTS.md). Read "required reviews", "CI must pass before merge" and "failures block
   merge" above as advice for setting up the checks, never as a gate that overrides those switches.
 - The check is the Check workflow (`.github/workflows/check.yml`); a task runs only the tests for what it touched,
   and the full suite belongs to main and the release (AGENTS.md, Tests). The tools are Bun and Python, not npm:

@@ -1,4 +1,4 @@
-"""Triage's publisher (dmalis/shepherdr#235, fork/specs/issue-loop.md, "2. File"): a script, not an agent. The serving
+"""Triage's publisher (dmalis/shepherdr#235, docs/specs/issue-loop.md, "2. File"): a script, not an agent. The serving
 machine's service runs `shepherdr-task triage publish` at most every 10 minutes while something waits. Once Triage is on for
 a repo, it is that repo's only publisher.
 

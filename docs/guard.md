@@ -44,7 +44,7 @@ passes untouched: `hc run`, `ls`, `get`, `read`, `send` (to an agent with no men
 ## When it lets one through
 
 - **The install step.** A schedule the person let update Shepherdr asks for it with `shepherdr-task update-shepherdr
-  <its task>` (`self_update.py`); `fork/bin/sync install` does the same. The update runs outside the task's terminal,
+  <its task>` (`self_update.py`); `tools/pipeline install` does the same. The update runs outside the task's terminal,
   with the guard taken off its PATH and its words out of its environment.
 - **The person's own ask, to an Assistant.** An Assistant may still do one of these when the person asked for
   exactly that: it puts `SHEPHERDR_GUARD_ASKED=1` on that one command (`SHEPHERDR_GUARD_ASKED=1 hc server restart`). A task's

@@ -1,4 +1,4 @@
-// fork "Needs you 6a: wait lifecycle" (the design: fork/specs/needs-you.md): each inferred wait as shepherdr-task keeps it
+// fork "Needs you 6a: wait lifecycle" (the design: docs/specs/needs-you.md): each inferred wait as shepherdr-task keeps it
 // where it happens (mods/tasks/bin/shepherdr_task/wait_record.py), on the task as `wait`. The service passes it on as the
 // task's `wait` only while it is open and of the kind the service reads now, so web/shared/attention.ts keys its
 // action by the record (its id, first seen and deadline) instead of a guess from the task's status. A wait whose record

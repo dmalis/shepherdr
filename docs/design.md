@@ -9,7 +9,7 @@ Two kinds of line here:
 - **Rules** hold in the app today. A change keeps to them; a change that has to break one updates this page in the
   same pull request, saying why.
 - **Target** lines (marked so) say where the app is going. The plan that builds them is
-  [fork/specs/ui-polish.md](../fork/specs/ui-polish.md). A change doesn't have to build a target, but never moves away
+  [docs/specs/ui-polish.md](../docs/specs/ui-polish.md). A change doesn't have to build a target, but never moves away
   from one.
 
 `test/test_design.py` checks a few rules a machine can: raw colours, font sizes off the scale, endless animations,

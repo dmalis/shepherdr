@@ -5,7 +5,7 @@ description: Read each new upstream Shepherdr release and file what is worth tak
 
 # Reading upstream's releases
 
-This fork is its own product (FORK.md: "The aim"). Nothing of upstream's merges in: upstream's releases are a source
+This fork is its own product (AGENTS.md: "The aim"). Nothing of upstream's merges in: upstream's releases are a source
 of ideas and fixes, read once each, and what is worth having becomes an issue of ours, built here like any other
 (fork-patch skill). Run it from this space's folder; it changes no file in the repo.
 
@@ -13,9 +13,9 @@ of ideas and fixes, read once each, and what is worth having becomes an issue of
 
 The record of the last release read is `.private/upstream-releases.json`, `{"read": "vX.Y.Z", "unsent": [...]}`.
 1. **No record yet** (the first run): before anything else, write `{"read": "<tag>", "unsent": []}` with the tag of
-   the last sync, `fork/sync/last-sync.json`'s `tag` (v3.2.31). Every later write keeps both keys, so a run that
+   the last sync, `tools/sync/last-sync.json`'s `tag` (v3.2.31). Every later write keeps both keys, so a run that
    stops part way never leaves a record the check refuses.
-2. `fork/bin/release-check`. Its lines are the run's work, in order:
+2. `tools/release-check`. Its lines are the run's work, in order:
    - "filed issue not handed to the Assistant yet: <link>": hand each to the Assistant first (step 3's handoff).
    - "new upstream release vX.Y.Z": the releases to read, only those, oldest first.
 
@@ -55,21 +55,21 @@ A release is **read** only when every one of its items is settled.
 ## 3. File what is worth taking
 
 One issue per item, on dmalis/shepherdr, written to a file in your scratch folder and passed through
-`fork/bin/sync public-check <file>` first:
+`tools/pipeline public-check <file>` first:
 - **Title:** what changes for the person, in our words.
 - **Body:** "Why:" (what goes wrong here, or what the person gains), "What upstream did:" (in a few lines, with
   "upstream release vX.Y.Z" and the commit's short SHA as plain text: no `#`, no link), "What it does here:" and
   "Acceptance criteria:". How we build it is the task's choice: upstream's commit (`git cherry-pick -x`) when it
   applies cleanly to ours, else written in our shape.
 - **Labels:** its kind (`bug` or `enhancement`), `patch`, and `needs-triage`. Triage scores it.
-- **Milestone** (FORK.md: "Work moves by milestone"): a fix for a new Claude Code or Codex version that breaks our
+- **Milestone** (AGENTS.md: "Work moves by milestone"): a fix for a new Claude Code or Codex version that breaks our
   agents stops work, so it joins the open milestone with the lowest number; the rest join the last open milestone.
 
 **The handoff.** Right after `gh issue create` succeeds, add its link to the record's `unsent` (keep `read` as it
 is), so no filed issue is lost if what follows fails. Then hand it to this space's Assistant: `shepherdr-task
 tell-assistant <this space> "Filed from upstream release vX.Y.Z: <title> (<link>)"`, and take its link off `unsent`
 once that command exits 0 ("Delivered", or "Not delivered yet" held or left: Shepherdr delivers those itself). A
-failed one stays in `unsent`: `fork/bin/release-check` starts a run for it, and step 1 sends it first. The Assistant
+failed one stays in `unsent`: `tools/release-check` starts a run for it, and step 1 sends it first. The Assistant
 shapes it into work like any other ask (shaping-a-request skill). An item is settled once its issue is filed, even
 while its handoff is still in `unsent`.
 

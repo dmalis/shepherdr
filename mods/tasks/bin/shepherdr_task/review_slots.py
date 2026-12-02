@@ -1,4 +1,4 @@
-"""Each reviewer of a round is recorded on its own (dmalis/shepherdr#730 slice 1, #725, #673; fork/specs/last-mile.md).
+"""Each reviewer of a round is recorded on its own (dmalis/shepherdr#730 slice 1, #725, #673; docs/specs/last-mile.md).
 
 Upstream's several reviewers (3.2.26: Settings' reviewer.agents, a task's --set reviewer=claude,codex) run side by side,
 and a round passes only when every one passes. Herdr starts and records each reviewer itself (review_records.py), so a

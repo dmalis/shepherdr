@@ -1,4 +1,4 @@
-"""Asking the person never stops the Assistant answering its tasks (dmalis/shepherdr#756; fork/specs/needs-you.md,
+"""Asking the person never stops the Assistant answering its tasks (dmalis/shepherdr#756; docs/specs/needs-you.md,
 "As built: the Assistant's own asks").
 
 A CLI's question tool (Claude Code's AskUserQuestion) holds the Assistant's turn until the person answers: meanwhile its

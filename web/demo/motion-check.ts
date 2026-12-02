@@ -1,7 +1,7 @@
 // Motion check (docs/design.md, Motion: "when the device asks for less or Settings › General › Motion is Reduced,
 // nothing slides, grows or spins"). About ten of the app's CSS rules followed Motion › Reduced, and list reordering,
 // dragging a row, the keyboard's glide, the voice wave and a suggested reply lifting away checked only the device's
-// setting (fork/specs/ui-polish.md, slice 5). This opens the built demo in a headless Chrome three times: with neither
+// setting (docs/specs/ui-polish.md, slice 5). This opens the built demo in a headless Chrome three times: with neither
 // switch, with only the device's (prefers-reduced-motion: reduce) and with only Settings › General › Motion › Reduced,
 // and in each does what people do many times a day:
 //   - a desktop: opens a row's menu and closes it, folds a machine's spaces, drags a space to another place in the list

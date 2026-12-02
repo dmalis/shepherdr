@@ -1,4 +1,4 @@
-// The words of Needs you (fork/specs/needs-you.md's words table), in one place, so every view says the same thing
+// The words of Needs you (docs/specs/needs-you.md's words table), in one place, so every view says the same thing
 // and a change of words is a change of one line here. Which actions are whose is web/shared/attention.ts's rule; these
 // are only its words. The app says Shepherdr, never Assistant (docs/develop.md).
 

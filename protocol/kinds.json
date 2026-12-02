@@ -1,7 +1,7 @@
 {
   "$schema": "schemas/kinds.schema.json",
   "version": 1,
-  "about": "The protocol's closed registry: the eight acts, the kinds each act carries, who may send and receive each kind, how each conversation moves and closes, and how each kind reaches an agent's context. Data, not code: a new kind is a row here plus its payload in schemas/acts/<act>.schema.json. fork/specs/communication.md, 'The protocol', says why each row exists.",
+  "about": "The protocol's closed registry: the eight acts, the kinds each act carries, who may send and receive each kind, how each conversation moves and closes, and how each kind reaches an agent's context. Data, not code: a new kind is a row here plus its payload in schemas/acts/<act>.schema.json. docs/specs/communication.md, 'The protocol', says why each row exists.",
   "positions": {
     "developer": "The owner, as the caller check proves it (the app, the developer's own session). No role profile can be this position.",
     "shepherdr": "The tool itself: the scheduler, the service, the Merge gate, the Needs rule. Sender only.",

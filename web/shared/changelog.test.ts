@@ -88,12 +88,12 @@ describe('the changes on top', () => {
   })
 
   test('housekeeping and changes that install nothing are left out', () => {
-    expect(shown('Sidebar: move a space above groups', ['web/src/list.tsx', 'fork/patches.json'])).toBe(true)
+    expect(shown('Sidebar: move a space above groups', ['web/src/list.tsx', 'docs/specs/patches/1.json'])).toBe(true)
     expect(shown('Fork rule: follow industry standards', ['web/src/x.ts'])).toBe(false)
     expect(shown('Sync: install merged', ['bin/shepherdr'])).toBe(false)
     expect(shown('AGENTS.md: a line', ['service/x.ts'])).toBe(false)
-    expect(shown('Spec the upstream sync', ['fork/specs/sync.md'])).toBe(false)
-    expect(shown('Upstream issues: a rule', ['FORK.md', '.agents/skills/a/SKILL.md', '.claude/skills/a'])).toBe(false)
+    expect(shown('Spec the upstream sync', ['docs/specs/sync.md'])).toBe(false)
+    expect(shown('Upstream issues: a rule', ['AGENTS.md', '.agents/skills/a/SKILL.md', '.claude/skills/a'])).toBe(false)
     expect(shown('A test only', ['test/test_x.py', 'web/src/a.test.ts', 'docs/x.md', '.github/workflows/c.yml'])).toBe(false)
     expect(shown('Nothing at all', [])).toBe(false)
     expect(shown('', ['web/src/x.ts'])).toBe(false)

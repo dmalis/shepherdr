@@ -126,7 +126,7 @@ class CatchUpBeforeReview(Words):
         self.assertIn("base_merges_only(", src)
         self.assertIn("same_own_changes(", src)
         self.assertIn("if rounds_used(t) >= rounds:\n        return None", inspect.getsource(commands.review_refusal))
-        with open(os.path.join(H.ROOT, "fork", "sync", "gate.py")) as f:
+        with open(os.path.join(H.ROOT, "tools", "sync", "gate.py")) as f:
             gate = f.read()
         # the last round, whole (its exact head, and its words for the must-fix gate: #734's review)
         self.assertIn('return (v.get("review_rounds") or {}).get("last") or {}', gate)

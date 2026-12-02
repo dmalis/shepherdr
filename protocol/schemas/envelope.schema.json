@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "envelope.schema.json",
   "title": "The envelope, version 1",
-  "description": "Every message in Shepherdr, between any two parties, in every harness. The act says what it does to a conversation; the kind says which variant of the act it is and picks the payload; the body is prose. Delivery's record adds what never travels (print, marks, by, closed): fork/specs/communication.md, 'The record'.",
+  "description": "Every message in Shepherdr, between any two parties, in every harness. The act says what it does to a conversation; the kind says which variant of the act it is and picks the payload; the body is prose. Delivery's record adds what never travels (print, marks, by, closed): docs/specs/communication.md, 'The record'.",
   "type": "object",
   "required": ["v", "id", "act", "kind", "from", "to", "made"],
   "additionalProperties": false,

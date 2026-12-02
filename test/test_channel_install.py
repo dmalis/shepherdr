@@ -1,4 +1,4 @@
-"""dmalis/shepherdr#848 (fork/specs/channels.md "How Insiders installs"): Insiders' own install under its root, beside
+"""dmalis/shepherdr#848 (docs/specs/channels.md "How Insiders installs"): Insiders' own install under its root, beside
 Stable, on scratch homes (--root) only. Its releases and `current`, the next run's recovery, its templates safe from
 Stable's rename pass, its uninstall, doctor, the entry's refusals, the person's allow, and the runner's checks.
 
@@ -578,7 +578,7 @@ class Allow(Home):
             channel_run.check_run(self.root, "7", self.proj, env={"SHEPHERDR_BROWSER_TASK": key})
 
     def runner(self, *args, key=None):
-        """The candidate's runner as the pipeline calls it (fork/sync/install.py): its own terminal, the channel named,
+        """The candidate's runner as the pipeline calls it (tools/sync/install.py): its own terminal, the channel named,
         in this home (Stable's list named as Stable's store names it there: the folder under the home)."""
         slug = os.path.relpath(os.path.realpath(self.proj), os.path.realpath(self.home)).replace("/", "-")
         shutil.copy(self.list, os.path.join(self.store, slug + ".json"))

@@ -1,4 +1,4 @@
-// A hand-up's card (fork Needs you 6b; the design: fork/specs/needs-you.md): Shepherdr handed a task's wait up to the
+// A hand-up's card (fork Needs you 6b; the design: docs/specs/needs-you.md): Shepherdr handed a task's wait up to the
 // person (shepherdr-task alert --task, optional --choice). In the task, where it came up: "Needs you · <the ask>", a line
 // more, the other tasks the same question holds, and its choices as buttons. With no choices, Answer in chat opens
 // Shepherdr's chat about the task. The pattern of Slack's and Linear's actionable notifications: the question, then one

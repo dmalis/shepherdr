@@ -212,7 +212,7 @@ The plan window with the least left, from Settings › Plans (the serving machin
 ## What it lists: what the app shows
 
 The feed never says more than Shepherdr's own screens, so phone, watch and app agree. Needs you is one rule
-(fork Needs you 5/6, `web/shared/attention.ts` `projectAttention`, the design in `fork/specs/needs-you.md`): the
+(fork Needs you 5/6, `web/shared/attention.ts` `projectAttention`, the design in `docs/specs/needs-you.md`): the
 person's open actions, the same ones the app's counts and the app icon count. One difference from the app: the feed
 keeps Ready as a section of its own, where the app lists "Ready for review" under Needs you.
 

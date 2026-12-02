@@ -19,7 +19,7 @@ from shepherdr_task import protocol  # noqa: E402
 from shepherdr_task.protocol_gen import DATA  # noqa: E402
 
 FIXTURES = os.path.join(ROOT, "protocol", "fixtures")
-# G7's table (fork/specs/communication.md), written out by hand: minutes, None an explicit none
+# G7's table (docs/specs/communication.md), written out by hand: minutes, None an explicit none
 G7 = {
     "agent_state": {"starting": 3, "working": 20, "asking": None, "resting": None, "gone": None},
     "mark": {"pending": None, "held": None, "typed": 2, "unknown": 2, "taken": None, "failed": None, "withdrawn": None},

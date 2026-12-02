@@ -1,4 +1,4 @@
-"""Urgent tasks (dmalis/shepherdr#119, fork/specs/urgent-tasks.md): the person marks a task urgent, "this one first".
+"""Urgent tasks (dmalis/shepherdr#119, docs/specs/urgent-tasks.md): the person marks a task urgent, "this one first".
 
 One field on the task, `urgent`: when it was marked (ms), removed by `edit --urgent off`. A task is urgent while that is
 set, it is open, it isn't archived and it hasn't been done since it was marked (urgent_now: the one reader here, as

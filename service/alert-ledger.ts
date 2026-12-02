@@ -1,4 +1,4 @@
-// Needs you 4/6, exact links (dmalis/shepherdr; the design: fork/specs/needs-you.md). What the service remembers about
+// Needs you 4/6, exact links (dmalis/shepherdr; the design: docs/specs/needs-you.md). What the service remembers about
 // its alerts, on disk (alerted.json, owner-only, in the service's folder), so a restart or a reconnect never sends one
 // again and a late tap can say what came of it:
 // - sent: every alert as last made (service/push.ts alertsOf), written before any of them is sent. One that went away

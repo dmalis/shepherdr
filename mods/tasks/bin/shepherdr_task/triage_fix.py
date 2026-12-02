@@ -1,4 +1,4 @@
-"""Triage, phase 4: Score and fix (dmalis/shepherdr#235, fork/specs/issue-loop.md: "Act", "Guards", "Labels").
+"""Triage, phase 4: Score and fix (dmalis/shepherdr#235, docs/specs/issue-loop.md: "Act", "Guards", "Labels").
 
 At a repo's level Score and fix, `act` (the end of each scoring run) also starts fixes. A fix is an ordinary task in
 the repo's checkout, linked to one issue (`triage_fix` on the task: {repo, issue, kind, hash?}), with the repo's own
@@ -786,7 +786,7 @@ def mode_refusal(s, t):
 
 
 def keep_pr(repo, n, t):
-    """The fix's pull request in Triage's record (fork/sync/issues.py closes the issue once it is live)."""
+    """The fix's pull request in Triage's record (tools/sync/issues.py closes the issue once it is live)."""
     pr = (t.get("pr") or {}).get("number")
     if not isinstance(pr, int) or isinstance(pr, bool):
         return

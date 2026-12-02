@@ -1,4 +1,4 @@
-"""The reviewer owns its verdict (dmalis/shepherdr#4, #255; fork/specs/reviewer-owns-verdict.md): a round's findings are
+"""The reviewer owns its verdict (dmalis/shepherdr#4, #255; docs/specs/reviewer-owns-verdict.md): a round's findings are
 read from the reviewer's own session log, on the commit Herdr started it on, and its launch is kept.
 
 A throwaway git repo and made-up Claude Code and Codex logs in the throwaway HOME; hc is faked (a record of its calls

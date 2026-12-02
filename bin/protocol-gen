@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the protocol's code from protocol/ (fork/specs/communication.md, "Closed sets: enums from one source").
+"""Generate the protocol's code from protocol/ (docs/specs/communication.md, "Closed sets: enums from one source").
 
 Writes two modules, checked in, the only code made from the protocol's data:
   mods/tasks/bin/shepherdr_task/protocol_gen.py   Python: an Enum per closed set, and DATA

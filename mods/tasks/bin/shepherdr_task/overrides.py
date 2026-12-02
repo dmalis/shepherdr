@@ -1,4 +1,4 @@
-"""Switches are law (dmalis/shepherdr#617; the design: fork/specs/settings-are-law.md).
+"""Switches are law (dmalis/shepherdr#617; the design: docs/specs/settings-are-law.md).
 
 How a task's work goes is set by the developer's settings. Two things may change it for one task:
 

@@ -73,7 +73,7 @@ test("its file is in a folder of its own, never a task list's name (a slug holds
   expect(STALLS_FILE).toBe(".stall-view/stalls.json");
 });
 
-test("a held record's words are the sync's own (fork/sync/gate.py held_words, without its Held: and full stop)", () => {
+test("a held record's words are the sync's own (tools/sync/gate.py held_words, without its Held: and full stop)", () => {
   const cases = JSON.parse(readFileSync(join(import.meta.dir, "..", "test", "stalls-held-words.json"), "utf8"));
   for (const c of cases) expect(heldWords(c.rec)).toBe(c.words);
 });

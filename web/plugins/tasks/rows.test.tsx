@@ -6,7 +6,7 @@ import { snapshot } from '../../demo/data.ts'
 import { withAttention } from '@shared/attention.ts'
 import { mockModule } from '@client/mock-module.ts'
 
-// fork UI 14 (fork/specs/ui-polish.md, slice 14): a task's row reads in one look. Its status, its name, one line of what
+// fork UI 14 (docs/specs/ui-polish.md, slice 14): a task's row reads in one look. Its status, its name, one line of what
 // it needs or just did, then where it works, quiet, with a machine only where it tells two apart; no model and no pull
 // request on it (they are in the task's header). At most one shortcut, the one its state calls for, named with the task
 // and first in its menu too.

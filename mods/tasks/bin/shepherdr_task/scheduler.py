@@ -23,7 +23,7 @@ def record(path, budget=10, entry=None):
     """What the scheduler's .scheduler.json says ({"hash", "pid", "mtime"}; empty when it can't be read), and
     whether that pid is a running scheduler ("alive"). shepherdr-task's scheduler writes the file once as it starts,
     so a re-exec (os.execv: the same pid) rewrites it and nothing else does. The one check of a running scheduler:
-    Stable's install health (fork/sync install.scheduler_line) and a channel's (channel_core.scheduler) both ask it.
+    Stable's install health (tools/sync install.scheduler_line) and a channel's (channel_core.scheduler) both ask it.
     `budget`: the seconds its look at the process may take, for a caller with a time limit of its own. `entry`: the
     installed shepherdr-task's own entry point (base.ENTRY), which "ours" asks the process to run; "alive" is any real
     scheduler (one still on an older release's path is alive, not ours), and "cut" says the look ran out of time."""

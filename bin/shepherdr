@@ -633,7 +633,7 @@ def find_source(given, record):
     raise Stop("no Shepherdr checkout found: run ./install.sh from one, or pass --source <checkout>")
 
 
-# The build an install came from (friction loop, slice 6, #94: fork/specs/friction-loop.md), so the Feedback page can
+# The build an install came from (friction loop, slice 6, #94: docs/specs/friction-loop.md), so the Feedback page can
 # tell whether a fix is on this machine: a checkout's commit, only with nothing changed in it; a pack's (another
 # machine's install), as the sender wrote it; an installed folder sent on, its own record's, while none of its files
 # changed. Else none: a build that can't be known is never guessed.

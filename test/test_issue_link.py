@@ -12,12 +12,12 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-sys.path.insert(0, os.path.join(ROOT, "fork"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 from shepherdr_task import github, issue_link  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
 from no_base_ci import setUpModule, tearDownModule  # noqa: F401,E402  (When main breaks: a base with no CI here)
-from sync import issues as install  # noqa: E402  (the install's own reader, fork/sync/issues.py)
+from sync import issues as install  # noqa: E402  (the install's own reader, tools/sync/issues.py)
 
 REPO = "dmalis/shepherdr"
 BRIEF = ("Issues: #298 #347.\n\nCarry the task's issue into the PR (#298 #347). The C0 split PR (#514) named no issue; "

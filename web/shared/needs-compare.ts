@@ -1,4 +1,4 @@
-// Needs, step 1's adapter (fork/specs/deep-modules.md, "Built in this order" step 1: "A test compares its counts with
+// Needs, step 1's adapter (docs/specs/deep-modules.md, "Built in this order" step 1: "A test compares its counts with
 // today's and lists each difference as a known fix"). It sets today's answer (projectAttention's actions as the red
 // count and the Tasks panel's Needs you group read them) beside Needs' (web/shared/needs.ts) for one snapshot, and
 // names the fix behind each place they differ. A difference with no name is a silent change: its test fails.

@@ -1,4 +1,4 @@
-// Urgent tasks (dmalis/shepherdr#119, fork/specs/urgent-tasks.md): the person marks a task urgent, "this one first".
+// Urgent tasks (dmalis/shepherdr#119, docs/specs/urgent-tasks.md): the person marks a task urgent, "this one first".
 // One rule, the same as shepherdr-task's (mods/tasks/bin/shepherdr_task/urgent.py urgent_now): a task is urgent while its
 // `urgent` time is set, it is open, it isn't archived and it hasn't been done since it was marked. So Done by any path
 // ends it, and nothing that reopens a task brings it back. The service reads it here from the raw task (service/model.ts);

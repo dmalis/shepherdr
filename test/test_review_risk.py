@@ -1,4 +1,4 @@
-"""The reviewer's risk line (dmalis/shepherdr#266) and the final check (#5); fork/specs/review-risk-final-check.md.
+"""The reviewer's risk line (dmalis/shepherdr#266) and the final check (#5); docs/specs/review-risk-final-check.md.
 
 The same throwaway git repo, fake hc and made-up Codex logs as test_review_records.py's ReviewedStartsAndRecords (its
 setUp and helpers reused as class attributes, never subclassed, so its own tests don't run twice)."""

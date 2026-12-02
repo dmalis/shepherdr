@@ -1,5 +1,5 @@
 """A handed-in task lands by the repo's switches, and waits only for what is the person's (dmalis/shepherdr#730, slice 2;
-fork/specs/last-mile.md, "Slice 2 as built"): landing.py, the one policy ready, the merge guard, Accept and the tick
+docs/specs/last-mile.md, "Slice 2 as built"): landing.py, the one policy ready, the merge guard, Accept and the tick
 ask.
 
 The same throwaway git repo, fake hc and made-up Codex logs as test_review_records.py's ReviewedStartsAndRecords (its
@@ -1335,7 +1335,7 @@ class FinalCheckTwo(Base):
 
 
 class AskedOnce(Base):
-    """dmalis/shepherdr#730, asked once (fork/specs/last-mile.md "Asked once"): a landing answer binds to the findings it
+    """dmalis/shepherdr#730, asked once (docs/specs/last-mile.md "Asked once"): a landing answer binds to the findings it
     answered (its product files' exact blob hashes), an ordered commit gets its decision once, only an explicit --land
     answer decides, and the next step and the review left are said up front."""
     must_fix_used = ShepherdrDecides.must_fix_used
@@ -1441,13 +1441,13 @@ class AskedOnce(Base):
         self.assertEqual(self.task["ask"]["landing"], a)
 
     def test_a_specs_document_is_docs_and_keeps_the_answer(self):
-        # review: fork/specs/last-mile.md alone reopened the decision
+        # review: docs/specs/last-mile.md alone reopened the decision
         self.must_fix_used()
         self.decide("merge")
-        self.side("fork/specs/last-mile.md", "the spec says it")
+        self.side("docs/specs/last-mile.md", "the spec says it")
         self.assertIsNone(self.ready(), "a specs document: the answer holds")
-        self.assertTrue(landing.side_file("fork/specs/last-mile.md"))
-        self.assertFalse(landing.side_file("fork/specs/build.py"), "a specs folder's code is product code")
+        self.assertTrue(landing.side_file("docs/specs/last-mile.md"))
+        self.assertFalse(landing.side_file("docs/specs/build.py"), "a specs folder's code is product code")
         self.assertFalse(landing.side_file("templates/worker.md"), "a document in another folder can be product (a prompt)")
 
     def test_an_open_request_carries_over_a_tests_only_commit(self):
