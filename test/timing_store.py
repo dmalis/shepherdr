@@ -158,9 +158,13 @@ def read(c, after):
 
 
 def as_task():
-    """What a fresh shepherdr-task process pays before its command runs: the package, compiled from source."""
+    """What a fresh shepherdr-task process pays before its command runs: the package, compiled from source, with the
+    modules its entry point (mods/tasks/bin/shepherdr-task) loads first. Their checks (layout.ensure, rename.ensure)
+    are not run: they look at the person's own Shepherdr data, a stat or two when it is already moved."""
     sys.dont_write_bytecode = True
     sys.path.insert(0, os.environ.get("TIMING_TASK_BIN") or TASK_BIN)
+    import shepherdr_task.layout  # noqa: F401
+    import shepherdr_task.rename  # noqa: F401
     import shepherdr_task.cli  # noqa: F401
 
 

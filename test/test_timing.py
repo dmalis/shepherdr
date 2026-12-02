@@ -119,6 +119,57 @@ class AgentTurns(unittest.TestCase):
         rig.logs = d
         self.assertEqual(rig.turns(0, 50), 2)
 
+    def test_a_late_turn_goes_once_to_the_flow_that_caused_it(self):
+        """Flow A (task T-1) and then flow B (task T-12): A's news comes late, while B runs; B's own comes after its
+        end. Each counts its own, once, whatever the time."""
+        from timing_flows import turns_of
+        log = [{"ev": "start", "at": 10, "term": "w1", "argv": ["Your task T-1: one"]},
+               {"ev": "start", "at": 100, "term": "w2", "argv": ["Your task T-12: two"]},
+               {"ev": "input", "at": 120, "term": "a1", "text": "<news> T-12 started"},
+               {"ev": "input", "at": 150, "term": "a1", "text": "<news> T-1 asks: which colour?"},   # A's, late
+               {"ev": "input", "at": 160, "term": "w1", "text": "an answer"},                       # A's worker
+               {"ev": "start", "at": 170, "term": "r2", "argv": ["Review round 1 of T-12"]},      # B's reviewer
+               {"ev": "input", "at": 900, "term": "a1", "text": "<news> T-12's reviewer ended"}]  # B's, after it ended
+        a = {"after": 10, "about": ["T-1", "One"], "terms": ["w1"], "quiet": 100}
+        b = {"after": 100, "about": ["T-12", "Two"], "terms": ["w2"], "quiet": 200}
+        self.assertEqual(turns_of(log, a), 3)   # its brief, its late news, its worker's message
+        self.assertEqual(turns_of(log, b), 4)   # its brief, its news, its reviewer's brief, its late news
+
+    def test_a_flow_with_no_task_counts_its_own_window(self):
+        from timing_flows import turns_of
+        log = [{"ev": "input", "at": 5, "term": "a1", "text": "before"},
+               {"ev": "input", "at": 20, "term": "a1", "text": "a restart's news"},
+               {"ev": "input", "at": 60, "term": "a1", "text": "after it went quiet"}]
+        self.assertEqual(turns_of(log, {"after": 10, "about": [], "terms": [], "quiet": 50}), 1)
+
+
+class FailedAttempts(unittest.TestCase):
+    """A flow that raises keeps its attempt: what it measured, the rest never came, the slowest in each percentile."""
+
+    def test_nine_deliveries_and_one_raised_failure_put_p95_over_the_limit(self):
+        import timing_flows
+
+        def flow(rig, n):
+            if n == 9:
+                raise timing_flows.FlowFailed("the verdict never came", {"seen": 50.0, "received": None})
+            return {"seen": 40.0 + n, "received": 100.0 + n, "turns": 1}
+        samples, failed = timing.run_flow(flow, None, 10, 0, lambda n, got: None)
+        f = timing.figures(samples, failed, limit_ms=150_000)
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(f["received"], {"n": 10, "p50": 104, "p95": ">150000", "max": ">150000", "never": 1})
+        self.assertEqual(f["seen"]["n"], 10)
+        self.assertEqual(f["seen"]["never"], 0)       # what it had measured stays
+
+    def test_a_flow_that_fails_before_measuring_anything_is_never_for_every_figure(self):
+        def flow(rig, n):
+            if n == 0:
+                raise RuntimeError("the rig broke")
+            return {"seen": 10.0, "current": True}
+        samples, failed = timing.run_flow(flow, None, 2, 0, lambda n, got: None)
+        f = timing.figures(samples, failed, limit_ms=1000)
+        self.assertEqual(f["seen"], {"n": 2, "p50": 10.0, "p95": ">1000", "max": ">1000", "never": 1})
+        self.assertEqual(f["current"], {"yes": 1, "of": 2, "never": 1})
+
 
 class ScratchStore(unittest.TestCase):
     def setUp(self):

@@ -114,7 +114,8 @@ def bridge_report(runs=40):
             "commit to render": summary([r["rendered"] - r["committed"] for r in rs]),
             "samples": rs,
         }
-    out["verdict"] = bridge_verdict(out["bridge"]["commit to render"]["p95"])
+    out["machine"] = os.uname().machine
+    out["on this machine"] = bridge_verdict(out["bridge"]["commit to render"]["p95"])
     return out
 
 
@@ -125,7 +126,8 @@ def print_bridge(rep):
         for step, s in rep[way].items():
             if step != "samples":
                 print(f"    {step:22} {s['p50']:>8} {s['p95']:>8} {s['max']:>8}   n={s['n']}")
-    print(f"Verdict (p95 within {BRIDGE_LIMIT_MS} ms or not): {rep['verdict']}")
+    print(f"The rule on this machine's numbers (p95 within {BRIDGE_LIMIT_MS} ms or not): {rep['on this machine']}. "
+          "It decides only when run on the machine that serves the web app.")
 
 
 # ---- the flows ------------------------------------------------------------------------------------------------------
@@ -138,12 +140,13 @@ def flows_report(names, runs=10, idle_s=60, big=True, say=print):
     import time
     import timing_flows as tf
     out = {"flows": {}, "runs": runs, "cores": os.cpu_count()}
+    raw = {}
     with tf.Rig() as rig:
         for name in names:
             if name in tf.NEEDS:
                 rig.settings(tf.NEEDS[name])
                 time.sleep(tf.SETTLE_S)   # the change's own news to the Assistant settles first
-            out["flows"][name] = run_flow(tf.FLOWS[name], rig, runs, 0, lambda n, got: say(f"  {name} {n}/{runs}: {got}"))
+            raw[("flows", name)] = run_flow(tf.FLOWS[name], rig, runs, 0, lambda n, got: say(f"  {name} {n}/{runs}: {got}"))
             if name in tf.NEEDS:
                 rig.settings({})
                 time.sleep(tf.SETTLE_S)
@@ -155,25 +158,45 @@ def flows_report(names, runs=10, idle_s=60, big=True, say=print):
             time.sleep(tf.SETTLE_S)
             out["big"] = {"list bytes": size, "tasks": tf.BIG_TASKS, "idle": tf.idle(rig, idle_s), "flows": {}}
             for name in ("task start", "answer", "reconnect", "restart"):
-                out["big"]["flows"][name] = run_flow(tf.FLOWS[name], rig, runs, 100,
-                                                     lambda n, got: say(f"  big list, {name} {n}/{runs}: {got}"))
+                raw[("big", name)] = run_flow(tf.FLOWS[name], rig, runs, 100,
+                                              lambda n, got: say(f"  big list, {name} {n}/{runs}: {got}"))
+        log = rig.log()
+    for (where, name), (samples, failed) in raw.items():
+        got = figures(counted(samples, log), failed, tf.LIMIT_S * 1000)
+        (out["flows"] if where == "flows" else out["big"]["flows"])[name] = got
     return out
 
 
 def run_flow(flow, rig, runs, first, said):
-    """One flow `runs` times -> its figures. A failed sample is named, not the whole run lost."""
+    """One flow `runs` times -> (its samples, the failures named). A failed attempt stays a sample: what it measured
+    before it failed (timing_flows.FlowFailed's), every other figure the flow's samples have as None, so the attempt
+    counts as the slowest in each percentile (figures) and is never dropped."""
     samples, failed = [], []
     for n in range(runs):
         try:
             got = flow(rig, first + n)
-            got["load"] = round(os.getloadavg()[0], 1)
-            samples.append(got)
         except Exception as e:
-            got = f"failed: {str(e)[-400:]}"
-            failed.append(got)
-        said(n + 1, got)
+            failed.append(f"failed: {str(e)[-400:]}")
+            got = dict(getattr(e, "got", None) or {}, failed=True)
+        got["load"] = round(os.getloadavg()[0], 1)
+        samples.append(got)
+        said(n + 1, failed[-1] if got.get("failed") else got)
+    keys = {k for x in samples for k in x if k not in ("failed", "load")}
+    for x in samples:
+        if x.pop("failed", None):
+            for k in keys:
+                x.setdefault(k, None)
+    return samples, failed
+
+
+def counted(samples, log):
+    """Each sample's turns (timing_flows.Rig.settle's what-to-count) counted from the whole run's agent log: a turn that
+    came late still goes to the flow that caused it."""
     import timing_flows as tf
-    return figures(samples, failed, tf.LIMIT_S * 1000)
+    for x in samples:
+        if isinstance(x.get("turns"), dict):
+            x["turns"] = tf.turns_of(log, x["turns"])
+    return samples
 
 
 def figures(samples, failed, limit_ms=None):
@@ -190,6 +213,9 @@ def figures(samples, failed, limit_ms=None):
         elif k == "load":
             nums = [v for v in vals if v is not None]
             out[k] = {"min": min(nums), "max": max(nums)} if nums else None
+        elif k.endswith(" chars"):      # a size, not a wait: the ones measured
+            nums = [v for v in vals if v is not None]
+            out[k] = {"n": len(nums), "p50": percentile(nums, 50), "p95": percentile(nums, 95)}
         elif any(isinstance(v, bool) for v in vals):
             out[k] = {"yes": sum(1 for v in vals if v), "of": len(vals)}
             if any(v is None for v in vals):

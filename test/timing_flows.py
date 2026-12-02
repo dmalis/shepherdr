@@ -30,7 +30,7 @@ HERE = os.path.join(ROOT, "test")
 FLOW = os.path.join(HERE, "flow")
 START_LIMITS = ("start_load", "start_memory", "start_disk")   # harness.py's: every start limit off
 SPACE = "sp1"
-SETTLE_S = 20      # after a flow's change, how long its turns are counted: longer than the scheduler's 15 s round
+SETTLE_S = 20      # a flow ends once no agent took a turn for this long: longer than the scheduler's 15 s round
 LIMIT_S = 150      # how long a flow waits for its change to be seen or received before it says it never was
 TRUST = ("Accessing workspace:\r\n\r\n Do you trust the files in this folder?\r\n\r\n ❯ 1. Yes, proceed\r\n"
          "   2. No, exit\r\n\r\n Enter to confirm · Esc to exit\r\n")
@@ -42,6 +42,47 @@ def now():
 
 def since(t0, t):
     return None if t is None else round(t - t0, 1)
+
+
+class FlowFailed(RuntimeError):
+    """A flow that could not finish, with what it had measured by then (`got`): the figure it never had is None, so
+    its percentiles count the attempt as the slowest (timing.figures), never drop it."""
+
+    def __init__(self, why, got):
+        super().__init__(why)
+        self.got = got
+
+
+def js(v):
+    """A value written into a look's JavaScript."""
+    return json.dumps(v)
+
+
+def is_turn(e):
+    """An agent turn: a start in a terminal with a brief (its first turn, as timing_agent.py runs one) or a message
+    typed in."""
+    return e["ev"] == "input" or (e["ev"] == "start" and in_terminal(e) and bool(e.get("argv")))
+
+
+def names_any(text, words):
+    """Whether `text` names one of `words` as a whole word ("T-1" is not named by "T-12")."""
+    return any(re.search(rf"(?<![\w-]){re.escape(w)}(?![\w-])", text or "") for w in words if w)
+
+
+def turns_of(log, flow, until=None):
+    """The agent turns a flow caused, from its log of every agent's events. `flow` is what turns() gave: {"after": its
+    change (ms), "about": the words that name its task (its id, its title), "terms": its agents' terminals}. A turn is
+    the flow's when its agent is one of the flow's (its worker, or an agent whose brief names the task: its reviewer)
+    or its message names the task, at or after the change, however late; a flow with no task to name ("about" empty)
+    counts every turn from its change until it went quiet ("quiet")."""
+    after, words = flow["after"], flow["about"]
+    if not words:
+        return sum(1 for e in log if after <= e["at"] < flow["quiet"] and is_turn(e))
+    terms = set(flow.get("terms") or ())
+    terms |= {e["term"] for e in log if e["ev"] == "start" and in_terminal(e) and e.get("argv") and e["at"] >= after
+              and names_any(e["argv"][-1], words)}
+    return sum(1 for e in log if e["at"] >= after and (until is None or e["at"] < until) and is_turn(e)
+               and (e["term"] in terms or names_any(e.get("text", ""), words)))
 
 
 class Page:
@@ -111,15 +152,41 @@ class Page:
 
 
 class Screen(Page):
-    """The real web app in a headless Chrome (timing_screen.ts), through the throwaway's page: every message on the
-    app's own socket and the frame after the app took it in. `wait` gives that frame: "seen", on screen."""
-    WHEN = "drawn"
+    """The real web app in a headless Chrome (timing_screen.ts), through the throwaway's page. What the developer sees
+    is a look: a check of the page itself, run on every frame until it holds; `drawn(look)` gives the frame that
+    painted it. Its messages are the app's own socket's ("at": when each came)."""
 
     def __init__(self, svc, chrome):
-        super().__init__(svc, ["bun", os.path.join(HERE, "timing_screen.ts"), f"http://127.0.0.1:{svc.page_port}/",
-                               chrome, svc.root])
+        super().__init__(svc, ["bun", os.path.join(HERE, "timing_screen.ts"), f"http://127.0.0.1:{svc.page_port}/?pane=tasks",
+                               chrome, svc.root])   # the Tasks pane open, as its link opens it
+        self.n = 0
         if not self.first(lambda m: m["type"] == "snapshot", 0, 60):
             raise RuntimeError("the web app in Chrome never got its snapshot (is web/dist built? `bun run build`)")
+
+    def look(self, expr):
+        """Starts a look: `expr`, JavaScript over the page (timing_screen.ts's helpers: __row, __ring, __text). -> its
+        id. Started before the change, so the frame it reports is the first to show it."""
+        self.n += 1
+        i = f"look{self.n}"
+        self.say(json.dumps({"look": i, "js": expr}))
+        return i
+
+    def drawn(self, look, timeout=LIMIT_S):
+        """-> when the frame that first showed `look` was drawn (ms since the epoch), or None by the timeout."""
+        m = self.first(lambda m: m["type"] == "look" and m["id"] == look, 0, timeout)
+        return m and m["drawn"]
+
+    def eval(self, expr, timeout=20):
+        """-> the value of `expr` in the page now (JSON), or None."""
+        self.n += 1
+        i = f"eval{self.n}"
+        self.say(json.dumps({"eval": i, "js": expr}))
+        m = self.first(lambda m: m["type"] == "eval" and m["id"] == i, 0, timeout)
+        return m and m["value"]
+
+    def until(self, expr, timeout=30):
+        """Waits until `expr` holds in the page (a set-up step, not timed) -> whether it did."""
+        return self.drawn(self.look(expr), timeout) is not None
 
 
 def in_terminal(e):
@@ -141,6 +208,8 @@ class Procs:
     that starts and ends between two looks is missed, so counts are at least these. Linux only."""
 
     def __init__(self, token):
+        if not os.path.isfile("/proc/self/environ"):
+            raise RuntimeError("the timing harness counts programs from /proc: it runs on Linux only")
         self.tag = f"{throwaway.MARK}={token}".encode()
         self.seen = {}        # (pid, start tick) -> (when first seen, its name, its parent's name)
         self.stop = False
@@ -383,11 +452,8 @@ class Rig:
         return sorted(out, key=lambda e: e["at"])
 
     def turns(self, a, b):
-        """Agent turns between two times, every agent's: a start in a terminal with a brief (its first turn, as
-        timing_agent.py runs one) and each message typed in. A flow's window (its change until SETTLE_S after it)
-        holds the turns it set off, the brief's of the agents it started included."""
-        return sum(1 for e in self.log() if a <= e["at"] < b and (
-            e["ev"] == "input" or (e["ev"] == "start" and in_terminal(e) and e.get("argv"))))
+        """Every agent turn between two times (ms), whoever caused it: the idle count's."""
+        return sum(1 for e in self.log() if a <= e["at"] < b and is_turn(e))
 
     def tell(self, term, ask):
         with open(os.path.join(self.logs, "do", term), "a") as f:
@@ -400,11 +466,16 @@ class Rig:
         self.tell(term, {"run": argv, "id": ask_id})
         return lambda timeout=LIMIT_S: self.event(term, "ran", 0, timeout, lambda e: e["id"] == ask_id)
 
-    def seen(self, test, after, timeout=LIMIT_S):
-        """When the developer sees a change: -> {"seen": the frame the web app drew it in, "on the socket": when the
-        message carrying it reached a page}, each in ms since `after`, None if not within the timeout."""
+    def seen(self, test, after, look, timeout=LIMIT_S):
+        """When the developer sees a change: -> {"seen": the frame the web app first showed it in (`look`, a
+        Screen.look started before the change), "on the socket": when the message carrying it reached a page (`test`
+        on its snapshot)}, each in ms since `after`, None if not within the timeout."""
         sock = self.page.wait(test, after, timeout)
-        drawn = self.screen.wait(test, after, timeout if sock is None else 30)
+        drawn = self.screen.drawn(look, timeout if sock is None else 60)
+        if drawn is not None and drawn < after - 20:
+            raise RuntimeError(f"the screen showed it before the change: its look is wrong ({look})")
+        if drawn is None:
+            print(f"    (not on screen; the rows say: {self.screen.eval(SAY_ROWS)})", file=sys.stderr)
         return {"seen": since(after, drawn), "on the socket": since(after, sock)}
 
     def ht(self, *args):
@@ -437,21 +508,38 @@ class Rig:
                                      stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
         return t0
 
-    def settle(self, t0):
-        """Waits until SETTLE_S after t0 -> the agent turns from t0 until then."""
-        time.sleep(max(0, t0 / 1000 + SETTLE_S - time.time()))
-        return self.turns(t0, now())
+    def settle(self, t0, about=(), terms=()):
+        """Waits until no agent took a turn for SETTLE_S (at most 2 * SETTLE_S after t0), so the next flow starts on a quiet
+        rig. -> the flow's turns, to count once the whole run is over (turns_of): a turn that comes late still goes
+        to the flow that caused it."""
+        while True:
+            last = max([t0] + [e["at"] for e in self.log() if e["at"] >= t0 and is_turn(e)])
+            wake = max(last / 1000 + SETTLE_S, t0 / 1000 + SETTLE_S)
+            if time.time() >= wake or time.time() > t0 / 1000 + 2 * SETTLE_S:
+                break
+            time.sleep(min(1.0, max(0.05, wake - time.time())))
+        return {"after": t0, "about": [w for w in about if w], "terms": [t for t in terms if t], "quiet": now()}
+
+
+SAY_PAGE = "location.search + ' | ' + document.body.innerText.replace(/\\s+/g, ' ').slice(0, 700)"
+# what the screen's rows say, when a look never held (a flow's own diagnosis)
+SAY_ROWS = "[...document.querySelectorAll('[data-task-row]')].map(r => r.innerText.replace(/\\s+/g, ' ')).slice(0, 12)"
 
 
 # ---- the flows ------------------------------------------------------------------------------------------------------
 
+AT_WORK = "/^(Working|Idle)/.test(__ring({}) || '')"   # a row's status icon says it works (or its agent rests)
+
+
 def task_start(rig, n):
-    """The person taps Start on a task: the worker gets its brief (the last word of its argv); the page shows it
-    working."""
-    ref = rig.add(f"Start {n}")
+    """The person taps Start on a task: the worker gets its brief (the last word of its argv); its row's status icon
+    says it works."""
+    title = f"Start {n}"
+    ref = rig.add(title)
+    look = rig.screen.look(AT_WORK.format(js(title)))
     t0, e = rig.start(ref)
-    seen = rig.seen(lambda s: (task_in(s, ref) or {}).get("state") == "working", t0)
-    return {**seen, "received": since(t0, e["at"]), "turns": rig.settle(t0)}
+    seen = rig.seen(lambda s: (task_in(s, ref) or {}).get("state") == "working", t0, look)
+    return {**seen, "received": since(t0, e["at"]), "turns": rig.settle(t0, [ref, title], [e["term"]])}
 
 
 def started(rig, title):
@@ -462,9 +550,10 @@ def started(rig, title):
 
 def answer(rig, n):
     """A worker's typed ask (`shepherdr-task ask`), answered by its Assistant (`shepherdr-task answer`): the worker's
-    `wait-for` returns the answer; the page's task row drops the ask. Also how long the ask took to reach the
+    `wait-for` returns the answer; the task's row no longer shows the ask. Also how long the ask took to reach the
     Assistant ("asked"), from the worker's ask returning to the Assistant's news."""
-    ref, w = started(rig, f"Answer {n}")
+    title = f"Answer {n}"
+    ref, w = started(rig, title)
     ran = rig.in_agent(w, rig.ht("ask", ref, "Which colour?", "--choice", "Red", "--choice", "Blue"))()
     wait = re.search(r"wait-for ([0-9a-f]+)", (ran or {}).get("out", ""))
     if not wait:
@@ -472,90 +561,123 @@ def answer(rig, n):
     wait = wait.group(1)
     waited = rig.in_agent(w, rig.ht("wait-for", wait, "--timeout", str(LIMIT_S)))
     news = rig.event(rig.assistant, "input", ran["at"], LIMIT_S, lambda e: wait in e["text"])
+    asking = f"(__text({js(title)}) || '').includes('Which colour')"
+    if not rig.screen.until(asking, LIMIT_S):
+        raise RuntimeError(f"{title}'s row never showed its ask: {rig.screen.eval(f'[__ring({js(title)}), __text({js(title)})]')}")
+    look = rig.screen.look(f"__row({js(title)}) !== null && !{asking}")
     t0 = now()
     rig.in_agent(rig.assistant, rig.ht("answer", ref, "--wait", wait, "Red"))
     got = waited()
-    seen = rig.seen(lambda s: task_in(s, ref) and not task_in(s, ref).get("typedAsk"), t0)
+    seen = rig.seen(lambda s: task_in(s, ref) and not task_in(s, ref).get("typedAsk"), t0, look)
     ok = got and '"answered"' in got["out"]
     return {**seen, "received": since(t0, got["at"]) if ok else None,
-            "asked": since(ran["at"], news and news["at"]), "turns": rig.settle(t0)}
+            "asked": since(ran["at"], news and news["at"]), "turns": rig.settle(ran["at"], [ref, title, wait], [w])}
 
 
 def prompt(rig, n):
-    """A worker's screen shows a trust prompt and its status says blocked, as Claude Code's does: the page shows its
-    card. Nothing goes to an agent: only the person may answer it."""
-    ref, w = started(rig, f"Prompt {n}")
+    """A worker's screen shows a trust prompt and its status says blocked, as Claude Code's does: its row's status
+    icon says Needs you. Nothing goes to an agent: only the person may answer it."""
+    title = f"Prompt {n}"
+    ref, w = started(rig, title)
     time.sleep(1)
+    look = rig.screen.look(f"(__ring({js(title)}) || '').startsWith('Needs you')")
     rig.tell(w, {"show": TRUST, "blocked": "permission"})
     t0 = rig.event(w, "shown", 0, 30)["at"]
     seen = rig.seen(lambda s: any(x.get("task") == ref or ref in str(x.get("chat", "")) for x in s.get("needs") or [])
-                    or (task_in(s, ref) or {}).get("state") == "needs", t0)
-    return {**seen, "turns": rig.settle(t0)}
+                    or (task_in(s, ref) or {}).get("state") == "needs", t0, look)
+    return {**seen, "turns": rig.settle(t0, [ref, title], [w])}
+
+
+# the app's Settings, opened as the list's Settings row opens it, and closed with Esc
+OPEN_SETTINGS = ("(() => { const x = [...document.querySelectorAll('button')]"
+                 ".find(b => b.textContent.trim() === 'Settings'); x && x.click(); return !!x })()")
+SETTINGS_TASKS = ("(() => { const d = document.querySelector('[role=dialog]'); const x = d && [...d.querySelectorAll('button')]"
+                  ".find(b => b.textContent.trim() === 'Tasks'); x && x.click(); return !!x })()")
+PROOF = "document.querySelector('[role=switch][aria-label=\"Proof\"]')"
+CLOSE = "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))"
 
 
 def settings_change(rig, n):
     """The person changes a setting (Proof, for everything; a line of the Assistant's settings, where Must fix shows only
-    while Review is on): the page shows the new value; the Assistant is told (<shepherdr-setting name="proof">, a
-    turn)."""
+    while Review is on) with Settings open: its switch shows the new value; the Assistant is told
+    (<shepherdr-setting name="proof">, a turn)."""
     value = n % 2 == 1   # the rig starts at Proof's default, on
+    rig.screen.eval(OPEN_SETTINGS)
+    rig.screen.until("!!document.querySelector('[role=dialog]')")
+    rig.screen.eval(SETTINGS_TASKS)
+    if not rig.screen.until(f"{PROOF} !== null"):
+        raise RuntimeError("Settings never showed its Proof switch")
+    look = rig.screen.look(f"{PROOF}?.getAttribute('aria-checked') === {js(str(value).lower())}")
     t0 = now()
     st, body = rig.action({"type": "config", "place": "all", "key": "proof", "value": value})
     if st != 200 or not json.loads(body).get("ok"):
         raise RuntimeError(f"config: {st} {body[:300]}")
-    seen = rig.seen(lambda s: ((s.get("config") or {}).get("all") or {}).get("proof") is value, t0)
+    seen = rig.seen(lambda s: ((s.get("config") or {}).get("all") or {}).get("proof") is value, t0, look)
     told = rig.event(rig.assistant, "input", t0, LIMIT_S, lambda e: 'shepherdr-setting name="proof"' in e["text"])
-    return {**seen, "received": since(t0, told and told["at"]), "turns": rig.settle(t0)}
+    rig.screen.eval(CLOSE)
+    rig.screen.until("!document.querySelector('[role=dialog]')")
+    return {**seen, "received": since(t0, told and told["at"]),
+            "turns": rig.settle(t0, ['name="proof"'], [])}
 
 
 def reconnect(rig, n):
-    """A page's socket drops; meanwhile a task is added; the page opens it again (dmalis/shepherdr#704's case): how
-    long to the first snapshot on the socket, whether it already has the new task ("current"), and how long until the
-    socket does ("current on the socket"). The socket's own figures: the web app's reconnect waits its own backoff,
-    which the restart flow times on screen."""
+    """The network goes away (the web app's socket closes and can't open again; a page's socket too); meanwhile a task
+    is added; the network comes back (dmalis/shepherdr#704's case). "seen": until the web app, reconnecting on its
+    own, shows the new task's row; the page's socket: how long to its first snapshot, whether that already has the new
+    task ("current"), and how long until the socket does ("current on the socket")."""
+    title = f"Reconnect {n}"
     rig.page.say("drop")
+    rig.screen.eval("(window.__away = true, __closeSockets(), true)")
     time.sleep(0.5)
-    r = rig.task("add", f"Reconnect {n}", "--space", SPACE, "--json")
+    r = rig.task("add", title, "--space", SPACE, "--json")
     ref = json.loads(r.stdout)["ref"]
+    look = rig.screen.look(f"__row({js(title)}) !== null")
     t0 = now()
+    rig.screen.eval("(window.__away = false, true)")
     rig.page.say("open")
     first = rig.page.first(lambda m: m["type"] == "snapshot", t0)
     current = rig.page.wait(lambda s: task_in(s, ref), t0)
-    return {"on the socket": since(t0, first and first["at"]), "current": bool(first and task_in(first["snapshot"], ref)),
-            "current on the socket": since(t0, current), "turns": rig.settle(t0)}
+    drawn = rig.screen.drawn(look)
+    return {"seen": since(t0, drawn), "on the socket": since(t0, first and first["at"]),
+            "current": bool(first and task_in(first["snapshot"], ref)), "current on the socket": since(t0, current),
+            "turns": rig.settle(t0, [ref, title], [])}
 
 
 def restart(rig, n):
-    """The service restarts (an install's last step): how long until the install's own check would pass ("healthy":
-    fork/sync/install.py's service_page: its service.json written, /api/health answering with that id, / serving the
-    built app), until /api/state answers ("answers"), and until the web app, reconnecting on its own, draws a whole
-    snapshot again ("seen")."""
+    """The service restarts (an install's last step): how long until the install's own check passes ("healthy":
+    fork/sync/install.py's web_served, its probe and retries, run against the throwaway), until /api/state answers
+    ("answers"), and until the web app, reconnecting on its own, shows the list live again ("seen": a frame after its
+    new socket's first message, no "Last known" on the page)."""
     t0 = rig.restart_service()
-    answered = healthy = None
-    while now() - t0 < LIMIT_S * 1000 and not (answered and healthy):
-        if not answered and rig.svc.get("/api/state", quiet=True) is not None:
+    look = rig.screen.look(f"(window.__lastMessage || 0) > {t0} && !document.body.innerText.includes('Last known')")
+    health = {}
+    threading.Thread(target=lambda: health.update(why=web_served(rig.svc), at=now()), daemon=True).start()
+    answered = None
+    while now() - t0 < LIMIT_S * 1000:
+        if rig.svc.get("/api/state", quiet=True) is not None:
             answered = now()
-        if not healthy and service_page_ok(rig.svc):
-            healthy = now()
+            break
         time.sleep(0.02)
     first = rig.page.first(lambda m: m["type"] == "snapshot", t0)
-    drawn = rig.screen.first(lambda m: m["type"] == "snapshot", t0)
-    return {"seen": since(t0, drawn and drawn["drawn"]), "on the socket": since(t0, first and first["at"]),
-            "healthy": since(t0, healthy), "answers": since(t0, answered), "turns": rig.settle(t0)}
+    drawn = rig.screen.drawn(look)
+    while "at" not in health and now() - t0 < LIMIT_S * 1000:
+        time.sleep(0.02)
+    if health.get("why"):
+        raise FlowFailed(f"the install's check: {health['why']}", {"healthy": None})
+    return {"seen": since(t0, drawn), "on the socket": since(t0, first and first["at"]),
+            "healthy": since(t0, health.get("at")), "answers": since(t0, answered), "turns": rig.settle(t0)}
 
 
-def service_page_ok(svc):
-    """The install's check of a restarted service (fork/sync/install.py's service_page), against the throwaway."""
-    try:
-        with open(os.path.join(svc.data, "service.json"), encoding="utf-8") as f:
-            info = json.load(f)
-        auth = {"Authorization": f"Bearer {open(svc.token_file()).read().strip()}"}
-        with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{info['port']}/api/health", headers=auth), timeout=5) as r:
-            if (json.loads(r.read(200_000)) or {}).get("id") != info["id"]:
-                return False
-        with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{info['port']}/", headers=auth), timeout=5) as r:
-            return r.status == 200 and b"<html" in r.read(4000).lower()
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+def web_served(svc):
+    """fork/sync/install.py's web_served against the throwaway: the install's own check of a restarted service, its
+    retries and deadlines. Its probe (the installed shepherdr-task saying where the service's files are) answers the
+    throwaway's folder instead: the real one would name the live service's. -> None, or why not."""
+    from unittest import mock
+    sys.path.insert(0, ROOT)
+    from fork.sync import install
+    s = type("Install", (), {"live": True, "share": ROOT, "home": None})()   # home: only the probe reads it
+    with mock.patch.object(install, "probe", lambda *a: {"dir": svc.data}):
+        return install.web_served(s)
 
 
 def commit_in(rig, w, n):
@@ -565,70 +687,103 @@ def commit_in(rig, w, n):
         raise RuntimeError(f"commit: {got}")
 
 
+def open_task(rig, ref):
+    """The screen opens a task's thread by its link (?task=<id>), as a shared link or a notification opens it: a tap
+    on a stand-in's row opens its Start dialog instead (the app sees no agent of its own on it)."""
+    t = now()
+    rig.screen.eval(f"(location.href = '/?task=' + encodeURIComponent({js(ref)}), true)")
+    if not rig.screen.first(lambda m: m["type"] == "snapshot", t, 60):
+        raise RuntimeError(f"{ref}'s thread never loaded: {rig.screen.eval(SAY_PAGE)}")
+
+
+def close_task(rig):
+    """Back to the Tasks list, by its link."""
+    t = now()
+    rig.screen.eval("(location.href = '/?pane=tasks', true)")
+    rig.screen.first(lambda m: m["type"] == "snapshot", t, 60)
+    rig.screen.until("document.querySelectorAll('[data-task-row]').length > 0")
+
+
+# the task's thread's line of what runs in the background (web/plugins/chat/jobs.tsx), its words
+JOBS = "(document.querySelector('.jobs')?.innerText || '')"
+
+
 def review(rig, n):
-    """One review round as the worker runs it: `shepherdr-task reviewed` starts the reviewer, which gets its prompt
-    ("received"; its size: "prompt chars"); the page shows it under the task ("seen"). The reviewer works until the
-    harness ends its turn with a verdict of known words (in its session log, as Claude Code writes one). Then the
-    worker's `wait-for` returns ("result woken"), and it runs `reviewed` again, as a worker does, which records the
-    round from the reviewer's log and prints its words: "result received" when that output has the verdict's own
-    mark; the page shows the task's review as changes asked ("result seen")."""
-    ref, w = started(rig, f"Review {n}")
+    """One review round as the worker runs it, with its task open on the screen: `shepherdr-task reviewed` starts the
+    reviewer, which gets its prompt ("received"; its size: "prompt chars"); the task's thread shows it running in the
+    background ("seen"). The reviewer works until the harness ends its turn with a verdict of known words (in its
+    session log, as Claude Code writes one). Then the worker's `wait-for` returns ("result woken"), and it runs
+    `reviewed` again, as a worker does, which records the round from the reviewer's log and prints its words: "result
+    received" when that output has the verdict's own mark. The thread shows the reviewer done ("result seen"):
+    the app draws no mark of a verdict itself; the worker's next steps show it."""
+    title = f"Review {n}"
+    ref, w = started(rig, title)
     commit_in(rig, w, n)
+    open_task(rig, ref)
     known = {e["term"] for e in rig.log()}
     hold = os.path.join(rig.logs, "hold")
     open(hold, "w").close()      # the reviewer stays at its review (timing_agent.py)
+    look = rig.screen.look(f"/review/i.test({JOBS}) && !/finished|\\bdone\\b/i.test({JOBS})")
     try:
         t0 = now()
         ran = rig.in_agent(w, rig.ht("reviewed", ref))
         rv = rig.event(None, "start", t0, LIMIT_S, lambda e: in_terminal(e) and e["term"] not in known)
     finally:
         os.remove(hold)
-    seen = rig.seen(lambda s: (task_in(s, ref) or {}).get("subagents"), t0)
+    seen = rig.seen(lambda s: (task_in(s, ref) or {}).get("subagents"), t0, look)
     ran = ran()
     name = re.search(r"wait-for (\S+)", (ran or {}).get("out", "") + (ran or {}).get("err", ""))
     out = {**seen, "received": since(t0, rv and rv["at"]),
-           "prompt chars": len(rv["argv"][-1]) if rv and rv["argv"] else None}
+           "prompt chars": len(rv["argv"][-1]) if rv and rv["argv"] else None,
+           "result woken": None, "result received": None, "result seen": None, "result on the socket": None}
+    turns = lambda: rig.settle(t0, [ref, title], [w, rv and rv["term"]])
     if not rv or not name:
-        raise RuntimeError(f"reviewed: {ran}")
+        close_task(rig)
+        raise FlowFailed(f"reviewed: {ran}", {**out, "turns": turns()})
     waited = rig.in_agent(w, rig.ht("wait-for", name.group(1), "--timeout", "90"))
     time.sleep(2)
     mark = f"timing mark {n}-{random.randrange(1 << 30):x}"
+    # one job's line says its state ("done"), several say "finished"; an ended one may also leave the line
+    finished = rig.screen.look(f"!/review/i.test({JOBS}) || /finished|\\bdone\\b/i.test({JOBS})")
     rig.tell(rv["term"], {"done": True, "say": f"Must fix:\n\n- **Blocker.** {mark}: a finding the harness made.\n\nVerdict: must fix"})
     t1 = rig.event(rv["term"], "done", 0, 30)["at"]
     woke = waited()
     recorded = rig.in_agent(w, rig.ht("reviewed", ref))() if woke and woke["code"] == 0 else None
     said = (recorded or {}).get("out", "") + (recorded or {}).get("err", "")
-    shown = rig.seen(lambda s: (task_in(s, ref) or {}).get("review") == "changes", t1)
+    rig.tell(rv["term"], {"exit": 0})
+    shown = rig.seen(lambda s: any(x.get("ended") for x in (task_in(s, ref) or {}).get("subagents") or []), t1, finished)
     out.update({"result woken": since(t1, woke["at"] if woke and woke["code"] == 0 else None),
                 "result received": since(t1, recorded["at"]) if mark in said and "must fix" in said.lower() else None,
                 "result seen": shown["seen"], "result on the socket": shown["on the socket"]})
-    rig.tell(rv["term"], {"exit": 0})
-    out["turns"] = rig.settle(t0)
+    close_task(rig)
+    out["turns"] = turns()
     if out["result received"] is None:
-        raise RuntimeError(f"the worker never got the reviewer's verdict: {said[-600:]}")
+        raise FlowFailed(f"the worker never got the reviewer's verdict: {said[-600:]}", out)
     return out
 
 
 def check(rig, n):
-    """A pull request's check fails on GitHub (the fake gh's checks.json): the page's task row shows it failed
+    """A pull request's check fails on GitHub (the fake gh's checks.json): the task's row says its check failed
     ("seen"); its worker gets <shepherdr-github> news ("received"). The task said ready first, so its pull request is
     open and passing."""
-    ref, w = started(rig, f"Check {n}")
+    title = f"Check {n}"
+    ref, w = started(rig, title)
     commit_in(rig, w, n)
     ready = rig.in_agent(w, rig.ht("ready", ref, "--summary", "A change", "--vision", "1. none\n2. no\n3. no"))()
     if not ready or ready["code"] != 0:
         raise RuntimeError(f"ready: {ready}")
     if not rig.page.wait(lambda s: ((task_in(s, ref) or {}).get("pr") or {}).get("checks") == "passed", 0):
         raise RuntimeError(f"{ref}'s pull request never showed as passing")
+    look = rig.screen.look(f"/fail/i.test((__ring({js(title)}) || '') + ' ' + (__text({js(title)}) || ''))")
     checks = os.path.join(rig.svc.root, "gh", "checks.json")
     t0 = now()
     with open(checks + ".tmp", "w") as f:
         json.dump({"rows": [{"__typename": "CheckRun", "name": "check", "status": "COMPLETED", "conclusion": "FAILURE"}],
                    "required": ["check"]}, f)
     os.replace(checks + ".tmp", checks)
-    seen = rig.seen(lambda s: ((task_in(s, ref) or {}).get("pr") or {}).get("checks") == "failed", t0)
+    seen = rig.seen(lambda s: ((task_in(s, ref) or {}).get("pr") or {}).get("checks") == "failed", t0, look)
     told = rig.event(w, "input", t0, LIMIT_S, lambda e: "shepherdr-github" in e["text"])
-    turns = rig.settle(t0)
+    turns = rig.settle(t0, [ref, title], [w])
     os.remove(checks)
     rig.task("stop", ref)   # its pull request stays; a stopped task gets no more news of it
     return {**seen, "received": since(t0, told and told["at"]), "turns": turns}
@@ -676,12 +831,15 @@ def big_list(rig):
 
 
 def idle(rig, seconds=60):
-    """Nothing changes: the programs the rig starts and the bytes the page gets, first with the page open, then with
-    no page. -> {"page open": {...}, "no page": {...}}, each {"seconds", "programs": {name: count}, "bytes"}."""
+    """Nothing changes: the programs the rig starts and one page's bytes, first with the page open (the web app in
+    Chrome and a page on its socket, the bytes counted on that one), then with no page at all (both gone). -> {"page
+    open": {...}, "no page": {...}}, each {"seconds", "programs": {name: count}, "from", "bytes", "messages",
+    "turns"}. The programs are what /proc shows (Procs): a read the service makes in its own process is not one."""
     out = {}
     for case in ("page open", "no page"):
         if case == "no page":
             rig.page.say("drop")
+            rig.screen.say("drop")
         time.sleep(3)
         a = now()
         time.sleep(seconds)
@@ -690,6 +848,9 @@ def idle(rig, seconds=60):
                      "from": rig.procs.parents(a, b), "bytes": rig.page.bytes_between(a, b),
                      "messages": rig.page.kinds_between(a, b),
                      "turns": rig.turns(a, b)}
+    t = now()
     rig.page.say("open")
-    rig.page.first(lambda m: m["type"] == "snapshot", now() - 10)
+    rig.screen.say("open")
+    rig.page.first(lambda m: m["type"] == "snapshot", t)
+    rig.screen.first(lambda m: m["type"] == "snapshot", t)
     return out
