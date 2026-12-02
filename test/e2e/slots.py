@@ -165,6 +165,21 @@ def record_run(slot):
     os.replace(tmp, path)
 
 
+def retire_run(slot):
+    """Takes this run's record away once the run and everything it started have shut down, so a later shell in the slot is
+    nobody's survivor. Only a record that names this slot goes: a trust stop or a refusal never calls this, and the record
+    of an earlier killed run stays for the retry that must check it."""
+    if not slot.scratch_lock:
+        return
+    path = _record_path(slot.scratch_lock)
+    current = previous_run(slot.scratch_lock)
+    if current and os.path.realpath(current) == os.path.realpath(slot.root):
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
 # ---- a slot's clone -------------------------------------------------------------------------------------------------
 def git(folder, *args, check=True):
     r = subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, timeout=180)

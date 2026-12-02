@@ -83,8 +83,8 @@ between jobs. One slot, `slot-1`, holds one clone of the scratch repo per setup:
   naming the pids and resets nothing: stop them, then run again. A process in the clone of a setup this run did not
   pick (a shell left in `e2e-main-breaks` during an `mvp` run) is named in one line, "left alone: … is in use", and does
   not stop the run. The scratch repository's own pushes use a temporary clone, never a slot folder, so none is checked.
-  A slot folder that is a symlink is refused (nothing is made in what it links to). Each run writes its slot's folder
-  next to the scratch repo's lock (`<lock>.run`); a retry from another `SHEPHERDR_TEST_FOLDER` reads it and, since it
+  A slot folder that is a symlink is refused (nothing is made in what it links to). A run that goes on writes its slot's folder
+  next to the scratch repo's lock (`<lock>.run`) and takes it away when it ends normally (a trust stop writes none); a retry from another `SHEPHERDR_TEST_FOLDER` reads it and, since it
   cannot know which setups the killed run picked, stops if anything runs anywhere in that old slot, before it resets
   anything. At its end a run removes only the empty folders of `worktrees/` it made itself, never one that was there
   before it started. The locks are the

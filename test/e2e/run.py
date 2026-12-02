@@ -655,6 +655,7 @@ def main(argv=None):
             r.go()
         finally:
             r.cleanup()
+            slots.retire_run(slot)   # the throwaway service and its agents are gone: nothing of this run is left to find
     finally:
         slot.release()
     log("report:", os.path.join(r.out, "report.md"))

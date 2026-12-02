@@ -297,12 +297,13 @@ class Lock(unittest.TestCase):
         os.makedirs(base)
         os.makedirs(real)
         os.symlink(real, os.path.join(base, "slot-1"))
+        lock = os.path.join(self.tmp.name, "locks", "owner-repo.lock")
         with self.assertRaises(slots.SlotError) as e:
-            slots.take_slot(self.tmp.name, lambda *_: None)
+            slots.take_slot(self.tmp.name, lambda *_: None, scratch_lock=lock)
         self.assertIn("link", str(e.exception))
         self.assertEqual(os.listdir(real), [], "nothing was made in the folder it linked to")
         os.remove(os.path.join(base, "slot-1"))
-        slots.take_slot(self.tmp.name, lambda *_: None, poll_s=0.01).release()   # the lock was let go
+        slots.take_slot(self.tmp.name, lambda *_: None, poll_s=0.01, scratch_lock=lock).release()   # both locks were let go
 
     def test_a_second_run_waits_for_the_slot_and_says_so_then_takes_it(self):
         first = slots.take_slot(self.tmp.name, lambda *_: None)
@@ -469,6 +470,43 @@ class ScratchLock(unittest.TestCase):
         with self.assertRaises(slots.TrustStop) as t:   # the retry gets as far as its own trust check
             slots.prepare(b.name, ["mvp"], lambda *_: None, config, scratch_lock=lock)
         t.exception.slot.release()
+
+    def test_after_a_run_that_ended_normally_a_shell_in_its_slot_blocks_nobody(self):
+        """A run completes (its record is retired), a later run stops at its trust check, and the developer's shell sits
+        in a clone of the first slot: a retry from another test folder goes on."""
+        a, b = tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        self.addCleanup(b.cleanup)
+        lock = os.path.join(a.name, "owner-repo.lock")
+        config = os.path.join(a.name, "claude.json")
+        done = slots.take_slot(a.name, lambda *_: None, scratch_lock=lock)
+        slots.record_run(done)
+        slots.retire_run(done)
+        done.release()
+        self.assertIsNone(slots.previous_run(lock))
+        with self.assertRaises(slots.TrustStop) as e:
+            slots.prepare(a.name, ["main-breaks"], lambda *_: None, config, scratch_lock=lock)
+        e.exception.slot.release()
+        d = os.path.join(a.name, "e2e", "slot-1", "e2e-main-breaks")
+        os.makedirs(d)
+        p = subprocess.Popen(["sleep", "60"], cwd=d)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        with self.assertRaises(slots.TrustStop) as t:
+            slots.prepare(b.name, ["mvp"], lambda *_: None, config, scratch_lock=lock)
+        t.exception.slot.release()
+
+    def test_a_trust_stop_or_a_refusal_leaves_a_killed_runs_record_for_the_retry(self):
+        a = tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        lock = os.path.join(a.name, "owner-repo.lock")
+        old = slots.take_slot(a.name, lambda *_: None, scratch_lock=lock)
+        slots.record_run(old)
+        old.release()   # killed: never retired
+        with self.assertRaises(slots.TrustStop) as e:
+            slots.prepare(a.name, ["mvp"], lambda *_: None, os.path.join(a.name, "claude.json"), scratch_lock=lock)
+        e.exception.slot.release()
+        self.assertEqual(slots.previous_run(lock), os.path.join(os.path.realpath(a.name), "e2e", "slot-1"))
 
     def test_the_record_is_an_absolute_path_whatever_the_test_folder_was_called(self):
         a = tempfile.TemporaryDirectory()
