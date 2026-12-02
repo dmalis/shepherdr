@@ -7,7 +7,8 @@ every later row can show it made things faster. Test fixtures only, on throwaway
     ... --json FILE                                     also every sample, for a before-and-after
 
 The words: a *change* is what starts a flow (an answer saved, a prompt on an agent's screen, a task started); *seen* is
-the moment the page's WebSocket carries it (what the developer sees, before the browser draws it); *received* is the
+the frame the real web app drew it in (timing_screen.ts), *on the socket* when the message carrying it reached a
+page's WebSocket; *received* is the
 moment the agent has it (a waiting command returned, or text typed into its terminal); an *idle read* is a program
 the service or the scheduler starts while nothing changes (each is a fresh process, on a linked machine a remote
 one); an *agent turn* is a message typed into an agent's terminal."""
@@ -65,17 +66,34 @@ def chrome():
     return None
 
 
+WAYS = ("bridge", "compiled", "lean", "direct")
+
+
+def package_copy(d, compiled):
+    """shepherdr-task's package copied without any bytecode (this checkout's tests may have left some), as installed:
+    the installed one keeps none (sys.dont_write_bytecode). `compiled`: with its bytecode made first. -> its folder."""
+    import compileall
+    to = os.path.join(d, "tasks")
+    shutil.copytree(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task"), os.path.join(to, "shepherdr_task"),
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    if compiled:
+        compileall.compile_dir(to, quiet=1)
+    return to
+
+
 def bridge(way, runs=40, tasks=100):
-    """One way of reading the conversation store, measured from the commit to the page's render: `bridge` (a fresh
-    shepherdr-task process), `lean` (a fresh Python that imports only sqlite3) or `direct` (bun:sqlite in the service's
-    process). -> a list of runs, each {n, way, committed, woken, read, sent, rendered} in ms since the epoch."""
+    """One way of reading the conversation store, measured from the commit to the page's render (timing_bridge.ts
+    says each way). -> a list of runs, each {n, way, committed, woken, read, sent, rendered} in ms since the epoch."""
     import timing_store
     d = tempfile.mkdtemp(prefix="timing-bridge-")
     try:
         db = os.path.join(d, "day.db")
         timing_store.make(db, tasks)
+        env = dict(os.environ)
+        if way in ("bridge", "compiled"):
+            env["TIMING_TASK_BIN"] = package_copy(d, compiled=way == "compiled")
         out = subprocess.run(["bun", os.path.join(HERE, "timing_bridge.ts"), db, chrome(), d, "--runs", str(runs), "--way", way],
-                             cwd=ROOT, capture_output=True, text=True, timeout=120 + runs * 10)
+                             cwd=ROOT, env=env, capture_output=True, text=True, timeout=120 + runs * 10)
         if out.returncode != 0:
             raise RuntimeError(f"the bridge measurement failed: {(out.stderr or out.stdout)[-1500:]}")
         return [r for r in map(json.loads, out.stdout.splitlines()) if "n" in r]
@@ -86,7 +104,7 @@ def bridge(way, runs=40, tasks=100):
 def bridge_report(runs=40):
     """Each way's steps and its whole path, and the rule's verdict on the bridge's. -> a dict for the report."""
     out = {}
-    for way in ("bridge", "lean", "direct"):
+    for way in WAYS:
         rs = bridge(way, runs)
         out[way] = {
             "commit to wake": summary([r["woken"] - r["committed"] for r in rs]),
@@ -102,7 +120,7 @@ def bridge_report(runs=40):
 
 def print_bridge(rep):
     print("The bridge measurement: commit to render, ms (p50 / p95 / max)")
-    for way in ("bridge", "lean", "direct"):
+    for way in WAYS:
         print(f"  {way}:")
         for step, s in rep[way].items():
             if step != "samples":
@@ -154,11 +172,14 @@ def run_flow(flow, rig, runs, first, said):
             got = f"failed: {str(e)[-400:]}"
             failed.append(got)
         said(n + 1, got)
-    return figures(samples, failed)
+    import timing_flows as tf
+    return figures(samples, failed, tf.LIMIT_S * 1000)
 
 
-def figures(samples, failed):
-    """A flow's samples summed up: p50/p95/max of each timed figure, the rest counted, the load's range."""
+def figures(samples, failed, limit_ms=None):
+    """A flow's samples summed up: p50/p95/max of each timed figure over every attempt, the rest counted, the load's
+    range. An attempt whose figure never came (None: not within the limit) is the slowest; a percentile that lands on
+    one is a lower bound, ">limit", never dropped so the ones that came look faster."""
     out = {"samples": samples, "failed": failed}
     keys = [k for s in samples for k in s]
     for k in dict.fromkeys(keys):
@@ -167,13 +188,26 @@ def figures(samples, failed):
             nums = [v for v in vals if v is not None]
             out[k] = {"total": sum(nums), "per run": round(sum(nums) / len(nums), 2) if nums else None}
         elif k == "load":
-            out[k] = {"min": min(vals), "max": max(vals)}
-        elif all(isinstance(v, bool) for v in vals if v is not None):
+            nums = [v for v in vals if v is not None]
+            out[k] = {"min": min(nums), "max": max(nums)} if nums else None
+        elif any(isinstance(v, bool) for v in vals):
             out[k] = {"yes": sum(1 for v in vals if v), "of": len(vals)}
+            if any(v is None for v in vals):
+                out[k]["never"] = sum(1 for v in vals if v is None)
+        elif any(isinstance(v, str) for v in vals):
+            out[k] = sorted({v for v in vals if v is not None})
         else:
-            got = [v for v in vals if isinstance(v, (int, float))]
-            out[k] = {**summary(got), "never": sum(1 for v in vals if v is None)}
+            out[k] = timed(vals, limit_ms)
     return out
+
+
+def timed(vals, limit_ms):
+    """{n, p50, p95, max, never} over every attempt, a None one counted as over the limit."""
+    over = f">{int(limit_ms)}" if limit_ms else ">limit"
+    ranked = [math.inf if v is None else v for v in vals]
+    show = lambda v: None if v is None else over if v == math.inf else round(v, 1)  # noqa: E731
+    return {"n": len(vals), "p50": show(percentile(ranked, 50)), "p95": show(percentile(ranked, 95)),
+            "max": show(max(ranked) if ranked else None), "never": sum(1 for v in vals if v is None)}
 
 
 def per_hour(idle):

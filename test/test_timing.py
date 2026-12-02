@@ -11,8 +11,10 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import timing
 import timing_store
@@ -43,13 +45,26 @@ class Figures(unittest.TestCase):
     def test_a_flows_samples_summed_up(self):
         samples = [{"seen": 100, "received": None, "current": False, "turns": 1, "load": 4.0},
                    {"seen": 300, "received": 50, "current": True, "turns": 2, "load": 21.5}]
-        f = timing.figures(samples, ["failed: one"])
+        f = timing.figures(samples, ["failed: one"], limit_ms=150_000)
         self.assertEqual(f["seen"], {"n": 2, "p50": 100, "p95": 300, "max": 300, "never": 0})
-        self.assertEqual(f["received"], {"n": 1, "p50": 50, "p95": 50, "max": 50, "never": 1})
+        # the attempt that never came is the slowest: p95 lands on it, so it's "over the limit", not the 50 ms
+        self.assertEqual(f["received"], {"n": 2, "p50": 50, "p95": ">150000", "max": ">150000", "never": 1})
         self.assertEqual(f["current"], {"yes": 1, "of": 2})
         self.assertEqual(f["turns"], {"total": 3, "per run": 1.5})
         self.assertEqual(f["load"], {"min": 4.0, "max": 21.5})
         self.assertEqual(f["failed"], ["failed: one"])
+
+    def test_nine_deliveries_and_one_timeout_put_p95_over_the_limit(self):
+        samples = [{"received": 1000.0 * (i + 1)} for i in range(9)] + [{"received": None}]
+        f = timing.figures(samples, [], limit_ms=150_000)
+        self.assertEqual(f["received"]["p50"], 5000)
+        self.assertEqual(f["received"]["p95"], ">150000")
+        self.assertEqual(f["received"]["never"], 1)
+
+    def test_a_figure_that_never_came_is_a_timing_not_a_count(self):
+        f = timing.figures([{"received": None, "current": True}, {"received": None, "current": None}], [], limit_ms=60_000)
+        self.assertEqual(f["received"], {"n": 2, "p50": ">60000", "p95": ">60000", "max": ">60000", "never": 2})
+        self.assertEqual(f["current"], {"yes": 1, "of": 2, "never": 1})
 
 
 class StandInAgent(unittest.TestCase):
@@ -63,10 +78,46 @@ class StandInAgent(unittest.TestCase):
         typed = b"\x1b[200~first line\rsecond"
         self.assertEqual(timing_agent.message(typed), (None, typed))
 
+    def test_its_answer_is_read_as_a_reviewers_own(self):
+        """Shepherdr's reader of a reviewer's log (review_log.first_answer) takes the stand-in's answer, whole."""
+        sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+        from shepherdr_task import review_log
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": d}):
+            s = timing_agent.Session()
+        s.user("Review round 1 (launch r-1a2b): read the diff")
+        verdict = "Must fix:\n- **Blocker.** timing mark 7\n\nVerdict: must fix"
+        s.answer(verdict)
+        with open(os.path.join(d, "sessions", f"{os.getpid()}.json")) as f:
+            self.assertEqual(json.load(f)["sessionId"], s.sid)
+        self.assertEqual(review_log.first_answer(s.path, "r-1a2b"), (verdict, None))
+        self.assertEqual(review_log.first_answer(s.path, "r-other"), (None, "not this launch"))
+
     def test_two_messages_come_one_at_a_time(self):
         msg, rest = timing_agent.message(b"Hello\r\x1b[200~News\x1b[201~\r")
         self.assertEqual(msg, "Hello")
         self.assertEqual(timing_agent.message(rest), ("News", b""))
+
+
+class AgentTurns(unittest.TestCase):
+    """What counts as an agent turn: a start with a brief (its first turn), and each message typed in. A look at the
+    agent program outside a terminal (`claude --help`) and a start with no brief are none."""
+
+    def test_a_brief_and_each_message_are_turns(self):
+        import timing_flows
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        events = [{"ev": "start", "at": 10, "term": "w1", "argv": ["--model", "x", "Your task: one"]},
+                  {"ev": "start", "at": 11, "term": "pid42", "argv": ["--help"]},
+                  {"ev": "start", "at": 12, "term": "a1", "argv": []},
+                  {"ev": "input", "at": 20, "term": "a1", "text": "news"},
+                  {"ev": "input", "at": 99, "term": "w1", "text": "later"}]
+        with open(os.path.join(d, "w1.jsonl"), "w") as f:
+            f.writelines(json.dumps(e) + "\n" for e in events)
+        rig = timing_flows.Rig.__new__(timing_flows.Rig)
+        rig.logs = d
+        self.assertEqual(rig.turns(0, 50), 2)
 
 
 class ScratchStore(unittest.TestCase):
@@ -104,6 +155,15 @@ class ScratchStore(unittest.TestCase):
         self.assertEqual(len(got["conversations"]), 1)
         self.assertEqual(got["conversations"][0]["revision"], 4)
 
+    def test_the_bridges_package_has_bytecode_only_when_compiled(self):
+        def pyc(folder):
+            return [f for _, _, fs in os.walk(folder) for f in fs if f.endswith(".pyc")]
+        as_installed = timing.package_copy(os.path.join(self.dir, "a"), compiled=False)
+        compiled = timing.package_copy(os.path.join(self.dir, "b"), compiled=True)
+        self.assertTrue(os.path.isfile(os.path.join(as_installed, "shepherdr_task", "cli.py")))
+        self.assertEqual(pyc(as_installed), [])
+        self.assertIn("cli", " ".join(pyc(compiled)))
+
     def test_the_bridge_command_reads_as_a_fresh_shepherdr_task(self):
         cursor = timing_store.last_seq(self.db)
         conv = timing_store.commit(timing_store.connect(self.db), 1)
@@ -138,10 +198,11 @@ class FlowsOnARealService(unittest.TestCase):
         with timing_flows.Rig() as rig:
             got = timing_flows.task_start(rig, 0)
             self.assertGreater(got["received"], 0)
-            self.assertGreater(got["seen"], 0)
+            self.assertGreaterEqual(got["seen"], got["on the socket"])   # drawn after it came
+            self.assertGreaterEqual(got["turns"], 1)                     # the worker's brief is a turn
             again = timing_flows.reconnect(rig, 0)
-            self.assertIsNotNone(again["seen"])
-            self.assertIsNotNone(again["seen current"])
+            self.assertIsNotNone(again["on the socket"])
+            self.assertIsNotNone(again["current on the socket"])
 
 
 if __name__ == "__main__":

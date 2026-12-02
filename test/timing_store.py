@@ -10,8 +10,9 @@ a payload-free change log, in one SQLite file, the ordinary rollback journal).
                                                                  the bridge command: the changed subjects after a
                                                                  cursor, each read once, as JSON on stdout
 
-`--as-task` starts the read the way a fresh shepherdr-task command starts: its whole package imported and compiled
-from source, no bytecode kept (as the installed one runs: sys.dont_write_bytecode, a zipapp compiled on import), and
+`--as-task` starts the read the way a fresh shepherdr-task command starts: its whole package imported (from
+$TIMING_TASK_BIN when set: the bridge measurement's copy), no bytecode kept (as the installed one runs:
+sys.dont_write_bytecode), and
 never its first-run setup (layout.ensure, rename.ensure), which only touch the account's own folders."""
 import argparse
 import json
@@ -159,7 +160,7 @@ def read(c, after):
 def as_task():
     """What a fresh shepherdr-task process pays before its command runs: the package, compiled from source."""
     sys.dont_write_bytecode = True
-    sys.path.insert(0, TASK_BIN)
+    sys.path.insert(0, os.environ.get("TIMING_TASK_BIN") or TASK_BIN)
     import shepherdr_task.cli  # noqa: F401
 
 

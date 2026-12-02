@@ -42,6 +42,7 @@
     "web/generated",
     "web/vite.config.ts",
     "web/build-plugins.ts",
-    "core"
+    "core",
+    "test/timing_*.ts"
   ]
 }

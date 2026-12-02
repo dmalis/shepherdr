@@ -1,12 +1,15 @@
-// bun test/timing_bridge.ts <db> <chrome> <scratch dir> [--runs N] [--way bridge|lean|direct]
+// bun test/timing_bridge.ts <db> <chrome> <scratch dir> [--runs N] [--way bridge|compiled|lean|direct]
 // The bridge measurement of the core rebuild's baseline (fork/specs/communication.md, "How the Bun service reaches the
 // store" and Build order row 1). A stand-in for the service, built only of what the service already uses: a watch on
 // the writer's wake file, a child process started as service/spawn.ts starts one, a WebSocket to a page, and a real
 // headless Chrome page that draws the patch. Each run: the Python writer commits one change and wakes; the stand-in
 // reads the changed rows; it sends them as one patch; the page puts them on screen and reports the frame after.
-// Ways to read: bridge (a fresh shepherdr-task process: test/timing_store.py read --as-task), lean (a fresh Python
-// process that imports only sqlite3: the cheapest a bridge command could be) and direct (bun:sqlite, read-only, in the
-// service's own process: the spec's second way).
+// Ways to read: bridge (a fresh shepherdr-task process as installed: test/timing_store.py read --as-task, its package
+// from $TIMING_TASK_BIN, a copy with no bytecode kept, as the installed one keeps none: sys.dont_write_bytecode),
+// compiled (the same with the package's bytecode already there: what compiling it at install would give), lean (a
+// fresh Python that imports only sqlite3: the cheapest a bridge command could be) and direct (bun:sqlite, read-only,
+// in the service's own process: the spec's second way). Every Python way finds the standard library's own bytecode,
+// as any Python does.
 // Prints one JSON line per run: {n, way, committed, woken, read, sent, rendered} (ms since the epoch), then {done}.
 import { watch } from 'node:fs'
 import { join, dirname } from 'node:path'
@@ -22,7 +25,6 @@ const here = dirname(new URL(import.meta.url).pathname)
 const store = join(here, 'timing_store.py')
 const wakeFile = join(scratch, 'wake')
 await Bun.write(wakeFile, '')
-const pycache = join(scratch, 'pycache')  // empty: no compiled copy of the package is read, as installed
 
 // the direct way's one read module: read-only, a busy timeout, the schema version checked first
 let direct: Database | null = null
@@ -50,8 +52,8 @@ const readDirect = (after: number): { seq: number; conversations: Conv[] } => {
 }
 
 const readChild = async (after: number) => {
-  const cmd = way === 'bridge' ? ['python3', store, 'read', db, String(after), '--as-task'] : ['python3', store, 'read', db, String(after)]
-  const p = spawn(cmd, { env: { ...process.env, PYTHONPYCACHEPREFIX: pycache, PYTHONDONTWRITEBYTECODE: '1' }, stderr: 'pipe' })
+  const cmd = way === 'lean' ? ['python3', store, 'read', db, String(after)] : ['python3', store, 'read', db, String(after), '--as-task']
+  const p = spawn(cmd, { env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' }, stderr: 'pipe' })
   const out = await new Response(p.stdout).text()
   if ((await p.exited) !== 0) throw new Error(`the read failed: ${await new Response(p.stderr).text()}`)
   return JSON.parse(out) as { seq: number; conversations: Conv[] }

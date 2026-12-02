@@ -16,19 +16,29 @@ It never calls a model.
   {"run": [argv...], "id": "<the harness's>"}   runs it here, as this agent would (its terminal's environment):
                                                 {"ev": "ran", "id", "at" (its end), "began", "code", "out", "err"}
   {"show": "<text>", "blocked": "<kind>"}      puts text on its screen (a prompt) and reports blocked, {"ev": "shown"}
-  {"done": true}                               ends a turn held at its start, {"ev": "done"}
+  {"done": true, "say": "<words>"}             ends a turn held at its start, its answer the words (in its session
+                                                log, below), {"ev": "done"}
   {"exit": 0}                                  ends, {"ev": "exit"}
 - While <log dir>/hold exists, an agent that starts with a brief stays working on it until a "done" ask (a reviewer
   at its review).
-Its log: <log dir>/<its terminal id>.jsonl, a line per event, appended whole."""
+Its log: <log dir>/<its terminal id>.jsonl, a line per event, appended whole.
+
+With CLAUDE_CONFIG_DIR set, it also keeps a session log there as Claude Code does, so Shepherdr reads it as it reads
+a real one (sessions.session_of, review_log.first_answer): <dir>/sessions/<pid>.json names its session, and
+<dir>/projects/<its folder, as Claude Code names it>/<session>.jsonl has a user row for its brief and for each message
+typed in, and an assistant row (stop_reason end_turn) for each answer it gives. The rig points it at a folder of its
+own, never the account's ~/.claude."""
+import datetime
 import json
 import os
+import re
 import select
 import subprocess
 import sys
 import termios
 import threading
 import time
+import uuid
 
 TURN_S = 0.05   # how long a stand-in turn works before it is done
 PASTE_IN, PASTE_OUT = b"\x1b[200~", b"\x1b[201~"
@@ -47,6 +57,39 @@ def message(typed):
             continue
         text = typed[:enter].replace(PASTE_IN, b"").replace(PASTE_OUT, b"").decode(errors="replace")
         return text.replace("\r", "\n").strip(), typed[enter + 1:]
+
+
+class Session:
+    """Its Claude Code session log, when CLAUDE_CONFIG_DIR names a folder (else it keeps none)."""
+
+    def __init__(self, in_terminal=True):
+        self.path, self.n = None, 0
+        home = os.environ.get("CLAUDE_CONFIG_DIR")
+        if not home or not in_terminal:
+            return
+        self.sid, self.cwd = str(uuid.uuid4()), os.getcwd()
+        os.makedirs(os.path.join(home, "sessions"), exist_ok=True)
+        with open(os.path.join(home, "sessions", f"{os.getpid()}.json"), "w") as f:
+            json.dump({"pid": os.getpid(), "sessionId": self.sid, "cwd": self.cwd}, f)
+        folder = os.path.join(home, "projects", re.sub(r"[^A-Za-z0-9]", "-", self.cwd))
+        os.makedirs(folder, exist_ok=True)
+        self.path = os.path.join(folder, f"{self.sid}.jsonl")
+
+    def row(self, kind, message):
+        if not self.path:
+            return
+        d = {"type": kind, "message": message, "sessionId": self.sid, "cwd": self.cwd, "uuid": str(uuid.uuid4()),
+             "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+        with open(self.path, "a") as f:
+            f.write(json.dumps(d) + "\n")
+
+    def user(self, text):
+        self.row("user", {"role": "user", "content": text})
+
+    def answer(self, text):
+        self.n += 1
+        self.row("assistant", {"id": f"msg_{self.sid[:8]}_{self.n}", "role": "assistant", "stop_reason": "end_turn",
+                               "content": [{"type": "text", "text": text}]})
 
 
 def status(state, **more):
@@ -94,6 +137,9 @@ def main():
     except (OSError, termios.error):   # stdin not a terminal
         pass
     note(ev="start", argv=argv)
+    session = Session(in_terminal=bool(os.environ.get("HC_TERMINAL_ID")))   # a look from outside keeps none
+    if argv:
+        session.user(argv[-1])
     sys.stdout.write("\x1b[?2004h> ")   # bracketed paste on, as Claude Code asks for it
     if argv and os.path.exists(os.path.join(log_dir, "hold")):
         status("working")
@@ -119,6 +165,7 @@ def main():
             if msg is None:
                 break
             note(ev="input", text=msg)
+            session.user(msg)
             sys.stdout.write("\r\n> ")
             turn()
         try:
@@ -135,6 +182,8 @@ def main():
                 status("blocked", kind=ask.get("blocked") or "permission", msg="trust this folder")
                 note(ev="shown")
             elif "done" in ask:
+                if ask.get("say"):
+                    session.answer(ask["say"])
                 status("done")
                 note(ev="done")
             elif "exit" in ask:
