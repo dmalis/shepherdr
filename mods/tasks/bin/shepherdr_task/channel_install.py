@@ -313,6 +313,11 @@ def answers(r, wait=30):
                 if j.get("core") is True and j.get("jobs") is True:
                     return True, None
                 why = f"its service answers, but {'its jobs are off' if j.get('core') else 'not on its own core'}"
+                if not j.get("core"):
+                    # dmalis/shepherdr#899: whose core holds the session's socket, when it isn't the channel's
+                    from . import channel_core
+                    stray = channel_core.stray(r.ch["session"], os.environ, r.home, r.root)
+                    why += f": {stray}" if stray else ""
             else:
                 why = f"port {r.ch['port']} answers as {j.get('channel') or 'another Shepherdr'} ({j.get('session')})"
         except Exception as e:  # noqa: BLE001 (not up yet, refused, another app)

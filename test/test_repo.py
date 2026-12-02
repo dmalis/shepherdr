@@ -7,7 +7,9 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 J = lambda *p: os.path.join(ROOT, *p)
@@ -622,6 +624,146 @@ class TestsOnAThrowawayHome(unittest.TestCase):
         # this repo's own files are fine, wherever its worktree lives
         open(J("README.md")).close()
         subprocess.run(["true"], check=True)
+
+
+class ATestsCoreNeverTakesALiveName(unittest.TestCase):
+    """dmalis/shepherdr#899: a core a test starts lives in the run's own runtime folder, never the real one under a live
+    session's name (a leaked one held the live Insiders session's socket and blocked its first install)."""
+
+    @staticmethod
+    def core_script(d):
+        """A script named herdr-core that runs until it is told to stop (a process answers to its script's name)."""
+        core = os.path.join(d, "herdr-core")
+        with open(core, "w") as f:
+            f.write("#!/bin/sh\ntrap 'exit 0' TERM\nwhile :; do sleep 0.2; done\n")
+        os.chmod(core, 0o755)
+        return core
+
+    def fake_core(self, session, runtime=None, home=None):
+        """A process named herdr-core, started the way a leak starts one: out of a test's sight (a shell the test
+        runs, which execs it), HOME throwaway, HC_SESSION the live name, no runtime folder of its own."""
+        import sys
+        import tempfile
+        d = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(shutil.rmtree, d, True)
+        core = self.core_script(d)
+        env = {"PATH": os.environ["PATH"], "HOME": home or os.environ["HOME"], "HC_SESSION": session}
+        if runtime:
+            env["XDG_RUNTIME_DIR"] = runtime
+        p = subprocess.Popen(["sh", "-c", f'exec "{core}"'], env=env)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        for _ in range(100):   # until the exec has happened
+            try:
+                with open(f"/proc/{p.pid}/comm") as f:
+                    if f.read().strip() == "herdr-core":
+                        break
+            except OSError:
+                pass
+            time.sleep(0.02)
+        return p
+
+    def test_the_live_sessions_are_one_list(self):
+        sys_path = os.path.join(ROOT, "mods", "tasks", "bin")
+        import sys
+        sys.path.insert(0, sys_path)
+        from shepherdr_task import layout
+        import throwaway
+        live = set(layout.STABLE_SESSIONS) | {c["session"] for c in layout.CHANNELS.values()}
+        self.assertEqual(set(home_guard.LIVE_SESSIONS), live)
+        self.assertEqual(set(throwaway.LIVE_SESSIONS), live)
+
+    def test_the_run_has_a_runtime_folder_of_its_own(self):
+        run = os.environ.get("XDG_RUNTIME_DIR")
+        self.assertTrue(run and os.path.isdir(run), run)
+        self.assertNotEqual(os.path.realpath(run), os.path.realpath(home_guard.REAL_RUNTIME))
+        self.assertFalse(home_guard.in_real_runtime(run))
+        self.assertTrue(home_guard.in_real_runtime(home_guard.REAL_RUNTIME))
+        # a socket of the longest herdr-core name fits in it
+        self.assertLessEqual(len(os.fsencode(run)) + 1 + 52, 103)
+
+    def test_a_core_started_in_the_real_runtime_folder_under_a_live_name_fails_at_once(self):
+        which = shutil.which("hc") or "hc"
+        base = {"HOME": os.environ["HOME"], "PATH": os.environ["PATH"]}
+        for session in ("shepherdr", "shepherdr-insiders", "default"):
+            for env in (dict(base, HC_SESSION=session),                                              # no runtime folder: the real one
+                        dict(base, HC_SESSION=session, XDG_RUNTIME_DIR=home_guard.REAL_RUNTIME)):    # named, and the same
+                with self.subTest(session=session, env=sorted(env)):
+                    with self.assertRaises(home_guard.RealCore):
+                        subprocess.Popen([which, "server", "start"], env=env)
+        with self.assertRaises(home_guard.RealCore):
+            subprocess.Popen(["herdr-core", "serve"], env=dict(base, HC_SESSION="shepherdr-insiders"))
+
+    def test_a_core_in_a_runtime_folder_of_its_own_or_under_a_throwaway_name_is_fine(self):
+        base = {"HOME": os.environ["HOME"], "PATH": os.environ["PATH"]}
+        which = shutil.which("hc") or "hc"
+        for env in (dict(base, HC_SESSION="shepherdr-insiders", XDG_RUNTIME_DIR=os.environ["XDG_RUNTIME_DIR"]),
+                    dict(base, HC_SESSION="th123x1"), dict(base, HC_SESSION="th123x1", XDG_RUNTIME_DIR=home_guard.REAL_RUNTIME)):
+            with self.subTest(env=env):
+                # hc itself would start a core: the guard looks at the call, so this is only checked, never run
+                home_guard._core_call((which, [which, "server", "start"], None, env))
+        # a fake (a script in the run's own folder) starts no core, even for a live name and the real runtime folder
+        fake = os.path.join(os.environ["TMPDIR"], "hc")
+        with open(fake, "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(fake, 0o755)
+        self.addCleanup(os.unlink, fake)
+        subprocess.run([fake, "server", "start"], env=dict(base, HC_SESSION="shepherdr-insiders"), check=True)
+
+    def test_the_leaked_core_is_found_named_and_stopped(self):
+        if not os.path.isdir("/proc"):
+            self.skipTest("needs /proc")
+        before = home_guard.pids()
+        p = self.fake_core("shepherdr-insiders", home="/gone/throwaway-home")
+        found = home_guard.leaked_cores(before)
+        self.assertEqual([(c["pid"], c["session"], c["home"]) for c in found],
+                         [(p.pid, "shepherdr-insiders", "/gone/throwaway-home")])
+        home_guard.stop_cores(found)
+        self.assertIsNotNone(p.wait(timeout=10))
+
+    def test_cores_that_are_not_a_leak_are_left_alone(self):
+        if not os.path.isdir("/proc"):
+            self.skipTest("needs /proc")
+        before = home_guard.pids()
+        own = self.fake_core("shepherdr-insiders", runtime=os.environ["XDG_RUNTIME_DIR"])      # the run's own folder
+        throwaway = self.fake_core("th123x1")                                                  # a throwaway name
+        live = self.fake_core("shepherdr-insiders", home="/gone/live-home")                    # the live one, restarted
+        with mock.patch.object(home_guard, "REAL", "/gone/live-home"):
+            self.assertEqual(home_guard.leaked_cores(before), [])
+        for p in (own, throwaway, live):
+            self.assertIsNone(p.poll())
+
+    def test_a_test_that_leaks_a_core_fails_and_the_core_is_stopped(self):
+        if not os.path.isdir("/proc"):
+            self.skipTest("needs /proc")
+        import sys
+        import tempfile
+        d = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(shutil.rmtree, d, True)
+        core = self.core_script(d)
+        pidfile = os.path.join(d, "pid")
+        with open(os.path.join(d, "test_leaky.py"), "w") as f:
+            f.write(f"import home_guard\nimport os, subprocess, unittest\n\n\nclass Leaky(unittest.TestCase):\n"
+                    f"    def test_leaks(self):\n"
+                    f"        p = subprocess.Popen(['sh', '-c', 'echo $$ > {pidfile}; exec {core}'],\n"
+                    f"                             env={{'PATH': os.environ['PATH'], 'HOME': os.environ['HOME'], "
+                    f"'HC_SESSION': 'shepherdr-insiders'}})\n"
+                    f"        import time; time.sleep(0.5)\n\n    def test_clean(self):\n        pass\n\n\n"
+                    f"if __name__ == '__main__':\n    unittest.main()\n")
+        r = subprocess.run([sys.executable, "-I", "-c",
+                            f"import sys; sys.path[:0] = [{os.path.join(ROOT, 'test')!r}, {d!r}]; import unittest; "
+                            f"unittest.main(module='test_leaky', argv=['x', '-v'])"],
+                           env=dict(os.environ), capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stderr, r"test_leaks .*ERROR")
+        self.assertRegex(r.stderr, r"test_clean .*ok")        # only the case that leaked fails
+        self.assertIn("live session shepherdr-insiders", r.stderr)
+        with open(pidfile) as f:
+            pid = int(f.read())
+        for _ in range(100):
+            if not os.path.exists(f"/proc/{pid}"):
+                break
+            time.sleep(0.05)
+        self.assertFalse(os.path.exists(f"/proc/{pid}"), "the leaked core still runs")
 
 
 class OneWaitEverywhere(unittest.TestCase):

@@ -18,6 +18,7 @@ the id from that session's core.json.
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -67,6 +68,55 @@ def core_id(session, env=None, home=None):
         return None
 
 
+def holders(session, env=None, home=None):
+    """[(pid, HOME)] of the herdr-core processes on this session in the runtime folder the channel uses (read from
+    /proc: none where there is none), for naming whose core holds a socket."""
+    run = xdg(env, home).get("XDG_RUNTIME_DIR")
+    out = []
+    try:
+        pids = sorted(int(n) for n in os.listdir("/proc") if n.isdigit())
+    except OSError:
+        return out
+    for pid in pids:
+        try:
+            with open(f"/proc/{pid}/comm") as f:
+                if f.read().strip() != "herdr-core":
+                    continue
+            with open(f"/proc/{pid}/environ", "rb") as f:
+                e = dict(kv.split(b"=", 1) for kv in f.read().split(b"\0") if b"=" in kv)
+        except (OSError, ValueError):
+            continue
+        got = {k.decode(errors="replace"): v.decode(errors="replace") for k, v in e.items()}
+        if got.get("HC_SESSION") == session and (layout._abs(got.get("XDG_RUNTIME_DIR")) or run) == run:
+            out.append((pid, got.get("HOME") or "unknown"))
+    return out
+
+
+def stray(session, env=None, home=None, root=None):
+    """Words for a core that holds this session's socket but isn't the channel's, or None: the socket answers and the
+    channel's state folder has no record of the core behind it (core.json missing), or has another one's than the
+    channel recorded (root: the channel's root, where its record is). Names the pid and HOME of the herdr-core process
+    on that session when it can be read, so a leftover of a test's (its throwaway HOME gone) is seen for what it is
+    (dmalis/shepherdr#899)."""
+    run = xdg(env, home).get("XDG_RUNTIME_DIR")
+    if not run:
+        return None
+    path = os.path.join(run, "herdr-core", session + ".sock")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(1)
+            s.connect(path)
+    except (OSError, ValueError):
+        return None
+    have = core_id(session, env, home)
+    rec = (recorded(root) or {}).get("id") if root else None
+    if have and rec in (None, have):
+        return None
+    who = holders(session, env, home)
+    names = "; ".join(f"pid {pid}, HOME {h}" for pid, h in who)
+    return "a core from elsewhere holds this session's socket (" + (names or "its pid isn't known") + ")"
+
+
 def pinned(env=None, home=None):
     """herdr-core's config.toml's top-level `socket` (bare or quoted key), or None: layout.pinned_socket."""
     return layout.pinned_socket(os.path.join(xdg(env, home)["XDG_CONFIG_HOME"], "herdr-core", "config.toml"))
@@ -102,7 +152,7 @@ def problem(root, env=None, home=None):
     have = core_id(session, env, home)
     if have != rec["id"]:
         return (f"the core of session {session} isn't the one the channel recorded ({have or 'none there'}): "
-                "a different core answers there")
+                "a different core answers there" + (f"; {words}" if (words := stray(session, env, home, root)) else ""))
     return None
 
 

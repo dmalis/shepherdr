@@ -33,8 +33,8 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MARK = "SHEPHERDR_THROWAWAY"
-# the sessions that are never a throwaway's: Shepherdr's and the Herdr app's
-LIVE_SESSIONS = ("shepherdr", "default")
+# the sessions that are never a throwaway's: Shepherdr's, Insiders' and the Herdr app's (test_repo.py: the same as home_guard.LIVE_SESSIONS and layout.py's)
+LIVE_SESSIONS = ("shepherdr", "default", "shepherdr-insiders")
 # a unix socket's path fits in 103 bytes on macOS (107 on Linux); herdr-core's own part of it, for a session of up to
 # 24 bytes: "herdr-core/<session>.holder.<8 hex>.sock"
 SOCKET_MAX = 103

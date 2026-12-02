@@ -42,7 +42,9 @@ SHARED = {".claude/settings.json": '{"hooks": {"Stop": [{"command": "stable-hook
 
 def env_for(home, **more):
     keep = {k: v for k, v in os.environ.items() if not k.startswith(("SHEPHERDR_", "HC_", "HERDR_", "XDG_", "CLAUDECODE"))}
-    return {**keep, **more}
+    # the run's own runtime folder (test/home_guard.py), kept: with none, a herdr-core call falls back to the real one
+    # (dmalis/shepherdr#899)
+    return {**keep, "XDG_RUNTIME_DIR": os.environ["XDG_RUNTIME_DIR"], **more}
 
 
 def run(home, *args, ok=True, env=None):
@@ -86,6 +88,17 @@ def snapshot(home):
         with open(os.path.join(home, rel)) as f:
             out[rel] = f.read()
     return out
+
+
+class TheInstallerRunsInTheTestsOwnRuntimeFolder(unittest.TestCase):
+    def test_the_installers_environment_names_the_runs_own_runtime_folder(self):
+        """dmalis/shepherdr#899: without XDG_RUNTIME_DIR the installer's herdr-core calls fall back to the real runtime
+        folder (/run/user/<uid>), where a core under `shepherdr-insiders` held the live Insiders session's name. The
+        person's other XDG folders stay out; the runtime folder is the run's own (test/home_guard.py)."""
+        e = env_for("/home-of-no-one")
+        self.assertEqual(e["XDG_RUNTIME_DIR"], os.environ["XDG_RUNTIME_DIR"])
+        self.assertFalse(home_guard.in_real_runtime(e["XDG_RUNTIME_DIR"]))
+        self.assertEqual({k for k in e if k.startswith("XDG_")}, {"XDG_RUNTIME_DIR"})
 
 
 class Home(unittest.TestCase):
@@ -719,6 +732,82 @@ class OwnCore(Home):
         os.makedirs(self.r("state"), exist_ok=True)
         with open(channel_core.record_path(self.root), "w") as f:
             json.dump({"id": cid}, f)
+
+    # dmalis/shepherdr#899: a core from elsewhere (a test's, a throwaway home's) held the session's socket, and the
+    # install said only that its service wasn't on its own core
+    STRAY = "a core from elsewhere holds this session's socket"
+
+    def stray_core(self, home="/gone/throwaway-home"):
+        """A socket that answers in a short runtime folder of its own, under the channel's session name, and a process
+        named herdr-core on that session and folder with a HOME that no longer exists: no record in the state folder.
+        -> the env that finds them."""
+        import socket
+        import harness
+        run = harness.short_dir("ins")
+        os.makedirs(os.path.join(run, "herdr-core"))
+        sock = socket.socket(socket.AF_UNIX)
+        sock.bind(os.path.join(run, "herdr-core", "shepherdr-insiders.sock"))
+        sock.listen(1)
+        self.addCleanup(sock.close)
+        core = self.p("herdr-core")
+        with open(core, "w") as f:
+            f.write("#!/bin/sh\ntrap 'exit 0' TERM\nwhile :; do sleep 0.2; done\n")
+        os.chmod(core, 0o755)
+        env = {"PATH": os.environ["PATH"], "HOME": home, "HC_SESSION": "shepherdr-insiders", "XDG_RUNTIME_DIR": run}
+        proc = subprocess.Popen(["sh", "-c", f'exec "{core}"'], env=env)
+        self.addCleanup(lambda: (proc.kill(), proc.wait()))
+        for _ in range(100):   # until it is the process the check looks for
+            with open(f"/proc/{proc.pid}/comm") as f:
+                if f.read().strip() == "herdr-core":
+                    break
+            time.sleep(0.02)
+        return dict(self.env, XDG_RUNTIME_DIR=run), proc
+
+    def test_a_core_from_elsewhere_holding_the_sockets_name_is_named_with_its_pid_and_home(self):
+        from shepherdr_task import channel_core
+        env, proc = self.stray_core()
+        self.assertEqual(channel_core.stray("shepherdr-insiders", env, self.home),
+                         f"{self.STRAY} (pid {proc.pid}, HOME /gone/throwaway-home)")
+
+    def test_the_stray_core_is_named_where_the_core_isnt_the_recorded_one_too(self):
+        from shepherdr_task import channel_core
+        env, proc = self.stray_core()
+        self.recorded("core-1")
+        with open(os.path.join(self.p(".local/state/herdr-core/shepherdr-insiders"), "core.json"), "w") as f:
+            json.dump({"id": "core-2"}, f)
+        why = channel_core.problem(self.root, env, self.home)
+        self.assertIn("a different core answers there", why)
+        self.assertIn(f"{self.STRAY} (pid {proc.pid}", why)
+
+    def test_the_channels_own_core_and_a_silent_socket_are_no_stray(self):
+        from shepherdr_task import channel_core
+        env, _ = self.stray_core()
+        self.recorded("core-1")                                     # its record is in the state folder: its own
+        self.assertIsNone(channel_core.stray("shepherdr-insiders", env, self.home))
+        os.unlink(os.path.join(self.p(".local/state/herdr-core/shepherdr-insiders"), "core.json"))
+        self.assertIsNone(channel_core.stray("shepherdr-other", env, self.home))   # no such socket
+        self.assertIsNone(channel_core.stray("shepherdr-insiders", dict(env, XDG_RUNTIME_DIR=self.p("none")), self.home))
+
+    def test_a_socket_that_answers_with_no_process_to_name_still_says_whose_it_isnt(self):
+        from shepherdr_task import channel_core
+        env, proc = self.stray_core()
+        proc.kill()
+        proc.wait()
+        self.assertEqual(channel_core.stray("shepherdr-insiders", env, self.home), f"{self.STRAY} (its pid isn't known)")
+
+    def test_the_held_install_names_the_stray_core(self):
+        """The service answers but not on its own core: the held message says why, with the stray core's pid and HOME."""
+        env, proc = self.stray_core()
+        R = channel_install.Root(self.root, self.home)
+        R.real = True
+        body = json.dumps({"channel": "insiders", "session": "shepherdr-insiders", "core": False, "jobs": True}).encode()
+        resp = mock.MagicMock()
+        resp.__enter__.return_value.read.return_value = body
+        with mock.patch.dict(os.environ, env), mock.patch.object(channel_install.urllib.request, "urlopen", return_value=resp):
+            ok, why = channel_install.answers(R, wait=0.5)
+        self.assertFalse(ok)
+        self.assertTrue(why.startswith("its service answers, but not on its own core"), why)
+        self.assertIn(f"{self.STRAY} (pid {proc.pid}, HOME /gone/throwaway-home)", why)
 
     def test_the_runner_checks_the_core_before_its_first_call(self):
         """The runner stops nothing and calls no herdr-core when its calls could reach another core: the install
