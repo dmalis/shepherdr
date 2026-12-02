@@ -1300,68 +1300,64 @@ class OneBunVersion(unittest.TestCase):
 
 # A home path with a name in it. A `<user>`, `${user}`, `...` or `~/` is generic and never matches.
 HOME_PATH = re.compile(r"(?<![\w.-])/(?:home|Users)/([A-Za-z0-9_][A-Za-z0-9_.-]*)")
-# The user names a fixture may use in a home path: made up, never a real person's. A new one is added here with its
-# reason; a real one is written `~/` or `<home>`.
-MADE_UP_HOME_NAMES = {
-    "me", "sam", "jane", "someone", "someone-else", "localuser",  # a person's name in a path test (paths, trust, privacy)
-    "demo", "dev",  # a folder in a fake task list or a fake space
-    "p", "u", "x", "y",  # one-letter stand-ins in tests of path handling
-}
-# The files that hold such a path on purpose, each group with its reason. In any other tracked file a named home path
-# fails, so a new one (a record, a log, a doc) is seen. A test that needs a made-up path lists itself here.
+# The files that hold a home path on purpose, each with the made-up user names it uses (never a real person's) and,
+# per group, the reason. In any other file, or with any other name, a named home path fails, so a new one (a record, a
+# log, a doc) is seen. A test that needs a made-up path lists itself and its names here; a real name is written
+# `~/` or `<home>`.
 FIXTURE_FILES = {
     "a made-up path in a test of what must be hidden, refused or kept out of public text": {
-        "service/feedback.test.ts",
-        "test/test_feedback_check.py",
-        "test/test_feedback_report.py",
-        "test/test_triage.py",
-        "test/tools/test_finish.py",
-        "test/tools/test_merged.py",
-        "test/tools/test_public.py",
-        "web/plugins/feedback/report.test.tsx",
+        "service/feedback.test.ts": {"sam"},
+        "test/test_feedback_check.py": {"localuser"},
+        "test/test_feedback_report.py": {"sam"},
+        "test/test_triage.py": {"someone"},
+        "test/tools/test_finish.py": {"someone"},
+        "test/tools/test_merged.py": {"someone"},
+        "test/tools/test_public.py": {"someone", "x"},
+        "web/plugins/feedback/report.test.tsx": {"sam"},
     },
     "a made-up folder in the demo's fictional day": {
-        "web/demo/data.ts",
-        "web/demo/radar.ts",
-        "web/demo/serve.ts",
+        "web/demo/data.ts": {"sam"},
+        "web/demo/radar.ts": {"sam"},
+        "web/demo/serve.ts": {"sam"},
     },
     "a made-up folder, home or process path in a test of how paths, folders, spaces, machines or trust are read or shown": {
-        "core/chat-log.test.js",
-        "core/screens.test.js",
-        "service/agent-menu.test.ts",
-        "service/carry-over.test.ts",
-        "service/ended-assistant.test.ts",
-        "service/list-reads.test.ts",
-        "service/mcp/wrap.test.ts",
-        "service/next.test.ts",
-        "service/only-terminal.test.ts",
-        "service/own-spaces.test.ts",
-        "service/repo-settings.test.ts",
-        "service/settings-keeper.test.ts",
-        "service/space-folder.test.ts",
-        "service/trust-asker.test.ts",
-        "service/trust-card.test.ts",
-        "service/trust-tip.test.ts",
-        "service/watch.test.ts",
-        "test/test_harness.py",
-        "test/test_install.py",
-        "test/test_leftovers.py",
-        "test/test_running_cmd.py",
-        "test/test_shepherdr_browser_libs.py",
-        "test/test_shepherdr_task.py",
-        "test/test_task_tmp.py",
-        "test/tools/test_e2e.py",
-        "web/plugins/tasks/from-space.test.tsx",
-        "web/plugins/tasks/repo-line.test.tsx",
-        "web/plugins/tasks/where.test.tsx",
-        "web/plugins/triage/triage.test.tsx",
-        "web/shared/view.test.ts",
-        "web/shared/where.test.ts",
-        "web/src/list.test.tsx",
-        "web/src/where.test.tsx",
+        "core/chat-log.test.js": {"me"},
+        "core/screens.test.js": {"me"},
+        "service/agent-menu.test.ts": {"me"},
+        "service/carry-over.test.ts": {"someone"},
+        "service/ended-assistant.test.ts": {"me"},
+        "service/list-reads.test.ts": {"dev"},
+        "service/mcp/wrap.test.ts": {"x"},
+        "service/next.test.ts": {"x", "y"},
+        "service/only-terminal.test.ts": {"me"},
+        "service/own-spaces.test.ts": {"someone"},
+        "service/repo-settings.test.ts": {"u"},
+        "service/settings-keeper.test.ts": {"p"},
+        "service/space-folder.test.ts": {"someone"},
+        "service/trust-asker.test.ts": {"me"},
+        "service/trust-card.test.ts": {"me"},
+        "service/trust-tip.test.ts": {"me"},
+        "service/watch.test.ts": {"me"},
+        "test/test_harness.py": {"x"},
+        "test/test_install.py": {"u", "x"},
+        "test/test_leftovers.py": {"demo"},
+        "test/test_running_cmd.py": {"u"},
+        "test/test_shepherdr_browser_libs.py": {"someone"},
+        "test/test_shepherdr_task.py": {"demo", "jane", "me", "x"},
+        "test/test_task_tmp.py": {"someone-else", "x"},
+        "test/tools/test_e2e.py": {"p"},
+        "web/plugins/tasks/from-space.test.tsx": {"sam"},
+        "web/plugins/tasks/repo-line.test.tsx": {"sam"},
+        "web/plugins/tasks/where.test.tsx": {"sam"},
+        "web/plugins/triage/triage.test.tsx": {"sam"},
+        "web/shared/view.test.ts": {"sam"},
+        "web/shared/where.test.ts": {"me"},
+        "web/src/list.test.tsx": {"sam"},
+        "web/src/where.test.tsx": {"sam"},
     },
 }
-FIXTURE_PATHS = {path for group in FIXTURE_FILES.values() for path in group}
+FIXTURE_NAMES = {path: set(names) for group in FIXTURE_FILES.values() for path, names in group.items()}
+
 
 
 def home_path_names(text, made_up=frozenset()):
@@ -1394,7 +1390,7 @@ class NoHomePathsInTrackedFiles(unittest.TestCase):
         raw = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, stdout=subprocess.PIPE).stdout
         bad = []
         for rel in filter(None, raw.decode("utf-8").split("\0")):
-            names = MADE_UP_HOME_NAMES if rel in FIXTURE_PATHS else frozenset()
+            names = FIXTURE_NAMES.get(rel, frozenset())
             bad += [f"{rel}:{n}" for text in tracked_texts(J(rel)) for n, _ in home_path_names(text, names)]
         self.assertEqual(bad, [], "a home path with a real name, or a made-up one in a file FIXTURE_FILES doesn't list: "
                                   "write `~/` or `<home>`, or list the file there with its reason")
@@ -1402,22 +1398,24 @@ class NoHomePathsInTrackedFiles(unittest.TestCase):
     def test_every_listed_fixture_file_exists_and_needs_its_place(self):
         raw = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, stdout=subprocess.PIPE).stdout
         tracked = set(filter(None, raw.decode("utf-8").split("\0")))
-        self.assertEqual(sorted(FIXTURE_PATHS - tracked), [], "a listed file that isn't tracked")
-        unneeded = [rel for rel in sorted(FIXTURE_PATHS)
-                    if not any(home_path_names(t, frozenset()) for t in tracked_texts(J(rel)))]
-        self.assertEqual(unneeded, [], "a listed file with no home path: take it off the list")
+        self.assertEqual(sorted(set(FIXTURE_NAMES) - tracked), [], "a listed file that isn't tracked")
+        used = {rel: {name for t in tracked_texts(J(rel)) for _, name in home_path_names(t)} for rel in FIXTURE_NAMES}
+        self.assertEqual({rel: sorted(names) for rel, names in used.items() if names != FIXTURE_NAMES[rel]}, {},
+                         "a listed file's names are the ones it holds: take off what it no longer has")
 
     def test_it_sees_a_review_record_like_the_leaked_one(self):
         record = "### Must fix\n- **Blocker.** [Ownership check](" + "/home/" + "alice/.local/share/shepherdr/test/x.py#L9)\n"
         self.assertEqual(home_path_names(record), [(2, "alice")])
         self.assertEqual(home_path_names("see " + "/Users/" + "alice/dev/shop"), [(1, "alice")])
 
-    def test_a_made_up_name_passes_only_in_a_listed_file(self):
+    def test_a_made_up_name_passes_only_in_its_own_file(self):
+        """A listed file allows the names it lists, no other: `sam` added to a file that lists `x` is seen."""
         path = "see " + "/home/" + "sam/dev/shop"
-        self.assertEqual(home_path_names(path, MADE_UP_HOME_NAMES), [])
-        self.assertEqual(home_path_names(path), [(1, "sam")])
-        self.assertTrue("test/test_install.py" in FIXTURE_PATHS and "web/demo/data.ts" in FIXTURE_PATHS)
-        self.assertFalse({".review-last.md", "docs/develop.md", "service/next.ts", "test/test_new_thing.py"} & FIXTURE_PATHS)
+        self.assertEqual(home_path_names(path, FIXTURE_NAMES["service/feedback.test.ts"]), [])
+        self.assertEqual(home_path_names(path, FIXTURE_NAMES["test/tools/test_public.py"]), [(1, "sam")])
+        self.assertEqual(home_path_names(path, FIXTURE_NAMES.get("test/test_new_thing.py", frozenset())), [(1, "sam")])
+        for rel in (".review-last.md", "docs/develop.md", "service/next.ts", "test/test_new_thing.py"):
+            self.assertNotIn(rel, FIXTURE_NAMES)
 
     def test_generic_forms_pass_everywhere(self):
         text = "\n".join(["~/dev/shop", "<home>/dev", "/home/<user>/x", "/Users/${user}/x", "`/home/...`", "web/home/x"])
