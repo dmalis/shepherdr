@@ -555,29 +555,21 @@ def merge_decides(s, t):
     """dmalis/shepherdr#882: Merge is Your Assistant decides for task t (a task this policy covers). A task handed in
     under another Merge (it is Ready, or done) keeps that hand-in's path: a switch after it never leaves it waiting on
     a decision nothing can ask (it waits for the developer's Accept, as Ask the developer first)."""
-    if not new(t):
-        return False
-    if t.get("state") != "running" and t.get(HANDED) != "decides":
-        return False
     from .settings import merge_value
-    return merge_value(s, t) == "decides"
+    return bool(new(t)) and (t.get("state") == "running" or t.get(HANDED) == "decides") and merge_value(s, t) == "decides"
 
 
 def merge_now(s, t, merge):
     """A Merge value as it acts now (settings.merge_policy, policy()): Your Assistant decides is "checks" once its
     decision to merge it speaks for its head and base (assistant_merges), else "ask": it waits."""
-    if merge != "decides":
-        return merge
-    return "checks" if assistant_merges(s, t, t.get("head")) else "ask"
+    return merge if merge != "decides" else "checks" if assistant_merges(s, t, t.get("head")) else "ask"
 
 
 def assistant_merges(s, t, head):
     """Its Assistant decided to merge head (merge or follow-up) in a request Merge: Your Assistant decides asked
     (checks_done, red_request), and the task is that value's (merge_decides). An answer to another request (When review
     isn't fully green, Ban risk) never stands in for it, nor does any answer on a task handed in under another Merge."""
-    if not head or not merge_decides(s, t):
-        return False
-    d = decision(s, t, head)
+    d = head and merge_decides(s, t) and decision(s, t, head)
     return bool(d and d.get("answer") in LANDS and d.get("merge"))
 
 
@@ -585,10 +577,8 @@ def merge_asks(s, t, head, carried=None):
     """Merge: Your Assistant decides asks its Assistant about head: something to merge (commits of its own) in a
     worktree, and no hold on it that is the developer's (person_hold: theirs to decide, never asked of the Assistant).
     The holds read later (the vision file, proof) still hold after its answer."""
-    if not head or t.get("mode") != "worktree" or not merge_decides(s, t):
-        return False
     from . import merge_gate
-    if t.get("start") and merge_gate.in_base(s, t):
+    if not head or t.get("mode") != "worktree" or not merge_decides(s, t) or (t.get("start") and merge_gate.in_base(s, t)):
         return False
     return not person_hold(s, t, head, carried)
 
@@ -597,10 +587,8 @@ def merge_undecided(s, t, head):
     """At a merge Herdr makes on its own: Merge is Your Assistant decides now and its Assistant didn't decide to merge
     head (assistant_merges). A task handed in under another Merge is held too, for the developer's Accept: the same
     rule as merge_now, so ready and the merge call never disagree."""
-    if not head or not new(t):
-        return False
     from .settings import merge_value
-    return merge_value(s, t) == "decides" and not assistant_merges(s, t, head)
+    return bool(head and new(t)) and merge_value(s, t) == "decides" and not assistant_merges(s, t, head)
 
 
 SWITCHED = ("Waits for you to merge it: Merge became Your Assistant decides after it said ready, so this task merges only "
@@ -628,8 +616,7 @@ def merge_at_ready(s, t, carried=None):
     if a and not (decision(s, t, head) or {}).get("wait") == a.get("id"):
         return (f"Your Assistant is deciding {s.name(t)}'s landing on {head[:7]} (wait {a['id']}): " +
                 waiting_words(a, "; say ready once it comes"))
-    d = pending_fix(s, t, head)
-    return fix_words(head, d) if d else None
+    return fix_words(head, d) if (d := pending_fix(s, t, head)) else None
 
 
 def local_decision(s, t):
@@ -639,11 +626,9 @@ def local_decision(s, t):
     head = t.get("head")
     if t.get("pr") or t.get("attention") or not merge_asks(s, t, head):
         return None
-    d = decision(s, t, head)
-    if (d and d.get("merge")) or open_request(t, head, base_of(t), point(s, t, head), s):
-        return None
     from .github import github
-    if github(s) or not to_decide(s, t, "handed in with no pull request: its Assistant decides its landing"):
+    if (decision(s, t, head) or {}).get("merge") or open_request(t, head, base_of(t), point(s, t, head), s) or github(s) \
+            or not to_decide(s, t, "handed in with no pull request: its Assistant decides its landing"):
         return None
     return request(s, t, head, result(s, t, head), bool(ban_flags(s, t)), has_rounds_left(s, t), merge=True,
                    checks=f"none: it has no pull request on GitHub, so none run on {head[:7]}", checks_word=NONE_COMING)
@@ -733,9 +718,8 @@ def checks_done(s, t, v, word, missing=None):
     # that passed on its rerun offers Merge again; one that failed takes Merge away), never left standing
     if had and had.get("checks_word") == said_word:
         return None
-    if not had and (not ready or (d and d.get("merge"))):
-        return None   # an answer to another request (When review isn't fully green) is no answer to this one
-    if not merge_asks(s, t, head):
+    # an answer to another request (When review isn't fully green) is no answer to this one
+    if (not had and (not ready or (d and d.get("merge")))) or not merge_asks(s, t, head):
         return None
     from .github import BAD
     red = CHECKS_FINISHED.get(word)
