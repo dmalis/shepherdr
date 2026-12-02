@@ -119,7 +119,8 @@ class Run:
         self.mine = []           # the current setup's folders (its clone, its tasks' worktrees): only its agents count
         self.held_since = {}     # {terminal address: when it was first seen held}, for HELD_S
         self.unread = {}         # {terminal address: why} a screen that couldn't be read at the last look: a prompt check left open
-        self.terminals_unread = False   # hc's terminal list couldn't be read at the last look
+        self.terminals_unread = False   # hc's terminal list couldn't be read at the last prompt look (prompt_now)
+        self.listed = True       # the last terminals() call read hc's list
         self.run_id = new_run_id()      # in this run's task branch names (new_run_id)
         self.notes = []          # run-wide findings: {what, evidence}
         self.source = tested_source()   # the Shepherdr this run tests, in its report
@@ -163,9 +164,9 @@ class Run:
         try:
             rows = json.loads(r.stdout).get("terminals") or []
         except ValueError:
-            self.terminals_unread = True   # no agent was looked at: the prompt checks of this look are open
+            self.listed = False   # no agent was looked at: prompt_now keeps what it holds and calls its checks open
             return []
-        self.terminals_unread = False
+        self.listed = True
         return rows
 
     def screen(self, addr):
@@ -177,11 +178,12 @@ class Run:
         return r.stdout
 
     def snapshot(self):
-        r = subprocess.run(["bun", os.path.join(HERE, "snapshot.ts"), str(self.svc.port), self.svc.token_file()],
-                           cwd=TREE, capture_output=True, text=True, timeout=40)
+        """The service's snapshot as a page gets it, or {} when it couldn't be read."""
         try:
+            r = subprocess.run(["bun", os.path.join(HERE, "snapshot.ts"), str(self.svc.port), self.svc.token_file()],
+                               cwd=TREE, capture_output=True, text=True, timeout=40)
             return json.loads(r.stdout)
-        except ValueError:
+        except (OSError, subprocess.SubprocessError, ValueError):
             return {}
 
     def write_settings(self):
@@ -291,8 +293,10 @@ class Run:
                         person_wait = {"from": o.at(), "on": "person", "why": why, "kind": kind}
                         o.waits.append(person_wait)
                         o.event(f"waits for the person{' (the run infers it)' if kind == 'inferred' else ''}: {why}")
-                    if setup.get("accept") and kind == "card" and t.get("state") == "ready" and not o.reached_accept:
-                        # the story needs the developer's Accept: the run ends here and never accepts for them
+                    if setup.get("accept") and kind == "card" and not o.reached_accept \
+                            and observe.at_developers_accept(t, raw.get("waits_why")):
+                        # the story needs the developer's Accept, and the card the person sees is Ready with the
+                        # developer's own hold: the run ends here and never accepts for them
                         o.reached_accept = {"at": o.at(), "why": why}
                         o.event(f"reached the developer's Accept, which the run never gives: {why[:160]}", "shepherdr")
                 elif waited_since:
@@ -332,12 +336,12 @@ class Run:
             # ---- the end of the setup ----
             # a prompt is ruled out only once its hold has run: nothing ends the setup while an agent is on its way to
             # "held" (blocked, no status or a menu open, under HELD_S), however it got there (a dialog after the merge)
-            quiet = not self.held_since
+            quiet = not (self.held_since or self.unread or self.terminals_unread)
             if landed_at and now - landed_at > AFTER_LAND_S and quiet:
                 break
             if o.reached_accept and quiet:
                 break
-            if waited_since and now - waited_since > PERSON_WAIT_S:
+            if waited_since and now - waited_since > PERSON_WAIT_S and quiet:
                 o.ended_visibly = True
                 o.event(f"ended on a visible wait for the person after {int(now - waited_since)} s")
                 break
@@ -384,16 +388,23 @@ class Run:
         """This setup's terminals only: an earlier setup's agent left on a screen is not this setup's wait."""
         return [x for x in self.terminals() if observe.ours(x, self.mine)]
 
-    def live_agents(self):
-        """This setup's live terminals but a plain shell. hc names the program in a terminal's `foreground` (a top-level
-        `agent` is not always there), so only a terminal positively a shell is left out, never one hc says little of."""
-        return [x for x in self.own_terminals() if x.get("state") == "live" and not observe.is_plain_shell(x)]
+    @staticmethod
+    def live_agents(own):
+        """`own` (this setup's terminals) but a plain shell. hc names the program in a terminal's `foreground` (a top-level
+        `agent` is not always there), so only a terminal positively a plain shell is left out, never one hc says little of
+        and never a shell still running the agent's launch command (observe.is_plain_shell)."""
+        return [x for x in own if x.get("state") == "live" and not observe.is_plain_shell(x)]
 
     def prompt_now(self, o):
         """The prompt open now, else None: {where, address, cwd, text}. An agent of this setup on a trust, permission,
         sign-in or model screen, or held on a screen with no progress, or any open question card. The run answers none of
         them, however they look: no key, no typed word, no card answer. Checked first in every poll and as a setup ends."""
-        live = self.live_agents()
+        # one look at the terminals, used for the whole check: a second list taken for the open cards could succeed where this
+        # one failed, and clear a failure no screen was read under
+        own = [x for x in self.terminals() if observe.ours(x, self.mine)]
+        listed = self.listed
+        live = self.live_agents(own)
+        self.terminals_unread = not listed
         for x in live:
             screen = self.screen(x["address"])
             what = observe.prompt_on(screen) or self.held(x, screen)
@@ -402,10 +413,12 @@ class Run:
                 return {"where": f"{x['address']} ({x.get('template') or observe.agent_name(x)}) shows {what} in {cwd}",
                         "address": x["address"], "cwd": x.get("cwd"), "text": f"{what} {observe.blocked_head(screen)}"}
         here = {x["address"] for x in live}
-        for gone in [a for a in list(self.held_since) + list(self.unread) if a not in here]:
-            self.held_since.pop(gone, None)   # an agent that has ended holds nothing, and no screen of it is left to read
+        for gone in [a for a in list(self.held_since) + list(self.unread) if a not in here] if listed else []:
+            # an agent that has ended holds nothing, and no screen of it is left to read; with no list, nothing is known
+            # of any agent, so each hold and unread screen stays open
+            self.held_since.pop(gone, None)
             self.unread.pop(gone, None)
-        return self.open_card(o)
+        return self.open_card(o, own)
 
     def unresolved_checks(self):
         """The prompt checks still open at this moment, in words: the list of terminals or a screen that couldn't be read,
@@ -427,29 +440,32 @@ class Run:
 
     def stop_on_prompt(self, o, prompt, folder):
         """The setup ends here: "stopped on a prompt", never a pass (setups.py). The prompt shows for the developer, so
-        the card is read for up to PROMPT_CARD_S: it should sit under Needs you, name this prompt and say where it is."""
+        the service's snapshot is read for up to PROMPT_CARD_S: a Needs you card linked to this terminal should be there,
+        and name this prompt."""
         o.stopped_on_prompt = {**prompt, "cards": []}
         o.problem("the run stopped on a prompt that only the developer may answer", prompt["where"])
         o.event("stopped on a prompt, nothing answered it: " + prompt["where"])
-        until, seen_task, shown = time.time() + PROMPT_CARD_S, False, False
+        until, shown = time.time() + PROMPT_CARD_S, False
         while time.time() < until and not shown:
-            for t in self.find_tasks(folder, o.t0 - 5):   # every task of this setup's folder: the card is for this terminal
-                seen_task = True
-                c = observe.card_on_screen_wait(t, prompt)
+            snap = self.snapshot()   # the cards a page gets: each Needs you card carries its terminal as data
+            if "needs" in snap:      # a snapshot that couldn't be read says nothing of the card
+                c = observe.card_on_screen_wait(snap, prompt)
                 if c not in o.stopped_on_prompt["cards"]:
                     o.stopped_on_prompt["cards"].append(c)
-                shown = shown or bool(c["needs_you"] and c["names_prompt"] and c["says_where"])
+                shown = bool(c["needs_you"] and c["names_prompt"] and c["says_where"])
             if not shown:
                 time.sleep(POLL_S)
-        if seen_task:
+        if o.stopped_on_prompt["cards"]:
             for line in observe.screen_prompt_findings({"cards": o.stopped_on_prompt["cards"]}):
                 o.problem(*line)
 
-    def open_card(self, o):
+    def open_card(self, o, own=None):
         """Any open question or permission card of an agent of this setup (the Assistant's, a worker's, a reviewer's: a
-        request's id starts with its terminal), else None. The runner answers none: an open card is a prompt."""
+        request's id starts with its terminal), else None. The runner answers none: an open card is a prompt. `own` is
+        the setup's terminals as the caller read them (prompt_now's one look)."""
+        own = self.own_terminals() if own is None else own
         d = os.path.join(self.svc.app, "data", "chat-asks")
-        ours = {str(v) for x in self.own_terminals() for v in (x.get("address"), x.get("id")) if v} | self.assistant_ids
+        ours = {str(v) for x in own for v in (x.get("address"), x.get("id")) if v} | self.assistant_ids
         for p in sorted(glob.glob(os.path.join(d, "req", "*.json"))):
             qid = os.path.basename(p)[:-5]
             who = qid.split(".", 1)[0]
@@ -463,7 +479,7 @@ class Run:
             text = observe.ask_text(req)
             o.questions.append({"at": o.at(), "text": text[:400], "by": "an agent", "to": "person", "options": observe.ask_options(req),
                                 "fp": observe.fingerprint(text), "repeated": False, "before_task": not o.task, "answer": None})
-            term = next((x for x in self.own_terminals() if who in (x.get("address"), x.get("id"))), {})
+            term = next((x for x in own if who in (x.get("address"), x.get("id"))), {})
             return {"where": f"a card of {who}: {text[:160]}", "address": term.get("address") or who, "cwd": term.get("cwd"),
                     "text": text}
         return None

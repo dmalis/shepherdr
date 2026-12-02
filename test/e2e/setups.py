@@ -117,6 +117,8 @@ def judge_mvp(o):
 def judge_ask_first(o):
     if not o.task:
         return False, "no task was started from the ask"
+    if not o.reviewed:
+        return False, "no review was recorded"   # the setup's review is on (review_rounds 1): what it reaches is reviewed
     shown = _card_wait(o)
     if shown is None:
         return False, ("it merged without holding for the person" if o.merged_at
@@ -183,6 +185,7 @@ SETUPS = [
 ]
 
 STOPPED = "stopped on a prompt"
+HISTORICAL = "not proven: recorded before the prompt checks were"
 UNRESOLVED = "a prompt check was unresolved"
 
 
@@ -196,6 +199,8 @@ def verdict_word(result):
         return "PROMPT CHECK UNRESOLVED"
     if ok is None and str(why).startswith(REACHED):
         return REACHED.upper()
+    if ok is None and str(why).startswith(HISTORICAL):
+        return "NOT PROVEN (OLD RUN)"
     return {True: "PASS", False: "FAIL", None: "not run"}[ok]
 
 

@@ -261,6 +261,10 @@ def rejudge(s):
         return s
     o = observe.Observed.from_dict(setup, s)
     ok, why = setup["judge"](o)
+    if ok is True and "unresolved" not in s:
+        # recorded before a run kept its unresolved prompt checks: nothing says they were resolved, so it can't pass (#861's
+        # audit rule). Its old verdict stays beside this one as result_then; a fresh run is the proof.
+        ok, why = None, f"{known.HISTORICAL}, so it can't pass again; a fresh run is needed (it was a PASS then)"
     new = {"pass": ok, "why": why}
     if s.get("result") and s["result"] != new:
         s = {**s, "result_then": s["result"]}

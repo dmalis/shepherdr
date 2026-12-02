@@ -58,7 +58,9 @@ class World:
         self.tmp = tempfile.mkdtemp()
         self.clock = FakeTime(self)
         self.start = self.clock.now
-        self.events, self.terms, self.screens, self.unreadable, self.others = [], {}, {}, set(), []
+        self.events, self.terms, self.screens, self.unreadable, self.needs = [], {}, {}, set(), []
+        self.list_fails = lambda calls: False   # whether hc ls fails at its Nth call (1-based)
+        self.ls_calls = 0
         self.hc_calls, self.api, self.task, self.raw = [], [], None, {}
         self.slot_root = os.path.join(self.tmp, "slot")
         self.clone = os.path.join(self.slot_root, "e2e-" + name)
@@ -103,6 +105,10 @@ class World:
     def hc(self, *args, **kw):
         self.hc_calls.append(args)
         if args[0] == "ls":
+            if "--label" not in args:
+                self.ls_calls += 1
+                if self.list_fails(self.ls_calls):
+                    return types.SimpleNamespace(stdout="", returncode=1)
             rows = [{k: v for k, v in t.items() if not k.startswith("_")} for t in self.terms.values()
                     if "--label" not in args or t["_assistant"]]
             return types.SimpleNamespace(stdout=json.dumps({"terminals": rows}), returncode=0)
@@ -113,7 +119,7 @@ class World:
         raise AssertionError(f"the run called hc {args}: it may only list and read")
 
     def tasks_cmd(self, folder, *args, timeout=120):
-        out = {"tasks": ([self.task] if self.task else []) + self.others} if args[0] == "list" else {}
+        out = {"tasks": [self.task] if self.task else []} if args[0] == "list" else {}
         return types.SimpleNamespace(stdout=json.dumps(out), returncode=0)
 
     def person_call(self, method, path, body=None, timeout=60):
@@ -144,7 +150,7 @@ class World:
             r = run.Run([self.setup], self.tmp, slot, repo=repo)
         r.person = person_mod.Person(1, "tok", app)
         r.person.call = self.person_call
-        r.task, r.snapshot = self.tasks_cmd, lambda: {"tasks": [{"id": "E-1"}]} if self.task else {}
+        r.task, r.snapshot = self.tasks_cmd, lambda: {"tasks": [{"id": "E-1"}] if self.task else [], "needs": self.needs}
         return r
 
     def play(self, setup=None):
@@ -241,12 +247,18 @@ class ATerminalWithNoAgentField(unittest.TestCase):
 
 class TheCardThatNamesThePrompt(unittest.TestCase):
     """Gap 4: a Needs-you card counts only when it is for the terminal that holds the prompt."""
+    @staticmethod
+    def card(id, title, **question):
+        """A Needs you card as the service's snapshot has it: its terminal is in its id (scr-<address>-<n>) or its
+        question.terminalChat, its words in its question."""
+        return {"id": id, "chat": "E-1/worker", "task": "E-1", "place": "sp1",
+                "question": {"title": title, "press": True, **question}}
+
     def stopped_with(self, *cards):
-        """A run whose t7 shows Claude's trust prompt, with one task per card text the task list shows."""
+        """A run whose t7 shows Claude's trust prompt, with these cards in the service's snapshot."""
         w = World("hands-off")
-        w.at(15, lambda w: w.add_task(state="need", needs=cards[0]))
-        w.at(16, lambda w: w.others.extend({**w.task, "ref": f"E-{i}", "needs": text, "created": w.clock.now}
-                                           for i, text in enumerate(cards[1:], 2)))
+        w.needs = list(cards)
+        w.at(15, lambda w: w.add_task(state="need"))
         w.at(20, lambda w: w.terminal("t7", screen=TRUST, status="blocked"))
         o, r = w.play()
         return o
@@ -254,24 +266,36 @@ class TheCardThatNamesThePrompt(unittest.TestCase):
     def findings(self, o):
         return [p["what"] for p in o.problems if "Needs you" in p["what"] or "didn't name" in p["what"]]
 
-    def test_a_card_that_names_this_terminal_is_enough(self):
-        o = self.stopped_with("Claude Code's trust prompt waits for you: answer it in t7")
+    TRUSTED = dict(trust={"cli": "Claude Code", "folder": "/clone", "waits": "Claude Code won't start until you trust this folder."},
+                   choices=[{"label": "Yes, I trust this folder"}, {"label": "No, exit"}])
+
+    def test_a_card_linked_to_this_terminal_is_enough(self):
+        o = self.stopped_with(self.card("scr-t7-1", "Trust this folder?", **self.TRUSTED))
         self.assertEqual(verdict(o), "STOPPED ON A PROMPT")
         self.assertEqual(self.findings(o), [])
 
-    def test_a_card_of_another_task_in_the_folder_does_not_count_but_the_right_one_does(self):
-        o = self.stopped_with("A model prompt waits for you in t8", "Claude Code's trust prompt waits for you: answer it in t7")
+    def test_a_card_linked_to_another_terminal_does_not_count_but_the_right_one_does(self):
+        o = self.stopped_with(self.card("scr-t8-1", "Select Model and Effort"), self.card("scr-t7-2", "Trust this folder?", **self.TRUSTED))
         self.assertEqual(self.findings(o), [])
-        o = self.stopped_with("A model prompt waits for you in t8", "Claude Code's trust prompt waits for you in e2e-hands-off")
+        o = self.stopped_with(self.card("scr-t8-1", "Trust this folder?", **self.TRUSTED))
         self.assertEqual(len(self.findings(o)), 1)
+        self.assertIn("stalled silently", self.findings(o)[0])
 
-    def test_a_card_naming_only_the_folder_or_another_terminal_is_no_card_for_it(self):
-        for text in ("Claude Code's trust prompt waits for you in e2e-hands-off",
-                     "Claude Code's trust prompt waits for you: answer it in t70",
-                     "Claude Code's trust prompt waits for you: answer it in t8"):
-            o = self.stopped_with(text)
-            self.assertEqual(len(self.findings(o)), 1, text)
-            self.assertIn("didn't name", self.findings(o)[0], text)
+    def test_words_that_name_the_terminal_are_no_link_to_it(self):
+        """A card's words are not its link: only the id or its terminal chat says which terminal it is for."""
+        for card in (self.card("x", "Trust this folder? Answer it in t7", **self.TRUSTED),
+                     self.card("scr-t70-1", "Trust this folder?", **self.TRUSTED),
+                     self.card("scr-e2e-hands-off-1", "Trust this folder in e2e-hands-off", **self.TRUSTED)):
+            self.assertEqual(len(self.findings(self.stopped_with(card))), 1, card["id"])
+
+    def test_a_card_in_another_chat_that_links_its_terminal_counts(self):
+        o = self.stopped_with(self.card("x", "Trust this folder?", terminalChat="t:t7", **self.TRUSTED))
+        self.assertEqual(self.findings(o), [])
+
+    def test_a_card_for_another_prompt_of_this_terminal_does_not_name_it(self):
+        o = self.stopped_with(self.card("scr-t7-1", "Run: npm test", choices=[{"label": "Run"}]))
+        self.assertEqual(len(self.findings(o)), 1)
+        self.assertIn("didn't name the prompt", self.findings(o)[0])
 
 
 class NoScriptedAccept(unittest.TestCase):
@@ -280,7 +304,7 @@ class NoScriptedAccept(unittest.TestCase):
         w = World("careful")
         w.at(15, lambda w: w.add_task())
         w.at(30, lambda w: w.update(raw={"reviews": [{"round": 1, "verdict": "passed"}]}, state="review", status_text="Review"))
-        w.at(50, lambda w: w.update(state="ready", status_text="Ready", needs="Waits for your Accept",
+        w.at(50, lambda w: w.update(state="ready", status="ready", status_text="Ready", needs="Waits for your Accept",
                                     raw={"waits_why": "Merge = ask the developer first"}))
         return w
 
@@ -296,11 +320,36 @@ class NoScriptedAccept(unittest.TestCase):
     def test_ask_first_ends_at_its_hold_the_same_way(self):
         w = World("ask-first")
         w.at(15, lambda w: w.add_task())
-        w.at(50, lambda w: w.update(state="ready", status_text="Ready", needs="Waits for your Accept",
+        w.at(30, lambda w: w.update(raw={"reviews": [{"round": 1, "verdict": "passed"}]}, state="review", status_text="Review"))
+        w.at(50, lambda w: w.update(state="ready", status="ready", status_text="Ready", needs="Waits for your Accept",
                                     raw={"waits_why": "Ask me first: the change matches division"}))
         o, r = w.play()
         self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
         self.assertNotIn("accept", w.action_types())
+
+    def test_ask_first_with_no_review_recorded_is_no_such_verdict(self):
+        w = World("ask-first")
+        w.at(15, lambda w: w.add_task())
+        w.at(50, lambda w: w.update(state="ready", status="ready", status_text="Ready", raw={"waits_why": "Ask me first: division"}))
+        o, r = w.play()
+        self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
+        self.assertIn("no review", o.result[1])
+
+    def test_a_stored_ready_that_the_card_still_shows_as_working_is_not_the_accept(self):
+        """The task's stored state can be ready while its card shows Working (checks pending): that card is not yet one the
+        developer's Accept moves on."""
+        w = self.careful()
+        w.events[-1][1] = lambda w: w.update(state="ready", status="working", status_text="Working", needs="Waits for your Accept",
+                                             raw={"waits_why": "Merge = ask the developer first"})
+        o, r = w.play()
+        self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
+        self.assertIsNone(o.reached_accept)
+
+    def test_a_ready_card_with_no_hold_of_the_developers_is_not_the_accept(self):
+        w = self.careful()
+        w.events[-1][1] = lambda w: w.update(state="ready", status="ready", status_text="Ready", needs="Waits for your Accept")
+        o, r = w.play()
+        self.assertIsNone(o.reached_accept)
 
     def test_the_run_has_no_accept_of_its_own(self):
         self.assertFalse(hasattr(run.Run, "accept"))
@@ -309,7 +358,7 @@ class NoScriptedAccept(unittest.TestCase):
     def test_a_ready_card_that_only_the_run_guessed_at_is_no_card_and_never_a_pass(self):
         w = World("careful")
         w.at(15, lambda w: w.add_task())
-        w.at(30, lambda w: w.update(raw={"reviews": [{"round": 1, "verdict": "passed"}]}, state="ready", status_text="Ready"))
+        w.at(30, lambda w: w.update(raw={"reviews": [{"round": 1, "verdict": "passed"}]}, state="ready", status="ready", status_text="Ready"))
         o, r = w.play()
         self.assertFalse(o.result[0] is True)
         self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
@@ -348,6 +397,88 @@ class AnUnresolvedPromptCheckIsNeverAPass(unittest.TestCase):
             ok, why = setup["judge"](o)
             self.assertIsNot(ok, True, name)
             self.assertEqual(setups.verdict_word((ok, why)), "PROMPT CHECK UNRESOLVED", name)
+
+
+class TheTerminalListFailsAsTheRunEnds(unittest.TestCase):
+    """The terminal list is one look per check: a failure of it is never cleared by another list taken for something else."""
+    def test_a_list_that_fails_from_some_point_on_never_passes(self):
+        w = World("hands-off")
+        w.hands_off_flow()
+        w.list_fails = lambda n: w.clock.now - w.start > 45      # from there on every list fails, the final scan's too
+        o, r = w.play()
+        self.assertNotEqual(verdict(o), "PASS")
+        self.assertIn("hc's terminal list couldn't be read", o.unresolved)
+
+    def test_only_the_final_scans_own_list_failing_still_leaves_the_check_open(self):
+        """The reviewer's repro: the one list the final screen scan takes fails and the list taken after it (for the open
+        cards) succeeds. That success is not a scan of any screen."""
+        w = World("hands-off")
+        w.hands_off_flow()
+        finish = run.Run.finish_setup
+
+        def finish_setup(self, *a, **kw):
+            first = w.ls_calls + 1
+            w.list_fails = lambda n: n == first    # only the first list of the final scan
+            return finish(self, *a, **kw)
+        with mock.patch.object(run.Run, "finish_setup", finish_setup):
+            o, r = w.play()
+        self.assertNotEqual(verdict(o), "PASS")
+        self.assertEqual(verdict(o), "PROMPT CHECK UNRESOLVED")
+
+    def test_a_failed_list_keeps_a_hold_that_was_running(self):
+        """A hold that began before a few lists failed goes on running through them: it is not forgotten with the agent."""
+        w = World("hands-off")
+        w.hands_off_flow()
+        w.at(20, lambda w: w.terminal("t2", screen=MENU, status="blocked"))
+        w.list_fails = lambda n: 20 <= w.clock.now - w.start <= 60
+        o, r = w.play()
+        self.assertEqual(verdict(o), "STOPPED ON A PROMPT")
+
+
+class AShellStillRunningTheAgent(unittest.TestCase):
+    def test_a_fish_whose_foreground_is_its_launch_command_is_checked(self):
+        w = World("hands-off")
+        w.hands_off_flow()
+        w.at(70, lambda w: (w.terminal("t2", screen=MENU, status="blocked",
+                                       foreground={"name": "fish", "argv": ["fish", "-ic", "claude; exec fish -i"]}),
+                            w.drop_key("t2", "agent")))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "STOPPED ON A PROMPT")
+
+    def test_a_plain_interactive_shell_is_still_no_agent(self):
+        w = World("hands-off")
+        w.hands_off_flow()
+        w.at(70, lambda w: (w.terminal("t2", screen="$ \n", status=None, foreground={"name": "fish", "argv": ["fish", "-i"]}),
+                            w.drop_key("t2", "agent")))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "PASS")
+
+
+class AVisibleWaitDoesNotCutAHoldShort(unittest.TestCase):
+    def test_a_dialog_opened_just_before_the_wait_expires_is_still_waited_out(self):
+        w = World("careful")
+        w.at(15, lambda w: w.add_task())
+        w.at(30, lambda w: w.update(raw={"reviews": [{"round": 1, "verdict": "passed"}]}, state="review", status_text="Review"))
+        w.at(50, lambda w: w.update(state="ready", status_text="Ready", needs="Waits for your Accept",
+                                    raw={"waits_why": "Merge = ask the developer first"}))   # a card the run reads as a wait, never at Accept
+        w.at(50 + run.PERSON_WAIT_S - 20, lambda w: w.terminal("t2", screen=MENU, status="blocked"))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "STOPPED ON A PROMPT")
+
+
+class AnOldReportNeverPassesAgain(unittest.TestCase):
+    def test_a_saved_pass_with_no_record_of_its_prompt_checks_is_not_proven(self):
+        o = observe.Observed(setups.BY_NAME["hands-off"])
+        o.task, o.merged_at, o.landed_pr = "E-1", 60, GH
+        saved = o.as_dict()
+        del saved["unresolved"]
+        saved["result"] = {"pass": True, "why": "it landed with no person action"}
+        judged = report.rejudge(saved)
+        self.assertIsNone(judged["result"]["pass"])
+        self.assertEqual(setups.verdict_word((judged["result"]["pass"], judged["result"]["why"])), "NOT PROVEN (OLD RUN)")
+        self.assertEqual(judged["result_then"], {"pass": True, "why": "it landed with no person action"})
+        saved["unresolved"] = []
+        self.assertTrue(report.rejudge(saved)["result"]["pass"], "a run that did record its checks keeps its pass")
 
 
 class ARerunNeverInheritsAnEarlierRunsPullRequest(unittest.TestCase):

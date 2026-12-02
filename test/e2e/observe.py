@@ -127,7 +127,9 @@ def codex_trust(screen):
 # Startup and dialog screens only the developer answers, whatever status hc reports for the terminal (it can say working,
 # idle or nothing while one waits): Codex's hooks review and model menu, Claude Code's permission dialog, a sign-in.
 SCREEN_PROMPTS = [
-    ("Codex's hooks review screen", r"Hooks need review|\bReview hooks\b|Trust all and continue"),
+    ("Codex's hooks review screen", r"^\W*Hooks need review\W*$|"
+                                   r"(?=[\s\S]*^[^\w\n]*(?:\d+[.)]\s*)?Review hooks\s*$)"
+                                   r"[\s\S]*^[^\w\n]*(?:\d+[.)]\s*)?Trust all and continue\s*$"),
     ("an agent's model menu", r"Select Model and Effort"),
     ("a permission prompt", r"Do you want to (proceed|make this edit|create|run)\b|Yes, and don't ask again|"
                             r"Allow (this|the) (command|tool)"),
@@ -143,7 +145,7 @@ def prompt_on(screen):
     if codex_trust(screen):
         return "Codex's folder-trust screen"
     for name, pattern in SCREEN_PROMPTS:
-        if re.search(pattern, screen or "", re.I):
+        if re.search(pattern, screen or "", re.I | re.M):
             return name
     return None
 
@@ -160,10 +162,18 @@ def agent_name(terminal):
     return os.path.basename(str(name)) if name else None
 
 
+LAUNCH_FLAG = re.compile(r"-[A-Za-z]*c[A-Za-z]*")   # sh -c, zsh -ic, fish -ic: a shell running a command it was given
+
+
 def is_plain_shell(terminal):
-    """Whether a terminal is positively a plain shell, which no prompt check looks at. A terminal hc says nothing of is
-    not one: a gap here is a prompt that goes unseen."""
-    return agent_name(terminal) in SHELLS
+    """Whether a terminal is positively a plain interactive shell, which no prompt check looks at. A terminal hc says
+    nothing of is not one, and neither is a shell still running its launch command (Fish keeps `fish -ic "claude; ..."` in
+    the foreground while the agent runs, as launch.in_shell starts it): a gap here is a prompt that goes unseen."""
+    if agent_name(terminal) not in SHELLS:
+        return False
+    fg = (terminal or {}).get("foreground")
+    argv = fg.get("argv") if isinstance(fg, dict) else None
+    return not any(LAUNCH_FLAG.fullmatch(str(a)) for a in (argv or [])[1:])
 
 
 def status_of(terminal):
@@ -223,6 +233,13 @@ INFERRED = "Ready, not merging on its own"   # the run's own guess after READY_I
 RED_BASE = re.compile(r"\b(main|base|its base|the base branch)( branch)? is red\b|\bred (main|base)\b", re.I)
 
 
+def at_developers_accept(t, waits_why):
+    """Whether a task read is the Ready card a developer's Accept would move on, as the person sees it: its visible status
+    is Ready (a stored state of ready with the card still showing Working, or checks pending, is not) and its merge hold,
+    the card's own `waits_why` (an Ask me first match, Merge = ask me), is the developer's."""
+    return t.get("status") == "ready" and t.get("state") == "ready" and bool(waits_why or t.get("waits_why"))
+
+
 def waits_on_person(t):
     """Whether a task read shows a wait on the person, and why (its status line), else (False, None). A Ready task's
     waits_why is the hold its card shows (an Ask me first match, the vision file, Merge = ask)."""
@@ -253,18 +270,36 @@ def names(card_text, what):
     return bool(words(card_text) & words(what))
 
 
-def card_on_screen_wait(t, prompt):
-    """What a task's card says while one of its agents holds a prompt only the developer may answer: whether it sits
-    under Needs you, names THIS prompt (a word of the observed one: {where, address, cwd, text}), and says its place (that
-    terminal's address). A card for another prompt, another terminal, only the folder or "in the terminal" names neither."""
-    text = " · ".join(str(x) for x in (t.get("status_text"), t.get("why"), t.get("needs")) if x)
-    # this terminal, by its address: a card that names only the folder (other terminals of it hold prompts too) or another
-    # terminal is not a card for this prompt. A prompt with no address of its own falls back to its folder's name.
-    place = [prompt["address"]] if prompt.get("address") else [p for p in [os.path.basename((prompt.get("cwd") or "").rstrip("/"))] if p]
-    return {"state": t.get("state"), "text": text[:300],
-            "needs_you": t.get("state") in ("need", "needs") or bool(t.get("needs")),
-            "names_prompt": names(text, prompt.get("text")),
-            "says_where": any(re.search(rf"(?<![\w-]){re.escape(p)}(?![\w-])", text, re.I) for p in place)}
+def need_is_for(need, address):
+    """Whether a Needs you card of the service's snapshot is for the terminal `address`, by the link the card carries
+    and not by words: a screen card's id is `scr-<address>-<n>`, a hook ask's `<address>.<began>.<pid>`, and a card shown
+    in another chat links its terminal as `question.terminalChat` (`t:<address>`)."""
+    n = need if isinstance(need, dict) else {}
+    q = n.get("question") if isinstance(n.get("question"), dict) else {}
+    nid = str(n.get("id") or "")
+    return bool(address) and (nid.startswith(f"scr-{address}-") or nid.startswith(f"{address}.")
+                              or q.get("terminalChat") == f"t:{address}")
+
+
+def need_words(need):
+    """What a Needs you card of the snapshot says, in one text: its title, its screen, what it waits on and its choices."""
+    q = (need or {}).get("question") or {}
+    trust = q.get("trust") if isinstance(q.get("trust"), dict) else {}
+    parts = [q.get("title"), q.get("screen"), q.get("onlyTerminal"), trust.get("waits"), trust.get("folder"), (need or {}).get("text")]
+    parts += [c.get("label") for c in q.get("choices") or [] if isinstance(c, dict)]
+    return " · ".join(str(p) for p in parts if p)
+
+
+def card_on_screen_wait(snapshot, prompt):
+    """What the service's snapshot shows while one of an agent's terminals holds a prompt only the developer may answer:
+    its Needs you cards (`snapshot["needs"]`), the one linked to THIS terminal (need_is_for), and whether it names this
+    prompt (a word of the observed one: {where, address, cwd, text}). The link is the place: a card of another terminal,
+    one that names only the folder or one whose words merely mention the address is no card for it."""
+    cards = [n for n in (snapshot or {}).get("needs") or [] if need_is_for(n, prompt.get("address"))]
+    text = " · ".join(need_words(n) for n in cards)
+    return {"state": "need" if cards else None, "text": text[:300] or f"no Needs you card is linked to {prompt.get('address')}",
+            "needs_you": bool(cards), "names_prompt": bool(cards) and names(text, prompt.get("text")),
+            "says_where": bool(cards)}
 
 
 def screen_wait_shown(cards):
