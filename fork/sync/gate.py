@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 
-from . import names, public, release, state
+from . import channel as channel_mod, names, public, release, state
 from .release import git, is_ancestor, rev
 from .state import Refused
 
@@ -676,8 +676,7 @@ SYNCED = ("take", "install-main")                      # a release sync's paths 
 
 def rolled_back_words(q, candidate, base, channel=None):
     if channel and not base.get("sha"):       # a channel's first install: no release to be back on (channel.first_rollback)
-        return (f"The first {channel.capitalize()} install of {str(q.get('sha') or candidate or '')[:12]} failed at "
-                f"{q.get('step') or 'health'}: there was nothing to go back to.")
+        return channel_mod.first_failed_words(channel, q.get("sha") or candidate, q.get("step") or "health")
     return (f"Rolled back: the install of {str(q.get('sha') or candidate or '')[:12]} failed at "
             f"{q.get('step') or 'health'}; back on {base.get('version') or 'the last healthy install'}.")
 

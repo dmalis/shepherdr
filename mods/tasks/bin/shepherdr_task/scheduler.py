@@ -19,12 +19,14 @@ def script_hash():
 SCHEDULER = "shepherdr-automations"
 
 
-def record(path, budget=10):
+def record(path, budget=10, entry=None):
     """What the scheduler's .scheduler.json says ({"hash", "pid", "mtime"}; empty when it can't be read), and
     whether that pid is a running scheduler ("alive"). shepherdr-task's scheduler writes the file once as it starts,
     so a re-exec (os.execv: the same pid) rewrites it and nothing else does. The one check of a running scheduler:
     Stable's install health (fork/sync install.scheduler_line) and a channel's (channel_core.scheduler) both ask it.
-    `budget`: the seconds its look at the process may take, for a caller with a time limit of its own."""
+    `budget`: the seconds its look at the process may take, for a caller with a time limit of its own. `entry`: the
+    installed shepherdr-task's own entry point (base.ENTRY), which "ours" asks the process to run; "alive" is any real
+    scheduler (one still on an older release's path is alive, not ours), and "cut" says the look ran out of time."""
     try:
         with open(path, encoding="utf-8") as f:
             rec = json.load(f)
@@ -33,11 +35,12 @@ def record(path, budget=10):
         rec, mtime = {}, None
     rec = rec if isinstance(rec, dict) else {}
     pid = rec.get("pid")
-    return {"hash": rec.get("hash"), "pid": pid, "mtime": mtime, "alive": alive(pid, mtime, budget)}
+    look = _look(pid, mtime, budget, entry)
+    return {"hash": rec.get("hash"), "pid": pid, "mtime": mtime, **look}
 
 
 ENTRY_NAME = "shepherdr-task"
-START_SLACK_S = 1       # a process's start from /proc (to 1/100 s): the scheduler writes its record after it starts
+START_SLACK_S = 0.25    # a process's start from /proc (to 1/100 s): the scheduler writes its record after it starts
 PS_START_SLACK_S = 1.5  # ... and from ps's elapsed time, which is whole seconds (it floors: up to a second late)
 
 
@@ -56,12 +59,18 @@ def _etime_seconds(text):
         return None
 
 
+class _OutOfTime(Exception):
+    """ps didn't answer in the time it had: the process wasn't looked at, which isn't "there is no such process"."""
+
+
 def _ps(pid, field, timeout=10):
     if timeout <= 0:
-        return None
+        raise _OutOfTime()
     try:
         r = subprocess.run(["ps", "-ww", "-o", f"{field}=", "-p", str(pid)], stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise _OutOfTime()
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
@@ -81,10 +90,10 @@ def _started(pid):
     try:
         with open(f"/proc/{pid}/stat", "rb") as f:
             ticks = int(f.read().rsplit(b")", 1)[1].split()[19])
-        with open("/proc/stat", "rb") as f:
-            boot = next(int(line.split()[1]) for line in f if line.startswith(b"btime "))
-        return boot + ticks / os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, IndexError, StopIteration):
+        with open("/proc/uptime", "rb") as f:       # (/proc/stat's btime is whole seconds)
+            up = float(f.read().split()[0])
+        return time.time() - up + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):
         return None
 
 
@@ -105,46 +114,77 @@ def scheduler_argv(argv, program=None):
     point (real_entry), not another file with its name. `program` is the process's executable where the command line was
     flattened (ps), whose words can't be told apart exactly: its tail is then checked, the script being what lies
     between the interpreter and `scheduler`."""
+    return bool(script_of(argv, program))
+
+
+def script_of(argv, program=None):
+    """The script of a scheduler command line (see scheduler_argv), or None when argv isn't one."""
     if not argv:
-        return False
+        return None
     if program is None:
-        return (len(argv) == 3 and os.path.basename(argv[0]).lower().startswith("python") and argv[2] == "scheduler" and
-                real_entry(argv[1]))
-    return (os.path.basename(program).lower().startswith("python") and len(argv) >= 3 and argv[-1] == "scheduler" and
-            not set(argv[:-2]) & {"-c", "-m"} and real_entry(" ".join(argv[1:-1])))
+        script = argv[1] if (len(argv) == 3 and os.path.basename(argv[0]).lower().startswith("python") and
+                             argv[2] == "scheduler") else None
+    else:
+        script = " ".join(argv[1:-1]) if (os.path.basename(program).lower().startswith("python") and len(argv) >= 3 and
+                                          argv[-1] == "scheduler" and not set(argv[:-2]) & {"-c", "-m"}) else None
+    return script if script and real_entry(script) else None
 
 
-def alive(pid, since=None, budget=10):
+def same_file(a, b):
+    try:
+        return os.path.realpath(a) == os.path.realpath(b)
+    except (OSError, ValueError):
+        return False
+
+
+def alive(pid, since=None, budget=10, entry=None):
     """Whether pid is a running shepherdr-task scheduler: its command line is `<python> <shepherdr-task> scheduler`
     (scheduler_argv; read exactly from /proc where there is one, else from ps, whole: without -ww Linux's ps cuts it at
     the terminal's width), and, when `since` (the epoch second its record was written) is given, it began no later than
     that (to the second ps says, or to 1/100 s from /proc): a scheduler writes its record just after it starts, so a
     process begun after it is another one that took the pid. A process that isn't a scheduler, or a pid reused by one, never passes. `budget`: the seconds all of its
-    ps calls together may take (a caller with a deadline of its own gives what is left of it); one cut short says no."""
+    ps calls together may take (a caller with a deadline of its own gives what is left of it); one cut short says no.
+    `entry`: the shepherdr-task entry point of the install being checked (base.ENTRY of its code): the process must run
+    that very file, not another install's or a look-alike."""
+    return _look(pid, since, budget, entry)["ours"]
+
+
+def _look(pid, since, budget, entry):
+    """{"alive": a scheduler's command line begun no later than since, "ours": and, when entry is given, running that
+    entry; "cut": a look the budget cut short}."""
+    no = {"alive": False, "ours": False, "cut": False}
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
-        return False
+        return no
     end = time.monotonic() + budget
+    cut = {"hit": False}
 
     def ps(field):
-        return _ps(pid, field, min(10, end - time.monotonic()))
+        try:
+            return _ps(pid, field, min(10, end - time.monotonic()))
+        except _OutOfTime:
+            cut["hit"] = True
+            return None
     program = ps("comm")
     if not program:
-        return False
+        return dict(no, cut=cut["hit"])
     argv = _proc_argv(pid)
     if argv is None:
         argv = (ps("command") or "").split()
     else:
         program = None
-    if not scheduler_argv(argv, program):
-        return False
+    script = script_of(argv, program)
+    if not script:
+        return dict(no, cut=cut["hit"])
     if since is not None:
         began = _started(pid)
         if began is not None and began <= time.time() + 1:
-            return began <= since + START_SLACK_S
-        age = _etime_seconds(ps("etime") or "")
-        if age is None or time.time() - age > since + PS_START_SLACK_S:
-            return False
-    return True
+            if began > since + START_SLACK_S:
+                return no
+        else:
+            age = _etime_seconds(ps("etime") or "")
+            if age is None or time.time() - age > since + PS_START_SLACK_S:
+                return dict(no, cut=cut["hit"])
+    return {"alive": True, "ours": entry is None or same_file(script, entry), "cut": False}
 
 
 def ensure_scheduler(quiet=False, want=False):

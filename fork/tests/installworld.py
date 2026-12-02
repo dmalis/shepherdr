@@ -49,7 +49,7 @@ def main(argv):
 
 '''
 
-BASE_PY = "import os\nSTORE = os.environ['SHEPHERDR_TASK_STORE']\n"
+BASE_PY = "import os\nSTORE = os.environ['SHEPHERDR_TASK_STORE']\nENTRY = os.environ['SHEPHERDR_TASK_ENTRY']\n"
 SCHEDULER_PY = ("import hashlib, os\n# version {v}\n\n\ndef script_hash():\n"
                 "    return hashlib.sha1(open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "
                 "'scheduler.py'), 'rb').read()).hexdigest()\n")
@@ -279,7 +279,8 @@ class World(unittest.TestCase):
             "PATH": os.pathsep.join([self.guard, self.bin, os.path.join(self.root, ".local", "bin"),
                                      os.environ["PATH"]]),
             "FAKE_IW": self.iw, "FAKE_IW_LIB": os.path.dirname(os.path.abspath(__file__)),
-            "SHEPHERDR_TASK_STORE": self.store, "SHEPHERDR_BROWSER_TASK": store_key(self.RUN),
+            "SHEPHERDR_TASK_STORE": self.store, "SHEPHERDR_TASK_ENTRY": self.sched.entry,
+            "SHEPHERDR_BROWSER_TASK": store_key(self.RUN),
             "FORK_SYNC_SCRATCH_UPDATER": os.path.join(self.bin, "shepherdr-task"),
             "FORK_SYNC_POLL_S": "0", "FORK_SYNC_CALL_WAIT_S": "0", "FORK_SYNC_UPDATE_POLL_S": "0",
             "FORK_SYNC_HEALTH_WAIT_S": "0", "FORK_SYNC_SCHEDULER_WAIT_S": "0"})

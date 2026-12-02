@@ -165,7 +165,7 @@ def start(root, env=None, home=None, wait=20, deadline=None):
 
 # the release's shepherdr-task says its code's hash and its store, as the scheduler records them (scheduler.py, automations.py)
 _PROBE = ("import json, sys; sys.path.insert(0, sys.argv[1]); from shepherdr_task import base, scheduler; "
-          "print(json.dumps({'hash': scheduler.script_hash(), 'store': base.STORE}))")
+          "print(json.dumps({'hash': scheduler.script_hash(), 'store': base.STORE, 'entry': base.ENTRY}))")
 
 
 def left(deadline, most):
@@ -215,17 +215,17 @@ def scheduler(root, env=None, home=None, wait=45, poll=1.0, deadline=None):
         look = left(deadline, 10)               # the last look gets what is left of the caller's time, never more
         if deadline is not None and look <= 0:
             return False, "its scheduler wasn't checked: the status check's time ran out"
-        rec = tasks_scheduler.record(rec_path, look)   # the one check, Stable's install health's too
+        rec = tasks_scheduler.record(rec_path, look, want.get("entry"))   # the one check, Stable's install health's too
         alive = rec["alive"]
-        if alive and rec["hash"] == want["hash"]:
+        if rec["ours"] and rec["hash"] == want["hash"]:
             return True, "its scheduler is running the release's code"
         if time.monotonic() >= end:
             break
         time.sleep(poll)
     if not out.get("running"):
         return False, f"its scheduler didn't start: {out.get('note') or (r.stderr or '').strip()[-300:] or 'no answer'}"
-    if not alive and deadline is not None and left(deadline, 1) <= 0:
-        return False, "its scheduler couldn't be verified in the time left: the status check's time ran out"
+    if not alive and rec["cut"]:
+        return False, "its scheduler couldn't be verified in the time left: the check of its process ran out of time"
     if not alive:
         return False, "its scheduler isn't running: hc took the launch, but no live scheduler wrote its record"
     return False, "its scheduler still runs older code than the release's"

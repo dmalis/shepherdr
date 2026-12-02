@@ -195,7 +195,7 @@ elif sys.argv[2] == "triage":
     print(json.dumps({"paused": out}))
 else:
     base, scheduler = mod("base"), mod("scheduler")
-    print(json.dumps({"hash": scheduler.script_hash(), "store": base.STORE}))
+    print(json.dumps({"hash": scheduler.script_hash(), "store": base.STORE, "entry": base.ENTRY}))
 '''
 
 MERGED_PR = re.compile(r"(?:\(#(\d+)\)\s*$|^Merge pull request #(\d+)\b)")
@@ -647,10 +647,10 @@ def tasks_module(name):
     return importlib.import_module(names.package(gate.TASKS_BIN) + "." + name)
 
 
-def scheduler_now(path):
+def scheduler_now(path, entry=None):
     """The scheduler's own record and whether its pid is a running scheduler: shepherdr-task's scheduler.record, the
     one check, which a channel's health asks too (channel_core.scheduler)."""
-    return tasks_module("scheduler").record(path)
+    return tasks_module("scheduler").record(path, entry=entry)
 
 
 def scheduler_alive(pid, since=None):
@@ -666,16 +666,16 @@ def scheduler_line(s, since=None, sleep=time.sleep):
     starts and checks tasks) is still on the old code, not a failure. One that isn't running fails after
     health_wait_s() instead (time for one started again to come up), never past the ceiling. `since` (epoch seconds,
     the update's start) tells a re-exec from the old code."""
-    want, store = None, None
+    want, store, entry = None, None, None
     start = clock()
     first, was_alive, dead_since = None, False, None
     while True:
         if want is None:
             v = probe(s, "scheduler")
             if v and v.get("hash") and v.get("store"):
-                want, store = v["hash"], v["store"]
-        now_ = scheduler_now(os.path.join(store, ".scheduler.json")) if store else None
-        if now_ and now_["alive"] and now_["hash"] == want:
+                want, store, entry = v["hash"], v["store"], v.get("entry")
+        now_ = scheduler_now(os.path.join(store, ".scheduler.json"), entry) if store else None
+        if now_ and now_["ours"] and now_["hash"] == want:
             return None
         t = clock()
         if now_ is not None:

@@ -19,11 +19,13 @@ def make_entry(folder, seconds=600, package=True):
     return entry
 
 
-def start(test, seconds=600):
-    """The running stand-in; killed, and its folder removed, when `test` ends."""
+def start(test, seconds=600, entry=None):
+    """The running stand-in (its `entry` is the script it runs); killed, and its folder removed, when `test` ends.
+    `entry`: a script made by make_entry that the install being checked names as its own."""
     folder = tempfile.mkdtemp(prefix="fake-scheduler-")
-    entry = make_entry(folder, seconds)
+    entry = entry or make_entry(folder, seconds)
     p = subprocess.Popen([sys.executable, entry, "scheduler"], stdin=subprocess.DEVNULL)
+    p.entry = entry
 
     def end():
         p.kill()

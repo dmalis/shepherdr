@@ -784,7 +784,9 @@ class OwnCore(Home):
         os.chmod(self.r("bin", "shepherdr-task"), 0o755)
         pkg = self.r("releases", "a", "mods", "tasks", "bin", "shepherdr_task")
         os.makedirs(pkg, exist_ok=True)
-        for name, text in (("__init__.py", ""), ("base.py", f"STORE = {self.r('store')!r}\n"),
+        os.makedirs(self.r("entry"), exist_ok=True)
+        self.entry = fake_scheduler.make_entry(self.r("entry"), seconds=60)      # the release's own entry point
+        for name, text in (("__init__.py", ""), ("base.py", f"STORE = {self.r('store')!r}\nENTRY = {self.entry!r}\n"),
                            ("scheduler.py", f"def script_hash():\n    return {code!r}\n")):
             with open(os.path.join(pkg, name), "w") as f:
                 f.write(text)
@@ -812,7 +814,7 @@ class OwnCore(Home):
         self.assertEqual(channel_core.scheduler(self.root, self.env, self.home, wait=0),
                          (False, "its scheduler isn't running: hc took the launch, but no live scheduler wrote its record"))
         self.assertEqual(read(log).split(), ["shepherdr-insiders", "scheduler", "--ensure", "--json"])
-        live = fake_scheduler.start(self, 60)
+        live = fake_scheduler.start(self, 60, self.entry)
         self.scheduler_record(live.pid, "h1")
         self.assertEqual(channel_core.scheduler(self.root, self.env, self.home, wait=0),
                          (True, "its scheduler is running the release's code"))
@@ -843,7 +845,7 @@ class OwnCore(Home):
         from shepherdr_task import channel_core
         self.fake_release({"running": True, "needed": True})
         self.recorded("core-1")
-        live = fake_scheduler.start(self, 60)
+        live = fake_scheduler.start(self, 60, self.entry)
         self.scheduler_record(live.pid, "h1")
         fake_bin = self.r("fake-ps")
         os.makedirs(fake_bin)
@@ -865,14 +867,14 @@ class OwnCore(Home):
         self.fake_release({"running": True, "needed": True})
         self.recorded("core-1")
         asked = []
-        def record(path, budget=10):
+        def record(path, budget=10, entry=None):
             asked.append(path)
-            return {"hash": "h1", "pid": 4321, "mtime": None, "alive": True}
+            return {"hash": "h1", "pid": 4321, "mtime": None, "alive": True, "ours": True, "cut": False}
         with mock.patch.object(scheduler, "record", record):
             self.assertEqual(channel_core.scheduler(self.root, self.env, self.home, wait=0),
                              (True, "its scheduler is running the release's code"))
         self.assertEqual(asked, [self.r("store", ".scheduler.json")])
-        with mock.patch.object(scheduler, "record", lambda p, budget=10: dict(record(p), alive=False)):
+        with mock.patch.object(scheduler, "record", lambda p, budget=10, entry=None: dict(record(p), alive=False, ours=False)):
             self.assertFalse(channel_core.scheduler(self.root, self.env, self.home, wait=0)[0])
 
     def test_a_dead_runners_restart_ends_inside_the_status_limit(self):

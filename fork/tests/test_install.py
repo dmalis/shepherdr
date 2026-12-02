@@ -21,6 +21,7 @@ import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import time  # noqa: E402
 import unittest  # noqa: E402
+import zipfile  # noqa: E402
 from unittest import mock  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1758,9 +1759,11 @@ class BusyScheduler(unittest.TestCase):
             self.addCleanup(patch.stop)
         self.s = mock.Mock()
 
+    entry = None        # the installed shepherdr-task's own entry point, as its probe says it (None: not asked)
+
     def probe(self, s, what, *args):
         self.assertEqual(what, "scheduler")
-        return {"hash": self.NEW, "store": self.store}
+        return {"hash": self.NEW, "store": self.store, "entry": self.entry}
 
     def write(self, pid, h):
         with open(os.path.join(self.store, ".scheduler.json"), "w") as f:
@@ -1795,6 +1798,51 @@ class BusyScheduler(unittest.TestCase):
         self.assertTrue(why.startswith("it re-execed, but onto other code than the installed shepherdr-task"), why)
         self.assertGreaterEqual(self.time.t, 300, "it may re-exec again after its next round: waited the ceiling")
         self.assertEqual(install.step_words("scheduler", why), "scheduler: re-execed onto other code")
+
+    def a_zipapp_named_shepherdr_task(self):
+        """A process running `<python> <…/shepherdr-task> scheduler` from a zipapp that isn't the installed one."""
+        folder = tempfile.mkdtemp(prefix="zipapp-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        path = os.path.join(folder, "shepherdr-task")
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("__main__.py", "import time\ntime.sleep(600)\n")
+        p = subprocess.Popen([sys.executable, path, "scheduler"], stdin=subprocess.DEVNULL)
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        return p
+
+    def test_a_process_that_isnt_the_installed_shepherdr_task_never_passes_with_the_hash(self):
+        """Review round 2: the record names the installed hash and its pid is a process with the right command line
+        shape, but its script isn't the installed shepherdr-task's entry point (another zipapp, another folder's
+        script beside a `shepherdr_task` folder): not running it."""
+        real = tempfile.mkdtemp(prefix="installed-")
+        self.addCleanup(shutil.rmtree, real, True)
+        self.entry = fake_scheduler.make_entry(real)
+        for name, make in (("a zipapp", self.a_zipapp_named_shepherdr_task), ("a script beside a package", lambda: a_scheduler(self))):
+            with self.subTest(name):
+                self.time = FakeTime()
+                with mock.patch.object(install, "clock", self.time.clock, create=True):
+                    other = make()
+                    self.write(other.pid, self.NEW)
+                    why = self.line()
+                self.assertIsNotNone(why, "an unrelated process passed the installed scheduler's check")
+        own = fake_scheduler.start(self, 60, self.entry)
+        self.time = FakeTime()
+        with mock.patch.object(install, "clock", self.time.clock, create=True):
+            self.write(own.pid, self.NEW)
+            self.assertIsNone(self.line(), "the installed shepherdr-task's own scheduler passes")
+
+    def test_a_record_dated_before_the_process_began_never_passes(self):
+        p = a_scheduler(self)
+        self.write(p.pid, self.NEW)
+        began = tasks_scheduler()._started(p.pid)
+        self.assertIsNotNone(began, "this test reads the process's start from /proc")
+        record = os.path.join(self.store, ".scheduler.json")
+        os.utime(record, (began - 0.5, began - 0.5))        # half a second before: the pid was reused
+        self.assertIsNotNone(self.line())
+        os.utime(record, (began + 0.1, began + 0.1))        # a scheduler writes it just after it starts
+        self.time = FakeTime()
+        with mock.patch.object(install, "clock", self.time.clock, create=True):
+            self.assertIsNone(self.line())
 
     def test_a_dead_scheduler_fails_fast(self):
         self.write(an_ended_process(), self.OLD)
@@ -2116,10 +2164,10 @@ class OneSchedulerCheck(unittest.TestCase):
 
     def test_stables_health_asks_shepherdr_tasks_scheduler_record(self):
         sched = install.tasks_module("scheduler")
-        seen = {"hash": "h", "pid": 7, "mtime": None, "alive": True}
-        with mock.patch.object(sched, "record", lambda p: dict(seen, path=p)), \
+        seen = {"hash": "h", "pid": 7, "mtime": None, "alive": True, "ours": True}
+        with mock.patch.object(sched, "record", lambda p, budget=10, entry=None: dict(seen, path=p, entry=entry)), \
                 mock.patch.object(sched, "alive", lambda pid, since=None: pid == 7):
-            self.assertEqual(install.scheduler_now("/x/.scheduler.json"), dict(seen, path="/x/.scheduler.json"))
+            self.assertEqual(install.scheduler_now("/x/.scheduler.json", "/e"), dict(seen, path="/x/.scheduler.json", entry="/e"))
             self.assertTrue(install.scheduler_alive(7))
             self.assertFalse(install.scheduler_alive(8))
 

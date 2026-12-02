@@ -229,5 +229,9 @@ def first_rollback(p, cand, ins):
         state.set_phase(st, "rolling-back")      # the phases' one way to rolled-back
         state.set_phase(st, "rolled-back")
     return {"outcome": "rolled-back", "baseline": None, "quarantined": cand, "lines": [],
-            "report": f"The first {p.channel.capitalize()} install of {cand[:12]} failed at {step}: there was nothing "
-                      f"to go back to. It is quarantined; the next merge installs again."}
+            "report": first_failed_words(p.channel, cand, step) + " It is quarantined; the next merge installs again."}
+
+
+def first_failed_words(channel_, sha, step):
+    """What a failed first install says, here and in the run's completion words (gate.rolled_back_words)."""
+    return f"The first {channel_.capitalize()} install of {str(sha or '')[:12]} failed at {step}: there was nothing to go back to."
