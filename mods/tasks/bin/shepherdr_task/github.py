@@ -766,18 +766,20 @@ def pr_adopt(task, repo):
     return task.get("pr") if found else None
 
 
-def pr_for_branch(task, repo, strict=False):
+def pr_for_branch(task, repo, strict=False, anywhere=False):
     """The open pull request from this repo for the task's branch into its base, whatever its head
     (opened by its agent, ready never knowing: #988), as gh lists it, or None. strict: GitHub not answering (its
-    request limit, a blip) raises Fail instead of the same None as "none" (dmalis/shepherdr#201)."""
+    request limit, a blip) raises Fail instead of the same None as "none" (dmalis/shepherdr#201). anywhere: else one
+    into another branch (#882: Accept's, so its card names where it would land)."""
     ok, out, err = gh("pr", "list", "--repo", repo, "--head", task["branch"], "--state", "open",
                       "--json", "number,url,isCrossRepository,baseRefName,headRefOid")
     if strict and not ok:
         raise Fail(f"Couldn't ask GitHub whether {task.get('branch')} has a pull request ({err or 'gh failed'}); "
                    "nothing merged. Try again" + (f" after {ghbudget.clock(ghbudget.reset_at())}." if ghbudget.reset_at() else "."))
     try:
-        return next((p for p in json.loads(out) if not p.get("isCrossRepository")
-                     and p.get("baseRefName") == (task.get("base") or "main")), None) if ok and out else None
+        mine = [p for p in json.loads(out) if not p.get("isCrossRepository")] if ok and out else []
+        return next((p for p in mine if p.get("baseRefName") == (task.get("base") or "main")), None) or (
+            mine[0] if mine and anywhere else None)
     except (ValueError, TypeError, AttributeError):
         return None
 

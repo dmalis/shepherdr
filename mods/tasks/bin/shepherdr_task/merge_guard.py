@@ -227,7 +227,7 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
     if moved(err):
         # GitHub retargeted it since its view was read: #730's hold, the developer's Accept, its card showing that branch
         from . import landing
-        t.pop("landing_accepted", None)
+        landing.expire(t)
         return False, landing.base_held(t, moved(err), into), True
     return ok, err, False
 

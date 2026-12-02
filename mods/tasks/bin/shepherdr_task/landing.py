@@ -1529,13 +1529,26 @@ def card(t):
     return {"head": t.get("head") or "", "into": shown(t)}
 
 
+def carded(t):
+    """#882: a task whose Accept merges a commit while it can (its pull request, or its branch, whether or not a pull
+    request is on record yet): it has an approval record, and an Accept from the app names it."""
+    return bool(t.get("head") and (t.get("pr") or t.get("mode") == "worktree" and not t.get("nothing_to_merge"))
+                and not t.get("merged") and not t.get("closed_unmerged"))
+
+
 def keep_cards(tasks):
-    """The list's save (store.Store.save): each task whose pull request can still merge keeps its record (CARD) for the
-    app, written from card() only, never worked out again there (the app shows it on a Ready card); any other has none."""
+    """The list's save (store.Store.save): each carded task keeps its record (CARD) for the app, written from card()
+    only, never worked out again there (the app shows it on a Ready card); any other has none."""
     for t in tasks or []:
         if isinstance(t, dict):
-            open_ = t.get("pr") and t.get("head") and not t.get("merged") and not t.get("closed_unmerged")
-            t.update({CARD: card(t)}) if open_ else t.pop(CARD, None)
+            t.update({CARD: card(t)}) if carded(t) else t.pop(CARD, None)
+
+
+def expire(t):
+    """#882: the person's Accept (its record) and the merge it asked for (merge_asked; dequeued: back in GitHub's queue)
+    end together, never one without the other: whatever comes next asks for its own Accept."""
+    for k in ("landing_accepted", "merge_asked", "dequeued"):
+        t.pop(k, None)
 
 
 def card_moved(t, args):
@@ -1544,7 +1557,7 @@ def card_moved(t, args):
     retargeted it since): nothing accepted, the card shown again. None when it is, or when the Accept names no card
     (the person's own shell: the record now). -> the words, or None."""
     now, commit, into = card(t), str(getattr(args, "commit", None) or ""), getattr(args, "into", None)
-    if not (commit or into or getattr(args, "card", False) and t.get("pr") and now["head"]) or (
+    if not (commit or into or getattr(args, "card", False) and carded(t)) or (
             len(commit) >= 7 and now["head"].startswith(commit) and into == now["into"]):
         return None
     return (f"Its card showed {f'commit {commit[:7]} into {into}' if commit and into else 'no commit and branch'}; it is "
@@ -1571,13 +1584,13 @@ def view_hold(t, v, accept=False, s=None):
         # dmalis/shepherdr#882: an Accept binds only its own head. One of another commit (a merge that failed, an
         # earlier hand-in) is no yes for this one, nor a hold on it: dropped, and this commit's own policy decides
         a = {}
-        t.pop("landing_accepted", None)
+        expire(t)
         t.pop("merge_by", None) if t.get("merge_by") == "person" else None
     # the person's Accept is for the head and the branch its card showed: both compared with GitHub's now, every time
     # (its base again too); any difference holds, and its card shows what GitHub shows
     moved = bool(a and at and a.get("head") != at and a.get("base", to) == to)
     if to and a.get("base", to) != to or moved or new(t) and into and not accepted(t, at or t.get("head"), into):
-        t.pop("landing_accepted", None)
+        expire(t) if a else None
         return base_held(t, to, a.get("base"), MOVED + "." if moved else None)
     if not new(t):
         return None

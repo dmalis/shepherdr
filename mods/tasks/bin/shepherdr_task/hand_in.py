@@ -605,7 +605,7 @@ def finalize(s, t):
     # card saying whose the Accept was. Never carried over, on purpose. The Merge button's ask (no record) still is.
     was = a if (a := (t.get("landing_accepted") or {}).get("head")) != t.get("head") else None
     if was:
-        t.pop("dequeued", None), t.pop("merge_asked", None), t.pop("landing_accepted")
+        landing.expire(t)
     if t.pop("dequeued", None) and t.get("pr") and policy not in ("auto", "checks"):
         # #1215: its push took it out of GitHub's merge queue, where an Accept had put it: back in once
         # its checks pass and GitHub says it can merge (never while it conflicts: merge_now()).

@@ -286,9 +286,15 @@ the commit, and the branch it merges into, the #730 hold's `landing_shown` when 
   collision and #1215's push out of the merge queue used to merge on the earlier Accept; they keep the task's place
   (Ready again, pushed, no collision), never the Accept. The Merge button's ask keeps no record and still carries.
   Every task, older ones too, compares both the commit and the branch of its Accept with GitHub's.
+- **An Accept and the merge it asked for end together** (`landing.expire`: `landing_accepted`, `merge_asked`,
+  `dequeued`), wherever the Accept stops counting: another commit at the merge or at ready, a retarget, the merge
+  call's own destination check. Nothing an earlier Accept asked for merges a later commit.
+- **Every task whose Accept merges a commit has a card** (`landing.carded`: a pull request, or a branch of its own,
+  recorded or not), so an Accept from the app that names no whole record is refused before any merge path, here
+  or on GitHub.
 - **Accept finds a pull request before it checks the card.** One its agent opened that ready never knew
-  (`own_open_pr`) is recorded first, so an app's Accept that names no record is refused for it too, and the pull
-  request is kept for its card (`overrides.Stale` saves the list).
+  (`own_open_pr(anywhere=True)`, into any branch) is recorded first; one into another branch than its base sets
+  the card's branch (`landing_shown`). A refused Accept keeps it for its card (`overrides.Stale` saves the list).
 - **The merge call pins the head and checks the base.** GitHub's merge (`PUT /pulls/{n}/merge`, `gh pr merge
   --match-head-commit`) pins only the head (`sha`). There is no parameter for the destination. So
   `github_port.GhCli.merge(base=)` reads the destination again right before the call, and one that changed is not

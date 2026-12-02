@@ -1904,7 +1904,7 @@ class OneApprovalRecord(Base):
         pr = self.task.pop("pr")
         found = {"number": pr["number"], "url": pr["url"], "headRefOid": b}
         with mock.patch.object(merge_gate, "github", lambda s: pr["repo"]), \
-                mock.patch.object(merge_gate, "pr_for_branch", lambda t, repo, strict=False: found), \
+                mock.patch.object(merge_gate, "pr_for_branch", lambda t, repo, strict=False, anywhere=False: found), \
                 mock.patch.object(merge_gate, "branch_tip", lambda s, t: b), self.assertRaises(Fail) as e:
             self.accept(self.view(b), card=True)
         self.assertIn(f"it is commit {b[:7]} into main now: nothing accepted", str(e.exception))
@@ -1912,6 +1912,52 @@ class OneApprovalRecord(Base):
         self.assertNotIn("merge_asked", self.task)
         self.assertEqual(self.task["pr"]["number"], pr["number"], "the pull request it found is kept")
         self.assertEqual(landing.card(self.task), {"head": b, "into": "main"}, "its card shows the record now")
+
+    def test_an_accept_refused_at_the_merge_never_merges_the_next_commit_either(self):
+        """The developer accepts a while GitHub already shows b (the merge holds it): their Accept and the merge it asked
+        for end together, so b's hand-in under Ask me waits for b's own Accept and the scheduler never merges b. Older
+        tasks too."""
+        for older in (False, True):
+            with self.subTest(older=older):
+                self.setUp()
+                self.settings({"merge": "ask"})
+                self.round(NONE)
+                a = self.handed_in("ask")
+                self.task.pop("landing_v") if older else None
+                b = "b" * 40
+                self.assertFalse(self.accept(self.view(b), commit=a, into="main", card=True), "held, nothing merged")
+                self.assertNotIn("merge_asked", self.task, "the Accept's ask ended with it")
+                self.round(NONE, "one more fix")
+                self.assertIsNone(self.ready())
+                said = self.finalized()
+                self.assertNotIn("already asked to merge it", said)
+                self.assertNotIn("auto_merge", self.task)
+                self.assertEqual(self.scheduler([{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}],
+                                                auto=None), (False, []), "it waits for its own Accept")
+
+    def test_an_old_cards_accept_never_merges_here_when_its_pull_request_goes_elsewhere(self):
+        """No pull request on record, and the one GitHub lists for its branch merges into release, not its base: an
+        Accept from the app that names no record merges nothing (here or on GitHub); the pull request is found and kept,
+        and its card names release."""
+        from shepherdr_task import github, merge_gate
+        self.settings({"merge": "ask"})
+        self.round(NONE)
+        b = self.handed_in("ask")
+        pr = self.task.pop("pr")
+        listed = [{"number": pr["number"], "url": pr["url"], "isCrossRepository": False, "baseRefName": "release",
+                   "headRefOid": b}]
+        here = mock.Mock()
+        with mock.patch.object(merge_gate, "github", lambda s: pr["repo"]), \
+                mock.patch.object(github, "gh", lambda *a, **k: (True, json.dumps(listed), "")), \
+                mock.patch.object(merge_gate, "branch_tip", lambda s, t: b), \
+                mock.patch.object(merge_gate, "local_merge_msg", here), self.assertRaises(Fail) as e:
+            self.accept(self.view(b, "release"), card=True)
+        self.assertIn("nothing accepted", str(e.exception))
+        here.assert_not_called()
+        self.assertNotIn("landing_accepted", self.task)
+        self.assertNotIn("accepted_at", self.task)
+        self.assertEqual(self.task["pr"]["number"], pr["number"], "the pull request it found is kept")
+        self.assertEqual(landing.card(self.task), {"head": b, "into": "release"}, "its card names where it would land")
 
     def test_the_merge_call_refuses_a_destination_github_changed_after_the_last_read(self):
         self.settings({"merge": "ask"})

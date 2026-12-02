@@ -4247,7 +4247,7 @@ class ParallelCollisions(unittest.TestCase):
         self.assertEqual(b["merge_failed"], "Conflicts with main after \"Task 1\" merged: its agent is rebasing")
         self.assertIn("Files that collide with origin/main: app.txt.", self.told[-1])
         self.assertIn("rebase task/2 onto origin/main", self.told[-1])
-        self.assertIn("hand it in again: the person accepts the new commit on its card.", self.told[-1])
+        self.assertIn("hand it in again: the person's Accept was for this commit, and the new one lands as its Merge setting says.", self.told[-1])
         self.assertEqual(b["landing_accepted"]["head"], collided)
         # fixed (a new commit) and handed in again: Settings say ask first, so it waits for the person's Accept of the
         # fix, its card saying their Accept was for the commit that collided
