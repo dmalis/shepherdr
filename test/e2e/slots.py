@@ -13,6 +13,7 @@ it, resets each clone to the starting commit (`ready_clone`), and checks Claude 
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -173,23 +174,51 @@ def record_throwaway(slot, token):
         _write_record(slot.scratch_lock, {**_record(slot.scratch_lock), "token": token})
 
 
-def survivors(scratch_lock):
-    """{pid: its working folder, or its command} of the processes the last recorded run's throwaway started that still run, found
-    by the throwaway's mark (test/throwaway.py's `marked`), wherever they sit: its service, core and agents. Nothing
-    recorded, nothing found. Read only: this never signals a process."""
-    token = _record(scratch_lock).get("token")
-    if not isinstance(token, str) or not token:
-        return {}
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # test/, where throwaway.py is
-    if here not in sys.path:
-        sys.path.insert(0, here)
-    import throwaway
+def _by_session(pid):
+    """{pid: argv} of the processes whose environment names a throwaway session `ts<pid><4 hex>`, as test/throwaway.py
+    names its own after the process that made it: what a record from before the throwaway's id was kept (it holds only the
+    runner's pid) can still say. Linux (/proc) only."""
+    want = re.compile(rb"SHEPHERDR_SESSION=ts%d[0-9a-f]{4}$" % pid)
     found = {}
-    for pid, argv in throwaway.marked(token).items():
+    try:
+        names = [n for n in os.listdir("/proc") if n.isdigit() and int(n) != os.getpid()]
+    except OSError:
+        return found
+    for name in names:
         try:
-            found[pid] = os.readlink(f"/proc/{pid}/cwd")
+            with open(f"/proc/{name}/environ", "rb") as f:
+                if not any(want.match(row) for row in f.read().split(b"\0")):
+                    continue
+            with open(f"/proc/{name}/cmdline", "rb") as f:
+                found[int(name)] = [a.decode(errors="replace") for a in f.read().split(b"\0") if a]
         except OSError:
-            found[pid] = " ".join(argv)[:80]
+            continue
+    return found
+
+
+def survivors(scratch_lock):
+    """{pid: its working folder, or its command} of the processes the last recorded run's throwaway started that still run,
+    wherever they sit: its service, core and agents. Found by the throwaway's mark (test/throwaway.py's `marked`) from the
+    id in the record, or, in a record without one, by the session name made from the runner's pid in it. Nothing recorded,
+    nothing found. Read only: this never signals a process."""
+    record = _record(scratch_lock)
+    token, pid = record.get("token"), record.get("pid")
+    if isinstance(token, str) and token:
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # test/, where throwaway.py is
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import throwaway
+        procs = throwaway.marked(token)
+    elif isinstance(pid, int) and pid > 0:
+        procs = _by_session(pid)
+    else:
+        return {}
+    found = {}
+    for p, argv in procs.items():
+        try:
+            found[p] = os.readlink(f"/proc/{p}/cwd")
+        except OSError:
+            found[p] = " ".join(argv)[:80]
     return found
 
 

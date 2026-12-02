@@ -648,6 +648,24 @@ class ScratchLock(unittest.TestCase):
             slots.prepare(a.name, ["mvp"], lambda *_: None, self._trusting(a), scratch_lock=lock)
         self.assertIn(str(agent.pid), str(e.exception))
 
+    def test_a_record_without_a_throwaway_id_still_finds_the_survivors_by_the_runners_pid_wherever_they_sit(self):
+        """The old record holds the runner's pid; the throwaway's session is named after it (ts<pid><4 hex>)."""
+        a, elsewhere = tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        self.addCleanup(elsewhere.cleanup)
+        lock = self._killed_run(a, token=None)
+        pid = json.load(open(lock + ".run"))["pid"]
+        service = subprocess.Popen(["sleep", "60"], cwd=elsewhere.name, env={**os.environ, "SHEPHERDR_SESSION": f"ts{pid}ab12"})
+        self.addCleanup(service.wait)
+        self.addCleanup(service.kill)
+        other = subprocess.Popen(["sleep", "60"], cwd=elsewhere.name, env={**os.environ, "SHEPHERDR_SESSION": f"ts{pid}1ab12"})
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        with self.assertRaises(slots.SlotError) as e:
+            slots.prepare(a.name, ["mvp"], lambda *_: None, self._trusting(a), scratch_lock=lock)
+        self.assertIn(str(service.pid), str(e.exception))
+        self.assertNotIn(str(other.pid), str(e.exception), "a session of another runner's pid is not this one's")
+
     def test_a_developers_shell_in_a_clone_this_retry_does_not_pick_is_named_and_does_not_stop_it(self):
         a = tempfile.TemporaryDirectory()
         self.addCleanup(a.cleanup)
