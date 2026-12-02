@@ -164,22 +164,25 @@ later, deliberate `start` goes past them, as #745 decided.
 `begin`" become one helper beside `start_in`, `queue_or_begin`. This pays for the new lines: the ratchet has no open
 layer, so 3d adds no net code lines (section 7).
 
-## 5. The rollout: no switch, by decision (finding 6)
+## 5. The rollout: the plugin switch `start-intent`, landing off (finding 6)
 
-rebuild.md says a layer that changes what the developer sees lands behind a switch, off, until it is proven in
-Insiders. This layer asks for an exception, to be decided by the Assistant (Who decides) before the build:
-- Decision 7 (2026-12-01) settled both actions as permanent and turned down a setting for them.
-- The change is additive: a new flag, two new record fields older code ignores, new words on a row that today is
-  blank. An older install reading a newer record loses nothing (rollback after writes: the old path ignores
-  `added_by` and `start_intent`, and a queued task still starts there).
-- The template change is the one part that changes how the Assistant works. Its rollback is the previous install tag.
+Decided by the Assistant (Who decides, 2026-12-02): decision 7 settled what a plain `add` does, not how it rolls
+out, and rebuild.md's rule holds as for 3c: a visible change lands behind a switch, off, and is switched on after its
+Insiders proof. The exception (no switch) is turned down.
 
-If the exception is turned down: a plugin switch `start-intent`, landing **off**, in `web/plugins.json` until 3c's
-declaration exists. Off keeps today's behaviour whole: no gate entry is asked (`may_start` returns None), `switch`
-keeps today's start of a To do task, the row and the template are as today, and `add --start` is refused with "not
-on yet". The fields are written either way (one writer; older code ignores them). The Assistant turns it on in
-Insiders after the proof (Part 4, step 10), and a later pull request of this layer deletes the switch and the off
-path. **This is a decision for the Assistant (Who decides) before the build starts.**
+- **The switch:** the plugin `start-intent` in `web/plugins.json`, off by default (`offByDefault`), read by
+  shepherdr-task through the plugins' off list as every plugin switch is, until 3c's settings declaration holds it
+  as a row.
+- **Off keeps today's behaviour whole:** `may_start` returns None (no gate entry asked), `switch` keeps today's start
+  of a To do task, the row says what it says today, the Assistant's brief keeps today's `add` then `start` lines,
+  and `add --start` is refused with "Start in one command isn't on yet: add, then start". The launch claim and the
+  reconcile (section 4) belong to `start_in` and run either way: they change no screen and close today's
+  double-start window.
+- **Written either way:** `added_by` and `start_intent` (one writer; older code ignores them), so turning it on finds
+  the record already right, and turning it off loses nothing.
+- **On:** the gate entry, `switch`'s refusal, the row's words, the brief's `add --start` lines and the command.
+- **Rollout:** the Assistant turns it on in Insiders after the proof (Part 4, step 10); a later pull request of this
+  layer deletes the switch and the off path. The pull request names the switch.
 
 ## 6. The row
 
@@ -264,7 +267,7 @@ yet), a need for a hold (Needs, later), and `caller()` from the kernel (5b).
 | The older-record fallback can let a new path through | section 1: only a record with no `added_by` reads its state |
 | `add --start --after` could waive the dependency; `--start --at` | section 4 (no `go_past`), section 3 (refused) |
 | A forwarded agent call read as the person; Triage's start | section 1: `--by-agent`, `--by triage` |
-| No rollout switch | section 5: the exception asked of the Assistant, and the switch if it is turned down |
+| No rollout switch | section 5: the switch `start-intent`, landing off (decided by the Assistant) |
 | Follow-ups: the real gate in tests, the row after edits and moves, the command contract | sections 7, 6 and 1, 3 |
 
 ## Design round 2, taken in (no third round: Part 4, step 4)
@@ -274,7 +277,7 @@ yet), a need for a hold (Needs, later), and `caller()` from the kernel (5b).
 | The scheduler could take a start the command hadn't checked | section 4: checks before write 1, the launch claim the queue skips |
 | A lost launch reply could start a second worker | section 4: the claim's id on the terminal, reconciled before any retry |
 | A rollback could strand authorized work | section 1: the pending start read from its write, any record; the guard test catches a forgetful path |
-| The switch fallback left the new behaviour on | section 5: off keeps today's behaviour whole; the exception goes to Who decides first |
+| The switch fallback left the new behaviour on | section 5: off keeps today's behaviour whole; the Assistant chose the switch |
 | The template dropped the start's outcome | section 3: the whole answer and the exit kept, each outcome named |
 | An inert `--after` row dropped who added it | section 6: both facts on the row |
 | Follow-ups: the launch seam, the timing claim | sections 4 and 9 |
