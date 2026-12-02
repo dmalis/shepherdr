@@ -42,15 +42,6 @@ export function allFinite(v: unknown): boolean {
   return true;
 }
 
-export function typeOf(v: unknown): string {
-  if (v === null) return "null";
-  if (typeof v === "boolean") return "boolean";
-  if (typeof v === "number") return "number";
-  if (typeof v === "string") return "string";
-  if (Array.isArray(v)) return "array";
-  return "object";
-}
-
 function dirname(p: string): string {
   const i = p.lastIndexOf("/");
   return i < 0 ? "" : p.slice(0, i);
@@ -98,7 +89,8 @@ export function schemaErrors(schemas: { [file: string]: Json }, schemaId: string
   const validate = engine(schemas).getSchema(schemaId);
   if (!validate) throw new Error(`protocol schema not found: ${schemaId}`);
   if (validate(value)) return [];
-  return (validate.errors ?? []).map((e) => one(e, value));
+  const all = (validate.errors ?? []).map((e) => one(e, value)); // each error once, in the order found:
+  return [...new Map(all.map((err) => [JSON.stringify(err), err])).values()]; // however many branches found it
 }
 
 function one(e: ErrorObject, value: unknown): SchemaError {

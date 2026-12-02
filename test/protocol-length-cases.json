@@ -19,6 +19,14 @@
       "over": [["a", 2, 4]]
     },
     {
+      "about": "Named once, even when two branches find it over",
+      "schema": {"$id": "x.json", "anyOf": [
+        {"type": "object", "required": ["b"], "properties": {"a": {"type": "string", "maxLength": 2}}},
+        {"type": "object", "required": ["c"], "properties": {"a": {"type": "string", "maxLength": 2}}}]},
+      "value": {"a": "four"},
+      "over": [["a", 2, 4]]
+    },
+    {
       "about": "In a oneOf that no branch matches",
       "schema": {"$id": "x.json", "oneOf": [
         {"type": "object", "required": ["a"], "properties": {"a": {"type": "string", "maxLength": 2}}},

@@ -129,8 +129,9 @@ def _path(path):
 def schema_errors(schemas, schema_id, value):
     """The one call into the schema checker: [(path, keyword, limit, got)], [] when value is valid. schemas is
     protocol_gen.DATA["schemas"]. Everything else reads the schemas as data (follow), so a library can replace the
-    checker here alone (the library research may; TypeScript's twin is schema.ts's schemaErrors)."""
-    return Schemas(schemas).errors(schema_id, value)
+    checker here alone (the library research may; TypeScript's twin is schema.ts's schemaErrors). Each error once,
+    in the order found, however many branches found it."""
+    return list(dict.fromkeys(Schemas(schemas).errors(schema_id, value)))
 
 
 def follow(docs, base, ref):
@@ -516,9 +517,11 @@ class Conversations:
         return out
 
     def _held_homes(self):
+        """Who a hold holds: the recipients of a live conversation with a hold. A hold ends with its task, so a closed
+        task's holds hold no one (contract.ts's heldHomes)."""
         homes = set()
         for conv in self.convs.values():
-            if conv["holds"]:
+            if conv["holds"] and conv["state"] in self.c.live:
                 homes.update(self.party(a).home for a in conv["message"]["to"])
         return homes
 

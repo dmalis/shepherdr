@@ -52,7 +52,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"},
-        "label": {"type": "string", "minLength": 1, "maxLength": 80},
+        "label": {"description": "A chip on a phone-wide card: at most 40 characters, as every command that offers a choice refuses (hand_up.CHOICE_MAX).", "type": "string", "minLength": 1, "maxLength": 40},
         "changes": {"type": "string", "minLength": 1},
         "action": {"$ref": "#/definitions/action"}
       }

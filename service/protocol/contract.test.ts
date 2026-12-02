@@ -41,9 +41,8 @@ test("every field over its limit is named wherever it sits (G8; test/protocol-le
   const file = join(import.meta.dir, "..", "..", "test", "protocol-length-cases.json");
   for (const c of JSON.parse(readFileSync(file, "utf8")).cases) {
     const errs = schemaErrors({ x: c.schema }, "x.json", c.value);
-    const over = [...new Set(errs.filter(([, k]) => k === "maxLength").map(([p, , l, g]) => JSON.stringify([p, l, g])))]
-      .map((x) => JSON.parse(x)).sort();
-    expect([c.about, errs.length > 0, over]).toEqual([c.about, true, [...c.over].sort()]);
+    const over = errs.filter(([, k]) => k === "maxLength").map(([p, , l, g]) => [p, l, g]).sort();
+    expect([c.about, errs.length > 0, over]).toEqual([c.about, true, [...c.over].sort()]); // each named once
   }
 });
 

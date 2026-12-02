@@ -360,13 +360,15 @@ export const DATA: ProtocolData = {
    "hand-in": {
     "act": "submit",
     "delivery": "next-turn",
-    "earns": "The worker's candidate: head, summary, choices made, proof, answers to each finding, checks it ran. The gate takes it from there.",
+    "earns": "The worker's candidate: head, summary, choices made, proof, answers to each finding, checks it ran. The gate takes it from there: merged, sent back for a fix, closed (its pull request closed without merging) or abandoned (the task given up), never while a review round under it is open.",
     "from": [
      "staff"
     ],
     "outcomes": [
      "merged",
-     "sent-back"
+     "sent-back",
+     "closed",
+     "abandoned"
     ],
     "resolve_by": [
      "shepherdr"
@@ -861,7 +863,7 @@ export const DATA: ProtocolData = {
   },
   "limits": {
    "inline_chars": 2000,
-   "option_label_chars": 80,
+   "option_label_chars": 40,
    "review_packet_inline_chars": 4000,
    "summary_chars": 300,
    "title_chars": 300
@@ -2995,7 +2997,8 @@ export const DATA: ProtocolData = {
        "type": "string"
       },
       "label": {
-       "maxLength": 80,
+       "description": "A chip on a phone-wide card: at most 40 characters, as every command that offers a choice refuses (hand_up.CHOICE_MAX).",
+       "maxLength": 40,
        "minLength": 1,
        "type": "string"
       }

@@ -21,7 +21,8 @@ One call per language, the only place a schema engine is built:
 What a caller may rely on, the same in both:
 
 - `[]` exactly when the value is valid under draft-07, as the protocol's schemas use it (below).
-- Every field over a `maxLength` is named once, with its path (`payload.options[0].label`), its limit and the length
+- Every field over a `maxLength` is named once (each error once, in the order found, however many branches found it),
+  with its path (`payload.options[0].label`), its limit and the length
   it got in code points. That holds beside other errors and in a failed `anyOf` or `oneOf` that no branch matched. A
   `oneOf` that two branches match is invalid for that alone, and a third branch's fields are not named: Ajv stops
   there (measured), so Python does too. Pinned by `test/protocol-length-cases.json`, read by both languages' tests
@@ -169,7 +170,15 @@ it stays a local word.
   request closed) or `abandoned`, instead of `done`; `declined` and `failed` stay. Its sender wakes on `failed` and
   `abandoned`. The `open-under` refusal (no end while a review or candidate under it is open) stays as it is; the check
   that refuses an end while a reviewer launch is live is layer 8's (#832). Consult and project-ask keep `done`: they
-  are answers, not work that lands.
+  are answers, not work that lands. So that a task can end without merging, its **hand-in** can end `closed` (its
+  pull request closed without merging) or `abandoned` (the task given up) as well as `merged` or `sent-back`, by the
+  Merge gate only, and never while a review round under it is open (`open-under`). Fixtures: a candidate closed after
+  review, and one abandoned.
+- **A hold ends with its task:** a closed task's holds hold no one, in both readers, and a resume of one is refused
+  as `closed`. A fixture step closes a held task (what is under it first) and the developer's next chat wakes the
+  worker.
+- **A choice is at most 40 characters,** the chip on a phone-wide card that every command offering a choice already
+  refuses past (`hand_up.CHOICE_MAX`); it was 80 in the schema. Fixture steps: 40 accepted, 41 refused naming it.
 - **`risk` on a review result,** optional, beside `escalate`: they answer different questions. `risk` is how
   dangerous the change is for the Merge gate (`low`, `medium`, `high`); `escalate` is which items of the Ask me first
   list need the developer. One finding may feed both. Omitted means the reviewer gave no risk, never `low`; a missing
@@ -210,7 +219,7 @@ it stays a local word.
 ## The ratchet
 
 Opened in the first commit (`--open 2`, budget 0,0: this change never stands above its start), closed in the last
-with `--write`: 99,305 code lines in all before, 99,210 after (95 down): `service` 17,636 to 17,533 (the checker
+with `--write`: 99,305 code lines in all before, 99,203 after (102 down): `service` 17,636 to 17,526 (the checker
 out, Ajv's glue in), `mods/tasks` 43,026 to 43,034 (the refusals). Duplicated lines unchanged at 560.
 
 ## Measured

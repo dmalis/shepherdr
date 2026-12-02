@@ -255,7 +255,7 @@ class Schemas(unittest.TestCase):
             cases = json.load(f)["cases"]
         for case in cases:
             errs = protocol.schema_errors({"x": case["schema"]}, "x.json", case["value"])
-            over = sorted({(p, limit, got) for p, k, limit, got in errs if k == "maxLength"})
+            over = sorted((p, limit, got) for p, k, limit, got in errs if k == "maxLength")  # each named once
             self.assertTrue(errs, case["about"])
             self.assertEqual(over, sorted(tuple(o) for o in case["over"]), case["about"])
 
@@ -332,14 +332,19 @@ class Words(unittest.TestCase):
                 "to": ["assistant:data"], "made": "2026-12-01T09:00:00Z", "body": "word " * 40000}
         self.assertEqual(book.take(note, note["from"]).expect, "accepted")
 
-    def test_a_choice_label_over_its_limit_names_it(self):
+    def test_a_choice_is_a_chip_of_at_most_forty_characters(self):
+        def choice(n):
+            return {"v": 1, "id": f"question:shop:{n}", "act": "ask", "kind": "question", "from": "assistant:shop",
+                    "to": ["assistant:data"], "made": "2026-12-01T09:00:00Z",
+                    "payload": {"title": "Which?", "need": "decision",
+                                "options": [{"id": "a", "label": "x" * n, "changes": "y"},
+                                            {"id": "b", "label": "B", "changes": "z"}]}}
         book = protocol.Contract.load().conversations()
-        q = {"v": 1, "id": "question:shop:1", "act": "ask", "kind": "question", "from": "assistant:shop",
-             "to": ["assistant:data"], "made": "2026-12-01T09:00:00Z",
-             "payload": {"title": "Which?", "options": [{"id": "a", "label": "x" * 81, "changes": "y"},
-                                                        {"id": "b", "label": "B", "changes": "z"}]}}
+        q = choice(41)
         got = book.take(q, q["from"])
-        self.assertEqual((got.expect, got.limit), ("invalid", [{"field": "payload.options[0].label", "limit": 80, "got": 81}]))
+        self.assertEqual((got.expect, got.limit), ("invalid", [{"field": "payload.options[0].label", "limit": 40, "got": 41}]))
+        self.assertEqual(protocol.schema_errors(protocol.Contract.load().schemas, "envelope.schema.json",
+                                                {**choice(40), "from": "assistant:shop"}), [])
 
 
     def test_every_words_field_takes_ten_thousand_characters(self):

@@ -174,10 +174,10 @@
     },
     "hand-in": {
       "act": "submit", "from": ["staff"], "to": ["assistant"], "delivery": "next-turn",
-      "resolved_with": ["result"], "outcomes": ["merged", "sent-back"],
+      "resolved_with": ["result"], "outcomes": ["merged", "sent-back", "closed", "abandoned"],
       "resolve_by": ["shepherdr"], "withdraw_by": ["sender"],
       "wakes": {"party": "sender", "on": ["sent-back"]},
-      "earns": "The worker's candidate: head, summary, choices made, proof, answers to each finding, checks it ran. The gate takes it from there.",
+      "earns": "The worker's candidate: head, summary, choices made, proof, answers to each finding, checks it ran. The gate takes it from there: merged, sent back for a fix, closed (its pull request closed without merging) or abandoned (the task given up), never while a review round under it is open.",
       "today": "hand-in (ready)"
     },
     "answer": {
@@ -230,7 +230,7 @@
   "limits": {
     "inline_chars": 2000,
     "title_chars": 300,
-    "option_label_chars": 80,
+    "option_label_chars": 40,
     "summary_chars": 300,
     "review_packet_inline_chars": 4000
   },

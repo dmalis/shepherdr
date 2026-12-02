@@ -19,7 +19,7 @@ import {
   RoleScope, WakeParty, Writes,
 } from "../../web/shared/protocol-gen.ts";
 import type { AgentState, HeldCause, Mark, ProtocolData } from "../../web/shared/protocol-gen.ts";
-import { allFinite, canonical, follow, schemaErrors, typeOf, type Obj } from "./schema.ts";
+import { allFinite, canonical, follow, schemaErrors, type Obj } from "./schema.ts";
 
 // The registry and messages are JSON the schemas have already checked: read them as plain records.
 // deno-lint-ignore no-explicit-any
@@ -274,10 +274,12 @@ export class Conversations {
     return out;
   }
 
+  /** Who a hold holds: the recipients of a live conversation with a hold. A hold ends with its task, so a closed
+   * task's holds hold no one (protocol.py's _held_homes). */
   private heldHomes(): Set<string | null> {
     const homes = new Set<string | null>();
     for (const conv of this.convs.values()) {
-      if (conv.holds.length) for (const a of conv.message.to) homes.add(this.party(a).home);
+      if (conv.holds.length && this.c.live.includes(conv.state)) for (const a of conv.message.to) homes.add(this.party(a).home);
     }
     return homes;
   }
@@ -289,7 +291,7 @@ export class Conversations {
     const m: Rec = { ...message, from: caller };
     const c = this.c;
     const v = m.v;
-    if (typeOf(v) === "number" && Number.isInteger(v) && v > c.registry.version) return refused(Refusal.UNSUPPORTED_VERSION);
+    if (Number.isInteger(v) && (v as number) > c.registry.version) return refused(Refusal.UNSUPPORTED_VERSION);
     const kind = m.kind;
     if (typeof kind === "string" && !(kind in c.kinds) && KIND.test(kind)) return refused(Refusal.UNKNOWN_KIND);
     const errs = schemaErrors(c.schemas, "envelope.schema.json", m);
