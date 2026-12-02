@@ -147,11 +147,17 @@ Run by the Assistant, for a reply wait, typed or inferred. Under the task list's
   choose on it or `alert --settled` settles it, for every task it holds (settling one task of a card over several
   would hide its siblings' card, Codex round 3). `alert --settled` takes it back on every task that holds it, also a
   wait its own prompt paused, never on a list a caller read off Needs you (which shows a task with its own prompt under
-  that prompt). It works in the lock of the question's lead's list (the task whose own wait is the lead, found on every
-  task list, answered or not), where `alert --task` adds a task to it too, so a task handed up meanwhile is in or finds
-  its lead answered and is refused as busy (#883's follow-up); so is one whose lead can't be found any more (it moved
-  on). A lead whose own save failed still takes its question back by its wait's id, and is answered then too, so its
-  question isn't handed up again. There it reads who holds the question:
+  that prompt). A question's id is its lead's wait id (`up.lead`, on every task's record). The take-back works in the
+  lock of the question's home list: the task that keeps it taken back (`task.taken_back`, a list of question ids), else
+  the task whose own wait is its lead, found on every task list. There it first keeps the question taken back on that
+  task and saves it, before any task is taken back; that mark is never removed. `alert --task` adds a task in the
+  same lock and is refused as busy when the question is marked taken back, when its lead's wait is answered or is no
+  longer the lead (it moved on), or when no home is found, so nothing is ever added to a question taken back, whatever
+  its lead's wait is by then (#883's follow-up, Codex's checks of #907 and of this change). A lead whose own save
+  failed still takes its question back, by its wait's id or without `--wait`; a task named that no question holds (no
+  hand-up on its own record, none holding its wait, no mark) is left alone. A take-back asked again finishes the tasks
+  still open and says each question with the tasks it took back (`{"settled": [...], "questions": {lead: [...]}}`).
+  There it reads who holds the question:
   every task whose own record names its lead, unsettled, on every task list (a list kept elsewhere can miss one: a busy
   retry, a save that failed, a record from before), and every task its lead's record lists (`up.tasks`,
   `{ref: folder}`: a hand-up's write in progress is waited for, never missed). Each is taken back in its own list's

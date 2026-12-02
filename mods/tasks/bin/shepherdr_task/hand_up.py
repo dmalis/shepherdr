@@ -11,10 +11,17 @@ alert) only:
                   "lead": "<the first named wait's id>", "alert": "<the alert's id>",
                   "tasks": {"<ref>": "<its list's folder>", ...}}   # + "settled": <ms> once answered
 
-  A task holds the question when its own record names the lead, unsettled; "tasks" is the tasks the question was
-  handed up on, kept on the lead's record too (#883's follow-up). Adding a task, reading who holds the question and
-  taking it back all happen in the lead's list's lock, so a take-back never misses a task handed up meanwhile; each
-  task is settled in its own list's lock, the lead last (needs.hand_up_mark, needs.hand_up_settle, needs.holders).
+  The question's id is its lead, kept on every record: a wait leads one question at most, and a wait taken back is
+  never handed up again. A task holds the question when its own record names the lead, unsettled; "tasks" is the
+  tasks the question was handed up on, kept on the lead's record too (#883's follow-up). Adding a task, reading who
+  holds the question and taking it back all happen in the lead's list's lock, so a take-back never misses a task
+  handed up meanwhile; each task is settled in its own list's lock, the lead last. Taken back, the question's id is
+  first kept on the lead's task itself, never removed, and saved before any task is settled:
+
+    task["taken_back"] = ["<lead>", ...]
+
+  so it stays answered whatever its lead's wait is by then: moved on, or never saved as handed up. A hand-up of it
+  again is refused there (needs.hand_up_mark, needs.hand_up_settle, needs.holders, needs.lead_home).
 
   One question over several tasks shares its lead, so it is one action, one card and one alert. A hand-up for a wait
   that is over or was replaced by a new question is late: nothing is written or sent.
@@ -111,15 +118,11 @@ def up_of(t, waits, settled=False):
     return up if isinstance(up, dict) and (settled or not up.get("settled")) and (waits is None or w["id"] in waits or up.get("lead") in waits) else None
 
 
-def settle(tasks, at=None, wait=None, lead=False):
+def settle(tasks, at=None, wait=None):
     """Take back the hand-up of these tasks' waits (only the ones named, when --wait names any: an old card never
-    settles a newer question; a wait named by its own id or by its question's lead). lead: these are the question's
-    lead, taken back from its other tasks: one whose own hand-up was never saved (its save failed) gets one, settled,
-    so its question isn't handed up again. Returns the ids settled."""
+    settles a newer question; a wait named by its own id or by its question's lead). Returns the ids settled."""
     waits, out = waits_of(wait), []
     for t in tasks:
-        if lead and (w := t.get("wait") or {}).get("id") in (waits or ()) and not isinstance(w.get("up"), dict):
-            w["up"] = {"at": at or now(), "lead": w["id"]}
         if up := up_of(t, waits):
             up["settled"] = at or now()
             out.append(t["wait"]["id"])
