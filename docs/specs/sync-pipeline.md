@@ -76,9 +76,9 @@ exactly how far, and what stays forbidden.
 
 | What | Where | Public? |
 |---|---|---|
-| Pipeline config: the expected machine (hostname), the install folder, the expected time zone | `~/.config/shepherdr-tools/sync.json`, written once by the person's Assistant | No |
-| State: phase, lease, baseline, candidate, quarantine, held record, issue cursor, rehearsals passed, pending merges, installs (each with its run and path), CI's verdict after each install of ours, the recovery point (the newest install CI passed) | `~/.local/state/shepherdr-tools/sync/state.json` (written atomically: temp file, then rename) | No |
-| Lock | `~/.local/state/shepherdr-tools/sync/lock` (`flock`) | No |
+| Pipeline config: the expected machine (hostname), the install folder, the expected time zone | `~/.config/shepherdr-fork/sync.json`, written once by the person's Assistant | No |
+| State: phase, lease, baseline, candidate, quarantine, held record, issue cursor, rehearsals passed, pending merges, installs (each with its run and path), CI's verdict after each install of ours, the recovery point (the newest install CI passed) | `~/.local/state/shepherdr-fork/sync/state.json` (written atomically: temp file, then rename) | No |
+| Lock | `~/.local/state/shepherdr-fork/sync/lock` (`flock`) | No |
 | Held and failed runs, for people | A `sync-blocked` or `pipeline` issue on dmalis/shepherdr, in sanitized words | Yes |
 | What was installed when | `ours-<version>-<n>` tags, pushed only after a healthy install | Yes |
 

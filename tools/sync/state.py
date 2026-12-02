@@ -1,6 +1,6 @@
 """The sync run's private record on the serving machine (docs/specs/sync-pipeline.md, "Where things live").
 
-- `state.json` in `~/.local/state/shepherdr-tools/sync/`, written atomically: a temp file beside it, fsynced, then
+- `state.json` in `~/.local/state/shepherdr-fork/sync/`, written atomically: a temp file beside it, fsynced, then
   renamed over it. A run that dies mid-write leaves the last whole state, never half of one.
 - One `flock` on the `lock` file beside it around every read and write (`locked()`), so two runs never interleave.
 - The lease: which run owns the pipeline. Another run's lease holds while `shepherdr-task show <its key> --json` says
@@ -8,7 +8,7 @@
 - The phase, written before each step acts, so a run that dies is resumed there, never repeated blindly.
 - The held records, one per blocker, and the quarantine.
 
-The pipeline config (`~/.config/shepherdr-tools/sync.json`, written once by the person's Assistant) holds facts about
+The pipeline config (`~/.config/shepherdr-fork/sync.json`, written once by the person's Assistant) holds facts about
 the machine: `hostname`, `install_folder`, `time_zone`. Neither file ever goes in the repo.
 
 Every path hangs off one root, the home unless `--root` names a scratch one (the rehearsal and tests)."""

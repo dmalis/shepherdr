@@ -49,7 +49,7 @@ class Problems(unittest.TestCase):
             ("see /Users/someone/dev", "a home path"),
             ("C:\\Users\\someone\\x", "a home path"),
             ("installed from ~/development/projects/shepherdr", "a ~/ path"),
-            ("(~/.config/shepherdr-tools/sync.json)", "a ~/ path"),
+            ("(~/.config/shepherdr-fork/sync.json)", "a ~/ path"),
             ("ask me at someone@example.com", "an email address"),
             ("served on box.tail1234.ts.net", "a network host name"),
             ("reachable as box.local", "a network host name"),

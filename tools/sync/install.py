@@ -38,7 +38,7 @@ HOLD_PATCH_TEST = "test_hold_patch.py"          # the hold patch's test, named i
 # shepherdr-task's base.sync_held never clears it; only `shepherdr doctor` without HOLD_VAR lets go of it.
 HOLD_LINE = "held by the fork's sync until its health check passes: run shepherdr doctor"
 HOLD_VAR = "SHEPHERDR_KEEP_SYNC_HOLD"            # on the update only: the hold patch keeps the installer off the hold
-PIPELINE_CODE = ("tools",)                        # what a rehearsal covers (the scripts and tools/sync)
+PIPELINE_CODE = ("tools", "tools/sync")        # what a rehearsal covers
 UNKNOWN_AFTER_S = 40 * 60                         # an update still running this long after it began: unknown
 LATE = (f"it may not have been asked for, and its state can't be read {UNKNOWN_AFTER_S // 60} minutes after "
         "it was recorded; nothing was asked again")     # an unmarked ask past its time (never_sent, #739 review)

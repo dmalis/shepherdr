@@ -435,7 +435,7 @@ class Machine(Base):
     def test_config(self):
         with self.assertRaises(Refused) as e:
             state.config(self.p)
-        self.assertIn("~/.config/shepherdr-tools/sync.json", e.exception.why)
+        self.assertIn("~/.config/shepherdr-fork/sync.json", e.exception.why)
         os.makedirs(os.path.dirname(self.p.config))
         with open(self.p.config, "w") as f:
             json.dump({"hostname": "box"}, f)

@@ -36,7 +36,7 @@ class Scripted(walk.Walk):
 
     def call(self, argv, run_args=True):
         name = os.path.basename(argv[0])
-        step = argv[1] if name == "sync" else "found " + ("sweep" if argv[1].startswith("-") else argv[1])
+        step = argv[1] if name == "pipeline" else "found " + ("sweep" if argv[1].startswith("-") else argv[1])
         self.calls.append((step, argv[2:]))
         left = self.answers.get(step) or [dict(OK)]
         return dict(left.pop(0) if len(left) > 1 else left[0])
@@ -284,7 +284,7 @@ class Walk(unittest.TestCase):
         real = self.w.call
 
         def cut(argv, run_args=True):
-            if os.path.basename(argv[0]) == "sync" and argv[1] == "issues":
+            if os.path.basename(argv[0]) == "pipeline" and argv[1] == "issues":
                 raise Cut()
             return real(argv, run_args)
         self.w.call = cut

@@ -1,6 +1,5 @@
-"""AGENTS.md loads in every Claude Code session in this repo: CLAUDE.md (upstream's) imports AGENTS.md, and AGENTS.md's
-fork paragraph imports AGENTS.md with a bare `@AGENTS.md`. A sync that drops either import fails here. AGENTS.md imports
-nothing itself, so the import pulls in only it, and the plain link stays for agents that read AGENTS.md as text."""
+"""AGENTS.md loads in every Claude Code session in this repo: CLAUDE.md imports it with a bare `@AGENTS.md` (#859: it is
+the one instructions file, FORK.md's rules are in it). AGENTS.md imports nothing itself, so nothing else is pulled in."""
 import os
 import re
 import sys
@@ -27,15 +26,11 @@ class RulesLoaded(unittest.TestCase):
     def test_claude_md_imports_agents_md(self):
         self.assertIn("AGENTS.md", imports("CLAUDE.md")[0])
 
-    def test_agents_md_imports_fork_md_in_its_fork_paragraph(self):
-        found, text = imports("AGENTS.md")
-        self.assertIn("AGENTS.md", found)
-        fork_paragraph = text.split("\n\n")[1]
-        self.assertIn("@AGENTS.md", fork_paragraph)
-        self.assertIn("[AGENTS.md](AGENTS.md)", fork_paragraph)   # the link, for Codex and the rest
-
-    def test_fork_md_imports_nothing(self):
+    def test_agents_md_imports_nothing(self):
         self.assertEqual(imports("AGENTS.md")[0], [])
+
+    def test_there_is_no_second_instructions_file(self):
+        self.assertFalse(os.path.exists(os.path.join(ROOT, "FORK.md")), "FORK.md's rules are in AGENTS.md")
 
 
 if __name__ == "__main__":

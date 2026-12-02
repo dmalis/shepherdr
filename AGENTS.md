@@ -340,7 +340,7 @@ A task is done when the next change in its area is no harder than this one was, 
   something belongs elsewhere, tell the reporter where to report it.
 - From SHEP-238: headless Chrome with flags shepherdr-browser ignores (e.g. --autoplay-policy=no-user-gesture-required, fake mic): run ~/.agent-browser/browsers/chrome-*/chrome --headless=new --use-mock-keychain --password-store=basic --user-data-dir=<scratch> --screenshot/--dump-dom directly.
 - From SHEP-240: a second visible browser page on the dev VM: run ~/.agent-browser/browsers/chrome-*/chrome --headless=new --use-mock-keychain --password-store=basic --remote-debugging-port=<p> <url> in the background and screenshot over CDP (Page.captureScreenshot); shepherdr-browser's --headers don't reach WebSockets.
-- From SHEP-258: Codex's model list comes from its own catalog: npm i --prefix <scratch> @openai/codex@<ver> and run its codex debug models to see a newer CLI's models and service_tiers without touching the installed one.
+- From SHEP-258: Codex's model list comes from its own catalog: `npm i --prefix <scratch> @openai/codex@<ver>` and run its `codex debug models` to see a newer CLI's models and service_tiers without touching the installed one.
 - From SHEP-259: Python's zipimport reopens a zipapp by path on every import: test a swap by starting the zipapp, replacing its file, then importing (test/test_zipapp_swap.py).
 - From SHEP-263, changed by SHEP-292: a real service on a throwaway core keeps the real HOME and names its session with SHEPHERDR_SESSION (see Trying a change); without it the service attaches to Shepherdr's REAL session.
 
