@@ -258,10 +258,13 @@ places themselves stay in `layout.py`.
 - **One record of what Insiders runs:** its `installed.json` (the healthy release it names). The pipeline reads it at
   `baseline` and again at rollback: a run's installer may finish an earlier release itself (`recover`), and the
   rollback then goes back to that release, not to "nothing". A release Insiders' own installer marked healthy, other
-  than the pipeline's baseline, is taken and said when the baseline is the empty first one or a recorded install
-  run of Insiders made it (its `installs`, quarantined candidates or latest `install`): Insiders can mark a release
-  healthy before the pipeline saves it. Any other is held with what was found ("Insiders runs <title>, which no
-  recorded install run made"), never guessed to be a hand install.
+  than the pipeline's baseline, is taken and said only when a recorded install run of Insiders activated it and
+  passed doctor on it (its `installs`, or its latest `install` with health passed), and neither the quarantine nor
+  the broken record says it failed, even after broken is cleared: Insiders can mark a release healthy at its
+  activation, before doctor fails. Any other is held with what was found ("Insiders still runs <title>, which failed
+  at <step> and is quarantined"; "… which no recorded install run activated and passed doctor"), never guessed to be
+  a hand install. A rollback refused before anything switched takes the failed candidate out of Insiders' record as
+  healthy (its `healthy` and the release's mark; `failed` names it).
   "Nothing to go back to" only when no release was ever healthy. The person's words name the merged task, never a
   commit: "Rolled back: the install of <title> failed at <step>. Insiders still runs: <title>."
 - **Its scheduler follows `current`:** it is started as, and re-execs into, the release's `shepherdr-task` by its

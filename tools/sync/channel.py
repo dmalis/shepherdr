@@ -19,10 +19,12 @@ here, each piece called from the one place in install.py that does Stable's:
   release itself, which is then the baseline. Only when no release was ever healthy is there nothing to go back to:
   rollback quarantines the candidate and leaves the channel as its installer left it.
 - **The record:** the channel's `installed.json` is the one record of what it runs. A healthy release its own installer
-  marked, other than the stored baseline, is taken (adopted, and said) when the stored one is the empty first
-  baseline or one of the channel's recorded install runs made it (made_by_a_run); else held, saying what was found
-  ("Insiders runs <title>, which no recorded install run made"), never a guess that it was installed by hand.
+  marked, other than the stored baseline, is taken (adopted, and said) only when a recorded install run of the
+  channel activated it and passed doctor on it, and neither the quarantine nor the broken record says it failed
+  (passed_by_a_run); else held, saying what was found (held_words), never a guess that it was installed by hand. A
+  rollback refused before anything switched takes the failed candidate out of the record as healthy (unmark).
 - **The words:** the merged tasks' titles, never a commit ("Insiders still runs: <title>")."""
+import json
 import os
 import shutil
 import sys
@@ -144,22 +146,62 @@ def title(s, sha):
     return subject(s.folder, sha) if sha and os.path.isdir(s.folder) else None
 
 
-def made_by_a_run(st, seen):
-    """Whether one of this channel's recorded install runs installed the release read_baseline saw: the pipeline's
-    installs that passed, its quarantined candidates (a run's install its installer finished later: recover) and the
-    latest install it started (a run that stopped after the activation, before its baseline was saved)."""
-    sha = seen.get("sha")
-    made = [i.get("sha") for i in (st.get("installs") or []) + (st.get("quarantine") or []) + [st.get("install") or {}]]
-    return bool(sha) and sha in made
+def failed_at(st, sha):
+    """The step a release failed at, when the quarantine or the broken record names it (both stay after the person
+    clears broken), else None."""
+    q = state.quarantined(st, sha) if sha else None
+    if q:
+        return q.get("step") or "an earlier step"
+    ins, rb = st.get("install") or {}, st.get("rollback") or {}
+    if sha and ins.get("sha") == sha and (ins.get("broken") or rb.get("failed")):
+        return ins.get("failed") or rb.get("failed")
+    return None
 
 
-def unmade_words(s, seen):
-    """Why the baseline step holds a channel whose own record names a healthy release that no recorded install run
-    made: what was found, never a guess at who installed it."""
+def passed_by_a_run(st, seen):
+    """Whether a recorded install run of this channel activated the release read_baseline saw and passed doctor on it
+    (the pipeline's installs, or its latest install with health passed), and nothing since says it failed: the only
+    release the baseline step takes (the Assistant's audit on #848)."""
+    sha, ins = seen.get("sha"), st.get("install") or {}
+    ran = sha in [i.get("sha") for i in st.get("installs") or []] or (ins.get("sha") == sha and ins.get("passed"))
+    return bool(sha) and ran and not failed_at(st, sha)
+
+
+def held_words(s, st, seen):
+    """Why the baseline step holds a channel, from what was found, never a guess at who installed it: the release it
+    runs failed (its record named it healthy anyway), or no recorded run passed doctor on it; None: no healthy
+    release is seen and the latest install didn't fail (install.mismatch's words)."""
+    ins = st.get("install") or {}
+    sha = seen.get("sha") or (None if seen.get("release") else ins.get("sha"))
+    step = failed_at(st, sha)
     rid = seen.get("release")
-    what = title(s, seen.get("sha")) or (f"the release {rid}" if rid else "a healthy release")
-    return (f"{s.p.channel.capitalize()} runs {what}, which no recorded install run made, not the recorded baseline: "
-            "held until it is settled")
+    what = title(s, sha) or (f"the release {rid}" if rid else MERGED)
+    if step:
+        return (f"{s.p.channel.capitalize()} still runs {what}, which failed at {step} and is quarantined: held until it "
+                "is settled, never taken as the baseline")
+    if seen.get("sha") or rid:
+        return (f"{s.p.channel.capitalize()} runs {what}, which no recorded install run activated and passed doctor, "
+                "not the recorded baseline: held until it is settled")
+    return None
+
+
+def unmark(s, sha):
+    """A rollback refused before anything switched leaves `current` on the candidate that failed: its record stops
+    naming it healthy (the record's `healthy` and the release's mark), so nothing reads it as a healthy release."""
+    from .install import record
+    rid = sha[:12]
+    try:
+        os.remove(os.path.join(s.p.croot, "releases", rid, HEALTHY))
+    except OSError:
+        pass
+    rec = record(s) or {}
+    if rec.get("healthy") == rid:
+        rec.pop("healthy")
+        tmp = s.record + f".tmp-{os.getpid()}"
+        with open(tmp, "w") as f:
+            json.dump(dict(rec, failed=rid), f, indent=1, sort_keys=True)
+            f.write("\n")
+        os.replace(tmp, s.record)
 
 
 def adopted_words(s, seen):

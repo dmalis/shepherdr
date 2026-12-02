@@ -1068,20 +1068,22 @@ def baseline(p, run_key, folder, capture=False, live=True, hostname=None, adopt=
     # `.get` on both sides: a channel with no healthy release has a baseline of no sha and no version (a failed first
     # install records it, and the next run sees the same), which is one baseline, not a missing key.
     if identity(have) != identity(seen):
-        if s.channel and (seen.get("sha") or seen.get("release")):
+        if s.channel:
             # the channel's own record is the one record (the Assistant's calls on #848): a release its installer
-            # marked healthy is taken, and said, when the recorded baseline is the empty first one or one of this
-            # channel's recorded install runs made it (Insiders can mark it before the pipeline saves its baseline);
-            # else held, saying what was found, never a guess that someone installed it by hand
+            # marked healthy is taken, and said, only when a recorded install run of this channel activated it and
+            # passed doctor on it, and neither the quarantine nor the broken record says it failed (Insiders can mark
+            # it before the pipeline saves its baseline); else held, saying what was found, never a guess that
+            # someone installed it by hand
             with state.locked(p) as st:
                 state.owns_lease(st, run_key, folder)
-                first = not have.get("sha") and not have.get("release")
-                take = channel.own_healthy(s, seen) and (first or channel.made_by_a_run(st, seen))
+                take = channel.own_healthy(s, seen) and channel.passed_by_a_run(st, seen)
                 if take:
                     st["baseline"] = dict(seen, captured=state.stamp(), adopted=True)
+                why = None if take else channel.held_words(s, st, seen)
             if take:
                 return {"baseline": seen, "captured": False, "adopted": True, "says": channel.adopted_words(s, seen)}
-            raise Refused(channel.unmade_words(s, seen), outcome="held", kind="pipeline", gate="baseline", seen=seen)
+            if why:
+                raise Refused(why, outcome="held", kind="pipeline", gate="baseline", seen=seen)
         raise Refused(mismatch(have, seen), outcome="held", kind="pipeline", gate="baseline", seen=seen)
     return {"baseline": seen, "captured": False}
 
@@ -1670,6 +1672,8 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
                               outcome="stop")
         why = rollback_checks(s, run_key, folder, cand, base_sha, env)
         if why:
+            if s.channel and cand:
+                channel.unmark(s, cand)     # nothing switched: `current` stays on the candidate that failed
             broken(p, cand, base_sha, f"rollback refused: {why}")
             raise Refused(f"the rollback can't start: {why}; nothing moved", outcome="broken")
         with state.locked(p) as st:

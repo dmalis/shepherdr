@@ -45,10 +45,11 @@ commands it prints. Stable stays on its install tag and is never updated by a ru
   earlier release itself goes back to that one, and says "Insiders still runs: <its title>". Only when no release was
   ever healthy is there nothing to go back to: the candidate is quarantined and the next merge installs again.
 - `baseline`: Insiders' own record is the one record of what it runs. A release its installer marked healthy, other than
-  the recorded baseline, is taken (`adopted`, with `says`) when the recorded one is the empty first baseline or a
-  recorded install run of Insiders made it (Insiders can mark it before the pipeline saves its baseline). Otherwise
-  `held`, saying "Insiders runs <title>, which no recorded install run made": find out where it came from before
-  adopting it.
+  the recorded baseline, is taken (`adopted`, with `says`) only when a recorded install run of Insiders activated it
+  and passed doctor on it, and it isn't quarantined or in the broken record (Insiders can mark it before the pipeline
+  saves its baseline). Otherwise `held`, saying what was found: "Insiders still runs <title>, which failed at <step>
+  and is quarantined", or "Insiders runs <title>, which no recorded install run activated and passed doctor". Find
+  out where it came from before adopting it.
 - Its scheduler runs through `current` and moves to a new release by itself; the activation's `scheduler --ensure`
   replaces one an older release started by its own path. Never restart it by hand.
 - Its tags are `insiders-<version>-<n>`, counted among Insiders' own: a run never takes a number from Stable's

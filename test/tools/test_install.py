@@ -2504,10 +2504,10 @@ class ChannelInstall(unittest.TestCase):
         self.assertEqual((out["ok"], out["baseline"]["sha"], out["captured"]), (True, None, False), out)
         self.assertEqual(state.load(self.p)["baseline"], recorded, "a pass changes nothing recorded")
 
-    def test_the_first_baseline_meeting_a_release_its_installer_marked_healthy_adopts_it(self):
+    def test_the_first_baseline_meeting_a_release_only_its_installer_marked_healthy_holds(self):
         """The recorded first baseline (no healthy release) against a release Insiders' own installer marked healthy
-        (its record names the channel's checkout): Insiders' record is the one record of what is installed, so the
-        step takes it as the baseline and says so (the Assistant's call on #848)."""
+        that no recorded run passed doctor on (its health never ran): held, saying so, never adopted (the Assistant's
+        audit on #848: only a release a recorded run activated and passed doctor is taken)."""
         self.plan("ok")
         install.baseline(self.p, self.RUN, self.space, live=False)
         self.settled(self.B)
@@ -2515,31 +2515,68 @@ class ChannelInstall(unittest.TestCase):
         with state.locked(self.p) as st:
             st["phase"] = "settled"
         out = self.pipeline("baseline")
+        self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
+        self.assertIn("which no recorded install run activated and passed doctor", out["why"])
+        self.assertNoHash(out["why"])
+        self.assertIsNone(state.load(self.p)["baseline"]["sha"], "nothing adopted")
+
+    def test_a_recorded_baseline_meeting_a_release_a_run_passed_doctor_on_adopts_it(self):
+        """A stored healthy baseline (C), and Insiders' record back on B, which a recorded install run of this channel
+        activated and passed doctor on (its installs): Insiders' record is what it runs, so B is adopted and said."""
+        self.plan("ok", "ok")
+        self.go(self.B)
+        self.go(self.C)
+        self.assertEqual(state.load(self.p)["baseline"]["sha"], self.C)
+        with open(os.path.join(self.croot, "installed.json")) as f:
+            rec = json.load(f)
+        with open(os.path.join(self.croot, "installed.json"), "w") as f:
+            json.dump(dict(rec, healthy=self.B[:12]), f)
+        out = self.pipeline("baseline")
         self.assertEqual((out["ok"], out["baseline"]["sha"], out.get("adopted")), (True, self.B, True), out)
-        self.assertIn("v3.2.31", out["says"])
+        self.assertIn("Taken as the baseline", out["says"])
         self.assertNoHash(out["says"])
         self.assertEqual(state.load(self.p)["baseline"]["sha"], self.B)
         self.assertEqual(self.pipeline("baseline")["ok"], True, "then it is the baseline")
 
-    def test_a_recorded_baseline_meeting_a_release_an_install_run_made_adopts_it(self):
-        """A stored healthy baseline (B), and Insiders' record naming C healthy because a run's install of C passed its
-        activation before the pipeline saved C as its baseline (the run stopped there). An install run of this channel
-        recorded C: Insiders' record is what it runs, so C is adopted and said (the Assistant's call on #848)."""
+    def test_a_release_that_failed_doctor_behind_a_refused_rollback_is_held_never_adopted(self):
+        """The Assistant's audit (a Codex check of 62ddc86): C passes its activation, doctor fails, the rollback is
+        refused before anything switches (broken), the person clears broken. Insiders' record no longer names C
+        healthy, and the next run holds, saying C failed, never adopting it."""
         self.plan("ok")
         self.go(self.B)
-        self.plan("ok", "ok")
+        self.plan("ok", "ok", doctor_fails=True)
         install.baseline(self.p, self.RUN, self.space, live=False)
         self.settled(self.C)
-        install.install(self.p, self.RUN, self.space, self.wt, self.C, live=False)      # healthy, health never ran
-        self.assertEqual(state.load(self.p)["baseline"]["sha"], self.B, "the pipeline never saved C")
+        install.install(self.p, self.RUN, self.space, self.wt, self.C, live=False)
+        with open(os.path.join(self.croot, "installed.json")) as f:
+            self.assertEqual(json.load(f).get("healthy"), self.C[:12], "C passed its activation")
+        got = self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.C, live=False, tag=False)
+        self.assertEqual(got.get("outcome"), "rollback", got)
+        open(os.path.join(self.croot, "source", "stray.txt"), "w").write("x\n")     # the rollback's checks refuse
+        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual(back.get("outcome"), "broken", back)
+        with open(os.path.join(self.croot, "installed.json")) as f:
+            self.assertNotEqual(json.load(f).get("healthy"), self.C[:12], "Insiders' record stops naming C healthy")
+        self.assertFalse(os.path.exists(os.path.join(self.croot, "releases", self.C[:12], ".healthy")))
+        os.remove(os.path.join(self.croot, "source", "stray.txt"))
         with state.locked(self.p) as st:
-            st["phase"] = "settled"
+            state.clear_broken(st, env={})
+            state.take_lease(st, self.RUN, self.space, owner=lambda *a: "done")
         out = self.pipeline("baseline")
-        self.assertEqual((out["ok"], out["baseline"]["sha"], out.get("adopted")), (True, self.C, True), out)
-        self.assertIn("Taken as the baseline", out["says"])
-        self.assertNoHash(out["says"])
-        self.assertEqual(state.load(self.p)["baseline"]["sha"], self.C)
-        self.assertEqual(self.pipeline("baseline")["ok"], True, "then it is the baseline")
+        self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
+        self.assertIn("failed at", out["why"])
+        self.assertNotIn("by hand", out["why"])
+        self.assertNoHash(out["why"])
+        self.assertEqual(state.load(self.p)["baseline"]["sha"], self.B, "never adopted")
+        with open(os.path.join(self.croot, "installed.json")) as f:     # even were its record to name C again
+            rec = json.load(f)
+        with open(os.path.join(self.croot, "installed.json"), "w") as f:
+            json.dump(dict(rec, healthy=self.C[:12]), f)
+        open(os.path.join(self.croot, "releases", self.C[:12], ".healthy"), "w").write("1\n")
+        out = self.pipeline("baseline")
+        self.assertEqual((out["ok"], out["outcome"]), (False, "held"), out)
+        self.assertIn("failed at", out["why"])
+        self.assertEqual(state.load(self.p)["baseline"]["sha"], self.B, "never adopted")
 
     def test_a_recorded_baseline_meeting_a_release_no_install_run_made_holds_saying_what_was_found(self):
         """A stored healthy baseline (B) and Insiders' record naming C healthy, which no recorded install run of this
@@ -2558,7 +2595,7 @@ class ChannelInstall(unittest.TestCase):
         out = self.pipeline("baseline")
         self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
         self.assertIn("Insiders runs ", out["why"])
-        self.assertIn("which no recorded install run made", out["why"])
+        self.assertIn("which no recorded install run activated and passed doctor", out["why"])
         self.assertNotIn("by hand", out["why"])
         self.assertNoHash(out["why"])
         self.assertEqual(state.load(self.p)["baseline"]["sha"], self.B, "nothing adopted")
@@ -2575,7 +2612,7 @@ class ChannelInstall(unittest.TestCase):
             json.dump({"healthy": "0123456789ab", "channel": "insiders"}, f)
         out = self.pipeline("baseline")
         self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
-        self.assertIn("which no recorded install run made", out["why"])
+        self.assertIn("which no recorded install run activated and passed doctor", out["why"])
         self.assertNotIn("by hand", out["why"])
         self.assertIn("0123456789ab", out["why"], "a release the checkout has no commit for: only its id names it")
 
