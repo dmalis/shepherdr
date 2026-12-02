@@ -722,22 +722,60 @@ class ATestsCoreNeverTakesALiveName(unittest.TestCase):
             os.chmod(os.path.join(d, name), 0o755)
         return d
 
-    def test_a_core_left_in_the_runs_runtime_folder_is_stopped_before_the_folder_goes(self):
+    def end_a_run_with_a_core_left(self, nested, macos=False):
+        """end_run on a run whose runtime folder is inside its own folder (the fallback) or beside it, with a core a
+        test left in it and another elsewhere. macos: /proc looks absent and `ps -E` answers, as on a Mac."""
         import tempfile
-        run = tempfile.mkdtemp(dir=os.environ["TMPDIR"])      # stands for a run's folder, its runtime folder inside it
+        from types import SimpleNamespace
+        import throwaway
+        run = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
         shared = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
-        self.addCleanup(shutil.rmtree, run, True)
-        self.addCleanup(shutil.rmtree, shared, True)
-        mine = os.path.join(run, "rt")
-        os.mkdir(mine)
+        beside = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        for d in (run, shared, beside):
+            self.addCleanup(shutil.rmtree, d, True)
+        mine = os.path.join(run, "rt") if nested else beside
+        if nested:
+            os.mkdir(mine)
         left = self.fake_core("th123x1", runtime=mine)
         elsewhere = self.fake_core("th123x1", runtime=os.environ["XDG_RUNTIME_DIR"])
-        with contextlib.redirect_stderr(io.StringIO()) as said:
-            home_guard.end_run(run, shared, set(), os.getpid(), runtime=mine)
+        patches = []
+        if macos:
+            real_isdir = os.path.isdir
+            ps = f"{left.pid} herdr-core HC_SESSION=th123x1 XDG_RUNTIME_DIR={mine}\n{elsewhere.pid} herdr-core XDG_RUNTIME_DIR=/elsewhere\n"
+            patches = [mock.patch.object(throwaway.os.path, "isdir", lambda p: False if p == "/proc/self" else real_isdir(p)),
+                       mock.patch.object(throwaway.subprocess, "run", return_value=SimpleNamespace(stdout=ps))]
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            with contextlib.redirect_stderr(io.StringIO()) as said:
+                home_guard.end_run(run, shared, set(), os.getpid(), runtime=mine)
         self.assertIsNotNone(left.wait(timeout=10))
         self.assertIsNone(elsewhere.poll())
         self.assertFalse(os.path.exists(run))
-        self.assertIn(str(left.pid), said.getvalue())
+        self.assertFalse(os.path.exists(mine))
+        self.assertRegex(said.getvalue(), rf"\(pid [0-9, ]*\b{left.pid}\b")
+        self.assertIn("stopped at the run's end", said.getvalue())
+
+    def test_a_core_left_in_the_runs_runtime_folder_is_stopped_before_the_folder_goes(self):
+        for nested in (True, False):
+            with self.subTest(nested=nested):
+                self.end_a_run_with_a_core_left(nested)
+
+    def test_the_same_on_a_mac_where_ps_finds_the_core(self):
+        for nested in (True, False):
+            with self.subTest(nested=nested):
+                self.end_a_run_with_a_core_left(nested, macos=True)
+
+    def test_a_core_that_will_not_stop_is_named(self):
+        import tempfile
+        import throwaway
+        d = tempfile.mkdtemp(dir=os.environ["TMPDIR"])
+        self.addCleanup(shutil.rmtree, d, True)
+        with mock.patch.object(throwaway, "with_env", return_value={4242: ["herdr-core"]}), \
+                mock.patch.object(home_guard, "stop_cores", return_value=[4242]), \
+                contextlib.redirect_stderr(io.StringIO()) as said:
+            home_guard.end_run(d, d, set(), os.getpid(), runtime=d)
+        self.assertIn("could not be stopped: pid 4242", said.getvalue())
 
     def test_a_killed_runs_runtime_folder_goes_with_the_next_run_but_a_live_ones_stays(self):
         import tempfile

@@ -248,25 +248,29 @@ def leaked_cores(before):
 
 def stop_run_cores(runtime):
     """At the run's end: the herdr-core processes still running with this run's own runtime folder (a core a test
-    started and didn't stop, and its holder) are stopped before the folder goes. -> their pids."""
+    started and didn't stop, and its holder) are stopped before the folder goes. -> (their pids, those still running)."""
     import throwaway   # its process lookup (/proc, or ps -E on macOS), the one the throwaway services end by
     found = [{"pid": p} for p in sorted(throwaway.with_env(f"XDG_RUNTIME_DIR={runtime}".encode()))]
-    stop_cores(found)
-    return [c["pid"] for c in found]
+    left = stop_cores(found)
+    return [c["pid"] for c in found], left
 
 
-def _alive(pid):
+def _gone(pid):
+    """Not running any more. A child of this process that has ended is reaped first: kill(pid, 0) still succeeds for
+    a zombie."""
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:
+            return True
+    except ChildProcessError:
+        pass   # not our child
     except OSError:
-        return True
-    return True
+        pass
+    return not _alive(pid)
 
 
 def stop_cores(found):
-    """Ends what leaked_cores found: this test's own, by pid (SIGTERM, then SIGKILL), never anything else."""
+    """Ends what leaked_cores found: this test's own, by pid (SIGTERM, then SIGKILL), never anything else.
+    -> the pids still running afterwards."""
     for sig in (signal.SIGTERM, signal.SIGKILL):
         for c in found:
             try:
@@ -274,9 +278,10 @@ def stop_cores(found):
             except OSError:
                 pass
         for _ in range(40):
-            if not any(_alive(c["pid"]) for c in found):
-                return
+            if all(_gone(c["pid"]) for c in found):
+                return []
             time.sleep(0.05)
+    return [c["pid"] for c in found if not _gone(c["pid"])]
 
 
 def _guarded_run(run):
@@ -440,10 +445,11 @@ def end_run(run, shared, before, pid, exit=os._exit, shared_with=False, runtime=
     if os.getpid() != pid:
         return None
     if runtime:   # the run's runtime folder (short_runtime): its cores are stopped before either folder goes
-        stopped = stop_run_cores(runtime)
+        stopped, left = stop_run_cores(runtime)
         if stopped:
             sys.stderr.write(f"\nA test left herdr-core running in the run's runtime folder (pid {', '.join(map(str, stopped))}): "
-                             "stopped at the run's end. Stop what a test starts when it ends (test/home_guard.py).\n")
+                             f"{'it could not be stopped: pid ' + ', '.join(map(str, left)) if left else 'stopped at the run' + chr(39) + 's end'}. "
+                             "Stop what a test starts when it ends (test/home_guard.py).\n")
             sys.stderr.flush()
     shutil.rmtree(run, ignore_errors=True)
     if runtime:
