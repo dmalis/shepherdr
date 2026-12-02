@@ -9,7 +9,8 @@ function blank(text, ranges) {
   let out = "", at = 0;
   for (const [pos, end] of [...ranges].sort((a, b) => a[0] - b[0])) {
     if (pos < at) continue;
-    out += text.slice(at, pos) + text.slice(pos, end).replace(/[^\n]/g, " ");
+    // blank everything but the line breaks of every kind (\n, \r, U+2028, U+2029), so a line count stays true
+    out += text.slice(at, pos) + text.slice(pos, end).replace(/[^\n\r\u2028\u2029]/g, " ");
     at = end;
   }
   return out + text.slice(at);

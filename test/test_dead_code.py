@@ -123,6 +123,16 @@ class Finds(unittest.TestCase):
             self.assertNotIn("reallyUnused", got[name], text)
             self.assertNotIn("see", got[name], text)
 
+    def test_a_comment_keeps_its_line_breaks_of_every_kind(self):
+        d = tempfile.mkdtemp(prefix="shep-strip-")
+        try:
+            with open(os.path.join(d, "a.ts"), "w", newline="", encoding="utf-8") as f:
+                f.write("/* a\r b\u2028 c\u2029 d\n e */const x = 1\n")
+            got = dc.without_comments(d, ["a.ts"])["a.ts"]
+        finally:
+            shutil.rmtree(d, True)
+        self.assertEqual(got, "    \r  \u2028  \u2029  \n     const x = 1\n")
+
     def test_a_broken_import_is_not_counted_as_unused_code(self):
         _, lines = report({**WEB, "web/src/main.tsx": "import './missing.ts'\n"}, "--js")
         self.assertEqual([x for x in lines if "missing" in x], [])
