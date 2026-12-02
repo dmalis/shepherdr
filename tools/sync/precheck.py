@@ -48,8 +48,9 @@ def found_due(p, repo):
     return n if isinstance(n, int) and not isinstance(n, bool) else None
 
 
-def check(p, repo, owner=state.task_state, glance=merged.ci_glance, due=found_due):
+def check(p, repo, owner=None, glance=merged.ci_glance, due=found_due):
     """(exit code, lines) for the schedule's check."""
+    owner = owner or state.owner_for(p)
     with state.locked(p) as st:
         baseline = (st.get("baseline") or {}).get("sha")
         phase = st.get("phase")

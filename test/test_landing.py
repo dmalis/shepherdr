@@ -1447,8 +1447,17 @@ class AskedOnce(Base):
         self.side("docs/specs/last-mile.md", "the spec says it")
         self.assertIsNone(self.ready(), "a specs document: the answer holds")
         self.assertTrue(landing.side_file("docs/specs/last-mile.md"))
+        self.assertFalse(landing.side_file("docs/specs/build.py"), "code in docs/specs is product code, asked again")
         self.assertFalse(landing.side_file("service/specs/build.py"), "a specs folder's code is product code")
+        self.assertTrue(landing.side_file("docs/develop.md"), "the other documents under docs stay docs")
         self.assertFalse(landing.side_file("templates/worker.md"), "a document in another folder can be product (a prompt)")
+
+    def test_code_in_the_specs_folder_asks_again(self):
+        # the layout move's last fix hid it: before, fork/specs/build.py was product code, and docs/specs/build.py is too
+        self.must_fix_used()
+        self.decide("merge")
+        self.side("docs/specs/build.py", "the build script")
+        self.assertIn("so Shepherdr decides", self.ready(), "code in docs/specs: product code changed, asked again")
 
     def test_an_open_request_carries_over_a_tests_only_commit(self):
         a = self.must_fix_used()

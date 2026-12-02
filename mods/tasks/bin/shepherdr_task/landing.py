@@ -714,18 +714,20 @@ DOC_EXT = (".md", ".mdx", ".rst", ".adoc")
 
 
 def side_file(path):
-    """A path that is tests or docs, never product code: in a test or docs folder, a test file by its name, a
-    document in a specs folder, or a document at the repo's root. Anything else counts as product code (asked
-    again)."""
+    """A path that is tests or docs, never product code: in a test folder, a test file by its name, a document in a
+    specs folder (docs/specs/*.md), anything else in a docs folder, or a document at the repo's root. Code in a specs
+    folder, docs/specs/build.py too, counts as product code (asked again)."""
     parts = [p for p in str(path or "").split("/") if p]
     if not parts:
         return False
     name, dirs = parts[-1], parts[:-1]
-    if any(p in TEST_DIRS for p in dirs) or any(p in DOC_DIRS for p in dirs):
+    document = name.lower().endswith(DOC_EXT)
+    if any(p in TEST_DIRS for p in dirs) or re.match(r"test_.+\.py$", name) or re.search(r"_test\.\w+$", name) \
+            or re.search(r"\.(test|spec)\.\w+$", name):
         return True
-    if re.match(r"test_.+\.py$", name) or re.search(r"_test\.\w+$", name) or re.search(r"\.(test|spec)\.\w+$", name):
-        return True
-    return name.lower().endswith(DOC_EXT) and (not dirs or any(p in SPEC_DIRS for p in dirs))
+    if any(p in SPEC_DIRS for p in dirs):
+        return document
+    return any(p in DOC_DIRS for p in dirs) or (document and not dirs)
 
 
 def product_blobs(t, commit):

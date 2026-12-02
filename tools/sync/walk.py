@@ -362,18 +362,22 @@ class Walk:
         except Exception:  # noqa: BLE001  (a title is a nicety)
             return "a merged task"
 
+    def space_tasks(self):
+        """This space's stored tasks, from Stable's task list file opened read only (state.stable_list, the one
+        reader): `shepherdr-task list` saves session notes into the list it reads, and an Insiders run must never write
+        to Stable's store. No list, or one that can't be read: []."""
+        try:
+            _main, data, _slug = state.stable_list(self.folder, home=self.root, env=self.env)
+        except Exception:  # noqa: BLE001  (shepherdr_task's Fail among them: the words then name the titles)
+            return []
+        return [t for t in data.get("tasks") or [] if isinstance(t, dict)]
+
     def summaries(self):
         """{pull request number: the merged task's ready summary}, from this space's task list (read only)."""
         if self.tasks is not None:
             return self.tasks
-        try:
-            r = subprocess.run([names.task(), "list", "--json", "--folder", self.folder], capture_output=True,
-                               text=True, timeout=60, env=self.env)
-            data = json.loads(r.stdout) if r.returncode == 0 else {}
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            data = {}
         out = {}
-        for t in (data.get("tasks") if isinstance(data, dict) else None) or []:
+        for t in self.space_tasks():
             n = (t.get("pr") or {}).get("number") if isinstance(t.get("pr"), dict) else None
             if isinstance(n, int) and t.get("merged") and t.get("summary"):
                 out[n] = " ".join(str(t["summary"]).split())

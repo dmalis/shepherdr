@@ -300,8 +300,9 @@ A task is done when the next change in its area is no harder than this one was, 
   `SHEPHERDR_SESSION` (default `shepherdr`; `service/session.ts`, `shepherdr_task/base.py`), so set it to the throwaway
   name. Start that core from `env -i` or its agents inherit `CLAUDE_CODE_CHILD_SESSION` (no transcripts).
 - A real `shepherdr-task switch` test without touching people's tasks: `SHEPHERDR_SESSION=<name>`,
-  `SHEPHERDR_TASK_STORE=<tmp>`, a scratch git repo with `add --here` and `start --space <any>`; answer the trust prompt with
-  `hc keys <t> down enter`. Claude refuses a plain sleep, so give the brief a busy step.
+  `SHEPHERDR_TASK_STORE=<tmp>`, a scratch git repo with `add --here` and `start --space <any>`, made under the test
+  folder the agent's own configuration trusts beforehand (docs/specs/rebuild.md, "The runner (R)"); a trust prompt
+  that appears anyway stops the test, and no agent answers it. Claude refuses a plain sleep, so give the brief a busy step.
 
 ## Other machines
 
@@ -375,7 +376,9 @@ A task is done when the next change in its area is no harder than this one was, 
 
 - A throwaway service's API from curl: `Authorization: Bearer $(cat <SHEPHERDR_DATA>/token)` plus `x-shepherdr: 1`; GET /api/state shows the spaces list. Publish proof artifacts from the worktree (cwd), not from a scratch folder, or they land in the scratch folder's store. (from SHEP-296)
 
-- A send to a space by API on a throwaway service: POST /api/action `{type:"send", chat:"p:<space id>", text, cid}` through `web/demo/live.ts`; a new space's Claude Assistant waits on "trust this folder" (`hc keys <t> down enter`). (from SHEP-297)
+- A send to a space by API on a throwaway service: POST /api/action `{type:"send", chat:"p:<space id>", text, cid}` through `web/demo/live.ts`; a new space's Claude Assistant must find its folder trusted beforehand in the agent's own configuration (a folder
+  under the trusted test folder, docs/specs/rebuild.md, "The runner (R)"); a trust prompt that appears stops the test,
+  and no agent answers it. (from SHEP-297)
 
 - shepherdr-browser's headless Chrome reports prefers-reduced-motion: reduce by default: run `shepherdr-browser set media dark` before checking animations, `set media dark reduced-motion` for the reduced case. (from SHEP-304)
 

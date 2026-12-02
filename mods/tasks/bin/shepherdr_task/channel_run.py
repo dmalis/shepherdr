@@ -72,7 +72,9 @@ def stable_list(folder, home=None, env=None):
     from .store import folder_store_path, locate, project_id, read_list
     env = dict(os.environ if env is None else env)
     env.pop(layout.ROOT_VAR, None)
-    tasks = os.environ.get("SHEPHERDR_CHANNEL_STABLE_STORE") or layout.Where(home=home, env=env).path("tasks")
+    # the folder Stable's own code is told to keep its lists in (SHEPHERDR_TASK_STORE, as base.STORE reads it) is its store
+    tasks = (os.environ.get("SHEPHERDR_CHANNEL_STABLE_STORE") or env.get("SHEPHERDR_TASK_STORE")
+             or layout.Where(home=home, env=env).path("tasks"))
     loc = locate(folder)
     pid = project_id(loc["folder"]) if loc["kind"] == "repo" else None
     slug, p = folder_store_path(loc["folder"], tasks, pid)
