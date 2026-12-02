@@ -25,11 +25,10 @@ import time
 from . import layout
 from .base import Fail
 from . import channel_core
+from .self_update import finish, TIMEOUT_S
 
 ALLOW = "install-allow.json"
 OUTCOME = "install-outcome.json"
-TIMEOUT_S = 30 * 60
-TAIL_CHARS = 1200
 FINISHED = ("done",)   # a task's finished state in Stable's list
 SCHEDULER = "shepherdr-automations"   # scheduler.SCHEDULER, named here so this module imports no hc-calling code
 SYSTEMD_STOPPED = frozenset(("inactive", "failed"))     # systemd's unit states that mean stopped (`is-active`)
@@ -377,20 +376,7 @@ def install(root, src, log):
         out.write(f"$ {' '.join(argv)}\n".encode())
         out.flush()
         p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
-        try:
-            code = p.wait(timeout=TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait()
-            code = None
-    try:
-        with open(log, "rb") as f:
-            f.seek(max(0, os.path.getsize(log) - 4 * TAIL_CHARS))
-            text = f.read().decode(errors="replace")
-    except OSError:
-        text = ""
-    lines = [x.rstrip() for x in text.splitlines() if x.strip() and not x.startswith("$ ")]
-    return code, "\n".join(lines)[-TAIL_CHARS:]
+        return finish(p, log)
 
 
 def cmd_child(args):

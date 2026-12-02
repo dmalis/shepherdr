@@ -13,7 +13,7 @@ import shlex
 import subprocess
 import sys
 
-from .base import ENTRY, now, STORE
+from .base import ENTRY, log_tail, now, STORE
 
 TIMEOUT_S = 600          # a command still running after this is stopped, and counts as failed
 TAIL_CHARS = 600         # the end of its output kept on the task
@@ -81,14 +81,7 @@ def run_command(cmd, cwd, env, log):
             p.wait()
             code = None
             out.write(f"\nStopped: still running after {TIMEOUT_S // 60} min.\n".encode())
-    try:
-        with open(log, "rb") as f:
-            f.seek(max(0, os.path.getsize(log) - 4 * TAIL_CHARS))
-            text = f.read().decode(errors="replace")
-    except OSError:
-        text = ""
-    lines = [x.rstrip() for x in text.splitlines() if x.strip() and not x.startswith(("$ ", "Stopped: still running"))]
-    return code, "\n".join(lines)[-TAIL_CHARS:]
+    return code, log_tail(log, TAIL_CHARS, ("$ ", "Stopped: still running"))
 
 
 def cmd_after_accept(args):

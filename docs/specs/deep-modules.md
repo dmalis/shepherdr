@@ -1608,8 +1608,8 @@ a module should use instead of working it out by hand:
 **Not there, so not to wait for:** an alert or "needs attention" of herdr-core's own; compare-and-set on labels;
 anything about pull requests.
 
-**Follow-ups this found, outside this task:** the two copies of the document helper (`service/serve-from.ts:36-40`,
-`service/secrets-move.ts:49`) become one; one shared consumer of `hc events` for the engine.
+**Follow-ups this found, outside this task:** one shared consumer of `hc events` for the engine. (The two copies of
+the document helper are one now: `service/core-link.ts`'s `openCore`, which `serve-from.ts` and `secrets-move.ts` use.)
 
 ## Open issues and Feedback: the module each waits for
 

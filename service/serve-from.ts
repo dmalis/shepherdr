@@ -10,8 +10,7 @@
 //      host shares /shepherdr, the old one stops, the others read and write their shared data there;
 //   5. the new link, once the new host says it.
 // shepherdr web status [--json]: which machine serves it now and its link.
-import { SESSION } from "./session.ts";
-import { CoreClient } from "./hc/client.ts";
+import { openCore } from "./core-link.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as HC from "../core/host.js";
@@ -30,23 +29,7 @@ const [cmd, target] = args.filter((a) => !a.startsWith("--"));
 const say = (s: string) => { if (!json) console.log(s); };
 const fail = (s: string): never => { if (json) console.log(JSON.stringify({ ok: false, error: s })); else console.error(`shepherdr: ${s}`); process.exit(1); };
 
-const c = await CoreClient.endpoint({ binary: process.env.SHEPHERDR_HC || "hc", ...(SESSION ? { session: SESSION } : {}) }).catch((e) => fail(`herdr-core isn't answering here: ${(e as Error).message}`));
-const call = <T = any>(method: string, params: Record<string, unknown> = {}, timeout = 20_000) => c.call<T>(method, params, timeout);
-const at = (on: string | null) => (on ? { on } : {});
-const getDoc = (name: string, on: string | null) => call<{ value: any; version: number }>("doc.get", { name, ...at(on) });
-async function setDoc(name: string, value: unknown, on: string | null) {
-  for (let i = 0; i < 5; i++) {
-    const d = await getDoc(name, on);
-    try { return await call("doc.set", { name, value, version: d.version, ...at(on) }); }
-    catch (e) { if ((e as any).kind !== "conflict") throw e; }
-  }
-  throw new Error(`${name} kept changing`);
-}
-async function exec(argv: string[], on: string | null, input?: string, timeout = 60) {
-  const r = await call<{ code: number; stdout: string; stderr: string }>("machine.exec", { argv, ...at(on), timeout, ...(input !== undefined ? { input: Buffer.from(input).toString("base64") } : {}) }, (timeout + 5) * 1000);
-  const text = (b: string) => Buffer.from(b ?? "", "base64").toString("utf8");
-  return { code: r.code, stdout: text(r.stdout), stderr: text(r.stderr) };
-}
+const { c, call, getDoc, setDoc, exec } = await openCore(fail);
 // The settings file on a machine, wherever it keeps it (its Shepherdr folders, or ~/.herdr on an older one: core/paths.js SH).
 async function readSettingsOn(on: string | null): Promise<string | null> {
   const r = await exec(["sh", "-c", SH + '[ -e "$SHEP_SETTINGS" ] || exit 3; cat "$SHEP_SETTINGS"'], on);

@@ -190,6 +190,14 @@ class Ctx:
             return 1, ""
 
 
+def _claude(c):
+    """Claude Code's own config (~/.claude.json) as a dict; {} when it is missing or not JSON."""
+    try:
+        return json.loads(_read(c.p(".claude.json")) or "{}")
+    except ValueError:
+        return {}
+
+
 def _read(path):
     try:
         with open(path, encoding="utf-8") as f:
@@ -253,6 +261,16 @@ def _short(c, path):
 
 # ---- the old agents (started before the update) ------------------------------------------------------------------
 
+def _terminal(c, address):
+    """hc get of one terminal as a dict with its address; None when it can't be read."""
+    code, out = c.hc("get", str(address), "--json")
+    try:
+        k = json.loads(out) if code == 0 else None
+    except ValueError:
+        k = None
+    return k if isinstance(k, dict) and k.get("address") else None
+
+
 def _terminals(c):
     code, out = c.hc("ls", "--json")
     try:
@@ -261,12 +279,8 @@ def _terminals(c):
         ts = None
     full = []
     for t in ts or []:
-        code, out = c.hc("get", str(t.get("address")), "--json")
-        try:
-            k = json.loads(out) if code == 0 else None
-        except ValueError:
-            k = None
-        if isinstance(k, dict) and k.get("address"):
+        k = _terminal(c, t.get("address"))
+        if k:
             full.append(k)
     return full
 
@@ -524,11 +538,7 @@ def step_mcp(c, folders=()):
     Codex: `codex mcp list --json`, then `codex mcp remove` and `codex mcp add` (one with more than a command, its
     args and env can't be made again by the CLI: said, left for the person). A space folder's own .mcp.json and
     .codex/config.toml: the one word changed in the file, left for the person to commit."""
-    cj = _read(c.p(".claude.json"))
-    try:
-        claude = json.loads(cj) if cj else {}
-    except ValueError:
-        claude = {}
+    claude = _claude(c)
     found = [("user", None, n, s) for n, s in (claude.get("mcpServers") or {}).items()]
     for proj, pd in (claude.get("projects") or {}).items():
         if isinstance(pd, dict):
@@ -546,24 +556,7 @@ def step_mcp(c, folders=()):
         row = {"agent": "claude", "scope": scope, "project": proj, "name": name, "server": s,
                "put_back": ["claude", "mcp", "add-json", name, json.dumps(s), "-s", scope],
                "put_new": ["claude", "mcp", "add-json", name, json.dumps(new), "-s", scope]}
-        _keep_registrations(c, [row])
-        # the review of #733: pending, and changed for a rollback, before the remove: a run killed during it, or a
-        # remove that did its work and still reported an error (a timeout), is never lost
-        _pend(c, row)
-        _mark_changed(c, row)
-        r1 = c.cli(["claude", "mcp", "remove", name, "-s", scope], cwd=proj)
-        removed = r1[0] == 0 or _registered(c, row) is not True
-        if not removed:
-            _mark_changed(c, row, False)    # still there as it was: nothing for a rollback or a retry
-            _unpend(c, row)
-        r2 = c.cli(row["put_new"], cwd=proj) if removed else (1, "")
-        if r2[0] == 0:
-            _unpend(c, row)
-            c.did(f"{where}: now behind {NEW}-mcp")
-        elif removed:
-            _add_failed(c, row, where)
-        else:
-            c.left.append(f"{where} still runs {OLD}-mcp (claude mcp couldn't change it): change its command to {NEW}-mcp")
+        _move_registration(c, row, where, ["claude", "mcp", "remove", name, "-s", scope], proj)
     code, out = c.cli(["codex", "mcp", "list", "--json"])
     try:
         servers = json.loads(out) if code == 0 and out.strip() else []
@@ -587,24 +580,7 @@ def step_mcp(c, folders=()):
         row = {"agent": "codex", "name": name, "server": s,
                "put_back": ["codex", "mcp", "add", str(name), *envs, "--", tr["command"], *(tr.get("args") or [])],
                "put_new": ["codex", "mcp", "add", str(name), *envs, "--", _mcp_new(tr["command"]), *(tr.get("args") or [])]}
-        _keep_registrations(c, [row])
-        # the review of #733: pending, and changed for a rollback, before the remove: a run killed during it, or a
-        # remove that did its work and still reported an error (a timeout), is never lost
-        _pend(c, row)
-        _mark_changed(c, row)
-        r1 = c.cli(["codex", "mcp", "remove", name])
-        removed = r1[0] == 0 or _registered(c, row) is not True
-        if not removed:
-            _mark_changed(c, row, False)    # still there as it was: nothing for a rollback or a retry
-            _unpend(c, row)
-        r2 = c.cli(row["put_new"]) if removed else (1, "")
-        if r2[0] == 0:
-            _unpend(c, row)
-            c.did(f"{where}: now behind {NEW}-mcp")
-        elif removed:
-            _add_failed(c, row, where)
-        else:
-            c.left.append(f"{where} still runs {OLD}-mcp (codex mcp couldn't change it): change its command to {NEW}-mcp")
+        _move_registration(c, row, where, ["codex", "mcp", "remove", name])
     # what was registered when this pass began, by agent, scope, project and name (a user and a local server may share
     # a name): a pending row still registered there needs no retry
     _retry_pending(c, {_row_key({"agent": "claude", "scope": sc, "project": pr, "name": n}) for sc, pr, n, _ in found}
@@ -628,6 +604,28 @@ def _registrations_file(c):
 
 
 PENDING = "rename-mcp-pending.json"
+
+
+def _move_registration(c, row, where, remove, cwd=None):
+    """One MCP registration moved behind shepherdr-mcp: its `remove` command, then the row's put_new, in `cwd`."""
+    _keep_registrations(c, [row])
+    # the review of #733: pending, and changed for a rollback, before the remove: a run killed during it, or a
+    # remove that did its work and still reported an error (a timeout), is never lost
+    _pend(c, row)
+    _mark_changed(c, row)
+    r1 = c.cli(remove, cwd=cwd)
+    removed = r1[0] == 0 or _registered(c, row) is not True
+    if not removed:
+        _mark_changed(c, row, False)    # still there as it was: nothing for a rollback or a retry
+        _unpend(c, row)
+    r2 = c.cli(row["put_new"], cwd=cwd) if removed else (1, "")
+    if r2[0] == 0:
+        _unpend(c, row)
+        c.did(f"{where}: now behind {NEW}-mcp")
+    elif removed:
+        _add_failed(c, row, where)
+    else:
+        c.left.append(f"{where} still runs {OLD}-mcp ({row['agent']} mcp couldn't change it): change its command to {NEW}-mcp")
 
 
 def _add_failed(c, row, where):
@@ -782,14 +780,9 @@ def restore_old_labels(home=None, state=None, hc=True, env=None, session=None):
     for address in listed:
         k = None
         for _ in range(3):      # the review of #733: one that can't be read is never taken as one without labels
-            code, out = c.hc("get", address, "--json")
-            try:
-                k = json.loads(out) if code == 0 else None
-            except ValueError:
-                k = None
-            if isinstance(k, dict) and k.get("address"):
+            k = _terminal(c, address)
+            if k:
                 break
-            k = None
         if k is None:
             now = _listed(c)
             if now is not None and address not in [str(t.get("address")) for t in now]:
@@ -862,14 +855,20 @@ def migrate(home=None, state=None, dry=False, hc=True, cli=True, env=None, sessi
     return res
 
 
-def _journal(c, res):
-    os.makedirs(c.state, exist_ok=True)
-    path = os.path.join(c.state, "rename.json")
+def _state_json(path):
+    """state/rename.json as a dict; {} when it is missing, unreadable or not an object."""
     try:
         with open(path) as f:
             j = json.load(f)
     except (OSError, ValueError):
-        j = {}
+        return {}
+    return j if isinstance(j, dict) else {}
+
+
+def _journal(c, res):
+    os.makedirs(c.state, exist_ok=True)
+    path = os.path.join(c.state, "rename.json")
+    j = _state_json(path)
     j.update({"last": res["at"], "waiting": res["waiting"], "left": res["left"], "restart": res["restart"]})
     if res["changed"]:
         j["changed_at"] = res["at"]
@@ -966,11 +965,7 @@ def leftovers(home=None, state=None, hc=True, cli=True, env=None, session=None, 
     n = len(waiting)
     if n:
         out.append(f"{n} agent(s) started before the rename, restarted once idle")
-    cj = _read(c.p(".claude.json"))
-    try:
-        claude = json.loads(cj) if cj else {}
-    except ValueError:
-        claude = {}
+    claude = _claude(c)
     scopes = [(None, claude.get("mcpServers"))] + [(p, (d or {}).get("mcpServers")) for p, d in (claude.get("projects") or {}).items() if isinstance(d, dict)]
     for proj, servers in scopes:
         for name, s in (servers or {}).items():
@@ -1058,13 +1053,7 @@ def _try(c, tried, who):
     """Remembers `who` in state/rename.json before its one restart (so a crash midway never makes it twice)."""
     tried.add(who)
     path = os.path.join(c.state, "rename.json")
-    try:
-        with open(path) as f:
-            j = json.load(f)
-    except (OSError, ValueError):
-        j = {}
-    if not isinstance(j, dict):
-        j = {}
+    j = _state_json(path)
     j["tried"] = sorted(tried)
     _write(path, json.dumps(j, indent=2) + "\n")
 

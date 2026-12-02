@@ -11,7 +11,7 @@ import subprocess
 import time
 
 from . import layout
-from .base import Fail, HOME, json_dict, WHERE
+from .base import Fail, HOME, json_dict, now, WHERE
 from . import flags as FLAGS
 from . import review_sandbox
 from .reply_note import SETTINGS_ON
@@ -69,6 +69,24 @@ LOCAL_MACHINE = "local"
 def read_settings():
     """The settings file as it is ({} when there is none or it can't be read)."""
     return json_dict(SETTINGS)
+
+
+def pass_due(settings, state, every_ms=60000):
+    """Whether a pass that tells agents what a settings change means (assistant_settings.settings_pass, reactions.
+    reactions_pass) runs now: when the `settings` file changed since its last run, else every `every_ms`. Running marks
+    its `state` file, so the next call says no until then."""
+    try:
+        mtime = os.path.getmtime(settings)
+    except OSError:
+        mtime = 0
+    st = json_dict(state)
+    if st.get("mtime") == mtime and now() - (st.get("at") or 0) < every_ms:
+        return False
+    tmp = f"{state}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump({"mtime": mtime, "at": now()}, f)
+    os.replace(tmp, state)
+    return True
 
 
 def reactions_on(space=None, d=None):
