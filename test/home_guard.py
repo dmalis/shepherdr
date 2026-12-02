@@ -117,11 +117,20 @@ class RealCore(AssertionError):
     pass
 
 
-# herdr-core sessions that are live on a machine: Stable's, the Herdr app's default, and each channel's. test/
-# test_repo.py checks this is the list shepherdr_task/layout.py names, and test/throwaway.py's is this one.
-LIVE_SESSIONS = ("shepherdr", "default", "shepherdr-insiders")
+def live_sessions():
+    """The herdr-core sessions that are live on a machine, as shepherdr_task/layout.py names them: Stable's, the Herdr
+    app's default, and each channel's (a new channel is one place, layout.CHANNELS). test/throwaway.py reads the same."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("_layout_sessions", os.path.join(
+        ROOT, "mods", "tasks", "bin", "shepherdr_task", "layout.py"))
+    layout = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(layout)
+    return tuple(layout.STABLE_SESSIONS) + tuple(c["session"] for c in layout.CHANNELS.values())
+
+
+LIVE_SESSIONS = live_sessions()
 CORE_PROGRAMS = ("hc", "herdr-core")
-RUNTIME_PREFIX = "shep-rt-"   # a run's own runtime folder when the run's folder is too long for a socket in it
+RUNTIME_NAME = re.compile(r"^rt(\d+)-")   # a run's own runtime folder: rt<pid>-<random>, short so a socket fits in it
 SOCKET_ROOM = len("/herdr-core/") + 24 + len(".holder.12345678.sock")   # the longest socket name below a runtime folder
 SOCKET_MAX = 103   # a unix socket's path on macOS (107 on Linux)
 
@@ -129,7 +138,7 @@ SOCKET_MAX = 103   # a unix socket's path on macOS (107 on Linux)
 def _own_runtime(path, run=None):
     run = run or os.environ.get(RUN_VAR)
     p = os.path.realpath(path)
-    return os.path.basename(p).startswith(RUNTIME_PREFIX) or bool(run and _inside(p, [os.path.realpath(run)]))
+    return bool(RUNTIME_NAME.match(os.path.basename(p))) or bool(run and _inside(p, [os.path.realpath(run)]))
 
 
 def _default_runtime(env):
@@ -201,9 +210,36 @@ def _proc(pid):
     return comm, {k.decode(errors="replace"): v.decode(errors="replace") for k, v in env.items()}, cmd
 
 
+def _parent(pid):
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return int(f.read().rsplit(")", 1)[1].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def _ours(pid, env):
+    """Whether this run started the process: a child of it (however deep), or one whose HOME, TMPDIR or run mark is in
+    the run's own folder (a core detaches from what started it). Another run's, beside this one, is never ours."""
+    run = os.environ.get(RUN_VAR)
+    if run:
+        mine = [os.path.realpath(run)]
+        if any(env.get(k) and _inside(env[k], mine) for k in ("HOME", "TMPDIR", RUN_VAR)):
+            return True
+    me, p = os.getpid(), pid
+    for _ in range(64):
+        p = _parent(p)
+        if p == me:
+            return True
+        if p <= 1:
+            break
+    return False
+
+
 def leaked_cores(before):
-    """The herdr-core processes that appeared since `before` (pids()) on a live session in the real runtime folder,
-    from a throwaway HOME: [{pid, session, home, command}]. The live ones (the real HOME) are not a test's."""
+    """The herdr-core processes this run started since `before` (pids()) on a live session in the real runtime folder,
+    from a throwaway HOME: [{pid, session, home, command}]. The live ones (the real HOME) and another run's are not
+    this test's."""
     now = pids()
     if before is None or now is None:
         return []
@@ -216,7 +252,7 @@ def leaked_cores(before):
         session = env.get("HC_SESSION") or "default"
         home = env.get("HOME", "")
         if session in LIVE_SESSIONS and in_real_runtime(env.get("XDG_RUNTIME_DIR")) \
-                and os.path.realpath(home or "/nonexistent") != REAL:
+                and os.path.realpath(home or "/nonexistent") != REAL and _ours(pid, env):
             out.append({"pid": pid, "session": session, "home": home, "command": cmd})
     return out
 
@@ -258,13 +294,20 @@ if not hasattr(unittest.TestCase.run, "__wrapped__"):
 
 
 def short_runtime(run):
-    """A folder of its own for sockets, short enough for a unix socket in it: inside the run's folder when that is
-    short, else under /tmp (removed with the run: it is not in the shared temp folder the run checks)."""
+    """A folder of its own for sockets, short enough for a unix socket in it: beside the run's folder in the temp
+    folder the run started with (a task's own, which a sandbox may write), else the temp folder, else /tmp, as
+    harness.short_dir does. Removed with the run (runtime_cleanup). Never the real one: a run that finds no room still
+    gets a folder inside its own, too long for a socket, so a core there fails loudly."""
+    prefix = f"rt{os.getpid()}-"   # the pid: a killed run's folder is found and removed by the next run
+    for d in (SHARED_TMP, tempfile.gettempdir(), "/tmp"):
+        if d and os.path.isabs(d) and len(os.fsencode(d)) + 1 + len(prefix) + 8 + SOCKET_ROOM <= SOCKET_MAX:
+            try:
+                return tempfile.mkdtemp(prefix=prefix, dir=d)
+            except OSError:
+                continue
     p = os.path.join(run, "rt")
-    if len(os.fsencode(p)) + SOCKET_ROOM <= SOCKET_MAX:
-        os.mkdir(p, 0o700)
-        return p
-    return tempfile.mkdtemp(prefix=RUNTIME_PREFIX, dir="/tmp")
+    os.mkdir(p, 0o700)
+    return p
 
 
 # ---- the run's own temp folder (dmalis/shepherdr#216) ------------------------------------------------------------
@@ -331,12 +374,12 @@ def clean_stale_runs(folder, me):
     for STALE_RUN_S (a live run in another pid namespace, a sandbox's, still changes)."""
     gone = []
     try:
-        names = [n for n in os.listdir(folder) if n.startswith(RUN_PREFIX)]
+        names = [n for n in os.listdir(folder) if n.startswith(RUN_PREFIX) or RUNTIME_NAME.match(n)]
     except OSError:
         return gone
     for n in names:
         p = os.path.join(folder, n)
-        m = _RUN_NAME.match(n)
+        m = _RUN_NAME.match(n) or RUNTIME_NAME.match(n)
         pid = int(m.group(1)) if m else None
         try:
             if pid == me or (pid and _alive(pid)) or time.time() - _touched(p) < STALE_RUN_S or os.path.islink(p):
@@ -370,8 +413,6 @@ def start_run(own_home=True):
     # dmalis/shepherdr#899: a folder of its own for every core a test (or a program it starts) starts, never the real one
     rt = short_runtime(run)
     os.environ["XDG_RUNTIME_DIR"] = rt
-    if not _inside(rt, [os.path.realpath(run)]):
-        atexit.register(shutil.rmtree, rt, True)
     if own_home:
         os.environ["HOME"] = home
     for v in TEMP_VARS:
@@ -381,16 +422,18 @@ def start_run(own_home=True):
     # temp folder above it
     os.environ["SHEPHERDR_TASK_SYNC_TOP"] = run
     tempfile.tempdir = None  # gettempdir() reads TMPDIR again
-    atexit.register(end_run, run, shared, before, me, shared_with=shared_with)
+    atexit.register(end_run, run, shared, before, me, shared_with=shared_with, runtime=rt)
     return run
 
 
-def end_run(run, shared, before, pid, exit=os._exit, shared_with=False):
+def end_run(run, shared, before, pid, exit=os._exit, shared_with=False, runtime=None):
     """At the run's end (only in the process that made it): its folder goes, then a shep-* entry it left in the
     shared temp folder fails the run, or only warns when another run shared that folder meanwhile."""
     if os.getpid() != pid:
         return None
     shutil.rmtree(run, ignore_errors=True)
+    if runtime:   # the run's runtime folder (short_runtime), beside the run's folder
+        shutil.rmtree(runtime, ignore_errors=True)
     left = sorted(shep_entries(shared) - before)
     if not left:
         return left

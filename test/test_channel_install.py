@@ -737,35 +737,33 @@ class OwnCore(Home):
     # install said only that its service wasn't on its own core
     STRAY = "a core from elsewhere holds this session's socket"
 
+    LISTEN = ("import socket, sys, time; s = socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(5); "
+              "print('up', flush=True); time.sleep(60)")
+
     def stray_core(self, home="/gone/throwaway-home"):
-        """A socket that answers in a short runtime folder of its own, under the channel's session name, and a process
-        named herdr-core on that session and folder with a HOME that no longer exists: no record in the state folder.
-        -> the env that finds them."""
-        import socket
+        """A process of its own, with a HOME that no longer exists, listening on the channel's session socket in a short
+        runtime folder of its own (no record in the state folder), and a decoy: a process named herdr-core on the same
+        session with another HOME, listening elsewhere. -> the env that finds them, and the listener."""
         import harness
         run = harness.short_dir("ins")
         os.makedirs(os.path.join(run, "herdr-core"))
-        sock = socket.socket(socket.AF_UNIX)
-        sock.bind(os.path.join(run, "herdr-core", "shepherdr-insiders.sock"))
-        sock.listen(1)
-        self.addCleanup(sock.close)
-        core = self.p("herdr-core")
-        with open(core, "w") as f:
+        base = {"PATH": os.environ["PATH"], "HC_SESSION": "shepherdr-insiders"}
+        proc = subprocess.Popen([sys.executable, "-I", "-c", self.LISTEN, os.path.join(run, "herdr-core", "shepherdr-insiders.sock")],
+                                env=dict(base, HOME=home), stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (proc.kill(), proc.wait(), proc.stdout.close()))
+        self.assertEqual(proc.stdout.readline().strip(), "up")
+        decoy = self.p("herdr-core")
+        with open(decoy, "w") as f:
             f.write("#!/bin/sh\ntrap 'exit 0' TERM\nwhile :; do sleep 0.2; done\n")
-        os.chmod(core, 0o755)
-        env = {"PATH": os.environ["PATH"], "HOME": home, "HC_SESSION": "shepherdr-insiders", "XDG_RUNTIME_DIR": run}
-        proc = subprocess.Popen(["sh", "-c", f'exec "{core}"'], env=env)
-        self.addCleanup(lambda: (proc.kill(), proc.wait()))
-        for _ in range(100):   # until it is the process the check looks for
-            with open(f"/proc/{proc.pid}/comm") as f:
-                if f.read().strip() == "herdr-core":
-                    break
-            time.sleep(0.02)
+        os.chmod(decoy, 0o755)
+        other = subprocess.Popen(["sh", "-c", f'exec "{decoy}"'], env=dict(base, HOME="/gone/decoy-home", XDG_RUNTIME_DIR=harness.short_dir("ins")))
+        self.addCleanup(lambda: (other.kill(), other.wait()))
         return dict(self.env, XDG_RUNTIME_DIR=run), proc
 
     def test_a_core_from_elsewhere_holding_the_sockets_name_is_named_with_its_pid_and_home(self):
         from shepherdr_task import channel_core
         env, proc = self.stray_core()
+        # the listener's own pid and HOME, not the decoy's (another herdr-core process on the same session name)
         self.assertEqual(channel_core.stray("shepherdr-insiders", env, self.home),
                          f"{self.STRAY} (pid {proc.pid}, HOME /gone/throwaway-home)")
 
@@ -788,12 +786,11 @@ class OwnCore(Home):
         self.assertIsNone(channel_core.stray("shepherdr-other", env, self.home))   # no such socket
         self.assertIsNone(channel_core.stray("shepherdr-insiders", dict(env, XDG_RUNTIME_DIR=self.p("none")), self.home))
 
-    def test_a_socket_that_answers_with_no_process_to_name_still_says_whose_it_isnt(self):
+    def test_a_socket_whose_listener_the_kernel_cant_name_still_says_whose_it_isnt(self):
         from shepherdr_task import channel_core
         env, proc = self.stray_core()
-        proc.kill()
-        proc.wait()
-        self.assertEqual(channel_core.stray("shepherdr-insiders", env, self.home), f"{self.STRAY} (its pid isn't known)")
+        with mock.patch.object(channel_core, "peer_pid", return_value=None):
+            self.assertEqual(channel_core.stray("shepherdr-insiders", env, self.home), f"{self.STRAY} (its pid isn't known)")
 
     def test_the_held_install_names_the_stray_core(self):
         """The service answers but not on its own core: the held message says why, with the stray core's pid and HOME."""
