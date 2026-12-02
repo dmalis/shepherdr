@@ -10,7 +10,8 @@
     "dev": "vite --config web/vite.config.ts",
     "build": "vite build --config web/vite.config.ts && bun build service/mcp/cli.ts --target=node --outfile web/dist/shepherdr-mcp.mjs",
     "test": "bun test service core web",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "dead-code": "python3 tools/dead-code"
   },
   "dependencies": {
     "@novnc/novnc": "1.7.0",
