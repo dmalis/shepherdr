@@ -517,15 +517,29 @@ class StoreFixtures(unittest.TestCase):
         self.assertEqual((vals, failed, loads), ([5.0, 7.0], 1, [2.5, 2.5]))
         self.assertEqual(tries, [[5.0, "ok", 2.5], [None, "RuntimeError: no", 2.5], [7.0, "ok", 2.5]])   # each attempt
 
-    @unittest.skipUnless(shutil.which("bun"), "bun reads the service's own reader out of core/tasklists.js")
-    def test_the_service_reads_a_list_in_a_marker_when_nothing_changed(self):
+    @unittest.skipUnless(shutil.which("bun"), "bun runs the service's own reader out of core/tasklists.js")
+    def test_the_service_reads_a_list_in_a_marker_when_nothing_changed_and_the_request_is_counted_too(self):
         home = timing_tasks.Home()
         self.addCleanup(home.close)
         home.make(30, 150_000)
         got = timing_tasks.transfer(home)
-        self.assertGreater(got["first read"], 100_000)             # the whole list, once
-        self.assertLess(got["nothing changed"], 1000)               # a marker
-        self.assertLess(got["one task changed"], 20_000)            # the changed task, the rest by their hashes
+        self.assertGreater(got["first read"]["response"], 100_000)        # the whole list, once
+        self.assertLess(got["nothing changed"]["response"], 1000)          # a marker
+        self.assertLess(got["one task changed"]["response"], 20_000)       # the changed task, the rest by their hashes
+        # a poll carries the script and the tasks it has, whatever came back: the request is the bigger side
+        self.assertGreater(got["nothing changed"]["request"], 10 * got["nothing changed"]["response"])
+        for step in got.values():
+            self.assertEqual(step["request"], sum(c["request"] for c in step["calls"]))      # every call counted
+
+    def test_a_summary_is_nearest_rank_and_a_command_that_failed_is_no_fast_one(self):
+        self.assertEqual(timing_tasks.summary([10, 30, 20, None]),
+                         {"n": 3, "p50": 20, "p95": 30, "max": 30, "samples": [[10, None], [30, None], [20, None]]})
+        self.assertEqual(timing_tasks.summary([]), {"n": 0, "no sample": True})
+        self.assertEqual(timing_tasks.summary([None]), {"n": 0, "no sample": True})
+        with mock.patch("os.getloadavg", return_value=(2.5, 0, 0)):
+            vals, failed, loads, tries = timing_tasks.timed_each(3, mock.Mock(side_effect=[5.0, RuntimeError("no"), 7.0]))
+        self.assertEqual((vals, failed, loads), ([5.0, 7.0], 1, [2.5, 2.5]))
+        self.assertEqual(tries, [[5.0, "ok", 2.5], [None, "RuntimeError: no", 2.5], [7.0, "ok", 2.5]])   # each attempt
 
     def test_every_run_keeps_its_figure_and_the_load_it_ended_in(self):
         got = timing_tasks.summary([10.0, 30.0], [1.5, 9.0])

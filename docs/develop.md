@@ -183,7 +183,7 @@ row 1, keeps the baseline). Test fixtures only; nothing in the product reads the
   terminal), `test/timing_screen.ts` (the web app in Chrome, with the Tasks pane open, and its looks),
   `test/timing_page.ts` (a page on the service's WebSocket, which applies patches as the app does),
   `test/timing_bridge.ts`, `test/timing_tasks.py` (the store and thin-client measurements, and the big list's
-  fixture). `cd test && python3 -m unittest test_timing` checks them; `bunx tsc` type-checks the
+  fixture), `test/timing_transfer.ts` (the service's own list read, every call and both directions counted). `cd test && python3 -m unittest test_timing` checks them; `bunx tsc` type-checks the
   TypeScript ones.
 - What it leaves out: the person's own shell start (the rig sets `SHELL=/bin/sh`), a real agent's thinking time,
   and other machines: a figure from one machine is not another's, and the bridge's rule decides on the machine that

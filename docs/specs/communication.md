@@ -2043,7 +2043,7 @@ beside each run): rerun with `python3 test/timing.py fresh`, `store`, `thin` and
 harness"). Each figure is p50 / p95 in ms unless it says otherwise.
 - **A fresh install's first task to done** (3 runs, each on a fresh `install.sh --root <scratch> --yes --no-hooks`;
   load 11.9 to 16; every attempted install is a sample, and **3 of 3 reached done**; an earlier 5-run set, load 6.8 to
-  8.5, gave the same within 6 %):
+  8.5, gave add-to-done latencies within 6 % of these, and an install p95 of 3.05 s against 3.7 s):
   - the install itself: 488 / 3 729 (the first run's install took 3.7 s, the other two about 0.4 s);
   - the service up from that folder, with its web app, its Assistant told its settings: 2 816 / 2 818 (the rig's own
     start);
@@ -2107,9 +2107,9 @@ harness"). Each figure is p50 / p95 in ms unless it says otherwise.
   | Programs started, in the 45 s | 21 | 23 |
   | `show` of an active task, with the scheduler running | 262 / 296 | 461 / 490 |
   | `edit` of an active task, with the scheduler running | 223 / 230 | 365 / 371 |
-  | **The service's own list read** (core/tasklists.js's program, run on the list): bytes on the wire, the first read | 978 KB | 4.2 MB (its 4 MiB budget) |
-  | The same, when nothing changed | 106 bytes | 107 bytes |
-  | The same, when one task changed | 5.2 KB | 13.9 KB |
+  | **The service's own list read** (`readTaskLists`, core/tasklists.js, every call counted, both directions): the first read, request / response | 5.1 KB / 978 KB (1 call) | 27.5 KB / 8.56 MB (3 calls) |
+  | The same, when nothing changed | 8.0 KB / 106 bytes | 13.4 KB / 107 bytes |
+  | The same, when one task changed | 8.0 KB / 5.2 KB | 13.4 KB / 13.9 KB |
 
   - **The Python start is most of every command at 1 MB:** `shepherdr-task where` takes 214 / 224 on a quiet machine. The
     store's own work is 1.4 ms to read a 1 MB list and 15 ms for 8.5 MB, and 8 and 59 ms to save one task, since a save
@@ -2170,13 +2170,16 @@ harness"). Each figure is p50 / p95 in ms unless it says otherwise.
     stamp changed, and nothing was saved. The scheduler's pass reads every list, which its code does twice a pass
     (`store_files` and the pass's own read); that matches one a second, but which process opens the file was not
     traced.
-  - **What goes over the wire per machine** is the service's list read, not those opens: a list that did not change
-    comes back as 106 bytes, so the 800 to 1 440 reads an hour are 85 to 153 KB an hour of task-list traffic when nothing
-    changes. A save sends that list's changed tasks whole and the others by their hashes: 5.2 KB on the 1 MB list and
-    13.9 KB on the largest, so the 320 saves an hour of one task at work on the 1 MB list are at most 1.7 MB an hour (an
-    upper bound: a read does not follow every save), and 400 saves an hour of the largest would be at most 5.6 MB. The first read, after a restart or the
-    first time, is the whole list: 978 KB, or 4.2 MB at most for a big one. That is computed from the program's measured
-    payloads and the reads counted here; the bytes `hc exec` carried were not counted on the link itself.
+  - **What goes over the wire per machine** is the service's list read, in both directions. Every poll sends the
+    script and the hashes of the tasks it has (5.1 KB with no list, 8.0 KB with the 1 MB list, 13.4 KB with the
+    largest) and gets back 100 bytes when nothing changed: **the request is 50 to 130 times the answer.** At the
+    800 to 1 440 polls an hour counted above that is 4 to 8 MB an hour a machine with nothing changing (5.2 KB a poll
+    with the small list, 8.1 KB with the 1 MB list: 7.8 to 9.1 MB at 960 to 1 120 polls), and 13.5 KB a poll, about
+    13 MB an hour at 1 000 polls, with the largest list. A save adds its changed tasks to one answer (5.2 KB, or 13.9 KB
+    on the largest): 320 saves an hour on the 1 MB list is at most 1.7 MB more. The first read after a restart is the whole
+    list: 978 KB in one call, and 8.56 MB in three calls for the largest, whose first call stops at its 4 MiB budget
+    (the reads' cap is herdr-core's 8 MiB). The wire traffic is computed from these measured per-call sizes and the
+    polls counted in each case; it was not counted on `hc exec`'s own link, whose framing is not in these figures.
   - "The one page's socket bytes" is that page's traffic only, so none with no page. The traffic of the machine's own
     programs (`hc exec`, git, gh) beyond the list read is not counted.
   - The earlier idle counts of this document, taken after flows with their tasks left at work, were higher (14 list

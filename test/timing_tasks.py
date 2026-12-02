@@ -226,63 +226,20 @@ def list_files(folder):
             if p.endswith(".json") and store.is_task_list(store.read_list(p))]
 
 
-def changes_script():
-    """The program the service runs on a machine to read its task lists (core/tasklists.js's CHANGES_PY, taken from the
-    module itself, never copied here) -> its text, or None without bun."""
-    r = subprocess.run(["bun", "-e", "import {changesArgs} from './core/tasklists.js'; process.stdout.write(changesArgs()[1])"],
-                       cwd=ROOT, capture_output=True, text=True)
-    return r.stdout if r.returncode == 0 and r.stdout else None
-
-
-def known_by_service(store_dir):
-    """What the service sends that program on its stdin after a read (core/tasklists.js's changesInput): each list's name,
-    its stamp, and the hash of each of its tasks as the program makes them, from the files now."""
-    import hashlib
-    drop = {"agents_md", "pr_note"}
-    lines = []
-    for n in sorted(os.listdir(store_dir)):
-        if not n.endswith(".json"):
-            continue
-        path = os.path.join(store_dir, n)
-        st = os.stat(path)
-        with open(path) as f:
-            d = json.load(f)
-        if not (isinstance(d, dict) and isinstance(d.get("folder"), str) and isinstance(d.get("tasks"), list)):
-            continue
-        hashes = []
-        for t in d["tasks"]:
-            if isinstance(t, dict):
-                t = {k: v for k, v in t.items() if k not in drop}
-            j = json.dumps(t, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8", "replace")
-            hashes.append(hashlib.sha1(j).hexdigest()[:12])
-        lines.append(f"{n}\t{st.st_size}:{st.st_mtime_ns}\t{','.join(hashes)}\n")
-    return "".join(lines) or "\n"
-
-
 def transfer(home):
-    """What the service's list read puts on the wire for a machine, in bytes (the program's own output, which is what
-    `hc exec` carries): the first read (nothing known, as after a restart), a read when nothing changed, and one when a
-    task changed. -> {"first read": bytes, "nothing changed": bytes, "one task changed": bytes} and each one's ms in the
-    program, or {"no sample": True, "why": ...}."""
-    script = changes_script()
-    if not script:
-        return {"no sample": True, "why": "bun is not here to take the service's own reader from core/tasklists.js"}
-    store_dir = home.svc.store
-
-    def read(known):
-        t0 = time.perf_counter()
-        r = subprocess.run(["python3", "-c", script], cwd=store_dir, input=known.encode(), capture_output=True, timeout=120)
-        return len(r.stdout), round((time.perf_counter() - t0) * 1000, 1)
-
-    out = {}
-    out["first read"], out["first read ms"] = read("\n")
-    known = known_by_service(store_dir)
-    out["nothing changed"], out["nothing changed ms"] = read(known)
-    ms, r = home.run("edit", "1", "--title", "Changed for the transfer")
+    """What the service's list read puts on the wire for a machine, in both directions and for every call it makes
+    (test/timing_transfer.ts runs the service's own readTaskLists, core/tasklists.js, against the store; nothing of its
+    protocol is copied here): the first read (nothing known, as after a restart: a big list takes several calls), a
+    read when nothing changed, and one when a task changed. -> {step: {"calls": [...], "request": bytes, "response":
+    bytes}}, or {"no sample": True, "why": ...}."""
+    if not shutil.which("bun"):
+        return {"no sample": True, "why": "bun is not here to run the service's own reader (core/tasklists.js)"}
+    change = json.dumps([home.ht, "edit", "1", "--title", "Changed for the transfer"])
+    r = subprocess.run(["bun", os.path.join(ROOT, "test", "timing_transfer.ts"), home.svc.store, change, home.folder],
+                       cwd=ROOT, env=home.env, capture_output=True, text=True, timeout=300)
     if r.returncode != 0:
-        raise RuntimeError(r.stderr)
-    out["one task changed"], out["one task changed ms"] = read(known)
-    return out
+        return {"no sample": True, "why": (r.stderr or r.stdout)[-300:]}
+    return json.loads(r.stdout)
 
 
 class LockWatch:

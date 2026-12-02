@@ -1034,6 +1034,8 @@ def pause_everything(rig, n):
                                          for a in v), t0)
     reached = [rig.event(w, "interrupt", t0, 30) for _, w in workers]
     stopped, why = rig.drawn(look, max(1, STOP_LIMIT_S - (now() - t0) / 1000), t0)    # the deadline is from the first command
+    if isinstance(stopped, float) and stopped - t0 > STOP_LIMIT_S * 1000:     # a frame past the deadline is no sample
+        stopped = None
     out = {"commands done": since(t0, ended), "paused on the socket": since(t0, paused),
            "interrupts reached": since(t0, max(e["at"] for e in reached)) if all(reached) else None,
            "rows show stopped": since(t0, stopped),
