@@ -1,18 +1,17 @@
-// JSON Schema draft-07, the keywords protocol/schemas use and no more: the twin of the checker in
-// mods/tasks/bin/shepherdr_task/protocol.py, so both languages answer the same. An unknown keyword throws, so a schema
-// change that needs one fails loudly in both at once. Why no library: shepherdr-task travels as a stdlib-only zipapp,
-// so Python needs its own; one small checker written twice gives one behaviour, where ajv on one side would not.
+// The contract's schemas, checked by Ajv (draft-07), behind one call: schemaErrors. Ajv reads the schemas themselves,
+// so a keyword the protocol starts using needs no code here (docs/specs/layers/2-the-contract.md). Python's twin is
+// protocol.py's schema_errors; test/test_protocol.py proves both give the same verdict and the same over-limit fields on
+// every fixture, and on the official JSON Schema test suite's draft-07 cases.
+import Ajv, { type ErrorObject } from "ajv";
 import type { Json } from "../../web/shared/protocol-gen.ts";
 
 export type Obj = { [key: string]: Json };
-/** One failure: the field's path, the keyword, and for a length or size rule its limit and what it got. */
+/** One failure: the field's path, the keyword (with the property it names, as required:x), and for a length or size
+ * rule its limit and what it got. */
 export type SchemaError = [path: string, keyword: string, limit: number | null, got: number | null];
 
-const IGNORED = new Set(["$schema", "$id", "title", "description", "definitions", "$comment", "examples", "default"]);
-const KEYWORDS = new Set(["$ref", "type", "enum", "const", "minLength", "maxLength", "pattern", "format", "minimum",
-  "maximum", "minItems", "maxItems", "uniqueItems", "items", "contains", "required", "minProperties", "maxProperties",
-  "properties", "additionalProperties", "propertyNames", "dependencies", "allOf", "anyOf", "oneOf", "not", "if"]);
-const DATE_TIME = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])[Tt]([01]\d|2[0-3]):[0-5]\d:([0-5]\d|60)(\.\d+)?([Zz]|[+-]([01]\d|2[0-3]):[0-5]\d)$/;
+/** RFC 3339's date-time, as protocol.py's _DATE_TIME: Ajv's own format would need ajv-formats and differ from Python. */
+const DATE_TIME = /^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])[Tt]([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]+)?([Zz]|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$/;
 
 /** One JSON text per value: sorted keys, no spaces, numbers as JavaScript writes them (the rule Python's
  * canonical() follows, so 3800.0 is 3800 and 1e21 is 1e+21 in both). Also how two values are compared. */
@@ -52,24 +51,6 @@ export function typeOf(v: unknown): string {
   return "object";
 }
 
-function isType(v: unknown, t: string): boolean {
-  if (t === "integer") return typeof v === "number" && Number.isInteger(v);
-  return typeOf(v) === t;
-}
-
-const patterns = new Map<string, RegExp>();
-function pattern(p: string): RegExp {
-  let r = patterns.get(p);
-  if (!r) patterns.set(p, (r = new RegExp(p, "u")));
-  return r;
-}
-
-function pathOf(path: (string | number)[]): string {
-  let out = "";
-  for (const p of path) out += typeof p === "number" ? `[${p}]` : out ? `.${p}` : p;
-  return out;
-}
-
 function dirname(p: string): string {
   const i = p.lastIndexOf("/");
   return i < 0 ? "" : p.slice(0, i);
@@ -85,14 +66,6 @@ function normalize(p: string): string {
   return out.join("/");
 }
 
-/** Every schema by its $id, and one call: errors(schemaId, value). */
-/** The one call into the schema checker: [] when value is valid. schemas is protocol-gen.ts's DATA.schemas. Everything
- * else reads the schemas as data (follow), so a library can replace the checker here alone (the library research may;
- * Python's twin is protocol.py's schema_errors). */
-export function schemaErrors(schemas: { [file: string]: Json }, schemaId: string, value: unknown): SchemaError[] {
-  return new Schemas(schemas).errors(schemaId, value);
-}
-
 /** A $ref read as data: [the schema id it lands in, the node]. docs is every schema by its $id. */
 export function follow(docs: Map<string, Obj>, base: string, ref: string): [string, Json] {
   const hash = ref.indexOf("#");
@@ -104,122 +77,41 @@ export function follow(docs: Map<string, Obj>, base: string, ref: string): [stri
   return [sid, node];
 }
 
-/** The checker behind schemaErrors. */
-export class Schemas {
-  byId = new Map<string, Obj>();
-
-  constructor(schemas: { [file: string]: Json }) {
-    for (const s of Object.values(schemas)) this.byId.set((s as Obj)["$id"] as string, s as Obj);
+/** One Ajv per schema set, every schema compiled once. Strict: a keyword Ajv doesn't know throws when the schemas
+ * load. Own properties only, so an inherited name (toString) never counts as a field, as in Python. Nothing is
+ * coerced, defaulted or removed (Ajv's defaults); every error is kept (allErrors), so a message names every field
+ * over its limit. */
+const engines = new WeakMap<object, Ajv>();
+function engine(schemas: { [file: string]: Json }): Ajv {
+  let ajv = engines.get(schemas);
+  if (!ajv) {
+    ajv = new Ajv({ allErrors: true, strictTypes: false, ownProperties: true, formats: { "date-time": DATE_TIME },
+      schemas: Object.values(schemas) as object[] });
+    engines.set(schemas, ajv);
   }
+  return ajv;
+}
 
-  resolve(base: string, ref: string): [string, Json] {
-    return follow(this.byId, base, ref);
+/** The one call into the schema checker: [] when value is valid. schemas is protocol-gen.ts's DATA.schemas, each
+ * known by its $id. A path reads as the contract names a field: payload.options[0].label. */
+export function schemaErrors(schemas: { [file: string]: Json }, schemaId: string, value: unknown): SchemaError[] {
+  const validate = engine(schemas).getSchema(schemaId);
+  if (!validate) throw new Error(`protocol schema not found: ${schemaId}`);
+  if (validate(value)) return [];
+  return (validate.errors ?? []).map((e) => one(e, value));
+}
+
+function one(e: ErrorObject, value: unknown): SchemaError {
+  let path = "", at: unknown = value;
+  for (const raw of e.instancePath.split("/").slice(1)) {
+    const key = raw.replaceAll("~1", "/").replaceAll("~0", "~");
+    path += Array.isArray(at) ? `[${key}]` : path ? `.${key}` : key;
+    at = (at as Record<string, unknown>)[key];
   }
-
-  errors(schemaId: string, value: unknown): SchemaError[] {
-    const out: SchemaError[] = [];
-    this.check(schemaId, this.byId.get(schemaId)!, value, [], out);
-    return out;
-  }
-
-  valid(schemaId: string, value: unknown): boolean {
-    return this.errors(schemaId, value).length === 0;
-  }
-
-  private check(base: string, s: Json, v: unknown, path: (string | number)[], out: SchemaError[]): void {
-    if (s === true) return;
-    if (s === false) {
-      out.push([pathOf(path), "false", null, null]);
-      return;
-    }
-    const o = s as Obj;
-    if ("$ref" in o) { // draft-07: $ref ignores its siblings
-      const [sid, node] = this.resolve(base, o["$ref"] as string);
-      this.check(sid, node, v, path, out);
-      return;
-    }
-    for (const key of Object.keys(o)) {
-      if (!IGNORED.has(key) && !KEYWORDS.has(key) && key !== "then" && key !== "else") {
-        throw new Error(`protocol schema keyword not supported: ${key}`);
-      }
-    }
-    const bad = (keyword: string, limit: number | null = null, got: number | null = null) =>
-      out.push([pathOf(path), keyword, limit, got]);
-    const sub = (schema: Json, value: unknown, p = path): SchemaError[] => {
-      const e: SchemaError[] = [];
-      this.check(base, schema, value, p, e);
-      return e;
-    };
-    const num = (k: string) => o[k] as number;
-
-    if ("type" in o) {
-      const ts = Array.isArray(o.type) ? (o.type as string[]) : [o.type as string];
-      if (!ts.some((t) => isType(v, t))) {
-        bad("type");
-        return;
-      }
-    }
-    if ("enum" in o && !(o.enum as Json[]).map(canonical).includes(canonical(v))) bad("enum");
-    if ("const" in o && canonical(v) !== canonical(o.const)) bad("const");
-    if (typeof v === "string") {
-      const n = [...v].length; // code points, as Python's len
-      if ("minLength" in o && n < num("minLength")) bad("minLength", num("minLength"), n);
-      if ("maxLength" in o && n > num("maxLength")) bad("maxLength", num("maxLength"), n);
-      if ("pattern" in o && !pattern(o.pattern as string).test(v)) bad("pattern");
-      if (o.format === "date-time" && !DATE_TIME.test(v)) bad("format");
-    }
-    if (typeof v === "number") {
-      if ("minimum" in o && v < num("minimum")) bad("minimum", num("minimum"), v);
-      if ("maximum" in o && v > num("maximum")) bad("maximum", num("maximum"), v);
-    }
-    if (Array.isArray(v)) {
-      if ("minItems" in o && v.length < num("minItems")) bad("minItems", num("minItems"), v.length);
-      if ("maxItems" in o && v.length > num("maxItems")) bad("maxItems", num("maxItems"), v.length);
-      if (o.uniqueItems && new Set(v.map(canonical)).size !== v.length) bad("uniqueItems");
-      if ("items" in o) v.forEach((x, i) => out.push(...sub(o.items, x, [...path, i])));
-      if ("contains" in o && !v.some((x, i) => sub(o.contains, x, [...path, i]).length === 0)) bad("contains");
-    }
-    if (typeOf(v) === "object") {
-      const ov = v as { [key: string]: unknown };
-      const keys = Object.keys(ov);
-      for (const k of (o.required as string[] | undefined) ?? []) if (!(k in ov)) bad("required:" + k);
-      if ("minProperties" in o && keys.length < num("minProperties")) bad("minProperties", num("minProperties"), keys.length);
-      if ("maxProperties" in o && keys.length > num("maxProperties")) bad("maxProperties", num("maxProperties"), keys.length);
-      const props = (o.properties as Obj | undefined) ?? {};
-      for (const k of keys) {
-        if (k in props) out.push(...sub(props[k], ov[k], [...path, k]));
-        else if ("additionalProperties" in o) {
-          if (o.additionalProperties === false) bad("additionalProperties:" + k);
-          else out.push(...sub(o.additionalProperties, ov[k], [...path, k]));
-        }
-        if ("propertyNames" in o && sub(o.propertyNames, k, [...path, k]).length) bad("propertyNames:" + k);
-      }
-      for (const [k, dep] of Object.entries((o.dependencies as Obj | undefined) ?? {})) {
-        if (!(k in ov)) continue;
-        if (Array.isArray(dep)) {
-          for (const d of dep as string[]) if (!(d in ov)) bad("dependencies:" + k);
-        } else out.push(...sub(dep, v));
-      }
-    }
-    for (const x of (o.allOf as Json[] | undefined) ?? []) out.push(...sub(x, v));
-    if ("anyOf" in o) {
-      const tries = (o.anyOf as Json[]).map((x) => sub(x, v));
-      if (tries.every((t) => t.length)) {
-        for (const t of tries) out.push(...t.filter((e) => e[1] === "maxLength"));
-        bad("anyOf");
-      }
-    }
-    if ("oneOf" in o) {
-      const tries = (o.oneOf as Json[]).map((x) => sub(x, v));
-      if (tries.filter((t) => !t.length).length !== 1) {
-        for (const t of tries) out.push(...t.filter((e) => e[1] === "maxLength"));
-        bad("oneOf");
-      }
-    }
-    if ("not" in o && !sub(o.not, v).length) bad("not");
-    if ("if" in o) {
-      const branch = !sub(o.if, v).length ? o.then : o.else;
-      if (branch !== undefined) out.push(...sub(branch, v));
-    }
-  }
+  const p = e.params as Record<string, unknown>;
+  const named = p.missingProperty ?? p.additionalProperty ?? p.propertyName ?? p.property;
+  const limit = typeof p.limit === "number" ? p.limit : null;
+  const got = limit === null ? null : typeof at === "string" ? [...at].length : Array.isArray(at) ? at.length
+    : typeof at === "number" ? at : Object.keys(at as object).length;
+  return [path, named === undefined ? e.keyword : `${e.keyword}:${named}`, limit, got];
 }

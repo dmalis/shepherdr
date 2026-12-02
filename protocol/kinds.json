@@ -47,7 +47,7 @@
     "closed": "The conversation is already closed, withdrawn or superseded; the result names what closed it.",
     "same-id-other-print": "A message with this id and different contents exists.",
     "stale": "The act names an older revision or head and base than the conversation's current one, or an amend skips a revision.",
-    "open-under": "A done result for work that still has an open request or hand-in under it (a review round, a candidate): those close first, so done always has its landing."
+    "open-under": "A finished end (done, merged, closed, abandoned) for work that still has an open request or hand-in under it (a review round, a candidate): those close first, so an end always has its landing."
   },
   "kinds": {
     "chat": {
@@ -119,9 +119,9 @@
     },
     "task": {
       "act": "request", "from": ["assistant"], "to": ["staff"], "delivery": "wake",
-      "resolved_with": ["result"], "outcomes": ["done", "declined", "failed"],
+      "resolved_with": ["result"], "outcomes": ["merged", "closed", "abandoned", "declined", "failed"],
       "resolve_by": ["shepherdr", "assistant"], "withdraw_by": ["sender"], "accept": false,
-      "wakes": {"party": "sender", "on": ["failed"]},
+      "wakes": {"party": "sender", "on": ["failed", "abandoned"]},
       "earns": "The work itself, with its brief by reference: every other conversation of a task hangs under it.",
       "today": "the brief (first message)"
     },

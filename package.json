@@ -16,6 +16,7 @@
     "@novnc/novnc": "1.7.0",
     "@xterm/addon-unicode11": "0.9.0",
     "@xterm/xterm": "6.0.0",
+    "ajv": "8.20.0",
     "dompurify": "3.5.0",
     "inter-ui": "4.1.1",
     "marked": "18.4.0",
@@ -23,14 +24,15 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@asyncapi/parser": "3.6.6",
     "@types/bun": "1.4.5",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.1.2",
-    "typescript": "5.9.3",
-    "vite": "8.3.5",
     "emojibase-data": "17.0.0",
     "playwright-core": "1.63.0",
-    "postcss": "8.5.32"
+    "postcss": "8.5.32",
+    "typescript": "5.9.3",
+    "vite": "8.3.5"
   }
 }

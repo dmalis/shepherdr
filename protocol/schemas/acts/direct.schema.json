@@ -15,9 +15,12 @@
   "definitions": {
     "hold": {
       "type": "object",
-      "required": ["cause", "reason"],
+      "required": ["kind", "cause", "reason"],
       "additionalProperties": false,
       "properties": {
+        "kind": {"$ref": "../common.schema.json#/definitions/hold_kind"},
+        "waits_on": {"description": "For waiting-on: the step or condition, in words, and how to do it when it is the developer's.", "type": "string", "minLength": 1},
+        "whose": {"description": "For waiting-on: whose step it is.", "$ref": "../common.schema.json#/definitions/whose"},
         "cause": {"$ref": "../common.schema.json#/definitions/hold_cause"},
         "reason": {"description": "The cause in words, for the screen.", "type": "string", "minLength": 1},
         "until": {
@@ -32,10 +35,14 @@
           },
           "dependencies": {"event": ["subject"]}
         }
-      }
+      },
+      "if": {"properties": {"kind": {"const": "waiting-on"}}},
+      "then": {"required": ["waits_on", "whose"]},
+      "else": {"not": {"anyOf": [{"required": ["waits_on"]}, {"required": ["whose"]}]}}
     },
     "resume": {
       "type": "object",
+      "required": ["hold"],
       "additionalProperties": false,
       "properties": {
         "reason": {"type": "string"},

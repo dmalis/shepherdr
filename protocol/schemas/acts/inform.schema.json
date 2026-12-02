@@ -40,7 +40,7 @@
       "additionalProperties": false,
       "properties": {
         "key": {"type": "string", "minLength": 1},
-        "scope": {"type": "string", "pattern": "^(everywhere|project:.+|task:.+)$"},
+        "scope": {"type": "string", "pattern": "^(everywhere|project:[A-Za-z0-9._/-]+|task:[A-Za-z0-9._/-]+)$"},
         "value": {},
         "was": {},
         "seq": {"type": "integer", "minimum": 1},

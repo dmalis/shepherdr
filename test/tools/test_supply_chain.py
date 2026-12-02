@@ -174,14 +174,16 @@ class Scanners(Fixtures):
         self.assertIn("has passed", err)
         self.assertFalse(os.path.exists(bun + ".argv"), "bun never ran")
 
-    def test_osv_runs_the_scanner_on_the_lockfile_with_the_ignore_file(self):
+    def test_osv_runs_the_scanner_on_the_lockfiles_with_the_ignore_file(self):
         bin_dir = tempfile.mkdtemp(prefix="supply-chain-bin-")
         self.roots.append(bin_dir)
         osv = fake_tool(bin_dir, "osv-scanner", exit_code=1)
         code, _, _ = run(self.root(), "osv", "--osv-scanner", osv)
         self.assertEqual(code, 1, "the scanner's own exit code is the check's")
         with open(osv + ".argv") as f:
-            self.assertEqual(f.read().split(), ["scan", "source", "--lockfile=bun.lock", "--config=osv-scanner.toml"])
+            self.assertEqual(f.read().split(), ["scan", "source", "--lockfile=bun.lock",
+                                                "--lockfile=requirements.txt:test/protocol-reference-requirements.txt",
+                                                "--config=osv-scanner.toml"])
 
     def test_osv_without_its_binary_could_not_run_and_a_bad_ignore_file_fails_first(self):
         code, _, err = run(self.root(), "osv", "--osv-scanner", "/nonexistent/osv-scanner")

@@ -27,9 +27,9 @@
       "expect": "accepted", "state": {"review:SHOP-8:1:1": "open"}, "reaches": {"reviewer:SHOP-8#1": "wake"}
     },
     {
-      "note": "Done while a review round and its hand-in are still open is refused: done always has its landing.",
+      "note": "An end while a review round and its hand-in are still open is refused: a task always ends with its landing.",
       "message": {"v": 1, "id": "result:task:SHOP-8:early", "act": "resolve", "kind": "result", "from": "assistant:shop", "to": ["worker:SHOP-8"], "re": "task:SHOP-8", "made": "2026-12-01T11:42:00Z",
-        "payload": {"outcome": "done", "summary": "Looks finished"}},
+        "payload": {"outcome": "merged", "summary": "Looks finished"}},
       "expect": {"refused": "open-under"}
     },
     {
@@ -105,7 +105,7 @@
     },
     {
       "message": {"v": 1, "id": "result:task:SHOP-8", "act": "resolve", "kind": "result", "from": "shepherdr", "to": ["assistant:shop"], "re": "task:SHOP-8", "made": "2026-12-01T12:14:01Z",
-        "payload": {"outcome": "done", "task": "SHOP-8", "summary": "Merged: the cart shows the total with tax"}},
+        "payload": {"outcome": "merged", "task": "SHOP-8", "summary": "The cart shows the total with tax"}},
       "expect": "accepted", "state": {"task:SHOP-8": "closed"}, "reaches": {"assistant:shop": "next-turn"}
     }
   ]

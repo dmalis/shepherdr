@@ -28,7 +28,7 @@
     {
       "message": {"v": 1, "id": "hand-up:shop:8", "act": "ask", "kind": "hand-up", "from": "assistant:shop", "to": ["developer"], "made": "2026-12-01T17:10:00Z",
         "body": "Both opinions are linked from the card.",
-        "payload": {"title": "Make delivery event-driven?", "recommended": "events",
+        "payload": {"need": "decision", "title": "Make delivery event-driven?", "recommended": "events",
           "options": [{"id": "events", "label": "Events, a sweep as safety net", "changes": "Delivery subscribes to events; the sweep only counts misses"}, {"id": "poll", "label": "A 5-second sweep", "changes": "Each wake waits up to 5 s"}]}},
       "expect": "accepted", "reaches": {"developer": "screen"}
     },

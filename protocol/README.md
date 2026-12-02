@@ -125,8 +125,16 @@ checked in; CI fails when they differ from a fresh generation (`bin/protocol-gen
 Every fixture must validate against `schemas/fixture.schema.json`, every message in it against
 `schemas/envelope.schema.json`, every profile against `schemas/role.schema.json`, and `kinds.json` against
 `schemas/kinds.schema.json`; then each step must give its named answer. The contract does it in both languages,
-`mods/tasks/bin/shepherdr_task/protocol.py` and `service/protocol/contract.ts`, each with the same small checker for
-the subset of JSON Schema these files use (a keyword outside it is refused, not skipped). `test/test_protocol.py`
-plays every fixture in both and compares every step's answer; it also runs the contract's lint, which keeps the set
-small: every act has a kind, every kind a reader, every opener a closer that can carry its outcomes, no staff-only
-kind goes to the developer, and `limits` agree with the schemas.
+`mods/tasks/bin/shepherdr_task/protocol.py` and `service/protocol/contract.ts`. TypeScript validates with Ajv
+(`service/protocol/schema.ts`); Python, whose zipapp ships no dependency, with its own small draft-07 checker, which
+refuses any keyword or form it doesn't read rather than skip it. The schemas keep to the draft-07 both read alike (no
+keyword beside a `$ref` but notes, no `.` or `\d` in a pattern, ids and `$ref`s in one plain form; a test holds
+it), and every field over its limit is named, wherever its error sits. `test/test_protocol.py` plays every fixture
+in both and compares every step's answer; it also runs the contract's lint, which keeps the set small: every act has
+a kind, every kind a reader, every opener a closer that can carry its outcomes, no staff-only kind goes to the
+developer, and `limits` agree with the schemas.
+
+CI adds the references: the official JSON Schema test suite's draft-07 cases (`test/json-schema-suite/`) played by
+Ajv and by the Python checker, the official `jsonschema` giving the same verdict as Python on every fixture message
+(`test/protocol-reference-requirements.txt`, `SHEPHERDR_PROTOCOL_REFERENCE=1`), and the official AsyncAPI parser
+reading `asyncapi.yaml` (`bun test/asyncapi-check.ts`).

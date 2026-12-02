@@ -171,6 +171,43 @@ class HoldCause(str, Enum):
         return self.value
 
 
+class HoldKind(str, Enum):
+    LANDING = "landing"
+    WAITING_ON = "waiting-on"
+
+    def __str__(self):
+        return self.value
+
+
+class HoldWhose(str, Enum):
+    DEVELOPER = "developer"
+    ASSISTANT = "assistant"
+    STAFF = "staff"
+    SHEPHERDR = "shepherdr"
+
+    def __str__(self):
+        return self.value
+
+
+class Need(str, Enum):
+    DECISION = "decision"
+    YES = "yes"
+    PROMPT = "prompt"
+    FAILURE = "failure"
+
+    def __str__(self):
+        return self.value
+
+
+class Risk(str, Enum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+    def __str__(self):
+        return self.value
+
+
 class HeldCause(str, Enum):
     WORKING = "working"
     PROMPT_OPEN = "prompt-open"
@@ -226,6 +263,8 @@ class ResultOutcome(str, Enum):
     DECLINED = "declined"
     FAILED = "failed"
     MERGED = "merged"
+    CLOSED = "closed"
+    ABANDONED = "abandoned"
     SENT_BACK = "sent-back"
     NO_LONGER_HOLDS = "no-longer-holds"
 
@@ -1007,7 +1046,9 @@ DATA = json.loads(r"""{
      "assistant"
     ],
     "outcomes": [
-     "done",
+     "merged",
+     "closed",
+     "abandoned",
      "declined",
      "failed"
     ],
@@ -1024,7 +1065,8 @@ DATA = json.loads(r"""{
     "today": "the brief (first message)",
     "wakes": {
      "on": [
-      "failed"
+      "failed",
+      "abandoned"
      ],
      "party": "sender"
     },
@@ -1067,7 +1109,7 @@ DATA = json.loads(r"""{
    "closed": "The conversation is already closed, withdrawn or superseded; the result names what closed it.",
    "invalid": "The envelope does not match its schema. A field over its length limit is named, with the limit and the length it got (G8); a body is never limited: over the inline limit it travels as a reference.",
    "not-allowed": "The sender may not close, accept, withdraw or direct this conversation (the kind's rule, or may_settle now).",
-   "open-under": "A done result for work that still has an open request or hand-in under it (a review round, a candidate): those close first, so done always has its landing.",
+   "open-under": "A finished end (done, merged, closed, abandoned) for work that still has an open request or hand-in under it (a review round, a candidate): those close first, so an end always has its landing.",
    "same-id-other-print": "A message with this id and different contents exists.",
    "stale": "The act names an older revision or head and base than the conversation's current one, or an amend skips a revision.",
    "unknown-conversation": "re names no conversation this machine knows.",
@@ -1414,6 +1456,9 @@ DATA = json.loads(r"""{
        "type": "array",
        "uniqueItems": true
       },
+      "need": {
+       "$ref": "../common.schema.json#/definitions/need"
+      },
       "options": {
        "$ref": "../common.schema.json#/definitions/options"
       },
@@ -1428,6 +1473,7 @@ DATA = json.loads(r"""{
      },
      "required": [
       "title",
+      "need",
       "options",
       "recommended"
      ],
@@ -1533,7 +1579,7 @@ DATA = json.loads(r"""{
        "$ref": "#/definitions/recommended"
       },
       "scope": {
-       "pattern": "^(everywhere|project:.+|task:.+)$",
+       "pattern": "^(everywhere|project:[A-Za-z0-9._/-]+|task:[A-Za-z0-9._/-]+)$",
        "type": "string"
       },
       "to": {},
@@ -1564,6 +1610,9 @@ DATA = json.loads(r"""{
        "description": "true: the asker can't go on without it. Shown, never a clock.",
        "type": "boolean"
       },
+      "need": {
+       "$ref": "../common.schema.json#/definitions/need"
+      },
       "options": {
        "$ref": "../common.schema.json#/definitions/options"
       },
@@ -1577,7 +1626,8 @@ DATA = json.loads(r"""{
       }
      },
      "required": [
-      "title"
+      "title",
+      "need"
      ],
      "type": "object"
     },
@@ -1685,9 +1735,35 @@ DATA = json.loads(r"""{
     },
     "hold": {
      "additionalProperties": false,
+     "else": {
+      "not": {
+       "anyOf": [
+        {
+         "required": [
+          "waits_on"
+         ]
+        },
+        {
+         "required": [
+          "whose"
+         ]
+        }
+       ]
+      }
+     },
+     "if": {
+      "properties": {
+       "kind": {
+        "const": "waiting-on"
+       }
+      }
+     },
      "properties": {
       "cause": {
        "$ref": "../common.schema.json#/definitions/hold_cause"
+      },
+      "kind": {
+       "$ref": "../common.schema.json#/definitions/hold_kind"
       },
       "reason": {
        "description": "The cause in words, for the screen.",
@@ -1722,12 +1798,28 @@ DATA = json.loads(r"""{
         }
        },
        "type": "object"
+      },
+      "waits_on": {
+       "description": "For waiting-on: the step or condition, in words, and how to do it when it is the developer's.",
+       "minLength": 1,
+       "type": "string"
+      },
+      "whose": {
+       "$ref": "../common.schema.json#/definitions/whose",
+       "description": "For waiting-on: whose step it is."
       }
      },
      "required": [
+      "kind",
       "cause",
       "reason"
      ],
+     "then": {
+      "required": [
+       "waits_on",
+       "whose"
+      ]
+     },
      "type": "object"
     },
     "resume": {
@@ -1741,6 +1833,9 @@ DATA = json.loads(r"""{
        "type": "string"
       }
      },
+     "required": [
+      "hold"
+     ],
      "type": "object"
     }
    },
@@ -1920,7 +2015,7 @@ DATA = json.loads(r"""{
        "type": "string"
       },
       "scope": {
-       "pattern": "^(everywhere|project:.+|task:.+)$",
+       "pattern": "^(everywhere|project:[A-Za-z0-9._/-]+|task:[A-Za-z0-9._/-]+)$",
        "type": "string"
       },
       "seq": {
@@ -2449,7 +2544,8 @@ DATA = json.loads(r"""{
          "outcome": {
           "enum": [
            "declined",
-           "failed"
+           "failed",
+           "abandoned"
           ]
          }
         }
@@ -2505,6 +2601,8 @@ DATA = json.loads(r"""{
         "declined",
         "failed",
         "merged",
+        "closed",
+        "abandoned",
         "sent-back",
         "no-longer-holds"
        ],
@@ -2648,6 +2746,10 @@ DATA = json.loads(r"""{
       "reason": {
        "description": "For no-result: why there is none.",
        "type": "string"
+      },
+      "risk": {
+       "$ref": "../common.schema.json#/definitions/risk",
+       "description": "How dangerous the change is for the Merge gate; escalate is what needs the developer. One finding may feed both."
       },
       "round": {
        "minimum": 1,
@@ -3066,6 +3168,14 @@ DATA = json.loads(r"""{
      ],
      "type": "string"
     },
+    "hold_kind": {
+     "description": "What a hold is (#879): landing, the developer decides how it lands; waiting-on, a step or condition before landing.",
+     "enum": [
+      "landing",
+      "waiting-on"
+     ],
+     "type": "string"
+    },
     "id": {
      "description": "A message id, made by the sender before the first try and the same on every retry. A natural key where the thing has one (question:<task>:<n>, review-result:<task>:<round>:<slot>:<attempt>).",
      "pattern": "^[A-Za-z0-9][A-Za-z0-9:._/#@+-]{0,199}$",
@@ -3089,6 +3199,16 @@ DATA = json.loads(r"""{
       "failed",
       "unknown",
       "withdrawn"
+     ],
+     "type": "string"
+    },
+    "need": {
+     "description": "Why a question or hand-up comes to someone, VISION's four: a product call (decision), a yes their switches ask for (yes), a prompt to confirm (prompt), a failure it can't fix (failure). Never a status line.",
+     "enum": [
+      "decision",
+      "yes",
+      "prompt",
+      "failure"
      ],
      "type": "string"
     },
@@ -3160,6 +3280,15 @@ DATA = json.loads(r"""{
      ],
      "type": "object"
     },
+    "risk": {
+     "description": "How dangerous a change is for the Merge gate, as its reviewer judged it. Omitted: the reviewer gave none, never low.",
+     "enum": [
+      "low",
+      "medium",
+      "high"
+     ],
+     "type": "string"
+    },
     "time": {
      "format": "date-time",
      "type": "string"
@@ -3169,6 +3298,16 @@ DATA = json.loads(r"""{
       "pass",
       "must-fix",
       "no-result"
+     ],
+     "type": "string"
+    },
+    "whose": {
+     "description": "Whose step a waiting-on hold waits on.",
+     "enum": [
+      "developer",
+      "assistant",
+      "staff",
+      "shepherdr"
      ],
      "type": "string"
     }
@@ -3386,6 +3525,11 @@ DATA = json.loads(r"""{
      "items": {
       "additionalProperties": false,
       "properties": {
+       "bounds": {
+        "description": "The bounded field this step puts over its limit, as <schema>#<pointer to its maxLength's node>: every maxLength in the schemas has a step naming it.",
+        "pattern": "^[a-z/.-]+\\.schema\\.json#/[A-Za-z0-9/_-]+$",
+        "type": "string"
+       },
        "caller": {
         "description": "Who the caller check (#750) says sent it. The contract takes the sender only from the caller: this replaces the message's own from before any check. Omitted, the fixture vouches for the message's from as the caller's answer.",
         "type": "string"

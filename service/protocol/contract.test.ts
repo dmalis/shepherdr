@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Contract } from "./contract.ts";
 import { DATA, type AgentState, type HeldCause, type Mark } from "../../web/shared/protocol-gen.ts";
-import { schemaErrors, Schemas } from "./schema.ts";
+import { schemaErrors } from "./schema.ts";
 import { play } from "./play.ts";
 
 const DIR = join(import.meta.dir, "..", "..", "protocol", "fixtures");
@@ -33,9 +33,18 @@ test("the set stays small", () => {
   expect(contract.lint()).toEqual([]);
 });
 
-test("a keyword outside the declared subset is refused, not skipped", () => {
-  const s = new Schemas({ x: { $id: "x.json", type: "object", patternProperties: { "^a": { type: "string" } } } });
-  expect(() => s.errors("x.json", { a: 1 })).toThrow("patternProperties");
+test("a keyword JSON Schema doesn't know is refused, not skipped", () => {
+  expect(() => schemaErrors({ x: { $id: "x.json", type: "string", maxLenght: 3 } }, "x.json", "abcd")).toThrow("maxLenght");
+});
+
+test("every field over its limit is named wherever it sits (G8; test/protocol-length-cases.json, as Python)", () => {
+  const file = join(import.meta.dir, "..", "..", "test", "protocol-length-cases.json");
+  for (const c of JSON.parse(readFileSync(file, "utf8")).cases) {
+    const errs = schemaErrors({ x: c.schema }, "x.json", c.value);
+    const over = [...new Set(errs.filter(([, k]) => k === "maxLength").map(([p, , l, g]) => JSON.stringify([p, l, g])))]
+      .map((x) => JSON.parse(x)).sort();
+    expect([c.about, errs.length > 0, over]).toEqual([c.about, true, [...c.over].sort()]);
+  }
 });
 
 test("a long body is taken whole", () => {

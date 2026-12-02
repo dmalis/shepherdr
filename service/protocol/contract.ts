@@ -33,6 +33,8 @@ const ADDRESS = /^([a-z][a-z0-9-]*):(?:([A-Za-z0-9._-]+):)?([A-Za-z0-9._/-]+?)(?
 const KIND = /^[a-z][a-z0-9-]{0,39}$/;
 const TOPIC = "topic:";
 const WORK: string[] = [Act.REQUEST, Act.SUBMIT];
+// The outcomes that end work as finished, so its landing comes first (the open-under refusal), as protocol.py's _ENDS
+const ENDS: string[] = [ResultOutcome.DONE, ResultOutcome.MERGED, ResultOutcome.CLOSED, ResultOutcome.ABANDONED];
 const PRINT = ["act", "kind", "from", "to", "re", "supersedes", "made", "body", "refs", "payload"]; // print-is-the-whole-envelope
 
 /** One address, read: its position, its role's profile, and the task or project it lives in. */
@@ -387,7 +389,7 @@ export class Conversations {
         if (kind === Kind.ANSWER && "head" in op && "base" in op && (p.head !== op.head || p.base !== op.base)) {
           return refused(Refusal.STALE);
         }
-        if (p.outcome === ResultOutcome.DONE && this.under(reId).some((u) => {
+        if (ENDS.includes(p.outcome as string) && this.under(reId).some((u) => {
           const uc = this.convs.get(u)!;
           return c.live.includes(uc.state) && WORK.includes(c.kinds[uc.kind].act);
         })) return refused(Refusal.OPEN_UNDER);
@@ -404,9 +406,8 @@ export class Conversations {
       } else if (kind === Kind.HOLD) {
         effects.push(() => conv.holds.push({ id: mid, from: m.from }));
       } else if (kind === Kind.RESUME) {
-        const holds = conv.holds.filter((h) => p.hold === undefined || p.hold === null || p.hold === h.id);
-        if (!holds.length) return refused(Refusal.CLOSED);
-        const hold = holds[holds.length - 1];
+        const hold = conv.holds.find((h) => h.id === p.hold); // by its id, never the latest
+        if (!hold) return refused(Refusal.CLOSED);
         if (!(m.from === hold.from || sender.position === Position.DEVELOPER || sender.position === Position.SHEPHERDR)) {
           return refused(Refusal.NOT_ALLOWED);
         }

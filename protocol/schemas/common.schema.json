@@ -41,6 +41,10 @@
     },
     "held_cause": {"description": "Why a message is held for one recipient (a held mark's cause, Delivery's closed list): working, its own prompt is open, the developer is typing there, starting, its machine is unreachable, its machine hasn't fetched it, no agent in that role, not safe to type there, that machine's Shepherdr is too old.", "type": "string", "enum": ["working", "prompt-open", "developer-typing", "starting", "unreachable", "not-fetched", "no-agent", "not-safe", "too-old"]},
     "hold_cause": {"description": "Why work is held, as code matches it; the reason is its words.", "type": "string", "enum": ["waits-on-task", "waits-on-answer", "developer-asked", "base-moving", "other"]},
+    "hold_kind": {"description": "What a hold is (#879): landing, the developer decides how it lands; waiting-on, a step or condition before landing.", "type": "string", "enum": ["landing", "waiting-on"]},
+    "whose": {"description": "Whose step a waiting-on hold waits on.", "type": "string", "enum": ["developer", "assistant", "staff", "shepherdr"]},
+    "need": {"description": "Why a question or hand-up comes to someone, VISION's four: a product call (decision), a yes their switches ask for (yes), a prompt to confirm (prompt), a failure it can't fix (failure). Never a status line.", "type": "string", "enum": ["decision", "yes", "prompt", "failure"]},
+    "risk": {"description": "How dangerous a change is for the Merge gate, as its reviewer judged it. Omitted: the reviewer gave none, never low.", "type": "string", "enum": ["low", "medium", "high"]},
     "option": {
       "description": "One choice of a question, hand-up, landing or proposal: a stable id, its words, what it changes (#571), and, on a card the code acts on, its action. A question's own choice ids are the asker's data: code never branches on them, only on an action.",
       "type": "object",
