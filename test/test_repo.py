@@ -938,6 +938,9 @@ class OneLaunchGate(unittest.TestCase):
             self.assertIn('_RESTART_GATE": "1"', fh.read())
 
 
+OUT_OF_RULE = ("Need",)  # the closed sets ClosedSets' raw-compare rule leaves out: see its values()
+
+
 class ClosedSets(unittest.TestCase):
     """docs/specs/communication.md, "Closed sets": code that speaks the contract compares a closed set's value through
     its generated enum (shepherdr_task.protocol_gen, web/shared/protocol-gen.ts), never as a raw string: a new value goes
@@ -972,12 +975,16 @@ class ClosedSets(unittest.TestCase):
 
     @staticmethod
     def values():
+        """Every generated enum's values, but Need's: its words (yes, decision) are everyday words, so a raw compare of
+        them is almost never a need. Code that reads a typed need uses the enum; layer 10's Needs module may scope this
+        rule to its own files (docs/specs/layers/2-the-contract.md)."""
         import sys
         from enum import Enum
         sys.path.insert(0, J("mods", "tasks", "bin"))
         from shepherdr_task import protocol_gen
         return {m.value for o in vars(protocol_gen).values()
-                if isinstance(o, type) and issubclass(o, Enum) and o is not Enum for m in o}
+                if isinstance(o, type) and issubclass(o, Enum) and o is not Enum and o.__name__ not in OUT_OF_RULE
+                for m in o}
 
     @staticmethod
     def py_compares(src):

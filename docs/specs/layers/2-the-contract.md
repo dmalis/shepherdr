@@ -117,7 +117,14 @@ share a spelling with an enum keep their raw compare under `test/closed-sets-raw
 and `test_repo` fails a new one), and get their own enums in the layer that rebuilds their module. No compare outside
 the two readers reads a contract message yet (nothing sends with the contract: Delivery will, in layer 7), and both
 readers already compare through the generated enums. So no compare moves here. The 1 319 compares in 229 files, by
-the domain their word belongs to, and the layer that gives it its enum:
+the domain their word belongs to, and the layer that gives it its enum.
+
+`need`'s set is out of the rule (the Assistant's decision): its words, `yes` and `decision`, are everyday words, and
+18 old compares share them (settings read as yes or no, triage answers, `can-reply`), which would be false alarms in
+a list meant to mean something. Code that reads a typed need uses the generated `Need`. The Needs module's rebuild
+(layer 10, #834) may scope the rule to its own files if it wants one.
+
+The words by domain:
 
 | Words (compares) | What they are today | Its enum comes with |
 |---|---|---|
