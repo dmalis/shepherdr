@@ -3,8 +3,13 @@
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
 import argparse
 import contextlib
+import fcntl
 import json
+import os
 import sys
+import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -12,10 +17,11 @@ import task_kit  # noqa: E402
 
 sys.path.insert(0, task_kit.BIN)
 
-from shepherdr_task import hand_up  # noqa: E402
+from shepherdr_task import hand_up, store  # noqa: E402
 
 from cmdspace import commands  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
+from shepherdr_task.store import Busy  # noqa: E402
 
 
 def task(n, wait_id=None, **wait):
@@ -90,6 +96,7 @@ class Mark(unittest.TestCase):
 class FakeStore:
     def __init__(self, tasks):
         self.tasks, self.dirty = {str(t["id"]): t for t in tasks}, False
+        self.data, self.loc = {"tasks": list(tasks)}, {"folder": "/f"}
 
     def find(self, ref):
         if ref.split("-")[-1] not in self.tasks:
@@ -190,6 +197,31 @@ class AlertCommand(unittest.TestCase):
         self.assertIn("settled", self.tasks["1"]["wait"]["up"])
         self.assertEqual(self.said[-1][0], {"settled": ["SD-1"]})
 
+    def test_settled_by_its_question_takes_it_back_on_every_task_its_records_hold(self):
+        """#883's follow-up: the person's landing answer takes its hand-up back by naming the task that asked and the
+        question (--wait <its lead>). Every task in that list whose own record holds the question is taken back with
+        it, also one the caller never named: a sibling under Needs you for its own permission prompt is left out of
+        the question's row there, yet still holds it. A newer question on another task stays up."""
+        self.tasks["3"] = task(3, "w3")
+        self.alert("Pick one database for both", task=["SD-1", "SD-2"], wait=["w1", "w2"])
+        self.alert("Something else", task=["SD-3"], wait=["w3"])
+        # the sibling's own permission prompt pauses its wait (wait_record: outcome person); it comes back with its hand-up
+        self.tasks["2"]["wait"]["outcome"] = paused = {"how": "person", "at": 2000}
+        whole = FakeStore(list(self.tasks.values()))
+
+        @contextlib.contextmanager
+        def one_list(args, write=True, wait=None):
+            self.stores.append(whole)
+            yield whole
+
+        with mock.patch.object(commands, "open_store", one_list):
+            self.alert(task=["SD-1"], wait=["w1"], settled=True)
+        self.assertIn("settled", self.tasks["1"]["wait"]["up"])
+        self.assertIn("settled", self.tasks["2"]["wait"]["up"], "the sibling the caller didn't name")
+        self.assertEqual(self.tasks["2"]["wait"]["outcome"], paused, "its prompt stays the person's")
+        self.assertNotIn("settled", self.tasks["3"]["wait"]["up"], "another question stays up")
+        self.assertEqual(self.said[-1][0], {"settled": ["SD-1", "SD-2"]})
+
     def test_wait_choice_or_settled_need_a_task(self):
         for kw in ({"wait": ["w1"]}, {"choice": ["a"]}, {"settled": True}):
             with self.assertRaises(Fail):
@@ -199,6 +231,116 @@ class AlertCommand(unittest.TestCase):
         self.alert("Disk nearly full", body="92% used")
         self.assertNotIn("about", self.label())
         self.assertIn("Kept in the bell", self.said[-1][1])
+
+
+class RealLists(unittest.TestCase):
+    """#883's follow-up: one question handed up over a task in each of two real task lists (a scratch store), taken
+    back by the task that asked (SHOP-1) and its question, as the landing answer does, with real file locks: every task
+    its hand-up recorded first, each in its own list's lock, the asker's own wait last, and nothing read again after."""
+
+    def setUp(self):
+        tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, tmp, True)
+        self.shop, self.blog = os.path.join(tmp, "shop"), os.path.join(tmp, "blog")
+        self.said = []
+        for owner, name, value in ((store, "STORE", os.path.join(tmp, "tasks")), (commands, "STATUS_WAIT", 0.5),
+                                   (commands, "caller_labels", lambda: {"shepherdr.role": "coordinator"}),
+                                   (commands, "run", lambda argv, **k: mock.Mock(returncode=0, stdout="", stderr="")),
+                                   (commands, "say", lambda args, data, text: self.said.append(data)),
+                                   (os, "environ", {**os.environ, "HC_TERMINAL_ID": "t-asst"})):
+            p = mock.patch.object(owner, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        for folder, prefix, n, w in ((self.shop, "SHOP", 1, "w1"), (self.blog, "BLOG", 1, "w2")):
+            os.makedirs(folder)
+            with store.Store(store.locate(folder)) as s:
+                s.data["prefix"] = prefix
+                s.data["tasks"].append(task(n, w))
+                s.dirty = True
+        self.alert("Pick one database for both", task=["SHOP-1", "BLOG-1"], wait=["w1", "w2"])
+        self.assertEqual(self.wait(self.shop)["up"]["tasks"], {"SHOP-1": self.shop, "BLOG-1": self.blog}, "the hand-up records its tasks")
+
+    def alert(self, title="", task=None, wait=None, settled=False, folder=None):
+        commands.cmd_alert(argparse.Namespace(title=title, body=None, task=task, wait=wait, choice=None, settled=settled, folder=folder, json=False))
+
+    def back(self):
+        """the landing answer's take-back: the task that asked, in its own folder, and its question"""
+        self.alert(task=["SHOP-1"], wait="w1", settled=True, folder=self.shop)
+
+    def path(self, folder):
+        return store.store_path(store.locate(folder)["folder"])[1]
+
+    def wait(self, folder, n=1):
+        return next(t for t in store.read_list(self.path(folder))["tasks"] if t["id"] == n)["wait"]
+
+    @contextlib.contextmanager
+    def locked(self, folder):
+        """another writer holding the list's lock (its own open file: flock refuses this process's Store too)"""
+        with open(store.lock_path(self.path(folder)), "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+    def test_taken_back_on_both_the_other_list_first(self):
+        self.back()
+        self.assertIn("settled", self.wait(self.blog)["up"])
+        self.assertIn("settled", self.wait(self.shop)["up"])
+        self.assertEqual(self.said[-1], {"settled": ["BLOG-1", "SHOP-1"]}, "the asker's own wait last")
+
+    def test_a_sibling_list_locked_keeps_the_question_up_on_its_lead(self):
+        """busy before the lead is touched: refused, so the card keeps the saved pick and its Retry"""
+        with self.locked(self.blog), self.assertRaises(Fail) as no:
+            self.back()
+        self.assertIn("BLOG-1's task list is busy", str(no.exception))
+        self.assertNotIn("settled", self.wait(self.shop)["up"], "its lead stays up")
+        self.assertNotIn("settled", self.wait(self.blog)["up"])
+        self.back()   # its Retry, once the list is free
+        self.assertIn("settled", self.wait(self.shop)["up"])
+        self.assertIn("settled", self.wait(self.blog)["up"])
+
+    def test_a_sibling_handed_up_after_the_lead_was_saved_doesnt_turn_it_into_a_failure(self):
+        """the lead saved, then a concurrent hand-up adds a task holding the question to a list it locks: nothing is read
+        again after the lead, so it is a success"""
+        real, hold = commands.open_store, contextlib.ExitStack()
+        self.addCleanup(hold.close)
+
+        @contextlib.contextmanager
+        def then_a_new_sibling(args, write=True, wait=None):
+            with real(args, write, wait) as s:
+                yield s
+            if "settled" in (next(t for t in s.data["tasks"] if t["id"] == 1)["wait"]["up"]) and s.loc["folder"] == self.shop:
+                with store.Store(store.locate(self.blog)) as b:
+                    b.data["tasks"].append(task(2, "w9", up={"at": 1, "what": "Pick one database for both", "lead": "w1"}))
+                    b.dirty = True
+                hold.enter_context(self.locked(self.blog))
+
+        with mock.patch.object(commands, "open_store", then_a_new_sibling):
+            self.back()
+        self.assertEqual(self.said[-1], {"settled": ["BLOG-1", "SHOP-1"]})
+
+    def test_a_sibling_write_in_progress_isnt_missed(self):
+        """the hand-up's write on BLOG-1 is in progress (its list locked, the record not on disk yet): the take-back
+        waits for that list's lock and reads it there, so BLOG-1 is taken back too"""
+        path = self.path(self.blog)
+        d = store.read_list(path)
+        up = d["tasks"][0]["wait"].pop("up")
+        store.write_list(path, d)
+        taken = threading.Event()
+
+        def writer():
+            with self.locked(self.blog):
+                taken.set()
+                time.sleep(0.2)
+                d["tasks"][0]["wait"]["up"] = up
+                store.write_list(path, d)
+
+        th = threading.Thread(target=writer)
+        th.start()
+        taken.wait(5)
+        self.back()
+        th.join()
+        self.assertIn("settled", self.wait(self.blog)["up"], "the sibling whose write was in progress")
+        self.assertIn("settled", self.wait(self.shop)["up"])
 
 
 if __name__ == "__main__":

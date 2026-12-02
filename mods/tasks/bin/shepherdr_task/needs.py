@@ -170,12 +170,13 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
     the tasks whose wait it holds now)."""
     from . import hand_up
     wait = getattr(args, "wait", None)
-    seen, named = [], []
+    seen, named, where = [], [], {}
     for one in refs:
         try:
             with open_store(argparse.Namespace(folder=args.folder, id=one), write=False, wait=STATUS_WAIT) as s:
                 t = s.find(one)
                 named.append(s.ref(t))
+                where[s.ref(t)] = s.loc["folder"]
                 from . import review_slots  # dmalis/shepherdr#775: a card tells its review as recorded, or isn't sent
                 wrong = review_slots.told_wrong(t, s.ref(t), [title, body], choices)
                 if wrong:
@@ -192,7 +193,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
     for one, ref in zip(refs, named):
         try:
             with open_store(argparse.Namespace(folder=args.folder, id=one), wait=STATUS_WAIT) as s:
-                got, new = hand_up.mark([s.find(one)], alert_id, title, body, choices, wait=wait, lead=lead)
+                got, new = hand_up.mark([s.find(one)], alert_id, title, body, choices, wait=wait, lead=lead, where=where)
                 if got:
                     handed += got
                     fresh += new
@@ -209,20 +210,28 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
 
 def hand_up_settle(args, refs):
     """--task … --settled [--wait <id>]: the hand-up taken back; the wait is Shepherdr's again (hand_up.py). With
-    --wait only that wait: a newer question on the task stays handed up."""
+    --wait only that wait: a newer question on the task stays handed up. #883's follow-up: with --wait, also every task
+    the question's hand-up recorded (its "tasks", hand_up.mark), each in its own list's lock and first, the named
+    task's own wait last: a busy list on the way stops before it, so its card keeps its Retry (landing-answer.tsx),
+    and once the lead is saved nothing is read again. (A hand-up from before it recorded its tasks: the named task's
+    list, every task there holding it.)"""
     from . import hand_up
-    done, named = [], []
-    for one in refs:
+    wait, done, leads, recorded = getattr(args, "wait", None), [], [], {}
+    for one in refs if wait else []:
+        with open_store(argparse.Namespace(folder=args.folder, id=one), write=False, wait=STATUS_WAIT) as s:
+            leads.append(s.ref(t := s.find(one)))
+            recorded.update((hand_up.up_of(t, hand_up.waits_of(wait)) or {}).get("tasks") or {})
+    for one, folder, sibling in [(r, f, True) for r, f in recorded.items() if r not in leads and os.path.isdir(f)] + [(r, args.folder, False) for r in refs]:
         try:
-            with open_store(argparse.Namespace(folder=args.folder, id=one), wait=STATUS_WAIT) as s:
-                t = s.find(one)
-                named.append(s.ref(t))
-                if hand_up.settle([t], wait=getattr(args, "wait", None)):
-                    done.append(s.ref(t))
-                    s.dirty = True
+            with open_store(argparse.Namespace(folder=folder, id=one), wait=STATUS_WAIT) as s:
+                t = next((x for x in s.data["tasks"] if s.ref(x) == one), None) if sibling else s.find(one)
+                for x in [*([t] if t else []), *([] if sibling else hand_up.holding(s.data.get("tasks") or [], wait))]:
+                    if s.ref(x) not in done and hand_up.settle([x], wait=wait):
+                        done.append(s.ref(x))
+                        s.dirty = True
         except Busy:
             # dmalis/shepherdr#599: only this task's change is refused; the ones before it are saved
             raise Fail(f"Not saved: busy, try again. {one}'s task list is busy right now, so {one} wasn't taken back"
                        + (f"; {', '.join(done)} {'was' if len(done) == 1 else 'were'} taken back already" if done else "")
                        + ". Try again in a moment.")
-    say(args, {"settled": done}, f"Taken back: {', '.join(done)}." if done else f"Nothing handed up on {', '.join(named)}.")
+    say(args, {"settled": done}, f"Taken back: {', '.join(done)}." if done else f"Nothing handed up on {', '.join(refs)}.")

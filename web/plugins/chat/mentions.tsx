@@ -280,5 +280,3 @@ export function withMentions(text: string, rest: (t: string, key: string) => Rea
   )
 }
 
-// for tests
-export const _reach = { known, asked }

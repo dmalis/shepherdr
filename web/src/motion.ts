@@ -7,8 +7,6 @@ import { useLayoutEffect, type RefObject } from 'react'
 
 /** iOS's curve for sheets and pushed screens: quick off the mark, a long soft landing */
 export const IOS = 'cubic-bezier(0.32, 0.72, 0, 1)'
-/** a spring with a little overshoot: a menu growing out of its button */
-export const SPRING = 'cubic-bezier(.25, 1.12, .4, 1)'
 /** leaving: gone fast */
 export const AWAY = 'cubic-bezier(.4, 0, 1, 1)'
 

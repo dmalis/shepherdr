@@ -3,7 +3,6 @@
 // files, gh's checks), as the window's Changes and Pull request read them. The task's record names the folder; a
 // page names only a view and a path inside it.
 import type { Hub } from "./hub.ts";
-import { exec } from "./model.ts";
 import * as W from "../core/worktree.js";
 import type { Diff, DiffFile, FileText, Patch, PullRequest, TreeFiles } from "../web/shared/types.ts";
 

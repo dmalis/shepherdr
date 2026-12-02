@@ -210,6 +210,12 @@ def cmd_answer(args):
             # a task's own agents (any task's worker, reviewer or helper) never answer: the Assistant does, or the person
             if me.get("shepherdr.role") != "coordinator" and (me.get("shepherdr.task") or me.get("shepherdr.role") in ("reviewer", "helper")):
                 raise Fail(f"Only {name}'s Assistant answers its waits: ask yours with shepherdr-task ask instead.")
+            # #883's follow-up: a landing answer again (a retry, or a stale card) is judged by the choice saved on this
+            # wait, before whether it could take a new one (Ready, stopped): the same is a success that sends and
+            # decides nothing again, another is refused naming the one saved
+            from .landing import answered_again
+            if answered_again(args, t, name):
+                return
             hidden = wait_record.open_ask(t)
             # feedback 5e26511521: a crash or a usage limit (not the person's Stop) leaves its typed ask answerable: the
             # answer is kept for the task's next agent

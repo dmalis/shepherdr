@@ -11,7 +11,6 @@ import { homedir } from "node:os";
 import { sendBody, messageBody, feedbackLine, refusal, reactionLine, mentionedIn, taskTag, inFront, NOT_TYPED } from "../core/send.js";
 import { askingWords, WAITS_ANSWER } from "../core/asking.js";
 import { kindOf } from "../core/chat-reader.js";
-import { WORDS } from "../core/chat-view.js";
 import { settle } from "../core/pending.js";
 import * as SCREENS_ from "../core/screens.js";
 const SCREENS = SCREENS_ as any;
@@ -1017,21 +1016,18 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       const { ref, folder, machine } = taskOf(b);
       const wait = str(b.wait, 80), how = str(b.how, 20);
       if (!/^[0-9a-f]{6,32}$/.test(wait) || !Object.hasOwn(LAND_HOWS, how)) throw new Error("Not a choice this card offers.");
-      const words = str(b.words ?? "", 1500).trim();
-      if (LAND_HOWS[how] && !words) throw new Error(`Say ${LAND_HOWS[how]} first.`);
-      // up: the tasks its hand-up holds, when the wait was handed up before its Shepherdr stopped (the card's group)
-      const up = Array.isArray(b.up) ? b.up.filter((x: unknown): x is string => typeof x === "string" && !!x).slice(0, 50) : [];
-      const error = failed(await task(["answer", ref, "--wait", wait, "--land", how, ` ${words || "Merge"}`], folder, machine), "It didn't go through.");
-      // the same pick again after its answer was saved but its hand-up wasn't taken back: that cleanup is tried again
-      if (error && !(up.length && /answered already/i.test(error))) return { ok: false, error };
-      // taken back on every task the hand-up holds, only while it is that question (--wait: a newer one stays up)
-      const left: string[] = [];
-      for (const id of up) {
-        const h = compat.taskOf(id);
-        if (h && failed(await task(["alert", "--task", h.ref, "--settled", "--wait", wait], h.folder, h.machine).catch(() => null), "")) left.push(id);
-      }
-      if (left.length) return { ok: false, error: `Answered, but its hand-up is still up on ${left.join(", ")}: try again.` };
-      return { ok: true };
+      // again: the card's Retry of a choice saved already (its words are saved with it, so none go): shepherdr-task
+      // judges it by the choice saved on the wait, a success for the same one and a refusal naming it for another
+      const words = str(b.words ?? "", 1500).trim(), again = b.again === true;
+      if (LAND_HOWS[how] && !words && !again) throw new Error(`Say ${LAND_HOWS[how]} first.`);
+      const said = words || (LAND_HOWS[how] ? "" : "Merge");   // Merge, the one that takes no words, says so
+      const error = failed(await task(["answer", ref, "--wait", wait, "--land", how, ...(said ? [` ${said}`] : [])], folder, machine), "It didn't go through.");
+      if (error) return { ok: false, error };
+      // its hand-up, if it was handed up, taken back on every task that question's own records hold (shepherdr-task
+      // finds them: never a list read off Needs you, which shows a task under its own prompt instead), only while it
+      // is that question (--wait: a newer one stays up). Not taken back: the card keeps its Retry (landing-answer.tsx)
+      const left = failed(await task(["alert", "--task", ref, "--settled", "--wait", wait], folder, machine).catch(() => null), "");
+      return left ? { ok: false, error: `Answered, but its question is still up: ${left}` } : { ok: true };
     }
     // dmalis/shepherdr#730: an On hold task's card, One more review round: the person's own round (review-more), as
     // their Accept would merge it. shepherdr-task runs with no terminal here, so it is the person's; from an agent's

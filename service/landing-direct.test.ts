@@ -5,6 +5,7 @@ import { expect, spyOn, test } from "bun:test";
 import { act } from "./actions.ts";
 import { Compat } from "./compat.ts";
 import { WRITES } from "./voice-data.ts";
+import { landedOf } from "./landing-ask.ts";
 
 const compat = () => {
   const c = new Compat() as any;
@@ -27,7 +28,7 @@ test("a pick runs shepherdr-task answer --land on the task's wait, its words bef
     expect(await land({ how: "merge" })).toEqual({ ok: true });
     expect(await land({ how: "fix", words: "-1 off the refund: round it down" })).toEqual({ ok: true });
   } finally { spy.mockRestore(); }
-  const [merge, fix] = ran.filter((a) => a[0] === "shepherdr-task");
+  const [merge, fix] = ran.filter((a) => a[0] === "shepherdr-task" && a[1] === "answer");
   expect(merge.slice(1, 8)).toEqual(["answer", "AGEN-11", "--wait", "bd11aa", "--land", "merge", " Merge"]);
   // a leading dash is spaced off, never read as an option; shepherdr-task keeps the words trimmed
   expect(fix.slice(1, 8)).toEqual(["answer", "AGEN-11", "--wait", "bd11aa", "--land", "fix", " -1 off the refund: round it down"]);
@@ -59,33 +60,48 @@ const answering = (...outs: [string, number][]) => {
   }) as any);
   return { ran, spy, calls: () => ran.filter((a) => a[0] === "shepherdr-task").map((a) => a.slice(1, 7)) };
 };
-const group = () => {
-  const c = compat();
-  c.taskOf = (id: string) => (["AGEN-11", "AGEN-12"].includes(id) ? { ref: id, folder: "/srv/agen", machine: null } : null);
-  return c;
-};
-const landUp = (b: object = {}) => act({ terminals: new Map() } as any, { type: "task-land", chat: "AGEN-11/worker", wait: "bd11aa", how: "merge", up: ["AGEN-11", "AGEN-12"], ...b }, group());
+const landAgain = (b: object = {}) => act({ terminals: new Map() } as any, { type: "task-land", chat: "AGEN-11/worker", wait: "bd11aa", how: "merge", ...b }, compat());
 const ANSWER = ["answer", "AGEN-11", "--wait", "bd11aa", "--land", "merge"];
-const settle = (id: string) => ["alert", "--task", id, "--settled", "--wait", "bd11aa"];
+// taken back once, by the task that asked and the question: shepherdr-task finds every task its records hold it on
+const SETTLE = ["alert", "--task", "AGEN-11", "--settled", "--wait", "bd11aa"];
 
-test("a landing handed up before its Assistant stopped: answered, then its hand-up taken back on every task it holds", async () => {
+test("answered, then its hand-up taken back by the question's own records, never a task list the page sends", async () => {
   const f = answering();
-  try { expect(await landUp()).toEqual({ ok: true }); } finally { f.spy.mockRestore(); }
-  expect(f.calls()).toEqual([ANSWER, settle("AGEN-11"), settle("AGEN-12")]);
+  // a page's list of the hand-up's tasks (read off Needs you, which can leave a task out) is never used
+  try { expect(await landAgain({ up: ["AGEN-12"] })).toEqual({ ok: true }); } finally { f.spy.mockRestore(); }
+  expect(f.calls()).toEqual([ANSWER, SETTLE])
 });
 
-test("its hand-up not taken back (busy): said, and the same pick again takes it back instead of stopping at 'answered already'", async () => {
-  const busy: [string, number] = [JSON.stringify({ error: "The task list is busy: try again." }), 1];
-  let f = answering(["{}", 0], ["{}", 0], busy);
+test("its hand-up not taken back (busy): said, and Retry sends the saved choice again, words saved already", async () => {
+  const busy: [string, number] = [JSON.stringify({ error: "Not saved: busy, try again. AGEN-12's task list is busy right now, so AGEN-12 wasn't taken back." }), 1];
+  let f = answering(["{}", 0], busy);
   try {
-    expect(await landUp()).toEqual({ ok: false, error: "Answered, but its hand-up is still up on AGEN-12: try again." });
+    expect(await landAgain({ how: "hold", words: "Wait for the refund rules" })).toEqual({ ok: false,
+      error: "Answered, but its question is still up: Not saved: busy, try again. AGEN-12's task list is busy right now, so AGEN-12 wasn't taken back." });
   } finally { f.spy.mockRestore(); }
-  f = answering([JSON.stringify({ error: "That wait on Doc links is answered already: nothing sent again." }), 1]);
-  try { expect(await landUp()).toEqual({ ok: true }); } finally { f.spy.mockRestore(); }
-  expect(f.calls()).toEqual([ANSWER, settle("AGEN-11"), settle("AGEN-12")]);
-  // not handed up: answered already stays a no, said on the card
-  f = answering([JSON.stringify({ error: "That wait on Doc links is answered already: nothing sent again." }), 1]);
-  try {
-    expect(await landUp({ up: undefined })).toEqual({ ok: false, error: "That wait on Doc links is answered already: nothing sent again." });
-  } finally { f.spy.mockRestore(); }
+  // the retry: shepherdr-task says the same choice is saved already (a success), then the take-back goes again
+  f = answering([JSON.stringify({ wait: "bd11aa", how: "answered", sent: false, already: true, land: "hold" }), 0]);
+  try { expect(await landAgain({ how: "hold", again: true })).toEqual({ ok: true }); } finally { f.spy.mockRestore(); }
+  expect(f.calls()).toEqual([["answer", "AGEN-11", "--wait", "bd11aa", "--land", "hold"], SETTLE]);
+  expect(f.ran.find((a) => a[1] === "answer")!.slice(7, 9)).toEqual(["--folder", "/srv/agen"]);   // no words: saved already
+});
+
+test("a stale pick after another was saved: refused with what was saved, nothing taken back", async () => {
+  const saved = "That wait on Doc links is answered already with “Put it on hold”, so “Merge” wasn’t saved. Nothing was sent again.";
+  const f = answering([JSON.stringify({ error: saved }), 1]);
+  try { expect(await landAgain()).toEqual({ ok: false, error: saved }); } finally { f.spy.mockRestore(); }
+  expect(f.calls()).toEqual([ANSWER]);
+});
+
+test("the snapshot says which choice was saved on which wait (Task.landed), so the card keeps that pick and its Retry", () => {
+  // as shepherdr-task's landing.keep_decision saves it (its --land word with an underscore)
+  expect(landedOf({ head: "e96b609", answer: "follow_up", words: "The stale comment", by: "person", wait: "bd11aa" })).toEqual({ wait: "bd11aa", how: "follow-up" });
+  expect(landedOf({ answer: "hold", wait: "bd11aa" })).toEqual({ wait: "bd11aa", how: "hold" });
+  // one from before decisions named their wait, or not a landing answer: none
+  expect(landedOf({ answer: "merge" })).toBeUndefined();
+  expect(landedOf({ answer: "ship", wait: "bd11aa" })).toBeUndefined();
+  // a malformed record: none, never coerced or thrown on
+  expect(landedOf({ answer: ["hold"], wait: "bd11aa" })).toBeUndefined();
+  expect(landedOf({ answer: { toString: 1 }, wait: "bd11aa" })).toBeUndefined();
+  expect(landedOf(null)).toBeUndefined();
 });

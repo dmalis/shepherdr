@@ -24,7 +24,6 @@ const { TASK_ROWS, DEFAULTS, wordFor, valueFor, ROLES: CORE_ROLES, NOTES: CORE_N
 const { HOLD } = M as any;
 const TEMPLATES = join(HOME, ".config", "herdr-core", "templates");
 // shepherdr-task's check of each machine's CLIs (installed, signed in), and its home round (each machine's home space)
-const CLI_CHECK = where()["cli-check"];
 const HOME_ROUND = join(where().tasks, ".home.json");
 const LOCAL = "local";
 const { SERVE } = HC as any;
@@ -211,7 +210,6 @@ export class Settings {
     // shepherdr-task's CLI check and home round, read again at most every 10 s (the snapshot is built often)
     if (Date.now() - this.readAt > 10_000) {
       this.readAt = Date.now();
-      this.checks = readJson(CLI_CHECK)?.machines ?? {};
       this.homes = readJson(HOME_ROUND)?.machines ?? {};
     }
     const out: SettingSection[] = [];
@@ -221,7 +219,6 @@ export class Settings {
     out.push(this.web(typeof web === "string" ? { on: true, link: web, why: null } : web ?? { on: true, link: null, why: "Tailscale isn't running here" }));
     return out;
   }
-  private checks: Record<string, any> = {};
   private readAt = 0;
   private homes: Record<string, any> | null = null;
 

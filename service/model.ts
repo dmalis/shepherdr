@@ -433,6 +433,8 @@ export class Model {
           wait: task.wait ?? null, keeps_waits: list.wait_records === 1,
           // dmalis/shepherdr#592: its worker's typed ask (service/typed-ask.ts)
           ask: task.ask ?? null,
+          // #883's follow-up: its landing decision, the wait it was saved on and how it lands (service/landing-ask.ts)
+          landed: task.landing_decision ? { wait: task.landing_decision.wait ?? null, answer: task.landing_decision.answer ?? null } : null,
           // another folder's or machine's tasks it still waits for, by title (dmalis/shepherdr#54: its Start dialog says so)
           after_ext: Array.isArray(task.after_ext) ? task.after_ext.filter((e: any) => e && e.state !== "done" && e.state !== "gone").map((e: any) => ({ title: String(e.title ?? e.ref ?? "") })) : null,
           closed_unmerged: !!task.closed_unmerged,

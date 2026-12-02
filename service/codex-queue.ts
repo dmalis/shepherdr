@@ -1,10 +1,8 @@
 // Codex logs the questions and their answers. Skipping in the TUI is local to its picker.
 export type QueuedQuestion = { id: string; text: string; choices: string[]; at: number; closed?: string };
-type Read = () => Promise<string | null>;
 type Screen = { count: number; editor?: { index: number; title: string; body: string; selected?: number; label?: string } };
 
 const tidy = (text: string) => text.replace(/\s+/g, " ").trim();
-const gone = "That question is no longer in Codex's queue.";
 
 /** null means another view is in front, so the screen cannot confirm what's in the queue. */
 export function questionScreen(text: string): Screen | null {

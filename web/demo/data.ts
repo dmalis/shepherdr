@@ -645,6 +645,17 @@ const landingDay = (s: Snapshot, up = false): Snapshot => ({
   needs: [...s.needs, { id: 'attention', chat: 'SHOP-21/worker', place: P.shop, task: 'SHOP-21', at: NOW - 6 * min, text: LANDING_TYPED.q, assistantFirst: true as const }],
 })
 
+// #883's follow-up, ?case=landinggroup: ?case=landingup, and SHOP-15 waits at its own permission prompt on its screen
+// (Waiting at a prompt, no card) while its record holds the same question (one hand-up over both, its wait paused under the prompt: outcome person).
+// Needs you shows SHOP-15 under its prompt, so the landing row names SHOP-21 only.
+export const LANDING_SIBLING = { id: 'w-shop15p', gen: 1, kind: 'reply', first: NOW - 12 * min, deadline: NOW - 2 * min, outcome: { how: 'person', at: NOW - 3 * min },
+  up: { at: NOW - 4 * min, what: 'Thumbnails on the product list: land it as is, with a follow-up, or after one fix?', lead: LANDING_TYPED.id } }
+const landingGroup = (s: Snapshot): Snapshot => ({
+  ...s,
+  tasks: s.tasks.map((t) => (t.id === 'SHOP-15' ? { ...t, status: 'need' as const, state: 'need' as const, needsAt: NOW - 3 * min, blocked: 'prompt' as const, wait: LANDING_SIBLING } as Task : t)),
+  needs: [...s.needs, { id: 'p-shop15', chat: 'SHOP-15/worker', place: P.shop, task: 'SHOP-15', at: NOW - 3 * min, text: 'Wants to run a command: npm install sharp' }],
+})
+
 // #883, ?case=late: SHOP-30's worker asked its Assistant a decision 14 minutes ago (shepherdr-task ask) and it is still
 // open, past its Late after (5 minutes): late, Shepherdr's still, never under Needs you. Its row says "Waiting for
 // Shepherdr since …" with the question, in amber, and the stall view lists it with its cause. ?case=latestop: the same
@@ -672,10 +683,11 @@ export const PERSON_ASKS: PersonAsk[] = [
 ]
 const personAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: PERSON_ASKS })
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'landing' | 'landingup' | 'insiders' | 'late' | 'latestop' = 'normal'): Snapshot {
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' = 'normal'): Snapshot {
   if (mode === 'late' || mode === 'latestop') return lateDay(snapshot('normal'), mode === 'latestop')  // #883
   if (mode === 'insiders') return insidersDay(snapshot('normal'))  // dmalis/shepherdr#848
   if (mode === 'landing' || mode === 'landingup') return landingDay(snapshot('normal'), mode === 'landingup')  // dmalis/shepherdr#799, #883
+  if (mode === 'landinggroup') return landingGroup(landingDay(snapshot('normal'), true))  // #883's follow-up
   if (mode === 'personask') return personAskDay(snapshot('normal'))  // dmalis/shepherdr#756
   if (mode === 'pins' || mode === 'pinstop') return pinsDay(snapshot('normal'), mode === 'pinstop')
   if (mode === 'asks') return asksDay(snapshot('normal'))

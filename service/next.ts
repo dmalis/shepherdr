@@ -23,6 +23,7 @@ import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, baseWaitOf, mainBrea
 import { BASE_KEY, BUILD_TO_LAST_DEFAULT, BUILD_TO_LAST_KEY, buildToLastOf, DAILY_NOTE_DEFAULT, DAILY_NOTE_KEY, dailyNoteOf, isReviewers, REVIEWERS_KEY, START_TEXTS, TEXT_MAX, WORKTREES_KEY } from "../web/shared/task-groups.ts";  // fork #730 slice 4
 import { waitOf } from "./wait-record.ts";
 import { typedAskOf } from "./typed-ask.ts";
+import { landedOf } from "./landing-ask.ts";
 import { setTriage, triageConfig } from "./triage-keys.ts";
 import { CODEX_TRUST_KEY, codexTrustOf, setCodexTrust } from "./codex-trust.ts";  // fork #784
 import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
@@ -692,6 +693,9 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
       ...waitOf(x, r.needs, t.status === "need" || !!stopped, r.ref),
       // dmalis/shepherdr#592: its worker's typed ask while it waits on its answer, for the question tray
       ...((a) => (a ? { typedAsk: a } : {}))(typedAskOf(x.ask, !t.archived && (t.status === "need" || t.status === "work"))),
+      // #883's follow-up: its landing decision as saved, unless archived: a landing card whose question is still up
+      // shows it with its Retry
+      ...((l) => (l && !t.archived ? { landed: l } : {}))(landedOf(x.landed)),
       ...(t.status === "done" && r.ready_at ? { needsAtWas: r.ready_at } : {}),
       ...(x.merge_failed ? { mergeFailed: String(x.merge_failed).slice(0, 200) } : {}),
       // dmalis/shepherdr#581: the vision it started with, only when one was used and the plugin is on; #643: who set its
