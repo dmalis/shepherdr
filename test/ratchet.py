@@ -2,7 +2,8 @@
 tree (mods/tasks, service, core, web), which may only go down. Counts only; test_ratchet.py holds them to the file.
 
     python3 test/ratchet.py                  the counts, per tree and in all, beside the ceiling
-    python3 test/ratchet.py --write          the ceiling: the counts now (refused where it would go up)
+    python3 test/ratchet.py --write          the ceiling: the counts now (refused where it would go up); closes an open layer
+    python3 test/ratchet.py --open LAYER     opens a layer at the ceiling (one at a time): it may stand above, shown
     python3 test/ratchet.py --not-above REF  this branch's ceiling is not above REF's (a pull request's base)
 
 The words: *code lines* are the non-blank lines that are not comments (a Python docstring is a comment). *Duplicated
@@ -111,9 +112,13 @@ def count(paths=None):
     return out
 
 
-def ceiling(path=None):
+def load(path=None):
     with open(path or FILE) as f:
-        return json.load(f)["ceiling"]
+        return json.load(f)
+
+
+def ceiling(path=None):
+    return load(path)["ceiling"]
 
 
 def above(now, ceil):
@@ -129,9 +134,25 @@ def show(now, ceil):
     return "\n".join(rows)
 
 
+def verdict(now, data):
+    """The check: -> (passes, what to say). Without an open layer it is strict: either total above the ceiling fails. An
+    open layer (its name, and the numbers it started at, which are the ceiling) may stand above them, shown by how
+    much per tree, until its last pull request removes the entry, when the strict check applies again."""
+    ceil, opened = data["ceiling"], data.get("open")
+    if not opened:
+        up = above(now, ceil)
+        return not up, show(now, ceil) + (f"\nAbove the ceiling by {up}: delete code, the ceiling never rises." if up else "")
+    if opened.get("started") != ceil:
+        return False, f"The open layer {opened.get('layer')!r} must start at the ceiling, not above it."
+    far = {t: {k: now[t][k] - ceil[t][k] for k in ("code", "duplicated")} for t in (*TREES, "total")}
+    return True, (f"Layer {opened['layer']} is open: above its starting numbers by {far}.\n{show(now, ceil)}\n"
+                  "Its last pull request brings both numbers back to or below them and removes `open`.")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="ratchet.py", description=__doc__.split("\n\n")[0])
-    p.add_argument("--write", action="store_true", help="the ceiling is the counts now (never up from the file's)")
+    p.add_argument("--write", action="store_true", help="the ceiling is the counts now (never up from the file's); an open layer is closed")
+    p.add_argument("--open", metavar="LAYER", help="opens a layer at the ceiling (one at a time)")
     p.add_argument("--not-above", metavar="REF", help="this branch's ceiling isn't above REF's (git show REF:test/ratchet.json)")
     a = p.parse_args(argv)
     if a.not_above:
@@ -139,24 +160,42 @@ def main(argv=None):
         if got.returncode != 0:
             print(f"{a.not_above} has no ceiling yet: nothing to be above.")
             return 0
-        raised = above(ceiling(), json.loads(got.stdout)["ceiling"])
+        old = json.loads(got.stdout)
+        raised = above(ceiling(), old["ceiling"])
         print(f"The ceiling against {a.not_above}: " + (f"raised by {raised}" if raised else "not raised"))
-        return 1 if raised else 0
+        two = bool(old.get("open")) and bool(load().get("open")) and old["open"]["layer"] != load()["open"]["layer"]
+        if two:
+            print("Only one layer is open at a time: the base's is still open.")
+        return 1 if raised or two else 0
     now = count()
-    ceil = ceiling() if os.path.exists(FILE) else None
-    if a.write:
-        if ceil and above(now, ceil):
-            print(f"Refused: nothing raises the ceiling (up by {above(now, ceil)}).\n{show(now, ceil)}", file=sys.stderr)
+    data = load() if os.path.exists(FILE) else None
+    if a.open:
+        if not data or data.get("open"):
+            print("Refused: a layer is open already (or no ceiling yet).", file=sys.stderr)
             return 1
-        with open(FILE, "w") as f:
-            json.dump({"about": "docs/specs/rebuild.md, Layer 1: the ceiling of code lines and duplicated lines, per tree "
-                                "and in all (test/ratchet.py). It only goes down: `python3 test/ratchet.py --write` "
-                                "refuses to raise it.", "ceiling": now}, f, indent=1)
-            f.write("\n")
+        data["open"] = {"layer": a.open, "started": data["ceiling"]}
+        save(data)
+        return 0
+    if a.write:
+        if data and above(now, data["ceiling"]):
+            print(f"Refused: nothing raises the ceiling (up by {above(now, data['ceiling'])}).\n{show(now, data['ceiling'])}",
+                  file=sys.stderr)
+            return 1
+        save({"ceiling": now})
         print(show(now, now))
         return 0
-    print(show(now, ceil))
-    return 1 if ceil and above(now, ceil) else 0
+    ok, say = verdict(now, data) if data else (True, show(now, None))
+    print(say)
+    return 0 if ok else 1
+
+
+def save(data):
+    with open(FILE, "w") as f:
+        json.dump({"about": "docs/specs/rebuild.md, Layer 1: the ceiling of code lines and duplicated lines, per tree and in "
+                            "all (test/ratchet.py). It only goes down: `python3 test/ratchet.py --write` refuses to raise "
+                            "it. `open`: a layer in progress, which may stand above its starting numbers (the ceiling) "
+                            "until its last pull request.", **data}, f, indent=1)
+        f.write("\n")
 
 
 if __name__ == "__main__":

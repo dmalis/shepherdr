@@ -100,12 +100,77 @@ class TheCeiling(unittest.TestCase):
         self.assertEqual(ratchet.ceiling(path)["total"]["code"], 4)
 
 
+class TheVerdict(unittest.TestCase):
+    """Without an open layer the check is strict; an open layer may run above, shown; closing needs both numbers at or
+    below where it started, and the ceiling then takes the new ones."""
+
+    @staticmethod
+    def at(code, dup=10):
+        return {t: {"code": code, "duplicated": dup} for t in (*ratchet.TREES, "total")}
+
+    def test_no_open_layer_is_strict(self):
+        data = {"ceiling": self.at(100)}
+        self.assertTrue(ratchet.verdict(self.at(100), data)[0])
+        self.assertTrue(ratchet.verdict(self.at(90, 9), data)[0])
+        ok, say = ratchet.verdict(self.at(100, 11), data)
+        self.assertFalse(ok)
+        self.assertIn("duplicated", say)
+        self.assertFalse(ratchet.verdict(self.at(101), data)[0])
+
+    def test_an_open_layer_may_run_above_and_is_shown(self):
+        data = {"ceiling": self.at(100), "open": {"layer": "2", "started": self.at(100)}}
+        ok, say = ratchet.verdict(self.at(130, 14), data)
+        self.assertTrue(ok)
+        self.assertIn("Layer 2 is open", say)
+        self.assertIn("'code': 30", say)
+        self.assertIn("'duplicated': 4", say)
+
+    def test_an_open_layer_starts_at_the_ceiling(self):
+        data = {"ceiling": self.at(100), "open": {"layer": "2", "started": self.at(150)}}
+        self.assertFalse(ratchet.verdict(self.at(120), data)[0])
+
+    def test_closing_above_where_it_started_fails_and_at_or_below_sets_the_ceiling(self):
+        import contextlib
+        import io
+        data = {"ceiling": self.at(100), "open": {"layer": "2", "started": self.at(100)}}
+        closed = {"ceiling": data["ceiling"]}                           # the entry removed
+        self.assertFalse(ratchet.verdict(self.at(130), closed)[0])      # closing above: fails
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "ratchet.json")
+        with mock.patch.object(ratchet, "FILE", path), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            ratchet.save(data)
+            with mock.patch.object(ratchet, "count", lambda: self.at(130)):
+                self.assertEqual(ratchet.main(["--write"]), 1)          # still above: not closed
+            self.assertIn("open", ratchet.load(path))
+            with mock.patch.object(ratchet, "count", lambda: self.at(95, 8)):
+                self.assertEqual(ratchet.main(["--write"]), 0)          # at or below: closed, the new ceiling
+        got = ratchet.load(path)
+        self.assertNotIn("open", got)
+        self.assertEqual(got["ceiling"]["total"], {"code": 95, "duplicated": 8})
+
+    def test_one_layer_is_open_at_a_time(self):
+        import contextlib
+        import io
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        path = os.path.join(d, "ratchet.json")
+        with mock.patch.object(ratchet, "FILE", path), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            ratchet.save({"ceiling": self.at(100)})
+            self.assertEqual(ratchet.main(["--open", "2"]), 0)
+            self.assertEqual(ratchet.main(["--open", "3"]), 1)
+            self.assertEqual(ratchet.load(path)["open"]["layer"], "2")
+
+
 class TheRatchet(unittest.TestCase):
     def test_code_lines_and_duplicated_lines_are_at_or_below_the_ceiling(self):
-        """The check (rebuild.md, Layer 1): fails when either number goes up. Lower them by deleting code, never by
-        raising the ceiling; a layer's last pull request lowers it with `python3 test/ratchet.py --write`."""
-        now, ceil = ratchet.count(), ratchet.ceiling()
-        self.assertEqual(ratchet.above(now, ceil), {}, "\n" + ratchet.show(now, ceil))
+        """The check (rebuild.md, Layer 1): fails when either number goes up past the ceiling, unless a layer is open
+        (then it shows how far). Lower them by deleting code, never by raising the ceiling; a layer's last pull request
+        removes `open` and lowers the ceiling with `python3 test/ratchet.py --write`."""
+        ok, say = ratchet.verdict(ratchet.count(), ratchet.load())
+        self.assertTrue(ok, "\n" + say)
 
 
 if __name__ == "__main__":
