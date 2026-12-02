@@ -145,13 +145,16 @@ Run by the Assistant, for a reply wait, typed or inferred. Under the task list's
   (a stale card), never a success.
 - **It settles the wait, quiet.** A hand-up standing on the wait is left as it is: its card is the person's until they
   choose on it or `alert --settled` settles it, for every task it holds (settling one task of a card over several
-  would hide its siblings' card, Codex round 3). With `--wait`, `alert --settled` takes it back on the tasks the hand-up
-  recorded (its `up.tasks`, `{ref: folder}`, written by `alert --task`: #883's follow-up), also a wait its own prompt
-  paused, never on a list a caller read off Needs you (which shows a task with its own prompt under that prompt). Two
-  phases: each recorded task first, in its own list's lock, read there (a hand-up's write in progress is waited for,
-  never missed); a busy list stops it before the named task's own wait, so its card keeps the saved pick and Retry.
-  Then the named task's wait (and any task in its list holding it: a hand-up from before `up.tasks`), and nothing is
-  read again, so a list busy or handed up anew afterwards never turns a success into a failure. So after a hand-up the Assistant settles the card first, then answers
+  would hide its siblings' card, Codex round 3). `alert --settled` takes it back on every task that holds it, also a
+  wait its own prompt paused, never on a list a caller read off Needs you (which shows a task with its own prompt under
+  that prompt). It works in the lock of the question's lead's list, where `alert --task` adds a task to it too, so a
+  task handed up meanwhile is in or finds its lead answered (#883's follow-up). There it reads who holds the question:
+  every task whose own record names its lead, unsettled, on every task list (a list kept elsewhere can miss one: a busy
+  retry, a save that failed, a record from before), and every task its lead's record lists (`up.tasks`,
+  `{ref: folder}`: a hand-up's write in progress is waited for, never missed). Each is taken back in its own list's
+  lock, the other lists first, then the named task's wait, the lead's last: a busy list stops it before those two, so
+  its card keeps the saved pick and Retry, and nothing is read again after the lead, so a list busy or handed up anew
+  afterwards never turns a success into a failure. So after a hand-up the Assistant settles the card first, then answers
   with the person's words. Else the record gets a settled hand-up, `up = {at, what, lead: <its id>, settled: at, by: "answer"}`:
   the state `alert --settled` leaves today, which the service reads as Shepherdr's, quiet, with no deadline
   (web/shared/attention.ts). The wait stays open, quiet, until the answer (or anyone's words after it) reached its

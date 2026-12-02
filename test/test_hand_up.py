@@ -351,14 +351,20 @@ class RealLists(unittest.TestCase):
         """the group's list is read under its lead's lock: a hand-up that adds CAFE-1 to the question while the take-back
         is under way either lands before that read (CAFE-1 is taken back with it) or after the lead is settled (a new
         question of its own), never in between, where the take-back would say done with CAFE-1 still holding it"""
-        real, added = commands.open_store, []
+        real, added, outcome = commands.open_store, [], []
+
+        def add():
+            try:
+                self.alert("Pick one database for all", task=["SHOP-1", "CAFE-1"], wait=["w1", "w3"])
+                outcome.append("saved")
+            except Fail as e:
+                outcome.append(str(e))
 
         @contextlib.contextmanager
         def and_a_new_member(args, write=True, wait=None):
             with real(args, write, wait) as s:
                 if write and s.loc["folder"] == self.blog and not added:
-                    added.append(threading.Thread(target=self.alert, args=("Pick one database for all",),
-                                                  kwargs={"task": ["SHOP-1", "CAFE-1"], "wait": ["w1", "w3"]}))
+                    added.append(threading.Thread(target=add))
                     added[0].start()
                     added[0].join(0.2)
                 yield s
@@ -366,7 +372,47 @@ class RealLists(unittest.TestCase):
         with mock.patch.object(commands, "open_store", and_a_new_member):
             self.back()
         added[0].join(5)
+        self.assertFalse(added[0].is_alive(), "the hand-up finished")
+        self.assertTrue(outcome == ["saved"] or outcome[0].startswith("Not saved: busy"), outcome)
         self.assertEqual(self.still_up(), [], "no task holds the question its take-back said was settled")
+
+    def test_a_busy_retry_keeps_its_tasks(self):
+        """the hand-up asked again while BLOG-1's list is busy: BLOG-1 still holds the question, so it is taken back too"""
+        with self.locked(self.blog):
+            self.alert("Pick one database for both", task=["SHOP-1", "BLOG-1"], wait=["w1", "w2"])
+        self.back()
+        self.assertEqual(self.still_up(), [])
+        self.assertEqual(self.said[-1], {"settled": ["BLOG-1", "SHOP-1"]})
+
+    def test_a_task_its_leads_list_misses_is_taken_back_too(self):
+        """CAFE-1's record holds the question but its lead's list doesn't name it (the lead's save failed after CAFE-1's,
+        or an older group was extended): its own record decides"""
+        with store.Store(store.locate(self.cafe)) as s:
+            s.data["tasks"][0]["wait"]["up"] = {"at": 1, "what": "Pick one database for all", "lead": "w1", "tasks": {"CAFE-1": self.cafe}}
+            s.dirty = True
+        self.back()
+        self.assertEqual(self.still_up(), [])
+
+    def test_taken_back_without_naming_its_wait_on_every_task(self):
+        self.alert(task=["SHOP-1"], settled=True, folder=self.shop)
+        self.assertEqual(self.still_up(), [])
+
+    def test_a_task_that_never_joined_never_holds_it_back(self):
+        """BLOG-1's copy of the list names CAFE-1, which never took the question (its list was busy), and CAFE-1's list is
+        busy now: the take-back doesn't wait on it"""
+        with store.Store(store.locate(self.blog)) as s:
+            s.data["tasks"][0]["wait"]["up"]["tasks"]["CAFE-1"] = self.cafe
+            s.dirty = True
+        with self.locked(self.cafe):
+            self.alert(task=["BLOG-1"], wait="w2", settled=True, folder=self.blog)
+        self.assertEqual(self.still_up(), [])
+
+    def test_a_busy_task_keeps_the_named_wait_up_too(self):
+        """taken back through BLOG-1 with CAFE-1's list busy: refused before BLOG-1's own wait, so its card keeps its Retry"""
+        self.alert("Pick one database for all", task=["BLOG-1", "CAFE-1"], wait=["w2", "w3"])
+        with self.locked(self.cafe), self.assertRaises(Fail):
+            self.alert(task=["BLOG-1"], wait="w2", settled=True, folder=self.blog)
+        self.assertEqual(self.still_up(), ["SHOP-1", "BLOG-1", "CAFE-1"])
 
     def test_a_group_extended_through_a_member_is_taken_back_whole(self):
         """SHOP-1 and BLOG-1 handed up, then BLOG-1 and CAFE-1: one question, and its lead's list holds CAFE-1 too"""

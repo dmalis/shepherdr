@@ -166,10 +166,20 @@ def cmd_alert(args):
 BUSY = "Not saved: busy, try again. The task list is busy right now, so nothing was changed. Try again in a moment."
 
 
+def holders(q):
+    """Every task, {ref: folder}, whose own record holds the question q (its lead) unsettled, on every task list here,
+    read without their locks: each is read again in its own lock before it is written. A task's own record is what
+    says it holds a question, so a list kept elsewhere that missed it (a busy retry, a save that failed, a record from
+    before lists were kept) never leaves it holding the question after a take-back."""
+    from . import hand_up, store
+    return {f"{d.get('prefix')}-{x['id']}": d["folder"] for d in filter(store.is_task_list, map(store.read_list, store.store_files()))
+            if os.path.isdir(d["folder"]) for x in hand_up.holding(d["tasks"], q)}
+
+
 def lead_home(lead, places):
     """The question's lead task, (ref, folder): of places ({ref: folder}), the one whose own wait is the lead, read
-    without its lock. Its record keeps the question's list (hand_up.py). None: none of them (a record from before its
-    list, or its lead moved on)."""
+    without its lock. Its list's lock is the question's: a hand-up and a take-back meet there. None: none of them (its
+    lead moved on)."""
     for r, f in places.items():
         with contextlib.suppress(Fail), open_store(argparse.Namespace(folder=f, id=r), write=False) as s:
             if any(s.ref(t) == r and (t.get("wait") or {}).get("id") == lead for t in s.data["tasks"]):
@@ -186,10 +196,10 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
     """--task: each named task's open wait handed up as one question (hand_up.py). Every task is found and its wait
     read first, so a name that fits nothing fails before anything is written, and the question's lead is the same
     whatever order its tasks were named in. Then, in its lead's lock, each is written inside its own list's lock (read
-    again there: a wait over by then is left out) and the lead's list of the question's tasks takes them: a take-back,
-    in that same lock, reads that list before them or after, never between. A lead answered meanwhile: busy (asked
-    again, it is a question of its own). Returns (the waits handed up, the waits not handed up before, the tasks' refs,
-    the refs of the tasks whose wait it holds now)."""
+    again there: a wait over by then is left out), and the lead's record lists them (one whose list was busy is left
+    off, unless it was there already): a take-back, in that same lock, reads who holds the question before them or
+    after, never between. A lead answered meanwhile: busy (asked again, it is a question of its own). Returns (the
+    waits handed up, the waits not handed up before, the tasks' refs, the refs of the tasks whose wait it holds now)."""
     from . import hand_up, review_slots
     wait, seen, where = getattr(args, "wait", None), [], {}
     for one in refs:
@@ -201,25 +211,24 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
             seen += [w for w in [hand_up.handable(t, wait)] if w]
     if not seen:
         return [], [], list(where), []
-    lead = hand_up.lead_of(seen)
-    found = lead_home(lead, {**where, **(group := {r: f for w in seen for r, f in ((w.get("up") or {}).get("tasks") or {}).items()})})
+    found = lead_home(lead := hand_up.lead_of(seen), {**where, **holders(lead)})
     home, handed, fresh, missed, kept = found or next(iter(where.items())), [], [], [], []   # none found: the first named's lock
     try:
         with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=STATUS_WAIT) as s:
             h = s.find(home[0]).get("wait") or {}
             if found and (h.get("id") != lead or (h.get("up") or {}).get("settled")):
                 raise Busy
-            group = {**group, **((h.get("up") or {}).get("tasks") or {}), **where}
+            had = (h.get("up") or {}).get("tasks") or {}
             for one, folder in where.items():
                 try:
                     with in_list(s, folder, one) as o:
-                        got, new = hand_up.mark([o.find(one)], alert_id, title, body, choices, wait=wait, lead=lead, where=group)
+                        got, new = hand_up.mark([o.find(one)], alert_id, title, body, choices, wait=wait, lead=lead, where={**had, **where})
                         if got:
                             handed, fresh, kept, o.dirty = handed + got, fresh + new, kept + [one], True
                 except Busy:
                     missed.append(one)
             if (h.get("up") or {}).get("lead") == lead:
-                h["up"]["tasks"], s.dirty = {r: f for r, f in group.items() if r not in missed}, True
+                h["up"]["tasks"], s.dirty = {r: f for r, f in {**had, **where}.items() if r in had or r not in missed}, True
     except Busy:
         missed = list(where)
     if missed and handed:
@@ -231,32 +240,28 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
 
 def hand_up_settle(args, refs):
     """--task … --settled [--wait <id>]: the hand-up taken back; the wait is Shepherdr's again (hand_up.py). With
-    --wait only that question (named by its lead or a wait's own id): a newer one on the task stays handed up, and it
-    is taken back on every task that holds it, in its lead's lock: the lead's list of them read there, each taken back
-    in its own list's lock, the other lists first, the lead last. A busy list on the way stops before the lead, so its
-    card keeps its Retry (landing-answer.tsx). A question whose lead is gone, or a hand-up from before records kept
-    their list: every task list's tasks that hold it by its shared lead, the named task's list last."""
-    from . import hand_up, store
+    --wait only that question (named by its lead or a wait's own id; without, the one on the task's open wait): a newer
+    one on the task stays handed up. It is taken back on every task that holds it, in its lead's lock: there, every task
+    whose own record holds it (holders) and every task its lead's record lists, each taken back in its own list's lock:
+    the other lists first, the named task after them, the lead last. A busy list on the way stops before the named
+    task and the lead, so its card keeps its Retry (landing-answer.tsx). A question whose lead moved on: in the named
+    task's lock."""
+    from . import hand_up
     wait, done, at = getattr(args, "wait", None), [], refs[0]
     try:
         for one in refs:
             at = one
-            with open_store(argparse.Namespace(folder=args.folder, id=one), write=not wait, wait=STATUS_WAIT) as s:
-                mine, up = {s.ref(t := s.find(one)): s.loc["folder"]}, wait and hand_up.up_of(t, hand_up.waits_of(wait), settled=True)
-                if not wait and hand_up.settle([t]):
-                    done, s.dirty = done + [s.ref(t)], True
+            with open_store(argparse.Namespace(folder=args.folder, id=one), write=False) as s:
+                mine, up = {s.ref(t := s.find(one)): s.loc["folder"]}, hand_up.up_of(t, hand_up.waits_of(wait), settled=True)
             if not up:
                 continue
             q = up.get("lead") or t["wait"]["id"]
-            home = lead_home(q, {**mine, **(up.get("tasks") or {})}) or next(iter(mine.items()))   # none: the named task's list
+            home = lead_home(q, {**mine, **holders(q)}) or next(iter(mine.items()))   # none: the named task's list
             with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=STATUS_WAIT) as s:
                 lead = next((hand_up.up_of(x, {q}, settled=True) for x in s.data["tasks"] if s.ref(x) == home[0]), None) or {}
-                group = {**mine, **(up.get("tasks") or {}), **lead["tasks"]} if isinstance(lead.get("tasks"), dict) else {
-                    # a record from before its list: every task that holds the question by its shared lead
-                    f"{d.get('prefix')}-{x['id']}": d["folder"] for d in filter(store.is_task_list, map(store.read_list, store.store_files()))
-                    for x in hand_up.holding(d["tasks"], q)}
-                # the other lists first, then the lead's, the lead itself last
-                for r, f in sorted(((r, f) for r, f in {**group, home[0]: home[1]}.items() if f == home[1] or os.path.isdir(f)), key=lambda m: (m[1] == home[1], m[0] == home[0])):
+                group = {**(lead.get("tasks") or {}), **holders(q), **mine, home[0]: home[1]}
+                for r, f in sorted(((r, f) for r, f in group.items() if f == home[1] or os.path.isdir(f)),
+                                   key=lambda m: (m[1] == home[1], m[0] == home[0], m[0] in mine)):
                     at = r
                     with in_list(s, f, r) as o:
                         if hand_up.settle([x for x in o.data["tasks"] if o.ref(x) == r], wait=q):

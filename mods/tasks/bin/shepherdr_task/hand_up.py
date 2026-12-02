@@ -11,10 +11,10 @@ alert) only:
                   "lead": "<the first named wait's id>", "alert": "<the alert's id>",
                   "tasks": {"<ref>": "<its list's folder>", ...}}   # + "settled": <ms> once answered
 
-  "tasks" is every task the question was handed up on (#883's follow-up). The lead's record owns that list: adding a
-  task, reading the list and taking the question back all happen in the lead's list's lock, in that order, so a take-back
-  never misses a task handed up meanwhile; each task is settled in its own list's lock, the lead last
-  (needs.hand_up_mark, needs.hand_up_settle). A record from before the list is taken back by its shared lead.
+  A task holds the question when its own record names the lead, unsettled; "tasks" is the tasks the question was
+  handed up on, kept on the lead's record too (#883's follow-up). Adding a task, reading who holds the question and
+  taking it back all happen in the lead's list's lock, so a take-back never misses a task handed up meanwhile; each
+  task is settled in its own list's lock, the lead last (needs.hand_up_mark, needs.hand_up_settle, needs.holders).
 
   One question over several tasks shares its lead, so it is one action, one card and one alert. A hand-up for a wait
   that is over or was replaced by a new question is late: nothing is written or sent.
