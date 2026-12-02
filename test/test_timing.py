@@ -554,9 +554,11 @@ class StoreFixtures(unittest.TestCase):
             time.sleep(0.3)
         self.assertEqual(free.share(), 0.0)
         import fcntl
-        with open(lock, "a") as held_by, timing_tasks.LockWatch(lock) as held:
+        with open(lock, "a") as held_by:
+            # held before the watch starts and until it has ended, so its first poll cannot land on a free lock
             fcntl.flock(held_by, fcntl.LOCK_EX)
-            time.sleep(0.3)
+            with timing_tasks.LockWatch(lock) as held:
+                time.sleep(0.3)
         self.assertEqual(held.share(), 100.0)
 
 
