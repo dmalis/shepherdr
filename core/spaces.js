@@ -11,7 +11,6 @@ export const machineOf = (address) => (String(address).includes("/") ? String(ad
 // machine gives the pane (no "<machine>/" in front), so every window and the service read the same pane whatever
 // they call that machine. A window that wrote its own "<machine>/<pane>" made another window miss the pane and
 // end the agent as one whose chat had closed (#761).
-export const CHAT = "shepherdr.chat";
 // What goes in shepherdr.chat for a chat pane (an app id: "<machine>/<pane>" for another machine's).
 export const chatLabel = (pane) => (pane ? String(pane).split("/").pop() : "");
 

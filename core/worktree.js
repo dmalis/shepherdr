@@ -54,13 +54,6 @@ export function checkOf(c) {
     state: !done ? "pending" : end === "SUCCESS" ? "pass" : end === "SKIPPED" || end === "NEUTRAL" ? "skip" : "fail" };
 }
 
-// "1 failed · 2 running · 3 passed"
-export function checksLine(cs) {
-  const n = (s) => cs.filter((c) => c.state === s).length;
-  return [[n("fail"), "failed"], [n("pending"), "running"], [n("pass"), "passed"], [n("skip"), "skipped"]]
-    .filter(([k]) => k).map(([k, w]) => `${k} ${w}`).join(" · ");
-}
-
 // Failed first, then running, passed, skipped: what needs a look sits on top.
 export const CHECK_ORDER = { fail: 0, pending: 1, pass: 2, skip: 3 };
 
@@ -106,9 +99,9 @@ export const noChanges = (label) => (label ? `No changes against ${label}` : VIE
 export const againstLine = (label) => (label ? `Against ${label}` : VIEW_WORDS.uncommitted);
 export const filesCount = (n) => `${n.toLocaleString("en")} ${n === 1 ? "file" : "files"}`;
 
-// A folder's entries, as the window's Files lists them (one folder at a time, .git left out, at most PER_FOLDER and
-// TOTAL in all): sh -c LIST_DIR files <folder> prints "<d|f>\0<name>\0" each, and fails when it isn't a folder.
-export const PER_FOLDER = 500, TOTAL = 5000;
+// A folder's entries, as the window's Files lists them (one folder at a time, .git left out, at most PER_FOLDER):
+// sh -c LIST_DIR files <folder> prints "<d|f>\0<name>\0" each, and fails when it isn't a folder.
+export const PER_FOLDER = 500;
 export const LIST_DIR = 'n=0; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0" "$kind" "$name"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; test -d "$1"';
 // Its entries, folders first, then by name.
 export function dirEntries(stdout) {

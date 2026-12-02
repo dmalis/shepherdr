@@ -133,6 +133,38 @@ class Finds(unittest.TestCase):
             shutil.rmtree(d, True)
         self.assertEqual(got, "    \r  \u2028  \u2029  \n     const x = 1\n")
 
+    def test_a_file_a_program_names_as_a_string_is_used_with_what_it_imports_and_one_nothing_names_is_not(self):
+        # machines.py copies core/markup.js by name and the installer starts core/entry.js: no import of them for Knip to follow
+        files = {**WEB, "core/markup.js": "export const m = 1\n", "core/orphan.js": "export const o = 1\n",
+                 "core/entry.js": "import { h } from './helper.js'\nconsole.log(h)\n", "core/helper.js": "export const h = 42\n",
+                 "web/shared/entry.js": "export const e = 1\n", "core/comment-only.js": "export const c = 1\n",
+                 "core/trailing.js": "export const t = 1\n", "core/tight.js": "export const g = 1\n",
+                 "core/launched.js": "import { l } from './launched-helper.js'\nconsole.log(l)\n",
+                 "core/launched-helper.js": "export const l = 1\n",
+                 "mods/tasks/bin/shepherdr_task/machines.py": 'for extra in ("ARTIFACTS.md", "markup.js"):\n    pass\n',
+                 # install.sh starts a program as "$here/<path>" (the real one: exec python3 "$here/bin/shepherdr")
+                 "install.sh": 'here=$(pwd)\nexec node "$here/core/launched.js" "$@"\n',
+                 "bin/shepherdr": '#!/usr/bin/env python3\n# starts "core/comment-only.js"\nrun("core/entry.js")  # not "core/trailing.js"\n'
+                                  'print("ok")#"core/tight.js"\n'}
+        _, lines = report(files, "--js")
+        for used in ("core/markup.js", "core/entry.js", "core/helper.js", "core/launched.js", "core/launched-helper.js"):
+            self.assertEqual([x for x in lines if used in x], [], used)
+        # the folder in a name counts, and a name in a comment names nothing
+        for unused in ("core/orphan.js", "web/shared/entry.js", "core/comment-only.js", "core/trailing.js", "core/tight.js"):
+            self.assertIn(f"{unused}:1: unused file {unused}", lines)
+        without = {k: v for k, v in files.items() if not k.endswith("machines.py")}
+        _, lines = report(without, "--js")
+        self.assertIn("core/markup.js:1: unused file core/markup.js", lines)
+
+    def test_core_markup_is_never_reported_in_this_repo(self):
+        """core/markup.js is copied beside shepherdr-artifact on other machines (machines.py): another task nearly deleted it"""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = dc.main(["--js"])
+        self.assertIn(code, (0, 1), "the scan ran")
+        self.assertTrue(out.getvalue().splitlines()[-1].startswith("dead-code:"))
+        self.assertEqual([x for x in out.getvalue().splitlines() if "core/markup.js" in x], [])
+
     def test_a_broken_import_is_not_counted_as_unused_code(self):
         _, lines = report({**WEB, "web/src/main.tsx": "import './missing.ts'\n"}, "--js")
         self.assertEqual([x for x in lines if "missing" in x], [])

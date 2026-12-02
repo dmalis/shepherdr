@@ -49,9 +49,8 @@ export const isReviewers = (v: unknown): v is Reviewers => REVIEWERS.some(([x]) 
 // ---- Merge ---------------------------------------------------------------------------------------------------------
 
 /** the row's three choices, from the one that asks least of you: the value it writes, then its words. dmalis/shepherdr#882:
- *  the names say who acts; Your Assistant decides is the default (MERGE_DEFAULT), and Ask me is Ask the developer first */
+ *  the names say who acts; Your Assistant decides is the default, and Ask me is Ask the developer first */
 export const MERGE_CHOICES: [LevelConfig['merge'], string][] = [['checks', 'On its own when checks pass'], ['decides', 'Your Assistant decides'], ['done', 'Ask the developer first']]
-export const MERGE_DEFAULT: LevelConfig['merge'] = 'decides'
 /** the choice a level's value shows as: an older "now" (Right away) is On its own, and keeps working as it did */
 export const mergeChoice = (m: LevelConfig['merge']): Exclude<LevelConfig['merge'], 'now'> => (m === 'now' ? 'checks' : m)
 export const MERGE_HINT: Record<Exclude<LevelConfig['merge'], 'now'>, string> = {

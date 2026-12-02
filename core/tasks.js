@@ -339,10 +339,6 @@ export function ago(ms, suffix = true, now = Date.now()) {
   return suffix ? (m < 1 ? "just now" : `${s} ago`) : s;
 }
 
-// Every second line starts with a capital ("After HERD-14"), an agent's own words too; a word
-// already in mixed case ("iOS") is left as it is.
-export const capital = (s) => (/^[a-z](?![A-Z])/.test(String(s)) ? s[0].toUpperCase() + s.slice(1) : s);
-
 // Time left, as Shepherdr writes it short under a working row's glyph: "6m", "<1m", "2h".
 export const short = (n) => (n < 1 ? "<1m" : n < 60 ? `${n}m` : `${Math.round(n / 60)}h`);
 

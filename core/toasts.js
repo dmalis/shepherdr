@@ -9,8 +9,6 @@ import { REASONS } from "./needs.js";
 
 // How many show at once, how wide they are, and how many lines a body gets.
 export const SHOWN = 3;
-// A body is cut to this many characters (3 lines at the toast's width).
-export const BODY_MAX = 140;
 // How long each level stays (ms); the rest stay 6 s.
 export const TIMEOUT = { alert: 20000, error: 12000, warning: 10000 };
 export const TIMEOUT_DEFAULT = 6000;
