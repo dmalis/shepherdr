@@ -67,19 +67,8 @@ def core_id(session, env=None, home=None):
 
 
 def pinned(env=None, home=None):
-    """herdr-core's config.toml's top-level `socket`, or None."""
-    cfg = os.path.join(xdg(env, home)["XDG_CONFIG_HOME"], "herdr-core", "config.toml")
-    try:
-        with open(cfg, errors="replace") as f:
-            for ln in f:
-                ln = ln.strip()
-                if ln.startswith("["):
-                    break
-                if "=" in ln and ln.split("=", 1)[0].strip() == "socket":
-                    return ln.split("=", 1)[1].strip()
-    except OSError:
-        pass
-    return None
+    """herdr-core's config.toml's top-level `socket` (bare or quoted key), or None: layout.pinned_socket."""
+    return layout.pinned_socket(os.path.join(xdg(env, home)["XDG_CONFIG_HOME"], "herdr-core", "config.toml"))
 
 
 def env_problem(root, env=None, home=None):
@@ -166,3 +155,37 @@ def start(root, env=None, home=None, wait=20):
         f.write("\n")
     os.replace(tmp, record_path(root))
     return f"Started the core of {session} ({cid}) and recorded it."
+
+
+def scheduler(root, env=None, home=None, tries=3):
+    """(ok, words): the channel's scheduler checked, and started when it is needed (`shepherdr-task scheduler --ensure`
+    from the root's commands, in the core's clean environment), only once the core checks out. ok when it runs, or
+    when nothing is at work yet (a fresh channel needs none). Asked again a little later when it couldn't start, as the
+    service's own first round may be starting it at the same moment."""
+    env = os.environ if env is None else env
+    ce = clean_env(root, env, home)
+    if ce["HC_SESSION"] in layout.STABLE_SESSIONS:
+        return False, f"its scheduler wasn't checked: {ce['HC_SESSION']} is Stable's live session"
+    why = problem(root, ce, home)
+    if why:
+        return False, f"its scheduler wasn't checked: {why}"
+    cli = os.path.join(root, "bin", "shepherdr-task")
+    if not os.path.exists(cli):
+        return False, f"its scheduler wasn't checked: no shepherdr-task in {os.path.dirname(cli)}"
+    note = "no answer"
+    for n in range(tries):
+        if n:
+            time.sleep(2)
+        try:
+            r = subprocess.run([cli, "scheduler", "--ensure", "--json"], env=ce, stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=60)
+            out = json.loads(r.stdout or "{}")
+        except (subprocess.TimeoutExpired, OSError, ValueError) as e:
+            note = f"its check failed ({e.__class__.__name__})"
+            continue
+        if out.get("running"):
+            return True, "its scheduler is running"
+        if out.get("needed") is False:
+            return True, "nothing is at work yet: it needs no scheduler"
+        note = out.get("note") or (r.stderr or "").strip()[-300:] or note
+    return False, f"its scheduler didn't start: {note}"

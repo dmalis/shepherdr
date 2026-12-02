@@ -1,7 +1,7 @@
 // dmalis/shepherdr#848 (fork/specs/channels.md, "The app says which one you're in"): Insiders' tab and installed app
 // are named "Shepherdr Insiders", and a space whose project runs on another channel says which.
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { webFile } from "./static.ts";
@@ -96,13 +96,54 @@ describe("Insiders' own core (hub.ts asks before it connects)", () => {
     expect(coreProblem(croot, "shepherdr-insiders", env, top)).toContain("a different core answers there");
     coreJson("core-1");
     mkdirSync(join(top, "config", "herdr-core"), { recursive: true });
-    writeFileSync(join(top, "config", "herdr-core", "config.toml"), 'socket = "/run/one.sock"\n[x]\n');
-    expect(coreProblem(croot, "shepherdr-insiders", env, top)).toContain("pins every session's socket");
+    // the key bare or quoted (TOML's same key), with Insiders' own ids matching: refused all the same
+    for (const pin of ['socket = "/run/one.sock"', '"socket" = "/run/stable.sock"', "'socket' = '/run/stable.sock'"]) {
+      writeFileSync(join(top, "config", "herdr-core", "config.toml"), `# herdr-core\n${pin}\n[x]\n`);
+      expect(coreProblem(croot, "shepherdr-insiders", env, top)).toContain("pins every session's socket");
+    }
+    // a socket key in a table is no pin
+    writeFileSync(join(top, "config", "herdr-core", "config.toml"), '[x]\nsocket = "/run/one.sock"\n');
+    expect(coreProblem(croot, "shepherdr-insiders", env, top)).toBeUndefined();
   });
-  test("the hub checks before every connect, and the channel's health says whether the core passed", () => {
-    const hub = readFileSync(join(import.meta.dir, "hub.ts"), "utf8");
-    expect(hub.indexOf("coreProblem")).toBeGreaterThan(0);
-    expect(hub.indexOf("coreProblem")).toBeLessThan(hub.indexOf("CoreClient.endpoint("));
+  test("the hub never opens a refused core, and opens one that passes", async () => {
+    // Hub.connect() itself, in a process of its own under a scratch root; the fake hc leaves a flag when started
+    const at = join(top, "hub");
+    mkdirSync(join(at, "root"), { recursive: true });
+    writeFileSync(join(at, "root", "channel.json"), JSON.stringify({ channel: "insiders" }));
+    writeFileSync(join(at, "hc"), '#!/bin/sh\ntouch "$HUB_FLAG"\nexit 1\n', { mode: 0o755 });
+    const opened = async (setup: () => void) => {
+      const flag = join(at, `flag-${Math.random().toString(36).slice(2)}`);
+      setup();
+      const script = `import { Hub } from ${JSON.stringify(join(import.meta.dir, "hub.ts"))};
+        void new Hub().core(); await Bun.sleep(400); process.exit(0);`;
+      const p = Bun.spawn(["bun", "-e", script], {
+        env: { PATH: process.env.PATH, HOME: process.env.HOME, SHEPHERDR_ROOT: join(at, "root"), SHEPHERDR_SESSION: "shepherdr-insiders",
+               SHEPHERDR_HC: join(at, "hc"), HUB_FLAG: flag, XDG_STATE_HOME: join(at, "state"), XDG_CONFIG_HOME: join(at, "config") },
+        stdout: "ignore", stderr: "pipe" });
+      const err = await new Response(p.stderr).text();
+      await p.exited;
+      return { opened: existsSync(flag), err };
+    };
+    const ids = (cid: string) => {
+      mkdirSync(join(at, "root", "state"), { recursive: true });
+      writeFileSync(join(at, "root", "state", "core.json"), JSON.stringify({ id: cid }));
+      mkdirSync(join(at, "state", "herdr-core", "shepherdr-insiders"), { recursive: true });
+      writeFileSync(join(at, "state", "herdr-core", "shepherdr-insiders", "core.json"), JSON.stringify({ id: cid }));
+    };
+    let r = await opened(() => {});
+    expect(r.opened).toBe(false);
+    expect(r.err).toContain("never started: run");
+    r = await opened(() => {
+      ids("core-1");
+      mkdirSync(join(at, "config", "herdr-core"), { recursive: true });
+      writeFileSync(join(at, "config", "herdr-core", "config.toml"), '"socket" = "/run/stable.sock"\n');
+    });
+    expect(r.opened).toBe(false);
+    expect(r.err).toContain("pins every session's socket");
+    r = await opened(() => writeFileSync(join(at, "config", "herdr-core", "config.toml"), ""));
+    expect(r.opened).toBe(true);
+  }, 20_000);
+  test("the channel's health says whether the core passed", () => {
     const main = readFileSync(join(import.meta.dir, "main.ts"), "utf8");
     expect(main).toMatch(/"\/api\/channel"\) return json\(\{[^\n]*core: hub\.up[^\n]*jobs: jobs\.on && hub\.up/);
   });

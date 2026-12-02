@@ -244,6 +244,17 @@ class InstallUnderItsRoot(Home):
                            env=env_for(self.home, HOME=self.home), stdin=subprocess.DEVNULL, timeout=60)
         self.assertIn(self.r("data", "agent-desktop"), r.stdout + r.stderr)
 
+    def test_the_desktop_helpers_state_stays_in_the_root_even_with_stables_rollback_flag(self):
+        """Stable's layout rollback flag keeps Stable on ~/.herdr; it never sends a channel's desktop files there."""
+        self.install()
+        os.makedirs(os.path.join(self.home, ".herdr"), exist_ok=True)
+        open(os.path.join(self.home, ".herdr", ".layout-rollback"), "w").close()
+        r = subprocess.run([self.r("bin", "shepherdr-desktop"), "--task", "notes#1", "--own", "--state"],
+                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60,
+                           env=env_for(self.home, HOME=self.home, SHEPHERDR_DESKTOP_DRIVER="own"))
+        self.assertTrue(os.path.isdir(self.r("state", "browser")), r.stdout + r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".herdr", "browser")))
+
     def test_uninstall_keeps_an_edited_template(self):
         """A role template the person edited in Settings stays, as Stable's uninstall keeps edits; the others go."""
         self.install()
@@ -377,6 +388,20 @@ class Recovery(Home):
         self.assertFalse(ok)
         self.assertEqual(self.R.current_id(), "b")
         self.assertIn("newer than", why)
+
+    def test_health_needs_the_scheduler_too(self):
+        """On the real home a release is healthy only when its service answers on its own core and its scheduler runs
+        (or isn't needed yet): the first scheduled install can't be marked healthy with its scheduler down."""
+        self.release("a")
+        channel_install.point(self.R, "a")
+        self.R.real = True
+        from shepherdr_task import channel_core
+        with mock.patch.object(channel_install, "answers", return_value=(True, None)), \
+                mock.patch.object(channel_core, "scheduler", return_value=(False, "its scheduler didn't start: x")):
+            self.assertEqual(channel_install.health(self.R, "a"), (False, "its scheduler didn't start: x"))
+        with mock.patch.object(channel_install, "answers", return_value=(True, None)), \
+                mock.patch.object(channel_core, "scheduler", return_value=(True, "its scheduler is running")):
+            self.assertEqual(channel_install.health(self.R, "a"), (True, None))
 
     def test_recovery_never_goes_back_to_code_older_than_the_data(self):
         self.release("a", age=1, knows=layout.LAYOUT)
@@ -586,11 +611,12 @@ class Allow(Home):
         calls = []
         with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root}), \
                 mock.patch.object(channel_run, "stop_both", lambda r: calls.append("stop")), \
-                mock.patch.object(channel_run, "start_both", lambda r: calls.append("start")), \
+                mock.patch.object(channel_run, "boot", lambda r: calls.append("boot")), \
+                mock.patch.object(channel_run, "start_both", lambda r: calls.append("start") or []), \
                 mock.patch.object(channel_run, "install", side_effect=RuntimeError("half")):
             with self.assertRaises(RuntimeError):
                 channel_run.cmd_child(mock.Mock(run="k#1", source=ROOT))
-        self.assertEqual(calls, ["stop", "start"])
+        self.assertEqual(calls, ["stop", "boot", "start"])
         self.assertEqual(json.loads(read(channel_run.outcome_path(self.root)))["state"], "failed")
 
     def test_a_runner_that_died_mid_install_ends_as_failed(self):
@@ -605,7 +631,8 @@ class Allow(Home):
                                      check=False, no_wait=False)
         calls = []
         with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root}), \
-                mock.patch.object(channel_run, "start_both", lambda r: calls.append(r)):
+                mock.patch.object(channel_run, "start_both",
+                                  lambda r: calls.append(r) or ["its service started", "its scheduler is running"]):
             channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1", "pid": gone.pid,
                                                                      "at": channel_run.now_ms()})
             with contextlib.redirect_stdout(io.StringIO()) as said:
@@ -614,6 +641,7 @@ class Allow(Home):
             u = json.loads(read(channel_run.outcome_path(self.root)))
             self.assertEqual(u["state"], "failed")
             self.assertIn("ended before it finished", u["tail"])
+            self.assertIn("its service started; its scheduler is running", u["tail"])   # what start_both said it did
             self.assertEqual(calls, [self.root])
             # a live child is left alone
             channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1", "pid": os.getpid(),
@@ -647,13 +675,24 @@ class OwnCore(Home):
                     "XDG_STATE_HOME": self.p(".local/state"), "XDG_RUNTIME_DIR": self.p("run")}
 
     def test_a_pinned_socket_is_refused(self):
-        from shepherdr_task import channel_core
+        """The key bare or quoted (TOML's same key), even with the channel's own core recorded and answering: the
+        runner's calls and the core's start are refused; a socket key in a table is no pin."""
+        from shepherdr_task import channel_core, channel_run
+        self.recorded("core-1")
         os.makedirs(self.p(".config/herdr-core"), exist_ok=True)
+        for pin in ('socket = "/run/one.sock"', '"socket" = "/run/stable.sock"', "'socket' = '/run/stable.sock'"):
+            with open(self.p(".config/herdr-core/config.toml"), "w") as f:
+                f.write(f"# herdr-core\n{pin}\n[other]\n")
+            self.assertIn("pins every session's socket", channel_core.problem(self.root, self.env, self.home), pin)
+            with self.assertRaises(layout.RootRefused):
+                channel_core.start(self.root, self.env, self.home)
+            with mock.patch.dict(os.environ, dict(self.env, **{layout.ROOT_VAR: self.root})), \
+                    mock.patch.object(channel_run.subprocess, "run") as ran, self.assertRaises(layout.RootRefused):
+                channel_run.stop_both(self.root)
+            ran.assert_not_called()
         with open(self.p(".config/herdr-core/config.toml"), "w") as f:
-            f.write('socket = "/run/one.sock"\n[other]\n')
-        self.assertIn("pins every session's socket", channel_core.problem(self.root, self.env, self.home))
-        with self.assertRaises(layout.RootRefused):
-            channel_core.start(self.root, self.env, self.home)
+            f.write('[other]\nsocket = "/run/one.sock"\n')
+        self.assertIsNone(channel_core.problem(self.root, self.env, self.home))
 
     def test_a_terminal_of_the_channels_own_core_passes(self):
         """An agent in Insiders' own core has its terminal's variables, naming that core's socket: its calls reach
@@ -689,16 +728,85 @@ class OwnCore(Home):
         self.assertIn("pins every session's socket", str(e.exception))
         self.assertEqual(ran.call_args_list, [])
 
-    def test_the_first_install_boots_the_core_before_the_service(self):
-        """No core recorded yet: the runner's start boots it (core-start's checks), then the service and scheduler."""
+    def test_the_first_install_boots_the_core_before_the_install(self):
+        """No core recorded yet: the runner boots it (core-start's checks) before the candidate's installer, whose
+        activation needs the service on its own core; then the service and scheduler start again."""
         from shepherdr_task import channel_core, channel_run
+        channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1"})
         order = []
         with mock.patch.dict(os.environ, dict(self.env, **{layout.ROOT_VAR: self.root})), \
-                mock.patch.object(channel_core, "start", lambda root, **k: order.append("core")), \
-                mock.patch.object(channel_run.subprocess, "run", lambda argv, **k: order.append(argv[0]) or mock.Mock(returncode=0)), \
-                mock.patch.object(channel_core, "problem", return_value=None):
-            channel_run.start_both(self.root)
-        self.assertEqual(order[:2], ["core", "systemctl"])
+                mock.patch.object(channel_run, "stop_both", lambda r: order.append("stop")), \
+                mock.patch.object(channel_core, "start", lambda root, **k: order.append("core") or "Started the core"), \
+                mock.patch.object(channel_run, "install", lambda root, src, log: order.append("install") or (0, "")), \
+                mock.patch.object(channel_run, "start_both", lambda r: order.append("start") or ["its service started"]):
+            channel_run.cmd_child(mock.Mock(run="k#1", source=ROOT))
+        self.assertEqual(order, ["stop", "core", "install", "start"])
+        u = json.loads(read(channel_run.outcome_path(self.root)))
+        self.assertEqual(u["started"], ["Started the core", "its service started"])
+
+    def test_starting_both_from_another_terminal_runs_in_the_channels_environment_and_says_what_it_did(self):
+        """--status settling a dead runner from a Stable run's terminal: the service and scheduler are started in the
+        channel's own environment, as the detached runner's, and the outcome says what really happened: a scheduler
+        that wasn't started is never reported as started."""
+        from shepherdr_task import channel_core, channel_run
+        self.recorded("core-1")
+        stable = os.path.join(self.env["XDG_RUNTIME_DIR"], "herdr-core", "shepherdr.sock")
+        caller = dict(self.env, HC_SESSION="shepherdr", SHEPHERDR_SESSION="shepherdr", HC_TERMINAL_ID="t9",
+                      HC_TERMINAL_SOCKET=stable, **{layout.ROOT_VAR: self.root})
+        seen = {}
+        def sched(root, env=None, home=None):
+            seen.update(env)
+            return False, "its scheduler didn't start: no room"
+        with mock.patch.dict(os.environ, caller, clear=True), \
+                mock.patch.object(channel_run.subprocess, "run", return_value=mock.Mock(returncode=0, stderr="")), \
+                mock.patch.object(channel_core, "scheduler", sched):
+            said = channel_run.start_both(self.root)
+        self.assertEqual(seen["HC_SESSION"], "shepherdr-insiders")
+        self.assertEqual(seen["SHEPHERDR_SESSION"], "shepherdr-insiders")
+        self.assertNotIn("HC_TERMINAL_ID", seen)
+        self.assertNotIn("HC_TERMINAL_SOCKET", seen)
+        self.assertEqual(said, ["its service started", "its scheduler didn't start: no room"])
+
+    def fake_task(self, *answers):
+        """<root>/bin/shepherdr-task answering `scheduler --ensure --json` with each answer in turn, its calls logged."""
+        os.makedirs(self.r("bin"), exist_ok=True)
+        log = self.r("calls")
+        for i, a in enumerate(answers):
+            with open(self.r(f"answer{i}"), "w") as f:
+                f.write(json.dumps(a))
+        with open(self.r("bin", "shepherdr-task"), "w") as f:
+            f.write(f'#!/bin/sh\nn=$(wc -l < "{log}" 2>/dev/null || echo 0); echo "$HC_SESSION $*" >> "{log}"\n'
+                    f'cat "{self.r("answer")}$(( n < {len(answers) - 1} ? n : {len(answers) - 1} ))"\n')
+        os.chmod(self.r("bin", "shepherdr-task"), 0o755)
+        return log
+
+    def test_the_scheduler_check(self):
+        """channel_core.scheduler: ok when it runs or nothing needs it yet; not ok when it can't start (asked again
+        first) or the core doesn't check out, and then nothing is asked."""
+        from shepherdr_task import channel_core
+        with mock.patch.object(channel_core.time, "sleep"):
+            log = self.fake_task({"running": True, "needed": True})
+            ok, words = channel_core.scheduler(self.root, self.env, self.home)
+            self.assertFalse(ok)
+            self.assertIn("never started", words)
+            self.assertFalse(os.path.exists(log))
+            self.recorded("core-1")
+            self.assertEqual(channel_core.scheduler(self.root, self.env, self.home), (True, "its scheduler is running"))
+            self.assertEqual(read(log).split(), ["shepherdr-insiders", "scheduler", "--ensure", "--json"])
+            self.fake_task({"running": False, "started": False, "needed": False})
+            self.assertTrue(channel_core.scheduler(self.root, self.env, self.home)[0])
+            os.remove(log)
+            self.fake_task({"running": False, "needed": True, "note": "Couldn't start the scheduler: busy"},
+                           {"running": True, "needed": True})
+            self.assertEqual(channel_core.scheduler(self.root, self.env, self.home), (True, "its scheduler is running"))
+            os.remove(log)
+            self.fake_task({"running": False, "needed": True, "note": "Couldn't start the scheduler: busy"})
+            ok, words = channel_core.scheduler(self.root, self.env, self.home)
+            self.assertFalse(ok)
+            self.assertIn("busy", words)
+            self.assertEqual(len(read(log).splitlines()), 3)
+            self.assertIn("Stable's live session", channel_core.scheduler(
+                self.root, dict(self.env, SHEPHERDR_SESSION="shepherdr"), self.home)[1])
 
     def test_a_callers_core_variable_is_refused(self):
         from shepherdr_task import channel_core

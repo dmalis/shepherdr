@@ -47,6 +47,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import sys
@@ -99,6 +100,30 @@ STABLE = {"session": "shepherdr", "port": 7788, "unit": "shepherdr.service", "te
 # processes (channel_env), so nothing started for Insiders can reach Stable's core by them.
 STABLE_SESSIONS = ("shepherdr", "default")   # Stable's live herdr-core sessions: never a channel's
 CALLER_VARS = ("HC_SOCKET", "HC_CORE_ID", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET")
+
+# herdr-core's config.toml pinning one socket for every session: the key bare or quoted (TOML's `"socket" = …` is the
+# same key). service/channel.ts coreProblem reads it with the same pattern.
+_PIN = re.compile(r"""^(?:socket|"socket"|'socket')\s*=\s*["']([^"']+)["']""")
+
+
+def pinned_socket(path):
+    """The one socket herdr-core's config at path names for every session (a top-level `socket = "…"`), or None. With
+    it, each session's core listens there: Shepherdr's own core then sits on a socket named after another session
+    (#1507, a synced machine whose config said `…/default/default.sock`), and the Herdr app's default session reaches
+    that same core; a channel's core would be Stable's (shepherdr_task/channel_core.py)."""
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return None
+    for ln in lines:
+        ln = ln.strip()
+        if ln.startswith("["):
+            return None
+        m = _PIN.match(ln)
+        if m:
+            return os.path.expanduser(m.group(1))
+    return None
 
 
 class RootRefused(Exception):

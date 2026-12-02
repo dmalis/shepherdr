@@ -170,27 +170,9 @@ def hc_config():
     return os.path.join(x if x.startswith("/") else os.path.join(os.path.expanduser("~"), ".config"), "herdr-core", "config.toml")
 
 
-# the key bare or quoted (TOML's `"socket" = …` is the same key)
-_PIN = re.compile(r"""^(?:socket|"socket"|'socket')\s*=\s*["']([^"']+)["']""")
-
-
 def pinned_socket(path=None):
-    """The one socket herdr-core's config names for every session (a top-level `socket = "…"`), or None. With it, each
-    session's core listens there: Shepherdr's own core then sits on a socket named after another session (#1507, a
-    synced machine whose config said `…/default/default.sock`), and the Herdr app's default session reaches that same core."""
-    try:
-        with open(path or hc_config()) as f:
-            lines = f.read().splitlines()
-    except (OSError, UnicodeDecodeError):
-        return None
-    for ln in lines:
-        ln = ln.strip()
-        if ln.startswith("["):
-            return None
-        m = _PIN.match(ln)
-        if m:
-            return os.path.expanduser(m.group(1))
-    return None
+    """The one socket herdr-core's config names for every session, or None (layout.pinned_socket, the one reader)."""
+    return layout.pinned_socket(path or hc_config())
 
 
 def core_socket():

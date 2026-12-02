@@ -239,21 +239,21 @@ def settle_dead(root):
         return u
     if pid is None and now_ms() - int(u.get("at") or 0) < STARTING_S * 1000:
         return u
-    start_both(root)
-    u.update(state="failed", done_at=now_ms(), code=None,
-             tail="the install's runner ended before it finished (the machine restarted, or it was stopped): its "
-                  "service and scheduler were started again")
+    started = start_both(root)
+    u.update(state="failed", done_at=now_ms(), code=None, started=started,
+             tail="the install's runner ended before it finished (the machine restarted, or it was stopped). Then: "
+                  + "; ".join(started))
     _write(outcome_path(root), u)
     return u
 
 
 def stop_both(root):
-    """The channel's service and scheduler stopped while the files change (run in the channel's session). Its core is
-    checked first (channel_core): a call that could reach another core stops nothing and raises RootRefused. Before
-    the first boot there is no core, and no scheduler to stop."""
+    """The channel's service and scheduler stopped while the files change, in the channel's own environment (child_env,
+    the detached runner's). Its core is checked first (channel_core): a call that could reach another core stops
+    nothing and raises RootRefused. Before the first boot there is no core, and no scheduler to stop."""
     from . import channel_core
     ch = layout.CHANNELS[layout.marker(root)]
-    env = dict(os.environ, HC_SESSION=ch["session"])
+    env = child_env(root)
     booted = channel_core.recorded(root)
     why = channel_core.problem(root, env) if booted else channel_core.env_problem(root, env)
     if why:
@@ -263,22 +263,32 @@ def stop_both(root):
         subprocess.run(["hc", "kill", SCHEDULER], capture_output=True, env=env)
 
 
+def boot(root, env=None):
+    """The channel's core started if it never was (core-start's checks), before its service needs it: -> words, or
+    None when it was already."""
+    from . import channel_core
+    if channel_core.recorded(root):
+        return None
+    try:
+        return channel_core.start(root, env=child_env(root) if env is None else env)
+    except layout.RootRefused as e:
+        return f"its core didn't start: {e}"    # health says so too: the service answers without its core
+
+
 def start_both(root):
-    """Both started again: the core first if it was never booted (core-start, the first install), then the service
-    (whose jobs keep the scheduler going; it connects only to its own core) and the scheduler now, when its core
-    checks out."""
+    """Both started again, in the channel's own environment (child_env, also when --status settles a dead runner from
+    another terminal): the core first if it was never booted, then the service (it connects only to its own core),
+    then the scheduler (channel_core.scheduler, once the core checks out). -> what was done, in words, as it
+    happened."""
     from . import channel_core
     ch = layout.CHANNELS[layout.marker(root)]
-    env = dict(os.environ, HC_SESSION=ch["session"])
-    if not channel_core.recorded(root):
-        try:
-            channel_core.start(root, env=env)
-        except layout.RootRefused:
-            pass    # health says so: the service answers without its core
-    subprocess.run(["systemctl", "--user", "start", ch["unit"]], capture_output=True)
-    cli = os.path.join(root, "bin", "shepherdr-task")
-    if os.path.exists(cli) and channel_core.problem(root, env) is None:
-        subprocess.run([cli, "scheduler", "--ensure", "--json"], capture_output=True)
+    env = child_env(root)
+    said = [w for w in [boot(root, env)] if w]
+    r = subprocess.run(["systemctl", "--user", "start", ch["unit"]], capture_output=True, text=True)
+    said.append("its service started" if r.returncode == 0
+                else f"its service didn't start ({(r.stderr or '').strip()[-200:] or f'exit {r.returncode}'})")
+    said.append(channel_core.scheduler(root, env)[1])
+    return said
 
 
 def install(root, src, log):
@@ -315,12 +325,15 @@ def cmd_child(args):
     log = os.path.join(root, "state", "installs", f"{time.strftime('%Y%m%d-%H%M%S')}.log")
     os.makedirs(os.path.dirname(log), exist_ok=True)
     code, tail = None, ""
+    started = []
     try:
         stop_both(root)
+        booted = boot(root)     # the first install: its activation needs the core up (the service connects only to it)
+        started += [booted] if booted else []
         code, tail = install(root, os.path.realpath(args.source), log)
     finally:
-        start_both(root)
-        u.update(state="ok" if code == 0 else "failed", done_at=now_ms(), code=code, log=log, tail=tail)
+        started += start_both(root)
+        u.update(state="ok" if code == 0 else "failed", done_at=now_ms(), code=code, log=log, tail=tail, started=started)
         try:
             u["release"] = os.path.basename(os.readlink(os.path.join(root, "current")))
         except OSError:

@@ -29,7 +29,8 @@ def ensure_scheduler(quiet=False, want=False):
     k = hc_json("get", SCHEDULER)
     ok = bool(k and k.get("state") == "live" and "scheduler" in " ".join((k.get("foreground") or {}).get("argv") or k.get("argv") or []))
     if ok or not need:
-        return {"running": ok, "started": False, "note": "The scheduler is running." if ok else "Nothing at work here: no scheduler needed."}
+        return {"running": ok, "started": False, "needed": bool(need),
+                "note": "The scheduler is running." if ok else "Nothing at work here: no scheduler needed."}
     if k:
         # Its program was lost (a restart left a shell): replace it.
         run(["hc", "kill", SCHEDULER])
@@ -37,4 +38,5 @@ def ensure_scheduler(quiet=False, want=False):
     r = run(["hc", "run", "--bg", "--json", "--keep", "--no-parent", "--no-notify", "--name", SCHEDULER, "--cwd", HOME,
              "--", sys.executable, ENTRY, "scheduler"])
     started = r.returncode == 0
-    return {"running": started, "started": started, "note": "Started the scheduler." if started else f"Couldn't start the scheduler: {r.stderr.strip()}"}
+    return {"running": started, "started": started, "needed": True,
+            "note": "Started the scheduler." if started else f"Couldn't start the scheduler: {r.stderr.strip()}"}

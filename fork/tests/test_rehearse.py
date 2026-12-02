@@ -239,7 +239,7 @@ class Updater(unittest.TestCase):
                               env=dict(os.environ, **(env or {})), timeout=60)
 
     def outcome(self, asked):
-        site = types.SimpleNamespace(live=False)
+        site = types.SimpleNamespace(live=False, channel=None)
         with mock.patch.dict(os.environ, FORK_SYNC_SCRATCH_UPDATER=os.path.join(self.scratch, "u"),
                              FORK_SYNC_UPDATE_POLL_S="0.1"):
             with open(os.path.join(self.scratch, "u"), "w") as f:
@@ -382,7 +382,7 @@ class ForcedFailure(unittest.TestCase):
     reads it."""
 
     def lines(self, live):
-        s = types.SimpleNamespace(live=live, folder="/f", home="/h")
+        s = types.SimpleNamespace(live=live, folder="/f", home="/h", channel=None)
         ins = {"before": {"hooks": {}, "assistants": []}}
         with mock.patch.object(install, "hook_shas", return_value={}), \
                 mock.patch.object(install, "record", return_value={"version": "1", "source": "/f", "at": "20990101-000000",

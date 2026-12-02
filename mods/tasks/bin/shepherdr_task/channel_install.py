@@ -323,7 +323,7 @@ def answers(r, wait=30):
 
 def health(r, rid):
     """(ok, why) for the release current names: its files whole, its commands linked, and on the real home its service
-    answering as this channel."""
+    answering as this channel on its own core, then its scheduler running, or not needed yet (channel_core.scheduler)."""
     if r.current_id() != rid or not r.complete(rid):
         return False, f"current doesn't name the whole release {rid}"
     for name, rel in COMMANDS.items():
@@ -331,7 +331,12 @@ def health(r, rid):
             return False, f"{name} isn't linked in {r.bin}"
     if not r.real:
         return True, None
-    return answers(r)
+    ok, why = answers(r)
+    if not ok:
+        return ok, why
+    from . import channel_core
+    ok, words = channel_core.scheduler(r.root, home=r.home)
+    return (True, None) if ok else (False, words)
 
 
 def activate(r, rid):

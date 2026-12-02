@@ -90,8 +90,9 @@ export function coreProblem(root: string, session: string, env: Record<string, s
   for (const raw of text.split("\n")) {
     const ln = raw.trim();
     if (ln.startsWith("[")) break;
-    const [k, ...v] = ln.split("=");
-    if (v.length && k.trim() === "socket") return `herdr-core's config.toml pins every session's socket to ${v.join("=").trim()}: the channel's core would be Stable's`;
+    // the key bare or quoted, as shepherdr_task/layout.py's pinned_socket (the one pattern)
+    const pin = /^(?:socket|"socket"|'socket')\s*=\s*["']([^"']+)["']/.exec(ln);
+    if (pin) return `herdr-core's config.toml pins every session's socket to ${pin[1]}: the channel's core would be Stable's`;
   }
   const want = readJson(join(root, "state", "core.json"))?.id;
   if (!want) return `the channel's core was never started: run \`${join(root, "bin", "shepherdr")} insiders core-start\``;

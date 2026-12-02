@@ -210,13 +210,17 @@ places themselves stay in `layout.py`.
   skills, CI or tests installs nothing into Insiders' release (the pipeline runs from the space's checkout of
   `main`), so it is skipped as Stable skips it.
 - **A runner that dies mid-install** (a reboot, a kill) leaves its outcome "running": the child writes its pid, and
-  the next `--status` turns a "running" whose child is gone into "failed" and starts the service and scheduler again,
-  so the pipeline rolls back (its install of the last healthy release recovers the root first). A run that died
+  the next `--status` turns a "running" whose child is gone into "failed" and starts the service and scheduler again
+  in the channel's own environment (the detached runner's, whatever terminal asked), its outcome saying what really
+  started, so the pipeline rolls back (its install of the last healthy release recovers the root first). A run that died
   before its ask resumes on the channel's own checks (its checkout, the candidate's runner), never Stable's.
 - **The core, before any call:** the runner checks Insiders' core (`channel_core.problem`) before it stops anything;
-  on the first install it boots the core (`core-start`'s checks) before the service. The service checks the same
-  (`service/channel.ts` `coreProblem`) before every connect, and activation is healthy only when `/api/channel` says
-  the service is on its own core with its jobs on. The core's start environment carries Insiders' `SHEPHERDR_ROOT`,
+  on the first install it boots the core (`core-start`'s checks) before the candidate's installer, whose activation
+  needs it. The service checks the same (`service/channel.ts` `coreProblem`) before every connect. A socket pinned in
+  herdr-core's config.toml (its key bare or quoted, one pattern: `layout.pinned_socket`) is refused by both. Activation
+  is healthy only when `/api/channel` says the service is on its own core with its jobs on, and the scheduler's check
+  (`channel_core.scheduler`, `scheduler --ensure` in the core's clean environment) says it runs or isn't needed yet
+  (nothing at work in a fresh Insiders). The core's start environment carries Insiders' `SHEPHERDR_ROOT`,
   `SHEPHERDR_SESSION`, `HERDR_APP_HOME` and its commands first on `PATH`, so every terminal, agent and reader it
   starts is Insiders'. A terminal of Insiders' own core (its `HC_TERMINAL_SOCKET` is that session's socket) passes
   the check.

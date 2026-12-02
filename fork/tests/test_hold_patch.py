@@ -100,7 +100,7 @@ class HoldPatch(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.root = os.path.join(self.tmp, "root")
         self.share = os.path.join(self.root, SHARE)
-        self.site = types.SimpleNamespace(home=os.path.realpath(self.root), live=False,
+        self.site = types.SimpleNamespace(home=os.path.realpath(self.root), live=False, channel=None,
                                           tasks_bin=os.path.join(self.share, "mods", "tasks", "bin"))
         self.real = [os.path.join(self.site.home, ".herdr", "sync-hold"),
                      os.path.join(self.site.home, ".local", "state", "shepherdr", "sync-hold")]
