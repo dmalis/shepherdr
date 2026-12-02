@@ -326,14 +326,18 @@ jobs:
           done
           # a matrix's result is one word for all of its jobs: each job of this run passed on its own too. GitHub's jobs
           # listing can lag behind the `needs` results (it did on #915 and #916, around an incident): a job it still lists
-          # as not completed is waited for and read again, for about two minutes by the clock (each read is cut off at 20
-          # seconds), and then fails as not finished (#917). Only a job that completed with something other than success
-          # fails at once.
+          # as not completed is waited for and read again, for two minutes by the clock (a read and a sleep are cut short
+          # by what is left of it), and then fails as not finished (#917). Only a job that completed with something other
+          # than success fails at once.
           start=$SECONDS
+          limit=${WAIT_LIMIT:-120}
           waiting=
           listed=0
           for i in $(seq 1 24); do
-            if listing=$(timeout 20 gh api --paginate "$JOBS" --jq '.jobs[] | select(.name != "check") | if .status != "completed" then "waiting \(.name): \(.status)" elif .conclusion != "success" then "failed \(.name): \(.conclusion)" else empty end'); then
+            left=$((limit - (SECONDS - start)))
+            [ "$left" -ge 1 ] || left=1
+            [ "$left" -le 20 ] || left=20
+            if listing=$(timeout "$left" gh api --paginate "$JOBS" --jq '.jobs[] | select(.name != "check") | if .status != "completed" then "waiting \(.name): \(.status)" elif .conclusion != "success" then "failed \(.name): \(.conclusion)" else empty end'); then
               listed=1
               bad=$(printf '%s\n' "$listing" | sed -n 's/^failed //p')
               waiting=$(printf '%s\n' "$listing" | sed -n 's/^waiting //p')
@@ -342,8 +346,9 @@ jobs:
             else
               listed=0   # the last job state read stays in $waiting
             fi
-            if [ "$i" = 24 ] || [ $((SECONDS - start)) -ge "${WAIT_LIMIT:-120}" ]; then break; fi
-            sleep 5
+            left=$((limit - (SECONDS - start)))
+            if [ "$i" = 24 ] || [ "$left" -le 0 ]; then break; fi
+            sleep $((left < 5 ? left : 5))
           done
           [ -n "$waiting" ] || { echo "::error::GitHub didn't list this run's jobs"; exit 1; }
           echo "::error::a part of the check is not finished on GitHub's side after two minutes (not a failure: re-run the check)"

@@ -16,6 +16,7 @@ import importlib.util  # noqa: E402
 import shutil  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
+import time  # noqa: E402
 import unittest  # noqa: E402
 
 CHECK_YML = os.path.join(ROOT, ".github", "workflows", "check.yml")
@@ -115,7 +116,9 @@ class FinalJob(unittest.TestCase):
         self.assertEqual(subprocess.run(["bash", "-n", p.name]).returncode, 0)
         env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], RESULTS=results, GH_TOKEN="x",
                    JOBS="repos/o/r/actions/runs/1/attempts/1/jobs?per_page=100", **env)
+        began = time.monotonic()
         r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", p.name], env=env, capture_output=True, text=True, timeout=60)
+        self.elapsed = time.monotonic() - began
         def read(name):
             try:
                 with open(os.path.join(d, name), encoding="utf-8") as f:
@@ -171,12 +174,15 @@ class FinalJob(unittest.TestCase):
         self.assertGreater(calls, 3)
 
     def test_a_slow_listing_does_not_stretch_the_wait(self):
-        # the wait is the clock's, not a count of reads: reads of 2 s each with a 3 s wait stop after two of them
+        # the wait is the clock's, not a count of reads: reads of 2 s each with a 3 s wait end by the 3 s, the second read
+        # cut short at what is left, not run its whole 2 s after the wait
         running = [job("flow", "in_progress", None), job("check", "in_progress", None)]
         code, out, _, calls = self.run_step(running, FAKE_GH_DELAY="2", WAIT_LIMIT="3")
         self.assertEqual(code, 1, out)
         self.assertIn("is not finished", out)
         self.assertLessEqual(calls, 3)
+        self.assertLess(self.elapsed, 4.5)
+        self.assertIn("flow: in_progress", out)
 
     def test_a_listing_that_fails_at_the_end_still_names_the_job_last_seen_running(self):
         running = [job("flow", "in_progress", None), job("check", "in_progress", None)]
