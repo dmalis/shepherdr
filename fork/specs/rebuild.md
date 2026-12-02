@@ -415,7 +415,9 @@ before it (#848's own words).
 - **Stable moves up only at the checkpoint** ([Part 5](#5-the-foundation-checkpoint)), by phase 2's promote, as
   channels.md says. The one exception is a fix the developer asks for: the fix alone, cherry-picked onto Stable's
   own install tag (never a `main` tag that carries rebuild layers), announced, and installed with today's install
-  step at night, when no Stable task is working.
+  step at night, when no Stable task is working. Before that install, the fix is proven on a throwaway copy of
+  Stable's install tag with the fix applied: an install into a scratch root, its tests and the health check. Only
+  then is it installed.
 - **Phase 2 comes later:** moving Shepherdr's own project into Insiders, promote and rollback across channels,
   designed after layer 5 and built beside layers 6 to 12. Until it lands, Shepherdr's own work, this rebuild among
   it, runs on Stable, and the checkpoint waits for it ([Part 5](#5-the-foundation-checkpoint)). Its design must
@@ -1229,8 +1231,9 @@ For each layer:
 7. **Review rounds** as the table says, Codex, at the repo's Must fix level. **Every review converges the standard
    way** (the developer, 2026-12-01), design notes and specs included: a later round checks only the last round's
    findings and the diff since; anything else it finds is a follow-up, unless the diff caused it. When the must-fix
-   count doesn't drop between two rounds, rounds stop, and the Assistant splits the work, simplifies it, or lands it
-   with the rest as follow-ups (#502 builds this into the product).
+   count doesn't drop between two rounds, rounds stop, and the choice to split the work, simplify it, or land it
+   with the rest as follow-ups goes through the project's Who decides switch: the Assistant when Who decides lets
+   it, otherwise the developer, with a recommendation (#502 builds this into the product).
 8. **An unreviewed last fix** (the rounds ran out): the Assistant has Codex read that fix alone before merge, as
    #850 asks, and merges on its pass. A blocker it finds is fixed and read again the same way.
 9. **Merge** when the checks pass. **Installed in Insiders** by the install step, which every merge triggers.
