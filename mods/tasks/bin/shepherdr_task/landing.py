@@ -1293,6 +1293,21 @@ def keep_decision(s, t, head, base, at_point, how, words, by, wid, checks_seen, 
     s.dirty = True
 
 
+def answered_again(t, wid, how, name):
+    """#883's follow-up: `answer --wait <wid> --land <how>` on a wait answered already, judged by the decision saved on
+    it. The same choice -> (its --land word, the words saying so): a success that sends and decides nothing again (the
+    person's card retries what came after it: its hand-up taken back). Another choice: Fail naming the one saved, so a
+    stale card never reports success. None: no decision of this wait's saved (answered another way)."""
+    d = t.get("landing_decision") if isinstance(t.get("landing_decision"), dict) else None
+    saved, asked = (d or {}).get("answer"), ANSWER_OF.get(str(how or "").strip().lower())
+    if not d or d.get("wait") != wid or saved not in ANSWERS:
+        return None
+    if asked != saved:
+        raise Fail(f"That wait on {name} is answered already with “{ANSWERS[saved]}”, so "
+                   f"“{ANSWERS.get(asked, how)}” wasn’t saved. Nothing was sent again.")
+    return saved.replace("_", "-"), f"{name}: wait {wid} is answered already with “{ANSWERS[saved]}”: nothing was sent or decided again."
+
+
 def answer(s, t, wid, how, words, by):
     """`answer --wait <id> --land <how>`: the decision, kept on the task bound to its commit and base. -> the words for
     its worker. Fail (nothing answered) when the wait isn't the decision request, or the answer isn't offered."""

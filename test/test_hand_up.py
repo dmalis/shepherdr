@@ -90,6 +90,7 @@ class Mark(unittest.TestCase):
 class FakeStore:
     def __init__(self, tasks):
         self.tasks, self.dirty = {str(t["id"]): t for t in tasks}, False
+        self.data = {"tasks": list(tasks)}
 
     def find(self, ref):
         if ref.split("-")[-1] not in self.tasks:
@@ -189,6 +190,28 @@ class AlertCommand(unittest.TestCase):
         self.alert(task=["SD-1"], settled=True)
         self.assertIn("settled", self.tasks["1"]["wait"]["up"])
         self.assertEqual(self.said[-1][0], {"settled": ["SD-1"]})
+
+    def test_settled_by_its_question_takes_it_back_on_every_task_its_records_hold(self):
+        """#883's follow-up: the person's landing answer takes its hand-up back by naming the task that asked and the
+        question (--wait <its lead>). Every task in that list whose own record holds the question is taken back with
+        it, also one the caller never named: a sibling under Needs you for its own permission prompt is left out of
+        the question's row there, yet still holds it. A newer question on another task stays up."""
+        self.tasks["3"] = task(3, "w3")
+        self.alert("Pick one database for both", task=["SD-1", "SD-2"], wait=["w1", "w2"])
+        self.alert("Something else", task=["SD-3"], wait=["w3"])
+        whole = FakeStore(list(self.tasks.values()))
+
+        @contextlib.contextmanager
+        def one_list(args, write=True, wait=None):
+            self.stores.append(whole)
+            yield whole
+
+        with mock.patch.object(commands, "open_store", one_list):
+            self.alert(task=["SD-1"], wait=["w1"], settled=True)
+        self.assertIn("settled", self.tasks["1"]["wait"]["up"])
+        self.assertIn("settled", self.tasks["2"]["wait"]["up"], "the sibling the caller didn't name")
+        self.assertNotIn("settled", self.tasks["3"]["wait"]["up"], "another question stays up")
+        self.assertEqual(self.said[-1][0], {"settled": ["SD-1", "SD-2"]})
 
     def test_wait_choice_or_settled_need_a_task(self):
         for kw in ({"wait": ["w1"]}, {"choice": ["a"]}, {"settled": True}):

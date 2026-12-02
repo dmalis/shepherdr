@@ -239,7 +239,15 @@ def cmd_answer(args):
                     fix = "shepherdr-task fix" if w.get("kind") == "attention" else "a restart (shepherdr-task resume)"
                     raise Fail(f"{name} doesn't wait on a reply but on {w.get('kind')}: nothing sent. That takes {fix}.")
                 if wait_record.answered(w):
-                    raise Fail(f"That wait on {name} is answered already: nothing sent again.")
+                    # #883's follow-up: a landing answer again (a retry, or a stale card) is judged by the choice saved
+                    # on this wait: the same one is a success that sends and decides nothing again, another is refused
+                    from .landing import answered_again
+                    again = answered_again(t, args.wait, land, name) if land is not None else None
+                    if not again:
+                        raise Fail(f"That wait on {name} is answered already: nothing sent again.")
+                    saved, words = again
+                    say(args, {"wait": args.wait, "how": "answered", "sent": False, "already": True, "land": saved}, words)
+                    return
             notice, want = None, (None, None)
             # dmalis/shepherdr#617: the decision (a round's grant, or the cap's hand-up; Final check the person's) is
             # checked and kept before the wait is answered: a refusal leaves it open and answerable

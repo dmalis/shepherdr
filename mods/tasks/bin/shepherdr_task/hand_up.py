@@ -97,6 +97,20 @@ def mark(tasks, alert_id, what, why="", choices=(), wait=None, at=None, lead=Non
     return [w["id"] for w in open_], fresh
 
 
+def holding(tasks, wait):
+    """The tasks whose open wait holds the question --wait names (by its lead, or a wait's own id) unsettled: read off
+    their own records, whatever else holds each task now. None named: none."""
+    waits = waits_of(wait)
+    return [t for t in tasks if waits and _up(t, waits)]
+
+
+def _up(t, waits):
+    """t's open wait's hand-up, unsettled, when it is the question waits names (None: any), else None"""
+    w = wait_record.open_wait(t)
+    up = w.get("up") if w else None
+    return up if isinstance(up, dict) and not up.get("settled") and (waits is None or w["id"] in waits or up.get("lead") in waits) else None
+
+
 def settle(tasks, at=None, wait=None):
     """Take back the hand-up of these tasks' open waits (only the ones named, when --wait names any: an old card never
     settles a newer question; a wait named by its own id or by its question's lead). Returns the ids settled."""
@@ -104,9 +118,8 @@ def settle(tasks, at=None, wait=None):
     waits = waits_of(wait)
     out = []
     for t in tasks:
-        w = wait_record.open_wait(t)
-        up = w.get("up") if w else None
-        if isinstance(up, dict) and not up.get("settled") and (waits is None or w["id"] in waits or up.get("lead") in waits):
-            w["up"]["settled"] = at
-            out.append(w["id"])
+        up = _up(t, waits)
+        if up:
+            up["settled"] = at
+            out.append(t["wait"]["id"])
     return out

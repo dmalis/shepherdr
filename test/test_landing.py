@@ -884,6 +884,7 @@ class LandedOnItsCardWithShepherdrStopped(Base):
                 mock.patch.object(asks, "say", lambda *x, **k: told.append(x)), \
                 mock.patch.object(asks, "worker_of", lambda s, t: None):
             code = cli.main()
+        self.told = told   # what it said: (args, its JSON, its words)
         if ok:
             self.assertIn(code, (0, None), out.getvalue())
         else:
@@ -905,11 +906,26 @@ class LandedOnItsCardWithShepherdrStopped(Base):
         self.land("follow-up", "The stale comment in the refund rules")
         d = self.task["landing_decision"]
         self.assertEqual((d["answer"], d["by"]), ("follow_up", "person"))
-        # the same pick again (its hand-up not taken back the first time): "answered already", which the service's
-        # task-land reads as "answered: take the hand-up back" (service/landing-direct.test.ts)
-        again = self.land("follow-up", "The stale comment in the refund rules", ok=False)
-        self.assertIn("answered already", again)
+
+    def test_the_same_pick_again_is_a_success_a_different_one_is_refused_naming_what_was_saved(self):
+        """the follow-up to #883: a retry after the answer was saved (its hand-up not taken back the first time), or a
+        stale card on another device. The saved choice decides: the same one is a success that sends and decides
+        nothing again (the service's task-land then takes the hand-up back); another one is refused, and the
+        refusal names what was saved, so a stale Merge never reports success after Hold was saved"""
+        self.must_fix_used()
+        w = self.task["wait"]
+        w["up"] = {"at": w["first"] + 1, "what": "Merge, follow-up or one fix?", "lead": w["id"]}
+        self.land("hold", "Wait for the refund rules to settle")
+        d = dict(self.task["landing_decision"])
+        said = list(self.task.get("said_to") or [])
+        self.assertTrue(said, "the first answer went to its worker")
+        self.land("hold", "")   # a retry: its words are saved already
+        self.assertEqual(self.told[-1][1], {"wait": w["id"], "how": "answered", "sent": False, "already": True, "land": "hold"})
+        self.assertIn("answered already with “Put it on hold”", self.told[-1][2])
+        stale = json.loads(self.land("merge", "Merge", ok=False))["error"]
+        self.assertIn("is answered already with “Put it on hold”, so “Merge” wasn’t saved. Nothing was sent again.", stale)
         self.assertEqual(self.task["landing_decision"], d, "nothing decided twice")
+        self.assertEqual(list(self.task.get("said_to") or []), said, "nothing sent again")
 
     def test_merge(self):
         self.must_fix_used()

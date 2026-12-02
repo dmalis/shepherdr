@@ -347,6 +347,12 @@ export interface TypedAsk {
   yours?: true
 }
 
+/** a landing decision saved on wait `wait`: how it lands (shepherdr-task answer --land's word) */
+export interface Landed {
+  wait: string
+  how: 'merge' | 'follow-up' | 'fix' | 'hold'
+}
+
 /** fork "Needs you 6b": a hand-up, as shepherdr-task keeps it on the wait it is about */
 export interface HandUp {
   /** when it was handed up (ms) */
@@ -430,6 +436,9 @@ export interface Task {
   /** dmalis/shepherdr#592: its worker's typed ask (shepherdr-task ask) while it waits on its answer, also while a later
    *  wait holds the task's wait record (hidden); service/typed-ask.ts */
   typedAsk?: TypedAsk
+  /** #883's follow-up: its landing decision as saved on its wait (shepherdr-task's landing_decision; service/landing-ask.ts
+   *  landedOf): a landing card whose question is still up shows this pick and its Retry (landing-answer.tsx) */
+  landed?: Landed
   /** its source keeps wait records and this wait's hasn't landed yet: it stays Shepherdr's, quiet, until it does */
   waitPending?: true | number
   /** 3.2, facts the status is worked out from (web/shared/view.ts), never guessed from a screen: */

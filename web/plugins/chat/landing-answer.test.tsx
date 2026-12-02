@@ -121,10 +121,26 @@ test("#883 round 3: the tray opens a stopped Assistant's landing decision on its
   expect(running).toContain('Fix first')
 })
 
-test("#883 round 3: a handed-up landing answered on its card takes the hand-up back (up)", async () => {
+test("#883's follow-up: answered on its card but its question not taken back, the card keeps the saved pick and its Retry", async () => {
+  // the next read after the answer was saved: its typed ask is answered (gone), its hand-up still up, the decision saved
+  const t = task(null as never)
+  ;(t as any).wait = { ...(t as any).wait, up: { at: T0 + 1000, what: 'Doc links: merge, follow-up or one fix?', lead: 'bd11aa', choices: ['Merge it', 'Fix first'] } }
+  ;(t as any).landed = { wait: 'bd11aa', how: 'hold' }
+  for (const shepherdr of ['stopped', 'running']) {
+    const html = opened(snap(t, shepherdr))
+    expect(html).toContain('data-card="handup:bd11aa"')
+    // the pick saved, marked; never the generic answers again (a second answer, or words to Shepherdr's chat)
+    expect(html).toContain('aria-pressed="true" disabled="">Put it on hold</button>')
+    expect(html).toContain('“Put it on hold” is saved, but its question wasn’t taken back.')
+    expect(html).toMatch(/>Retry<\/button>/)
+    expect(html).not.toContain('Answer in chat')
+    expect(html).not.toContain('Fix first')
+    expect(direct(html)).toEqual([])
+  }
+  // Retry: the saved choice again, with no words (they are saved with it), so only what is left is done
   const sent: unknown[] = []
   const was = globalThis.fetch
   globalThis.fetch = (async (_url: string, init: RequestInit) => (sent.push(JSON.parse(String(init.body))), new Response('{"ok":true}'))) as typeof fetch
-  try { expect(await landRun({ id: 'AGEN-11' }, 'bd11aa', 'merge', undefined, ['AGEN-11', 'AGEN-12'])()).toBeNull() } finally { globalThis.fetch = was }
-  expect(sent).toEqual([{ type: 'task-land', chat: 'AGEN-11/worker', wait: 'bd11aa', how: 'merge', up: ['AGEN-11', 'AGEN-12'] }])
+  try { expect(await landRun({ id: 'AGEN-11' }, 'bd11aa', 'hold', undefined, true)()).toBeNull() } finally { globalThis.fetch = was }
+  expect(sent).toEqual([{ type: 'task-land', chat: 'AGEN-11/worker', wait: 'bd11aa', how: 'hold', again: true }])
 })

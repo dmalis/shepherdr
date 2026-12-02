@@ -209,17 +209,22 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
 
 def hand_up_settle(args, refs):
     """--task … --settled [--wait <id>]: the hand-up taken back; the wait is Shepherdr's again (hand_up.py). With
-    --wait only that wait: a newer question on the task stays handed up."""
+    --wait only that wait: a newer question on the task stays handed up. #883's follow-up: with --wait, also every
+    other task in the named task's list whose own record holds that question (hand_up.holding), in the same lock: one
+    question over several tasks is taken back whole, never only on the tasks a caller read off a screen (Needs you
+    lists a task under its own prompt instead)."""
     from . import hand_up
+    wait = getattr(args, "wait", None)
     done, named = [], []
     for one in refs:
         try:
             with open_store(argparse.Namespace(folder=args.folder, id=one), wait=STATUS_WAIT) as s:
                 t = s.find(one)
                 named.append(s.ref(t))
-                if hand_up.settle([t], wait=getattr(args, "wait", None)):
-                    done.append(s.ref(t))
-                    s.dirty = True
+                for x in [t, *(hand_up.holding(s.data.get("tasks") or [], wait) if wait else [])]:
+                    if s.ref(x) not in done and hand_up.settle([x], wait=wait):
+                        done.append(s.ref(x))
+                        s.dirty = True
         except Busy:
             # dmalis/shepherdr#599: only this task's change is refused; the ones before it are saved
             raise Fail(f"Not saved: busy, try again. {one}'s task list is busy right now, so {one} wasn't taken back"
