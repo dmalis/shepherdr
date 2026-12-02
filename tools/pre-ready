@@ -3,7 +3,7 @@
 runs this file first (mods/tasks/bin/shepherdr_task/pre_ready.py), so a failure is told to the agent before it hands in,
 and .github/workflows/check.yml runs it too, a job at a time (`--only <id>`): a command is written once, here.
 
-    tools/pre-ready [--base REF] [--branch BRANCH] [--title TITLE] [--merged] [--only ID ...] [--no-prepare | --prepare-only]
+    tools/pre-ready [--base REF] [--branch BRANCH] [--title TITLE] [--pr N --repo R] [--merged] [--only ID ...] [--no-prepare | --prepare-only]
 
 CHECKS: `run` is a command, `prepare` the commands that make the tree ready to check (the first screen's needs the built
 app: GitHub's build job makes it with --prepare-only and its next step passes --no-prepare), `needs` the values a check cannot do without. In
@@ -13,6 +13,7 @@ each check said and, when any failed, the end of each one's words last; exits 1 
 --merged runs the checks, by the merged tree's own copy of this file, in a clean checkout of the branch merged with the
 base, as GitHub's run does (committed work only). Standard library only. docs/develop.md, "The pre-ready checks"."""
 import argparse
+import json
 import os
 import signal
 import shutil
@@ -20,7 +21,8 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# the repo this runs in (cwd's): ready feeds this file to python on stdin, from the task's worktree, so it has no place of its own
+ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True).stdout.strip() or os.getcwd()
 LAST = 25       # lines of a failed check's words said again at the end
 TIMEOUT = 300   # seconds a command may take: a check that hangs is a failure that says so, never a ready that doesn't return
 
@@ -81,17 +83,32 @@ def in_snapshot(argv, base):
         print(f"couldn't make the merged tree to check ({why}). Fix that, then run this again.")
         return 1
     try:
-        r = subprocess.run([os.path.join(path, "tools", "pre-ready"), *argv], cwd=path, stdout=subprocess.PIPE, universal_newlines=True)
+        script = os.path.join(path, "tools", "pre-ready")
+        if not os.path.exists(script):
+            print("(the merged tree has no tools/pre-ready: no checks to run)")
+            return 0
+        r = subprocess.run([sys.executable, script, *argv], cwd=path, stdout=subprocess.PIPE, universal_newlines=True)
         print(r.stdout, end="")
         code = r.returncode
-    except OSError as e:
-        print(f"the merged tree has no runnable tools/pre-ready ({e.strerror})")
-        code = 1
     finally:
         drop(ROOT, path)
     if code:   # last, with the numbers: where a caller keeping only an output's end still says which tree it was
         print(f"(checked on this branch merged with {base or 'no base'}, in a clean copy, as GitHub does)")
     return code
+
+
+def pull_request(gh, number, repo, branch, title):
+    """(branch, title, why): the pull request as GitHub will see it once this hand-in is made. An open one is its own, as it
+    stands there; one closed or merged is replaced by a new one that carries the given (the task's own). why when it can't be read."""
+    r = subprocess.run([gh, "pr", "view", str(number), "--repo", repo, "--json", "state,title,headRefName"], stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, universal_newlines=True)
+    try:
+        got = json.loads(r.stdout)
+    except ValueError:
+        got = None
+    if r.returncode or not isinstance(got, dict):
+        return None, None, (r.stderr or r.stdout).strip() or "no answer"
+    return (got["headRefName"], got["title"], None) if got.get("state") == "OPEN" else (branch, title, None)
 
 
 def run(checks, root, base=None, branch=None, title=None, only=None, prepare=True, timeout=TIMEOUT, check=True):
@@ -118,6 +135,9 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="pre-ready", description=__doc__.split("\n\n")[0])
     for name in ("base", "branch", "title"):
         p.add_argument("--" + name)
+    p.add_argument("--pr", help="a pull request that exists: its own head branch and title are the ones checked, if it is open")
+    p.add_argument("--repo", help="with --pr: its repository")
+    p.add_argument("--gh", default="gh", help="with --pr: the GitHub CLI")
     p.add_argument("--only", action="append", metavar="ID", help="only this check (again for more)")
     p.add_argument("--merged", action="store_true", help="check the branch merged with --base, in a scratch copy")
     p.add_argument("--no-prepare", action="store_true", help="the tree is made already: skip each check's prepare")
@@ -126,8 +146,14 @@ def main(argv=None):
     unknown = set(a.only or []) - {c["id"] for c in CHECKS}
     if unknown:
         p.error(f"no check named {', '.join(sorted(unknown))}")
-    if a.merged:
-        return in_snapshot([x for x in (argv if argv is not None else sys.argv[1:]) if x != "--merged"], a.base)
+    if a.pr:
+        a.branch, a.title, why = pull_request(a.gh, a.pr, a.repo, a.branch, a.title)
+        if why:
+            print(f"couldn't read pull request #{a.pr} from GitHub ({why}): its title and branch are what the code-size check goes by. Run this again.")
+            return 1
+    if a.merged:   # the same checks, by the merged tree's own copy, given what was settled here
+        return in_snapshot(["--base", a.base or "", "--branch", a.branch or "", "--title", a.title or "", *[x for o in a.only or [] for x in ("--only", o)],
+                            *(["--no-prepare"] if a.no_prepare else []), *(["--prepare-only"] if a.prepare_only else [])], a.base)
     ran, skipped = run(CHECKS, ROOT, a.base, a.branch, a.title, a.only, not a.no_prepare, check=not a.prepare_only)
     for r in ran:
         print(f"{'ok' if r['ok'] else 'FAILED'}: {r['title']} (`{r['command']}`)\n{r['output'].rstrip()}\n")

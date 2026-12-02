@@ -135,7 +135,8 @@ class Prepare(Scratch):
 
 
 class ReadyAsksIt(Scratch):
-    """ready's side: the repo's executable, run in the task's worktree, with the task's base, branch and pull request title."""
+    """ready's side: it fetches and pins the base, gives the list (the branch's, else the base's) to python in the task's
+    worktree with that commit, the branch and the title, and refuses with what the list printed. A repo has a bare origin."""
 
     class S:
         def __init__(self, folder):
@@ -144,82 +145,104 @@ class ReadyAsksIt(Scratch):
         def ref(self, t):
             return "SD-1"
 
-    def executable(self, body):
-        put(self.root, pre_ready.FILE, "#!/bin/sh\n" + body, 0o755)
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd or self.root, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def setUp(self):
+        super().setUp()
+        self.origin = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.origin, True)
+        self.git("init", "-q", "--bare", "-b", "main", self.origin)
+        self.git("init", "-q", "-b", "main")
+        self.git("remote", "add", "origin", self.origin)
+        self.git("commit", "-q", "--allow-empty", "-m", "base")
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", "-b", "task/fix-it")
+        self.out = os.path.join(self.root, "argv.out")
+
+    def list_on(self, branch, body):
+        """The list, a python program, committed on `branch` (and pushed when it is main)."""
+        here = self.git("rev-parse", "--abbrev-ref", "HEAD")
+        self.git("checkout", "-q", branch)
+        put(self.root, pre_ready.FILE, "#!/usr/bin/env python3\n" + body, 0o755)
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "its list")
+        if branch == "main":
+            self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", here)
+
+    def writes_argv(self):
+        return f"import sys\nopen({self.out!r}, 'w').write('\\n'.join(sys.argv[1:]))\n"
+
+    def argv(self):
+        with open(self.out) as f:
+            return f.read().split("\n")
 
     def refusal(self, **task):
         return pre_ready.refusal(self.S(self.root), {"branch": "task/fix-it", "title": "SD-1: Fix it", **task}, self.root)
 
-    def test_a_repo_without_one_is_unaffected(self):
-        self.git_repo()
+    def test_a_repo_without_one_or_without_a_remote_is_unaffected(self):
         self.assertIsNone(self.refusal())
-        put(self.root, pre_ready.FILE, "#!/bin/sh\nexit 1\n", 0o644)   # there, but not an executable: not a list of checks
+        self.list_on("task/fix-it", "raise SystemExit(1)\n")
+        self.git("remote", "remove", "origin")   # nothing for GitHub's run to be matched to
         self.assertIsNone(self.refusal())
 
-    def test_it_gets_the_task_s_base_branch_and_title_and_passing_goes_on(self):
-        self.git_repo()
-        out = os.path.join(self.root, "argv")
-        self.executable(f'printf "%s\\n" "$@" > {out}\n')
+    def test_it_gets_the_fetched_base_commit_the_branch_and_the_title_and_passing_goes_on(self):
+        self.list_on("task/fix-it", self.writes_argv())
         self.assertIsNone(self.refusal())
-        with open(out) as f:
-            self.assertEqual(f.read().split("\n")[:-1], ["--merged", "--base", "refs/heads/main", "--branch", "task/fix-it", "--title", "Fix it"])
+        self.assertEqual(self.argv(), ["--merged", "--base", self.git("rev-parse", "origin/main"), "--branch", "task/fix-it", "--title", "Fix it"])
 
-    def test_an_existing_pull_requests_own_title_is_the_one_the_ratchet_is_told(self):
-        """GitHub passes the existing pull request's title and head branch (layer 3b's own says "Layer 3b: ..."), whether the
-        task took it (ready --pr) or opened it and the title was edited there since; never one made from the task."""
-        from unittest import mock
-        self.git_repo()
-        out = os.path.join(self.root, "argv")
-        self.executable(f'printf "%s\\n" "$@" > {out}\n')
-        taken = {"number": 7, "taken": True, "repo": "flow/shop", "branch": "layer-3b/rebuild"}
-        for pr, tail in ((taken, ["--branch", "layer-3b/rebuild", "--title", "Layer 3b: Rebuild"]),
-                         ({"number": 8, "repo": "flow/shop"}, ["--branch", "task/fix-it", "--title", "Layer 3b: Rebuild"])):
-            with mock.patch("shepherdr_task.github.gh", return_value=(True, "Layer 3b: Rebuild", "")) as gh:
-                self.assertIsNone(self.refusal(pr=pr))
-            self.assertEqual(gh.call_args[0][:4], ("pr", "view", str(pr["number"]), "--repo"))
-            with open(out) as f:
-                self.assertEqual(f.read().split("\n")[-5:-1], tail)
+    def test_the_base_is_the_remote_s_commit_never_a_local_main_ahead_of_it_or_a_stale_tracking_ref(self):
+        self.list_on("task/fix-it", self.writes_argv())
+        clone = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, clone, True)
+        self.git("clone", "-q", self.origin, clone + "/c")
+        self.git("commit", "-q", "--allow-empty", "-m", "published since", cwd=clone + "/c")
+        self.git("push", "-q", "origin", "main", cwd=clone + "/c")   # origin/main here is stale now
+        self.git("checkout", "-q", "main")
+        self.git("commit", "-q", "--allow-empty", "-m", "never published")
+        self.git("checkout", "-q", "task/fix-it")
+        self.assertIsNone(self.refusal())
+        self.assertEqual(self.argv()[2], self.git("rev-parse", "--verify", "FETCH_HEAD"))
+        self.assertEqual(self.argv()[2], self.git("--git-dir", self.origin, "rev-parse", "main"))
+        self.assertNotEqual(self.argv()[2], self.git("rev-parse", "main"))
 
-    def test_a_title_that_cannot_be_read_is_a_refusal_with_the_reason_not_the_task_s_title(self):
-        from unittest import mock
-        self.git_repo()
-        self.executable("exit 0\n")
-        with mock.patch("shepherdr_task.github.gh", return_value=(False, "HTTP 503", "")):
-            said = self.refusal(pr={"number": 8, "repo": "flow/shop"})
-        self.assertIn("Couldn't read pull request #8's title from GitHub (HTTP 503)", said)
+    def test_a_base_that_cannot_be_fetched_stops_it_and_says_so(self):
+        self.list_on("task/fix-it", "raise SystemExit(0)\n")
+        self.git("remote", "set-url", "origin", os.path.join(self.origin, "gone"))
+        said = self.refusal()
+        self.assertIn("Couldn't fetch main from GitHub", said)
         self.assertIn("Nothing was handed in", said)
 
-    def test_a_title_edit_of_this_hand_in_is_the_title_and_a_pull_request_not_yet_opened_asks_nobody(self):
-        from unittest import mock
-        self.git_repo()
-        out = os.path.join(self.root, "argv")
-        self.executable(f'printf "%s\\n" "$@" > {out}\n')
-        with mock.patch("shepherdr_task.github.gh") as gh:
-            self.assertIsNone(self.refusal(pr={"number": 8, "repo": "flow/shop"}, pr_title="Layer 3b: Better", pr_title_new=True))
-            with open(out) as f:
-                self.assertEqual(f.read().split("\n")[-3:-1], ["--title", "Layer 3b: Better"])
-            self.assertIsNone(self.refusal())
-        gh.assert_not_called()
+    def test_a_list_that_main_has_and_the_branch_lacks_is_the_one_that_runs(self):
+        self.list_on("main", "print('main has numbers: 99203 over'); raise SystemExit(1)\n")
+        self.assertFalse(os.path.exists(os.path.join(self.root, pre_ready.FILE)))
+        self.assertIn("main has numbers: 99203 over", self.refusal())
+
+    def test_a_pull_request_that_exists_is_looked_up_by_the_list_and_a_title_edit_of_this_hand_in_is_not(self):
+        from shepherdr_task.base import GH
+        self.list_on("task/fix-it", self.writes_argv())
+        pr = {"number": 7, "repo": "flow/shop", "taken": True, "branch": "layer-3b/rebuild"}
+        self.assertIsNone(self.refusal(pr=pr))
+        self.assertEqual(self.argv()[3:], ["--branch", "task/fix-it", "--title", "Fix it", "--pr", "7", "--repo", "flow/shop", "--gh", GH])
+        self.assertIsNone(self.refusal(pr=pr, pr_title="Layer 3b: Better", pr_title_new=True))
+        self.assertEqual(self.argv()[3:], ["--branch", "task/fix-it", "--title", "Layer 3b: Better"])
+        self.assertIsNone(self.refusal())   # none opened yet: nobody to ask
+        self.assertEqual(self.argv()[3:], ["--branch", "task/fix-it", "--title", "Fix it"])
 
     def test_a_failure_refuses_with_its_numbers_and_nothing_is_handed_in(self):
-        self.git_repo()
-        self.executable("echo 'mods/tasks 43349 over its ceiling 43022'\necho 'delete code, the ceiling never rises'\nexit 1\n")
+        self.list_on("task/fix-it", "print('mods/tasks 43349 over its ceiling 43022')\nprint('delete code, the ceiling never rises')\nraise SystemExit(1)\n")
         said = self.refusal()
         self.assertIn("mods/tasks 43349 over its ceiling 43022", said)
         self.assertIn("delete code, the ceiling never rises", said)
         self.assertIn("Nothing was handed in", said)
 
     def test_a_long_output_carries_its_end(self):
-        self.git_repo()
-        self.executable("i=0\nwhile [ $i -lt 3000 ]; do echo \"line $i\"; i=$((i+1)); done\nexit 1\n")
+        self.list_on("task/fix-it", "for i in range(3000):\n    print('line', i)\nraise SystemExit(1)\n")
         said = self.refusal()
         self.assertIn("line 2999", said)
         self.assertNotIn("line 3\n", said)
-
-    def test_one_that_cannot_run_is_refused_not_skipped(self):
-        self.git_repo()
-        put(self.root, pre_ready.FILE, "#!/no/such/interpreter\n", 0o755)
-        self.assertIn("couldn't run", self.refusal())
 
     def test_ready_asks_before_it_asks_for_a_review_round_s_worth_of_work(self):
         """The wiring: hand_in.cmd_ready refuses on it ahead of the vision and review refusals."""
@@ -229,6 +252,36 @@ class ReadyAsksIt(Scratch):
         self.assertIn("pre_ready.refusal(s, t, wt)", src)
         self.assertIn("or sized or", src[src.index("refused = unmoved"):src.index("vision.ready_refusal(")])
         self.assertLess(src.index("or sized or"), src.index("review_records.refusal("))
+
+
+class ThePullRequestAsGithubWillSeeIt(Scratch):
+    """`--pr`: the head branch and title the ratchet is told are the pull request's own when it stays open, and the task's when
+    this hand-in opens a new one in place of a closed or merged one."""
+
+    def gh(self, state):
+        path = os.path.join(self.root, f"gh-{state}")
+        put(self.root, os.path.basename(path), "#!/bin/sh\necho '{\"state\":\"%s\",\"title\":\"Layer 3b: Rebuild\",\"headRefName\":\"layer-3b/rebuild\"}'\n" % state, 0o755)
+        return path
+
+    def test_an_open_one_is_its_own_in_both_directions(self):
+        self.assertEqual(LIST.pull_request(self.gh("OPEN"), 7, "flow/shop", "task/fix-it", "Fix it"), ("layer-3b/rebuild", "Layer 3b: Rebuild", None))
+
+    def test_a_closed_or_merged_one_is_replaced_by_one_with_the_task_s_own(self):
+        for state in ("CLOSED", "MERGED"):
+            self.assertEqual(LIST.pull_request(self.gh(state), 7, "flow/shop", "task/fix-it", "Fix it"), ("task/fix-it", "Fix it", None))
+
+    def test_one_that_cannot_be_read_says_why_and_stops_the_run(self):
+        put(self.root, "gh-down", "#!/bin/sh\necho 'HTTP 503' >&2\nexit 1\n", 0o755)
+        gone = os.path.join(self.root, "gh-down")
+        self.assertEqual(LIST.pull_request(gone, 7, "flow/shop", "task/fix-it", "Fix it"), (None, None, "HTTP 503"))
+        import contextlib
+        import io
+        from unittest import mock
+        out = io.StringIO()
+        with mock.patch.object(LIST, "ROOT", self.root), contextlib.redirect_stdout(out):
+            code = LIST.main(["--pr", "7", "--repo", "flow/shop", "--gh", gone, "--branch", "task/fix-it", "--title", "Fix it"])
+        self.assertEqual(code, 1)
+        self.assertIn("couldn't read pull request #7 from GitHub (HTTP 503)", out.getvalue())
 
 
 class ThisRepo(unittest.TestCase):
@@ -266,7 +319,11 @@ class TheRatchetOver(Scratch):
         put(self.root, "test/ratchet.json", json.dumps(ceiling))
         put(self.root, "service/a.ts", "export const a = 1\n" * 3)
         put(self.root, pre_ready.FILE, open(SCRIPT).read(), 0o755)
-        for cmd in (["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"], ["checkout", "-q", "-b", "task/x"]):
+        self.origin = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.origin, True)
+        for cmd in (["init", "-q", "--bare", "-b", "main", self.origin], ["init", "-q", "-b", "main"], ["add", "."],
+                    ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"], ["remote", "add", "origin", self.origin],
+                    ["push", "-q", "origin", "main"], ["checkout", "-q", "-b", "task/x"]):
             subprocess.run(["git", *cmd], cwd=self.root, check=True, capture_output=True)
 
     def ask(self):
@@ -293,6 +350,7 @@ class TheRatchetOver(Scratch):
     def test_below_both_the_two_ratchet_checks_pass(self):
         r = subprocess.run([os.path.join(self.root, pre_ready.FILE), "--base", "refs/heads/main", "--branch", "task/x", "--title", "Fix it",
                             "--only", "ratchet-ceiling", "--only", "ratchet-counts"], cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout)
         self.assertEqual((r.returncode, r.stderr), (0, ""))
         self.assertIn("ok: The code-size ceiling was not raised", r.stdout)
 
@@ -410,12 +468,12 @@ class Merged(Scratch):
         self.root = tempfile.mkdtemp()   # a repo of its own: the list is in the common ancestor, passing
         self.addCleanup(shutil.rmtree, self.root, True)
         self.git("init", "-q", "-b", "main")
-        put(self.root, pre_ready.FILE, "#!/bin/sh\necho the old list\nexit 0\n", 0o755)
+        put(self.root, pre_ready.FILE, "#!/usr/bin/env python3\nprint('the old list')\n", 0o755)
         self.commit("base.txt")
         self.git("checkout", "-q", "-b", "task")
         self.commit("mine.txt")
         self.git("checkout", "-q", "main")
-        put(self.root, pre_ready.FILE, "#!/bin/sh\necho \"the base's list sees $(ls *.txt | tr '\\n' ' ')\"\nexit 3\n", 0o755)
+        put(self.root, pre_ready.FILE, "#!/usr/bin/env python3\nimport glob\nprint(\"the base's list sees\", *sorted(glob.glob('*.txt')))\nraise SystemExit(3)\n", 0o755)
         self.commit("theirs.txt")
         self.git("checkout", "-q", "task")
         put(self.root, "untracked.txt", "x\n")
@@ -531,6 +589,33 @@ class ReadyCommand(unittest.TestCase):
         self.commit(repo, {"service/theirs.ts": "export const t = 1\n" * 6})   # on local main only, never pushed
         r = self.ready(wt)
         self.assertEqual(r["code"], 0, r["out"] + r["err"])
+
+    def test_a_list_that_main_gained_after_the_task_branched_is_the_one_that_runs(self):
+        repo = self.repo(with_list=False)   # the task starts from a main without it
+        wt = self.task(repo)
+        self.commit(wt, {"service/b.ts": "".join(f"export const v{i} = {i}\n" for i in range(40))})
+        for name, text in (("test/ratchet.py", open(os.path.join(ROOT, "test", "ratchet.py")).read()),
+                           ("test/ratchet.json", json.dumps(self.CEILING)), (pre_ready.FILE, open(SCRIPT).read())):
+            put(repo, name, text, 0o755 if name == pre_ready.FILE else None)
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "its checks")
+        self.git(repo, "push", "-q", "origin", "main")
+        self.assertFalse(os.path.exists(os.path.join(wt, pre_ready.FILE)))
+        self.refused(wt, "The code is not above the code-size ceiling", "Above the ceiling by")
+
+    def test_a_base_that_cannot_be_fetched_stops_ready_and_says_so(self):
+        wt = self.task(self.repo())
+        self.commit(wt, {"service/b.ts": "export const b = 1\n"})
+        os.rename(self.th.gh_remote, self.th.gh_remote + ".away")
+        try:
+            r = self.ready(wt)
+        finally:
+            os.rename(self.th.gh_remote + ".away", self.th.gh_remote)
+        self.assertNotEqual(r["code"], 0, r["out"])
+        self.assertIn("Couldn't fetch main from GitHub", r["out"] + r["err"])
+        self.assertIn("Nothing was handed in", r["out"] + r["err"])
+        self.assertEqual(self.th.tasks()[0]["state"], "running")
+        self.assertFalse(self.on_remote(self.th.tasks()[0]["branch"]), "nothing pushed")
 
     def test_an_untracked_file_is_no_part_of_what_github_checks(self):
         wt = self.task(self.repo())

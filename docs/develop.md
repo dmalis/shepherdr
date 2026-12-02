@@ -259,14 +259,17 @@ without the entry the check is strict again.
 ### The pre-ready checks
 
 A repo that has them keeps one executable, `tools/pre-ready`: the list of the checks its pull request must pass on
-GitHub anyway. `shepherdr-task ready` runs it, in the task's worktree, with `--base` (the base's newest, fetched),
-`--branch` (the branch of the pull request it took, else its own) and `--title`, and `--merged`: the checks run on the
-branch merged with that base in a scratch copy, as GitHub's run does, so two changes that are each under a ceiling and
-together over it are refused here. It refuses with the end of what the list printed when it exits non-zero (each failed
-check's own words come last): nothing is pushed. It runs after ready's earlier refusals (a review round still due, a
-conflict) and before the vision and review ones, so no review round is spent on code that must change. A check skipped
-for want of a base is said on stderr. A repo without the file is as it was.
-(`mods/tasks/bin/shepherdr_task/pre_ready.py` is the whole of ready's side.)
+GitHub anyway. `shepherdr-task ready` checks exactly what GitHub's run will: it fetches the base branch and pins that
+commit (a failed fetch stops it and says so, never falling back to a local main or a stale tracking ref), then gives
+the list, as the branch has it or else as the base has it, to python in the task's worktree with `--merged --base <that
+commit> --branch --title`. The list makes the prospective merge in a clean scratch checkout (committed work only) and
+runs the merged tree's own copy of itself there. With `--pr` it reads an existing pull request from GitHub: while it
+stays open its own head branch and title are the ones checked (a failed read stops it); a closed or merged one is
+replaced by a new one carrying the task's, and a title edit of this hand-in is the task's. A non-zero exit refuses the
+hand-in with the end of what the list printed (each failed check's own words come last): nothing is pushed. It runs
+after ready's earlier refusals (a review round still due, a conflict) and before the vision and review ones, so no
+review round is spent on code that must change. A check skipped for want of a base is said on stderr. A repo without
+the list, or without a remote, is as it was. (`mods/tasks/bin/shepherdr_task/pre_ready.py` is the whole of ready's side.)
 
 This repo's list is the code-size ceiling not raised, the counts not above it (`python3 test/ratchet.py`) and the first
 screen's script under its budget (`bun web/first-screen.ts`, after a build the list makes itself). `check.yml` runs the same

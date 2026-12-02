@@ -1458,9 +1458,9 @@ def own_work(s, task):
 TASK_REF = re.compile(r"^([A-Z][A-Z0-9]*-\d+)\b")
 
 
-def base_tip_ref(s, task, fetch=False, published=False):
+def base_tip_ref(s, task, fetch=False):
     """The ref its base branch is newest at: the remote's (fetched first when fetch), else the local one;
-    the local one when it is ahead (a repo merging here), unless `published`: the one GitHub sees. None when neither is there."""
+    the local one when it is ahead (a repo merging here). None when neither is there."""
     main, base = s.loc["folder"], task.get("base") or "main"
     remote = remote_of(main)
     if fetch and git(main, "remote")[1].split():
@@ -1468,7 +1468,7 @@ def base_tip_ref(s, task, fetch=False, published=False):
             git(main, "fetch", "-q", remote, base)
     there, here = f"refs/remotes/{remote}/{base}", f"refs/heads/{base}"
     has = [r for r in (there, here) if git(main, "rev-parse", "--verify", "--quiet", r)[0]]
-    if not published and there in has and here in has and git(main, "merge-base", "--is-ancestor", there, here)[0]:
+    if there in has and here in has and git(main, "merge-base", "--is-ancestor", there, here)[0]:
         return here
     return has[0] if has else None
 
