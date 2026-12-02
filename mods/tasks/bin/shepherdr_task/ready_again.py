@@ -12,6 +12,7 @@ import os
 from .agents import last_question
 from .base import git, now
 from .news import news_send
+from . import wait_record
 
 
 def due(s, t, v):
@@ -42,7 +43,6 @@ def green(s, t, v, word, pr=None):
     worker (no typed ask): the incident's shape, where the pull request waited hours on prose. The commit, else None.
     Once per commit (pr.green_told), and never where due() speaks (a task back from Ready by itself). pr: one its
     worker opened itself before ready (pr_seen), else the task's own."""
-    from . import wait_record
     pr = pr or t.get("pr") or {}
     if t.get("state") != "running" or t.get("stopped_by") or t.get("kept_open") or word != "passed":
         return None
@@ -93,7 +93,6 @@ def green_nudge(s, t, v, report, word, problem=None, pr=None):
 def green_seen(s, t, report):
     """Stalls 2d: green() for a pull request its worker opened itself and hasn't said ready on (pr_seen, tick.seen_pr()):
     read only while its worker rests on a wait Shepherdr inferred, at most once a PR_EVERY. True when told."""
-    from . import wait_record
     from .base import PR_EVERY
     from .github import checks_state, pr_view
     seen, w = t.get("pr_seen"), wait_record.open_wait(t)

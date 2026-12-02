@@ -32,6 +32,7 @@ from .wait_words import wait_line  # #584: the one wait, in the same words every
 from .store import open_store
 from .output import say, view
 from .settings import review_limits
+from . import review_slots, landing, review_ledger, review_design, review_decide, answer_first
 
 ENABLED = True
 CONTEXT_MAX = 20000
@@ -128,10 +129,8 @@ def brief_words(s, t, ht, folder):
         t.pop("review_records", None)
         t.pop("review_reviewers", None)
         return ""
-    from . import review_slots
     review_slots.stamp(s, t)   # #730: several reviewers, one slot each, fixed with the brief
     t["review_records"] = True
-    from . import landing
     if landing.covers(t):
         landing.stamp(t, fresh=True)   # dmalis/shepherdr#730: a handoff with no brief before it lands by the new policy
     elif "final_check" not in (t.get("brief_review") if isinstance(t.get("brief_review"), dict) else {}) and "brief_final_check" not in t:
@@ -216,7 +215,6 @@ def passed_for(s, t, wt, head, carried=None):
     Herdr's own restack made it from (moved_reviewed), or one that carries over to it (carried: review_ledger.carried_over).
     One answer for reviewed and ready, so neither asks for a round the other refuses (#5). A must-fix the deciding side
     moved to a follow-up on head (#558, review_decide) passes too."""
-    from . import review_ledger
     from .review_decide import covers
     if covers(s, t, wt, head, carried):
         return True
@@ -350,7 +348,6 @@ def prompt_for(s, t, wt, sha, launch, round_no, rounds, context=None, note=None,
     lasting = lasting(s, t)
     if lasting:
         parts.append(lasting)
-    from . import landing
     if landing.covers(t):
         # dmalis/shepherdr#730: the person's Ask me first list (ban risk built in, unless Ban risk is off: #801)
         # replaces the risk line; with nothing on it, the reviewer is asked for no such line
@@ -417,7 +414,6 @@ def start(s, t, wt, sha, round_no, rounds, context=None, note=None, final=False,
     from .vision import seen_by_reviewer
     seen_answers = None if design or not issues_file else seen_by_reviewer(t, review_issues.given(s, t))
     if design:
-        from . import review_design
         prompt = review_design.prompt_for(s, t, wt, sha, launch, design, issues)
     else:
         prompt = prompt_for(s, t, wt, sha, launch, round_no, rounds, context, note, final, issues, answer, last=last)
@@ -770,7 +766,6 @@ def cmd_reviewed(args):
         return False   # dmalis/shepherdr#423: an artifact's round keeps its own path
     if getattr(args, "design", None) is not None:
         # feedback c9ffcc8272: a design round before building, beside the code rounds and none of them
-        from . import review_design
         return review_design.cmd(args)
     from . import hand_in
     from .launch import own_path
@@ -808,7 +803,6 @@ def cmd_reviewed(args):
         used = rounds_used(t)
         out = {"round": used, "rounds": rounds}
         row = running(t)
-        from . import review_slots
         rnd = review_slots.current(t)   # #730: an open round of several reviewers, each on its own
         picked = getattr(args, "reviewer", None)
         if picked and not review_slots.several(t):
@@ -849,7 +843,6 @@ def cmd_reviewed(args):
                     reviewer_ran(t, row.get("agent"))
                 t.pop("review_out", None)
                 tip = git(where, "rev-parse", branch)[1]
-                from . import review_decide
                 newer = bool(tip and tip != rec["head"])
                 more = review_decide.final_left(t)   # #558: one more final check may still read its fix
                 then, asked = "", None
@@ -966,7 +959,6 @@ def cmd_reviewed(args):
             report = getattr(args, "report", None) or (go_ahead and (refused(t) or {}).get("dispute")) or None
             # #5: once the rounds are used, a dispute is the person's (they add a round), never the final check's
             disputed = done and done.get("verdict") == "must_fix" and report and not (fc and used >= rounds)
-            from . import review_decide
             more = review_decide.final_left(t)   # #558: a final check may still run (at most FINAL_MAX)
             if review_decide.covers(s, t, wt, head):
                 # #558: the deciding side moved its must-fix to a follow-up on this commit: ready takes it
@@ -1066,7 +1058,6 @@ def retryable(t, agent=None):
     them (review_slots.held, not skipped on their word), or the one reviewer whose newest launch this run ended with
     no verdict (refused, no words, cut off, unconfirmed). The card (service/reviewer-held.ts) offers it on the same
     rule, so a tap is never refused for one the card shows."""
-    from . import review_slots
     if agent:
         rnd = review_slots.current(t)
         if rnd and any(x.get("agent") == agent and x in review_slots.theirs(rnd) for x in rnd["slots"]):
@@ -1082,7 +1073,6 @@ def free_name(s, t, agent=None):
     """The person's Try again reuses the reviewer's terminal name: a held reviewer's own terminal still open there (one
     Herdr started for this task, a refusal on its screen) is ended first, only at rest (end(): no turn is ever cut).
     Fail when it is mid-turn or another's: nothing started, and the reviewer stays as recorded."""
-    from . import review_slots
     slot = next((i + 1 for i, x in enumerate(t.get("review_reviewers") or []) if isinstance(x, dict)
                  and x.get("agent") == agent), 1) if agent else None
     name = f"{s.ref(t).lower()}-review" + (f"-{slot}" if slot and slot > 1 else "")
@@ -1110,7 +1100,6 @@ def cmd_review_retry(args):
     from .vision_hold import by_person
     if not by_person(args):
         raise Fail(RETRY_AGENT)
-    from . import review_slots
     from .launch import own_path
     agent = review_slots.agent_of(args.reviewer) if getattr(args, "reviewer", None) else None
     with open_store(args, write=False) as s:
@@ -1169,7 +1158,7 @@ def retry_question(t, agent=None):
     """The worker's own open question that the person's Try again answers (dmalis/shepherdr#775): its typed ask about
     its review or that reviewer, not Herdr's own (a landing decision takes --land, a used-up review's takes a round).
     -> its id, or None."""
-    from . import answer_first, review_slots, wait_record
+    from . import wait_record
     a = wait_record.open_ask(t)
     if not a or a.get("by") or a.get("landing") or a.get("id") != answer_first.pending(t):
         return None
@@ -1211,7 +1200,6 @@ def tell(args, note, agent=None):
         if not live:
             return None, "none"
         from .news import NO_AGENT, hold, send_or_hold
-        from . import answer_first
         addr = live[-1]["address"]
         r = "held" if answer_first.hold_behind(s, t, addr, note) else send_or_hold(addr, note)
         if r == NO_AGENT:
@@ -1230,14 +1218,13 @@ def refusal(s, t, wt, base_refusal, carried):
     from .launch import own_path
     ht, ref, folder = own_path(), s.ref(t), shlex.quote(s.loc["folder"])
     again = f"`{ht} reviewed {ref} --folder {folder}`"
-    from . import merge_gate, review_ledger
+    from . import merge_gate
     review, rounds = review_limits(s, t)
     if not review:
         return base_refusal(s, t, wt)   # Review off (the person's way out): no verdict holds ready, as Shepherdr's own
     used = review_ledger.rounds_used(t)
     # #5: Final check on, all rounds used: the last fix gets one more round before ready takes it
     fc = final_check(s, t)[0] and used >= rounds
-    from . import landing, review_decide
     more = review_decide.final_left(t)   # #558: a final check may still run (at most FINAL_MAX)
     if review_decide.covers(s, t, wt, head, carried):
         return None   # #558: the deciding side moved its must-fix to a follow-up on this commit
@@ -1289,7 +1276,6 @@ def refusal(s, t, wt, base_refusal, carried):
             return None
         if passed_for(s, t, wt, head, carried):
             return None   # the last round (or the final check) passed on this very commit
-    from . import review_slots
     rnd = review_slots.current(t)
     if rnd:
         # #730: a round of several reviewers isn't recorded until every one has its outcome
@@ -1366,7 +1352,6 @@ def risk_words(rec, s=None, t=None):
             return (" It gave no Ask me first line (right above its verdict), which counts as touching what the person "
                     "asked to see first: an automatic merge waits for the person.")
         if a and t is not None:
-            from . import landing
             rest = landing.holding(s, t, a)
             if len(rest) < len(a):
                 return (" Ask me first: " + "; ".join(a) + ": Ban risk is off, so " +
@@ -1410,7 +1395,6 @@ def show_lines(t):
     out += slot_lines(t)   # #730: each reviewer of a round, on its own
     if t.get("risk_held"):
         out.append(f"merge on its own held: {t['risk_held'].get('why')}")
-    from . import review_decide
     if finals(t):
         out.append(f"final checks: {len(finals(t))} of {review_decide.FINAL_MAX} used")   # #558
     if review_decide.note(t):

@@ -35,6 +35,7 @@ import subprocess
 import time
 
 from .base import STORE
+from . import vision
 
 FLAG = "--append-system-prompt-file"
 RESUMES = ("--resume", "-r", "--continue", "-c")
@@ -191,7 +192,6 @@ def copy_for(folder, text, sha):
 def wanted(folder, space=None):
     """(rel, text, sha) of the vision a Claude Code Assistant on folder gets in its instructions, or None: the plugin
     off, the project turned it off, no vision there, or one that can't be used."""
-    from . import vision
     from types import SimpleNamespace
     if not vision.on() or not folder:
         return None
@@ -366,7 +366,6 @@ def session_part(how, folder, rel, path, sure=True):
     """The session note's vision part for an Assistant that has it in its instructions: how it uses visions, and one
     line when the project's file changed (or went) since its session started, or (not sure: a resumed conversation that
     may reuse the prompt it recorded first) the command to read the current one."""
-    from . import vision
     now = vision.read(folder, rel) if rel else {"state": "off"}
     q = shlex.quote(folder)
     if now["state"] == "used" and now["sha"] == sha_of(path) and sure:

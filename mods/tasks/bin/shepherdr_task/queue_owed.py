@@ -14,6 +14,7 @@ says is no word on the queue. Nothing here queues or merges anything."""
 import json
 
 from .base import now
+from . import github
 
 # reads of the queue per settling: out of the queue, then off merging by itself (GitHub keeps auto-merge on a pull
 # request it takes out of its queue), then GitHub's word that both are off
@@ -96,7 +97,6 @@ def _settled(task, number, repo):
 def read(number, repo):
     """GitHub's word on the pull request's queue: {"id", "state", "in", "auto"}, and None, why when it didn't give each
     of them (a field left out is no "not in the queue")."""
-    from . import github
     owner, _, name = str(repo).partition("/")
     ok, out, err = github.gh("api", "graphql", "-f", f"query={github.QUEUE_QUERY}", "-f", f"owner={owner}",
                              "-f", f"name={name}", "-F", f"n={number}")
@@ -114,7 +114,6 @@ def settle(task, number, repo):
     """Out of GitHub's merge queue and off merging by itself, until GitHub says both are off (or it isn't open any
     more): then nothing is owed for it. -> (None when settled, else why not: GitHub's words; whether it took anything
     out). What was owed stays until it settles."""
-    from . import github
     took = False
     for _ in range(READS):
         q, err = read(number, repo)

@@ -23,6 +23,7 @@ import time
 
 from . import layout
 from .base import Fail
+from . import channel_core
 
 ALLOW = "install-allow.json"
 OUTCOME = "install-outcome.json"
@@ -258,7 +259,6 @@ def stop_both(root):
     """The channel's service and scheduler stopped while the files change, in the channel's own environment (child_env,
     the detached runner's). Its core is checked first (channel_core): a call that could reach another core stops
     nothing and raises RootRefused. Before the first boot there is no core, and no scheduler to stop."""
-    from . import channel_core
     ch = layout.CHANNELS[layout.marker(root)]
     env = child_env(root)
     booted = channel_core.recorded(root)
@@ -273,7 +273,6 @@ def stop_both(root):
 def boot(root, env=None, deadline=None):
     """The channel's core started if it never was (core-start's checks), before its service needs it: -> words, or
     None when it was already."""
-    from . import channel_core
     if channel_core.recorded(root):
         return None
     try:
@@ -288,7 +287,6 @@ def start_both(root, wait=45, deadline=None):
     then the scheduler (channel_core.scheduler, once the core checks out; wait: how long to wait to see it run). Every
     step ends by deadline (time.monotonic()) when one is given; a step with no time left is not tried, and says so.
     -> what was done, in words, as it happened."""
-    from . import channel_core
     ch = layout.CHANNELS[layout.marker(root)]
     env = child_env(root)
     late = "not tried: the status check's time ran out"

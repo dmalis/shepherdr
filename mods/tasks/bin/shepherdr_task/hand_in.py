@@ -24,6 +24,7 @@ from .sessions import refresh_sessions
 from .settings import merge_policy, task_settings
 from .store import open_store
 from .waits import closed_words, closes_alone, left_files, waits_why
+from . import landing
 
 
 def ready_words(args):
@@ -302,7 +303,6 @@ def cmd_ready(args):
             from . import review_decide   # dmalis/shepherdr#558: and names a must-fix moved to a follow-up
             if review_decide.with_note(t.get("details"), t) != t.get("details"):
                 t["details"] = review_decide.with_note(t.get("details"), t)
-            from . import landing   # dmalis/shepherdr#730: a ban flag its Assistant decided, on the card and in news
             banned = landing.with_ban_note(s, t, t.get("details"))
             if banned != t.get("details"):
                 t["details"] = banned
@@ -579,7 +579,7 @@ def finalize(s, t):
     # dmalis/shepherdr#730: the one landing policy (landing.py): the holds that are the person's (Ask me first, a
     # refused or skipped reviewer, the vision file #616, its proof #215), On hold, and Merge; older tasks: their risk
     # line (#266) in place of Ask me first
-    from . import landing, review_risk, vision_hold
+    from . import review_risk, vision_hold
     policy = landing.policy(s, t, merge)
     msg += landing.ban_words(s, t)   # dmalis/shepherdr#730: a ban-risk flag its Assistant decided, said in its hand-in
     # a hold the person hasn't seen on this commit: never merged on an earlier Accept's word (below)

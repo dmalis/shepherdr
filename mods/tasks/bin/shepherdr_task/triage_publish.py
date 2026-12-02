@@ -34,6 +34,7 @@ from . import triage_gh as tgh
 from . import triage_stale as stale
 from .base import Fail, now
 from .settings import bare, read_settings
+from . import triage_public as public
 
 KIND_LABEL = {"bug": "bug", "confusing": "bug", "workaround": "bug", "miss": "bug", "manual": "enhancement"}
 DONE_DECISIONS = ("declined", "following")
@@ -373,7 +374,6 @@ def hold_fixed(pub, ctx=None):
     in Triage's record (`maybe_fixed`, for the cards and the digest), whole each pass, so one reported again from code
     that has the fix is live again at once. Its line is kept only when it passes the privacy check (the digest shows
     it in the space's chat)."""
-    from . import triage_public as public
     rows, joined = {}, {}
     copies = tri.record_read().get("copies") or {}
     for key, p in copies.items():
@@ -413,7 +413,6 @@ def maybe_fixed(repo):
 # ---- the pass -------------------------------------------------------------------------------
 
 def _check(text, ctx):
-    from . import triage_public as public
     return public.check(text, ctx.get("deny"), ctx.get("known"), ctx.get("redact"))
 
 
@@ -458,7 +457,6 @@ def waiting_rows():
 
     `batch`: the draft may go in the backlog's one batch yes (a new issue whose words and the finding's own pass the
     privacy check); one that doesn't keeps its own card, with what the check found (`found`)."""
-    from . import triage_public as public
     pub = tri.publisher()
     out = []
     ctx = []  # read once, only when an own-space draft needs its check

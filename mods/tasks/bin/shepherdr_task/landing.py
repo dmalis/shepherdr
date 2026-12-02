@@ -39,6 +39,7 @@ import secrets
 
 from .base import Fail, git, now
 from .settings import review_limits
+from . import review_ledger, review_records, wait_record, proof_hold, vision_hold, review_risk
 
 V = 2
 
@@ -228,7 +229,6 @@ def parse(words):
 # ---- the review result at a commit ------------------------------------------------------------------------------
 
 def _speaks(s, t, wt, rec_head, head, carried):
-    from . import review_ledger
     if not rec_head or not head:
         return False
     if rec_head == head or head in review_ledger.moved_reviewed(t, {rec_head}):
@@ -248,7 +248,6 @@ def record_for(s, t, head, carried=None):
 
 
 def review_on(s, t):
-    from . import review_records
     if not review_records.on(t):
         return False
     return bool(review_limits(s, t)[0])
@@ -259,7 +258,6 @@ def result(s, t, head, carried=None):
     are used, a must-fix left on it) or "unreviewed" (a commit after the last round)."""
     if not review_on(s, t):
         return "off"
-    from . import review_records
     if review_records.passed_for(s, t, t.get("worktree"), head, carried):
         return "passed"
     rec = record_for(s, t, head, carried)
@@ -540,7 +538,6 @@ def point(s, t, head):
 def open_request(t, head, base=None, at=None, s=None):
     """The decision request open for head, the base it was asked for and the commit it parts from (its ask), or
     None: one asked for another base is no longer this commit's, nor one whose base moved under it since (s given)."""
-    from . import wait_record
     a = wait_record.open_ask(t)
     if not a or a.get("landing") != head:
         return None
@@ -610,7 +607,6 @@ def request(s, t, head, state, ban=False, rounds_left=False):
     ban: a reviewer flagged ban risk (Ban risk: My Assistant decides): its line comes first, and hold is offered; an
     open request that wasn't shown this flag is replaced. rounds_left: review rounds are left, so a fix goes through a
     round, not a targeted fix: merge, follow-up or hold only."""
-    from . import wait_record
     base, at = base_of(t), point(s, t, head)
     a = open_request(t, head, base, at, s) or open_carried(s, t, head, base)
     if a and (not ban or ban_covers(s, t, a)):
@@ -771,7 +767,6 @@ def pending_fix(s, t, head):
 def open_carried(s, t, head, base):
     """The decision request still open for an earlier commit that head only adds tests or docs to: the same request,
     never a second one."""
-    from . import wait_record
     a = wait_record.open_ask(t)
     if not a or not a.get("landing") or a["landing"] == head or a.get("landing_base", base) != base:
         return None
@@ -810,8 +805,6 @@ MODE_LEFT = {"decides": "if it isn't fully green then, its landing is yours to d
 def review_left(s, t):
     """news.typed_words: what review the task has left, from its own settings, so its Assistant never asks for a round
     or a final check it can't have. "" when it has no review gate. Reads no git."""
-    from . import review_ledger
-    from . import review_records
     if not (t.get("review_gate") or review_records.on(t)):
         return ""
     on, rounds = review_limits(s, t)
@@ -835,8 +828,7 @@ def next_words(s, t, head=None, at_ready=False):
     """`status` and `ready`, before any check: the next step when it is a review round or a landing decision, in a
     line, or None. at_ready: said by ready itself, before its slower checks. Reads git, never GitHub; writes
     nothing."""
-    from . import merge_gate, review_ledger
-    from . import review_records
+    from . import merge_gate
     wt = t.get("worktree") if t.get("mode") == "worktree" else None
     if not (wt and os.path.isdir(wt) and t.get("review_gate")):
         return None
@@ -883,8 +875,6 @@ def next_words(s, t, head=None, at_ready=False):
 def ready_first(s, t, wt, head):
     """cmd_ready, right after it reads HEAD and before its slower checks (fetch, GitHub): a review round still due on
     head refuses it at once, in the same words ready's own check would end with. -> the words, or None."""
-    from . import review_ledger
-    from . import review_records
     from .review_slots import waived_on
     from .review_without import holds
     if not (review_records.on(t) and t.get("review_gate") and wt and os.path.isdir(wt) and head):
@@ -1019,14 +1009,12 @@ def policy(s, t, merge):
     person's, or the task is On hold; else Merge's own. Keeps t["landing_held"] ({head, why}) while it holds,
     t["on_hold"] while it is On hold, and t["landing_checked"]: the commit it was decided for (merge_hold)."""
     if not new(t):
-        from . import proof_hold, review_risk, vision_hold
         p = proof_hold.policy(s, t, merge)
         if review_risk.policy(s, t, merge) != merge:
             p = "ask"
         if vision_hold.policy(s, t, merge) != merge:
             p = "ask"
         return p
-    from . import proof_hold, vision_hold
     head = t.get("head")
     for k in ("landing_held", "on_hold"):
         t.pop(k, None)
@@ -1055,7 +1043,6 @@ def policy(s, t, merge):
 def card_words(t):
     """The card's why while a hold is the person's, else None."""
     if not new(t):
-        from . import review_risk
         return review_risk.card_words(t)
     return (t.get("landing_held") or {}).get("why")
 
@@ -1129,7 +1116,6 @@ def merge_hold(s, t, head, accept=False):
 def proof_missing(s, t):
     """SD-576 (dmalis/shepherdr#750): Proof asked for (read now) and the task has none yet: the hold's words, or None.
     Every merge point asks it, for a task started before this policy too."""
-    from . import proof_hold
     return proof_hold.WHY if not t.get("proof") and proof_hold.asked(s, t) else None
 
 
@@ -1217,7 +1203,6 @@ AGENT = "Only the person's own Accept merges it: nothing accepted from an agent'
 def persons(s, t):
     """Why task t's merge waits for the person now, or None."""
     from .settings import merge_policy
-    from . import review_risk
     why = (card_words(t) or review_risk.card_words(t) or (t.get("vision_held") or {}).get("why")
            or (__import__(__package__ + ".proof_hold", fromlist=["WHY"]).WHY if t.get("proof_held") else None)
            or on_hold_line(t))

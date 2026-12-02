@@ -40,6 +40,7 @@ import threading
 
 from .base import Fail, now
 from .durable import SaveError
+from . import automations
 
 CHECK_TIMEOUT_S = 120
 OUTPUT_KEPT = 4000
@@ -235,13 +236,11 @@ def gap_until(a):
 
 
 def in_gap(a):
-    from . import automations  # its clock, as fire() stamps last_run with it
     until = gap_until(a)
     return bool(until) and automations.now() < until
 
 
 def retry_due(a):
-    from . import automations  # its clock, as in_gap's
     return automations.now() >= int((a.get("retry") or {}).get("at") or 0)
 
 
@@ -258,7 +257,6 @@ def keep_for_retry(a, whys, first=None):
     """A failed check in a row: what it was asked about waits on the schedule, checked again after a wait that doubles
     with each failure in a row (check_failing's tries), never dropped. first: when these reasons began to wait (kept
     on the retry while it is retried, for the overdue list, dmalis/shepherdr#597)."""
-    from . import automations
     f = a["check_failing"]
     f["tries"] = int(f.get("tries") or 0) + 1
     r = a.get("retry") or {"whys": [], **({"first": first} if first else {})}

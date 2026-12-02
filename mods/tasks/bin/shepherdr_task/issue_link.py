@@ -15,6 +15,7 @@ import re
 
 from .base import Fail
 from . import ghbudget
+from . import queue_owed
 
 BRIEF_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?issues?(?:\*\*)?[ \t]*:(?:\*\*)?(.*)$", re.I | re.M)
 
@@ -108,14 +109,12 @@ def _out_of_queue(task, there):
     """A pull request already in GitHub's merge queue (or set to merge by itself) merges there without Herdr: out of it,
     with nothing recorded that puts it back. When GitHub couldn't say or take it out (its request limit), the dequeue is
     owed for that pull request (queue_owed.py, #576), never a merge. Words for the person when it couldn't, else ""."""
-    from . import queue_owed
     return queue_owed.out_of_queue(task, (task.get("pr") or {}).get("number"), there)
 
 
 def owed_dequeue(s, t, report):
     """The tick, for a task whose failed ready couldn't take its pull request out of GitHub's merge queue (A4 round 5):
     out once GitHub answers, then nothing more is owed (queue_owed.owed_pass). It never queues or merges anything."""
-    from . import queue_owed
     queue_owed.owed_pass(s, t, report)
 
 

@@ -21,6 +21,7 @@ import re
 import secrets
 
 from .base import Fail, git, now
+from . import review_ledger
 
 FINAL_MAX = 2          # final checks per task, ever (#558): the first, and one of its fix
 FINDINGS_MAX = 1500    # of the findings in the wait's question (the whole of them: shepherdr-task show)
@@ -165,7 +166,6 @@ def covers(s, t, wt, head, carried=None):
     f = moved(t)
     if not f or not head:
         return False
-    from . import review_ledger
     if head == f["head"] or head in review_ledger.moved_reviewed(t, {f["head"]}):
         return True
     import os
@@ -194,7 +194,6 @@ def unread(t, head):
     f = moved(t)
     if not f or not f.get("on") or f["head"] == f["on"]:
         return None
-    from . import review_ledger
     if f["head"] in review_ledger.moved_reviewed(t, {f["on"]}):
         return None
     return UNREAD.format(issue=f["issue"]) + "."

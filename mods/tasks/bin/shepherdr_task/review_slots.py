@@ -39,6 +39,7 @@ import re
 import secrets
 
 from .base import Fail, now
+from . import review_records as rr
 
 
 def _themselves():
@@ -370,7 +371,6 @@ def launch(s, t, wt, rnd, rounds, which, answer=None, go_ahead=None):
     """Starts these slots on the round's commit, each with the command its brief's check fixed (never looked up again
     here), each reading on from the last commit it judged itself, saved as starting (with its launch id) before its
     `hc run`. Returns the first Fail when a start failed, else None."""
-    from . import review_records as rr
     first = None
     for sl in which:
         if not sl.get("command"):
@@ -465,7 +465,6 @@ def whole(rec):
 def step(s, t, rnd, note=None):
     """Reads each running slot's reviewer (review_records.collect). Returns [(row, k, slot)] of those that gave their
     answer, to be ended once their result is saved."""
-    from . import review_records as rr
     done = []
     for sl in rnd["slots"]:
         if sl.get("state") == "starting" and not row_of(t, sl):

@@ -37,6 +37,7 @@ import sys
 
 from .base import Fail, now
 from . import triage as tri
+from . import triage_gh as tgh
 
 LINK = "triage_fix"                 # the task's field: {repo, issue, kind, hash?, blocked?, labelled?, accepted_head?}
 IDLE_MS = 24 * 3600000
@@ -94,7 +95,6 @@ def start_lock(repo):
 
 
 def _json(r):
-    from . import triage_gh as tgh
     try:
         rows = tgh.pages(r.out)
     except ValueError:
@@ -106,7 +106,6 @@ def _json(r):
 
 def issue_now(repo, n, ctx):
     """The issue as GitHub has it now (read fresh). -> dict, or Fail."""
-    from . import triage_gh as tgh
     r = tgh.read(["api", f"repos/{repo}/issues/{n}"], repo=repo, ctx=ctx)
     if not r.ok:
         raise Fail(f"GitHub couldn't read issue #{n}: " + (r.err or r.why or "no answer")[:200])
@@ -119,7 +118,6 @@ def issue_now(repo, n, ctx):
 
 def events_of(repo, n, ctx):
     """The issue's events, every page, oldest first. -> list, or Fail."""
-    from . import triage_gh as tgh
     r = tgh.read(["api", f"repos/{repo}/issues/{n}/events?per_page=100", "--paginate"], repo=repo, ctx=ctx)
     if not r.ok:
         raise Fail(f"GitHub couldn't read issue #{n}'s events: " + (r.err or r.why or "no answer")[:200])
@@ -167,7 +165,6 @@ def start_answer(repo, n, title, body):
 
 def comments_before(repo, n, until, ctx):
     """The owner's comments on the issue made before `until` (an ISO time), oldest first: [text]."""
-    from . import triage_gh as tgh
     r = tgh.read(["api", f"repos/{repo}/issues/{n}/comments?per_page=100", "--paginate"], repo=repo, ctx=ctx)
     if not r.ok:
         raise Fail(f"GitHub couldn't read issue #{n}'s comments: " + (r.err or r.why or "no answer")[:200])
@@ -179,7 +176,6 @@ def comments_before(repo, n, until, ctx):
 def main_red(repo, ctx):
     """Whether the default branch's required checks are red at its tip: (red, why). The rules read from GitHub (its
     rulesets); none required: every check at the tip counts. Unreadable: Fail (nothing starts)."""
-    from . import triage_gh as tgh
     r = tgh.read(["api", f"repos/{repo}"], repo=repo, ctx=ctx)
     rows = _json(r) if r.ok else None
     base = (rows[0] if rows else {}).get("default_branch") if rows and isinstance(rows[0], dict) else None
@@ -221,7 +217,6 @@ def main_red(repo, ctx):
 
 def signed_in(repo, ctx):
     """The GitHub account Triage writes as (its `ready` edits are this one's), lower case; unreadable: Fail."""
-    from . import triage_gh as tgh
     r = tgh.read(["api", "user", "--jq", ".login"], repo=repo, ctx=ctx)
     login = (r.out or "").strip()
     if not r.ok or not re.fullmatch(r"[A-Za-z0-9-]+", login):
@@ -502,7 +497,6 @@ def start(folder, ref, space):
 
 def edit_labels(repo, n, add, remove, ctx, folder=None):
     """One label edit, from Triage's list only."""
-    from . import triage_gh as tgh
     allowed = set(tri.FLOW)
     assert set(add) <= allowed and set(remove) <= allowed
     if not add and not remove:
@@ -1012,7 +1006,6 @@ def due_reasons(folder, repo, r, d, ctx):
 
 def ready_rows(repo, r, ctx):
     """The open issues labelled `ready`: one conditional read (a 304 costs nothing). -> list, or Fail."""
-    from . import triage_gh as tgh
     q = f"repos/{repo}/issues?labels=ready&state=open&per_page=100"
     tag = (r.get("etag") or {}).get("ready")
     args = ["api", "-i", q] + (["-H", f"If-None-Match: {tag}"] if tag else [])
