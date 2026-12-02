@@ -29,6 +29,9 @@ from .base import Fail, git, now, rest_record, run
 from . import review_log
 from .ask_closed import notice
 from .wait_words import wait_line  # #584: the one wait, in the same words everywhere
+from .store import open_store
+from .output import say, view
+from .settings import review_limits
 
 ENABLED = True
 CONTEXT_MAX = 20000
@@ -210,22 +213,22 @@ def records(t):
 
 def passed_for(s, t, wt, head, carried=None):
     """A round of this run (the final check's too) whose verdict isn't must fix speaks for head: on it, on a commit
-    Herdr's own restack made it from (moved_reviewed), or one that carries over to it (carried: commands.carried_over).
+    Herdr's own restack made it from (moved_reviewed), or one that carries over to it (carried: review_ledger.carried_over).
     One answer for reviewed and ready, so neither asks for a round the other refuses (#5). A must-fix the deciding side
     moved to a follow-up on head (#558, review_decide) passes too."""
-    from . import commands as c
+    from . import review_ledger
     from .review_decide import covers
     if covers(s, t, wt, head, carried):
         return True
     # a final check passes only on its own clear verdict (none given is no pass: the person reads it); dmalis/shepherdr#730:
     # a round with a reviewer skipped on the person's word is no pass either (ready takes it only by their word: refusal)
-    heads = {r.get("head") for r in c.rounds_this_run(t) if r.get("head") and r.get("verdict") != "must_fix"
+    heads = {r.get("head") for r in review_ledger.rounds_this_run(t) if r.get("head") and r.get("verdict") != "must_fix"
              and not (r.get("final") and r.get("verdict") != "clear") and not r.get("waived")}
     if not heads or not head:
         return False
-    if head in heads or head in c.moved_reviewed(t, heads):
+    if head in heads or head in review_ledger.moved_reviewed(t, heads):
         return True
-    return bool(wt) and os.path.isdir(wt) and bool((carried or c.carried_over)(s, t, wt, heads, head))
+    return bool(wt) and os.path.isdir(wt) and bool((carried or review_ledger.carried_over)(s, t, wt, heads, head))
 
 
 def finals(t):
@@ -280,7 +283,7 @@ def last_round(t, wt, sha, final=False):
 def earlier_rounds(t, sha):
     """This run's recorded rounds before the one starting on sha (#578), oldest first: every one but a round on sha
     that passed (a must-fix on sha is the dispute its worker answers)."""
-    from .commands import rounds_this_run
+    from .review_ledger import rounds_this_run
     return [r for r in rounds_this_run(t) if r.get("head") and (r["head"] != sha or r.get("verdict") == "must_fix")]
 
 
@@ -769,11 +772,11 @@ def cmd_reviewed(args):
         # feedback c9ffcc8272: a design round before building, beside the code rounds and none of them
         from . import review_design
         return review_design.cmd(args)
-    from . import commands as c  # its open_store, view and say, as the commands use them (and tests stand in for)
+    from . import hand_in
     from .launch import own_path
-    from .commands import (STATUSES, newer_words, rounds_this_run, rounds_used, work_tree,
-                           work_words)
-    with c.open_store(args) as s:
+    from .agents import STATUSES
+    from .review_ledger import newer_words, rounds_this_run, rounds_used, work_tree, work_words
+    with open_store(args) as s:
         t = s.find(args.id)
         if not on(t):
             return False
@@ -781,11 +784,11 @@ def cmd_reviewed(args):
             raise Fail(f"{s.name(t)} isn't being worked on ({STATUSES.get(t['state'], t['state'])}).")
         ht, ref, folder = own_path(), s.ref(t), shlex.quote(s.loc["folder"])
         again = f"`{ht} reviewed {ref} --folder {folder}`"
-        review, rounds = c.review_limits(s, t)
+        review, rounds = review_limits(s, t)
         if not review:
             raise Fail(f"Review is off for {s.name(t)}: there is no round to record.")
         if getattr(args, "pr_body", None) is not None:
-            c.pr_words(t, argparse.Namespace(pr_title=None, pr_body=args.pr_body))   # #543: the description it checks
+            hand_in.pr_words(t, argparse.Namespace(pr_title=None, pr_body=args.pr_body))   # #543: the description it checks
             s.dirty = True
         if getattr(args, "commit", None):
             raise Fail(f"Herdr records each round on the commit it started your reviewer on, so --commit isn't needed: run "
@@ -826,7 +829,7 @@ def cmd_reviewed(args):
                            f"{wait_line(row.get('name'), ht)}, then run {again}. --without is only for after "
                            "a reviewer its provider refused.")
             text = hand_in(s, t, head, args.without, out)
-            v = c.view(s, t)
+            v = view(s, t)
         elif rnd or row:
             slots_said = None
             if rnd:
@@ -929,7 +932,7 @@ def cmd_reviewed(args):
                         f"{WHY.get(why, why)}. It is no review round. Run {again} to start it once more; if that one fails "
                         "too, ask the person with your question tool, saying what failed.")
                 out.update(failed=why)
-            v = c.view(s, t)
+            v = view(s, t)
         else:
             if git(where, "status", "--porcelain", "--untracked-files=no")[1]:
                 raise Fail(f"{where} has uncommitted changes: commit them first, so your reviewer reviews a commit "
@@ -1045,10 +1048,10 @@ def cmd_reviewed(args):
                                 f"not recorded yet). Wait for it with {wait_line(row['name'], ht)}, then run {again} "
                                 "again: Herdr records its own findings.")
                         out.update(started=row["name"], launch=row["id"], head=head, **({"final": True} if final else {}))
-            v = c.view(s, t)
+            v = view(s, t)
         from .review_without import refresh
         refresh(s, t)   # dmalis/shepherdr#730: a card's details say each reviewer's outcome now, an open round's too
-    c.say(args, {**v, **out}, text)
+    say(args, {**v, **out}, text)
     return True
 
 
@@ -1107,16 +1110,16 @@ def cmd_review_retry(args):
     from .vision_hold import by_person
     if not by_person(args):
         raise Fail(RETRY_AGENT)
-    from . import commands as c, review_slots
+    from . import review_slots
     from .launch import own_path
     agent = review_slots.agent_of(args.reviewer) if getattr(args, "reviewer", None) else None
-    with c.open_store(args, write=False) as s:
+    with open_store(args, write=False) as s:
         t = s.find(args.id)
         several = review_slots.several(t)
         ref, name = s.ref(t), s.name(t)
     if several and not agent:
         raise Fail(f"{name} has several reviewers: say which one to try again with --reviewer <cli>. Nothing was started.")
-    with c.open_store(args, write=False) as s:
+    with open_store(args, write=False) as s:
         t = s.find(args.id)
         if not retryable(t, agent if several else None):
             raise Fail(f"{name}: {review_slots.cli(agent) if agent else 'its reviewer'} isn't waiting for your word (as "
@@ -1130,7 +1133,7 @@ def cmd_review_retry(args):
     with contextlib.redirect_stdout(buf):   # its own answer is the worker's; the person gets this command's
         if not cmd_reviewed(ns):
             raise Fail(f"{name}'s reviewer isn't started by Herdr, so there is nothing to try again here.")
-    with c.open_store(args, write=False) as s:
+    with open_store(args, write=False) as s:
         t = s.find(args.id)
         names = [x.get("name") for x in launches(t) if x.get("go_ahead") == RETRY_WORDS and (x.get("at") or 0) >= since
                  and x.get("state") == "running"]
@@ -1146,15 +1149,15 @@ def cmd_review_retry(args):
             f"{review_slots.cli(agent) if agent else 'your reviewer'} again ({', '.join(names)}). Wait for it with "
             + ", then ".join(wait_line(n, ht) for n in names)
             + f", then run `{ht} reviewed {ref} --folder {folder}` to record it.")
-    with c.open_store(args) as s:
+    with open_store(args) as s:
         t = s.find(args.id)
         t.setdefault("review_retries", []).append({"at": now(), "by": "person", "agent": agent, "started": names})
         del t["review_retries"][:-10]
         s.dirty = True
     told, how = tell(args, note, agent)
-    with c.open_store(args, write=False) as s:
-        v = c.view(s, s.find(args.id))
-    c.say(args, {**v, "started": names, "by": "person", "told": told if how == "sent" else None,
+    with open_store(args, write=False) as s:
+        v = view(s, s.find(args.id))
+    say(args, {**v, "started": names, "by": "person", "told": told if how == "sent" else None,
                  **({"held": how} if how != "sent" else {})},
           f"{name}: started {', '.join(names)} again on your word; "
           + (f"told {told}." if how == "sent" else f"answered its question {how[7:]}: its worker gets it with that "
@@ -1183,8 +1186,8 @@ def tell(args, note, agent=None):
     or "none" (no worker runs, or hc refused it)."""
     import contextlib
     import io
-    from . import commands as c
-    with c.open_store(args, write=False) as s:
+    from . import agent_state
+    with open_store(args, write=False) as s:
         wid = retry_question(s.find(args.id), agent)
     if wid:
         from .asks import cmd_answer
@@ -1202,9 +1205,9 @@ def tell(args, note, agent=None):
             except ValueError:
                 said = {}
             return said.get("to"), f"answer:{wid}"
-    with c.open_store(args) as s:
+    with open_store(args) as s:
         t = s.find(args.id)
-        live = c.workers(s, t)
+        live = agent_state.workers(s, t)
         if not live:
             return None, "none"
         from .news import NO_AGENT, hold, send_or_hold
@@ -1227,11 +1230,11 @@ def refusal(s, t, wt, base_refusal, carried):
     from .launch import own_path
     ht, ref, folder = own_path(), s.ref(t), shlex.quote(s.loc["folder"])
     again = f"`{ht} reviewed {ref} --folder {folder}`"
-    from . import commands as c
-    review, rounds = c.review_limits(s, t)
+    from . import merge_gate, review_ledger
+    review, rounds = review_limits(s, t)
     if not review:
         return base_refusal(s, t, wt)   # Review off (the person's way out): no verdict holds ready, as Shepherdr's own
-    used = c.rounds_used(t)
+    used = review_ledger.rounds_used(t)
     # #5: Final check on, all rounds used: the last fix gets one more round before ready takes it
     fc = final_check(s, t)[0] and used >= rounds
     from . import landing, review_decide
@@ -1241,7 +1244,7 @@ def refusal(s, t, wt, base_refusal, carried):
     if t.get("review_gate") and head and wt and os.path.isdir(wt):
         for r in reversed(records(t)):
             # the same reviewed work at its new commit after Herdr's own rebase (stack.move) keeps its verdict
-            mine = {r.get("head")} | c.moved_reviewed(t, {r.get("head")})
+            mine = {r.get("head")} | review_ledger.moved_reviewed(t, {r.get("head")})
             if head in mine or carried(s, t, wt, {r.get("head")}, head):
                 if r.get("final") and r.get("verdict") != "must_fix" and r.get("verdict") != "clear":
                     t["review_out"] = now()   # #5: a final check with no verdict passes nothing: Needs you
@@ -1276,13 +1279,13 @@ def refusal(s, t, wt, base_refusal, carried):
         return None   # dmalis/shepherdr#730: the person said to go on without one reviewer: their word, its merge theirs
     why = base_refusal(s, t, wt)
     if not why and landing.new(t):
-        if t.get("start") and c.in_base(s, t):
+        if t.get("start") and merge_gate.in_base(s, t):
             return None
         # dmalis/shepherdr#730: the rounds are used and review isn't fully green: by When review isn't fully green;
         # with rounds left, only a ban-risk flag its Assistant decides (Ban risk: My Assistant decides)
         return landing.at_ready(s, t, head, carried, rounds_left=used < rounds)
     if not why:
-        if not (fc and t.get("review_gate") and head and wt and os.path.isdir(wt)) or (t.get("start") and c.in_base(s, t)):
+        if not (fc and t.get("review_gate") and head and wt and os.path.isdir(wt)) or (t.get("start") and merge_gate.in_base(s, t)):
             return None
         if passed_for(s, t, wt, head, carried):
             return None   # the last round (or the final check) passed on this very commit

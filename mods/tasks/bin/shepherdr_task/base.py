@@ -454,7 +454,7 @@ _hc_limit = []  # seconds each hc read may take while hc_bounded() is open (else
 
 class hc_bounded:
     """dmalis/shepherdr#591: each hc read in this block (hc_json) gives up after `seconds`, read as no answer: for a
-    caller that holds a lock all held delivery waits on (commands.cmd_stop)."""
+    caller that holds a lock all held delivery waits on (delivery.cmd_stop)."""
 
     def __init__(self, seconds):
         self.seconds = seconds

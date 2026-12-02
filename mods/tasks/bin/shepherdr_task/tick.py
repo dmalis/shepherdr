@@ -33,7 +33,9 @@ from . import checkwait
 from . import cutoff, issue_link, main_breaks, merge_guard, ready_again, wait_record
 from .browsers import browser_pass
 from .output import progress_clock, say
-from .commands import back_to_work, begin, Held, merge_failed, merge_now, merge_waits, MERGE_FAILED, restack, workers
+from .agent_state import back_to_work, workers
+from .start_gate import begin, Held
+from .merge_gate import merge_failed, merge_now, merge_waits, MERGE_FAILED, restack
 from . import stack
 from .news import news_pass
 from .ghnews import held_by_base, main_pass, pr_deliver, pr_news, PR_NEWS_EVERY, resting

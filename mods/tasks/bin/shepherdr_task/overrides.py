@@ -165,7 +165,7 @@ def check_edit(args):
     labels = caller_labels()
     if kind(labels) == "person":
         return {"by": "person", "how": "direct", "at": now()}
-    from .commands import open_store
+    from .store import open_store
     with open_store(args) as s:
         t = s.find(args.id)
         fields, t2 = trial(s, t, args)
@@ -419,9 +419,9 @@ def decision(s, t, wait=None):
         if review_records.final_check(s, t)[0] and final_left(t):
             raise Fail(f"{s.name(t)}'s Final check is still due: its worker has its last fix checked (reviewed) before "
                        "anything is decided. Nothing was added.")
-        from . import commands as c
+        from . import review_ledger
         wt = t.get("worktree")
-        why = review_records.refusal(s, t, wt, c.review_refusal, c.carried_over) if t.get("head") else None
+        why = review_records.refusal(s, t, wt, review_ledger.review_refusal, review_ledger.carried_over) if t.get("head") else None
         if not why:
             return None
         a = wait_record.open_ask(t)
@@ -481,14 +481,14 @@ def still_blocks(s, t):
     True (nothing to read it by)."""
     import copy
     from . import review_records
-    from . import commands as c
+    from . import review_ledger
     if not review_records.on(t):
         return True
     t2 = copy.deepcopy(t)
     t2["head"] = head_now(t)
     if not t2["head"]:
         return False
-    return bool(review_records.refusal(s, t2, t.get("worktree"), c.review_refusal, c.carried_over))
+    return bool(review_records.refusal(s, t2, t.get("worktree"), review_ledger.review_refusal, review_ledger.carried_over))
 
 
 def settle_stale(t, wid):
@@ -662,8 +662,8 @@ def cmd_override(args):
     """The developer confirms (--yes) or declines (--no) a request an agent made to change one of a task's guarded
     settings: Shepherdr's app runs it from the task's card. Refused from any herdr-core terminal."""
     from .feedback_page import in_agent_terminal
-    from .commands import open_store, view
-    from .output import say
+    from .store import open_store
+    from .output import say, view
     if in_agent_terminal():
         raise Fail("Only the person answers a task's settings request, on its card in Shepherdr's app. Nothing was changed.")
     if bool(args.yes) == bool(args.no):

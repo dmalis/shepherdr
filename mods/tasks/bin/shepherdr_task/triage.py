@@ -457,7 +457,7 @@ def publisher(d=None):
 
 def start_refusal(s, t):
     """Why a queued or scheduled run of Triage's schedule can't start now (its pause, the plugin), or None
-    (commands.begin): the check when a task is added holds again when it starts. A fix Triage started is checked again
+    (start_gate.begin): the check when a task is added holds again when it starts. A fix Triage started is checked again
     at its launch (triage_fix.launch_refusal: the pause, the owner's `ready`, an approved hash)."""
     if isinstance(t.get("triage_fix"), dict):
         from .triage_fix import launch_refusal
@@ -1231,7 +1231,7 @@ def titled(x):
 
 
 def section(head, items):
-    """One sentence: the chat's --told is one paragraph (commands.quiet_ready joins lines)."""
+    """One sentence: the chat's --told is one paragraph (hand_in.quiet_ready joins lines)."""
     if not items:
         return []
     more = len(items) - LIST_MAX
@@ -1306,7 +1306,7 @@ def digest_cmd(args):
     if not getattr(args, "task", None):
         return {"due": True, "text": text}, text
     import argparse
-    from .commands import quiet_ready
+    from .hand_in import quiet_ready
     quiet_ready(argparse.Namespace(id=args.task, folder=folder, told=text, nothing=False, json=False))
     with record() as rec:
         repo_rec(rec, repo)["digest"] = {"week": week, "at": now()}

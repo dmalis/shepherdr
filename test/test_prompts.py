@@ -120,7 +120,7 @@ class CatchUpBeforeReview(Words):
         """Pins the seams the words describe: ready keeps a round over a clean base merge or the same own changes
         (#741, #1178), and takes the final commit once all rounds are used (#1557). The sync's gate reads the last
         round's exact head, unchanged by this slice."""
-        from shepherdr_task import commands
+        from cmdspace import commands
         self.assertEqual(list(inspect.signature(commands.carried_over).parameters), ["s", "t", "wt", "reviewed", "head"])
         src = inspect.getsource(commands.carried_over)
         self.assertIn("base_merges_only(", src)
@@ -146,7 +146,7 @@ class WaitFor(Words):
 class CommandLinesParse(Words):
     def refusal(self):
         """ready's refusal for a worktree task with no round on its HEAD (commands.review_refusal)."""
-        from shepherdr_task import commands
+        from cmdspace import commands
         t = {**self.task(3, "C"), "review_gate": True, "reviews": [], "started": 0}
         t["head"] = self.git(t["worktree"], "rev-parse", "HEAD")
         self.patch(commands, "review_limits", lambda s, task: (True, 2))
@@ -396,7 +396,8 @@ class ResearchRound(Words):
 
     def setUp(self):
         Words.setUp(self)
-        from shepherdr_task import commands, proof
+        from shepherdr_task import proof
+        from cmdspace import commands
         self.commands = commands
         self.arts = [{"id": "report-1a2b", "title": "Which search index to use", "version": 3, "task": "SHEP-9", "at": 5,
                       "files": ["index.html"]}]

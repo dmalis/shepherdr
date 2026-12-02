@@ -181,7 +181,8 @@ class KeptFromItsBrief(unittest.TestCase):
         `show` said today's setting while the worker's brief, label and GitHub news said its Assistant. dmalis/shepherdr#617
         changed the rule: the person's own change applies from the task's next decision, with no new brief, so
         routing, show and its card read one value; a Ready ask still works."""
-        from shepherdr_task import commands, launch
+        from shepherdr_task import launch
+        from cmdspace import commands
         self.settings_file({"repos": {self.folder: {"tasks": {"decides": "assistant"}}}})
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
             launch.closing_line(s, s.find(self.ref))   # its brief is written

@@ -1,7 +1,7 @@
 """GitHub's request limit (dmalis/shepherdr#201): the account's hourly budget, shared by every task, agent and tool
 signed in to it (5000 REST calls an hour, and 5000 GraphQL points apart from it). Herdr's own reads slow down while
 little is left, and none goes out once GitHub said the limit was reached, until the hour resets; a refusal for the
-limit is never a task's failure (its merge waits for the reset, commands.merge_now()).
+limit is never a task's failure (its merge waits for the reset, merge_gate.merge_now()).
 
 What is left is read only from GitHub's documented answers: `gh api rate_limit` (which never counts against the limit)
 and the GraphQL rateLimit field of Herdr's own batched read (github.pr_views()). Kept per machine in the store."""

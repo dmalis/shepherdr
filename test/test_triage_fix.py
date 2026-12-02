@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from test_triage import REPO, Triaged  # noqa: E402  (Triaged has no tests of its own)
-import shepherdr_task.commands as commands  # noqa: E402
+from cmdspace import commands  # noqa: E402
 import shepherdr_task.store as store  # noqa: E402
 import shepherdr_task.triage as tri  # noqa: E402
 import shepherdr_task.triage_fix as tfix  # noqa: E402

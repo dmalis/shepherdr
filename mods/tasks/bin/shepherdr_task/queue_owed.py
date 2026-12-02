@@ -69,7 +69,7 @@ def take_over(s, task, number, repo):
 
 
 def still_owed(task, s=None):
-    """The words a wait for GitHub's request limit (commands.merge_now) keeps when the task's pull request still owes
+    """The words a wait for GitHub's request limit (merge_gate.merge_now) keeps when the task's pull request still owes
     its earlier entry out, by this task or another of the store (s: the guard takes that over once it is asked): ""
     when nothing is owed for it."""
     pr = task.get("pr") or {}

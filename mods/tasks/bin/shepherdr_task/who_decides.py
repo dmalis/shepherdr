@@ -133,7 +133,7 @@ def ask_from_ready(s, t):
     was = (t.get("brief_decides") or {}).get("was") if isinstance(t.get("brief_decides"), dict) else None
     if t.get("state") != "ready" or "assistant" not in (decides(s, t)[0], was):
         return False
-    from .commands import back_to_work
+    from .agent_state import back_to_work
     return back_to_work(s, t, "its agent asked its Assistant")
 
 

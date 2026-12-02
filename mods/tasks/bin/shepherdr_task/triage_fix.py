@@ -14,13 +14,13 @@ issue).
   two runs can't start the same issue. Checked under it: Triage not stopped (plugin, level, pause), `ready` still on
   the issue read fresh, main's required checks not red, no other open fix of the repo, fewer than fixes a day added
   today (counted at creation), no task already linked to the issue, and no task here stopped by a usage limit.
-- **At launch** (commands.begin, queued and recovered starts included): the pause, the plugin, the owner's `labeled`
+- **At launch** (start_gate.begin, queued and recovered starts included): the pause, the plugin, the owner's `labeled`
   event and an approved hash are checked again; a launch they refuse removes the task (a removed `ready` cancels a
   queued start; a changed text asks again). Started, `ready` becomes `fixing` in one edit.
 - **Blocked, never retried:** a linked fix that is stopped (by the person, an error or a usage limit), idle over 24
   hours, done without merging, or whose merge failed or conflicts gets `merge=ask` and the issue `blocked`. Nothing
   hands it back to a worker or starts it again; a usage limit also pauses the schedule.
-- **At the merge call** (commands._merge_now, every merge path): a paused Triage holds the merge (it waits under Ready
+- **At the merge call** (merge_gate._merge_now, every merge path): a paused Triage holds the merge (it waits under Ready
   and merges on Resume); `merge=ask` merges only on the person's Accept, at the commit they accepted.
 
 Every GitHub call goes through triage_gh (the privacy check, the budget gate, the pace)."""
@@ -434,7 +434,7 @@ _adding = None
 
 
 def adding():
-    """The link the task being added now carries (commands.cmd_add, inside reserve's call)."""
+    """The link the task being added now carries (start_gate.cmd_add, inside reserve's call)."""
     return _adding
 
 
@@ -522,7 +522,7 @@ def to_fixing(repo, n, labels, ctx):
     return edit_labels(repo, n, ["fixing"], [l for l in ("ready", "decision", "blocked", "later") if l in labels], ctx)
 
 
-# ---- the launch check (commands.begin) -------------------------------------------------------
+# ---- the launch check (start_gate.begin) -------------------------------------------------------
 
 def launch_refusal(s, t):
     """Why a linked fix can't launch now, or None: Triage's pause and plugin, and, read fresh, the owner's `ready` and
@@ -639,7 +639,7 @@ def stale_why(t, at=None):
     return None
 
 
-# ---- the merge call (commands._merge_now) ----------------------------------------------------
+# ---- the merge call (merge_gate._merge_now) ----------------------------------------------------
 
 def merge_hold(s, t, v=None, accept=False):
     """What holds a linked fix's merge now, or None: Triage paused (or off), then `merge=ask`, which merges only on the
@@ -777,7 +777,7 @@ NO_PR = ("A Triage fix merges only through its pull request, and this one has no
 
 
 def mode_refusal(s, t):
-    """commands.begin, once its folder mode is known: a fix Triage starts works in its own worktree and merges by pull
+    """start_gate.begin, once its folder mode is known: a fix Triage starts works in its own worktree and merges by pull
     request, where the pause and Accept hold it. Not so here: refused, and the reservation taken away."""
     if linked(t) and t.get("mode") != "worktree":
         forget(s, t)
@@ -800,7 +800,7 @@ def keep_pr(repo, n, t):
 
 
 def merge_failed(s, t, why):
-    """commands.merge_failed for a linked fix: blocked, never handed back to its agent. -> whether it was one."""
+    """merge_gate.merge_failed for a linked fix: blocked, never handed back to its agent. -> whether it was one."""
     return block(s, t, f"its merge failed: {why}") if linked(t) else False
 
 

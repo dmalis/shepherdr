@@ -81,7 +81,7 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
     def setUp(self):
         test_shepherdr_task.Scheduled.setUp(self)
         import shepherdr_task.asks as asks
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         import shepherdr_task.news as news
         from shepherdr_task import overrides, review_decide
         self.asks, self.commands, self.news = asks, commands, news
@@ -972,7 +972,8 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         lock reentrant within a process (Stop holds it across its interrupt and save), and every wait record that
         replaces another building its `prev` in one place (wait_record.prev_of)."""
         import inspect
-        from shepherdr_task import commands, durable, news, store, wait_record
+        from shepherdr_task import durable, news, store, wait_record
+        from cmdspace import commands
         # the write moved with dmalis/shepherdr#599: save() commits, commit() hands the whole list to durable.replace,
         # which renames a temp file over it
         self.assertIn("receipt = self.commit()", inspect.getsource(store.Store.save))
@@ -992,7 +993,8 @@ class AnAnswerReachesTheWorkerFirst(unittest.TestCase):
         """dmalis/shepherdr#580 relies on: the wait's words naming the one-command forms, review-more's round in one
         place (commands.add_round), and the held list's one message per agent and kind."""
         import inspect
-        from shepherdr_task import commands, news, review_decide
+        from shepherdr_task import news, review_decide
+        from cmdspace import commands
         src = inspect.getsource(review_decide.wait)
         for form in ("--review-more", "--final-check off", "--follow-up"):
             self.assertIn(form, src)

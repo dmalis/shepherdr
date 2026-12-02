@@ -2,7 +2,7 @@
 
 The brief said to review, then fetch and rebase before ready, so the commit the reviewer read and the one shipped
 differed (finding 2380c01641). Now a worktree task catches up with its base before its first round, and is told what
-ready does when the base moves again: today's rules, as `commands.review_refusal` and `carried_over` apply them (a
+ready does when the base moves again: today's rules, as `review_ledger.review_refusal` and `carried_over` apply them (a
 clean merge of the base onto a reviewed commit, or its own changes exactly as reviewed, keeps the round; changed own
 changes need a new round while rounds are left; once they are used, ready takes the final commit unreviewed). The
 sync's gate (`tools/sync/gate.py review_round`) still wants a round on its exact head: unchanged, and not said here.

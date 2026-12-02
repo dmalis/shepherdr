@@ -24,7 +24,7 @@ failed or missing reviewer again without their --go-ahead, and one they said to 
 A reviewer skipped on their word holds the merge for the person until it has judged the change itself (skipped()).
 
 The round (`t["review_round"]`, saved with every slot waiting before any reviewer starts, so a crash mid-start loses
-none) is recorded as one round (`t["reviews"]`, counted by commands.rounds_used) only once every slot passed, found a
+none) is recorded as one round (`t["reviews"]`, counted by review_ledger.rounds_used) only once every slot passed, found a
 must-fix or was waived, and at least one gave a verdict: so a missing slot never passes and never uses up a round. Its
 verdict is must fix when any slot's is; its risk line is risky when any slot's is or one gave none; a round with a
 skipped reviewer is marked `waived`. One reviewer (today's default) never comes here: it keeps review_records' own
@@ -238,14 +238,14 @@ def waived_on(s, t, wt, head, carried):
     round of this run that speaks for head (on it, Herdr's restack of it, or one that carries over to it) was decided
     without one reviewer and the others found nothing to fix. It is no pass (passed_for never counts it): ready takes it
     only by the person's word, its hand-in says so (note) and its merge waits for them (review_risk)."""
-    from . import commands as c
+    from . import review_ledger
     if not head:
         return False
-    for r in reversed(c.rounds_this_run(t)):
+    for r in reversed(review_ledger.rounds_this_run(t)):
         h = r.get("head")
         if not h:
             continue
-        if h == head or head in c.moved_reviewed(t, {h}) or (bool(wt) and os.path.isdir(wt) and carried(s, t, wt, {h}, head)):
+        if h == head or head in review_ledger.moved_reviewed(t, {h}) or (bool(wt) and os.path.isdir(wt) and carried(s, t, wt, {h}, head)):
             return bool(r.get("waived")) and r.get("verdict") == "clear"
     return False
 
@@ -254,7 +254,7 @@ def skipped(t):
     """The reviewers this run skipped on the person's word that haven't judged the change since ([agent]): while there
     is one, its merge waits for the person (review_risk.policy). One that judged since read on from the last commit it
     judged itself (judged_last), so it read all it had missed."""
-    from .commands import rounds_this_run
+    from .review_ledger import rounds_this_run
     recs = [r for r in rounds_this_run(t) if r.get("slots")]
     out = []
     for i, r in enumerate(recs):
@@ -679,7 +679,7 @@ def waive(s, t, rnd, words, head, picked=None):
     if any(x.get("state") in ("passed", "must_fix", "running", "starting", "waiting") for x in rnd["slots"]) or theirs(rnd):
         return None   # judged by another, one still at work, or one still the person's: the round goes on
     # no reviewer judged it: the hand-in goes without review, as the person said (review_without's record)
-    from .commands import rounds_this_run
+    from .review_ledger import rounds_this_run
     risky = next((r["risk"] for r in reversed(rounds_this_run(t)) if isinstance(r.get("risk"), dict)
                   and r["risk"].get("risky")), None)
     t["review_without"] = {"at": now(), "head": head, "words": words, "sha": rnd["sha"], "round": rnd["id"],
@@ -745,7 +745,7 @@ def status_words(s, t, rnd, again, ht, lead=None):
 def note(t):
     """The hand-in's line (card details, pull request): each reviewer's outcome on this run's newest round, open or
     recorded, when it had several; else None."""
-    from .commands import rounds_this_run
+    from .review_ledger import rounds_this_run
     rec = next((r for r in reversed(rounds_this_run(t)) if r.get("slots")), None)
     rnd = current(t)
     if rnd and (rnd.get("at") or 0) >= (t.get("started") or 0) and (not rec or (rnd.get("at") or 0) > (rec.get("at") or 0)):
@@ -784,7 +784,7 @@ def show_lines(t):
 # One reader of a task's review state this run, for everyone it is told to: each reviewer's newest outcome (an open
 # round's slots, else the newest recorded round's, plus the reviewers the person holds; with one reviewer, its newest
 # record or failed launch), in one vocabulary. "Passed" and "no findings" are only ever a recorded pass. The worker's
-# ask (asks.cmd_ask), the landing decision request (landing.request) and a hand-up card (commands.cmd_alert) read it.
+# ask (asks.cmd_ask), the landing decision request (landing.request) and a hand-up card (needs.cmd_alert) read it.
 
 # the words for each state, plain (OUTCOME's vocabulary, with "not signed in" told apart)
 WORDS = {"passed": "passed", "must_fix": "found what must be fixed", "failed": "ended without a verdict",
@@ -807,7 +807,7 @@ def _row(agent, state, why=None, exit_=None):
 
 def reviewers(t):
     """[{agent, state, why, exit?}]: each reviewer of this run's newest review, as recorded. [] before any."""
-    from .commands import rounds_this_run
+    from .review_ledger import rounds_this_run
     since = t.get("started") or 0
     recs = [r for r in rounds_this_run(t) if isinstance(r, dict)]
     out = []

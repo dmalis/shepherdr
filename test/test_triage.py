@@ -23,7 +23,7 @@ from unittest import mock
 from test_feedback_found import BIN, ROOT, TASK, World, fb  # noqa: E402  (World has no tests of its own)
 import shepherdr_task.automations as autos  # noqa: E402
 import shepherdr_task.cli as cli  # noqa: E402
-import shepherdr_task.commands as commands  # noqa: E402
+from cmdspace import commands  # noqa: E402
 import shepherdr_task.github as github  # noqa: E402
 import shepherdr_task.launch as launch  # noqa: E402
 import shepherdr_task.schedule_gate as gate  # noqa: E402

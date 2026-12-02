@@ -143,7 +143,7 @@ def sent_to(text, address, via=None):
     """Herdr sends or holds text for the agent at address: each notice of it the record has, and no agent yet, is for
     that agent (the first send is Herdr's own: a copy someone makes of a notice comes after it reached its agent). via:
     Herdr moves a held message on to address from the one it was held for (a stopped task's next agent starts with what
-    was kept for it, commands.start_again; a notice held behind a wait goes to the task's new worker, answer_first.rehome):
+    was kept for it, start_gate.start_again; a notice held behind a wait goes to the task's new worker, answer_first.rehome):
     only its notices that were for via are for address too, never a copy held there."""
     rec, got = _record(), ids(text)
 

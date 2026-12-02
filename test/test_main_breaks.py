@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
 from shepherdr_task import agents, github, landing, main_breaks, merge_guard, settings as settings_mod  # noqa: E402
-import shepherdr_task.commands as commands  # noqa: E402
+from cmdspace import commands  # noqa: E402
 import test_shepherdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
 
 MIN = 60_000

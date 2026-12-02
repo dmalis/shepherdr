@@ -12,7 +12,9 @@ import test_shepherdr_task as H
 
 sys.path.insert(0, H.BIN)
 
-from shepherdr_task import commands, hand_up  # noqa: E402
+from shepherdr_task import hand_up  # noqa: E402
+
+from cmdspace import commands  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
 
 

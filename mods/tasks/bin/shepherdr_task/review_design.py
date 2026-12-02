@@ -20,6 +20,8 @@ import shlex
 
 from .base import Fail, git
 from .wait_words import wait_line  # #584: the one wait, in the same words everywhere
+from .store import open_store
+from .output import say, view
 
 DESIGN_MAX = 60000   # characters of a design its reviewer is given
 ROUNDS = 3           # design rounds a task may have
@@ -92,11 +94,10 @@ def copy_of(t, text, h, path):
 
 def cmd(args):
     """`reviewed <task> --design <file>`: starts the design reviewer, says it is still at work, or records its answer."""
-    from . import commands as c
     from . import review_records as rr
-    from .commands import STATUSES
+    from .agents import STATUSES
     from .launch import own_path
-    with c.open_store(args) as s:
+    with open_store(args) as s:
         t = s.find(args.id)
         if not rr.on(t):
             raise Fail(f"--design is only for a task whose brief says Herdr starts its reviewer (a worktree task with "
@@ -181,6 +182,6 @@ def cmd(args):
                         f"uses none of your review rounds; not recorded yet). Wait for it with {wait_line(row['name'], ht)}, "
                         f"then run {again} again: Herdr records its own findings and verdict.")
                 out.update(started=row["name"], launch=row["id"], head=head)
-        v = c.view(s, t)
-    c.say(args, {**v, **out}, text)
+        v = view(s, t)
+    say(args, {**v, **out}, text)
     return True

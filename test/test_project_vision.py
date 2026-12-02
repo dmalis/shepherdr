@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 
 from shepherdr_task import vision  # noqa: E402
 from shepherdr_task.base import Fail  # noqa: E402
-from shepherdr_task import commands as _commands  # noqa: E402
+from cmdspace import commands as _commands  # noqa: E402
 REAL_FINALIZE = _commands.finalize  # Ready patches it; one test runs the real one
 import test_shepherdr_task  # noqa: E402  (its class reused below, never imported by name: it would run here too)
 
@@ -450,7 +450,7 @@ class Ready(Base):
 
     def handed_back(self):
         """Handed back after a merge conflict or a failing check: Working again, with a fix committed."""
-        from shepherdr_task.commands import back_to_work
+        from cmdspace import commands as _c; back_to_work = _c.back_to_work
         self.task["state"] = "ready"   # what finalize() leaves; the fake here keeps it as it was
         self.assertTrue(back_to_work(self.store, self.task, "its branch conflicts with main", "Fixing: a conflict"))
         self.assertEqual(self.task["state"], "running")

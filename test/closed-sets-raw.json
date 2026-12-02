@@ -119,6 +119,9 @@
   "unstick: t.get(\"state\") not in (\"running\", \"ready\")": 1,
   "watch: t.get(\"state\") != \"done\"": 1
  },
+ "mods/tasks/bin/shepherdr_task/agent_state.py": {
+  "back_to_work: t[\"state\"] != \"ready\"": 1
+ },
  "mods/tasks/bin/shepherdr_task/agents.py": {
   "_bg_scan: item.get(\"status\") in (\"completed\", \"failed\", \"declined\")": 2,
   "ask_reason: d.get(\"type\") in (\"assistant\", \"user\")": 1,
@@ -250,45 +253,13 @@
   "main: verb == \"ask\"": 1,
   "main: verb in (\"ask\", \"answer\")": 2
  },
- "mods/tasks/bin/shepherdr_task/commands.py": {
-  "add_round: t[\"state\"] == \"done\"": 1,
-  "back_to_work: t[\"state\"] != \"ready\"": 1,
-  "cmd_accept: t[\"state\"] != \"ready\"": 2,
-  "cmd_add: x[\"by\"] != \"task\"": 1,
-  "cmd_archive: status_word(k) == \"working\"": 1,
-  "cmd_list: t[\"state\"] in (\"running\", \"ready\")": 1,
-  "cmd_list: v[\"state\"] != \"done\"": 1,
-  "cmd_list: v[\"state\"] == \"done\"": 1,
-  "cmd_merge: t[\"state\"] == \"ready\"": 2,
-  "cmd_ready: t[\"state\"] == \"done\"": 1,
-  "cmd_ready: t[\"state\"] == \"ready\"": 1,
-  "cmd_reply: was == \"done\"": 4,
-  "cmd_resume: t[\"state\"] == \"done\"": 2,
-  "cmd_review: t[\"state\"] == \"ready\"": 1,
-  "cmd_review_more: behind == \"answer\"": 1,
-  "cmd_review_more: r == \"held\"": 1,
-  "cmd_reviewed: t[\"state\"] not in (\"running\", \"ready\")": 1,
-  "cmd_rm: t[\"state\"] in (\"running\", \"ready\")": 1,
-  "cmd_start: t[\"state\"] == \"done\"": 1,
-  "cmd_state: state != \"done\"": 1,
-  "cmd_state: state == \"done\"": 4,
-  "cmd_state: t[\"state\"] == \"done\"": 1,
-  "cmd_status.put: t[\"state\"] not in (\"running\", \"ready\")": 1,
-  "cmd_stop: t[\"state\"] not in (\"running\", \"ready\")": 1,
-  "cmd_switch: ((old or {}).get(\"status\") or {}).get(\"state\") in (\"working\", \"blocked\")": 1,
-  "cmd_switch: t[\"state\"] == \"done\"": 1,
-  "cmd_switch: t[\"state\"] in (\"todo\", \"scheduled\", \"queued\", \"done\")": 1,
-  "merge_rebased: t[\"state\"] == \"done\"": 1,
-  "move_into: k not in (\"id\", \"mode\", \"after\", \"after_ext\", \"base\", \"base_set\", \"base_by\", \"branch\", \"branch_set\", \"pr\", \"agents\", \"created\", \"title\", \"prompt\")": 1,
-  "quiet_ready: t[\"state\"] == \"done\"": 1,
-  "remove_deleted_worktree: o.get(\"state\") != \"done\"": 1,
-  "restack: t[\"state\"] == \"ready\"": 1,
-  "set_base: t[\"state\"] == \"done\"": 1,
-  "take_pr: o.get(\"state\") != \"done\"": 1,
-  "withdraw_fix: (t.get(\"progress\") or {}).get(\"by\") == \"shepherdr\"": 1
- },
  "mods/tasks/bin/shepherdr_task/daily_note.py": {
   "hold_line: t.get(\"state\") == \"done\"": 1
+ },
+ "mods/tasks/bin/shepherdr_task/delivery.py": {
+  "cmd_reply: was == \"done\"": 4,
+  "cmd_stop: t[\"state\"] not in (\"running\", \"ready\")": 1,
+  "withdraw_fix: (t.get(\"progress\") or {}).get(\"by\") == \"shepherdr\"": 1
  },
  "mods/tasks/bin/shepherdr_task/feedback.py": {
   "cmd_feedback: p.get(\"decision\") not in (\"declined\", \"following\")": 1,
@@ -363,6 +334,11 @@
   "tidy_due: t.get(\"state\") == \"done\"": 1,
   "unpublished: o.get(\"state\") != \"done\"": 1,
   "unpublished_words: o.get(\"state\") != \"done\"": 1
+ },
+ "mods/tasks/bin/shepherdr_task/hand_in.py": {
+  "cmd_ready: t[\"state\"] == \"done\"": 1,
+  "cmd_ready: t[\"state\"] == \"ready\"": 1,
+  "quiet_ready: t[\"state\"] == \"done\"": 1
  },
  "mods/tasks/bin/shepherdr_task/held_there.py": {
   "cmd_receive: got == \"held\"": 1,
@@ -454,6 +430,17 @@
   "look: lk[\"state\"] in (\"green\", \"none\")": 1,
   "look: lk[\"state\"] not in (\"green\", \"none\")": 1,
   "words: st == \"unknown\"": 1
+ },
+ "mods/tasks/bin/shepherdr_task/merge_gate.py": {
+  "cmd_accept: t[\"state\"] != \"ready\"": 2,
+  "cmd_merge: t[\"state\"] == \"ready\"": 2,
+  "merge_rebased: t[\"state\"] == \"done\"": 1,
+  "restack: t[\"state\"] == \"ready\"": 1,
+  "set_base: t[\"state\"] == \"done\"": 1,
+  "take_pr: o.get(\"state\") != \"done\"": 1
+ },
+ "mods/tasks/bin/shepherdr_task/needs.py": {
+  "cmd_status.put: t[\"state\"] not in (\"running\", \"ready\")": 1
  },
  "mods/tasks/bin/shepherdr_task/news.py": {
   "accept_failed: aa.get(\"state\") == \"failed\"": 1,
@@ -559,6 +546,13 @@
   "cmd: last.get(\"state\") == \"failed\"": 1,
   "cmd: t[\"state\"] not in (\"running\", \"ready\")": 1
  },
+ "mods/tasks/bin/shepherdr_task/review_ledger.py": {
+  "add_round: t[\"state\"] == \"done\"": 1,
+  "cmd_review: t[\"state\"] == \"ready\"": 1,
+  "cmd_review_more: behind == \"answer\"": 1,
+  "cmd_review_more: r == \"held\"": 1,
+  "cmd_reviewed: t[\"state\"] not in (\"running\", \"ready\")": 1
+ },
  "mods/tasks/bin/shepherdr_task/review_log.py": {
   "first_answer: d.get(\"type\") == \"assistant\"": 3,
   "last_words: d.get(\"type\") == \"assistant\"": 1,
@@ -654,6 +648,15 @@
   "saved: (before[i] or {}).get(\"state\") != \"done\"": 1,
   "saved: t.get(\"state\") == \"done\"": 1
  },
+ "mods/tasks/bin/shepherdr_task/start_gate.py": {
+  "cmd_add: x[\"by\"] != \"task\"": 1,
+  "cmd_resume: t[\"state\"] == \"done\"": 2,
+  "cmd_start: t[\"state\"] == \"done\"": 1,
+  "cmd_switch: ((old or {}).get(\"status\") or {}).get(\"state\") in (\"working\", \"blocked\")": 1,
+  "cmd_switch: t[\"state\"] == \"done\"": 1,
+  "cmd_switch: t[\"state\"] in (\"todo\", \"scheduled\", \"queued\", \"done\")": 1,
+  "move_into: k not in (\"id\", \"mode\", \"after\", \"after_ext\", \"base\", \"base_set\", \"base_by\", \"branch\", \"branch_set\", \"pr\", \"agents\", \"created\", \"title\", \"prompt\")": 1
+ },
  "mods/tasks/bin/shepherdr_task/store.py": {
   "Store.take_progress: t.get(\"state\") in (\"running\", \"ready\")": 1
  },
@@ -667,6 +670,17 @@
   "let_go: t[\"state\"] == \"ready\"": 1,
   "look: state == \"pending\"": 1,
   "systemic_pass: tasks[i][\"state\"] in (\"ready\", \"running\")": 1
+ },
+ "mods/tasks/bin/shepherdr_task/task_records.py": {
+  "cmd_archive: status_word(k) == \"working\"": 1,
+  "cmd_list: t[\"state\"] in (\"running\", \"ready\")": 1,
+  "cmd_list: v[\"state\"] != \"done\"": 1,
+  "cmd_list: v[\"state\"] == \"done\"": 1,
+  "cmd_rm: t[\"state\"] in (\"running\", \"ready\")": 1,
+  "cmd_state: state != \"done\"": 1,
+  "cmd_state: state == \"done\"": 4,
+  "cmd_state: t[\"state\"] == \"done\"": 1,
+  "remove_deleted_worktree: o.get(\"state\") != \"done\"": 1
  },
  "mods/tasks/bin/shepherdr_task/task_tmp.py": {
   "_roots: os.path.basename(os.path.dirname(cache)) == \"shepherdr\"": 1,

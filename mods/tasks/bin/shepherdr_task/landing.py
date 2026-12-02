@@ -1,9 +1,9 @@
 """A handed-in task lands by the repo's switches, and waits only for what is the person's (dmalis/shepherdr#730, slice 2;
 docs/specs/last-mile.md, "Slice 2 as built").
 
-The one policy for whether a handed-in task's merge goes ahead: ready (commands.finalize, review_records.refusal),
+The one policy for whether a handed-in task's merge goes ahead: ready (hand_in.finalize, review_records.refusal),
 every merge Herdr asks GitHub for (merge_guard.pr_merge, which _merge_now, the tick and Accept all go through),
-Accept's caller guard (commands.cmd_accept) and the merge queue (tick.refuse_queue) all ask it. Its answer is one of:
+Accept's caller guard (merge_gate.cmd_accept) and the merge queue (tick.refuse_queue) all ask it. Its answer is one of:
 
 - **land**: Merge goes ahead as the repo says (on its own, after checks), with its landing record.
 - **a targeted fix**: once per run, the deciding Assistant may ask its worker for one fix; no review round runs for it.
@@ -38,6 +38,7 @@ import re
 import secrets
 
 from .base import Fail, git, now
+from .settings import review_limits
 
 V = 2
 
@@ -227,18 +228,18 @@ def parse(words):
 # ---- the review result at a commit ------------------------------------------------------------------------------
 
 def _speaks(s, t, wt, rec_head, head, carried):
-    from . import commands as c
+    from . import review_ledger
     if not rec_head or not head:
         return False
-    if rec_head == head or head in c.moved_reviewed(t, {rec_head}):
+    if rec_head == head or head in review_ledger.moved_reviewed(t, {rec_head}):
         return True
-    return bool(wt) and os.path.isdir(wt) and bool((carried or c.carried_over)(s, t, wt, {rec_head}, head))
+    return bool(wt) and os.path.isdir(wt) and bool((carried or review_ledger.carried_over)(s, t, wt, {rec_head}, head))
 
 
 def record_for(s, t, head, carried=None):
     """This run's newest review record that speaks for head (on it, Herdr's restack of it, or one carrying over), or
     None."""
-    from .commands import rounds_this_run
+    from .review_ledger import rounds_this_run
     wt = t.get("worktree")
     for r in reversed(rounds_this_run(t)):
         if r.get("head") and _speaks(s, t, wt, r["head"], head, carried):
@@ -250,8 +251,7 @@ def review_on(s, t):
     from . import review_records
     if not review_records.on(t):
         return False
-    from . import commands as c
-    return bool(c.review_limits(s, t)[0])
+    return bool(review_limits(s, t)[0])
 
 
 def result(s, t, head, carried=None):
@@ -277,7 +277,7 @@ NO_LINE = ("Waits for you to merge it: its reviewer gave no Ask me first line, w
 NO_VERDICT = ("Waits for you to merge it: you asked to see some changes first, and no reviewer verdict speaks for this "
               "commit")
 MERGE_ASK = "Waits for you to merge it: Merge is Ask me first"
-HELD = "Waits for your Accept: what you asked to see first holds a merge on its own"   # commands.merge_waits' word
+HELD = "Waits for your Accept: what you asked to see first holds a merge on its own"   # merge_gate.merge_waits' word
 MOVED = "Waits for your Accept: its pull request is at another commit than the one Shepherdr decided its landing for"
 TOLD = " It won't merge on its own: the person reads it and merges it from its card."
 
@@ -285,7 +285,7 @@ TOLD = " It won't merge on its own: the person reads it and merges it from its c
 def named_this_run(t):
     """Every Ask me first item a reviewer named in this run, on any commit: a later fix (reviewed or not) never clears
     one; only the person's Accept does (the run ends with it)."""
-    from .commands import rounds_this_run
+    from .review_ledger import rounds_this_run
     named = []
     for r in rounds_this_run(t):
         # each slot's own list too: a round whose other reviewer gave no line keeps None, and still holds what one named
@@ -361,7 +361,7 @@ def ban_flags(s, t):
 def ban_mark(s, t):
     """The newest review round this run whose reviewer flagged ban risk (its time), else None: a decision speaks only
     for the flags it was shown, so a round that flags it again asks again, product files the same or not."""
-    from .commands import rounds_this_run
+    from .review_ledger import rounds_this_run
     for r in reversed(rounds_this_run(t)):
         for got in [r.get("ask_first")] + [x.get("ask_first") for x in r.get("slots") or [] if isinstance(x, dict)]:
             if isinstance(got, list) and any(is_ban(s, t, x) for x in got):
@@ -377,7 +377,7 @@ def ban_covers(s, t, d):
 def ban_line(s, t):
     """The reviewer's own Ask me first line that flagged ban risk this run (the newest), as it wrote it, else one made
     of the items."""
-    from .commands import rounds_this_run
+    from .review_ledger import rounds_this_run
     for r in reversed(rounds_this_run(t)):
         for text in [r.get("text")] + [x.get("text") for x in r.get("slots") or [] if isinstance(x, dict)]:
             for line in reversed(str(text or "").splitlines()):
@@ -810,14 +810,14 @@ MODE_LEFT = {"decides": "if it isn't fully green then, its landing is yours to d
 def review_left(s, t):
     """news.typed_words: what review the task has left, from its own settings, so its Assistant never asks for a round
     or a final check it can't have. "" when it has no review gate. Reads no git."""
-    from . import commands as c
+    from . import review_ledger
     from . import review_records
     if not (t.get("review_gate") or review_records.on(t)):
         return ""
-    on, rounds = c.review_limits(s, t)
+    on, rounds = review_limits(s, t)
     if not on:
         return " · Review: off"
-    used = c.rounds_used(t)
+    used = review_ledger.rounds_used(t)
     left = max(rounds - used, 0)
     words = (f"all {rounds} round{'s' if rounds != 1 else ''} used" if not left else
              f"{left} of {rounds} round{'s' if rounds != 1 else ''} left")
@@ -835,24 +835,24 @@ def next_words(s, t, head=None, at_ready=False):
     """`status` and `ready`, before any check: the next step when it is a review round or a landing decision, in a
     line, or None. at_ready: said by ready itself, before its slower checks. Reads git, never GitHub; writes
     nothing."""
-    from . import commands as c
+    from . import merge_gate, review_ledger
     from . import review_records
     wt = t.get("worktree") if t.get("mode") == "worktree" else None
     if not (wt and os.path.isdir(wt) and t.get("review_gate")):
         return None
-    on, rounds = c.review_limits(s, t)
+    on, rounds = review_limits(s, t)
     if not on:
         return None
     if not head:
         ok, out, _ = git(wt, "rev-parse", "HEAD")
         head = out.strip() if ok else ""
-    if not head or (t.get("start") and c.in_base(s, t)):
+    if not head or (t.get("start") and merge_gate.in_base(s, t)):
         return None
-    used = c.rounds_used(t)
+    used = review_ledger.rounds_used(t)
     if used < rounds:
         if at_ready or review_records.running(t):   # ready: ready_first says a round due, in ready's own words
             return None   # its reviewer runs: reviewed's own wait says the rest
-        if c.review_refusal(s, {**t, "head": head}, wt):
+        if review_ledger.review_refusal(s, {**t, "head": head}, wt):
             return (f"Next: a review round for {head[:7]} ({rounds - used} of {rounds} left): run reviewed, not ready; "
                     "ready refuses it until then.")
         return None
@@ -883,21 +883,21 @@ def next_words(s, t, head=None, at_ready=False):
 def ready_first(s, t, wt, head):
     """cmd_ready, right after it reads HEAD and before its slower checks (fetch, GitHub): a review round still due on
     head refuses it at once, in the same words ready's own check would end with. -> the words, or None."""
-    from . import commands as c
+    from . import review_ledger
     from . import review_records
     from .review_slots import waived_on
     from .review_without import holds
     if not (review_records.on(t) and t.get("review_gate") and wt and os.path.isdir(wt) and head):
         return None
-    if holds(t) or waived_on(s, t, wt, head, c.carried_over) or review_records.running(t):
+    if holds(t) or waived_on(s, t, wt, head, review_ledger.carried_over) or review_records.running(t):
         return None
-    on, rounds = c.review_limits(s, t)
-    if not on or c.rounds_used(t) >= rounds:
+    on, rounds = review_limits(s, t)
+    if not on or review_ledger.rounds_used(t) >= rounds:
         return None
     from .review_decide import covers as decided
-    if decided(s, t, wt, head, c.carried_over):
+    if decided(s, t, wt, head, review_ledger.carried_over):
         return None
-    return review_records.refusal(s, t, wt, c.review_refusal, c.carried_over) if c.review_refusal(s, t, wt) else None
+    return review_records.refusal(s, t, wt, review_ledger.review_refusal, review_ledger.carried_over) if review_ledger.review_refusal(s, t, wt) else None
 
 
 def checks_read(t, head):
@@ -1015,7 +1015,7 @@ def answer(s, t, wid, how, words, by):
 # ---- ready's policy and the merge guard -------------------------------------------------------------------------
 
 def policy(s, t, merge):
-    """The merge policy ready goes by (commands.finalize): "ask" where Merge would merge on its own and a hold is the
+    """The merge policy ready goes by (hand_in.finalize): "ask" where Merge would merge on its own and a hold is the
     person's, or the task is On hold; else Merge's own. Keeps t["landing_held"] ({head, why}) while it holds,
     t["on_hold"] while it is On hold, and t["landing_checked"]: the commit it was decided for (merge_hold)."""
     if not new(t):
@@ -1090,7 +1090,7 @@ def merge_hold(s, t, head, accept=False):
         return HELD
     head = head or t.get("head")
     if accept or accepted(t, head):
-        # the person's Accept of this commit (kept by commands.cmd_accept as landing_accepted, so a merge that first
+        # the person's Accept of this commit (kept by merge_gate.cmd_accept as landing_accepted, so a merge that first
         # waits on its checks, the tick's retry, still merges what they accepted, and nothing else)
         t["landing_checked"] = head
         for k in ("landing_held", "on_hold"):
@@ -1102,7 +1102,7 @@ def merge_hold(s, t, head, accept=False):
         return HELD
     checked = t.get("landing_checked")
     if checked and head and head != checked:
-        from .commands import moved_reviewed
+        from .review_ledger import moved_reviewed
         if head not in moved_reviewed(t, {checked}):
             t.pop("auto_merge", None)
             t["waits_why"] = MOVED + "."
@@ -1134,7 +1134,7 @@ def proof_missing(s, t):
 
 
 def accepted(t, head):
-    """The person's Accept (commands.cmd_accept's landing_accepted) is of head and the base its pull request has now."""
+    """The person's Accept (merge_gate.cmd_accept's landing_accepted) is of head and the base its pull request has now."""
     a = t.get("landing_accepted")
     return bool(head) and isinstance(a, dict) and a.get("head") == head and a.get("base", "") == base_of(t)
 
@@ -1216,7 +1216,7 @@ AGENT = "Only the person's own Accept merges it: nothing accepted from an agent'
 
 def persons(s, t):
     """Why task t's merge waits for the person now, or None."""
-    from .commands import merge_policy
+    from .settings import merge_policy
     from . import review_risk
     why = (card_words(t) or review_risk.card_words(t) or (t.get("vision_held") or {}).get("why")
            or (__import__(__package__ + ".proof_hold", fromlist=["WHY"]).WHY if t.get("proof_held") else None)
@@ -1234,7 +1234,8 @@ def persons(s, t):
 def live(s, t):
     """The person's holds read now, not from ready's flags: a Merge before ready (or after a push since) meets the
     same holds ready would set. -> the words, or None."""
-    from .commands import branch_tip, merge_policy
+    from .merge_gate import branch_tip
+    from .settings import merge_policy
     if t.get("mode") == "worktree" and merge_policy(s, t) == "ask":
         return MERGE_ASK
     return current(s, t, branch_tip(s, t) if getattr(s, "loc", None) else t.get("head"))
@@ -1260,7 +1261,7 @@ def current(s, t, head):
 
 
 def refused(s, t, args):
-    """commands.cmd_accept, before anything is accepted: an agent's Accept of a task that waits for the person (any of
+    """merge_gate.cmd_accept, before anything is accepted: an agent's Accept of a task that waits for the person (any of
     the holds above, On hold, Merge = Ask me first) is refused. -> the words, or None."""
     from .vision_hold import by_person
     stale = held_moved(t, getattr(args, "on_hold", None))
@@ -1302,7 +1303,7 @@ CLOSE_AGENT = "Only the person closes a task that is On hold, from its card: not
 
 
 def close_refused(t, args):
-    """commands.cmd_state's done, before anything is closed: an On hold task is the person's to close (its card's Close
+    """task_records.cmd_state's done, before anything is closed: an On hold task is the person's to close (its card's Close
     it), never an agent's. -> the words, or None."""
     from .vision_hold import by_person
     if not on_hold_line(t) or t.get("state") != "ready" or by_person(args):
@@ -1323,14 +1324,14 @@ def queued_out(s, t, v=None):
         return None
     if not new(t):
         return proof_missing(s, t)
-    from .commands import merge_policy
+    from .settings import merge_policy
     return on_hold_line(t) or current(s, t, head) or (MERGE_ASK if merge_policy(s, t) == "ask" else None)
 
 
 # ---- the landing record -----------------------------------------------------------------------------------------
 
 REC_START, REC_END = "<!-- shepherdr:landing -->", "<!-- /shepherdr:landing -->"
-RECORD_WAITS = "Waits: its landing record couldn't be written"   # commands.merge_waits: a wait, never its worker's
+RECORD_WAITS = "Waits: its landing record couldn't be written"   # merge_gate.merge_waits: a wait, never its worker's
 REVIEW_WORDS = {"passed": "passed", "unreviewed_fix": "its last fix wasn't re-reviewed; checked by Shepherdr",
                 "merged_anyway": "merged anyway: review wasn't fully green", "off": "no review ran (Review off)"}
 
@@ -1420,7 +1421,7 @@ def end_wait(t, which):
 
 
 def merged_by(t, accept=False):
-    """Who merges: "person" (their own Accept or Merge, as commands.cmd_accept/cmd_merge told the caller apart:
+    """Who merges: "person" (their own Accept or Merge, as merge_gate.cmd_accept/cmd_merge told the caller apart:
     merge_by), "agent" (an agent's Merge or Accept where nothing was the person's), else "shepherdr" (on its own)."""
     who = t.get("merge_by")
     if who in ("person", "agent"):
@@ -1489,7 +1490,8 @@ def local_record(s, t, accept=False, exact=False):
     exact: Accept's fast-forward, which merges only the commit it was handed in at (or Herdr's restack of it)."""
     if not new(t):
         return
-    from .commands import branch_tip, moved_reviewed
+    from .merge_gate import branch_tip
+    from .review_ledger import moved_reviewed
     tip = branch_tip(s, t)
     head = t.get("head")
     if exact and head and tip and tip != head and tip not in moved_reviewed(t, {head}):

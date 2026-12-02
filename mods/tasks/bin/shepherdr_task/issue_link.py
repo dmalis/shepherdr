@@ -167,7 +167,7 @@ def after_unsaid(task, repo, gh, refused):
     its Part of #n lines, which that refused edit carried too, are read on GitHub (read only: an edit of its own now would
     leave the failed hand-in queued with them). Missing or unconfirmed, it goes the way a failed link goes: out of
     GitHub's merge queue, or owed, and the task list kept. -> (what ready raises, its original refusal first; whether
-    the link failed: commands.link_failed then)."""
+    the link failed: hand_in.link_failed then)."""
     pr = task.get("pr") or {}
     issues = issues_of(task, repo)
     if not issues or not pr.get("number"):

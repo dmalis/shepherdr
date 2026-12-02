@@ -28,7 +28,7 @@ from .launch import own_path
 from .archive import archive_pass
 from .output import say
 from .scheduler import ensure_scheduler, process_start, script_hash
-from .commands import begin, Held
+from .start_gate import begin, Held
 from .start_after import nap
 from .news import news_pass
 from .tick import end_done_pass, lost_logs_pass, memory_guard, stopped_pass, tick_store

@@ -376,7 +376,8 @@ class LimitWait(unittest.TestCase):
     """commands.merge_now: GitHub's request limit holds the merge; an old entry still owed out is said beside it."""
 
     def test_the_wait_keeps_the_old_entry_s_words(self):
-        from shepherdr_task import commands, ghbudget
+        from shepherdr_task import ghbudget
+        from cmdspace import commands
         t = {"pr": {"number": 3, "repo": REPO}}
         queue_owed.owe(t, 3, REPO)
 
@@ -396,7 +397,8 @@ class LimitWait(unittest.TestCase):
 
     def test_the_wait_says_what_another_task_owes_for_it(self):
         """The budget's preflight stops before the guard takes it over: the wait reads the whole store."""
-        from shepherdr_task import commands, ghbudget
+        from shepherdr_task import ghbudget
+        from cmdspace import commands
         a, b = {"pr": {"number": 5, "repo": REPO}}, {"pr": {"number": 3, "repo": REPO}}
         queue_owed.owe(a, 3, REPO)
 

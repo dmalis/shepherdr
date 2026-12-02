@@ -266,12 +266,12 @@ WAKE_MARK = "rw-"   # a review wake's held mark starts so (asks.held_back holds 
 
 
 def stop_hold(t):
-    """commands.cmd_stop, under the task list's lock."""
+    """delivery.cmd_stop, under the task list's lock."""
     t[STOP_HOLD] = now()
 
 
 def carried_on(t):
-    """Their reply to the task (commands.cmd_reply) or its resume (cmd_resume): True when a hold came off."""
+    """Their reply to the task (delivery.cmd_reply) or its resume (cmd_resume): True when a hold came off."""
     return t.pop(STOP_HOLD, None) is not None
 
 

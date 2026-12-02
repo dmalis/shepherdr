@@ -10,7 +10,7 @@ from .base import now
 from .agents import status_word
 from .github import _ASK, answer, BAD, collision, collision_words, gh
 from .launch import coordinator_in
-from .commands import workers
+from .agent_state import workers
 from .news import news_send
 
 

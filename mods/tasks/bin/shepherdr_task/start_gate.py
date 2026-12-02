@@ -1,0 +1,774 @@
+"""The Start gate: add, edit, start, resume and switch, and the one way an agent is begun again (start_again)."""
+
+import os
+import re
+
+from . import brief_rounds, sandbox, triage_fix, urgent
+from .agent_state import back_to_work
+from .agents import agent_running, clear_stopped, detail, live_agents, STATUSES
+from .archive import unarchive
+from .base import Fail, git, now, run, stop_note
+from .launch import (
+    brief, caller_space, default_branch, default_space, DETACHED, folder_for, handoff, launch, name_tabs, parent_for,
+    resume_argv, set_branch, setup_for, space_for_folder, tab_title, task_tabs,
+)
+from .merge_gate import moved_words, set_base, take_pr
+from .output import say, view
+from .queue_stall import go_past
+from .queues import after_texts, parse_after, queue_reason, set_after
+from .scheduler import ensure_scheduler
+from .sessions import refresh_sessions
+from .settings import (
+    agent_argv, agent_key, AGENTS, argv_compact, argv_for, bare, check_automatic_agent, compact_own, require_task_cli,
+    reviewer_pick, SET_BY, set_opts, set_task, task_settings, worker_argv, worktrees_on,
+)
+from .start_after import first_start, follow_move, moved_to, queue_at_add, wake
+from .store import bare_by_mistake, locate, open_store, Store
+from .task_records import NOT_STARTED
+from .when import when_from
+
+
+def cmd_add(args):
+    prompt = args.prompt or ""
+    if args.prompt_file:
+        with open(args.prompt_file) as f:
+            prompt = f.read()
+    at = scheduled_at(args)  # refused before anything is added
+    with open_store(args) as s:
+        from .channel import runs_here  # dmalis/shepherdr#848: a project runs on one channel only
+        no = runs_here(s.loc["folder"])
+        if no:
+            raise Fail(no)
+        repo = s.loc["kind"] == "repo"
+        wrong = None if repo else bare_by_mistake(s.loc["folder"])
+        if wrong:
+            raise Fail(wrong)
+        if args.worktree and not repo:
+            raise Fail("Worktrees need a git repo; this folder isn't one.")
+        # The person's setting wins: worktrees off for this repo means in the folder, --worktree or not.
+        mode = "here" if args.here or not worktrees_on(s) else "worktree"
+        t = s.new(args.title.strip(), prompt, mode)
+        if triage_fix.adding():
+            # dmalis/shepherdr#235: a fix Triage adds, linked in this same write (before its brief is read for settings)
+            t["triage_fix"] = dict(triage_fix.adding())
+        space = bare(args.space) if args.space else (space_for_folder(s.loc["folder"], caller_space()) or caller_space())
+        if space:
+            # the space it is for, from the start (3.2: a task not started yet shows there, and `edit --space` moves it)
+            t["space"] = bare(space)
+        set_opts(t, args, s, space)
+        from . import overrides   # dmalis/shepherdr#617: its Review, Merge... are the person's to set
+        asked = overrides.guard_new(s, t, args)
+        # dmalis/shepherdr#215, #617: a brief's words set no Review rounds now (its Settings lines win)
+        rounds = brief_rounds.apply(t, prompt)
+        set_base(s, t, args.base, space, new=True)
+        set_branch(s, t, getattr(args, "branch", None))
+        take_pr(s, t, getattr(args, "pr", None))
+        detached_refusal(s, t)
+        heads = brief_words(t, "This brief", (s.ref(t),))  # dmalis/shepherdr#306: its hand-in and shepherdr-task lines work as written
+        set_notes(t, args)
+        urgent.mark(s, t, getattr(args, "urgent", None))  # dmalis/shepherdr#119
+        after = after_texts(args.after)  # #386: a repeated --after keeps every one
+        if after:
+            set_after(s, t, *parse_after(s, after))
+        if at:
+            # Started later by the scheduler, with no caller to ask: its space is kept now.
+            schedule(s, t, at, {"space": space or default_space()})
+        elif after:
+            # dmalis/shepherdr#54: --after starts it by itself afterwards (start_after.py)
+            queue_at_add(s, t, space or default_space())
+        v = view(s, t)
+        waits = queue_reason(s, t) if t["state"] == "queued" else None
+        if t["state"] == "queued":
+            v.update(queued=True, **({"reason": waits} if waits else {}))
+        warn = shared_branch_warning(s, t)
+        if warn:
+            v["warning"] = warn
+        if heads:
+            v["brief_heads_up"] = heads
+        # SHEP-335: what it got from its repo's settings (or Everywhere's), so the Assistant knows the repo's, not its own
+        got = [x for x in task_settings(s, t) if x["by"] and x["by"] != "task" and x["label"] in ("Review", "Merge", "Proof", "Agent")]
+    if at or t["state"] == "queued":
+        ensure_scheduler_quietly()
+    if t["state"] == "queued" and not waits:
+        wake()  # nothing left to wait for: the scheduler's next round starts it now
+    said = "; ".join(f"{x['label']} {x['text'].split(':')[0]} ({SET_BY[x['by']]})" for x in got)
+    say(args, v, f"{s.name(t)} added (its key, for commands only: {s.ref(t)})" + (f": {v['why']}" if at else "")
+        + (f"\nIt is queued ({waits}) and starts by itself when it can: no start needed." if waits else
+           "\nIt is queued and starts by itself in a moment: no start needed." if t["state"] == "queued" else "")
+        + (f"\nIts settings: {said}." if said else "")
+        + (f"\nIts brief names {rounds} review round{'s' if rounds > 1 else ''}: its Review rounds are {rounds} "
+           "(--set review.rounds sets others)." if rounds else "")
+        + (f"\n{asked}" if asked else "")
+        + (f"\nHeads-up: {v['warning']}" if v.get("warning") else "")
+        + (f"\nHeads-up: {heads}" if heads else ""))
+
+
+def brief_words(t, what, own=()):
+    """dmalis/shepherdr#306: refused when its brief hands in another way than the task can; else a heads-up for the
+    shepherdr-task lines this one doesn't have ("" when none). Its own prompt, before a schedule run's rules (run_rules)."""
+    from .brief_check import RUN_RULES_START, refuse
+    brief = (t.get("prompt") or "").split(RUN_RULES_START)[0]
+    return refuse(brief, what, schedule=bool(t.get("automation")), worktree=t.get("mode") == "worktree",
+                  taken_pr=bool((t.get("pr") or {}).get("taken")), own=own)
+
+
+def edit_brief_words(args):
+    """dmalis/shepherdr#306: brief_words for the task as this edit would leave it, read before the edit moves,
+    restacks or saves anything (a refusal changes nothing). None when the edit leaves its brief and hand-in alone."""
+    pr = getattr(args, "pr", None)
+    if args.prompt is None and not args.prompt_file and not args.here and not args.worktree and pr is None:
+        return None
+    with open_store(args, write=False) as s:
+        t, own = dict(s.find(args.id)), (s.ref(s.find(args.id)),)
+    if args.prompt is not None:
+        t["prompt"] = args.prompt
+    elif args.prompt_file:
+        with open(args.prompt_file) as f:
+            t["prompt"] = f.read()
+    if args.here or args.worktree:
+        t["mode"] = "here" if args.here else "worktree"
+    if pr is not None:
+        t["pr"] = {"taken": True} if str(pr).strip().lstrip("#") else None
+    return brief_words(t, "This brief", own)
+
+
+def detached_refusal(s, t):
+    """#1533: a worktree task with no base of its own takes the folder's checked-out branch; on a detached commit
+    there is none to merge into (its pull request can't open), so it's refused at add."""
+    if t.get("mode") != "worktree" or t.get("base") or t.get("pr") or s.loc["kind"] != "repo":
+        return
+    if not git(s.loc["folder"], "symbolic-ref", "--quiet", "HEAD")[0]:
+        raise Fail(DETACHED.format(folder=s.loc["folder"]))
+
+
+def shared_branch_warning(s, t):
+    """#1443: a task added to work in the folder itself while the folder is on another branch than the repo's main line:
+    its reviews and ready check the folder's branch, so work it does on a branch of its own goes unseen. Said at add."""
+    if t.get("mode") == "worktree" or s.loc["kind"] != "repo":
+        return None
+    main = s.loc["folder"]
+    ok, here, _ = git(main, "symbolic-ref", "--quiet", "--short", "HEAD")
+    line_ = default_branch(main)
+    if not line_ or (ok and here == line_):
+        return None
+    on = here if ok else "a detached commit"
+    return (f"{main} is on {on}, not {line_}, and this task works in the folder itself, so its reviews and ready check "
+            f"{on}. For a branch of its own, add it with --worktree; if its agent makes its own branch, point the task at it "
+            f"once started: shepherdr-task edit {s.ref(t)} --branch <that branch>.")
+
+
+def scheduled_at(args):
+    """--at / --in as a moment (ms), or None when neither was given."""
+    at, within = getattr(args, "at", None), getattr(args, "in_", None)
+    if at is None and within is None:
+        return None
+    return when_from(at, within)
+
+
+def schedule(s, t, at, plan=None):
+    if t["state"] not in ("todo", "scheduled", "queued"):
+        raise Fail(f"{s.name(t)} has already started ({STATUSES.get(t['state'], t['state'])}); only a task not started yet can be scheduled.")
+    q = plan or t.get("queue") or {}
+    check_automatic_agent(q.get("argv") or worker_argv(s, t, q.get("space") or t.get("space")))
+    t["state"], t["scheduled_for"] = "scheduled", at
+    if plan is not None:
+        t["queue"] = plan
+    for k in ("queued_at", "held"):
+        t.pop(k, None)
+    s.dirty = True
+
+
+def unschedule(t):
+    """Back to To do, as if never scheduled (a task that isn't scheduled is left as it is)."""
+    if t["state"] != "scheduled":
+        return
+    t["state"] = "todo"
+    for k in ("scheduled_for", "queue", "queued_at", "held"):
+        t.pop(k, None)
+
+
+def ensure_scheduler_quietly():
+    try:
+        ensure_scheduler(quiet=True)
+    except Exception:
+        pass
+
+
+def set_notes(t, args):
+    """--start-notes / --finish-notes: this task's own, replacing its folder's ("" goes back to the folder's)."""
+    for which in ("start", "finish"):
+        v = getattr(args, f"{which}_notes", None)
+        if v is not None and v.strip():
+            t[f"{which}_notes"] = v.strip()
+        elif v is not None:
+            t.pop(f"{which}_notes", None)
+
+
+class Held(Fail):
+    """begin()'s `hold` said no right before its agent's launch: the task waits in the queue again, as it was."""
+
+
+def begin(s, t, argv, space, parent=None, hold=None, by=None, pressed=None):
+    """Starts the task's first agent. Returns its record. hold: for an automatic start, read right before the agent is
+    launched, after its folder and worktree are made (dmalis/shepherdr#754: a provider's stop logged meanwhile): words
+    put the task back in the queue, its plan kept, and raise Held with them. by, pressed: the person's own action that
+    releases a provider's stop for this launch (launch_gate); the gate reads the stop again after the brief too, and a
+    refusal there puts the task back the same way."""
+    from .triage import start_refusal
+    no = start_refusal(s, t)  # a queued run of Triage's schedule: its Pause and plugin hold when it starts (#235)
+    if no:
+        raise Fail(no)
+    from .queue_stall import before_start, put_back
+    before, plan = before_start(t), ({"argv": argv, "space": space, "parent": parent} if t.get("state") == "queued" or hold else None)
+    reviewer_pick(s, t, space)
+    t["state"], t["started"] = "running", now()
+    # Its brief teaches `reviewed`: ready waits for a review of its final commit (review_refusal).
+    t["review_gate"] = True
+    for k in ("queue", "queued_at", "attention", "held", "scheduled_for"):
+        t.pop(k, None)
+    # dmalis/shepherdr#48: a follow-up never does: its prepared branch is its work
+    if t.get("mode") == "worktree" and not t.get("worktree") and not t.get("follows") and not worktrees_on(s, space):
+        t["mode"] = "here"
+    triage_fix.mode_refusal(s, t)  # dmalis/shepherdr#235: a Triage fix works in a worktree, merged by pull request
+    had = bool(t.get("mode") == "worktree" and t.get("worktree") and os.path.isdir(t["worktree"]))
+    folder_for(s, t)
+    # Settings > Tasks > Before the agent starts: run first in a new worktree, in the agent's terminal (launch.py).
+    setup = setup_for(s, t, space, had)
+    if t.get("mode") != "worktree" and s.loc["kind"] == "repo":
+        # The folder's commit as it starts: still there, and nothing tracked changed, at ready means
+        # it changed nothing, so there is nothing to review (review_refusal, #744).
+        t["folder_start"] = git(s.loc["folder"], "rev-parse", "HEAD")[1] or None
+        # dmalis/shepherdr (Needs you only when it's yours): and its branch (unchanged_folder())
+        t["folder_branch"] = git(s.loc["folder"], "rev-parse", "--abbrev-ref", "HEAD")[1] or None
+    parent = parent_for(parent, space)
+    why = hold() if hold else None
+    if why:
+        plan = before.get("queue") or plan
+        put_back(t, before)
+        t["state"], t["queue"] = "queued", plan
+        t["queued_at"] = t.get("queued_at") or now()
+        s.dirty = True
+        raise Held(why)
+    from .launch_gate import Refused
+    try:
+        # dmalis/shepherdr#754: the gate reads the stop again inside launch(), after the brief is written
+        return launch(s, t, argv, space, brief(s, t, parent, space, argv), parent=parent, setup=setup, by=by, pressed=pressed)
+    except Refused as e:
+        said = {k: t[k] for k in ("attention", "attention_at") if k in t}
+        put_back(t, before)
+        if plan:
+            t["state"], t["queue"] = "queued", before.get("queue") or plan
+            t["queued_at"] = t.get("queued_at") or now()
+        t.update(said)  # its row says why, and since when (launch_gate.refuse)
+        s.dirty = True
+        held = Held(str(e))
+        held.save_store = True  # a command's store keeps the refusal on its row (Store.__exit__)
+        raise held
+
+
+def tilde(p):
+    home = os.path.expanduser("~")
+    return "~" + p[len(home):] if p.startswith(home + os.sep) else p
+
+
+def cmd_setup_failed(args):
+    """A task's setup command (Settings > Tasks > Before the agent starts) failed in its terminal, so its agent
+    didn't start (launch.SETUP_SH): the task waits for the person with why, its output's last line and where
+    the rest is. Starting it again runs the setup again."""
+    tail = ""
+    try:
+        with open(args.log, errors="replace") as f:
+            lines = [ln.strip() for ln in f.read()[-20000:].splitlines() if ln.strip()]
+        tail = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", lines[-1])[:160] if lines else ""
+    except OSError:
+        pass
+    with open_store(args) as s:
+        t = s.find(args.id)
+        t["setup_failed"] = {"code": args.code, "log": args.log, "at": now()}
+        # Its agent never started: never "already running" (just_started) when it's started again at once.
+        for ag in (t.get("agents") or [])[-1:]:
+            ag.setdefault("ended", now())
+        t["attention"] = (f"Its setup before the agent failed (exit {args.code})" + (f": {tail}" if tail else "") +
+                          f". The agent didn't start. Full output: {tilde(args.log)}. Fix the setup in Settings › Tasks "
+                          f"› Before the agent starts (or the worktree), then start it again.")
+        t.pop("attention_at", None)
+        s.dirty = True
+
+
+# #1053: an agent just launched still shows its shell for a moment (agent_running() says no): a task
+# whose agent started this recently is starting, never started a second time.
+STARTING_MS = 120000
+
+
+def just_started(t):
+    """The agent its queue or a start launched moments ago, while it is Working: its record, or None."""
+    fresh = [a for a in t.get("agents") or [] if now() - (a.get("at") or 0) < STARTING_MS and not a.get("ended")]
+    return fresh[-1] if t.get("state") == "running" and fresh else None
+
+
+def other_worktree(s, folder):
+    """#1210: the work tree `folder` is in, when that is another worktree of this repo than its own folder (a start
+    there --here would run in the repo's folder instead), else None."""
+    if not folder or s.loc.get("kind") != "repo":
+        return None
+    ok, top, _ = git(os.path.realpath(os.path.expanduser(folder)), "rev-parse", "--show-toplevel")
+    top = os.path.realpath(top) if ok and top else None
+    return top if top and top != os.path.realpath(s.loc["folder"]) else None
+
+
+def cmd_start(args):
+    with open_store(args) as s:
+        from .channel import runs_here  # dmalis/shepherdr#848: a project runs on one channel only
+        no = runs_here(s.loc["folder"])
+        if no:
+            raise Fail(no)
+        t = s.find(args.id)
+        live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)] or [a for a in [just_started(t)] if a]
+        if live:
+            raise Fail(f"{s.name(t)} is already running ({live[0]['address']}). Use switch or resume.")
+        if t["state"] == "done":
+            raise Fail(f"{s.name(t)} is done. Reopen it first.")
+        unarchive(s, t)  # dmalis/shepherdr#706: a start puts it back to work, so back in its list (archived, it never starts)
+        from . import launch_gate  # dmalis/shepherdr#754: only the person's own start lifts a provider's stop
+        by = launch_gate.by_person("start", args)
+        if by and t.pop("stop_hold", None):
+            t.pop("attention", None)
+            t.pop("attention_at", None)
+            s.dirty = True
+        if args.here:
+            t["mode"] = "here"
+        elif args.worktree and worktrees_on(s):
+            t["mode"] = "worktree"
+        if t.get("mode") != "worktree":
+            other = other_worktree(s, getattr(args, "folder", None))
+            if other:
+                raise Fail(f"{other} is another worktree of {s.loc['folder']}: a start in the folder itself (--here) runs in "
+                           f"{s.loc['folder']}, never there. Start it without --here to give it a worktree of its own.")
+        set_branch(s, t, getattr(args, "branch", None))
+        take_pr(s, t, getattr(args, "pr", None))
+        q = t.get("queue") or {}
+        # --space, the one it was queued with or added for, its repo's own space (#1209: its news go to that space's Assistant), the caller's
+        space = bare(args.space) if args.space else (q.get("space") or t.get("space") or space_for_folder(s.loc["folder"], caller_space()) or default_space())
+        # 3.2: started on any pick: its model, effort, speed and permission mode are kept on the task (as edit's)
+        picked = False
+        for flag in ("model", "effort", "speed", "permission", "compact"):
+            if getattr(args, flag, None) is not None:
+                set_task(t, flag, getattr(args, flag))
+                picked = True
+        if picked:
+            t["pick_at"] = now()
+            if q.get("argv") and not q.get("custom"):
+                q.pop("argv")
+        argv = agent_argv(None, args.argv) if args.argv else worker_argv(s, t, space, args.agent) if args.agent else \
+            (q.get("argv") or worker_argv(s, t, space))
+        if not args.argv and not q.get("custom"):
+            require_task_cli(agent_key(argv))
+        parent = args.parent or q.get("parent")
+        plan = {"argv": argv, "space": space, "parent": parent, **({"custom": True} if args.argv else {})}
+        at = scheduled_at(args)
+        if not at and t["state"] == "scheduled" and not args.now:
+            at = t.get("scheduled_for")
+        # dmalis/shepherdr#745: a task it comes after that ended without merging held it: a start goes past that one
+        anyway = [] if at or args.now else go_past(s, t)
+        if at:
+            # start --at / --in: it starts by itself then, as this start would now.
+            schedule(s, t, at, plan)
+            v = view(s, t)
+            reason = "scheduled"
+        # A queued task started again goes now, past a busy machine, but still after its --after tasks (#54: added
+        # --after, it is queued already, its first start is as a To do one's, and a start stays harmless); other
+        # tasks wait their turn unless --now was given.
+        elif (reason := None if args.now else queue_reason(s, t, hold=first_start(t))):
+            t["queued_at"] = (t["state"] == "queued" and t.get("queued_at")) or now()
+            t["state"] = "queued"
+            t.pop("scheduled_for", None)
+            t["queue"] = plan
+            s.dirty = True
+            v = view(s, t)
+        else:
+            a = begin(s, t, argv, space, parent, by=by)
+            v = view(s, t)
+    # The scheduler starts queued tasks and tells the Assistant its tasks' news.
+    try:
+        ensure_scheduler(quiet=True)
+    except Exception:
+        pass
+    if reason == "scheduled":
+        say(args, v, f"{s.name(t)} is scheduled: {v['why']}. It starts by itself then.")
+        return
+    past = f" It no longer waits for {', '.join(anyway)}, which ended without merging." if anyway else ""
+    if reason:
+        say(args, {**v, "queued": True, "reason": reason, **({"anyway": anyway} if anyway else {})},
+            f"{s.name(t)} is queued ({reason}). It starts by itself when it can.{past}")
+        return
+    out = {**v, "terminal": a["address"], "space": space, "parent": a.get("parent"), **({"anyway": anyway} if anyway else {})}
+    text = f"{s.name(t)} started: {a['address']} in {folder_desc(t, s)}" + (f".{past}" if past else "")
+    # Codex's sandbox can't start here (SHEP-227, #998): whoever started it hears why and the fix, once per start.
+    from .launch import dont_ask_default, folder_for
+    if dont_ask_default(argv, folder_for(s, t)):
+        # #1110: the person's defaultMode, dontAsk, refuses a worker everything instead of asking
+        out["mode"] = ("Claude Code's settings start new sessions in don't-ask mode, which refuses instead of asking: "
+                       "this worker starts in the default mode, asking on its card.")
+        text += "\n\n" + out["mode"]
+    broken = sandbox.check() if sandbox.sandboxed(argv) else None
+    if broken:
+        out["sandbox"] = sandbox.notice(broken)
+        text += "\n\n" + out["sandbox"]
+    say(args, out, text)
+
+
+def folder_desc(t, s):
+    return f"{t['worktree']} ({t['branch']})" if t.get("worktree") else s.loc["folder"]
+
+
+def move_task(args):
+    """edit --move-to <folder> (3.2: Move to, only before it has started): the task leaves this folder's list and is
+    added to that folder's on this machine, with a new id there (a task's id is its folder's). What it waits for,
+    and what waits for it, follow it by its new ref. Returns the new store and task."""
+    with open_store(args) as s:
+        t = s.find(args.id)
+        if t["state"] not in NOT_STARTED:
+            raise Fail(f"{s.name(t)} has already started ({STATUSES.get(t['state'], t['state'])}); a task can move only before it starts.")
+        loc = locate(args.move_to)
+        if os.path.realpath(loc["folder"]) == os.path.realpath(s.loc["folder"]):
+            raise Fail(f"{s.name(t)} is already in {s.loc['folder']}.")
+        old_ref, old_prefix, old_id = s.ref(t), s.prefix, t["id"]
+        held_by_stop(s, t)  # dmalis/shepherdr#754: its schedule stays here; a stop that holds it goes with it
+        # dmalis/shepherdr#54: this list stays held while it moves, and it leaves only once its copy is saved there, so
+        # what waits for it never finds it gone (a queued task would take that as removed and start), and nothing
+        # here starts it meanwhile.
+        new_ref, new_id = move_into(t, loc, old_ref, old_prefix)
+        s.data["tasks"].remove(t)
+        moved_to(s, old_id, new_ref, loc["folder"])
+        s.dirty = True
+        # what waited for it here waits for it there
+        for o in s.data["tasks"]:
+            if old_id in (o.get("after") or []):
+                o["after"] = [i for i in o["after"] if i != old_id]
+                o.setdefault("after_ext", []).append({"ref": new_ref, "machine": None, "prefix": new_ref.rsplit("-", 1)[0], "id": new_id,
+                                                      "state": "todo", "checked": 0})
+    # dmalis/shepherdr#54: and what waits for it in other folders (a queued one there would take it as removed)
+    follow_move({"prefix": old_prefix, "id": old_id}, {"ref": new_ref, "prefix": new_ref.rsplit("-", 1)[0], "id": new_id},
+                s.loc["folder"], loc["folder"])
+    args.folder, args.id, args.move_to = loc["folder"], str(new_id), None
+    return old_ref
+
+
+def held_by_stop(s, t):
+    """A run of a schedule whose provider's stop holds it, read now, about to leave its schedule's list: the stop goes
+    with it (`stop_hold`, as provider_stop.carry keeps one), so it starts there only when the person starts it."""
+    from . import provider_stop
+    from .launch_gate import schedule_of
+    from .tick import launch_held
+    a = schedule_of(s, t)
+    if a and not t.get("stop_hold") and launch_held(s, a, provider_stop.pressed_on(s, a, t)):
+        t["stop_hold"] = {"words": provider_stop.words(a), "schedule": a.get("title"), "at": (provider_stop.of(a) or {}).get("at")}
+        t["attention"], t["attention_at"] = f"{provider_stop.words(a)}, and it moved away from its schedule: it waits for you to start it.", now()
+        s.dirty = True
+
+
+def move_into(t, loc, old_ref, old_prefix):
+    """move_task's copy of `t` in `loc`'s list: its new ref and id there."""
+    with Store(loc) as d:
+        n = d.new(t["title"], t.get("prompt") or "", "worktree" if d.loc["kind"] == "repo" and t.get("mode") == "worktree" and worktrees_on(d) else "here")
+        for k, v in t.items():
+            if k not in ("id", "mode", "after", "after_ext", "base", "base_set", "base_by", "branch", "branch_set", "pr", "agents", "created", "title", "prompt"):
+                n[k] = v
+        ext = [dict(x) for x in t.get("after_ext") or [] if not (not x.get("machine") and x.get("prefix") == d.prefix)]
+        ext += [{"ref": f"{old_prefix}-{i}", "machine": None, "prefix": old_prefix, "id": i, "state": "todo", "checked": 0} for i in t.get("after") or []]
+        back = [x["id"] for x in t.get("after_ext") or [] if not x.get("machine") and x.get("prefix") == d.prefix]
+        if back:
+            n["after"] = [i for i in back if any(o["id"] == i for o in d.data["tasks"])]
+        if ext:
+            n["after_ext"] = ext
+        n["moved_from"] = old_ref
+        if n.get("queue") and not n["queue"].get("custom"):
+            n["queue"].pop("argv", None)  # its agent as that folder's settings say
+        d.dirty = True
+        return d.ref(n), n["id"]
+
+
+def cmd_edit(args):
+    from . import overrides   # dmalis/shepherdr#617: an agent's Review, Merge... change is asked of the person, whole
+    auth = overrides.check_edit(args)
+    heads = edit_brief_words(args)  # dmalis/shepherdr#306: a refused brief moves, restacks and saves nothing
+    urgent.check_before_move(args)  # dmalis/shepherdr#119: a refused mark moves nothing
+    moved = move_task(args) if getattr(args, "move_to", None) else None
+    with open_store(args) as s:
+        t = s.find(args.id)
+        urgent.mark(s, t, getattr(args, "urgent", None))
+        old = t["title"]
+        if getattr(args, "space", None) is not None:
+            # 3.2: Move to another space, only before it has started (its settings and its Assistant's news are that space's)
+            if t["state"] not in NOT_STARTED:
+                raise Fail(f"{s.name(t)} has already started ({STATUSES.get(t['state'], t['state'])}); a task can move to another space only before it starts.")
+            if not bare(args.space):
+                raise Fail("--space takes the space's id.")
+            t["space"] = bare(args.space)
+            if t.get("queue"):
+                t["queue"]["space"] = t["space"]
+                if not t["queue"].get("custom"):
+                    t["queue"].pop("argv", None)
+                t["queue"].pop("parent", None)
+        if args.title is not None:
+            t["title"] = args.title.strip() or t["title"]
+        if args.prompt is not None:
+            t["prompt"] = args.prompt
+        if args.prompt_file:
+            with open(args.prompt_file) as f:
+                t["prompt"] = f.read()
+        pick = [t.get(k) for k in ("agent", "model", "effort", "flags", "speed", "perm", "compact")]
+        from . import answer_first  # dmalis/shepherdr#580: its worker is told, after the answer to its open wait
+        review_was = answer_first.review_settings(s, t, getattr(args, "set", None))
+        was = dict(t.get("set") or {})
+        set_opts(t, args, s)
+        overrides.after_set(was, t, args, auth, s)
+        if args.prompt is not None or args.prompt_file:
+            brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: its new brief's rounds
+        if [t.get(k) for k in ("agent", "model", "effort", "flags", "speed", "perm", "compact")] != pick:
+            # The next agent started for it runs on the new choice (start_again), a queued one too.
+            t["pick_at"] = now()
+            q = t.get("queue") or {}
+            if q.get("argv") and not q.get("custom"):
+                q["argv"] = worker_argv(s, t, q.get("space"))
+        restacked = set_base(s, t, args.base, args=args)
+        set_notes(t, args)
+        if args.after is not None:
+            set_after(s, t, *parse_after(s, args.after))
+        at = scheduled_at(args) if (args.at or "").strip() or args.in_ is not None else None
+        if at:
+            schedule(s, t, at)
+        elif args.at is not None:
+            unschedule(t)  # --at "": back to To do
+        adopt = args.worktree and (getattr(args, "branch", None) or "").strip() and t["state"] not in NOT_STARTED
+        if (args.here or args.worktree) and not adopt:  # #1443: --worktree --branch <its branch> adopts it (set_branch)
+            if t["state"] not in ("todo", "scheduled", "queued"):
+                raise Fail("Where a task works can only change before it starts.")
+            if args.worktree and s.loc["kind"] != "repo":
+                raise Fail("Worktrees need a git repo.")
+            t["mode"] = "here" if args.here else "worktree"
+        if t["mode"] != "worktree" and not t.get("worktree"):
+            t.pop("branch", None)
+        set_branch(s, t, getattr(args, "branch", None))
+        take_pr(s, t, getattr(args, "pr", None))
+        s.dirty = True
+        told, tell = answer_first.settings_note(s, t, review_was)
+        tabs = task_tabs(s, t) if t["title"] != old else []
+        v = view(s, t)
+    if tell:  # once its new settings are saved: through held_pass's guards, now if its agent rests
+        from .news import held_pass
+        held_pass({}, only={tell})
+    left = name_tabs([(tab, tab_title(s, t)) for tab in tabs])
+    if at:
+        ensure_scheduler_quietly()
+    say(args, {**v, "rename": left, **({"moved_from": moved} if moved else {}), **({"brief_heads_up": heads} if heads else {}),
+               **({"worker_told": told.strip()} if told else {})},
+        (f"{s.name(t)} moved to {s.loc['folder']} (its key for commands is {s.ref(t)} now)" if moved else f"{s.name(t)} saved")
+        + (f": {v['why']}." if v["status"] == "scheduled" else ".") + told + moved_words(s, t, restacked)
+        + (f"\nHeads-up: {heads}" if heads else ""))
+
+
+def last_agent(t):
+    return t["agents"][-1] if t["agents"] else None
+
+
+def start_again(s, t, space, key=None, argv_json=None, message=None, parent=None, nudge=None, hold_first=False, by=None):
+    """Starts an agent for the task: the last agent's own session when it's the same kind of agent
+    and the session is known; else a fresh one with a handoff. `message` goes after either; `nudge`
+    is a resumed session's first message when no `message` is given (a handoff needs none). by: the person's own
+    action (launch_gate.by_person): without it, a provider's stop of its last agent refuses the start (Refused),
+    nothing changed, read here and again right before its process starts."""
+    if not by:
+        from .launch_gate import check_task
+        check_task(s, t)  # dmalis/shepherdr#754: before its stopped marks go and its kept messages are taken
+    unarchive(s, t)
+    if clear_stopped(t):  # a restart: no longer stopped
+        s.dirty = True
+    # SHEP-324: messages that came while its agent was stopped (never typed into its shell) go with its first message
+    from .news import put_back, take_kept
+    from .held_marks import delivered
+    taken = []
+    kept = take_kept(s.key(t), [k["address"] for k in live_agents(s.key(t))], taken, t)
+    if nudge:
+        from .ask_closed import marked
+        nudge = marked(nudge)  # dmalis/shepherdr#653: Herdr's own words, never someone writing to an open ask
+    try:
+        first = message or (nudge if kept else None)
+        out = _start_again(s, t, space, key, argv_json, "\n\n".join(x for x in (first, kept) if x) or None, parent, nudge,
+                           **({"hold_first": True} if hold_first else {}),  # only when set: callers and fakes of the 8-argument shape keep working
+                           **({"by": by} if by else {}))
+    except BaseException:
+        put_back(s.key(t), taken)  # kept again, as they were, for the next start
+        raise
+    delivered([x for _, x in taken])  # dmalis/shepherdr#535: only once its agent started with them
+    from .ask_closed import sent_to
+    # dmalis/shepherdr#653: Herdr's own words it started with are for this agent; what was kept, only a notice that was
+    # for the terminal it was held for (never a copy held there)
+    new = ((out or (None,))[0] or {}).get("address")
+    sent_to("\n\n".join(x for x in (first, kept, nudge) if x), new)
+    for addr, x in taken:
+        sent_to(x.get("text"), new, via=addr)
+    return out
+
+
+def restart_argv(s, t, space, key, argv_json):
+    prev = last_agent(t)
+    # The last agent's argv again, unless the task's agent, model, effort or flags changed since (edit).
+    keep = prev and prev.get("argv") and (t.get("pick_at") or 0) <= (prev.get("at") or 0)
+    argv = agent_argv(None, argv_json) if argv_json else worker_argv(s, t, space, key) if key else \
+        (prev["argv"] if keep else worker_argv(s, t, space))
+    if argv_json and agent_key(argv) not in AGENTS:
+        # dmalis/shepherdr#560 (upstream 1610): a restart on `sleep` took over and ended at once, every time
+        raise Fail(f"{agent_key(argv)} isn't an agent CLI, so it can't take over {s.name(t)}: a task restarts only on "
+                   "Claude Code (claude) or Codex (codex). Pick one with --agent claude or --agent codex.")
+    require_task_cli(agent_key(argv))
+    # fork #219: a size it compacted at (one picked in its chat, too) goes along when it starts again on new settings,
+    # unless the task has its own (start or edit --compact)
+    if not argv_json and argv is not (prev or {}).get("argv") and compact_own(t.get("compact")) is None:
+        was = argv_compact((prev or {}).get("argv"))
+        if was and argv_compact(argv) != was:
+            argv = argv_for({"argv": argv, "compact": was})
+    reviewer_pick(s, t, space)
+    return argv
+
+
+def _start_again(s, t, space, key, argv_json, message, parent, nudge, hold_first=False, by=None):
+    prev = last_agent(t)
+    parent = parent_for(parent or (prev or {}).get("parent"), space)
+    argv = restart_argv(s, t, space, key, argv_json)
+    same = prev and agent_key(argv) == prev.get("agent")
+    res = resume_argv(argv, prev["session"], folder_for(s, t)) if same and prev.get("session") else None
+    # dmalis/shepherdr#544: a review round still running (its reviewer outlived the worker this one replaces) is its own
+    from .review_records import still_running_words
+    held = still_running_words(s, t)
+    if res:
+        first = "\n\n".join(x for x in (message or nudge, held) if x) or None
+        if hold_first:
+            return _first_held(s, t, launch(s, t, argv, space, None, parent=parent, resume=res, by=by), first), True
+        return launch(s, t, argv, space, first, parent=parent, resume=res, by=by), True
+    message = "\n\n".join(x for x in (message, held) if x) or None
+    text = handoff(s, t, prev, parent, argv) + (("\n\n" + message) if message else "")
+    t["review_gate"] = True
+    if hold_first:
+        return _first_held(s, t, launch(s, t, argv, space, None, parent=parent, by=by), text), False
+    return launch(s, t, argv, space, text, parent=parent, by=by), False
+
+
+def _first_held(s, t, a, text):
+    """dmalis/shepherdr#756: a task the person paused starts its new agent with no first message (a turn would end the
+    pause, agents.carried_on). Its handoff waits for the resume: held for the task (news.hold for_task, as long as a
+    stopped task's kept messages), sent by held_pass once the person carries it on."""
+    if text and (a or {}).get("address"):
+        from .news import TASK_KEEP_MS, hold
+        hold(a["address"], text, keep_ms=TASK_KEEP_MS, for_task=s.key(t))
+    return a
+
+
+# SHEP-189: what a resumed agent hears first. Its session comes back with no message, so without this
+# it sat idle until someone wrote to it.
+RESUME_NUDGE = ("Shepherdr resumed your session because your agent had stopped. Carry on where you left off: check "
+                "what is already done with `shepherdr-task show`, then keep going with the task.")
+
+
+def cmd_resume(args):
+    with open_store(args) as s:
+        t = s.find(args.id)
+        live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)] or [a for a in [just_started(t)] if a]
+        if live:
+            raise Fail(f"{s.name(t)} still has an agent ({live[0]['address']}). Use switch to replace it.")
+        if t["state"] in ("todo", "scheduled", "queued"):
+            raise Fail(f"{s.name(t)} hasn't started. Use start.")
+        from . import launch_gate  # dmalis/shepherdr#754: an agent's resume never lifts a provider's stop
+        by = launch_gate.by_person("resume", args)
+        launch_gate.check_first(s, t, by)
+        space = bare(args.space) if args.space else (t.get("space") or default_space())
+        if t["state"] == "done" and t.get("merged"):
+            t["ended_at"] = now()  # dmalis/shepherdr#48: its change merged: it stays done, its agent left to run
+        elif t["state"] == "done":
+            t["state"] = "running"
+        gone = [k["address"] for k in live_agents(s.key(t))]  # its agents' terminals, none running an agent
+        back_to_work(s, t, "resumed")
+        from .reviewers import carried_on
+        carried_on(t)   # dmalis/shepherdr#741: their resume lifts a Stop's hold on a review wake
+        from .ask_closed import marked  # dmalis/shepherdr#653: Herdr's own words, never someone writing to an open ask
+        a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=marked(RESUME_NUDGE), by=by)
+        # #1022: the old agent's terminal, its plain shell left (with the status it last reported when
+        # it died mid-turn), kept counting as the task's agent: it goes, as switch ends the one it replaces.
+        for address in gone:
+            if address != a["address"]:
+                stop_note("resume-retire", task=s.ref(t), terminal=address, by="resume")
+                run(["hc", "kill", address])
+        v = view(s, t)
+    say(args, {**v, "terminal": a["address"], "space": space, "parent": a.get("parent"), "resumed": resumed},
+        f"{s.name(t)} {'resumed its session' if resumed else 'started with a handoff'}: {a['address']}")
+
+
+# SHEP-211: what a session resumed by switch hears first. Without it the new agent sat idle on the old one's
+# interrupted turn ("Interrupted · What should Claude do instead?") and the task showed a false "needs you".
+SWITCH_NUDGE = ("Shepherdr restarted your session on a new agent (the task's agent, model or settings changed), "
+                "which stopped your last turn part-way. Nothing is wrong and nobody is waiting on you: carry on "
+                "where you left off (check what is already done with `shepherdr-task show` and git), then keep going "
+                "with the task.")
+
+
+def end_agent(s, t, address):
+    """Ends a task's agent (its terminal, shell and all); hc kill returns once it's gone."""
+    stop_note("switch-kill", task=s.ref(t), terminal=address, by="switch")
+    run(["hc", "kill", address])
+
+
+def cmd_switch(args):
+    with open_store(args) as s:
+        t = s.find(args.id)
+        live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)]
+        refresh_sessions(s, t, live)
+        old = live[-1] if live else None
+        when_idle = getattr(args, "when_idle", False)
+        if when_idle and ((old or {}).get("status") or {}).get("state") in ("working", "blocked"):
+            raise Fail("Wait for this turn to finish, then update.")
+        from . import launch_gate  # dmalis/shepherdr#754: never another agent after a stop; refused before the old one ends
+        by = launch_gate.by_person("switch", args)
+        launch_gate.check_first(s, t, by)
+        labels = (old or {}).get("labels") or {}
+        # A given --space wins: the task moves there (#837); else the old agent's own space.
+        space = ((bare(args.space) if args.space else None) or labels.get("shepherdr.task.space") or labels.get("shepherdr.space")
+                 or t.get("space") or default_space())
+        if t["state"] == "done" and t.get("merged"):
+            t["ended_at"] = now()  # dmalis/shepherdr#48: its change merged: it stays done, its new agent left to run
+        elif t["state"] in ("todo", "scheduled", "queued", "done"):
+            t["state"] = "running"
+            t.setdefault("started", now())
+            t.pop("queue", None)
+            t.pop("scheduled_for", None)
+        ended = []
+        # An agent switching itself can't end first: that would end this command too.
+        me = os.environ.get("HC_TERMINAL_ID")
+        own = bool(old and me and old["address"].split("/")[-1] == me)
+        if old and not args.keep and not own:
+            restart_argv(s, t, space, args.agent, args.argv)
+            # The old agent ends before the new one starts (SHEP-211): the new one may resume the same session,
+            # and killing the old one after that cut the session's turn short under the new agent, which then
+            # sat on "Interrupted" with nothing to do. Its worktree and session stay for the new agent.
+            end_agent(s, t, old["address"])
+            ended.append(old["address"])
+        note = getattr(args, "note", None) or None
+        # dmalis/shepherdr#756: a task the person paused stays Paused on its new agent: no "carry on" nudge (its turn
+        # would end the pause, agents.carried_on), its Stop kept; a note to it carries on, as any message does
+        pause = None if note or t.get("stopped_by") != "you" else {k: t[k] for k in ("stopped_by", "stopped_why", "stopped_at") if k in t}
+        try:
+            a, resumed = start_again(s, t, space, args.agent, args.argv, parent=args.parent, message=note,
+                                     nudge=None if when_idle or pause else SWITCH_NUDGE, hold_first=bool(pause), by=by)
+            if pause:
+                t.update(pause, stopped_turns={})
+                s.dirty = True
+        except Fail as e:
+            if ended:
+                raise Fail(f"{e} The old agent {ended[0]} already ended: its work is kept, `shepherdr-task resume "
+                           f"{s.ref(t)}` starts it again.")
+            raise
+        v = view(s, t)
+    if own and not args.keep:
+        end_agent(s, t, old["address"])
+        ended.append(old["address"])
+    say(args, {**v, "terminal": a["address"], "space": space, "parent": a.get("parent"), "resumed": resumed, "ended": ended},
+        f"{s.name(t)}: {a['agent']} {a['address']} {'resumed its session' if resumed else 'took over'}" + (f", {old['address']} ended" if ended else ""))

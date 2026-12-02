@@ -15,7 +15,7 @@ worker acted on half the decision. So:
 - dmalis/shepherdr#591: only the answer a save committed goes. `answer` stages one entry per wait (`stage`, its
   `token` saved with the answer); a rerun takes an unsaved try's entry back, and its notices with it. The token is
   read from the list on disk, also from the wait before (`prev`) when a newer wait took the record before it went. The
-  person's Stop holds the held list's lock from its interrupt to its save (commands.cmd_stop): no held message starts a
+  person's Stop holds the held list's lock from its interrupt to its save (delivery.cmd_stop): no held message starts a
   turn in between.
 - An answer held for a worker goes before anything else held for it (`first`); nothing else goes while it can't
   (news.held_pass), and a message for that worker meanwhile is held behind it (`answer_held`, news.send_or_hold); a
@@ -255,7 +255,7 @@ def review_settings(s, t, sets):
     if t.get("state") != "running" or not any(SET_KEYS.get(str(p).split("=", 1)[0].strip().lower()) in REVIEW_SETS
                                               for p in sets or []):
         return None
-    from .commands import review_limits
+    from .settings import review_limits
     from .review_records import final_check
     return final_check(s, t)[0], review_limits(s, t)[1]
 
@@ -266,7 +266,8 @@ def settings_note(s, t, before):
     edit's held pass once the list is saved, or None)."""
     if before is None:
         return "", None
-    from .commands import review_limits, workers
+    from .settings import review_limits
+    from .agent_state import workers
     from .review_records import final_check
     fc, rounds = final_check(s, t)[0], review_limits(s, t)[1]
     said = []
@@ -303,7 +304,7 @@ def decide(s, t, more, final, me, wait=None, why=None):
     it or None, what to read back: (rounds wanted or None, final check wanted or None))."""
     words, notice, rounds, fc = [], None, None, None
     if more:
-        from .commands import add_round
+        from .review_ledger import add_round
         rounds, notice = add_round(s, t, me, wait, why)   # why: the answer, its recommendation at the cap
         words.append(f"one review round added, {rounds} in all")
     if final is not None:
@@ -334,7 +335,7 @@ def read_back(opened, ref, want):
     rounds, fc = want
     if rounds is None and fc is None:
         return
-    from .commands import review_limits
+    from .settings import review_limits
     from .review_records import final_check
     from .store import Busy
     try:

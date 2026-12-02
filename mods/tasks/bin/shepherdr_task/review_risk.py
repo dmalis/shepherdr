@@ -15,6 +15,7 @@ Only tasks whose rounds are their reviewer's own records (review_records.on) wit
 import os
 
 from .base import git
+from .settings import review_limits
 
 WHY = "Waits for you to merge it: its reviewer marked it a risky change"
 NO_LINE = "Waits for you to merge it: its reviewer gave no risk line, which is required, so it counts as risky"
@@ -31,8 +32,7 @@ def covered(s, t):
     from . import review_records
     if not review_records.on(t):
         return False
-    from . import commands as c   # its review_limits, as the commands use it
-    return bool(c.review_limits(s, t)[0])
+    return bool(review_limits(s, t)[0])
 
 
 def for_head(s, t, wt, head):
@@ -42,14 +42,14 @@ def for_head(s, t, wt, head):
     no round read never drops a yes: it holds until a reviewer says no for the whole change. A no vouches for nothing
     new, and nothing holds an unreviewed last fix after it either, as before (Final check is the way to have it read).
     None: no record."""
-    from . import commands as c
+    from . import review_ledger
     from .review_records import records
     since = t.get("started") or 0
     recs = [r for r in records(t) if r.get("head") and (r.get("at") or 0) >= since]
     here = bool(wt) and os.path.isdir(wt)
     for r in reversed(recs):
         h = r["head"]
-        if h == head or head in c.moved_reviewed(t, {h}) or (here and c.carried_over(s, t, wt, {h}, head)):
+        if h == head or head in review_ledger.moved_reviewed(t, {h}) or (here and review_ledger.carried_over(s, t, wt, {h}, head)):
             return r
     return recs[-1] if recs else None
 
@@ -131,17 +131,17 @@ def merge_hold(t, head, accept=False):
     checked = t.get("risk_checked")
     if not checked or not head or head == checked:
         return None
-    from .commands import moved_reviewed
+    from .review_ledger import moved_reviewed
     if head in moved_reviewed(t, {checked}):
         return None
-    # parked, an explicit wait (commands.merge_waits): its card says why; the person's Accept merges it
+    # parked, an explicit wait (merge_gate.merge_waits): its card says why; the person's Accept merges it
     t.pop("auto_merge", None)
     t["waits_why"] = MOVED + "."
     return HELD
 
 
 def accepted(t, head=None):
-    """The person's Accept (commands._merge_now with accept, before anything can wait): theirs to merge, the risk
+    """The person's Accept (merge_gate._merge_now with accept, before anything can wait): theirs to merge, the risk
     taken. The commit they accepted becomes the one judged, so a later pass (checks done, a re-queue) merges that very
     commit, and nothing else."""
     if not t.get("risk_checked") and not t.get("risk_held"):

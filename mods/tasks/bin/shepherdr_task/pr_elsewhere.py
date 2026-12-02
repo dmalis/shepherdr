@@ -267,7 +267,7 @@ def words(s, t, number, wt, lead):
     """ready --pr <number> for a pull request that isn't this task's own: its checkout's checks first, then the pull
     request checked as the new task's add --pr will check it (its refusals as they are), then how to hand it in as
     that task. lead: why this task doesn't take it. None when it is this task's own after all."""
-    from .commands import take_pr
+    from .merge_gate import take_pr
     held = held_back(s, t, wt)
     if held:
         return held

@@ -13,9 +13,16 @@ the rebuilt modules (layers 5 to 9) take them as arguments.
 
 ## 1. Where this differs from the plan, and what 3b leaves to 3a, 3c and 3d
 
-- **#829's "Must add" items are none of 3b's.** They are Needs' (3a), the settings' read side (3c) and the start
-  intent (3d). 3b moves their files and breaks none: the tests that hold them (`NoFalseNeedsYou`, `NeedsOnlyYours`,
-  `Scheduled`, `DoubleStart`) pass moved.
+#829 builds four things in one row; 3b is the third's first half. Each item, and what holds it:
+
+| #829's item | Layer | In 3b |
+|---|---|---|
+| Needs step 1 (the rule read-only) and step 2 up to push and Glance | 3a | `needs.py` is moved whole; `NoFalseNeedsYou` and `NeedsOnlyYours` pass moved (the named tests that hold today's counts) |
+| "Split first, with the two port files" (deep-modules.md) | **3b** | sections 2 to 6: the split, the passes, the stages, the tests, the ports |
+| Effective settings slices 1 to 3 | 3c | `effective_settings.py` gets `config` and nothing else; the read declaration is 3c's |
+| The Start gate's slice 1 (start intent) | 3d | `start_gate.py` is moved whole; `Scheduled` and `DoubleStart` pass moved ("a plain `add` starts nothing") |
+
+Where 3b differs from the plan's words:
 - **The snapshot's builder** is TypeScript (`service/main.ts`), not the engine's: the plan's "one call per module"
   is a list of stages in a new `service/snapshot.ts`, below (section 4).
 - **Where the plan says "each pass a function in its module's file"** the tick keeps four passes in `tick.py` until
@@ -68,10 +75,13 @@ real home (`store`, `output`).
 **What it deletes:** `commands.py`'s 3,250 lines (moved, not removed), its 40-line import header (each file
 imports only what it uses), and the `c.<name>` reach into a command file from engine modules.
 
-## 3. The tick: a list of passes
+## 3. The tick and the scheduler's round: lists of passes
 
-`cmd_tick` ran thirteen `try: … except Exception as e: report["<what>_error"] = str(e)` blocks in a row. It becomes
-one table, `PASSES`, of `(error key, pass)` and a loop; each pass has the one signature `(report, folder)`:
+There are two rounds, and each is a list now. They stay two: they have different guarantees.
+
+**`tick` (the command, `cmd_tick`)** ran thirteen `try: … except Exception as e: report["<what>_error"] = str(e)`
+blocks in a row. It becomes one table, `PASSES`, of `(error key, pass)` and a loop; each pass has the one signature
+`(report, folder)`:
 
 | Pass | Lives in | Error key |
 |---|---|---|
@@ -92,6 +102,24 @@ one table, `PASSES`, of `(error key, pass)` and a loop; each pass has the one si
 Order, error keys and the report's text are kept exactly. A pass that took no folder gets `folder=None`. The four
 that stay in `tick.py` use its helpers and its tests' patches (`tick.at_work`, `tick.exited_early`); each moves
 with the module that owns it (stopped and ended: Agent state, layer 6; lost logs: Delivery's session reads).
+
+**The scheduler's round (`automations.one_pass`)** is the background scheduler's, and it is a different sequence with
+its own guarantees (the design round's finding). It takes the tick lock (waiting up to `LOCK_WAIT_S`, never
+skipping: SHEP-34), then runs, in this order:
+
+| Step | Lives in | What it keeps |
+|---|---|---|
+| `stopped_pass` | `tick.py` | **first**: a run its provider just stopped holds its schedule in this same round (#754) |
+| each folder: `automations_pass` then `tick_store` | `automations.py`, `tick.py` | one folder's error never stops the rest (SHEP-423); **its event record goes back as it was** (`seen_all[slug]`) when its save fails, so its events stay news for the next round |
+| `archive_pass`, `news_pass`, `end_done_pass` + `memory_guard`, task temp folders (`task_tmp.sweep`), `lost_logs_pass`, `cli_check_pass`, `machines_pass`, `home_pass` | their files | each in its own `try`, a failure printed as `HH:MM:SS <label>: <error>` and never stopping the scheduler |
+
+Only the eight tail steps become a table, `ROUND_AFTER = ((label, step), …)`, in that order, printed with the same
+label; the lock, the `stopped_pass` first step, and the per-folder loop with its record restore are untouched (they
+are not a list of independent passes: the first two are ordering guarantees and the loop has state). The standalone
+tick's error behaviour (a key in the report, `tick_store` unguarded) and the scheduler's (a printed line, the folder
+loop's restore) stay separate: a test for each holds its text (`test_shepherdr_task`'s `Tick` and `Scheduled` classes,
+plus new ones for `ROUND_AFTER`'s order and its isolation: a step that raises prints its label and the next one runs).
+
 Inside `tick_turn` the per-task steps stay as they are: they are one `if/elif` chain over a task's state, not
 independent passes, and a rewrite of them is Agent state's and the Start gate's.
 
@@ -102,9 +130,11 @@ withTriage(withNext(compat.snapshot(…)))))))`). `service/snapshot.ts` (new) is
 stage is `(snap, b) => snap` with a name, the stages are a list in the order of the nesting, and a stage that throws
 is the same as today (`alertNewAnd` keeps its own `try`). `main.ts` lists the stages once. The stages whose code is
 small and self-contained (`withAsks`, `withFeedback`) move to their module's file (`person-asks.ts`, the feedback
-module); the others stay where their closures are and are named in the list. The order is held by a test in
-`service/snapshot.test.ts` that builds a snapshot through fake stages and checks the order and that a throwing
-stage's error is not swallowed by the next.
+module); the others stay where their closures are and are named in the list. The order is held two ways: a test of
+`buildSnapshot` through fake stages (the order, and a throwing stage's error not swallowed), and a test of the
+**production list** (`STAGES`, exported) that builds a snapshot through the real stages from a small state and checks
+what the nesting guarantees today: an open question and a Triage item reach Needs *before* alerts are counted
+(`alertNewAnd` sees them), and a stalled task stays out of the alert counts (`stalls.apply` comes after it).
 
 ## 5. Tests: each module's in a file of its own
 
@@ -117,87 +147,104 @@ named in docs/develop.md, and each module's rebuild replaces its tests' patches 
 the names it no longer needs. A guard in `test/test_repo.py` fails when a *new* test file imports `cmdspace`
 (the list is fixed at this layer's) so it can only go down.
 
+**What the files being split carry with them:**
+- `test_review_wake.py` read `def cmd_resume` out of `commands.py` as text (to check a call's order). It now reads the
+  function through `inspect.getsource(start_gate.cmd_resume)` of the file that owns it, so a move can't break it again.
+- `no_base_ci` (module setup that turns the base's CI read off for the whole run) is imported by the monolith and by
+  other test files at module scope. It stays one shared module imported first by every `test_<module>.py` that needs it,
+  as before, and the split files import it the same way (a test that runs alone is still isolated: the same
+  `home_guard` and `no_base_ci` lines open each file).
+- Fixtures other files import from the monolith (`Scheduled`'s `setUp`/`run_cmd`/`tick_at`, the helper classes
+  `PrLooks` and `OwnBackgroundWork`) go to the file of their class, and the files that import them name that file.
+- **Each case is found once.** A script lists the case ids before and after (`unittest` discovery, sorted), and the
+  two lists are equal but for the file in each id: 1,355 tests in the monolith's baseline; the same number after.
+
 ## 6. The two ports
 
 Two small modules, each: the interface (a class with the methods and their results, documented), the real adapter,
-and, in `test/`, an in-memory adapter and the tests that run the same cases against both. A rebuilt module takes the
-port as an argument (`core`, `forge`), with the real adapter as the default at the program's edge (the CLI's
-entry), never inside the module. Words, from the person's and the repo's: *terminal* (not "pane"), *label*,
-*document*, *machine*, *pull request*, *checks*, *base*.
+and, in `test/memory_ports.py`, an in-memory adapter, with the same cases run against both (`test/test_ports.py`). A
+rebuilt module takes the port as an argument (`core`, `forge`), with the real adapter as the default at the program's
+edge (the CLI's entry), never inside the module. Words, from the person's and the repo's: *terminal* (not "pane"),
+*label*, *document*, *machine*, *pull request*, *checks*, *base*.
+
+**Both real adapters are facades over the code that reads each answer today**, not a second reading of it
+(`github.pr_view`, `github.check_rows`, `main_breaks.read`, `base.hc_json`, `carry_over.rpc`): a rebuilt module moves
+those into the adapter when it is rebuilt, and until then there is one reading, not two.
 
 ### 6.1 `herdr_core_port.py`: herdr-core
 
 | Call | Answers | Behind it today |
 |---|---|---|
-| `terminals(all=False)` | list of terminal records (address, labels, status, program) | `hc ls --json` (`base.hc_json("ls")`) |
+| `terminals(all=False)` | list of terminal records; finished ones only with `all` | `hc ls --json` (`base.hc_json("ls")`) |
 | `terminal(ref)` | one record, or `None` | `hc get <t> --json` |
-| `status(ref)` | the terminal's reported status (`working`, `idle`, `blocked`, …) or `None` | the `status` of `get` (a turn counted as `at_rest` in `base.rest_record`) |
-| `label(ref, labels)` | `True` when set; `None` as a value clears | `hc label <t> k=v …` |
-| `send(ref, text)` | `True` when delivered to the terminal | `hc send <t> <text>` |
-| `read(ref, lines=None)` | the screen and history | `hc read` |
+| `status(ref)` | the terminal's reported status, or `None` | the `status` of `get` |
+| `label(ref, labels)` | `True` when set; a `None` value clears the key | `hc label <t> k=v …` |
+| `send(ref, text)` | `True` when delivered | `hc send <t> <text>` (never forced into a blocked program) |
+| `read(ref, lines=0)` | the screen and history, or `None` | `hc read` |
 | `kill(ref)` | `True` | `hc kill` |
-| `events(since=None)` | an iterator of change records: first a snapshot, then each change in order; `missed` after a gap | `hc events --json` (the service's `hub.ts` reads it too) |
-| `doc_get(name, on=None)` | `{value, version}` | the API's `doc.get` (`hc connect`, `carry_over.rpc`) |
-| `doc_set(name, value, version, on=None)` | `{version}`, or a refusal when `version` is stale | the API's `doc.set` |
+| `events(terminal=None)` | one record per change, in order, until the stream ends or the caller closes it | `hc events --json` |
+| `doc_get(name, on=None)` | `{value, version}`, or `None` | the API's `doc.get` (`hc connect`, `carry_over.rpc`) |
+| `doc_set(name, value, version, on=None)` | `{version}`, or `{error}` when `version` is stale | the API's `doc.set` |
 | `machines()` | the machines and each one's state | the API's `machine.list` |
+| `exec(argv, on=None, timeout=60)` | `{code, stdout, stderr, truncated}`, or `None` | the API's `machine.exec` |
 
-- **Real adapter** `HcCore`: the calls above through `base.hc_json`, `base.run` and `carry_over.rpc`, the three doors
-  the engine already goes through (so `guard.py`'s refusal of a live-session `hc` from a task's terminal still
-  holds, and a test's fake `hc` on `PATH` still works). No new door.
-- **In-memory adapter** `MemoryCore` (`test/memory_ports.py`): terminals, labels, documents and machines as dicts;
-  `send` appends to the terminal's inbox; `events` yields from a log. It keeps herdr-core's rules a module's tests
-  must see: a document's `version` is checked and refused when stale; an exec's output is cut at 8 MiB and says
-  `truncated` (the must-keep of #820); a terminal that finished is not in `terminals()` unless `all`.
-- **Throwaway** (`test/harness.py`) stays the real adapter's test harness: the shared cases run against it under
-  `SHEPHERDR_REAL_CORE=1`.
+- **`exec` and the cut (#820).** herdr-core cuts a program's output at 8 MiB and says `truncated`. `exec` returns that
+  flag, and the same case runs against `MemoryCore` (which cuts at the same size): a caller that needs a whole answer (a
+  task list) must refuse a cut one. The real adapter's case is the flow check's `hc connect` answering a `machine.exec`
+  with `truncated` (the adapter passes the flag through; the cut itself is herdr-core's, held by `service/list-reads.test.ts`).
+- **Events: how they open, recover and close.** The Python engine holds no snapshot of the terminals, so the port has
+  none: a caller reads `terminals()` for the list and `events()` for what changes after. The real adapter opens
+  `hc events --json` (one JSON line per change), ends when herdr-core's stream ends, and kills the process when the
+  caller closes the generator. A gap (`hc events` says `missed`) or an end is the caller's cue to read `terminals()`
+  again. `service/hub.ts`'s own `events.subscribe` (which replaces its terminal list on `missed`) is TypeScript and is
+  not moved. There is no `since` cursor: herdr-core has none, and a made-up one would mean nothing to the real adapter.
+  `MemoryCore.events` yields the same records and `missed` first after `forget(n)`.
+- **Real adapter `HcCore`** goes through `base.hc_json`, `base.run` and `carry_over.rpc`, the three doors the engine
+  already goes through (so `guard.py`'s refusal of a live-session `hc` from a task's terminal still holds, and a test's
+  fake `hc` on `PATH` still works). No new door.
+- **In-memory adapter `MemoryCore`** keeps herdr-core's rules a module's tests must see: a document's `version` is
+  checked and a stale write refused; an exec's output is cut at 8 MiB and says `truncated`; a finished terminal is not
+  in `terminals()` unless `all`; `send` never types into a blocked terminal.
 
 ### 6.2 `github_port.py`: GitHub
 
 | Call | Answers | Behind it today |
 |---|---|---|
-| `pr_view(repo, ref, fields)` | the pull request as a dict, or `None` | `gh pr view <n or branch> --repo … --json …` |
-| `prs(repo, head=None, state="open")` | list of pull requests | `gh pr list …` |
-| `checks(repo, sha)` | the checks' records for a commit (name, state, conclusion) | `gh api repos/…/commits/<sha>/check-runs` and `/status` |
-| `merge(repo, number, head, method)` | `(ok, why)`: merged exactly at `head` (`--match-head-commit`), never `--delete-branch` | `gh pr merge` (`merge_guard.pr_merge`, the one caller) |
-| `base(repo, branch)` | the base's newest commit and its checks, as `{sha, state}` | `gh api repos/…/branches/<b>` and the checks above |
+| `pr_view(repo, number)` | the pull request as `github.pr_view` returns it (its checks as `statusCheckRollup`, `checks_unknown` when they can't be read), or `None` | `gh pr view … --json`, the checks' REST fallback |
+| `checks(repo, sha)` | `{rows, whole, limited}` | `github.check_rows`: `gh api …/check-runs` and `…/status` |
+| `merge(repo, number, head, method)` | `(ok, err)`: merged exactly at `head`, never `--delete-branch` | `gh pr merge … --match-head-commit` |
+| `base(repo, branch)` | `{commits, required, seen_ci}`, or `None` | `main_breaks.read`: the base's newest commits, its required checks, whether any commit seen has a check |
 
-- **Real adapter** `GhCli`: the calls through `github.gh()`, the one door: its request-limit budget (`ghbudget`), its
-  "gh isn't installed" answer and its no-network answer all stay. It returns `None` / `(False, why)` where `gh()`
-  returned `(False, "", err)`.
-- **The merge stays one door.** `GhCli.merge` is what `merge_guard.pr_merge` calls (#411); the guard test in
-  `test/test_repo.py` that holds "one `gh pr merge`" is updated to name the adapter's method as the one place. No
-  other call to `gh pr merge` is added.
-- **In-memory adapter** `MemoryForge` (`test/memory_ports.py`): pull requests, their checks and their base as data;
-  `merge` refuses a head that is not the pull request's current one, as GitHub does; a request-limit answer can be
-  set to return, so a module's tests meet it.
+- **What a check read says, in four states** (the design round's finding: a partial answer must not clear a hold or leave
+  a task waiting for the wrong reason): *complete* (`whole` true, rows are all of them); *partial* (rows, `whole`
+  false: one of the two REST reads failed, so a failure may be missing: callers treat it as unseen, as `merge_guard.unseen`
+  does); *unavailable* (no rows, `whole` false); *rate-limited* (`limited` true, from `ghbudget.held`: rows say nothing).
+  `base` keeps the evidence `main_breaks.judge` needs to tell a base with no CI from one whose checks are missing:
+  the commits, the required names and `seen_ci`; it returns `None` where any of them couldn't be read ("never green").
+- **The merge stays one door (#411), and its caller too.** `merge_guard.pr_merge` now asks `GhCli(call).merge` (`call`:
+  the caller's `gh`, as before), after its holds and after the landing record is saved, in the same order as before. The
+  guard test in `test/test_repo.py` holds both halves: no `gh` call named `pr` `merge` outside `github_port.py`, and no
+  `.merge(` of a forge outside `merge_guard.py`. The first module whose tests use `MemoryForge` is the Merge gate's
+  rebuild (layer 8); 3b only moves the one call.
+- **Real adapter `GhCli`** goes through `github.gh`, looked up at each call (so tests that patch `github.gh` still do):
+  its request-limit budget (`ghbudget`), its "gh isn't installed" answer and its no-network answer all stay.
+- **In-memory adapter `MemoryForge`:** pull requests, their check reads and their bases as data; `merge` refuses a head
+  that isn't the pull request's current one ("Head branch was modified", as GitHub says) and a closed one; the
+  request limit can be set (`limited`), and every call then answers as GitHub's limit does.
 
 ### 6.3 What uses them in 3b
 
-Nothing in production: the engine's modules call `hc_json`, `run` and `gh` as they do, and keep doing so until each
-is rebuilt (its layer's pull request switches it to the port and deletes the old calls). In 3b the ports are held
-by:
-- their own tests, the same cases against the in-memory adapter and the real one (the real `HcCore` and `GhCli`
-  through a fake `hc` and a fake `gh` on `PATH`, as the existing tests do; the real throwaway core under
-  `SHEPHERDR_REAL_CORE=1`);
-- one module whose tests already fake `hc` or `gh` only as a pull request's view or a terminal's status, moved to
-  the in-memory adapters as the proof the seam is real: its per-test fakes are deleted in the same commit.
-  Every other module's fakes are deleted by its rebuild, not by 3b (deprecation-and-migration: no old path is
-  removed before its replacement is called).
+- **`merge_guard.pr_merge` uses `GhCli.merge`** (above): the one production call.
+- Their own tests (`test/test_ports.py`): the same cases against the in-memory adapter and the real one on the flow
+  check's stand-ins for `hc` and `gh` (nothing real runs); the real throwaway core is the opt-in
+  `SHEPHERDR_REAL_CORE=1` run of `test_guard`.
+- **One module's tests, moved to the in-memory adapters** (section 5b): the proof the seam is real. Every other
+  module's per-test fakes are deleted by its own rebuild, not here (deprecation-and-migration: no old path is removed
+  before its replacement is called).
 
 ## 7. What it adds, what it deletes, and the ratchet
 
-- **Adds:** nine file headers (docstring, imports), the table, the pass list, the stage list and the two ports'
-  interfaces and real adapters. Tests and the in-memory adapters are not counted.
-- **Deletes:** `commands.py`'s import header and the one-writer-per-name duplication of `c.<name>` reads; the tick's
-  thirteen blocks; the snapshot's nesting.
-- **The ratchet** (test/ratchet.py) has to end at or below its ceiling (99 305 code lines, 560 duplicated lines). The
-  new headers and ports are not free, so the layer opens with a budget (`--open 3b`) only if the counts are above
-  after the moves, and the same pull request closes it: the headers are paid for by the deleted header, the pass list
-  and the stage list, and the ports' real adapters are written as thin calls through the doors above.
-- **Measured** (written into this note when built): the ratchet's counts before and after; the timing flows "task
-  start" and "check" against layer 1's baseline (the same p50 and p95 within noise, as a pure move costs one import
-  per file); the cheap end-to-end smoke run (needs the trusted test folder; if a trust prompt appears it is "not
-  run: the test folder isn't trusted yet", never answered).
+(Filled in with the measured counts when built; see "Measured" below.)
 
 ## 8. Proof, as the plan asks
 

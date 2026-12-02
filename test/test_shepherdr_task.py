@@ -570,7 +570,7 @@ class BackToWork(unittest.TestCase):
         from unittest import mock
         sys.path.insert(0, BIN)
         import shepherdr_task.agents as agents
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         import shepherdr_task.news as news
         import shepherdr_task.tick as tick
         self.agents, self.commands, self.news, self.tick, self.mock = agents, commands, news, tick, mock
@@ -2337,7 +2337,7 @@ class DoneWorktreesGo(unittest.TestCase):
         """The tick's auto-merge of a Ready task whose pull request GitHub merged: merge_now() with its
         agent at the given status (SHEP-188). Nothing but GitHub and git is stubbed."""
         from unittest import mock
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         wt = self.task["worktree"]
         self.live = [{"address": "t1", "state": "live", "agent": "claude", "status": status, "cwd": wt,
                       "labels": {"shepherdr.role": "worker"}}]
@@ -2719,7 +2719,7 @@ class SetupBeforeTheAgent(unittest.TestCase):
 
     def begin(self, t, space="sp1"):
         """commands.begin with only the agent's start faked: what launch was given."""
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         got = {}
         from unittest import mock
         with mock.patch.object(commands, "launch", lambda s, t, argv, space, message=None, parent=None, setup=None, **kw: got.update(setup=setup) or {"address": "x"}), \
@@ -2792,7 +2792,7 @@ class SetupBeforeTheAgent(unittest.TestCase):
         self.assertIn("missing bun", open(log).read())  # stderr too
 
     def test_setup_failed_says_why(self):
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         import shepherdr_task.base as base
         from shepherdr_task.agents import task_status
         from unittest import mock
@@ -2826,7 +2826,7 @@ class MergedOnlyWithOwnWork(unittest.TestCase):
         from unittest import mock
         import shutil
         sys.path.insert(0, BIN)
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         import shepherdr_task.tick as tick
         self.commands, self.tick = commands, tick
         self.root = tempfile.mkdtemp()
@@ -4744,7 +4744,7 @@ class TimeLeft(unittest.TestCase):
     def setUp(self):
         from unittest import mock
         sys.path.insert(0, BIN)
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         self.commands, self.said = commands, []
         self.store = Store([{"id": 7, "title": "Web client", "state": "running", "agents": []}])
         for name, value in (("open_store", lambda args, write=True, wait=None: self.store), ("view", lambda s, t, live=None, helpers=(): {}),
@@ -5269,7 +5269,7 @@ class PrLooks(unittest.TestCase):
         from unittest import mock
         sys.path.insert(0, BIN)
         import shepherdr_task.agents as agents
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         import shepherdr_task.ghnews as ghnews
         import shepherdr_task.github as github
         import shepherdr_task.news as news
@@ -6399,7 +6399,7 @@ class Scheduled(unittest.TestCase):
         import shutil
         from unittest import mock
         sys.path.insert(0, BIN)
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         import shepherdr_task.queues as queues
         import shepherdr_task.settings as settings
         import shepherdr_task.store as store
@@ -6870,7 +6870,7 @@ class CompactAt(unittest.TestCase):
     def test_a_switch_keeps_the_size_it_ran_with(self):
         # picked in its chat (switch --argv), then switched to another CLI: the size goes along unless the task has its own
         from unittest import mock
-        from shepherdr_task import commands
+        from cmdspace import commands
         t = {"id": 1, "title": "x", "mode": "worktree", "agents": [
             {"agent": "claude", "argv": ["claude", "--model", "opus", "--autocompact", "300000"], "at": 5, "address": "a"}]}
         s = Store([t])
@@ -6989,7 +6989,7 @@ class ReviewedNamesItsCommit(unittest.TestCase):
         import shutil
         from unittest import mock
         sys.path.insert(0, BIN)
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         self.commands, self.argparse = commands, argparse
         self.root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.root, True)
@@ -7086,7 +7086,7 @@ class ReviewedFindsTheTaskWorktree(unittest.TestCase):
         import shutil
         from unittest import mock
         sys.path.insert(0, BIN)
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         import shepherdr_task.launch as launch
         self.commands, self.launch, self.argparse, self.mock = commands, launch, argparse, mock
         self.root = tempfile.mkdtemp()
@@ -9580,7 +9580,7 @@ class TaskFlow(unittest.TestCase):
         from unittest import mock
         import shutil
         sys.path.insert(0, BIN)
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         self.commands, self.mock = commands, mock
         self.root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.root, True)
@@ -10641,7 +10641,8 @@ class TaskFlow(unittest.TestCase):
     def test_task_agents_gives_its_workers_and_its_reviewers(self):
         """dmalis/shepherdr#560: the one way to a task's live agents with its reviewers (live_agents leaves its worker's
         helpers out), each as hc get gives it; news and list pass the helpers on to task_status."""
-        from shepherdr_task import agents, news, commands
+        from shepherdr_task import agents, news
+        from cmdspace import commands
         ls = {"terminals": [{"address": "t0", "state": "live", "labels": {}},
                             {"address": "t5", "state": "live", "parent": "t0", "labels": {}},
                             {"address": "t6", "state": "finished", "labels": {}}]}
@@ -13183,7 +13184,7 @@ class AskStaysOpenUntilAnswered(unittest.TestCase):
         """#653, gap 3: a worker that starts again with what came while it was stopped got them under an introduction
         of Herdr's that carried no mark, after the carry-on nudge, so its open ask closed though every kept notice was
         marked. The whole first message is Herdr's: its nudge, the introduction, each kept notice."""
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         import shepherdr_task.review_records as review_records
         self.begin(ago_ms=15_000)
         self.news.hold("t1", self.heads_ups()[0], "news", task=self.store.key(self.task))
@@ -13530,7 +13531,7 @@ class AskStaysOpenUntilAnswered(unittest.TestCase):
         """The final check: a copy held for a stopped worker (a page's reply) gave its next agent the notice's place
         when it started with what was kept. Only a notice that was for the terminal it was held for moves on."""
         import shepherdr_task.ask_closed as ask_closed
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         self.begin(ago_ms=15_000)
         other = ask_closed.marked("Herdr: your reviewer sd-1-review has begun now.")
         ask_closed.sent_to(other, "w-a")  # Herdr's own send, to another task's worker
@@ -14048,7 +14049,7 @@ class ExtraFlags(unittest.TestCase):
         import shutil
         from unittest import mock
         sys.path.insert(0, BIN)
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         import shepherdr_task.flags as flags
         import shepherdr_task.settings as settings
         import shepherdr_task.store as store
@@ -14282,7 +14283,7 @@ class HeldAnswerMarks(unittest.TestCase):
 
     def start_again(self, fails=False):
         from unittest import mock
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         seen = []
         s = types.SimpleNamespace(dirty=False, key=lambda t: "SHOP-2")
 
@@ -18355,7 +18356,7 @@ class ParallelCollisions(unittest.TestCase):
         from unittest import mock
         import shutil
         sys.path.insert(0, BIN)
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         import shepherdr_task.github as github
         import shepherdr_task.ghnews as ghnews
         import shepherdr_task.launch as launch
@@ -18836,8 +18837,8 @@ class ChecksWait(unittest.TestCase):
         self.assertNotIn("failed", self.cw.line({"state": "ready", "pr": pr}, 0))
         self.cw.fresh(pr)
         self.assertEqual(pr, {"checks": "failed", "wait": "Checks running"})
-        with open(os.path.join(BIN, "shepherdr_task", "commands.py")) as f:
-            self.assertRegex(f.read(), r'pr\["wait"\] = PR_CHECKS_RUNNING\n\s+from \.checkwait import fresh.*\n\s+fresh\(pr\)')
+        if True:
+            self.assertRegex(__import__("cmdspace").source(), r'pr\["wait"\] = PR_CHECKS_RUNNING\n\s+from \.checkwait import fresh.*\n\s+fresh\(pr\)')
 
     def test_github_working_out_a_merge_is_not_merging(self):
         """Merging on its own, its checks passed, GitHub still works out whether it can merge: that, not Merging."""
@@ -18903,7 +18904,7 @@ class NeverTypedIntoAShell(unittest.TestCase):
         import shepherdr_task.news as news
         import shepherdr_task.revive as revive
         import shepherdr_task.machines as machines
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         self.agents, self.news, self.revive, self.machines, self.commands = agents, news, revive, machines, commands
         self.tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -21007,6 +21008,9 @@ class StartAfter(unittest.TestCase):
     # ---- pinned seams (a sync that changes them breaks this patch) ----
 
     def source(self, name):
+        if name == "commands.py":   # the commands' code is in the files of the modules that own them (layer 3b)
+            import cmdspace
+            return cmdspace.source()
         with open(os.path.join(BIN, "shepherdr_task", name)) as f:
             return f.read()
 
@@ -21045,7 +21049,7 @@ class QueueStall(unittest.TestCase):
 
     def setUp(self):
         sys.path.insert(0, BIN)
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         self.real_begin = commands.begin  # before Scheduled's fake replaces it
         StartAfter.setUp(self)
         from unittest import mock
@@ -21817,7 +21821,9 @@ class Urgent(unittest.TestCase):
         """What the mark relies on in shepherdr-task: if one of these changes, adapt the patch (fork-patch skill, step 4)."""
         import inspect
         sys.path.insert(0, BIN)
-        from shepherdr_task import assistant_settings, browsers, commands, news
+        from shepherdr_task import assistant_settings, browsers, news
+        # the variable a task's worker shell carries (the agent check reads it)
+        from cmdspace import commands
         # the variable a task's worker shell carries (the agent check reads it)
         self.assertEqual(browsers.browser_env("shop#1", "sp1")[0], "SHEPHERDR_BROWSER_TASK=shop#1")
         # edit: the mark's check, then the move, then the store for the other changes
@@ -22153,7 +22159,7 @@ class WorkersNeverStallProof(unittest.TestCase):
     def test_ready_tells_its_agent_what_to_do(self):
         from shepherdr_task import proof_hold
         self.assertIn("run ready again with --proof <its id>", proof_hold.TOLD)
-        self.assertIn("proof_hold.TOLD", __import__("pathlib").Path(BIN, "shepherdr_task", "commands.py").read_text())
+        self.assertIn("proof_hold.TOLD", __import__("cmdspace").source())
 
 
 class WorkersNeverStallRounds(unittest.TestCase):
@@ -22204,7 +22210,7 @@ class WorkersNeverStallRounds(unittest.TestCase):
         self.add("Edited", prompt="Fix it.", here=True)
         self.run_cmd(self.commands.cmd_edit, id="1", prompt="Fix it. At most 2 review rounds.", title=None, prompt_file=None)
         self.assertNotIn("review_rounds", self.task(1).get("set") or {})
-        src = __import__("pathlib").Path(BIN, "shepherdr_task", "commands.py").read_text()
+        src = __import__("cmdspace").source()
         self.assertIn('brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: a task added before', src)
 
 
@@ -24395,7 +24401,7 @@ class TypedAsks(unittest.TestCase):
     def test_ready_ends_a_hidden_ask(self):
         """Ready with the ask hidden under failing checks (a fix withdrawn, as finalize does for ready): over at once, so
         back at work its old id is never answerable again."""
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         from unittest import mock
         wid = self.ask()["wait"]
         with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
@@ -24411,7 +24417,7 @@ class TypedAsks(unittest.TestCase):
         self.me = {"shepherdr.role": "coordinator"}
         self.refused(self.answer, "over or was replaced: nothing sent", wait=wid, text="Keep it.")
         self.assertEqual(self.held, [])
-        src = open(os.path.join(BIN, "shepherdr_task", "commands.py")).read()
+        src = __import__("cmdspace").source()
         self.assertRegex(src, r't\["state"\], t\["ready_at"\] = "ready", now\(\)\n.*\n\s+leave_working\(t, t\["ready_at"\]\)',
                          "ready's finalize ends it the same way")
 
@@ -25669,7 +25675,7 @@ class ReviewerPacketCarriesTheProof(unittest.TestCase):
         not the newest page it published as a proof."""
         import argparse
         from unittest import mock
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         older = self.made("older-proof-cd34", "An older page", 1, ["index.html", "older.png"], proof=False)
         self.publish(self.page, older)
         self.commit("fixed")
@@ -25721,7 +25727,7 @@ class ProviderStopKept(unittest.TestCase):
 
     def setUp(self):
         sys.path.insert(0, BIN)
-        import shepherdr_task.commands as commands
+        from cmdspace import commands
         self.real = commands.begin  # as shipped, before Scheduled's fake replaces it (real_begin)
         Next32.setUp(self)
         import shepherdr_task.automations as au
@@ -27002,7 +27008,7 @@ class AssistantWaitWords(unittest.TestCase):
         import shepherdr_task.home as home
         import shepherdr_task.output as output
         import shepherdr_task.wait_record as wr
-        src = inspect.getsource(self.commands)
+        src = __import__("cmdspace").source()
         self.assertIn("v = assistant_wait.word(t, view(s, t, mine, helpers), on)", src)
         self.assertIn("v = assistant_wait.word(t, view(s, t, live), assistant_wait.assistants())", src)
         self.assertIn("text.append(assistant_wait.why_line(v))", src)

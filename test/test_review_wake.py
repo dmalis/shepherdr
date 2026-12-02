@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 sys.path.insert(0, os.path.join(ROOT, "test"))
 
 from shepherdr_task import held_marks, news, review_records, reviewers, store, tick  # noqa: E402
-import shepherdr_task.commands as commands  # noqa: E402
+from cmdspace import commands  # noqa: E402
 import test_review_records  # noqa: E402  (its harness, by module: a class imported here would run its tests again)
 
 
@@ -165,10 +165,7 @@ class AFinishedReviewWakesItsWorker(unittest.TestCase):
         self.stop()
         self.assertTrue(reviewers.carried_on(self.task))   # what cmd_resume calls after it starts the agent again
         self.assertFalse(reviewers.carried_on(self.task), "nothing left to lift")
-        with open(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "commands.py")) as f:
-            src = f.read()
-        resume = src[src.index("def cmd_resume"):src.index("def cmd_resume") + 2000]
-        self.assertIn("carried_on(t)", resume)
+        self.assertIn("carried_on(t)", __import__("inspect").getsource(commands.cmd_resume))
 
     def test_its_rest_is_timed_while_the_worker_works_or_the_task_is_stopped(self):
         """#744, review round 1: a reviewer that rested past the limit while its worker worked (or the task stood
