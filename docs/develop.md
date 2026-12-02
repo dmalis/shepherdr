@@ -174,9 +174,9 @@ where that would raise it: a layer's last pull request lowers the ceiling to the
 A layer in progress is `python3 test/ratchet.py --open <layer> --budget <code>,<duplicated>` (one at a time; its
 starting numbers are the ceiling, its budget the most it may stand above them, set when it opens and never raised):
 while its entry (`open`) is in the file CI prints how far above those numbers each tree is and passes, within the
-budget. The allowance is the layer's: CI (`--not-above BASE --pr NAME`) lets only a pull request whose branch or title
-says "Layer <name>" stand above its base's counts while the layer is open; any other may not add a line or a
-duplicate. Opening a layer is such a pull request too. Its last pull
+budget. The allowance is the layer's: CI (`--not-above BASE --pr BRANCH --title TITLE`) lets only a pull request whose branch starts
+`layer-<name>` or whose title starts "Layer <name>:" stand above its base's counts while the layer is open; any other may not add a line or a
+duplicate. Opening a layer is such a pull request too. The run after a merge has no branch and holds only the ceiling and the budget. Its last pull
 request brings both numbers to or below them, runs `--write` (which removes the entry and takes the new numbers), and
 without the entry the check is strict again.
 

@@ -589,7 +589,7 @@ Each layer section below lists only what is its own. Every layer also:
     the ceiling, and a budget: the most it may stand above them, set when it opens and never raised). Without `open`
     the check is strict: either total above the ceiling fails. With it, CI prints how far above its starting numbers
     each tree is, and passes within the budget; only one layer is open at a time. The allowance is the layer's: while it is
-    open, CI lets only a pull request whose branch or title says "Layer <name>" stand above its base's counts; any
+    open, CI lets only a pull request whose branch starts `layer-<name>` or whose title starts "Layer <name>:" stand above its base's counts; any
     other may not add a line or a duplicate (a rule the task added to the Assistant's open-layer design, after review). A layer closes by removing
     the entry, which needs both numbers at or below the starting ones, and the ceiling then takes the new numbers.
     CI also fails a pull request whose file's ceiling or budget is above its base's, and the pull request that

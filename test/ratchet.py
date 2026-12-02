@@ -4,7 +4,7 @@ tree (mods/tasks, service, core, web), which may only go down. Counts only; test
     python3 test/ratchet.py                  the counts, per tree and in all, beside the ceiling
     python3 test/ratchet.py --write          the ceiling: the counts now (refused where it would go up); closes an open layer
     python3 test/ratchet.py --open LAYER     opens a layer at the ceiling (one at a time): it may stand above, shown
-    python3 test/ratchet.py --not-above REF [--pr NAME]  this branch's ceiling is not above REF's (a pull request's base)
+    python3 test/ratchet.py --not-above REF [--pr BRANCH --title TITLE]  this branch's ceiling is not above REF's (a pull request's base)
 
 The words: *code lines* are the non-blank lines that are not comments (a Python docstring is a comment). *Duplicated
 lines* are the code lines inside a window of WINDOW code lines, at least MIN_CHARS characters in all, that occurs
@@ -160,11 +160,12 @@ def main(argv=None):
     p.add_argument("--open", metavar="LAYER", help="opens a layer at the ceiling (one at a time), with --budget")
     p.add_argument("--budget", metavar="CODE,DUPLICATED", help="the most lines an open layer may stand above its start")
     p.add_argument("--not-above", metavar="REF", help="this branch's ceiling isn't above REF's (git show REF:test/ratchet.json)")
-    p.add_argument("--pr", metavar="NAME", default="", help="with --not-above: the pull request's branch and title; while a layer is open "
-                   "only one that names it (\"Layer 2\") may stand above REF's counts")
+    p.add_argument("--pr", metavar="BRANCH", help="with --not-above: this is a pull request from BRANCH; while a layer is open only its "
+                   "own (branch \"layer-2...\", or --title \"Layer 2: ...\") may stand above REF's counts")
+    p.add_argument("--title", default="", help="with --pr: the pull request's title")
     a = p.parse_args(argv)
     if a.not_above:
-        return not_above(a.not_above, a.pr)
+        return not_above(a.not_above, a.pr, a.title)
     now = count()
     data = load() if os.path.exists(FILE) else None
     if a.open:
@@ -203,16 +204,20 @@ def counts_at(ref):
         return count([os.path.relpath(os.path.join(dp, f), d) for dp, _, fs in os.walk(d) for f in fs], d)
 
 
-def belongs_to(layer, name):
-    """Whether a pull request's name (its branch and title) says it is the open layer's: "layer-2", "layer 2" or "Layer 2"."""
-    return bool(re.search(rf"\blayer[ _-]{re.escape(str(layer))}(?![0-9a-z])", name or "", re.I))
+def belongs_to(layer, branch, title):
+    """Whether a pull request is the open layer's own: its branch starts "layer-<name>" (after at most a "task/"), or its
+    title starts "Layer <name>" followed by a colon or a dash. A mention of the layer elsewhere in a name carries nothing."""
+    name = re.escape(str(layer))
+    return bool(re.match(rf"(?:task/)?layer-{name}(?:$|[-/_])", branch or "", re.I)
+                or re.match(rf"\s*layer {name}\s*[:\u2013\u2014-]", title or "", re.I))
 
 
-def not_above(ref, name=""):
+def not_above(ref, branch=None, title=""):
     """This branch's file against `ref`'s: the ceiling not raised, an open layer's budget not raised, one layer open at a
     time. Where `ref` has no file yet (the one that introduces it) the ceiling must be `ref`'s counts exactly. While a
-    layer is open at `ref`, only a pull request named for it (`name`: branch and title) may stand above `ref`'s own
-    counts: any other may not add a line or a duplicate, so the layer's budget is the layer's."""
+    layer is open at `ref`, only a pull request that is its own (`belongs_to`, by its `branch` and `title`) may stand
+    above `ref`'s own counts: any other may not add a line or a duplicate, so the layer's budget is the layer's. Without
+    a `branch` this is no pull request (CI's run after a merge): the ownership was held when it was one."""
     mine = load()
     got = subprocess.run(["git", "show", f"{ref}:test/ratchet.json"], cwd=ROOT, capture_output=True, text=True)
     if got.returncode != 0:
@@ -230,12 +235,13 @@ def not_above(ref, name=""):
         bad.append(f"only one layer is open at a time: {o['layer']!r} still is")
     if o and m and o["layer"] == m["layer"] and any(m["budget"][k] > o["budget"][k] for k in o["budget"]):
         bad.append(f"layer {m['layer']!r}'s budget is raised ({o['budget']} to {m['budget']})")
-    if m and not o and (not belongs_to(m["layer"], name)):
-        bad.append(f"opens layer {m['layer']!r}, which this pull request's name does not carry (e.g. \"Layer {m['layer']}: ...\")")
-    if o and not belongs_to(o["layer"], name):
+    pull = branch is not None
+    if pull and m and not o and not belongs_to(m["layer"], branch, title):
+        bad.append(f"opens layer {m['layer']!r}: its pull request's branch starts \"layer-{m['layer']}\" or its title \"Layer {m['layer']}:\"")
+    if pull and o and not belongs_to(o["layer"], branch, title):
         grown = above(count(), counts_at(ref))
         if grown:
-            bad.append(f"this pull request is not layer {o['layer']!r}'s (its name must say \"Layer {o['layer']}\") and adds {grown} "
+            bad.append(f"this pull request is not layer {o['layer']!r}'s (its branch must start \"layer-{o['layer']}\" or its title \"Layer {o['layer']}:\") and adds {grown} "
                        f"to {ref}'s counts: only the open layer's own pull requests may")
     print(f"The file against {ref}: " + ("; ".join(bad) if bad else "the ceiling and the open layer's budget are not raised"))
     return 1 if bad else 0

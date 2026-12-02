@@ -236,20 +236,23 @@ class AgainstTheBase(unittest.TestCase):
         self.commit("opens layer 2")
         with open(os.path.join(self.dir, "service", "a.ts"), "a") as f:
             f.write("export const c = 3\n")                       # one more code line
-        self.assertEqual(ratchet.not_above("HEAD", "task/other-fix Fix the thing"), 1)
-        self.assertEqual(ratchet.not_above("HEAD", "task/layer-2-the-first Layer 2: the first part"), 0)
-        self.assertEqual(ratchet.not_above("HEAD", "task/layer-20-x Layer 20"), 1)       # another layer's name
+        self.assertEqual(ratchet.not_above("HEAD", "task/other-fix", "Fix the thing"), 1)
+        self.assertEqual(ratchet.not_above("HEAD", "task/layer-2-the-first", "Layer 2: the first part"), 0)
+        self.assertEqual(ratchet.not_above("HEAD", "task/layer-20-x", "Layer 20"), 1)       # another layer's name
+        self.assertEqual(ratchet.not_above("HEAD", "task/layer-4-y", "Layer 4: keep checks working through Layer 2"), 1)  # a mention
+        self.assertEqual(ratchet.not_above("HEAD", None), 0)      # the run after a merge: no pull request, nothing to own
         with open(os.path.join(self.dir, "service", "a.ts"), "w") as f:
             f.write("export const a = 1\n")                       # an unrelated one that deletes
-        self.assertEqual(ratchet.not_above("HEAD", "task/other-fix"), 0)
+        self.assertEqual(ratchet.not_above("HEAD", "task/other-fix", "t"), 0)
 
     def test_opening_a_layer_needs_the_layers_own_pull_request(self):
         now = ratchet.count()
         ratchet.save({"ceiling": now})
         self.commit("first ceiling")
         ratchet.save({"ceiling": now, "open": {"layer": "3", "started": now, "budget": {"code": 5, "duplicated": 1}}})
-        self.assertEqual(ratchet.not_above("HEAD", "task/something"), 1)
-        self.assertEqual(ratchet.not_above("HEAD", "task/layer-3 Layer 3: opens"), 0)
+        self.assertEqual(ratchet.not_above("HEAD", "task/something", "x"), 1)
+        self.assertEqual(ratchet.not_above("HEAD", "task/x", "Layer 3: opens"), 0)
+        self.assertEqual(ratchet.not_above("HEAD", None), 0)
 
 
 class TheRatchet(unittest.TestCase):

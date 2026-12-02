@@ -292,6 +292,24 @@ class Corrections(unittest.TestCase):
         self.assertEqual(f["screen after socket"], {"n": 9, "p50": 120.0, "p95": 120.0, "max": 120.0, "never": 0, "unmeasured": 1})
         self.assertEqual(f["seen"]["never"], 0)
 
+    def test_the_review_that_ends_early_leaves_its_reviewer_done_gap_unmeasured(self):
+        import timing_flows as tf
+        rig = mock.Mock(logs=os.path.join(tempfile.mkdtemp(), "agents"))
+        os.makedirs(rig.logs)
+        rig.log.return_value = []
+        rig.settle.return_value = 0
+        rig.in_agent.return_value = lambda *a, **k: {"out": "", "err": "", "code": 1}      # no reviewer: no wait-for name
+        rig.event.return_value = None
+        rig.seen.return_value = {"seen": 500.0, "on the socket": 380.0, "screen after socket": 120.0}
+        with mock.patch.object(tf, "started", return_value=("T-1", "w")), mock.patch.object(tf, "commit_in"), \
+                mock.patch.object(tf, "open_task"), mock.patch.object(tf, "close_task"):
+            with self.assertRaises(tf.FlowFailed) as raised:
+                tf.review(rig, 1)
+        got = raised.exception.got
+        self.assertEqual(got["reviewer done screen after socket"], tf.UNMEASURED)
+        f = timing.figures([got], [], 150_000, None, tf.FIGURES["review"])
+        self.assertEqual(f["reviewer done screen after socket"], {"n": 0, "no sample": True, "unmeasured": 1})
+
     def test_one_marker_for_unmeasured(self):
         import timing_flows as tf
         self.assertIs(tf.UNMEASURED, timing.UNMEASURED)

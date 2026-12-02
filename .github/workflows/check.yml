@@ -180,10 +180,16 @@ jobs:
         # test_ratchet holds the counts to the ceiling; this holds the ceiling itself to the base's
         env:
           RATCHET_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          RATCHET_PR: ${{ github.head_ref }} ${{ github.event.pull_request.title }}
+          RATCHET_BRANCH: ${{ github.head_ref }}
+          RATCHET_TITLE: ${{ github.event.pull_request.title }}
         run: |
           case "$RATCHET_BASE" in ''|0000000000000000000000000000000000000000) exit 0 ;; esac
-          python3 test/ratchet.py --not-above "$RATCHET_BASE" --pr "$RATCHET_PR"
+          # a pull request names its branch and title, which say whether it is the open layer's own; the run after a merge doesn't
+          if [ -n "$RATCHET_BRANCH" ]; then
+            python3 test/ratchet.py --not-above "$RATCHET_BASE" --pr "$RATCHET_BRANCH" --title "$RATCHET_TITLE"
+          else
+            python3 test/ratchet.py --not-above "$RATCHET_BASE"
+          fi
           python3 test/ratchet.py   # the counts per tree beside the ceiling, and how far above an open layer is
       - name: the flow check
         working-directory: test
