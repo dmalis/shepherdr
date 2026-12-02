@@ -63,6 +63,132 @@ class PushFilter(unittest.TestCase):
             self.assertTrue(push_runs_for(f), f)
 
 
+FAKE_GH = r'''#!/bin/bash
+# the jobs API, as the step sees it: each call answers with the next listing file (the last one again after that),
+# filtered by the --jq the step passes, as gh does
+dir=$(dirname "$0")
+n=$(( $(cat "$dir/calls" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$dir/calls"
+filter=""
+while [ $# -gt 0 ]; do
+  [ "$1" = --jq ] && { filter=$2; shift; }
+  shift
+done
+f="$dir/listing-$n.json"
+[ -f "$f" ] || f="$dir/listing-last.json"
+[ "$(cat "$f")" = FAIL ] && { echo "gh: HTTP 502" >&2; exit 1; }
+jq -r "$filter" "$f"
+'''
+
+FAKE_SLEEP = '#!/bin/bash\necho "$1" >> "$(dirname "$0")/slept"\n'
+
+
+def job(name, status, conclusion):
+    return {"name": name, "status": status, "conclusion": conclusion}
+
+
+class FinalJob(unittest.TestCase):
+    """The `check` job's step, its real script run against a jobs listing we feed it (a fake gh and sleep first on PATH):
+    #917, a job GitHub still lists as running while every `needs` result is success."""
+
+    def run_step(self, *listings, results="success success success"):
+        """The listings in the order GitHub gives them (a list of jobs, or "FAIL" for an API error): the step's
+        (exit code, its output, how many seconds it slept in all, how many times it read the listing)."""
+        import json
+        script = re.search(r"(?ms)- name: every part passed\n.*?        run: \|\n(.*)\Z", jobs(text())["check"]).group(1)
+        script = re.sub(r"(?m)^          ", "", script)
+        d = tempfile.mkdtemp(prefix="check-step-")
+        self.addCleanup(shutil.rmtree, d, True)
+        for name, body in (("gh", FAKE_GH), ("sleep", FAKE_SLEEP)):
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                f.write(body)
+            os.chmod(os.path.join(d, name), 0o755)
+        for i, listing in enumerate(listings, 1):
+            name = "listing-last.json" if i == len(listings) else f"listing-{i}.json"
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                f.write(listing if listing == "FAIL" else json.dumps({"jobs": listing}))
+        p = tempfile.NamedTemporaryFile("w", suffix=".sh", dir=d, delete=False)
+        p.write(script)
+        p.close()
+        self.assertEqual(subprocess.run(["bash", "-n", p.name]).returncode, 0)
+        env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], RESULTS=results, GH_TOKEN="x",
+                   JOBS="repos/o/r/actions/runs/1/attempts/1/jobs?per_page=100")
+        r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", p.name], env=env, capture_output=True, text=True, timeout=60)
+        def read(name):
+            try:
+                with open(os.path.join(d, name), encoding="utf-8") as f:
+                    return f.read().split()
+            except FileNotFoundError:
+                return []
+        return r.returncode, r.stdout + r.stderr, sum(int(s) for s in read("slept")), len(read("calls")) and int(read("calls")[0])
+
+    def test_every_job_passed(self):
+        code, out, slept, _ = self.run_step([job("build", "completed", "success"), job("check", "in_progress", None)])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(slept, 0)
+
+    def test_a_job_still_listed_as_running_that_then_completes_with_success_passes(self):
+        # the run of #915 and #916: every `needs` result was success, the listing still read the flow check as in_progress
+        running = [job("build", "completed", "success"), job("flow", "in_progress", None), job("check", "in_progress", None)]
+        done = [job("build", "completed", "success"), job("flow", "completed", "success"), job("check", "in_progress", None)]
+        code, out, slept, calls = self.run_step(running, running, done)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(calls, 3)
+        self.assertGreater(slept, 0)
+
+    def test_a_job_that_completes_with_failure_fails_and_is_named(self):
+        running = [job("flow", "in_progress", None), job("check", "in_progress", None)]
+        failed = [job("flow", "completed", "failure"), job("check", "in_progress", None)]
+        code, out, _, _ = self.run_step(running, failed)
+        self.assertEqual(code, 1, out)
+        self.assertIn("a part of the check didn't pass", out)
+        self.assertIn("flow: failure", out)
+        self.assertNotIn("not finished", out)
+
+    def test_a_failed_job_fails_at_once_without_waiting_for_another_still_running(self):
+        listing = [job("flow", "completed", "failure"), job("web", "in_progress", None), job("check", "in_progress", None)]
+        code, out, slept, calls = self.run_step(listing)
+        self.assertEqual(code, 1, out)
+        self.assertEqual((slept, calls), (0, 1))
+
+    def test_a_skipped_or_cancelled_job_is_not_a_pass(self):
+        for conclusion in ("skipped", "cancelled", "timed_out"):
+            code, out, _, _ = self.run_step([job("flow", "completed", conclusion), job("check", "in_progress", None)])
+            self.assertEqual(code, 1, conclusion)
+            self.assertIn(f"flow: {conclusion}", out)
+
+    def test_a_job_that_never_completes_fails_as_not_finished_after_about_two_minutes(self):
+        running = [job("build", "completed", "success"), job("flow", "in_progress", None), job("check", "in_progress", None)]
+        code, out, slept, calls = self.run_step(running)
+        self.assertEqual(code, 1, out)
+        self.assertIn("hasn't finished", out)
+        self.assertIn("flow: in_progress", out)
+        self.assertNotIn("didn't pass", out)
+        self.assertGreaterEqual(slept, 100)
+        self.assertLessEqual(slept, 150)
+        self.assertGreater(calls, 3)
+
+    def test_a_queued_job_counts_as_not_finished_too(self):
+        code, out, _, _ = self.run_step([job("flow", "queued", None), job("check", "in_progress", None)])
+        self.assertEqual(code, 1, out)
+        self.assertIn("flow: queued", out)
+
+    def test_a_listing_that_fails_once_is_read_again(self):
+        code, out, _, calls = self.run_step("FAIL", [job("build", "completed", "success"), job("check", "in_progress", None)])
+        self.assertEqual((code, calls), (0, 2), out)
+
+    def test_a_listing_that_never_comes_fails(self):
+        code, out, _, _ = self.run_step("FAIL")
+        self.assertEqual(code, 1, out)
+        self.assertIn("GitHub didn't list this run's jobs", out)
+
+    def test_a_needs_result_that_is_not_success_fails_before_the_listing_is_read(self):
+        code, out, slept, calls = self.run_step([job("build", "completed", "success")], results="success failure success")
+        self.assertEqual(code, 1, out)
+        self.assertIn("a part of the check didn't pass (failure)", out)
+        self.assertEqual((slept, calls), (0, 0))
+
+
 class CheckWorkflow(unittest.TestCase):
     def test_every_part_is_in_checks_needs(self):
         j = jobs(text())
@@ -78,8 +204,6 @@ class CheckWorkflow(unittest.TestCase):
         self.assertIn('[ "$r" = success ] ||', c)
         # a matrix folds its jobs into one result: each job of the run is read from GitHub too
         self.assertIn("actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs", c)
-        self.assertIn('select(.name != "check" and .conclusion != "success")', c)
-        self.assertIn('[ -z "$bad" ] || {', c)
         self.assertIn("actions: read", c)
 
     def test_every_check_still_runs(self):
