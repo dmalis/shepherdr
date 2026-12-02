@@ -953,7 +953,8 @@ def read_outcome(s, ask, now=time.time, sleep=time.sleep, first=None):
                 return "wait", dict(seen, unread=True)
             sleep(max(0.0, update_poll_s()))
             continue
-        seen = {k: u.get(k) for k in ("state", "at", "done_at", "version") if u.get(k) is not None}
+        # `started`: a channel runner's words on what it started again (channel_run.start_safe; Stable's has none)
+        seen = {k: u.get(k) for k in ("state", "at", "done_at", "version", "started") if u.get(k) is not None}
         at = u.get("at")
         if not isinstance(at, (int, float)) or at < ask["asked"]:
             return "failed", dict(seen, state="not started")
@@ -1057,10 +1058,13 @@ def baseline(p, run_key, folder, capture=False, live=True, hostname=None, adopt=
     seen = read_baseline(s)
     if s.channel:
         # a release that failed is never the baseline, recorded or not (Codex's check of #848): held, saying what was
-        # found; and the quarantine's releases are unmarked, so no way back ever takes one
+        # found; and Insiders' record is brought in line with the pipeline's (channel.settle_record): the quarantine's
+        # releases unmarked, its passed installs noted, so the way back takes only a release that passed doctor
         with state.locked(p) as st:
             why = channel.failed_words(s, st, seen, have)
-            channel.unmark_quarantined(p, st)
+            channel.settle_record(p, st)
+        if not why and not have:
+            why = channel.first_words(p, s, seen)   # a first baseline only once doctor passed on it (Codex's review)
         if why:
             raise Refused(why, outcome="held", kind="pipeline", gate="baseline", seen=seen)
     if not have:
@@ -1559,6 +1563,7 @@ def health(p, run_key, folder, repo, sha, live=True, hostname=None, tag=None, sl
         raise Refused(f"health failed at {failed[0]}: {failed[1]}", outcome="rollback", next="rollback", lines=words)
     with state.locked(p) as st:
         st["install"] = dict(st.get("install") or {}, health=words, passed=True)
+        channel.passed(p, st, sha)     # a channel's: now a way back (Root.last_healthy takes only these, #848)
     return passed(p, s, run_key, folder, repo, sha, words, live if tag is None else tag)
 
 
@@ -1751,6 +1756,7 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         st["rollback"] = dict(st.get("rollback") or {}, health=words, **({"titles": titles} if titles else {}),
                               **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}))
         quarantine(p, st, cand, step)
+        channel.passed(p, st, base_sha)     # its health, doctor too, passed again just now
         state.set_phase(st, "rolled-back")
     return {"outcome": "rolled-back", "baseline": base_sha, "quarantined": cand, "lines": words,
             **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}),
@@ -1990,6 +1996,7 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
                           "tag": rb.get("tag")}
         if left:
             quarantine(p, st, left, RECOVER_STEP)
+        channel.passed(p, st, target)
         r = st.get("run") or {}
         st["installs"] = (st.get("installs") or [])[-(state.KEEP - 1):] + [
             {"sha": target, "version": rec.get("version"), "at": state.stamp(), "tag": rb.get("tag"),

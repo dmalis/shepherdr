@@ -339,7 +339,12 @@ class Recovery(Home):
         for name in channel_install.COMMANDS:
             os.symlink(os.path.join(self.R.current, channel_install.COMMANDS[name]), os.path.join(self.R.bin, name))
 
-    def release(self, rid, complete=True, healthy=True, age=0, knows=layout.LAYOUT):
+    def release(self, rid, complete=True, healthy=True, age=0, knows=layout.LAYOUT, passed=None):
+        """A release on disk; a healthy one also passed the pipeline's doctor (the record's `passed`) unless passed
+        says otherwise."""
+        if healthy if passed is None else passed:
+            rec = self.R.record()
+            self.R.save(dict(rec, passed=(rec.get("passed") or []) + [rid]))
         d = self.R.release(rid)
         os.makedirs(d)
         for name in channel_install.COMMANDS.values():
@@ -415,6 +420,63 @@ class Recovery(Home):
             ok, why = channel_install.activate(self.R, "d")
         self.assertFalse(ok)
         self.assertEqual(self.R.current_id(), "a", why)
+
+    def test_a_failed_activation_never_falls_back_to_a_release_only_activated(self):
+        """Codex's review of #848, the Assistant's call: the way back takes only a release the pipeline's doctor passed
+        (the record's `passed`). b passed its activation (marked healthy) but never doctor, newer or not: skipped for a;
+        with no release that passed, current stays and says why."""
+        self.release("a", age=1)
+        self.release("b", age=2, passed=False)
+        self.release("d", healthy=False, age=3)
+        channel_install.point(self.R, "d")
+        with mock.patch.object(channel_install, "health", return_value=(False, "no answer")), \
+                mock.patch.object(channel_install, "service"):
+            ok, why = channel_install.activate(self.R, "d")
+            self.assertEqual((ok, self.R.current_id()), (False, "a"), why)
+            self.R.save(dict(self.R.record(), passed=[]))
+            channel_install.point(self.R, "d")
+            ok, why = channel_install.activate(self.R, "d")
+        self.assertEqual((ok, self.R.current_id()), (False, "d"), why)
+
+    def test_after_a_failed_install_the_runner_starts_only_a_release_that_passed_doctor(self):
+        """Codex's review of #848: after an install that failed or died, the runner started its service and scheduler
+        on whatever current named, the failed release too. Now (channel_run.start_safe) it starts only a release that
+        passed doctor: current, or the installer's way back, pointed at first; with neither, nothing starts, and its
+        words say so. A passed install starts what it installed."""
+        from shepherdr_task import channel_run
+        self.release("a", age=1)
+        self.release("d", healthy=False, age=2)
+        started = []
+        with mock.patch.object(channel_run, "start_both", lambda r, **kw: started.append(self.R.current_id()) or ["ok"]):
+            channel_install.point(self.R, "d")
+            self.assertEqual(channel_run.start_safe(self.root, ok=True), ["ok"])
+            channel_install.point(self.R, "d")
+            self.assertEqual(channel_run.start_safe(self.root), ["ok"])
+            self.assertEqual(started, ["d", "a"], "a failed install: back on a first")
+            self.R.save(dict(self.R.record(), passed=[]))
+            channel_install.point(self.R, "d")
+            said = channel_run.start_safe(self.root)
+        self.assertEqual(started, ["d", "a"], "nothing started")
+        self.assertEqual(self.R.current_id(), "d")
+        self.assertEqual(len(said), 1)
+        self.assertTrue(said[0].startswith("nothing started: d didn't pass"), said)
+
+    def test_a_child_whose_install_failed_leaves_a_failed_release_stopped(self):
+        """The child's `finally` (cmd_child) goes through start_safe: an install that failed with no release that
+        passed doctor leaves the channel stopped, and its outcome says so."""
+        from shepherdr_task import channel_run
+        self.release("d", healthy=False, age=2)
+        channel_install.point(self.R, "d")
+        channel_run._write(channel_run.outcome_path(self.root), {"state": "running", "run": "k#1"})
+        with mock.patch.dict(os.environ, {layout.ROOT_VAR: self.root}), \
+                mock.patch.object(channel_run, "stop_both", lambda r: None), \
+                mock.patch.object(channel_run, "boot", lambda r: None), \
+                mock.patch.object(channel_run, "start_both", side_effect=AssertionError("started d")), \
+                mock.patch.object(channel_run, "install", return_value=(1, "health failed")):
+            channel_run.cmd_child(mock.Mock(run="k#1", source=ROOT))
+        u = json.loads(read(channel_run.outcome_path(self.root)))
+        self.assertEqual(u["state"], "failed")
+        self.assertTrue(u["started"][0].startswith("nothing started: d didn't pass"), u)
 
     def test_one_that_fails_its_health_goes_back_to_the_last_healthy(self):
         self.release("a", age=1)

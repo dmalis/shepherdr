@@ -9,7 +9,8 @@ bin/shepherdr hands `install`, `update`, `uninstall` and `doctor` to this module
   it). `current` always names a whole release; before the first one completes, there is none and nothing runs.
 - **Activation:** the service started on the new release and its health passed (it answers as this channel, with its
   session), then the release is marked healthy (`.healthy`). A failed health points `current` back at the last healthy
-  release and starts the service there again.
+  release that also passed the pipeline's doctor (the record's `passed`) and starts the service there again; with
+  none, current stays and the runner leaves the channel stopped (channel_run.start_safe).
 - **The next run** removes a release never marked complete, and finishes one `current` names that never passed
   activation, or points `current` back at the last healthy one. The last three releases stay, and always `current`'s
   and the last healthy one.
@@ -107,7 +108,10 @@ class Root:
             return []
 
     def last_healthy(self, but=None):
-        ok = [d for d in self.ids() if d != but and self.complete(d) and self.healthy(d)]
+        """The newest release whole, marked healthy and passed doctor (the record's `passed`, which only the pipeline's
+        doctor writes: tools/sync/channel.passed), other than `but`: activation alone is never a way back (#848)."""
+        passed = self.record().get("passed") or []
+        ok = [d for d in self.ids() if d != but and d in passed and self.complete(d) and self.healthy(d)]
         return ok[-1] if ok else None
 
     def way_back(self, but):

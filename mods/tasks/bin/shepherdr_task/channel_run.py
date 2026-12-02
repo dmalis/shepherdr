@@ -10,7 +10,8 @@ merge").
   caller its own terminal. Then a child in its own process session, the guard off its PATH and only the channel's
   session in its environment, stops the channel's service and scheduler, runs the candidate's
   `bin/shepherdr install --channel <name> --source <candidate>`, and starts both again, also when the install failed
-  halfway. Its outcome is kept in the root (`<root>/state/install-outcome.json`, the log beside it).
+  halfway, but then only on a release that passed doctor (start_safe: else stopped). Its outcome is kept in the
+  root (`<root>/state/install-outcome.json`, the log beside it).
 
 Like Stable's runner (self_update.py) this guards against mistakes, not against an agent set on getting round it.
 """
@@ -234,7 +235,8 @@ def child_alive(pid):
 
 def settle_dead(root):
     """The outcome, after a child that died mid-install (a reboot, a kill) is settled: "failed" with why, and the
-    service and scheduler started again, so the pipeline rolls back instead of waiting on "running" for ever."""
+    service and scheduler started again on a release that passed doctor (start_safe), so the pipeline rolls back
+    instead of waiting on "running" for ever."""
     u = _json(outcome_path(root)) or {}
     if u.get("state") != "running":
         return u
@@ -245,11 +247,11 @@ def settle_dead(root):
         return u
     # failed first, before anything is started: a restart that stalls, or a --status cut off by its caller's deadline,
     # never leaves "running" behind; the pipeline's rollback then installs the last healthy release, and its runner
-    # starts both again whatever happens here
+    # starts both again whatever happens here; a release that failed is never started (start_safe)
     dead = ("the install's runner ended before it finished (the machine restarted, or it was stopped)")
-    u.update(state="failed", done_at=now_ms(), code=None, started=[], tail=f"{dead}. Starting its service and scheduler again.")
+    u.update(state="failed", done_at=now_ms(), code=None, started=[], tail=f"{dead}. Starting its service and scheduler again on a release that passed.")
     _write(outcome_path(root), u)
-    started = start_both(root, wait=0, deadline=time.monotonic() + SETTLE_S)
+    started = start_safe(root, wait=0, deadline=time.monotonic() + SETTLE_S)
     u.update(started=started, tail=f"{dead}. Then: " + "; ".join(started))
     _write(outcome_path(root), u)
     return u
@@ -306,6 +308,22 @@ def start_both(root, wait=45, deadline=None):
     return said
 
 
+def start_safe(root, ok=False, **kw):
+    """start_both, but after an install that failed or died (not ok) only on a release that passed doctor: current
+    when the record lists it passed, else the installer's own way back, pointed at first. With neither the channel
+    stays stopped, saying so: a release that failed is never started again (dmalis/shepherdr#848)."""
+    from .channel_install import Root, point
+    r = Root(root, os.path.expanduser("~"))
+    cur = r.current_id()
+    if not ok and cur and cur not in (r.record().get("passed") or []):
+        back, no = r.way_back(cur)
+        if not back:
+            return [f"nothing started: {cur} didn't pass and no release that passed doctor can be gone back to"
+                    + (f" ({no})" if no else "")]
+        point(r, back)
+    return start_both(root, **kw)
+
+
 def install(root, src, log):
     """(exit code or None on a timeout, the end of its output): the candidate's own installer, its output to log."""
     argv = [sys.executable, os.path.join(src, "bin", "shepherdr"), "install", "--channel", layout.marker(root), "--source", src]
@@ -330,7 +348,7 @@ def install(root, src, log):
 
 
 def cmd_child(args):
-    """`_channel-install`: stop both, install, start both (always), and keep the outcome."""
+    """`_channel-install`: stop both, install, start both (always tried: start_safe), and keep the outcome."""
     root = layout.root()
     u = _json(outcome_path(root)) or {}
     if u.get("state") != "running" or u.get("run") != args.run:
@@ -347,7 +365,7 @@ def cmd_child(args):
         started += [booted] if booted else []
         code, tail = install(root, os.path.realpath(args.source), log)
     finally:
-        started += start_both(root)
+        started += start_safe(root, ok=code == 0)
         u.update(state="ok" if code == 0 else "failed", done_at=now_ms(), code=code, log=log, tail=tail, started=started)
         try:
             u["release"] = os.path.basename(os.readlink(os.path.join(root, "current")))
