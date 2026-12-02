@@ -617,7 +617,8 @@ export function TaskLine({ t, l, own }: { t: Task; l: ChatLine; own: boolean }) 
   return <div className="ref chl" data-card={card}>{words}</div>
 }
 
-/** opens a task's record and brings it into view: the chat scrolls to it as to any linked card (ui.jump) */
+/** opens a task's record and brings the top of its page into view (its status line, then its record), as the chat
+ *  scrolls to any linked card (ui.jump): every task has that top, with a record to open or only its status */
 const recordCard = (t: { id: string }) => `record:${t.id}`
 const openRecord = (t: Task) => setUI({ jump: recordCard(t) })
 
@@ -646,7 +647,7 @@ function TaskRecord({ t }: { t: Task }) {
   if (!cards.length) return null
   const id = `trec-${t.id.replace(/[^\w-]/g, '-')}`
   return (
-    <div className="trec" data-card={recordCard(t)}>
+    <div className="trec">
       <button type="button" className="fold" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(!open)}>
         <I n={open ? 'down' : 'right'} c="s16" />
         {handIn ? 'Hand-in and status' : 'Status'}
@@ -715,7 +716,7 @@ function TaskTop({ task: t }: { task: Task }) {
   const strong = !past && (w.tone === 'ask' || w.tone === 'ready' || w.tone === 'warn')
   return (
     <>
-    <div className="status">
+    <div className="status" data-card={recordCard(t)}>
       {past && <span>{LAST_KNOWN} ·</span>}
       {/* UI 11: red only for what waits on you, a failed check amber (docs/design.md, Colour) */}
       {strong ? <b className={w.tone === 'ask' ? 'c-red' : w.tone === 'warn' ? 'c-working' : `c-${w.tone}`}>{w.word}</b> : w.word}

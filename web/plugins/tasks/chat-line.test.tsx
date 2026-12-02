@@ -39,6 +39,8 @@ test("the space's chat: a hand-in waiting on the developer is one line that open
   const line = got.find((c) => c.key === 'decision:SHOP-12')!
   const html = render(line.node)
   expect(text(html)).toBe('Task Faster product search Waits for you Merge its changes into main?')
+  // its name and what changed, then the rest wrapping under them inside the chat's column (kind.css, chat-line.css)
+  expect(html).toContain('<span class="kline"><span class="knd">')
   // the line is the one button: no Merge, no proof, no files, no summary
   expect(buttons(html)).toHaveLength(1)
   expect(html).not.toContain('Results show in about 80 ms')
@@ -62,8 +64,22 @@ test("a task's own chat: a decision's line links to its record, and is where a l
   const t = s.tasks.find((x) => x.id === 'SHOP-12')!
   const html = render(setup().cards(s, own(t)).find((c) => c.key === 'decision:SHOP-12')!.node)
   expect(buttons(html)).toEqual(['Waits for you'])
+  expect(html).toContain('<span class="kline"><button type="button" class="lk chlw" aria-label="Waits for you: see its hand-in and status">')
   // Needs you, a push and the Glance link to review:<task>
   expect(html).toContain('data-card="review:SHOP-12"')
+})
+
+test("every task line's link lands somewhere: the top of its task's page, with only its status to show too", () => {
+  const s = day()
+  Object.assign(getState(), { snap: s })
+  const t = s.tasks.find((x) => x.id === 'BLOG-6')!
+  const { cards, views } = setup()
+  const html = render(cards(s, own(t)).find((c) => c.key === 'done:BLOG-6')!.node)
+  expect(buttons(html)).toEqual(['Done and merged'])
+  const top = render(<views.taskTop task={t} />)
+  expect(top).toContain('data-card="record:BLOG-6"')
+  // nothing to fold away: no record, only its status
+  expect(text(top)).not.toContain('Hand-in and status')
 })
 
 test("merged: the task's record still holds what it did and its proof, with no choices left", () => {

@@ -56,6 +56,10 @@ test('merged: one line, with what came after, and a follow-up to start', () => {
   // a schedule's run with nothing to do, or none with a time it ended: no line
   expect(said(task('SHOP-10', { status: 'done', state: 'done', doneAt: NOW, quiet: 'nothing' }))).toEqual([])
   expect(said(task('SHOP-11', { status: 'done', state: 'done', merged: true }))).toEqual([])
+  // an earlier merge queue entry can outlive the merge: it stays until the developer says they checked
+  const after = task('SHOP-18', { status: 'done', state: 'done', doneAt: NOW - 3 * min, merged: true, queueUnsure: true })
+  expect(said(after)).toEqual(['Done and merged', 'Merge queue · An earlier entry may still be active: look on GitHub, then say you checked.'])
+  expect(taskLines(after, false)[1]!.act).toBe('checked')
 })
 
 test('stopped: why, and the restart that is the developer’s', () => {

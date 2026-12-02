@@ -41,10 +41,14 @@ export function whoOf(snap: Pick<Snapshot, 'tasks'>, q: Pick<OpenQuestion, 'task
 }
 
 /** dmalis/shepherdr#898: the pinned decision a link opens. Needs you, a push and the Glance still link to a hand-in's
- *  card (review:<task>); its decision is now this pin, so the link opens it here, in place */
-export function linkedDecision(qs: Pick<OpenQuestion, 'id' | 'kind' | 'tasks'>[], link: string | null | undefined): string | null {
+ *  card (review:<task>); its decision is now a pin, so the link opens it in the one chat it leads to: the task's own
+ *  chat while that task is open (its pane, or maximized), else its space's Assistant chat. Never two at once. */
+export function linkedDecision(qs: Pick<OpenQuestion, 'id' | 'kind' | 'tasks'>[], link: string | null | undefined,
+  here: { task?: string | null; open: (string | null)[] }): string | null {
   if (!link?.startsWith('review:')) return null
-  return qs.find((q) => q.kind === 'decision' && `review:${q.tasks[0]}` === link)?.id ?? null
+  const task = link.slice('review:'.length)
+  if (here.task ? here.task !== task : here.open.includes(task)) return null
+  return qs.find((q) => q.kind === 'decision' && q.tasks[0] === task)?.id ?? null
 }
 
 /** the list folded away in a chat, kept while the page is open (opening another chat and back keeps it) */
@@ -56,7 +60,11 @@ export function QuestionTray({ thread, parts }: { thread: Thread; parts: TrayPar
   const qs = snap && scope ? openQuestions(snap, scope, Date.now()) : []
   // a link to a hand-in (a fresh page's ?focus=, or a jump from Needs you) opens its decision
   const link = useUI((u) => u.jump ?? u.chatLink?.focus ?? null)
-  const linked = linkedDecision(qs, link)
+  const shownTask = useUI((u) => u.task)
+  const shownMax = useUI((u) => u.max)
+  // a fresh page's link names its task before the task is shown
+  const linkTask = useUI((u) => u.chatLink?.task ?? null)
+  const linked = linkedDecision(qs, link, { task: thread.task?.id, open: [shownTask, shownMax, linkTask] })
   // the open row and the fold are this chat's: the tray of another chat (React keeps the component) starts as its own
   const [opened, setOpened] = useState<{ chat: string; id: string | null }>(() => ({ chat: thread.chat, id: linked }))
   const open = opened.chat === thread.chat ? opened.id : null

@@ -63,16 +63,19 @@ export function taskLines(t: Task, theirs: boolean): ChatLine[] {
     ({ key: `${kind}:${t.id}`, kind, task: t.id, ...(at !== undefined ? { at } : {}), what, ...(todo ? { todo } : {}), ...(act ? { act } : {}) })
   // archived: put away, nothing more to say
   if (t.archived) return []
+  // an earlier merge queue entry nobody can name (dmalis/shepherdr#576): only the developer can look on GitHub, and
+  // only their "I checked GitHub" clears it, after a merge too. Said once: by this line, never a news row as well
+  const queue = t.queueUnsure ? [line('queue', t.needsAt ?? t.at, 'Merge queue', 'An earlier entry may still be active: look on GitHub, then say you checked.', 'checked')] : []
   if (ended(t)) {
     // a schedule's run that had nothing to do, or only something to say, said it in its own words already
-    if (t.quiet) return []
+    if (t.quiet) return queue
     // with no time it ended, it has no place among the messages: never piled up at the chat's end
     const at = t.doneAt ?? t.needsAtWas
-    if (at === undefined) return []
+    if (at === undefined) return queue
     const [word, ...tail] = statusWord(t).word.split(' · ')
     const said = [...tail, t.redMerge ? redMergeHead(t.redMerge) : '', t.closedAlone && t.summary ? t.summary : '', afterMergeNote(t.afterMerge)].filter(Boolean).join(' · ')
     const offer = offersAfterMerge(t) && !t.afterMerge?.onMain && !t.afterMerge?.followUp
-    return [line('done', at, word!, said, offer ? 'follow-up' : undefined)]
+    return [line('done', at, word!, said, offer ? 'follow-up' : undefined), ...queue]
   }
   const out: ChatLine[] = []
   // its hand-in waits on the developer: what they decide, the question its pin answers
@@ -93,7 +96,5 @@ export function taskLines(t: Task, theirs: boolean): ChatLine[] {
     out.push(line('reviewer', t.needsAt ?? t.at, held.length === 1 ? 'Reviewer waits' : `${held.length} reviewers wait`,
       one ? `Try ${one.who} again, or answer its agent to go on without it.` : held.length > 1 ? 'Choose in its record, or answer its agent to go on without them.' : `${held[0]!.who} waits for your word: answer its agent to go on without it.`, one ? 'retry' : undefined))
   }
-  // an earlier merge queue entry nobody can name (dmalis/shepherdr#576): only the developer can look on GitHub
-  if (t.queueUnsure) out.push(line('queue', t.needsAt ?? t.at, 'Merge queue', 'An earlier entry may still be active: look on GitHub, then say you checked.', 'checked'))
-  return out
+  return [...out, ...queue]
 }

@@ -11,16 +11,22 @@ const { getState, registry } = await import('@client/kernel.ts')
 const { QuestionTray, linkedDecision } = await import('./tray.tsx')
 const { DecisionCard } = await import('../tasks/client.tsx')
 
-afterEach(() => void Object.assign(getState(), { snap: null, ui: { ...getState().ui, jump: null, chatLink: null } }))
+afterEach(() => void Object.assign(getState(), { snap: null, ui: { ...getState().ui, jump: null, chatLink: null, task: null, max: null } }))
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;|&#39;/g, "'").replace(/\s+/g, ' ').trim()
 const parts = { QuestionCard: () => null, HandUpCard: () => null, handUpOf: () => null } as never
 
-test('a link to a hand-in names its pinned decision; any other link opens none', () => {
+test('a link to a hand-in opens its pinned decision in the one chat it leads to; any other link opens none', () => {
   const qs = [{ id: 'review:SHOP-12:1', kind: 'decision' as const, tasks: ['SHOP-12'] }, { id: 'n:1', kind: 'card' as const, tasks: ['SHOP-3'] }]
-  expect(linkedDecision(qs, 'review:SHOP-12')).toBe('review:SHOP-12:1')
-  expect(linkedDecision(qs, 'review:SHOP-3')).toBeNull()
-  expect(linkedDecision(qs, 'n:1')).toBeNull()
-  expect(linkedDecision(qs, null)).toBeNull()
+  const space = { open: [null, null] }
+  expect(linkedDecision(qs, 'review:SHOP-12', space)).toBe('review:SHOP-12:1')
+  expect(linkedDecision(qs, 'review:SHOP-3', space)).toBeNull()
+  expect(linkedDecision(qs, 'n:1', space)).toBeNull()
+  expect(linkedDecision(qs, null, space)).toBeNull()
+  // its task open beside the space's chat (a desktop's pane, or maximized): only the task's own chat opens it
+  expect(linkedDecision(qs, 'review:SHOP-12', { open: ['SHOP-12', null] })).toBeNull()
+  expect(linkedDecision(qs, 'review:SHOP-12', { task: 'SHOP-12', open: ['SHOP-12', null] })).toBe('review:SHOP-12:1')
+  // another task's chat never opens it
+  expect(linkedDecision(qs, 'review:SHOP-12', { task: 'SHOP-25', open: ['SHOP-25', null] })).toBeNull()
 })
 
 test("a fresh page opened from Needs you's link: the task's chat shows its decision open, with its choices", () => {
@@ -35,7 +41,13 @@ test("a fresh page opened from Needs you's link: the task's chat shows its decis
   expect(text(html)).toContain('Merge into main')
   // no link: the task's record is right here
   expect(text(html)).not.toContain('See its hand-in in Tasks')
+  // its task not open anywhere: the space's Assistant chat opens it, with the way to its hand-in
+  const space = { chat: s.places.find((p) => p.id === t.place)!.chat, place: t.place, where: 'chat' as const }
+  expect(text(renderToStaticMarkup(<QuestionTray thread={space} parts={parts} />))).toContain('See its hand-in in Tasks')
+  // its task open beside that chat (desktop): the space's pin stays closed, so one decision opens, not two
+  Object.assign(getState().ui, { task: 'SHOP-12' })
+  expect(text(renderToStaticMarkup(<QuestionTray thread={space} parts={parts} />))).not.toContain('Merge into main')
   // with no link, the pin stays closed
-  Object.assign(getState().ui, { jump: null })
+  Object.assign(getState().ui, { jump: null, task: null })
   expect(text(renderToStaticMarkup(<QuestionTray thread={thread} parts={parts} />))).not.toContain('Merge into main')
 })

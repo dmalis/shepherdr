@@ -37,9 +37,8 @@ test("a card's column and a done row stay inside the chat's column", () => {
   expect(css).toContain('.donerow>.kline{min-width:0}')
   const chat = readFileSync(join(import.meta.dir, 'client.tsx'), 'utf8')
   expect(chat).toContain('<span className="kline"><KindLine text={line} />')
-  // a task's one line in a chat (dmalis/shepherdr#898): its name then what changed, its words wrapping under them
-  const tasks = readFileSync(join(import.meta.dir, '../tasks/client.tsx'), 'utf8')
-  expect(tasks).toMatch(/<span className="kline">\s*\{\/\*[^*]*\*\/\}\s*\{own \? <button type="button" className="lk chlw" aria-label=\{`\$\{l\.what\}: see its hand-in and status`\} onClick=\{\(\) => openRecord\(t\)\}>\{l\.what\}<\/button> : <KindName t=\{t\} name=\{t\.name\} state=\{l\.what\} \/>\}/)
+  // a task's one line in a chat (dmalis/shepherdr#898): its words wrap inside the column (its markup, as drawn:
+  // web/plugins/tasks/chat-line.test.tsx)
   expect(readFileSync(join(import.meta.dir, '../tasks/chat-line.css'), 'utf8')).toContain('.chl>.kline{min-width:0}')
 })
 
