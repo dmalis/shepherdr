@@ -329,7 +329,7 @@ test('#602 seam: the built-in timings are shepherdr-task’s own', () => {
   expect(BUILT_IN.find((b) => b.label === 'Open questions')?.words).toContain('except where Herdr can’t tell it from that delivery')
   expect(ac).toContain('TOLD = "ask_closed_told"')
   expect(ac).toContain('return x.get("event") != EVENT or front(k) != "shell"')
-  expect(ac).toContain('ASSISTANT_WHY = {"moved-on": "a message reached its worker after it asked", "replaced": "its worker asked a newer question"}')
+  expect(ac).toContain('ASSISTANT_WHY = {"moved-on": "a message reached its worker after it asked", "replaced": "its worker asked a newer question",')
   // what main's outbox does with one (#598): a reload keeps it however old (prune keeps unsure past KEEP_OUT, the 24
   // hours other sends get), and only its own answer, on the page that sent it, confirms it
   const ob = read('web/src/outbox.ts')
