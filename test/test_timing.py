@@ -157,6 +157,25 @@ class AgentTurns(unittest.TestCase):
         self.assertEqual(turns_of(log, {"after": 10, "about": [], "terms": [], "quiet": 50}), 1)
 
 
+    def test_each_settings_notice_counts_once_for_the_change_it_tells(self):
+        """Proof off, on, off: each change is told once (the notice names its value), and a notice is counted for one
+        change only, the latest one it can belong to."""
+        from timing_flows import turns_each
+        told = lambda at, v: {"ev": "input", "at": at, "term": "a1",  # noqa: E731
+                              "text": f'<shepherdr-setting name="proof" value="{v}" scope="everywhere">Proof is now {v}'}
+        log = [told(20, "off"), told(120, "on"), told(220, "off")]
+        flows = [{"after": a, "about": [f'name="proof" value="{v}"'], "terms": [], "quiet": a + 50}
+                 for a, v in ((10, "off"), (100, "on"), (200, "off"))]
+        self.assertEqual(turns_each(log, flows), [1, 1, 1])
+
+    def test_a_turn_two_flows_could_claim_goes_to_the_later_one(self):
+        from timing_flows import turns_each
+        log = [{"ev": "input", "at": 20, "term": "a1", "text": "Proof changed"},
+               {"ev": "input", "at": 220, "term": "a1", "text": "Proof changed"}]
+        flows = [{"after": a, "about": ["Proof"], "terms": [], "quiet": a + 50} for a in (10, 200)]
+        self.assertEqual(turns_each(log, flows), [1, 1])
+
+
 class FailedAttempts(unittest.TestCase):
     """A flow that raises keeps its attempt: what it measured, the rest never came, the slowest in each percentile."""
 
@@ -174,15 +193,33 @@ class FailedAttempts(unittest.TestCase):
         self.assertEqual(f["seen"]["n"], 10)
         self.assertEqual(f["seen"]["never"], 0)       # what it had measured stays
 
-    def test_a_flow_that_fails_before_measuring_anything_is_never_for_every_figure(self):
+    def test_a_flow_that_fails_after_its_change_is_never_for_every_figure(self):
+        import timing_flows
+
         def flow(rig, n):
             if n == 0:
-                raise RuntimeError("the rig broke")
+                raise timing_flows.FlowFailed("the config action failed", {})
             return {"seen": 10.0, "current": True}
         samples, failed = timing.run_flow(flow, None, 2, 0, lambda n, got: None)
         f = timing.figures(samples, failed, limit_ms=1000)
         self.assertEqual(f["seen"], {"n": 2, "p50": 10.0, "p95": ">1000", "max": ">1000", "never": 1})
         self.assertEqual(f["current"], {"yes": 1, "of": 2, "never": 1})
+
+    def test_a_setup_failure_is_counted_apart_never_as_a_timeout(self):
+        def flow(rig, n):
+            if n == 0:
+                raise RuntimeError("the rig broke before the change")
+            return {"seen": 10.0}
+        samples, failed = timing.run_flow(flow, None, 2, 0, lambda n, got: None)
+        f = timing.figures(samples, failed, limit_ms=1000)
+        self.assertEqual(f["seen"], {"n": 1, "p50": 10.0, "p95": 10.0, "max": 10.0, "never": 0})
+        self.assertEqual(f["setup failed"], 1)
+
+    def test_a_figure_that_was_watched_for_less_shows_its_own_deadline(self):
+        samples = [{"result woken": 20.0, "seen": 5.0}, {"result woken": None, "seen": None}]
+        f = timing.figures(samples, [], limit_ms=150_000, limits={"result woken": 90_000})
+        self.assertEqual(f["result woken"]["p95"], ">90000")
+        self.assertEqual(f["seen"]["p95"], ">150000")
 
 
 class ScratchStore(unittest.TestCase):

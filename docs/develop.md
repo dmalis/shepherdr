@@ -130,8 +130,10 @@ row 1, keeps the baseline). Test fixtures only; nothing in the product reads the
   and max in ms from the change to the first frame that shows it ("seen": a look at the page itself, such as a task
   row's status or the Proof switch, checked on every frame), to the message reaching a page's socket ("on the
   socket") and to what the agent has ("received"). Also the agent turns it cost: each brief started and each message
-  typed in, matched to the flow's task, and counted at the end so a late one still counts. An attempt that never came,
-  or failed partway, counts as the slowest: a percentile that lands on one reads ">150000".
+  typed in, matched to the flow's task and counted once, at the end, so a late one still counts. A figure that never
+  came, or whose attempt failed after the change, counts as the slowest: a percentile that lands on one reads ">"
+  and how long it was watched (150 s, or a flow's own wait in `timing_flows.LIMITS`). A setup that failed before
+  the change timed nothing and is counted apart ("setup failed").
   Then the idle count: the programs started per hour, the page's bytes per hour and agent turns, with the page open
   and with none, each with what started it and the page's messages by type. Then, unless `--no-big`, the same with a
   220-task, 1 MB task list loaded. About 75 minutes for 10 runs. Each sample keeps the machine's 1-minute load

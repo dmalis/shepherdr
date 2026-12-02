@@ -70,6 +70,23 @@ def names_any(text, words):
 
 
 def turns_of(log, flow, until=None):
+    """How many turns `flow` caused (its_turns)."""
+    return len(its_turns(log, flow, until))
+
+
+def turns_each(log, flows):
+    """Each flow's turns, a turn counted once: one that several flows could claim (two settings changes both named by
+    a late notice) goes to the latest of them that it came after."""
+    sets = [its_turns(log, f) for f in flows]
+    owner = {}
+    for n, got in enumerate(sets):
+        for i in got:
+            if i not in owner or flows[n]["after"] >= flows[owner[i]]["after"]:
+                owner[i] = n
+    return [sum(1 for i in got if owner[i] == n) for n, got in enumerate(sets)]
+
+
+def its_turns(log, flow, until=None):
     """The agent turns a flow caused, from its log of every agent's events. `flow` is what turns() gave: {"after": its
     change (ms), "about": the words that name its task (its id, its title), "terms": its agents' terminals}. A turn is
     the flow's when its agent is one of the flow's (its worker, or an agent whose brief names the task: its reviewer)
@@ -77,12 +94,12 @@ def turns_of(log, flow, until=None):
     counts every turn from its change until it went quiet ("quiet")."""
     after, words = flow["after"], flow["about"]
     if not words:
-        return sum(1 for e in log if after <= e["at"] < flow["quiet"] and is_turn(e))
+        return {i for i, e in enumerate(log) if after <= e["at"] < flow["quiet"] and is_turn(e)}
     terms = set(flow.get("terms") or ())
     terms |= {e["term"] for e in log if e["ev"] == "start" and in_terminal(e) and e.get("argv") and e["at"] >= after
               and names_any(e["argv"][-1], words)}
-    return sum(1 for e in log if e["at"] >= after and (until is None or e["at"] < until) and is_turn(e)
-               and (e["term"] in terms or names_any(e.get("text", ""), words)))
+    return {i for i, e in enumerate(log) if e["at"] >= after and (until is None or e["at"] < until) and is_turn(e)
+            and (e["term"] in terms or names_any(e.get("text", ""), words))}
 
 
 class Page:
@@ -426,7 +443,7 @@ class Rig:
             raise RuntimeError(f"task-start {ref}: {st} {body[:300]}")
         e = self.event(None, "start", t0, LIMIT_S, lambda e: in_terminal(e) and e["term"] not in known)
         if not e:
-            raise RuntimeError(f"{ref}'s worker never started: {self.svc.hc('ls').stdout[-800:]}")
+            raise FlowFailed(f"{ref}'s worker never started: {self.svc.hc('ls').stdout[-800:]}", {"received": None})
         self.workers[ref] = e["term"]
         return t0, e
 
@@ -471,7 +488,7 @@ class Rig:
         Screen.look started before the change), "on the socket": when the message carrying it reached a page (`test`
         on its snapshot)}, each in ms since `after`, None if not within the timeout."""
         sock = self.page.wait(test, after, timeout)
-        drawn = self.screen.drawn(look, timeout if sock is None else 60)
+        drawn = self.screen.drawn(look, max(1, timeout - (now() - after) / 1000))   # both watched to after + timeout
         if drawn is not None and drawn < after - 20:
             raise RuntimeError(f"the screen showed it before the change: its look is wrong ({look})")
         if drawn is None:
@@ -543,8 +560,12 @@ def task_start(rig, n):
 
 
 def started(rig, title):
+    """A started task, the setup of a flow that times something else: a start that fails fails its setup."""
     ref = rig.add(title)
-    rig.start(ref)
+    try:
+        rig.start(ref)
+    except FlowFailed as e:
+        raise RuntimeError(f"setup: {e}") from e
     return ref, rig.workers[ref]
 
 
@@ -602,6 +623,7 @@ def settings_change(rig, n):
     while Review is on) with Settings open: its switch shows the new value; the Assistant is told
     (<shepherdr-setting name="proof">, a turn)."""
     value = n % 2 == 1   # the rig starts at Proof's default, on
+    told_as = f'name="proof" value="{"on" if value else "off"}"'    # the notice of this change (assistant_settings)
     rig.screen.eval(OPEN_SETTINGS)
     rig.screen.until("!!document.querySelector('[role=dialog]')")
     rig.screen.eval(SETTINGS_TASKS)
@@ -611,13 +633,13 @@ def settings_change(rig, n):
     t0 = now()
     st, body = rig.action({"type": "config", "place": "all", "key": "proof", "value": value})
     if st != 200 or not json.loads(body).get("ok"):
-        raise RuntimeError(f"config: {st} {body[:300]}")
+        raise FlowFailed(f"config: {st} {body[:300]}", {"seen": None, "on the socket": None, "received": None})
     seen = rig.seen(lambda s: ((s.get("config") or {}).get("all") or {}).get("proof") is value, t0, look)
-    told = rig.event(rig.assistant, "input", t0, LIMIT_S, lambda e: 'shepherdr-setting name="proof"' in e["text"])
+    told = rig.event(rig.assistant, "input", t0, LIMIT_S, lambda e: names_any(e["text"], [told_as]))
     rig.screen.eval(CLOSE)
     rig.screen.until("!document.querySelector('[role=dialog]')")
     return {**seen, "received": since(t0, told and told["at"]),
-            "turns": rig.settle(t0, ['name="proof"'], [])}
+            "turns": rig.settle(t0, [told_as], [])}
 
 
 def reconnect(rig, n):
@@ -662,10 +684,12 @@ def restart(rig, n):
     drawn = rig.screen.drawn(look)
     while "at" not in health and now() - t0 < LIMIT_S * 1000:
         time.sleep(0.02)
-    if health.get("why"):
-        raise FlowFailed(f"the install's check: {health['why']}", {"healthy": None})
-    return {"seen": since(t0, drawn), "on the socket": since(t0, first and first["at"]),
-            "healthy": since(t0, health.get("at")), "answers": since(t0, answered), "turns": rig.settle(t0)}
+    out = {"seen": since(t0, drawn), "on the socket": since(t0, first and first["at"]),
+           "healthy": since(t0, health.get("at")) if "at" in health and not health.get("why") else None,
+           "answers": since(t0, answered), "turns": rig.settle(t0)}
+    if health.get("why") or "at" not in health:
+        raise FlowFailed(f"the install's check: {health.get('why', 'never ended')}", out)
+    return out
 
 
 def web_served(svc):
@@ -714,8 +738,9 @@ def review(rig, n):
     background ("seen"). The reviewer works until the harness ends its turn with a verdict of known words (in its
     session log, as Claude Code writes one). Then the worker's `wait-for` returns ("result woken"), and it runs
     `reviewed` again, as a worker does, which records the round from the reviewer's log and prints its words: "result
-    received" when that output has the verdict's own mark. The thread shows the reviewer done ("result seen"):
-    the app draws no mark of a verdict itself; the worker's next steps show it."""
+    received" when that output has the verdict's own mark. The thread shows the reviewer done ("reviewer done seen").
+    That is not the verdict: the app draws no mark of a verdict itself, so when the developer sees it is not measured.
+    The worker's wait is 90 s (LIMITS)."""
     title = f"Review {n}"
     ref, w = started(rig, title)
     commit_in(rig, w, n)
@@ -735,12 +760,23 @@ def review(rig, n):
     name = re.search(r"wait-for (\S+)", (ran or {}).get("out", "") + (ran or {}).get("err", ""))
     out = {**seen, "received": since(t0, rv and rv["at"]),
            "prompt chars": len(rv["argv"][-1]) if rv and rv["argv"] else None,
-           "result woken": None, "result received": None, "result seen": None, "result on the socket": None}
+           "result woken": None, "result received": None, "reviewer done seen": None, "reviewer done on the socket": None}
     turns = lambda: rig.settle(t0, [ref, title], [w, rv and rv["term"]])
     if not rv or not name:
         close_task(rig)
         raise FlowFailed(f"reviewed: {ran}", {**out, "turns": turns()})
-    waited = rig.in_agent(w, rig.ht("wait-for", name.group(1), "--timeout", "90"))
+    try:
+        return reviewed_round(rig, n, ref, w, rv, name.group(1), out, turns)
+    except FlowFailed:
+        raise
+    except Exception as e:   # after the change: the attempt stays, as far as it got
+        close_task(rig)
+        raise FlowFailed(f"review: {e}", {**out, "turns": turns()}) from e
+
+
+def reviewed_round(rig, n, ref, w, rv, wait, out, turns):
+    """review's second half: the reviewer gives its verdict; the worker hears it."""
+    waited = rig.in_agent(w, rig.ht("wait-for", wait, "--timeout", str(LIMITS["review"]["result woken"] // 1000)))
     time.sleep(2)
     mark = f"timing mark {n}-{random.randrange(1 << 30):x}"
     # one job's line says its state ("done"), several say "finished"; an ended one may also leave the line
@@ -754,7 +790,7 @@ def review(rig, n):
     shown = rig.seen(lambda s: any(x.get("ended") for x in (task_in(s, ref) or {}).get("subagents") or []), t1, finished)
     out.update({"result woken": since(t1, woke["at"] if woke and woke["code"] == 0 else None),
                 "result received": since(t1, recorded["at"]) if mark in said and "must fix" in said.lower() else None,
-                "result seen": shown["seen"], "result on the socket": shown["on the socket"]})
+                "reviewer done seen": shown["seen"], "reviewer done on the socket": shown["on the socket"]})
     close_task(rig)
     out["turns"] = turns()
     if out["result received"] is None:
@@ -788,6 +824,9 @@ def check(rig, n):
     rig.task("stop", ref)   # its pull request stays; a stopped task gets no more news of it
     return {**seen, "received": since(t0, told and told["at"]), "turns": turns}
 
+
+# a figure watched for less than LIMIT_S, ms: its "never" shows this deadline
+LIMITS = {"review": {"result woken": 90_000, "result received": 90_000}}  # the worker's wait-for --timeout 90
 
 FLOWS = {"task start": task_start, "answer": answer, "prompt": prompt, "review": review, "check": check,
          "settings change": settings_change, "reconnect": reconnect, "restart": restart}

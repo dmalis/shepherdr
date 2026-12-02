@@ -161,8 +161,9 @@ def flows_report(names, runs=10, idle_s=60, big=True, say=print):
                 raw[("big", name)] = run_flow(tf.FLOWS[name], rig, runs, 100,
                                               lambda n, got: say(f"  big list, {name} {n}/{runs}: {got}"))
         log = rig.log()
+    counted([samples for samples, _ in raw.values()], log)
     for (where, name), (samples, failed) in raw.items():
-        got = figures(counted(samples, log), failed, tf.LIMIT_S * 1000)
+        got = figures(samples, failed, tf.LIMIT_S * 1000, tf.LIMITS.get(name))
         (out["flows"] if where == "flows" else out["big"]["flows"])[name] = got
     return out
 
@@ -170,14 +171,20 @@ def flows_report(names, runs=10, idle_s=60, big=True, say=print):
 def run_flow(flow, rig, runs, first, said):
     """One flow `runs` times -> (its samples, the failures named). A failed attempt stays a sample: what it measured
     before it failed (timing_flows.FlowFailed's), every other figure the flow's samples have as None, so the attempt
-    counts as the slowest in each percentile (figures) and is never dropped."""
+    counts as the slowest in each percentile (figures) and is never dropped. A setup that failed before the change
+    (any other error) timed nothing: it is named in the failures and counted apart ("setup failed")."""
+    import timing_flows as tf
     samples, failed = [], []
     for n in range(runs):
         try:
             got = flow(rig, first + n)
         except Exception as e:
+            if not isinstance(e, tf.FlowFailed):    # before its change: nothing was timed, so nothing to count
+                failed.append(f"setup failed: {str(e)[-400:]}")
+                said(n + 1, failed[-1])
+                continue
             failed.append(f"failed: {str(e)[-400:]}")
-            got = dict(getattr(e, "got", None) or {}, failed=True)
+            got = dict(e.got or {}, failed=True)
         got["load"] = round(os.getloadavg()[0], 1)
         samples.append(got)
         said(n + 1, failed[-1] if got.get("failed") else got)
@@ -189,21 +196,24 @@ def run_flow(flow, rig, runs, first, said):
     return samples, failed
 
 
-def counted(samples, log):
-    """Each sample's turns (timing_flows.Rig.settle's what-to-count) counted from the whole run's agent log: a turn that
-    came late still goes to the flow that caused it."""
+def counted(runs, log):
+    """Every sample's turns (timing_flows.Rig.settle's what-to-count), of every flow at once, counted from the whole
+    run's agent log: a turn that came late still goes to the flow that caused it, and to one sample only."""
     import timing_flows as tf
-    for x in samples:
-        if isinstance(x.get("turns"), dict):
-            x["turns"] = tf.turns_of(log, x["turns"])
-    return samples
+    marked = [x for samples in runs for x in samples if isinstance(x.get("turns"), dict)]
+    for x, k in zip(marked, tf.turns_each(log, [x["turns"] for x in marked])):
+        x["turns"] = k
+    return runs
 
 
-def figures(samples, failed, limit_ms=None):
+def figures(samples, failed, limit_ms=None, limits=None):
     """A flow's samples summed up: p50/p95/max of each timed figure over every attempt, the rest counted, the load's
     range. An attempt whose figure never came (None: not within the limit) is the slowest; a percentile that lands on
     one is a lower bound, ">limit", never dropped so the ones that came look faster."""
     out = {"samples": samples, "failed": failed}
+    setup = sum(1 for f in failed if f.startswith("setup failed"))
+    if setup:
+        out["setup failed"] = setup
     keys = [k for s in samples for k in s]
     for k in dict.fromkeys(keys):
         vals = [s.get(k) for s in samples]
@@ -223,7 +233,7 @@ def figures(samples, failed, limit_ms=None):
         elif any(isinstance(v, str) for v in vals):
             out[k] = sorted({v for v in vals if v is not None})
         else:
-            out[k] = timed(vals, limit_ms)
+            out[k] = timed(vals, (limits or {}).get(k, limit_ms))
     return out
 
 
@@ -258,9 +268,11 @@ def print_flows(rep):
     print(f"The flows, ms from the change (p50 / p95 / max; never: didn't come within the limit), {rep['runs']} runs each; "
           f"load: the 1-minute load average as each sample ended, on {rep.get('cores')} cores")
     for name, f in rep["flows"].items():
-        print(f"  {name}:" + (f"   {len(f['failed'])} failed: {f['failed'][0]}" if f["failed"] else ""))
+        timed_out = [x for x in f["failed"] if not x.startswith("setup failed")]
+        print(f"  {name}:" + (f"   {len(timed_out)} failed after the change (the slowest): {timed_out[0]}" if timed_out else "")
+              + (f"   {f['setup failed']} setup failed, not counted: {f['failed'][0]}" if f.get("setup failed") else ""))
         for k, v in f.items():
-            if k in ("samples", "failed"):
+            if k in ("samples", "failed", "setup failed"):
                 continue
             if "p50" in v:
                 print(f"    {k:18} {line(v)}")
