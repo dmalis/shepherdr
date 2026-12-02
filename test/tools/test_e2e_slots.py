@@ -557,24 +557,39 @@ class ScratchLock(unittest.TestCase):
             json.dump({"projects": {os.path.join(a.name, "e2e", "slot-1", "e2e-mvp"): {"hasTrustDialogAccepted": True}}}, f)
         slots.prepare(a.name, ["mvp"], lambda *_: None, config, scratch_lock=lock).release()
 
-    def test_an_agent_of_an_earlier_run_in_a_clone_this_retry_does_not_pick_stops_it(self):
-        """The earlier run was killed hard; its Assistant (a process the throwaway marked, test/throwaway.py) still runs in
-        its own clone. A retry in the same slot with a setup that clone is not part of must not reset the scratch
-        repository under it: the run stops, naming the pid and the folder. Nothing was reset or made."""
-        a = tempfile.TemporaryDirectory()
-        self.addCleanup(a.cleanup)
+    def _killed_run(self, a, token="0123456789abcdef"):
+        """A run killed hard: its locks are gone, its record (slot, and the throwaway's token) stays."""
         lock = os.path.join(a.name, "owner-repo.lock")
-        config = os.path.join(a.name, "claude.json")
         old = slots.take_slot(a.name, lambda *_: None, scratch_lock=lock)
         slots.record_run(old)
-        old.release()   # killed: its locks are gone, its record stays
-        d = os.path.join(a.name, "e2e", "slot-1", "e2e-main-breaks")
-        os.makedirs(d)
-        agent = subprocess.Popen(["sleep", "60"], cwd=d, env={**os.environ, "SHEPHERDR_THROWAWAY": "0123456789abcdef"})
-        self.addCleanup(agent.wait)
-        self.addCleanup(agent.kill)
+        if token:
+            slots.record_throwaway(old, token)
+        old.release()
+        return lock
+
+    def _marked(self, cwd, token):
+        """A process the throwaway marked (test/throwaway.py), as its service, core or an agent is."""
+        os.makedirs(cwd, exist_ok=True)
+        p = subprocess.Popen(["sleep", "60"], cwd=cwd, env={**os.environ, "SHEPHERDR_THROWAWAY": token})
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        return p
+
+    def _trusting(self, a, name="mvp"):
+        config = os.path.join(a.name, "claude.json")
         with open(config, "w") as f:
-            json.dump({"projects": {os.path.join(a.name, "e2e", "slot-1", "e2e-mvp"): {"hasTrustDialogAccepted": True}}}, f)
+            json.dump({"projects": {os.path.join(a.name, "e2e", "slot-1", f"e2e-{name}"): {"hasTrustDialogAccepted": True}}}, f)
+        return config
+
+    def test_a_survivor_of_the_recorded_run_in_a_clone_this_retry_does_not_pick_stops_it(self):
+        """The earlier run was killed hard; its Assistant still runs in its own clone. A retry in the same slot with another
+        setup must not reset the scratch repository under it: the run stops, naming the pid and the folder."""
+        a = tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        lock = self._killed_run(a)
+        d = os.path.join(a.name, "e2e", "slot-1", "e2e-main-breaks")
+        agent = self._marked(d, "0123456789abcdef")
+        config = self._trusting(a)
         with self.assertRaises(slots.SlotError) as e:
             slots.prepare(a.name, ["mvp"], lambda *_: None, config, scratch_lock=lock)
         self.assertIn(str(agent.pid), str(e.exception))
@@ -585,31 +600,76 @@ class ScratchLock(unittest.TestCase):
         agent.wait()
         slots.prepare(a.name, ["mvp"], lambda *_: None, config, scratch_lock=lock).release()   # gone: the retry goes on
 
+    def test_a_survivor_of_the_recorded_run_stops_the_retry_wherever_it_sits(self):
+        """The throwaway's service runs from the Shepherdr checkout, not from a slot, and can start the run's Accept."""
+        a, elsewhere = tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        self.addCleanup(elsewhere.cleanup)
+        lock = self._killed_run(a)
+        service = self._marked(elsewhere.name, "0123456789abcdef")
+        config = self._trusting(a)
+        with self.assertRaises(slots.SlotError) as e:
+            slots.prepare(a.name, ["mvp"], lambda *_: None, config, scratch_lock=lock)
+        self.assertIn(str(service.pid), str(e.exception))
+        self.assertIn(os.path.realpath(elsewhere.name), str(e.exception))
+        self.assertTrue(service.poll() is None, "the runner never signals what it finds")
+
+    def test_a_survivor_stops_a_retry_from_another_test_folder_too(self):
+        a, b = tempfile.TemporaryDirectory(), tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        self.addCleanup(b.cleanup)
+        lock = self._killed_run(a)
+        agent = self._marked(os.path.join(a.name, "e2e", "slot-1", "e2e-main-breaks", "web"), "0123456789abcdef")
+        with self.assertRaises(slots.SlotError) as e:
+            slots.prepare(b.name, ["mvp"], lambda *_: None, os.path.join(b.name, "claude.json"), scratch_lock=lock)
+        self.assertIn(str(agent.pid), str(e.exception))
+
+    def test_a_marked_process_of_another_throwaway_is_not_the_recorded_runs(self):
+        a = tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        lock = self._killed_run(a)
+        self._marked(os.path.join(a.name, "e2e", "slot-1", "e2e-main-breaks"), "fedcba9876543210")   # a test's own throwaway
+        config = self._trusting(a)
+        slots.prepare(a.name, ["mvp"], lambda *_: None, config, scratch_lock=lock).release()
+
     def test_a_developers_shell_in_a_clone_this_retry_does_not_pick_is_named_and_does_not_stop_it(self):
         a = tempfile.TemporaryDirectory()
         self.addCleanup(a.cleanup)
-        lock = os.path.join(a.name, "owner-repo.lock")
-        config = os.path.join(a.name, "claude.json")
-        old = slots.take_slot(a.name, lambda *_: None, scratch_lock=lock)
-        slots.record_run(old)
-        old.release()
+        lock = self._killed_run(a)
         d = os.path.join(a.name, "e2e", "slot-1", "e2e-main-breaks")
         os.makedirs(d)
         env = {k: v for k, v in os.environ.items() if k != "SHEPHERDR_THROWAWAY"}
         shell = subprocess.Popen(["sleep", "60"], cwd=d, env=env)
         self.addCleanup(shell.wait)
         self.addCleanup(shell.kill)
-        with open(config, "w") as f:
-            json.dump({"projects": {os.path.join(a.name, "e2e", "slot-1", "e2e-mvp"): {"hasTrustDialogAccepted": True}}}, f)
         said = []
-        slots.prepare(a.name, ["mvp"], lambda *x: said.append(" ".join(map(str, x))), config, scratch_lock=lock).release()
+        slots.prepare(a.name, ["mvp"], lambda *x: said.append(" ".join(map(str, x))), self._trusting(a), scratch_lock=lock).release()
         self.assertEqual(len(said), 1, said)
         self.assertIn("left alone", said[0])
         self.assertIn(str(shell.pid), said[0])
 
-    def test_the_mark_the_runner_looks_for_is_the_throwaways_own(self):
+    def test_the_throwaways_token_is_added_to_the_record_without_changing_the_slot(self):
+        a = tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        lock = self._killed_run(a)
+        self.assertEqual(slots.previous_run(lock), os.path.join(os.path.realpath(a.name), "e2e", "slot-1"))
+        with open(lock + ".run") as f:
+            self.assertEqual(json.load(f)["token"], "0123456789abcdef")
+
+    def test_a_run_records_its_throwaways_token(self):
+        """The runner hands the throwaway's id to the record as soon as it has one, before anything starts."""
         import throwaway
-        self.assertEqual(slots.MARK, throwaway.MARK)
+        a = tempfile.TemporaryDirectory()
+        self.addCleanup(a.cleanup)
+        lock = os.path.join(a.name, "owner-repo.lock")
+        s = slots.take_slot(a.name, lambda *_: None, scratch_lock=lock)
+        self.addCleanup(s.release)
+        slots.record_run(s)
+        with mock.patch.object(throwaway, "Service", return_value=mock.Mock(token="aaaabbbbccccdddd")), \
+                mock.patch.object(run, "tested_source", return_value={}):
+            run.Run([], os.path.join(a.name, "out"), s, repo=mock.Mock())
+        with open(lock + ".run") as f:
+            self.assertEqual(json.load(f)["token"], "aaaabbbbccccdddd")
 
     def test_releasing_a_slot_lets_both_locks_go(self):
         a = tempfile.TemporaryDirectory()

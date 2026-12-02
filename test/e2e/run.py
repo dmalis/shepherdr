@@ -101,6 +101,7 @@ class Run:
         self.picked, self.out, self.keep, self.slot = picked, out, keep, slot
         self.reviewer = reviewer or dict(EVERYWHERE["reviewer"])   # one-reviewer setups' reviewer (--reviewer)
         self.svc = throwaway.Service(tree=TREE, jobs=False)
+        slots.record_throwaway(slot, self.svc.token)   # a retry after a hard kill finds what this throwaway started (slots.survivors)
         self.repo = repo or Scratch()
         self.work = slot.root
         self.worktrees_before = slots.folders_in(slot.root)   # what was there before: only what the run made is tidied away

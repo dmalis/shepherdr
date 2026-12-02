@@ -14,11 +14,11 @@ import fcntl
 import json
 import os
 import subprocess
+import sys
 import time
 
 SLOTS = 1   # one slot: every run shares the scratch repo's main, which each run resets, so two runs never overlap
 BRANCH = "main"
-MARK = "SHEPHERDR_THROWAWAY"   # the variable test/throwaway.py puts in the environment of everything it starts (a test holds the two equal)
 
 
 class SlotError(RuntimeError):
@@ -118,17 +118,6 @@ def busy(*roots, exact=()):
     return found
 
 
-def started_by_runner(pid):
-    """Whether process `pid` is one a throwaway started (test/throwaway.py gives every process it starts, and theirs, the
-    environment variable MARK): the runner's own service, core and agents, as against a developer's shell. Linux (/proc)
-    only; a process whose environment can't be read (another user's, a zombie) is not counted."""
-    try:
-        with open(f"/proc/{pid}/environ", "rb") as f:
-            return any(row.startswith(MARK.encode() + b"=") for row in f.read().split(b"\0"))
-    except OSError:
-        return False
-
-
 def touched(slot, setup_names):
     """What of `slot` this run resets or uses -> (folders with everything inside them, folders themselves). Inside: the
     picked setups' clones and the slot's worktrees folder (the throwaway's tasks.worktree_root, emptied each run). The
@@ -164,17 +153,57 @@ def previous_run(scratch_lock):
     return root if isinstance(root, str) and root else None
 
 
+def _record(scratch_lock):
+    try:
+        with open(_record_path(scratch_lock), encoding="utf-8") as f:
+            record = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def _write_record(scratch_lock, record):
+    path = _record_path(scratch_lock)
+    tmp = f"{path}.{os.getpid()}"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(record, f)
+    os.replace(tmp, path)
+
+
+def record_throwaway(slot, token):
+    """Adds the throwaway's id (test/throwaway.py's `Service.token`, the value of MARK in everything it starts) to this run's
+    record, so a retry finds what the run started wherever it sits. No-op without the scratch lock."""
+    if slot.scratch_lock:
+        _write_record(slot.scratch_lock, {**_record(slot.scratch_lock), "token": token})
+
+
+def survivors(scratch_lock):
+    """{pid: its working folder, or its command} of the processes the last recorded run's throwaway started that still run, found
+    by the throwaway's mark (test/throwaway.py's `marked`), wherever they sit: its service, core and agents. Nothing
+    recorded, nothing found. Read only: this never signals a process."""
+    token = _record(scratch_lock).get("token")
+    if not isinstance(token, str) or not token:
+        return {}
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # test/, where throwaway.py is
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import throwaway
+    found = {}
+    for pid, argv in throwaway.marked(token).items():
+        try:
+            found[pid] = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            found[pid] = " ".join(argv)[:80]
+    return found
+
+
 def record_run(slot):
     """Writes down which slot this run uses, next to the scratch repository's lock (which every run on it holds, whatever
     its test folder). A retry from another test folder reads it to find what a killed run left running. No-op without
     the scratch lock."""
     if not slot.scratch_lock:
         return
-    path = _record_path(slot.scratch_lock)
-    tmp = f"{path}.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"slot": os.path.realpath(slot.root), "pid": os.getpid()}, f)   # absolute: another checkout reads it
-    os.replace(tmp, path)
+    _write_record(slot.scratch_lock, {"slot": os.path.realpath(slot.root), "pid": os.getpid()})   # absolute: another checkout reads it
 
 
 def retire_run(slot):
@@ -361,8 +390,8 @@ def trust_stop(folders):
 def prepare(test_folder, setup_names, say, record, poll_s=5, scratch_lock=None):
     """What a run does before anything starts: take a free slot (waiting, and saying so), make sure nothing still runs
     in what this run resets or uses (the picked setups' clones and the slot's worktrees folder; a process in another
-    setup's clone is named, "left alone", and does not stop the run, unless it is an agent a throwaway started, `started_by_runner`: that
-    stops it), then check that Claude Code's record trusts every clone folder of the picked setups. -> the slot, held.
+    setup's clone is named, "left alone", and does not stop the run), and that nothing the last recorded run's throwaway
+    started still runs, wherever it sits (`survivors`), then check that Claude Code's record trusts every clone folder of the picked setups. -> the slot, held.
     Raises SlotError (the slot let go) when something runs in what the run touches, and TrustStop naming the folders when any isn't
     trusted: that one keeps the slot held, in `.slot`, until its catcher releases it."""
     slot = take_slot(test_folder, say, poll_s=poll_s, scratch_lock=scratch_lock)
@@ -382,15 +411,12 @@ def prepare(test_folder, setup_names, say, record, poll_s=5, scratch_lock=None):
                 raise SlotError("something still runs in " + old + ", the slot of the last run on the scratch repository "
                                 "(a run that was killed?): " + ", ".join(f"pid {p} in {c}" for p, c in running[:5])
                                 + ". Stop it, then run again.")
-        for clone in untouched_clones(slot, setup_names):
-            found = busy(clone)
-            # an agent an earlier run's throwaway started may still use the scratch repository, which this run resets
-            # (closes its pull requests, resets main, deletes branches): that stops the run wherever its clone sits
-            agents = [(p, c) for p, c in found if started_by_runner(p)]
-            if agents:
-                raise SlotError("an agent an earlier run started still runs in " + clone + " (a run that was killed?): "
-                                + ", ".join(f"pid {p} in {c}" for p, c in agents[:5]) + ". Stop it, then run again.")
-            pids = [pid for pid, _cwd in found]   # anything else is not this run's to reset: named, never a stop
+        alive = survivors(slot.scratch_lock) if slot.scratch_lock else {}
+        if alive:   # whatever the throwaway of the last run started still runs: it may use the scratch repository this run resets
+            raise SlotError("something the last run on the scratch repository started still runs (a run that was killed?): "
+                            + ", ".join(f"pid {p} in {c}" for p, c in list(alive.items())[:5]) + ". Stop it, then run again.")
+        for clone in untouched_clones(slot, setup_names):   # not this run's to reset: named, never a stop
+            pids = [pid for pid, _cwd in busy(clone)]
             if pids:
                 say(f"left alone: {clone} is in use (pid {', '.join(map(str, pids[:5]))}); this run does not touch it")
         missing = untrusted([slot.clone(n) for n in setup_names], record)
