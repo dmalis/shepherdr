@@ -239,8 +239,19 @@ places themselves stay in `layout.py`.
   is complete, Insiders has no `current` and nothing of it runs. The commands and the unit name only `<root>/current`.
   The last three releases are kept.
 - **Health:** Insiders' service on 127.0.0.1:7789 says it is Insiders (its marker) and names its core's session, and
-  `shepherdr doctor` passes for the root. Each healthy commit gets an install tag as today, among which phase 2's
-  promote chooses Stable's.
+  `shepherdr doctor` passes for the root. Each healthy commit gets an install tag, `insiders-<version>-<n>`
+  (`channel.tag_prefix`), counted among Insiders' own tags and never from Stable's `ours-*` sequence, among which
+  phase 2's promote chooses Stable's.
+- **Insiders reports nothing to Stable.** An Insiders run skips every step that says what Stable has or hands work to
+  Stable's Assistant (`channel.reports_to_stable`): the "Live since" comments, Triage's closes and the device checks
+  (`sync issues`), what the Feedback page learns this machine carries (`found installed`) and the Feedback sweep, and
+  its check doesn't wait on a Feedback post. Stable's issues close only after Stable receives the fix; the person's
+  words from an Insiders run say "New on Shepherdr Insiders". Who sweeps the Feedback posts once Stable's "Install
+  each merge" no longer runs is a follow-up (named in the pull request).
+- **Its PID checks read the real command line:** a process is Insiders' (or Stable's) scheduler only if its own
+  command line is `<python> <shepherdr-task> scheduler` and it began no later than the second its record
+  (`.scheduler.json`) was written (`scheduler.alive`), so a reused PID or any process with "scheduler" among its words
+  never passes. The dead runner's recovery gives its last look at the record what is left of its 40 s.
 - **Rollback, Insiders alone:** a failed health points `current` back at its last healthy release, never below its first
   install (older commits have no `--channel`) and never across a layout its data has moved past (read from the
   commit before anything moves; Insiders is then fixed by the next merge). Stable is never touched.
@@ -258,17 +269,29 @@ places themselves stay in `layout.py`.
 
 ### The switch-over
 
-The pull request carries these as exact commands:
+The pull request carries these as exact commands (`<id>` is "Install each merge"'s id in `shepherdr-task auto list`
+in the repo's folder; the Assistant runs them at the switch-over, never an agent's task):
 1. Before this change merges, "Install each merge" is turned off and loses Stable's permission to update Shepherdr
    (`may_update` off), and the Assistant waits until no run of it is in flight. Stable stays on
-   its install tag.
+   its install tag:
+   ```
+   shepherdr-task auto pause <id> --folder ~/development/projects/shepherdr-dev
+   shepherdr-task auto edit <id> --folder ~/development/projects/shepherdr-dev --may-update-shepherdr off
+   ```
 2. This change merges. The notes test project's Stable space has no unfinished task, and its Stable schedules are
    off.
 3. The person allows "Install each merge" for Insiders (`shepherdr insiders allow`, a person-only prompt). No sign-in is
    asked.
 4. The first Insiders install: a "Run now" of "Install each merge", the runner at `main`'s tip; health passes.
 5. Setup marks the notes test project for Insiders.
-6. "Install each merge" is turned on again, now installing only Insiders.
+6. "Install each merge" is turned on again, now installing only Insiders: its saved check is pointed at Insiders'
+   install first (written down here, applied only at this step; until then the schedule stays paused):
+   ```
+   shepherdr-task auto edit <id> --folder ~/development/projects/shepherdr-dev --check "fork/bin/install-check --channel insiders"
+   shepherdr-task auto resume <id> --folder ~/development/projects/shepherdr-dev
+   ```
+   Every run after it is the upstream-sync skill's, with `--channel insiders` (its "The first Insiders install"
+   writes out step 4's run).
 7. The proof below passes on the real pair of installs.
 
 ### Proof

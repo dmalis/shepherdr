@@ -26,10 +26,10 @@ device check as "not seen on a device yet". It prints one JSON line, by `outcome
 Only an `agent` outcome needs the steps below; a run that ends `done` needs nothing else. Never move on from an
 `agent` outcome without its `do`.
 
-**Which Shepherdr it installs.** Once Insiders exists (fork/specs/channels.md, "The switch-over"), the schedule
-installs only Insiders: every call above and below takes `--channel insiders` (`fork/bin/install-merged`,
-`fork/bin/install-check`, each `fork/bin/sync` step), and the script carries it into the commands it prints. Stable
-stays on its install tag and is never updated by a run. With `--channel insiders`:
+**Which Shepherdr it installs.** Since the switch-over (fork/specs/channels.md, "The switch-over") the schedule
+installs only Insiders: its saved check is `fork/bin/install-check --channel insiders`, every call above and below
+takes `--channel insiders` (`fork/bin/install-merged`, each `fork/bin/sync` step), and the script carries it into the
+commands it prints. Stable stays on its install tag and is never updated by a run. With `--channel insiders`:
 - The state is Insiders' own, in its root: its baseline is the commit of its healthy release (none before its first
   install, which installs main's tip), and its holds, quarantine and tags are its own.
 - `install` clones the fork into Insiders' root the first time, checks the candidate out there and asks the
@@ -41,7 +41,28 @@ stays on its install tag and is never updated by a run. With `--channel insiders
 - `rollback` asks again for the last healthy release (its installer already points `current` back when the
   activation fails). A first install that failed has nothing to go back to: the candidate is quarantined and the
   next merge installs again.
+- Its tags are `insiders-<version>-<n>`, counted among Insiders' own: a run never takes a number from Stable's
+  `ours-*` sequence.
+- **It reports nothing to Stable.** Step 7.1's `fork/bin/sync issues` and `fork/bin/found installed` and step 7.2's
+  `fork/bin/found` sweep say what Stable has and hand work to Stable's Assistant, so an Insiders run does none of
+  them (the script skips them; `sync issues --channel insiders` says so and writes nothing; its check doesn't wait
+  on a Feedback post). No "Live since" comment, no Triage close, no device check, no word to the Feedback page. A
+  Stable issue closes only after Stable receives its fix. The run's `--told` words say "New on Shepherdr Insiders".
 - Never stop, restart or reinstall Insiders by hand: `shepherdr-insiders` is a live session, as `shepherdr` is.
+
+**The first Insiders install** is this same run, once, at the switch-over: the person has allowed the schedule
+(`shepherdr insiders allow "Install each merge"`, from their own terminal) and the Assistant starts it with "Run now".
+Its check passes with "No install is recorded yet" (an empty record is the first install), and the run is:
+1. `fork/bin/install-merged --run <this task's key> --folder <this space's folder> --title "<title>" --channel
+   insiders`. Preflight and `baseline` record the channel's empty baseline (no commit, nothing to roll back to);
+   `settle` pins `origin/main`'s tip (no rehearsal) as the candidate.
+2. `install` clones the fork into `<root>/source`, has the candidate's runner check this run (`--check`) and starts the
+   install (`--no-wait`); `health` waits for the runner's outcome, then checks `current` names the candidate's
+   release, which passed its activation (the service answered as Insiders on 127.0.0.1:7789, the scheduler and the
+   core), and Insiders' `shepherdr doctor`. A pass pushes `insiders-<version>-1`.
+3. A failed first install is quarantined with nothing to go back to: `rolled-back`, held for the next merge.
+4. Step 7 without 7.1's issues and Feedback steps and without 7.2's sweep: `finish`, then the `ready --told` it
+   prints.
 
 ## Calling fork/bin/sync
 
@@ -119,8 +140,8 @@ skill).
    finish. Merges that came in meanwhile keep the lease with this run: finish then says `again`, and you install them
    as usual. A `rolled-back` whose rollback record says `untouched` moved nothing and quarantined nothing: the
    candidate may be installed by the next run.
-2. `fork/bin/sync health <candidate>`. Pass: **installed**: the candidate is the new baseline, its `ours-*` tag is
-   pushed, and the held records it carries are over (`held_over`).
+2. `fork/bin/sync health <candidate>`. Pass: **installed**: the candidate is the new baseline, its `ours-*` tag
+   (Insiders: `insiders-*`) is pushed, and the held records it carries are over (`held_over`).
 3. `rollback` (health said so): back to the baseline, verified by health on it. `rolled-back`: the failed commit is
    quarantined; comment `report` (after `public-check`) on the open `pipeline` issue, or open one. Its `mcp`, when
    there, names each MCP registration the update changed (agent, scope, name), which the rollback leaves as it is,
@@ -131,7 +152,8 @@ skill).
 
 ## 7. Finish and report
 
-1. After a healthy install: `fork/bin/sync issues <candidate>`. It reads our open issues and merged pull requests
+1. After a healthy Stable install (never Insiders': "Which Shepherdr it installs" above):
+   `fork/bin/sync issues <candidate>`. It reads our open issues and merged pull requests
    once and writes only what is still missing; it never rewrites an issue's body. Never comment "live", close an
    issue or edit a pull request's `Part of #n` by hand: a pass it got wrong is a bug in `fork/sync/issues.py`, fixed
    there with a test. What it does, so you can read its line:
@@ -167,7 +189,7 @@ skill).
      (`shepherdr-task feedback --installed <candidate> --issues …`), so each problem filed on one of those issues says
      On this machine. `said.ignored` in its line: the install recorded another build, or none; nothing changed, and
      the run carries on. A `false` `ok` is noted in `--says`'s words only as "the Feedback page wasn't told".
-2. Every run, whatever its outcome: `fork/bin/found`. Each new issue the Feedback page (or a chat yes) posted on
+2. Every Stable run, whatever its outcome (never an Insiders run): `fork/bin/found`. Each new issue the Feedback page (or a chat yes) posted on
    our repo is handed to this space's Assistant once, and one not taken yet is sent again (FORK.md: "Every post
    becomes work here, once"). Its line's `pending` ones wait for the next run; nothing more to do here.
 3. `fork/bin/sync finish` (an install adds `--says "<what's new, plain words>"`). It checks the worktree and lets go
@@ -242,9 +264,10 @@ issue in fixed words unless it already says so, then step 7.
 - "Install each merge" runs each time a task in this space is merged: our own merges merge right away, without
   waiting for CI, and install right away; CI on main reports after, and no run waits for it (CI after the install).
   Merges that land during an install fold into one run after it, not one each (the schedule's `--fold`). Its health
-  check also reads the web app and shepherdr-task. Its `--check fork/bin/install-check` ends a merge with nothing to
-  install before an agent starts (main installed, only files that install nothing, a tip quarantined or held, a run
-  holding the lease, which gets the merge in `pending`); a red CI result nobody was told of still starts a run. A
-  `--gap <minutes>` (the person's setting) lets one run start at most that often, the merges between in one run.
+  check also reads the web app and shepherdr-task. Its `--check "fork/bin/install-check --channel insiders"` ends a
+  merge with nothing to install before an agent starts (main installed, only files that install nothing, a tip
+  quarantined or held, a run holding the lease, which gets the merge in `pending`); a red CI result nobody was told
+  of still starts a run. A `--gap <minutes>` (the person's setting) lets one run start at most that often, the merges
+  between in one run.
 - "Read upstream releases" reads each new upstream release and files what is worth taking (upstream-releases skill).
 - "Upstream sync", which took each upstream release into main, is retired.

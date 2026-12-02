@@ -25,6 +25,22 @@ from . import state
 from .state import Refused
 
 RUNNER = os.path.join("mods", "tasks", "bin", "shepherdr-task")
+STABLE_TAG = "ours"         # Stable's install tags: ours-<version>-<n>
+
+
+def reports_to_stable(channel):
+    """Whether a run that installs this channel also does the steps that report to Stable: the "Live since" comments,
+    Triage's closes and the device checks (`sync issues`), what the Feedback page learns this machine carries
+    (`found installed`) and the sweep that hands each new Feedback post to Stable's Assistant (`found`). Never a
+    channel's: those say what Stable has, and Stable's issues close only once Stable receives the fix
+    (fork/specs/channels.md, "Insiders reports nothing to Stable")."""
+    return not channel
+
+
+def tag_prefix(channel):
+    """The install tags' prefix: Stable's `ours`, a channel's own name (`insiders-<version>-<n>`), so a channel never
+    takes a number from Stable's sequence and a Stable tag never names a channel's install."""
+    return channel or STABLE_TAG
 RECORD = "installed.json"   # channel_install.RECORD
 HEALTHY = ".healthy"        # channel_install's marks of a release
 COMPLETE = ".complete"

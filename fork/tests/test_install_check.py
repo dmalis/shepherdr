@@ -55,6 +55,18 @@ class InstallCheck(syncworld.World):
         self.assertIn("2 Feedback post(s) wait", lines[0])
         self.assertEqual(self.check(due=None)[0], 1, "unreadable: the next run or the release sync sends them")
 
+    def test_an_insiders_check_never_waits_on_a_stable_feedback_post(self):
+        """An Insiders run sweeps nothing (fork/sync/walk.py), so a post waiting for Stable's Assistant would start an
+        Insiders run every time and never be cleared by it: the channel's check doesn't ask."""
+        ch = state.Paths(self.root, channel="insiders")
+        with state.locked(ch) as st:
+            st["baseline"] = {"sha": self.main0}
+        asked = []
+        code, lines = precheck.check(ch, self.space, owner=lambda run, folder: "done", glance=lambda p, repo: None,
+                                     due=lambda p, repo: asked.append(repo) or 2)
+        self.assertEqual((code, lines), (1, ["Nothing to install: main is installed."]))
+        self.assertEqual(asked, [])
+
     def test_a_shipped_change_is_work_naming_what_merged(self):
         code, lines = self.check()
         self.assertEqual(code, 0)
@@ -170,6 +182,29 @@ class TheCommand(syncworld.World):
         self.edit(baseline={"sha": self.main0})
         r = self.run_check(self.space)
         self.assertEqual((r.returncode, r.stdout.strip()), (1, "Nothing to install: main is installed."))
+
+    def test_the_saved_check_for_insiders_starts_its_first_install_and_reads_only_its_state(self):
+        """The saved check at the switch-over, `fork/bin/install-check --channel insiders`: an Insiders with no record
+        has work (its first install), and Stable's state, which says main is installed, isn't what it reads."""
+        self.edit(lease=None, baseline={"sha": self.main0})
+        r = subprocess.run([sys.executable, CHECK, "--channel", "insiders", "--root", self.root], capture_output=True,
+                           text=True, env=self.env(), cwd=self.space, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("No install is recorded yet", r.stdout)
+        self.assertEqual(self.run_check(self.space).returncode, 1, "Stable's own check: main is installed")
+
+    def test_the_skill_and_the_spec_write_out_the_saved_check_and_the_first_run(self):
+        """The switch-over applies one edit, written down and not applied by this change: the schedule's saved
+        check names Insiders. The skill's first run is written out step by step."""
+        check = 'shepherdr-task auto edit <id> --folder ~/development/projects/shepherdr-dev --check "fork/bin/install-check --channel insiders"'
+        with open(os.path.join(ROOT, "fork", "specs", "channels.md")) as f:
+            self.assertIn(check, f.read())
+        with open(os.path.join(ROOT, ".agents", "skills", "upstream-sync", "SKILL.md")) as f:
+            skill = f.read()
+        self.assertIn('--check "fork/bin/install-check --channel insiders"', skill)
+        self.assertIn("**The first Insiders install**", skill)
+        self.assertIn("fork/bin/install-merged --run <this task's key> --folder <this space's folder>", skill)
+        self.assertIn("insiders-<version>-<n>", skill)
 
     def test_an_error_starts_the_run_never_nothing(self):
         """Work, not a failed check: the gate starts a run for a check's first failure only, so a second failing

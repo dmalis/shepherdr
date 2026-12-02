@@ -1524,9 +1524,10 @@ def passed(p, s, run_key, folder, repo, sha, words, want_tag):
         rec = dict(rec, version=channel.version(s, sha), whole=True)
     pushed = None
     if want_tag:
-        pushed = push_tag(repo, sha, rec.get("version"))
+        prefix = channel.tag_prefix(s.channel)
+        pushed = push_tag(repo, sha, rec.get("version"), prefix)
         if not pushed:
-            raise Refused(f"health passed, but the tag ours-{rec.get('version')}-<n> couldn't be pushed: call health "
+            raise Refused(f"health passed, but the tag {prefix}-{rec.get('version')}-<n> couldn't be pushed: call health "
                           "again (it retries only the tag)", outcome="wait", next="health", lines=words)
     with state.locked(p) as st:
         held = [dict(h) for h in st.get("held") or []]
@@ -1557,21 +1558,22 @@ def passed(p, s, run_key, folder, repo, sha, words, want_tag):
     return {"outcome": "installed", "version": rec.get("version"), "tag": pushed, "lines": words, "held_over": over}
 
 
-def push_tag(repo, sha, version):
-    """`ours-<version>-<n>` on that commit, pushed to the fork: n is one more than the highest the fork has for that
-    version, or the fork's existing one on this commit (a push that landed but said it failed). Only after health
-    passed. None when it couldn't be pushed."""
+def push_tag(repo, sha, version, prefix=channel.STABLE_TAG):
+    """`<prefix>-<version>-<n>` on that commit (`ours-…` for Stable; a channel's own prefix, channel.tag_prefix, so it
+    never takes a number from Stable's sequence), pushed to the fork: n is one more than the highest the fork has for
+    that prefix and version, or the fork's existing one on this commit (a push that landed but said it failed). Only
+    after health passed. None when it couldn't be pushed."""
     if not version:
         return None
-    ok, out, _ = git(repo, "ls-remote", "--tags", "origin", f"refs/tags/ours-{version}-*", timeout=120)
+    ok, out, _ = git(repo, "ls-remote", "--tags", "origin", f"refs/tags/{prefix}-{version}-*", timeout=120)
     if not ok:
         return None
     tags = [(m.group(1), int(m.group(2))) for m in
-            re.finditer(rf"^([0-9a-f]+)\trefs/tags/ours-{re.escape(version)}-(\d+)$", out, re.M)]
+            re.finditer(rf"^([0-9a-f]+)\trefs/tags/{re.escape(prefix)}-{re.escape(version)}-(\d+)$", out, re.M)]
     mine = sorted(n for at, n in tags if at == sha)
     if mine:
-        return f"ours-{version}-{mine[0]}"
-    name = f"ours-{version}-{max((n for _, n in tags), default=0) + 1}"
+        return f"{prefix}-{version}-{mine[0]}"
+    name = f"{prefix}-{version}-{max((n for _, n in tags), default=0) + 1}"
     ok, _, _ = git(repo, "push", "--quiet", "origin", f"{sha}:refs/tags/{name}", timeout=300)
     return name if ok else None
 

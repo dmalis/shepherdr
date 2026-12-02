@@ -2251,6 +2251,33 @@ class ChannelInstall(unittest.TestCase):
         self.assertEqual(got["version"], "3.2.32")
         self.assertEqual(self.current(), self.C[:12])
 
+    def tags(self):
+        return sorted(git(self.origin, "tag", "--list").split())
+
+    def test_its_install_tags_are_its_own_sequence_never_stables(self):
+        """A healthy Insiders install is tagged `insiders-<version>-<n>`, counted among Insiders' own tags: Stable's
+        `ours-*` ones (here with the same version and numbers a channel could take) are never read as its sequence and
+        never added to."""
+        git(self.origin, "tag", "ours-3.2.31-1", self.U)
+        git(self.origin, "tag", "ours-3.2.31-2", self.U)
+        git(self.origin, "tag", "ours-3.2.32-5", self.U)
+        self.plan("ok", "ok")
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.B)
+        install.install(self.p, self.RUN, self.space, self.wt, self.B, live=False)
+        out = install.health(self.p, self.RUN, self.space, self.wt, self.B, live=False, tag=True)
+        self.assertEqual((out["outcome"], out["tag"]), ("installed", "insiders-3.2.31-1"), out)
+        self.assertEqual(git(self.origin, "rev-parse", "refs/tags/insiders-3.2.31-1^{commit}"), self.B)
+        self.assertEqual(state.load(self.p)["baseline"]["tag"], "insiders-3.2.31-1")
+        # the next healthy commit counts on from Insiders' own tags, and a Stable tag on this version changes nothing
+        git(self.origin, "tag", "ours-3.2.32-6", self.U)
+        self.settled(self.C)
+        install.install(self.p, self.RUN, self.space, self.wt, self.C, live=False)
+        out = install.health(self.p, self.RUN, self.space, self.wt, self.C, live=False, tag=True)
+        self.assertEqual(out["tag"], "insiders-3.2.32-1", out)
+        self.assertEqual([t for t in self.tags() if t.startswith("ours-")],
+                         ["ours-3.2.31-1", "ours-3.2.31-2", "ours-3.2.32-5", "ours-3.2.32-6"], "Stable's tags as they were")
+
     def test_a_failed_activation_rolls_back_to_the_last_healthy_release(self):
         self.plan("ok")
         self.go(self.B)
@@ -2309,6 +2336,16 @@ class ChannelInstall(unittest.TestCase):
         self.assertIn("--channel insiders", w.again("install", "later")["command"])
         w.progress["items"] = [{"pr": 3, "title": "A lighter first screen", "summary": "The first screen is lighter."}]
         self.assertEqual(w.words(), "New on Shepherdr Insiders: The first screen is lighter.")
+
+    def test_the_issues_step_says_nothing_to_stables_issues_for_a_channel(self):
+        """`sync issues --channel insiders` (an agent following the skill by hand) writes and reads nothing on GitHub:
+        no "Live since" comment, no Triage close, no device check."""
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "fork", "bin", "sync"), "issues", self.C, "--run", self.RUN,
+                            "--folder", self.space, "--root", self.home, "--channel", "insiders"],
+                           capture_output=True, text=True, cwd=self.wt, timeout=120)
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertEqual((r.returncode, out["ok"], out["skipped"]), (0, True, "insiders"), r.stdout + r.stderr)
+        self.assertIn("report nothing to Stable's issues", out["why"])
 
     def test_the_sync_command_takes_the_channel(self):
         r = subprocess.run([sys.executable, os.path.join(ROOT, "fork", "bin", "sync"), "preflight", "--run", self.RUN,

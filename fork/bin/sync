@@ -49,7 +49,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))  # fork/
 
-from sync import gate, install, issues, labels, merged, patches, public, release, state, vision, watchdog  # noqa: E402
+from sync import channel, gate, install, issues, labels, merged, patches, public, release, state, vision, watchdog  # noqa: E402
 from sync.state import Refused  # noqa: E402
 
 
@@ -398,6 +398,9 @@ def issues_step(a, p):
     close of an issue whose linked Triage fix is live, in one pass that writes only what changes (fork/sync/issues.py).
     It never rewrites an issue's body. --dry-run writes nothing and shows the comments."""
     repo = os.path.abspath(a.repo)
+    if not channel.reports_to_stable(p.channel):
+        return {"skipped": p.channel, "why": f"{p.channel.capitalize()} installs report nothing to Stable's issues: no "
+                "\"Live since\" comment, no Triage close, no device check"}
     if not state.SHA.match(a.sha or ""):
         raise Refused("issues takes the installed commit's full SHA", outcome="stop")
     with state.locked(p) as st:
