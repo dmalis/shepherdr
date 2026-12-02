@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import time
+import zipfile
 
 from .base import bundle, ENTRY, hc_json, HOME, run, SESSION
 from .store import read_list, store_files
@@ -36,7 +37,8 @@ def record(path, budget=10):
 
 
 ENTRY_NAME = "shepherdr-task"
-START_SLACK_S = 5   # a process's start is read to the second, and the scheduler writes its record just after it starts
+START_SLACK_S = 1       # a process's start from /proc (to 1/100 s): the scheduler writes its record after it starts
+PS_START_SLACK_S = 1.5  # ... and from ps's elapsed time, which is whole seconds (it floors: up to a second late)
 
 
 def _etime_seconds(text):
@@ -74,26 +76,50 @@ def _proc_argv(pid):
         return None
 
 
+def _started(pid):
+    """When the process began (epoch seconds, to 1/100 s), from /proc where there is one; else None."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            ticks = int(f.read().rsplit(b")", 1)[1].split()[19])
+        with open("/proc/stat", "rb") as f:
+            boot = next(int(line.split()[1]) for line in f if line.startswith(b"btime "))
+        return boot + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+
+
+def real_entry(path):
+    """Whether path is shepherdr-task's own entry point, what `base.ENTRY` names: the zipapp (one file), or the script
+    beside its `shepherdr_task` package. Another script that happens to be named shepherdr-task isn't."""
+    try:
+        return (os.path.basename(path) == ENTRY_NAME and os.path.isfile(path) and
+                (zipfile.is_zipfile(path) or os.path.isdir(os.path.join(os.path.dirname(os.path.realpath(path)), "shepherdr_task"))))
+    except (OSError, ValueError):
+        return False
+
+
 def scheduler_argv(argv, program=None):
     """Whether argv is the shepherdr-task scheduler's own command line: `<python> <shepherdr-task> scheduler`, exactly
     what `ensure_scheduler` starts and the scheduler re-execs itself as. Not any process that has the word `scheduler`
-    among its arguments (a shell's $0, a python script's argument, an editor). `program` is the process's executable
-    where the command line was flattened (ps), whose words can't be told apart exactly: its tail is then checked."""
+    among its arguments (a shell's $0, a python script's argument, an editor), and whose script is the real entry
+    point (real_entry), not another file with its name. `program` is the process's executable where the command line was
+    flattened (ps), whose words can't be told apart exactly: its tail is then checked, the script being what lies
+    between the interpreter and `scheduler`."""
     if not argv:
         return False
     if program is None:
-        exact = len(argv) == 3 and os.path.basename(argv[0]).lower().startswith("python")
-        return exact and os.path.basename(argv[1]) == ENTRY_NAME and argv[2] == "scheduler"
-    return (os.path.basename(program).lower().startswith("python") and len(argv) >= 3 and
-            os.path.basename(argv[-2]) == ENTRY_NAME and argv[-1] == "scheduler" and not set(argv[:-2]) & {"-c", "-m"})
+        return (len(argv) == 3 and os.path.basename(argv[0]).lower().startswith("python") and argv[2] == "scheduler" and
+                real_entry(argv[1]))
+    return (os.path.basename(program).lower().startswith("python") and len(argv) >= 3 and argv[-1] == "scheduler" and
+            not set(argv[:-2]) & {"-c", "-m"} and real_entry(" ".join(argv[1:-1])))
 
 
 def alive(pid, since=None, budget=10):
     """Whether pid is a running shepherdr-task scheduler: its command line is `<python> <shepherdr-task> scheduler`
     (scheduler_argv; read exactly from /proc where there is one, else from ps, whole: without -ww Linux's ps cuts it at
     the terminal's width), and, when `since` (the epoch second its record was written) is given, it began no later than
-    that: a scheduler writes its record just after it starts, so a process begun after it is another one that took the
-    pid. A process that isn't a scheduler, or a pid reused by one, never passes. `budget`: the seconds all of its
+    that (to the second ps says, or to 1/100 s from /proc): a scheduler writes its record just after it starts, so a
+    process begun after it is another one that took the pid. A process that isn't a scheduler, or a pid reused by one, never passes. `budget`: the seconds all of its
     ps calls together may take (a caller with a deadline of its own gives what is left of it); one cut short says no."""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return False
@@ -112,8 +138,11 @@ def alive(pid, since=None, budget=10):
     if not scheduler_argv(argv, program):
         return False
     if since is not None:
+        began = _started(pid)
+        if began is not None and began <= time.time() + 1:
+            return began <= since + START_SLACK_S
         age = _etime_seconds(ps("etime") or "")
-        if age is None or time.time() - age > since + START_SLACK_S:
+        if age is None or time.time() - age > since + PS_START_SLACK_S:
             return False
     return True
 

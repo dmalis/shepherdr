@@ -13,7 +13,7 @@ the install's state, git refs or GitHub goes through one of its subcommands. The
 **nothing new**, **installed**, **held**, **rolled back** or **unknown**.
 
 **The script walks it.** From this run's worktree: `fork/bin/install-merged --run <this task's key> --folder <this
-space's folder> --title "<the merged task's title, from Set off by>"`. It calls the steps in their order
+space's folder> --title "<the merged task's title, from Set off by>" --channel insiders`. It calls the steps in their order
 ([Install merged](#install-merged)), and writes `--says` from the merged tasks' own summaries, a fix waiting on a
 device check as "not seen on a device yet". It prints one JSON line, by `outcome`:
 
@@ -50,9 +50,12 @@ commands it prints. Stable stays on its install tag and is never updated by a ru
   Stable issue closes only after Stable receives its fix. The run's `--told` words say "New on Shepherdr Insiders".
 - Never stop, restart or reinstall Insiders by hand: `shepherdr-insiders` is a live session, as `shepherdr` is.
 
-**The first Insiders install** is this same run, once, at the switch-over: the person has allowed the schedule
-(`shepherdr insiders allow "Install each merge"`, from their own terminal) and the Assistant starts it with "Run now".
-Its check passes with "No install is recorded yet" (an empty record is the first install), and the run is:
+**The first Insiders install** is this same run, once, at the switch-over (fork/specs/channels.md, steps 3 and 4). The
+person has allowed the schedule, from a terminal of their own, with the merged candidate's own executable (Stable's
+installed `shepherdr` has no `insiders` command): `python3 <a checkout of main's tip>/bin/shepherdr insiders allow
+"Install each merge" --folder <this space's folder>`. The Assistant then starts the schedule with "Run now", which
+doesn't read the saved check; the check (`fork/bin/install-check --channel insiders`) reads an empty record as work
+("No install is recorded yet") for the scheduled runs after it. The run is:
 1. `fork/bin/install-merged --run <this task's key> --folder <this space's folder> --title "<title>" --channel
    insiders`. Preflight and `baseline` record the channel's empty baseline (no commit, nothing to roll back to);
    `settle` pins `origin/main`'s tip (no rehearsal) as the candidate.

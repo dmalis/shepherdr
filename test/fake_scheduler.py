@@ -8,12 +8,21 @@ import sys
 import tempfile
 
 
-def start(test, seconds=600):
-    """The running stand-in; killed, and its folder removed, when `test` ends."""
-    folder = tempfile.mkdtemp(prefix="fake-scheduler-")
+def make_entry(folder, seconds=600, package=True):
+    """A script named shepherdr-task that does nothing for `seconds`. With `package`, as the real entry has it: beside
+    a `shepherdr_task` folder (shepherdr_task/scheduler.py `real_entry`); without, a look-alike."""
     entry = os.path.join(folder, "shepherdr-task")
     with open(entry, "w") as f:
         f.write(f"import time\ntime.sleep({int(seconds)})\n")
+    if package:
+        os.makedirs(os.path.join(folder, "shepherdr_task"), exist_ok=True)
+    return entry
+
+
+def start(test, seconds=600):
+    """The running stand-in; killed, and its folder removed, when `test` ends."""
+    folder = tempfile.mkdtemp(prefix="fake-scheduler-")
+    entry = make_entry(folder, seconds)
     p = subprocess.Popen([sys.executable, entry, "scheduler"], stdin=subprocess.DEVNULL)
 
     def end():

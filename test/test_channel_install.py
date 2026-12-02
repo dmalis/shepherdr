@@ -855,7 +855,8 @@ class OwnCore(Home):
             ok, words = channel_core.scheduler(self.root, self.env, self.home, wait=30, deadline=time.monotonic() + 3)
         self.assertLess(time.monotonic() - began, 6)
         self.assertFalse(ok)
-        self.assertIn("isn't running", words)
+        self.assertIn("couldn't be verified in the time left", words)
+        self.assertNotIn("isn't running", words, "a look cut short isn't a stopped scheduler")
 
     def test_the_scheduler_check_is_stables_own(self):
         """A channel's health asks the one check Stable's install health asks (shepherdr-task's scheduler.record): what

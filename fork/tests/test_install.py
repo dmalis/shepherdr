@@ -1667,12 +1667,13 @@ class WhichProcessIsTheScheduler(unittest.TestCase):
         self.addCleanup(lambda: (os.killpg(p.pid, signal.SIGKILL), p.wait()))
         return p
 
-    def entry(self, name="shepherdr-task"):
+    def entry(self, name="shepherdr-task", package=True):
         folder = tempfile.mkdtemp(prefix="entry-")
         self.addCleanup(shutil.rmtree, folder, True)
-        path = os.path.join(folder, name)
-        with open(path, "w") as f:
-            f.write("import time\ntime.sleep(600)\n")
+        path = fake_scheduler.make_entry(folder, package=package)
+        if name != "shepherdr-task":
+            os.rename(path, os.path.join(folder, name))
+            path = os.path.join(folder, name)
         return path
 
     def test_the_real_command_line_passes(self):
@@ -1689,6 +1690,7 @@ class WhichProcessIsTheScheduler(unittest.TestCase):
             [sys.executable, "-c", sleeper, "shepherdr-task", "scheduler"],      # a script's arguments that look like it
             ["sh", "-c", "sleep 600", "shepherdr-task", "scheduler"],            # a shell's $0
             ["sleep", "600"],
+            [sys.executable, self.entry(package=False), "scheduler"],            # a script only named shepherdr-task
         ]
         for argv in unrelated:
             with self.subTest(argv=argv[1:]):
@@ -1703,12 +1705,26 @@ class WhichProcessIsTheScheduler(unittest.TestCase):
                 [sys.executable, "-c", "import time; time.sleep(600)", "shepherdr-task", "scheduler"]).pid))
             self.assertFalse(install.scheduler_alive(self.spawn(
                 ["sh", "-c", "sleep 600", "shepherdr-task", "scheduler"]).pid))
+            self.assertFalse(install.scheduler_alive(self.spawn(
+                [sys.executable, self.entry(package=False), "scheduler"]).pid), "only named shepherdr-task")
 
     def test_a_pid_taken_after_the_record_was_written_isnt_the_scheduler(self):
         p = a_scheduler(self)
         wrote = time.time()
         self.assertTrue(install.scheduler_alive(p.pid, wrote))
         self.assertFalse(install.scheduler_alive(p.pid, wrote - 600))   # began long after that record: a reused pid
+
+    def test_a_record_written_just_before_the_process_began_isnt_its_own(self):
+        """The first review: a script with the real entry's name, and a record timestamped two seconds before it began
+        (a reused pid; no slack of seconds), is not the scheduler, where /proc has the start and where ps's whole
+        seconds do."""
+        p = a_scheduler(self)
+        time.sleep(2.2)
+        two_before = time.time() - 2.2 - 2      # two seconds before it began
+        for where, started in (("/proc", tasks_scheduler()._started), ("ps", lambda pid: None)):
+            with self.subTest(where=where), mock.patch.object(tasks_scheduler(), "_started", started):
+                self.assertTrue(install.scheduler_alive(p.pid, time.time()), "its own record, written after it began")
+                self.assertFalse(install.scheduler_alive(p.pid, two_before), "a record from before it began")
 
     def test_the_record_ties_its_pid_to_the_process(self):
         """record(): a scheduler's own file passes; the same file when the pid now belongs to a process begun later
@@ -1809,9 +1825,7 @@ class BusyScheduler(unittest.TestCase):
         deep = os.path.join(tempfile.mkdtemp(prefix="deep-"), "d" * 150, "e" * 150)
         self.addCleanup(shutil.rmtree, os.path.dirname(os.path.dirname(deep)), True)
         os.makedirs(deep)
-        entry = os.path.join(deep, "shepherdr-task")
-        with open(entry, "w") as f:
-            f.write("import time\ntime.sleep(600)\n")
+        entry = fake_scheduler.make_entry(deep)
         p = subprocess.Popen([sys.executable, entry, "scheduler"])
         self.addCleanup(lambda: (p.kill(), p.wait()))
         with mock.patch.dict(os.environ, {"COLUMNS": "80"}), mock.patch.object(sched, "_proc_argv", lambda pid: None):
@@ -2278,6 +2292,15 @@ class ChannelInstall(unittest.TestCase):
         self.assertEqual([t for t in self.tags() if t.startswith("ours-")],
                          ["ours-3.2.31-1", "ours-3.2.31-2", "ours-3.2.32-5", "ours-3.2.32-6"], "Stable's tags as they were")
 
+    def test_the_same_version_counts_on_in_its_own_sequence(self):
+        """A second healthy commit of one version is `-2`, so an always-`-1` tag would fail here; Stable's `ours-3.2.31-9`
+        on that version is no part of it."""
+        git(self.origin, "tag", "ours-3.2.31-9", self.U)
+        self.assertEqual(install.push_tag(self.wt, self.B, "3.2.31", "insiders"), "insiders-3.2.31-1")
+        self.assertEqual(install.push_tag(self.wt, self.C, "3.2.31", "insiders"), "insiders-3.2.31-2")
+        self.assertEqual(install.push_tag(self.wt, self.B, "3.2.31", "insiders"), "insiders-3.2.31-1", "its own, again")
+        self.assertEqual(install.push_tag(self.wt, self.C, "3.2.31"), "ours-3.2.31-10", "Stable's own sequence")
+
     def test_a_failed_activation_rolls_back_to_the_last_healthy_release(self):
         self.plan("ok")
         self.go(self.B)
@@ -2298,6 +2321,10 @@ class ChannelInstall(unittest.TestCase):
         self.assertIsNone(out[2][1].get("baseline"))
         self.assertIn("nothing to go back to", out[2][1]["report"])
         self.assertTrue(state.quarantined(state.load(self.p), self.B))
+        told = gate.finish(self.p, self.RUN, self.space, self.wt)["told"]
+        self.assertIn("The first Insiders install of", told)
+        self.assertIn("nothing to go back to", told)
+        self.assertNotIn("last healthy", told, "no release was ever healthy to be back on")
 
     def test_a_refused_ask_holds_before_anything_moves(self):
         self.plan("ok", refuse=True)

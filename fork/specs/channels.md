@@ -280,9 +280,13 @@ in the repo's folder; the Assistant runs them at the switch-over, never an agent
    ```
 2. This change merges. The notes test project's Stable space has no unfinished task, and its Stable schedules are
    off.
-3. The person allows "Install each merge" for Insiders (`shepherdr insiders allow`, a person-only prompt). No sign-in is
-   asked.
-4. The first Insiders install: a "Run now" of "Install each merge", the runner at `main`'s tip; health passes.
+3. The person allows "Install each merge" for Insiders, in a terminal of their own, with the merged candidate's own
+   executable, since Stable's installed `shepherdr` has no `insiders` command and the schedule and the project are named:
+   `python3 <a checkout of main's tip>/bin/shepherdr insiders allow "Install each merge" --folder
+   ~/development/projects/shepherdr-dev` (a person-only prompt). No sign-in is asked.
+4. The first Insiders install: a "Run now" of "Install each merge" (a manual run reads no saved check), the runner at
+   `main`'s tip; health passes. The upstream-sync skill's "The first Insiders install" writes the run out, whose first
+   command is `fork/bin/install-merged … --channel insiders`.
 5. Setup marks the notes test project for Insiders.
 6. "Install each merge" is turned on again, now installing only Insiders: its saved check is pointed at Insiders'
    install first (written down here, applied only at this step; until then the schedule stays paused):

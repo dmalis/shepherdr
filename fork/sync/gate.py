@@ -674,19 +674,22 @@ WENT = ("take", "install-main", "install-merged")     # paths whose phase select
 SYNCED = ("take", "install-main")                      # a release sync's paths (the issue cursor moves on theirs)
 
 
-def rolled_back_words(q, candidate, base):
+def rolled_back_words(q, candidate, base, channel=None):
+    if channel and not base.get("sha"):       # a channel's first install: no release to be back on (channel.first_rollback)
+        return (f"The first {channel.capitalize()} install of {str(q.get('sha') or candidate or '')[:12]} failed at "
+                f"{q.get('step') or 'health'}: there was nothing to go back to.")
     return (f"Rolled back: the install of {str(q.get('sha') or candidate or '')[:12]} failed at "
             f"{q.get('step') or 'health'}; back on {base.get('version') or 'the last healthy install'}.")
 
 
-def earlier_round(snap, rnd):
+def earlier_round(snap, rnd, channel=None):
     """(outcome, words, path) of a round this run finished before it settled again (Installing our own merges)."""
     phase, held_by, path = rnd.get("phase"), rnd.get("held") or {}, rnd.get("path")
     if phase == "healthy":
         return "installed", None, path
     if phase == "rolled-back":
         return "rolled-back", rolled_back_words(rnd.get("quarantined") or {}, rnd.get("candidate"),
-                                                rnd.get("baseline") or {}), path
+                                                rnd.get("baseline") or {}, channel), path
     if phase == "held" and held_by.get("new"):
         # only a hold still recorded: a later healthy install that carries its release cleared it (passed), so it is
         # over and telling it would be stale
@@ -774,12 +777,12 @@ def finish(p, run, folder, repo, says=None, cfg_hostname=None, wait_ci=False):
         now = ("installed", None)
     elif went and phase == "rolled-back":
         now = ("rolled-back", rolled_back_words((snap.get("quarantine") or [{}])[-1], snap.get("candidate"),
-                                                snap.get("baseline") or {}))
+                                                snap.get("baseline") or {}, p.channel))
     elif not went:
         now = ("nothing", None)
     else:
         raise Refused(f"the run took the {path} path and hasn't ended (phase {phase or 'none'})", outcome="stop")
-    rounds = [earlier_round(snap, x) for x in r.get("rounds") or []] + [(*now, path)]
+    rounds = [earlier_round(snap, x, p.channel) for x in r.get("rounds") or []] + [(*now, path)]
     says = " ".join(says.split()) if says else None
     outcome, told = told_words(rounds, says)
     if r.get("merged") and outcome != "nothing":

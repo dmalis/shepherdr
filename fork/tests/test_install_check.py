@@ -203,6 +203,10 @@ class TheCommand(syncworld.World):
             skill = f.read()
         self.assertIn('--check "fork/bin/install-check --channel insiders"', skill)
         self.assertIn("**The first Insiders install**", skill)
+        self.assertIn('--title "<the merged task\'s title, from Set off by>" --channel insiders`', skill,
+                      "the opening command selects Insiders, never Stable")
+        self.assertIn('python3 <a checkout of main\'s tip>/bin/shepherdr insiders allow\n"Install each merge" --folder', skill,
+                      "Stable's pinned shepherdr has no insiders command: the candidate's own runs the allow")
         self.assertIn("fork/bin/install-merged --run <this task's key> --folder <this space's folder>", skill)
         self.assertIn("insiders-<version>-<n>", skill)
 

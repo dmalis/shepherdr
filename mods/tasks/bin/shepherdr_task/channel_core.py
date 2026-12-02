@@ -224,6 +224,8 @@ def scheduler(root, env=None, home=None, wait=45, poll=1.0, deadline=None):
         time.sleep(poll)
     if not out.get("running"):
         return False, f"its scheduler didn't start: {out.get('note') or (r.stderr or '').strip()[-300:] or 'no answer'}"
+    if not alive and deadline is not None and left(deadline, 1) <= 0:
+        return False, "its scheduler couldn't be verified in the time left: the status check's time ran out"
     if not alive:
         return False, "its scheduler isn't running: hc took the launch, but no live scheduler wrote its record"
     return False, "its scheduler still runs older code than the release's"
