@@ -239,7 +239,7 @@ def settle_dead(root):
     instead of waiting on "running" for ever."""
     u = _json(outcome_path(root)) or {}
     if u.get("state") != "running":
-        return u
+        return settle_failed(root, u)
     pid = u.get("pid")
     if pid is not None and child_alive(pid):
         return u
@@ -257,19 +257,30 @@ def settle_dead(root):
     return u
 
 
-def stop_both(root):
+def stop_both(root, timeout=None, confirm=False):
     """The channel's service and scheduler stopped while the files change, in the channel's own environment (child_env,
     the detached runner's). Its core is checked first (channel_core): a call that could reach another core stops
-    nothing and raises RootRefused. Before the first boot there is no core, and no scheduler to stop."""
+    nothing and raises RootRefused. Before the first boot there is no core, and no scheduler to stop. confirm: -> what
+    still runs after the stop, in words (None: both seen stopped)."""
     ch = layout.CHANNELS[layout.marker(root)]
     env = child_env(root)
     booted = channel_core.recorded(root)
     why = channel_core.problem(root, env) if booted else channel_core.env_problem(root, env)
     if why:
         raise layout.RootRefused(f"{why}: nothing was stopped")
-    subprocess.run(["systemctl", "--user", "stop", ch["unit"]], capture_output=True)
+    subprocess.run(["systemctl", "--user", "stop", ch["unit"]], capture_output=True, timeout=timeout)
     if booted:
-        subprocess.run(["hc", "kill", SCHEDULER], capture_output=True, env=env)
+        subprocess.run(["hc", "kill", SCHEDULER], capture_output=True, env=env, timeout=timeout)
+    if not confirm:
+        return None
+    up = subprocess.run(["systemctl", "--user", "is-active", "--quiet", ch["unit"]], timeout=timeout).returncode == 0
+    try:        # a finished terminal still answers hc get: only a live one runs (agents.front)
+        live = booted and json.loads(subprocess.run(["hc", "get", "--json", SCHEDULER], capture_output=True, text=True,
+                                                    env=env, timeout=timeout).stdout or "{}").get("state") == "live"
+    except (ValueError, AttributeError):
+        live = False
+    still = (["its service"] if up else []) + (["its scheduler"] if live else [])
+    return " and ".join(still) + (" still runs" if len(still) == 1 else " still run") if still else None
 
 
 def boot(root, env=None, deadline=None):
@@ -309,19 +320,42 @@ def start_both(root, wait=45, deadline=None):
 
 
 def start_safe(root, ok=False, **kw):
-    """start_both, but after an install that failed or died (not ok) only on a release that passed doctor: current
-    when the record lists it passed, else the installer's own way back, pointed at first. With neither the channel
-    stays stopped, saying so: a release that failed is never started again (dmalis/shepherdr#848)."""
+    """start_both, but after an install that failed or died (not ok) only on a release that passed doctor: both are
+    stopped first and seen stopped (its activation may have started the failed release: Codex's second review), then
+    current is started when the record lists it passed, else the installer's own way back, pointed at first. With
+    neither the channel stays stopped, saying so: a release that failed is never started again (dmalis/shepherdr#848)."""
     from .channel_install import Root, point
     r = Root(root, os.path.expanduser("~"))
     cur = r.current_id()
-    if not ok and cur and cur not in (r.record().get("passed") or []):
-        back, no = r.way_back(cur)
-        if not back:
-            return [f"nothing started: {cur} didn't pass and no release that passed doctor can be gone back to"
-                    + (f" ({no})" if no else "")]
+    if ok or not cur:
+        return start_both(root, **kw)
+    try:
+        still = stop_both(root, timeout=channel_core.left(kw.get("deadline"), 30) or 0.1, confirm=True)
+    except (layout.RootRefused, subprocess.TimeoutExpired, OSError) as e:
+        still = f"it can't be seen stopped ({e})"
+    if still:
+        return [f"{cur} wasn't started again, but {still}"]
+    good = cur in (r.record().get("passed") or [])
+    back, no = (None, None) if good else r.way_back(cur)
+    if not (good or back):
+        return [f"nothing started: {cur} didn't pass and no release that passed doctor can be gone back to"
+                + (f" ({no})" if no else "")]
+    if back:
         point(r, back)
     return start_both(root, **kw)
+
+
+def settle_failed(root, u):
+    """--status, on a finished install: a release the record lists failed (the pipeline's doctor failed on it after
+    the install passed) never keeps running; it is stopped, as after a failed install (start_safe), and the outcome
+    says what was started instead. -> the outcome."""
+    from .channel_install import Root
+    r = Root(root, os.path.expanduser("~"))
+    if u.get("state") in (None, "running") or r.current_id() not in (r.record().get("failed") or []):
+        return u
+    u.update(started=start_safe(root, wait=0, deadline=time.monotonic() + SETTLE_S))
+    _write(outcome_path(root), u)
+    return u
 
 
 def install(root, src, log):

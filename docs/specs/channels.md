@@ -212,8 +212,9 @@ places themselves stay in `layout.py`.
 - **A runner that dies mid-install** (a reboot, a kill) leaves its outcome "running": the child writes its pid, and
   the next `--status` writes "failed" for a "running" whose child is gone, before anything else, then starts the
   service and scheduler again on a release that passed doctor (`channel_run.start_safe`, as after any failed install:
-  `current` if the record lists it passed, else the installer's way back pointed at first, else nothing starts and
-  its outcome says so) in the channel's own environment (the detached runner's, whatever terminal asked),
+  both stopped first and seen stopped, since the failed release's activation may have started it, then `current` if
+  the record lists it passed, else the installer's way back pointed at first, else nothing starts and its outcome
+  says so; one still running after the stop is said, and nothing else starts) in the channel's own environment (the detached runner's, whatever terminal asked),
   taking one look, every step ending within 40 s (the pipeline gives `--status` 60), and adds what really started. A restart that stalls or a `--status` cut off can't leave "running":
   the pipeline rolls back (its install of the last healthy release recovers the root first). A run that died
   before its ask resumes on the channel's own checks (its checkout, the candidate's runner), never Stable's.
@@ -262,8 +263,9 @@ places themselves stay in `layout.py`.
   doctor or failed), read and written through its installer's `Root.record` and `Root.save` only. The pipeline reads
   it at `baseline` and again at rollback. A release a run's installer only finished itself (`recover`: activated,
   never doctor) is never gone back to: this reverses #901's call, on Codex's review and the Assistant's call (#848).
-  A first baseline (none recorded) is taken only once doctor passed on it: listed passed, or its doctor run then and
-  passing. A release Insiders' own installer marked healthy, other
+  A baseline, first or saved (an older pipeline saved one at activation alone), is taken only once doctor passed on
+  it: listed passed, or its doctor run then and passing; a doctor failing there fails the release (`channel.unmark`),
+  and every later baseline step holds on a `current` the record lists failed. A release Insiders' own installer marked healthy, other
   than the pipeline's baseline, is taken and said only when a recorded install run of Insiders activated it and
   passed doctor on it (its `installs`, or its latest `install` with health passed), and neither the quarantine nor
   the broken record says it failed, even after broken is cleared: Insiders can mark a release healthy at its
@@ -281,11 +283,13 @@ places themselves stay in `layout.py`.
   failed or quarantined. Its next run's recover never finishes (starts) a release `failed` lists: `current` goes back
   from it as from an incomplete one. Before a rollback's or recover's update the pipeline moves `current` off a
   release that isn't healthy onto that way back (`channel.off_unhealthy`): the update runs the baseline's installer,
-  which may be older than this rule. With no release that passed doctor there is nothing to go back to: after a
-  failed install Insiders stays stopped, and the words say so, naming its last good release by title when one is
-  listed but can't be gone back to. A first install that passes activation and then fails doctor keeps running
-  until the next merge (no step can stop it yet: a follow-up). The person's words name the merged task, never a
-  commit: "Rolled back: the install of <title> failed at <step>. Insiders still runs: <title>."
+  which may be older than this rule. When there is no way back to move to, nothing is asked: the rollback holds,
+  saying so. With no release that passed doctor there is nothing to go back to: Insiders stays stopped, and the words
+  say so, naming its last good release by title when one is listed but can't be gone back to. A release the record
+  lists failed is never left running: the runner's `--status` stops it on a finished install
+  (`channel_run.settle_failed`), and the first failure asks it once, so a first install that passed activation and
+  then failed doctor stops too. The person's words name the merged task, never a commit: "Rolled back: the install
+  of <title> failed at <step>. Insiders still runs: <title>."
 - **Its scheduler follows `current`:** it is started as, and re-execs into, the release's `shepherdr-task` by its
   path through `<root>/current` (`layout.through_current`, `base.LIVE_ENTRY`), so its 15 s re-exec check sees the new
   release's code once `current` moves, as Stable's sees its install folder change. One an older release started by

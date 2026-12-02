@@ -2158,7 +2158,20 @@ if "--check" in a:
         sys.exit(1)
     sys.exit(0)
 if "--status" in a:
-    print(json.dumps(json.load(open(out)) if os.path.exists(out) else {}))
+    u = json.load(open(out)) if os.path.exists(out) else {}
+    rec = json.load(open(os.path.join(root, "installed.json"))) if os.path.exists(os.path.join(root, "installed.json")) else {}
+    cur = os.path.basename(os.readlink(os.path.join(root, "current"))) if os.path.islink(os.path.join(root, "current")) else None
+    if not cfg.get("older") and u.get("state") not in (None, "running") and cur in (rec.get("failed") or []):
+        sys.path.insert(0, os.environ["FAKE_TASKS_BIN"])    # as channel_run.settle_failed: stopped, never left running
+        from shepherdr_task.channel_install import Root
+        back = Root(root, os.path.expanduser("~")).last_healthy(but=cur)
+        if back:
+            point(back)
+        u["started"] = ["its service started"] if back else [f"nothing started: {cur} didn't pass"]
+        save(out, u)
+        with open(cfg["log"], "a") as f:
+            f.write(json.dumps(["stopped", cur]) + "\n")
+    print(json.dumps(u))
     sys.exit(0)
 how = cfg["plan"].pop(0)
 json.dump(cfg, open(cfg_path, "w"))
@@ -2491,7 +2504,8 @@ class ChannelInstall(unittest.TestCase):
     def test_a_candidate_that_passed_activation_then_failed_doctor_never_goes_back_to_a_release_only_finished(self):
         """The same rule when D passed its activation and the pipeline's doctor failed on it (which took D out of the
         record at once): C, which the run's installer only finished, is not a way back. Its runner started D (its
-        install passed), so the words never claim Insiders stopped."""
+        install passed); Codex's second review: D then kept running. The rollback asks the runner's --status, which
+        stops a release the record lists failed (channel_run.settle_failed), and the words say Insiders stays stopped."""
         D = self.after_a_failed_first_install_a_hand_install_died()
         self.plan("ok", "ok", finish=self.C[:12], doctor_fails=True)
         install.baseline(self.p, self.RUN, self.space, live=False)
@@ -2504,9 +2518,10 @@ class ChannelInstall(unittest.TestCase):
         self.assertEqual((back.get("outcome"), back.get("baseline")), ("rolled-back", None), back)
         self.assertNotEqual(self.current(), self.C[:12])
         self.assertFalse(self.marked(D))
+        self.assertIn(["stopped", D[:12]], self.calls(), "its runner stopped D")
         told = gate.finish(self.p, self.RUN, self.space, self.wt)["told"]
         self.assertIn("nothing to go back to, no release that passed doctor", told)
-        self.assertNotIn("stays stopped", told)
+        self.assertIn("Insiders stays stopped until a merge installs and passes", told)
         self.assertNoHash(told)
 
     def test_a_passed_release_is_the_way_back_and_its_install_record_fills_the_list(self):
@@ -2522,29 +2537,61 @@ class ChannelInstall(unittest.TestCase):
         install.baseline(self.p, self.RUN, self.space, live=False)
         self.assertEqual(self.record().get("passed"), [self.B[:12]], "from the pipeline's recorded installs")
 
-    def test_a_first_baseline_is_taken_only_once_doctor_passed_on_it(self):
-        """Codex's review: with no baseline recorded, the step took a release only activated, with no doctor. Now it
-        runs doctor first: it passes, so it is taken and listed passed; or it fails, so it holds, saying so."""
+    def only_activated(self, saved=False):
+        """B installed and activated (marked healthy) with no health, as an older pipeline left it; `saved`: its
+        baseline saved too, as that pipeline's capture did. -> doctor's call count so far."""
         self.plan("ok")
         install.baseline(self.p, self.RUN, self.space, live=False)
         self.settled(self.B)
-        install.install(self.p, self.RUN, self.space, self.wt, self.B, live=False)     # activated, no health yet
+        install.install(self.p, self.RUN, self.space, self.wt, self.B, live=False)
+        seen = install.channel.read_baseline(install.site(self.p, False))
         with state.locked(self.p) as st:
-            st["baseline"], st["phase"], st["installs"], st["install"] = None, "settled", [], None
+            st["baseline"] = dict(seen, captured=state.stamp()) if saved else None
+            st["phase"], st["installs"], st["install"] = "settled", [], None
         self.cfg = json.load(open(self.cfg_path))
-        self.cfg["doctor_fails"] = True
-        self.save()
-        out = self.pipeline("baseline")
-        self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
-        self.assertIn("which no install run passed doctor on, and its doctor doesn't pass now", out["why"])
-        self.assertNoHash(out["why"])
-        self.assertIsNone(state.load(self.p).get("baseline"))
-        self.cfg["doctor_fails"] = False
-        self.save()
-        out = self.pipeline("baseline")
-        self.assertTrue(out["ok"], out)
-        self.assertEqual(state.load(self.p)["baseline"]["sha"], self.B)
-        self.assertEqual(self.record().get("passed"), [self.B[:12]])
+        return self.doctors()
+
+    def doctors(self):
+        return sum(1 for c in self.calls() if c[0] == "doctor")
+
+    def test_a_baseline_only_activated_is_taken_once_doctor_passes_on_it(self):
+        """Codex's reviews: the step took a release only activated, with no doctor, whether it saved the baseline then
+        (a first one) or an older pipeline had (a saved one). Now doctor runs on it first: passing, it is taken and
+        listed passed, and doctor isn't asked again."""
+        for saved in (False, True):
+            with self.subTest(saved=saved):
+                self.setUp()
+                before = self.only_activated(saved)
+                self.assertTrue(self.pipeline("baseline")["ok"])
+                self.assertEqual(self.doctors(), before + 1)
+                self.assertEqual(state.load(self.p)["baseline"]["sha"], self.B)
+                self.assertEqual(self.record().get("passed"), [self.B[:12]])
+                self.assertTrue(self.pipeline("baseline")["ok"])
+                self.assertEqual(self.doctors(), before + 1, "listed passed: doctor isn't asked again")
+
+    def test_a_baseline_whose_doctor_fails_is_failed_and_every_retry_holds(self):
+        """Codex's second review: a baseline doctor that failed only held the call, leaving the release marked and
+        not listed failed, so the next call, doctor passing then, took it. Now it fails the release as an install's
+        health does (unmarked, listed failed), and every retry holds, saying so, whatever doctor says next."""
+        for saved in (False, True):
+            with self.subTest(saved=saved):
+                self.setUp()
+                self.only_activated(saved)
+                self.cfg["doctor_fails"] = True
+                self.save()
+                out = self.pipeline("baseline")
+                self.assertEqual((out["ok"], out["outcome"], out["gate"]), (False, "held", "baseline"), out)
+                self.assertIn("which no install run passed doctor on, and its doctor doesn't pass now", out["why"])
+                self.assertNoHash(out["why"])
+                self.assertFalse(self.marked(self.B))
+                self.assertIn(self.B[:12], self.record().get("failed"))
+                self.cfg["doctor_fails"] = False
+                self.save()
+                out = self.pipeline("baseline")
+                self.assertEqual((out["ok"], out["outcome"]), (False, "held"), out)
+                self.assertIn("v3.2.31, whose doctor failed: held until it is settled", out["why"])
+                self.assertNoHash(out["why"])
+                self.assertNotIn(self.B[:12], self.record().get("passed") or [])
 
     def test_a_failed_install_with_a_healthy_baseline_tells_what_insiders_still_runs(self):
         self.plan("ok")
@@ -2762,6 +2809,29 @@ class ChannelInstall(unittest.TestCase):
         self.assertNotIn(["finished", self.C[:12]], self.calls(), "the older installer never started C again")
         self.assertFalse(self.marked(self.C))
         self.assertEqual(self.current(), self.B[:12])
+
+    def test_a_rollback_with_no_way_back_first_never_asks_an_older_installer(self):
+        """Codex's second review: when current can't be moved off the failed candidate first (no release that passed
+        doctor to go back to: here the baseline's mark is gone), the older installer would still find the candidate
+        and finish it. The rollback asks nothing and holds, saying so; current and the marks stay as they were."""
+        self.plan("ok")
+        self.go(self.B)
+        self.plan("ok", "ok", doctor_fails=True, older=True)
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.C)
+        install.install(self.p, self.RUN, self.space, self.wt, self.C, live=False)
+        got = self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.C, live=False, tag=False)
+        self.assertEqual((got.get("outcome"), self.current()), ("rollback", self.C[:12]), got)
+        os.remove(os.path.join(self.croot, "releases", self.B[:12], ".healthy"))
+        asked = len(self.calls())
+        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual((back.get("outcome"), back.get("gate")), ("held", "rollback"), back)
+        self.assertIn("v3.2.32, which isn't healthy, and has no release that passed doctor to go back to", back["refused"])
+        self.assertNoHash(back["refused"])
+        self.assertEqual(self.calls()[asked:], [], "nothing asked")
+        self.assertEqual(self.current(), self.C[:12])
+        self.assertFalse(self.marked(self.C))
+        self.assertIsNone((state.load(self.p).get("rollback") or {}).get("ask"))
 
     def test_a_recorded_baseline_meeting_a_release_no_install_run_made_holds_saying_what_was_found(self):
         """A stored healthy baseline (B) and Insiders' record naming C healthy, which no recorded install run of this

@@ -91,8 +91,7 @@ def marked(s, rid, mark):
 def read_baseline(s):
     """What the channel runs: the commit of the healthy release `current` names (its record's), or the first install
     (sha None) while no release is healthy. Never a hold: the channel's own record is the truth."""
-    from .install import record
-    rec = record(s) or {}
+    rec = root(s.p).record()
     rid = rec.get("healthy")
     if not rid or not marked(s, rid, HEALTHY):
         return {"sha": None, "first": True, "channel": s.p.channel}
@@ -127,8 +126,8 @@ def own_healthy(s, seen):
     names the channel's checkout as its source, and its commit is found there. Such a release is what the channel
     runs, whatever the pipeline recorded before (a first install's empty baseline, or a run whose installer finished
     an earlier release itself: channel_install.recover)."""
-    from .install import record, same_path
-    return bool(seen.get("sha")) and same_path((record(s) or {}).get("source"), s.folder)
+    from .install import same_path
+    return bool(seen.get("sha")) and same_path(root(s.p).record().get("source"), s.folder)
 
 
 def healthy_now(s, cand):
@@ -136,8 +135,8 @@ def healthy_now(s, cand):
     takes (last_healthy: whole, healthy and passed doctor), other than the candidate. Else None: nothing to go back
     to. A release only activated, even one the run's installer finished itself (recover), is never this one (Codex's
     review of #901, the Assistant's call on #848)."""
-    from .install import record, same_path
-    rec = record(s) or {}
+    from .install import same_path
+    rec = root(s.p).record()
     if not same_path(rec.get("source"), s.folder):
         return None                 # not a record the channel's own installer wrote from its checkout
     rid = last_healthy(s, but=release_of(cand))
@@ -253,18 +252,19 @@ def settle_record(p, st):
 
 
 def first_words(p, s, seen):
-    """A first baseline (none recorded yet) is taken only once doctor passed on the release it names (Codex's review):
-    one the record lists as passed, or the one `current` names whose doctor passes now (then listed). -> None to take
-    it, or why the step holds."""
+    """A baseline, first or saved (an older pipeline saved one at activation alone), is taken only once doctor passed
+    on the release it names (Codex's reviews): one the record lists as passed, or the one `current` names whose doctor
+    passes now (then listed). A doctor that fails here fails the release as an install's health does (unmark: never
+    run, taken or gone back to again). -> None to take it, or why the step holds."""
     rid = seen.get("release")
     if not seen.get("sha") or rid in (root(p).record().get("passed") or []):
         return None
-    if current_id(s) == rid and not doctor(s):
-        with state.locked(p) as st:
-            passed(p, st, seen["sha"])
-        return None
-    return (f"{s.p.channel.capitalize()} runs {title(s, seen['sha']) or f'the release {rid}'}, which no install run "
-            "passed doctor on, and its doctor doesn't pass now: held until it is settled, never taken as the baseline")
+    ok = current_id(s) == rid and not doctor(s)
+    with state.locked(p) as st:
+        passed(p, st, seen["sha"]) if ok else unmark(p, seen["sha"])
+    return None if ok else (f"{s.p.channel.capitalize()} runs {title(s, seen['sha']) or f'the release {rid}'}, which "
+                            "no install run passed doctor on, and its doctor doesn't pass now: held until it is "
+                            "settled, never taken as the baseline")
 
 
 def failed_words(s, st, seen, have):
@@ -278,6 +278,9 @@ def failed_words(s, st, seen, have):
     for b in (seen, seen_release(s, cur, {}) if cur else {}):
         if failed_at(st, b.get("sha")):
             return held_words(s, st, b)
+    if cur and cur in (root(s.p).record().get("failed") or []):     # its doctor failed at an earlier baseline step
+        return (f"{s.p.channel.capitalize()} runs {title(s, seen_release(s, cur, {}).get('sha')) or f'the release {cur}'}"
+                ", whose doctor failed: held until it is settled, never taken as the baseline")
     return None
 
 
@@ -286,13 +289,20 @@ def off_unhealthy(s):
     candidate, whose mark unmark took) onto the installer's own way back (Root.way_back). The update runs the
     baseline's installer, which may be older than #848's fix: its recover, blind to the record's `failed`, would
     finish (start and mark) a release current names that isn't healthy (Codex's review). Only the link moves: the
-    update itself stops and starts both."""
+    update itself stops and starts both. -> None, or why nothing may be asked: current names a release that isn't
+    healthy and there is no way back, so the older installer would still find it there (Codex's second review)."""
     from .install import tasks_module
     r = root(s.p)
     cur = r.current_id()
-    back = cur and not r.healthy(cur) and r.way_back(cur)[0]
+    if not cur or r.healthy(cur):
+        return None
+    back, no = r.way_back(cur)
     if back:
         tasks_module("channel_install").point(r, back)
+        return None
+    return (f"{s.p.channel.capitalize()} still names {title(s, seen_release(s, cur, {}).get('sha')) or f'the release {cur}'}"
+            f", which isn't healthy, and has no release that passed doctor to go back to first{f' ({no})' if no else ''}"
+            ": the baseline's installer could start it again, so nothing was asked; held for the person")
 
 
 def adopted_words(s, seen):
@@ -434,17 +444,22 @@ def version(s, sha):
 
 def first_rollback(p, s, cand, ins):
     """A failed install with no release that passed doctor to go back to (healthy_now found none). The candidate is
-    quarantined; the channel stays as its runner left it: stopped when the install itself failed (its outcome says
-    nothing started: channel_run.start_safe), which the words say, with the last good release's title when the
-    record lists one passed that can't be gone back to (its data's layout is newer, or its mark is gone)."""
+    quarantined (unmark lists it failed), then its runner's --status is asked once: a release the record lists failed
+    is never left running (channel_run.settle_failed: a first install whose doctor failed after its runner started
+    it is stopped; Codex's second review). The channel then stays stopped, which the words say from the runner's own
+    words (nothing started: channel_run.start_safe), with the last good release's title when the record lists one
+    passed that can't be gone back to (its data's layout is newer, or its mark is gone)."""
     from .install import quarantine
-    started = ((ins or {}).get("update") or {}).get("started") or []
+    with state.locked(p) as st:
+        step = (st.get("install") or {}).get("failed") or "health"
+        quarantine(p, st, cand, step)
+    ask = (ins or {}).get("ask") or {}
+    u = update_status(s, ask["task"], ask["folder"]) if ask.get("task") else None
+    started = (u or (ins or {}).get("update") or {}).get("started") or []
     good = [x for x in root(p).record().get("passed") or [] if x != release_of(cand)]
     titles = {"from": title(s, cand), "stopped": any(str(w).startswith("nothing started") for w in started),
               "good": title(s, seen_release(s, good[-1], {}).get("sha")) if good else None}
     with state.locked(p) as st:
-        step = (st.get("install") or {}).get("failed") or "health"
-        quarantine(p, st, cand, step)
         st["rollback"] = {"sha": None, "from": cand, "at": state.stamp(), "first": True, "titles": titles}
         state.set_phase(st, "rolling-back")      # the phases' one way to rolled-back
         state.set_phase(st, "rolled-back")

@@ -889,11 +889,14 @@ def ask_once(p, s, key, run_key, folder):
     """The ask recorded in st[key] ("rollback": a rollback's or recover's), then made, then marked sent. Recorded
     before it is made, so a call that dies after the ask never asks twice; marked `sent: false` until it is made, so
     a call that died in between is told apart from an ask the updater refused (never_sent). -> the ask."""
+    # first, before the ask is recorded: the baseline's installer may be older than #848's fix, so current is moved
+    # off a release that isn't healthy, or nothing is asked (held: a retry checks again)
+    why = channel.off_unhealthy(s) if s.channel else None
+    if why:
+        raise Refused(why, outcome="held", kind="pipeline", gate=key)
     ask = {"task": run_key, "folder": folder, "asked": int(time.time() * 1000), "sent": False}
     with state.locked(p) as st:
         st[key] = dict(st.get(key) or {}, ask=ask)
-    if s.channel:
-        channel.off_unhealthy(s)    # the baseline's installer may be older than #848's fix: never let it start one
     ask_update(s, run_key, folder)
     ask = dict(ask, sent=True)
     with state.locked(p) as st:
@@ -1063,8 +1066,10 @@ def baseline(p, run_key, folder, capture=False, live=True, hostname=None, adopt=
         with state.locked(p) as st:
             why = channel.failed_words(s, st, seen, have)
             channel.settle_record(p, st)
-        if not why and not have:
-            why = channel.first_words(p, s, seen)   # a first baseline only once doctor passed on it (Codex's review)
+        if not why and (not have or identity(have) == identity(seen)) and not (have or {}).get("first"):
+            # a baseline, first or saved (an older pipeline saved one at activation alone), only once doctor passed on
+            # it (Codex's reviews); one that differs from the saved one is the adopt branch's, below
+            why = channel.first_words(p, s, seen)
         if why:
             raise Refused(why, outcome="held", kind="pipeline", gate="baseline", seen=seen)
     if not have:
