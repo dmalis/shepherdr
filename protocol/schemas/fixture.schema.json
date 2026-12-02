@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "fixture.schema.json",
   "title": "A protocol fixture",
-  "description": "A conversation played in order, each step with what the protocol must answer. Python and TypeScript must give the same answers (fork/specs/communication.md, task A).",
+  "description": "A conversation played in order, each step with what the protocol must answer. Python and TypeScript must give the same answers (docs/specs/communication.md, task A).",
   "type": "object",
   "required": ["title", "about", "steps"],
   "additionalProperties": false,

@@ -1,4 +1,4 @@
-// dmalis/shepherdr#617 ("Switches are law"; fork/specs/settings-are-law.md).
+// dmalis/shepherdr#617 ("Switches are law"; docs/specs/settings-are-law.md).
 // - tasks.assistant_rounds: the review rounds Shepherdr may add to a task on its own once its rounds are used and a
 //   review decision is left (shepherdr_task/overrides.py reads it the same way: 0 to 3, the row's choices, anything else 0). Past them it
 //   asks the person, with its recommendation. Settings › Tasks, under Review.

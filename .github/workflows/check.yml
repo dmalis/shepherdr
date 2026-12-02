@@ -87,7 +87,7 @@ jobs:
           bun-version: 1.4.2
       - name: the helpers carry layout.py's paths (the SHEP block)
         run: python3 bin/sync-shared --check
-      - name: the protocol's generated modules match protocol/ (bin/protocol-gen; fork/specs/communication.md, Closed sets)
+      - name: the protocol's generated modules match protocol/ (bin/protocol-gen; docs/specs/communication.md, Closed sets)
         run: python3 bin/protocol-gen --check
       - name: JavaScript parses (the shared core, the Herdr button)
         run: |
@@ -155,7 +155,7 @@ jobs:
           python3 -m unittest -v "$@"
 
   flow:
-    # fork/specs/never-stalls.md, "The checks every PR runs": one task's whole path (add, start, status, one review
+    # docs/specs/never-stalls.md, "The checks every PR runs": one task's whole path (add, start, status, one review
     # round, ready, merge) through shepherdr-task and the service on a fake hc and gh, on main and on this branch, which
     # must agree except for what test/flow/differences/ lists (test_flow.py's DIFFERENCES). Main is the pull request's base (a merge:
     # main just before it), unpacked by the test with git archive, so the checkout keeps the history.
@@ -221,7 +221,7 @@ jobs:
             # on a phone with the keyboard up and drags a file over the page
             run: bun web/demo/edit-check.ts
           - name: a still page does no work while pictures wait (the built demo, phone and desktop)
-            # fork/specs/ui-polish.md slice 2: web/demo/still-check.ts, no running animation and almost no style work
+            # docs/specs/ui-polish.md slice 2: web/demo/still-check.ts, no running animation and almost no style work
             # over 10 s with pictures blocked, hung and served, and no layout shift as they load
             run: bun web/demo/still-check.ts
           - name: every demo artifact's words read in light, dark and night (the built demo, phone and desktop)
@@ -233,7 +233,7 @@ jobs:
             # box folds, the view stays; a scroll down, a tap or focus brings them back; nothing with a draft
             run: bun web/demo/reading-check.ts
           - name: either reduced-motion switch alone stops every move (the built demo, phone and desktop)
-            # fork/specs/ui-polish.md slice 5: web/demo/motion-check.ts opens a menu, a sheet and the spaces list,
+            # docs/specs/ui-polish.md slice 5: web/demo/motion-check.ts opens a menu, a sheet and the spaces list,
             # folds a machine, drags a row and taps a suggested reply under each switch alone
             run: bun web/demo/motion-check.ts
           - name: a task row's swipe to the left, with real touch (the built demo, 390 px)

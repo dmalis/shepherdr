@@ -1,4 +1,4 @@
-"""A channel's install under its own root (dmalis/shepherdr#848, fork/specs/channels.md "How Insiders installs").
+"""A channel's install under its own root (dmalis/shepherdr#848, docs/specs/channels.md "How Insiders installs").
 
 bin/shepherdr hands `install`, `update`, `uninstall` and `doctor` to this module when it runs for a channel's root
 (layout.enter chose one: `--channel insiders`, or code installed under the root). Stable's install is untouched.

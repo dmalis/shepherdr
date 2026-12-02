@@ -1,0 +1,21 @@
+{
+  "issue": 578,
+  "name": "Later review rounds: findings, own diff",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/review_since.py",
+    "mods/tasks/bin/shepherdr_task/review_records.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "docs/specs/reviewer-owns-verdict.md",
+    "mods/tasks/bin/shepherdr_task/review_design.py",
+    "mods/tasks/bin/shepherdr_task/review_without.py",
+    "docs/specs/review-risk-final-check.md",
+    "docs/agents-and-terms.md"
+  ],
+  "tests": [
+    "test/test_review_risk.py::TheReviewersFindings",
+    "test/test_review_records.py::LaterRoundsReadTheirOwnChange",
+    "test/test_review_records.py::ReviewedStartsAndRecords",
+    "test/test_flow.py"
+  ]
+}

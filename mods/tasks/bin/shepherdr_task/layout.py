@@ -80,7 +80,7 @@ KINDS = {
 PRIVATE = {"analytics", "vault", "secret-remote", "secret-drop", "secret-served", "service", "browser"}  # 0700 folders
 LEGACY_WORKTREES = ".herdr/worktrees"
 
-# ---- a channel's root (dmalis/shepherdr#848, fork/specs/channels.md) ----------------------------------------------
+# ---- a channel's root (dmalis/shepherdr#848, docs/specs/channels.md) ----------------------------------------------
 # SHEPHERDR_ROOT=<folder>: one root for everything a channel writes (its install, commands, data, app home), so two
 # installs live side by side, as VS Code's Stable and Insiders do by one product root. No root: today's places, Stable.
 ROOT_VAR = "SHEPHERDR_ROOT"
@@ -91,7 +91,7 @@ CHANNELS = {
     "insiders": {"root": ".local/share/shepherdr-insiders", "session": "shepherdr-insiders", "port": 7789,
                  "unit": "shepherdr-insiders.service", "templates": "insiders-", "tmp": "/var/tmp/shepherdr-insiders",
                  # its home folder (work_home): the test folder, the notes project's, made by its setup. Not ~: an
-                 # Insiders agent there could act on Stable's projects (fork/specs/channels.md, "Which projects")
+                 # Insiders agent there could act on Stable's projects (docs/specs/channels.md, "Which projects")
                  "home": "development/shepherdr-test"},
 }
 STABLE = {"session": "shepherdr", "port": 7788, "unit": "shepherdr.service", "templates": "", "tmp": "/var/tmp/shepherdr",

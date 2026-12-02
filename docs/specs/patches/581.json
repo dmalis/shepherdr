@@ -1,0 +1,41 @@
+{
+  "issue": 581,
+  "name": "Project vision: the vision file reaches every agent, from Shepherdr",
+  "files": [
+    "mods/tasks/bin/shepherdr_task/vision.py",
+    "mods/tasks/bin/shepherdr_task/assistant_settings.py",
+    "mods/tasks/bin/shepherdr_task/cli.py",
+    "mods/tasks/bin/shepherdr_task/commands.py",
+    "mods/tasks/bin/shepherdr_task/github.py",
+    "mods/tasks/bin/shepherdr_task/issue_link.py",
+    "mods/tasks/bin/shepherdr_task/launch.py",
+    "mods/tasks/bin/shepherdr_task/review_design.py",
+    "mods/tasks/bin/shepherdr_task/review_records.py",
+    "mods/tasks/bin/shepherdr_task/settings.py",
+    "service/vision.ts",
+    "service/vision.test.ts",
+    "service/voice-data.ts",
+    "service/main.ts",
+    "service/model.ts",
+    "service/next.ts",
+    "web/shared/vision.ts",
+    "web/shared/types.ts",
+    "web/src/vision-row.tsx",
+    "web/src/vision-row.css",
+    "web/src/settings.tsx",
+    "web/plugins/vision/client.tsx",
+    "web/plugins/vision/vision.css",
+    "web/plugins.json",
+    "web/demo/data.ts",
+    "web/demo/serve.ts",
+    "test/flow/differences/581.json",
+    "test/test_shepherdr_task.py",
+    "VISION.md",
+    "tools/sync/vision.py"
+  ],
+  "tests": [
+    "test/test_project_vision.py",
+    "test/tools/test_vision.py",
+    "service/vision.test.ts"
+  ]
+}

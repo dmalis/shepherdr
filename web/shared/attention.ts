@@ -1,4 +1,4 @@
-// Needs you, one list (dmalis/shepherdr, "Needs you 5/6: one list"; the design: fork/specs/needs-you.md). Needs you
+// Needs you, one list (dmalis/shepherdr, "Needs you 5/6: one list"; the design: docs/specs/needs-you.md). Needs you
 // means the person has a next action. This is the one rule that says which actions are open, whose each one is and
 // where it leads: the space's count, Everything's, the Tasks icon, Tasks › Needs you, the app badge, the glance feed and
 // which alerts may reach a device all read what it says, so they always agree. Reading or muting changes none of it:
@@ -184,7 +184,7 @@ export const PENDING_MAX_MS = 2 * 60_000
 export const byAge = (a: Action, b: Action) => a.since - b.since || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
 /** the one list's order: oldest first (ties by id), with Shepherdr's own waits on urgent tasks ahead of every other
- *  action, so Shepherdr takes those first (dmalis/shepherdr#119, fork/specs/urgent-tasks.md slice 3). Ids, owners and
+ *  action, so Shepherdr takes those first (dmalis/shepherdr#119, docs/specs/urgent-tasks.md slice 3). Ids, owners and
  *  deadlines are as they were, and the person's actions keep their order among themselves: their counts, cards, badge
  *  and phone feed read only theirs (yours), so nothing they see moves. */
 export const inOrder = (actions: Action[], tasks: Pick<Task, 'id' | 'urgent'>[]) => urgentWaitsFirst([...actions].sort(byAge), tasks)
@@ -296,7 +296,7 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     // keeps records and this one's hasn't landed yet (at most a tick): quiet until it has, so the person is told once,
     // under the id that lasts. A machine that can't be read hands up nothing (its last read stands: service/attention.ts)
     const ask = rec?.up && !rec.up.settled ? rec.up : undefined
-    // Stalls 4b (fork/specs/never-stalls.md, "What we build now", step 4): red only for a record of an action only the
+    // Stalls 4b (docs/specs/never-stalls.md, "What we build now", step 4): red only for a record of an action only the
     // person can take. A worker's words that ask nothing (a statement) record none: its deadline never hands it up
     const timed = !!rec && !rec.up?.settled && !rec.statement
     const due = timed && now >= rec.deadline

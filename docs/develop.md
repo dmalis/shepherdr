@@ -16,7 +16,12 @@ herdr/open-shepherdr/    the one Herdr mod: an "Open Shepherdr" button
 hooks/                   the agents' question and permission hooks
 templates/               assistant.md, worker.md, reviewer.md: the agents' instructions (herdr-core templates)
 lib/addons.json          a marker 3.1's `shepherdr update` looks for; nothing reads it
+docs/specs/              the design specs, and docs/specs/patches/ (one JSON record per carried fix)
+tools/                   the install step's and the fork's scripts (install-check, found, pipeline, trial, ...) and
+                         their tools/sync/ modules; not shipped, so not in bin/
 test/                    python tests: repo rules, the installer in throwaway roots, shepherdr-task
+test/tools/              the tests of tools/ (CI's fork-check job runs them)
+test/e2e/                the end-to-end run of a task's whole life (test/e2e/README.md)
 ```
 
 `shepherdr-task` and `shepherdr-artifact` keep their 3.1 paths under `mods/`, so machines on 3.1 and 3.2 find each other's

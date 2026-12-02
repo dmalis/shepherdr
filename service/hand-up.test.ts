@@ -1,6 +1,6 @@
 // fork "Needs you 6b: hand-up": a wait Shepherdr handles first becomes the person's once, at its deadline (Ask me after)
 // or at once (an explicit hand-up, no Shepherdr running), one question over several tasks is one card and one alert, and
-// a late or duplicate answer sends nothing more. The acceptance cases of fork/specs/needs-you.md's part 6b. Made-up data.
+// a late or duplicate answer sends nothing more. The acceptance cases of docs/specs/needs-you.md's part 6b. Made-up data.
 import { expect, test } from "bun:test";
 import { attend, nextHandUp, wakeForHandUp } from "./attention.ts";
 import { agentAlerts, alertsOf, pushChanges } from "./push.ts";

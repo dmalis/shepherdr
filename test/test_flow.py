@@ -1,4 +1,4 @@
-"""The flow check (fork/specs/never-stalls.md, "What we build now", step 1; "The checks every PR runs"): one task's
+"""The flow check (docs/specs/never-stalls.md, "What we build now", step 1; "The checks every PR runs"): one task's
 whole path through shepherdr-task and the service, on main and on this branch, which must agree.
 
 The path, one deterministic run: an Assistant-like caller adds a task and starts it; a scheduler's round; its worker
@@ -134,7 +134,7 @@ STATEMENT = "The check passes now.\n\nAlready fixed, to close: #287 #288"
 START_LIMITS = harness.START_LIMITS
 # observation data cut off mid-write (dmalis/shepherdr#488): the stall view reads it as nothing
 TORN = '{"version": 1, "at": 1, "stalls": {"x#1": {"words": "went qu'
-# the sync's record, where the stall view reads held installs (service/stalls.ts; fork/sync/state.py Paths)
+# the sync's record, where the stall view reads held installs (service/stalls.ts; tools/sync/state.py Paths)
 SYNC_STATE = os.path.join(os.environ["HOME"], ".local", "state", "shepherdr-fork", "sync", "state.json")
 # a news line waits 5 s for others of its moment (shepherdr_task/news.py NEWS_SETTLE_MS) before a round sends it
 SETTLE = 5.5
@@ -727,7 +727,7 @@ class Flow(harness.Throwaway):
                 r = self.ht("tick")
             elif step == "accept":
                 r = self.ht("accept", "1")   # the person's own Accept, their shell or the app (#730: an agent's is refused)
-            # Stalls 2d (fork/specs/typed-asks.md): a worker that rests without ready, its typed ask and the answer
+            # Stalls 2d (docs/specs/typed-asks.md): a worker that rests without ready, its typed ask and the answer
             elif step == "quiet":
                 # its agent started long enough ago to be past starting (agents.STARTING_MS): resting, it waits on a reply
                 self.agent_up()
@@ -1436,7 +1436,7 @@ def dropping(into):
 
 NEEDS = [x for x in ("bun", "git") + (("hc",) if REAL_CORE else ()) if not shutil.which(x)]
 
-# Stalls 2d (fork/specs/typed-asks.md): each slice's own failure case, a run of its own (name: steps, Settings › Tasks)
+# Stalls 2d (docs/specs/typed-asks.md): each slice's own failure case, a run of its own (name: steps, Settings › Tasks)
 CASES = {
     # the worker asks typed, its Assistant hears the wait's id and answers it by that id, the worker gets the answer
     "typed": (("add", "start", "round", "ask", "quiet", "told-waiting", "answer", "after"), None),
@@ -1859,7 +1859,7 @@ class FlowCheck(unittest.TestCase):
         differ = sorted(k for k in set(branch) | set(broke) if fact(branch, k) != fact(broke, k))
         self.assertEqual(differ, ["start.sends.0.parent"])
 
-    # ---- Stalls 2d (fork/specs/typed-asks.md): CASES ----------------------------------------------------------------
+    # ---- Stalls 2d (docs/specs/typed-asks.md): CASES ----------------------------------------------------------------
 
     def at(self, run, name):
         return next(e for e in self.runs[run] if e["step"] == name)
@@ -3265,12 +3265,12 @@ class OneCase(unittest.TestCase):
 
 
 class AfterTheMerge(unittest.TestCase):
-    """The install after Accept's merge (fork/bin/sync issues, the "Install each merge" run): each failure B2 fixed,
-    as a case. The flow's path ends at the merge, so these replay its next step on fork/tests/test_issues.py's scratch
+    """The install after Accept's merge (tools/pipeline issues, the "Install each merge" run): each failure B2 fixed,
+    as a case. The flow's path ends at the merge, so these replay its next step on test/tools/test_issues.py's scratch
     repo and fake gh: the merged pull request names no issue."""
 
     def scenario(self):
-        sys.path.insert(0, os.path.join(ROOT, "fork", "tests"))
+        sys.path.insert(0, os.path.join(ROOT, "test", "tools"))
         import test_issues
         world = test_issues.Owners("test_owner_of")
         world.setUp()
@@ -3290,7 +3290,7 @@ class AfterTheMerge(unittest.TestCase):
 
     def test_red_ci_names_the_merge_never_a_count_of_installs(self):
         """Feedback 0a72ec49c3: "CI on main failed after 18 installs of 3.2.22, 3.2.25" read like 18 failed installs."""
-        sys.path.insert(0, os.path.join(ROOT, "fork"))
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
         from sync import merged
         g = {"state": "red", "by": "b" * 40, "title": "A3: one merge guard", "pr": 537, "merged": 1795955600}
         said = merged.red_words((("check", "b" * 40),), [("1" * 40, {"names": {"check": g}, "version": "3.2.22"})] * 18,

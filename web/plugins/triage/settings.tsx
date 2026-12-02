@@ -1,4 +1,4 @@
-// Settings › Triage (fork #235, fork/specs/issue-loop.md "Settings and the schedule"): where the person switches Triage
+// Settings › Triage (fork #235, docs/specs/issue-loop.md "Settings and the schedule"): where the person switches Triage
 // on for a repo and sets how far it goes. The page is Settings › Tasks' shape: Applies to (VS Code's User / Workspace
 // scope, shared with Tasks), then rows with "Same as Everything" or "Set here · Reset" under each value, as GitHub's
 // repo settings override the organisation's. Each save is the app's own config call, checked by the service as

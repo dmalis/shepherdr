@@ -1,4 +1,4 @@
-"""A channel's own herdr-core, and only its own (dmalis/shepherdr#848, fork/specs/channels.md "Its own core").
+"""A channel's own herdr-core, and only its own (dmalis/shepherdr#848, docs/specs/channels.md "Its own core").
 
 herdr-core keeps each session apart (its socket `<XDG_RUNTIME_DIR>/herdr-core/<session>.sock`, its state
 `<XDG_STATE_HOME>/herdr-core/<session>/`), so Insiders' core is the session `shepherdr-insiders`. Before any herdr-core
@@ -178,7 +178,7 @@ def scheduler(root, env=None, home=None, wait=45, poll=1.0, deadline=None):
     from the root's commands, in the core's clean environment), only once the core checks out. ok when nothing is at
     work yet (a fresh channel needs none), or once the scheduler's own record (.scheduler.json in the channel's store,
     written as it starts and again as it re-execs) names a live scheduler running the code of the release current
-    names, as Stable's health asks (fork/sync install.scheduler_line): hc taking the launch isn't enough. wait: how
+    names, as Stable's health asks (tools/sync install.scheduler_line): hc taking the launch isn't enough. wait: how
     long to wait for it (0: one look, for a caller that mustn't block); deadline (time.monotonic()): every step ends
     by then, for a caller with a time limit of its own (a dead runner's --status)."""
     env = os.environ if env is None else env

@@ -1,5 +1,5 @@
 {
-  "about": "The Needs rule's table (fork/specs/deep-modules.md, 'The rule: settings to owner and level'). web/shared/needs.ts reads it; shepherdr_task/needs.py reads the same file in Needs step 3, so the two never drift. Rows are tried in order; the first that matches decides.",
+  "about": "The Needs rule's table (docs/specs/deep-modules.md, 'The rule: settings to owner and level'). web/shared/needs.ts reads it; shepherdr_task/needs.py reads the same file in Needs step 3, so the two never drift. Rows are tried in order; the first that matches decides.",
   "sources": ["prompt", "hands", "ask", "wait", "hand-up", "review", "hold", "override", "alert", "triage", "schedule", "machine", "chat", "message", "stall"],
   "holds": ["vision", "ask-first", "ban-risk", "proof", "merge-accept", "on-hold", "review-refused", "review-skipped", "review-without", "review-not-green", "base-moved", "main-red", "launch", "queue-unsure"],
   "rows": {

@@ -5,7 +5,7 @@
 // read off words, and the message itself already reached the bell); the space's row shows the idle one quietly
 // (web/src/list.tsx).
 //
-// Precise on purpose (fork/specs/needs-you.md: too many alerts was the person's first complaint). Only the words count,
+// Precise on purpose (docs/specs/needs-you.md: too many alerts was the person's first complaint). Only the words count,
 // never the reply bubbles (they end almost every reply) or what runs in the space. Shepherdr's newest words, with
 // nothing the person wrote since, wait on the person when
 // - they close on a direct question (not a throwaway "Anything else?"), or

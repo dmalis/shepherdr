@@ -1,4 +1,4 @@
-"""Shepherdr hands a wait up to the person (dmalis/shepherdr "Needs you 6b: hand-up"; the design: fork/specs/needs-you.md).
+"""Shepherdr hands a wait up to the person (dmalis/shepherdr "Needs you 6b: hand-up"; the design: docs/specs/needs-you.md).
 
 An inferred wait (wait_record.py) is Shepherdr's first, quiet. It becomes the person's (red, one alert) once:
 - at its deadline, when it is still open (the service reads the clock: web/shared/attention.ts);

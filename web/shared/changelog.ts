@@ -118,7 +118,7 @@ export function parseChangelog(md: string): Release[] {
 /** titles that are the fork's housekeeping, not something the person uses */
 const HOUSEKEEPING = /^(?:Fork rule:|Sync:|AGENTS\.md)/i
 /** files no install puts anywhere: the fork's own rules and tools, agents' instructions, CI, docs and tests */
-const NOTHING = [/^FORK\.md$/, /^AGENTS\.md$/, /^CLAUDE\.md$/, /^README\.md$/, /^fork\//, /^\.agents\//, /^\.claude\//, /^\.github\//, /^docs\//, /^test\//, /\.test\.[cm]?[jt]sx?$/]
+const NOTHING = [/^AGENTS\.md$/, /^FORK\.md$/, /^CLAUDE\.md$/, /^README\.md$/, /^tools\//, /^fork\//, /^\.agents\//, /^\.claude\//, /^\.github\//, /^docs\//, /^test\//, /\.test\.[cm]?[jt]sx?$/]
 
 /**
  * The change's title as people read it, its "(#n)" dropped: a squashed pull request's subject, or a merge commit's pull

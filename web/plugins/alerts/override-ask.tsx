@@ -1,4 +1,4 @@
-// dmalis/shepherdr#617 ("Switches are law"; fork/specs/settings-are-law.md): a change to a task's own Review, Review
+// dmalis/shepherdr#617 ("Switches are law"; docs/specs/settings-are-law.md): a change to a task's own Review, Review
 // rounds, Final check, Merge or Who decides that an agent asked for. Nothing changed: it applies only when the person
 // says yes here (shepherdr-task override --request <id> --yes), and No drops it. In the task's thread, where it came up,
 // one card per request: what it would change and who asked, never the agent's words (those stay in shepherdr-task show).

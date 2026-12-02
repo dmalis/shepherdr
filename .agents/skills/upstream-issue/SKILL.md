@@ -5,7 +5,7 @@ description: Follow the person's open issues on upstream Shepherdr until they cl
 
 # The person's upstream issues
 
-This fork is on its own path (FORK.md: "The aim"): every problem and request is found, filed, fixed and installed
+This fork is on its own path (AGENTS.md: "The aim"): every problem and request is found, filed, fixed and installed
 here, and upstream hears nothing from us. What is left upstream is the person's issues already open there: we follow
 them, read-only, until each one closes.
 
@@ -17,7 +17,7 @@ see closed ones too.
 One thing only: **the person's own reply,** when the author asks a question on one of their open issues.
 1. Weigh the question with the shaping-a-request skill (its step 4) and ask the person.
 2. Post their answer in their words: `gh issue comment <n> -R eliasstravik/shepherdr --body-file <file>`, after
-   `fork/bin/sync public-check <file>`. One reply per question, carrying only that answer.
+   `tools/pipeline public-check <file>`. One reply per question, carrying only that answer.
 
 Everything else stays here: no new issue, no comment offering a fix, no pull request, no reaction, no nudge. A
 problem the person finds that upstream might share is filed on dmalis/shepherdr like any other.
@@ -51,4 +51,4 @@ filed the problem. Nothing of upstream's merges in, so their fix reaches the per
 
 From our issues and pull requests, write them as plain text: "upstream issue 1556". A `#1556` links our own repo's
 #1556, and a full link or `eliasstravik/shepherdr#1556` shows on upstream's issue as a mention. For the person, name
-one by its title (FORK.md: Rules).
+one by its title (AGENTS.md: Rules).

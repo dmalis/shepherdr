@@ -1,34 +1,4 @@
-#!/usr/bin/env python3
-"""fork/bin/install-check: the "Install each merge" schedule's check (fork/sync/precheck.py). Run from the space's
-folder by the schedule (`shepherdr-task auto edit <it> --check fork/bin/install-check`): exit 0 and what it found when a
-run has work, 1 and one line why not when it has none (no task, no agent). An error is work too (exit 0, its words
-first), never a failed check: the schedule gate starts a run for a check's first failure only, and a merge must never
-wait unseen behind a second one (dmalis/shepherdr#469). --repo names the repo (default: here); --channel insiders
-checks that channel's install (#848); --root the home (tests use a scratch one)."""
-import argparse
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))  # fork/
-
-from sync import precheck, state  # noqa: E402
-
-
-def main(argv=None):
-    ap = argparse.ArgumentParser(prog="fork/bin/install-check", description=__doc__.split("\n\n")[0])
-    ap.add_argument("--repo", default=".")
-    ap.add_argument("--channel", choices=state.CHANNELS, help="that channel's install (insiders); none: Stable")
-    ap.add_argument("--root", help=argparse.SUPPRESS)
-    a = ap.parse_args(argv)
-    try:
-        code, lines = precheck.check(state.Paths(a.root, channel=a.channel), os.path.abspath(a.repo))
-    except Exception as e:  # noqa: BLE001  (any error starts the run, never "nothing to do")
-        why = e.why if isinstance(e, state.Refused) else f"{type(e).__name__}: {e}"
-        print(f"install-check: {why}", file=sys.stderr)
-        code, lines = precheck.WORK, [f"The check couldn't decide ({why}): do the run as you would without it."]
-    print("\n".join(lines))
-    return code
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+#!/bin/sh
+# Stub (#859): this script moved to tools/install-check. A saved schedule still calls fork/bin/install-check; the Assistant updates the
+# saved check and then removes this file (test/test_repo.py allows no other file under fork/).
+exec "$(dirname "$0")/../../tools/install-check" "$@"

@@ -1,4 +1,4 @@
-// Needs you 4/6, exact links (dmalis/shepherdr, "Needs you: one happy path"; the design: fork/specs/needs-you.md). Every
+// Needs you 4/6, exact links (dmalis/shepherdr, "Needs you: one happy path"; the design: docs/specs/needs-you.md). Every
 // alert about an open action (a push, the app's own notice, the bell, the phone app's glance feed) carries that action's
 // id, and a tap opens its exact card: `./?place=…&task=…&focus=<card>&action=<id>`. A tap after it closed opens the
 // same task or chat and says what came of it ("Answered", "Task moved on"). A link without `action` (an older alert, an

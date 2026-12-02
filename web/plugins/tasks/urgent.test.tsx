@@ -1,4 +1,4 @@
-// dmalis/shepherdr#119 (fork/specs/urgent-tasks.md, slice 2): urgent tasks in the Tasks plugin. Its menu rows per
+// dmalis/shepherdr#119 (docs/specs/urgent-tasks.md, slice 2): urgent tasks in the Tasks plugin. Its menu rows per
 // state and the action they send, none on a Done or archived task; the row's mark and the name a screen reader hears;
 // urgent first in Working and Up next only; the header's word; the Needs you count unchanged by a mark. Made-up data
 // (the demo's day).

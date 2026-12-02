@@ -24,7 +24,7 @@ export function githubRepo(remote: string): string {
 
 /**
  * The GitHub repo this build's commit comes from: the remote that has HEAD (origin first), as an install folder
- * cloned from upstream fetches the fork's commits from a remote of their own (fork/sync/install.py's `fork`); else
+ * cloned from upstream fetches the fork's commits from a remote of their own (tools/sync/install.py's `fork`); else
  * origin's. '' when it isn't GitHub.
  */
 export function buildRepo(root: string): string {

@@ -1,0 +1,11 @@
+{
+  "issue": 19,
+  "name": "the hold patch",
+  "files": [
+    "bin/shepherdr",
+    "tools/sync/install.py"
+  ],
+  "tests": [
+    "test/tools/test_hold_patch.py"
+  ]
+}

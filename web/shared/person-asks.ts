@@ -1,4 +1,4 @@
-// Asking the person never stops the Assistant answering its tasks (dmalis/shepherdr#756, fork/specs/needs-you.md "As
+// Asking the person never stops the Assistant answering its tasks (dmalis/shepherdr#756, docs/specs/needs-you.md "As
 // built: the Assistant's own asks"): a space's Assistant asks with `shepherdr-task alert "<q>" --ask`, which returns at
 // once, instead of its CLI's question tool, which holds its turn. Its question is kept on the space's task list
 // (shepherdr_task/person_ask.py); the service reads the open ones (service/person-asks.ts) into the snapshot, and each

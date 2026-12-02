@@ -1,4 +1,4 @@
-"""The reviewer's risk line holds an automatic merge (dmalis/shepherdr#266; fork/specs/review-risk-final-check.md).
+"""The reviewer's risk line holds an automatic merge (dmalis/shepherdr#266; docs/specs/review-risk-final-check.md).
 
 Each reviewer Herdr starts (review_records.py) ends its answer with a risk line, then its verdict: "Risky change: yes,
 <why>" when merging it with no person looking could do harm, else "Risky change: no". It is required: a record whose

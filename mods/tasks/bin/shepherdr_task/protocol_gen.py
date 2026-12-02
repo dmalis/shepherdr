@@ -337,7 +337,7 @@ class Expect(str, Enum):
 DATA = json.loads(r"""{
  "kinds": {
   "$schema": "schemas/kinds.schema.json",
-  "about": "The protocol's closed registry: the eight acts, the kinds each act carries, who may send and receive each kind, how each conversation moves and closes, and how each kind reaches an agent's context. Data, not code: a new kind is a row here plus its payload in schemas/acts/<act>.schema.json. fork/specs/communication.md, 'The protocol', says why each row exists.",
+  "about": "The protocol's closed registry: the eight acts, the kinds each act carries, who may send and receive each kind, how each conversation moves and closes, and how each kind reaches an agent's context. Data, not code: a new kind is a row here plus its payload in schemas/acts/<act>.schema.json. docs/specs/communication.md, 'The protocol', says why each row exists.",
   "acts": {
    "accept": {
     "earns": "The recipient committed to the work (a task was made for it). Only where the kind allows it.",
@@ -3277,7 +3277,7 @@ DATA = json.loads(r"""{
      }
     }
    ],
-   "description": "Every message in Shepherdr, between any two parties, in every harness. The act says what it does to a conversation; the kind says which variant of the act it is and picks the payload; the body is prose. Delivery's record adds what never travels (print, marks, by, closed): fork/specs/communication.md, 'The record'.",
+   "description": "Every message in Shepherdr, between any two parties, in every harness. The act says what it does to a conversation; the kind says which variant of the act it is and picks the payload; the body is prose. Delivery's record adds what never travels (print, marks, by, closed): docs/specs/communication.md, 'The record'.",
    "properties": {
     "act": {
      "$ref": "common.schema.json#/definitions/act"
@@ -3348,7 +3348,7 @@ DATA = json.loads(r"""{
    "$id": "fixture.schema.json",
    "$schema": "http://json-schema.org/draft-07/schema#",
    "additionalProperties": false,
-   "description": "A conversation played in order, each step with what the protocol must answer. Python and TypeScript must give the same answers (fork/specs/communication.md, task A).",
+   "description": "A conversation played in order, each step with what the protocol must answer. Python and TypeScript must give the same answers (docs/specs/communication.md, task A).",
    "properties": {
     "$schema": {
      "type": "string"

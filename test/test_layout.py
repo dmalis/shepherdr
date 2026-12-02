@@ -797,7 +797,7 @@ class ProjectId(unittest.TestCase):
 
 
 class ChannelRoot(Home):
-    """dmalis/shepherdr#848 (fork/specs/channels.md): SHEPHERDR_ROOT is a channel's one root. Every copy of the rule
+    """dmalis/shepherdr#848 (docs/specs/channels.md): SHEPHERDR_ROOT is a channel's one root. Every copy of the rule
     resolves inside it, it never reads or moves the person's old data, and the root is chosen before anything else."""
 
     var = "SHEPHERDR_ROOT"
@@ -876,7 +876,7 @@ class ChannelRoot(Home):
 
 
 class ChooseRoot(unittest.TestCase):
-    """The root is the first thing an entry point picks (fork/specs/channels.md, "The root is chosen first")."""
+    """The root is the first thing an entry point picks (docs/specs/channels.md, "The root is chosen first")."""
 
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="shep-choose-")

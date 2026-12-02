@@ -1,4 +1,4 @@
-"""Shape and check a kept problem (friction loop, slice 3, #94: fork/specs/friction-loop.md).
+"""Shape and check a kept problem (friction loop, slice 3, #94: docs/specs/friction-loop.md).
 
 - An Assistant, when it's free, shapes a problem: `shepherdr-task feedback --key K --shape --fix "<one line>" --search
   "<public words>"` keeps the fix for every Shepherdr user and the public words a search may use, then checks.

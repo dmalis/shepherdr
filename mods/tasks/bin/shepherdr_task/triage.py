@@ -1,4 +1,4 @@
-"""Triage, the issue loop (dmalis/shepherdr#235, fork/specs/issue-loop.md), phase 2: file and score, at Score only.
+"""Triage, the issue loop (dmalis/shepherdr#235, docs/specs/issue-loop.md), phase 2: file and score, at Score only.
 
 Agents find problems (`shepherdr-task feedback`), the publisher files each as one issue in its repo (triage_publish.py),
 the repo's Triage schedule scores the open `needs-triage` issues, and `act` passes on what the person should hear. At
@@ -11,7 +11,7 @@ Score only nothing starts a fix; Score and fix is a later phase and can't be swi
 - **The schedule:** one per repo, in its checkout, "Triage". Switching a repo on from Off makes it (after the turn-on
   steps, `prepare`); switching to Off pauses it. Its check is `triage due`, every hour. Its Pause is Triage's only
   pause: while it's paused, or the plugin is off, nothing is filed, scored or started, Run now included.
-- **Turning it on, steps 1 to 3** (`prepare`): the repo is fenced (fork/bin/found's sweep and hand-offs, `feedback
+- **Turning it on, steps 1 to 3** (`prepare`): the repo is fenced (tools/found's sweep and hand-offs, `feedback
   --file` and the Feedback page's calls on another machine's rows refuse it: "Triage files this repo's findings"), then
   posts already in flight are reconciled by their marker.
 - **The record** (`<store>/.triage.json`, under its lock, owner-only): per repo, the fence, receipts of own issues,
@@ -734,7 +734,7 @@ CODE = re.compile(r"(`+)[^`]*?\1")
 
 
 def part_of(body):
-    """The issues a pull request's body names with `Part of #n`, outside its code (fork/sync/issues.py's rule: an
+    """The issues a pull request's body names with `Part of #n`, outside its code (tools/sync/issues.py's rule: an
     example in a code block or span isn't a link)."""
     out, fence = set(), None  # CommonMark: a fence closes only on its own character, at least as long, alone on the line
     for line in str(body or "").split("\n"):
@@ -1485,7 +1485,7 @@ def stale_cmd(args):
 
 def add_parser(sub):
     """The `triage` command's parser (cli.py)."""
-    tp = sub.add_parser("triage", help="Triage, the issue loop: file and score findings (fork/specs/issue-loop.md)")
+    tp = sub.add_parser("triage", help="Triage, the issue loop: file and score findings (docs/specs/issue-loop.md)")
     tp.add_argument("--json", action="store_true")
     tp.set_defaults(fn=cmd_triage, triage=None)
     tr = tp.add_subparsers(dest="triage")

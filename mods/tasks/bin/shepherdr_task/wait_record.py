@@ -1,5 +1,5 @@
 """Each inferred wait, kept where it happens (dmalis/shepherdr "Needs you 6a: wait lifecycle"; the design:
-fork/specs/needs-you.md).
+docs/specs/needs-you.md).
 
 An inferred wait is a task waiting on its space's Shepherdr first: it went quiet waiting for a reply, its checks failed
 or it conflicts (attention), it ran out of review rounds, or it stopped on an error. Herdr keeps one record of it on the
@@ -22,7 +22,7 @@ task (`task["wait"]`), written by news_pass inside the tick lock and the task li
 - **outcome**: confirmed progress past it, a replacement, the person's Stop, a prompt only the person can answer (it
   is theirs then), or the task gone. Only a fresh read of herdr-core closes or replaces one: when hc can't be read,
   every record stays as it was.
-- **typed** (Stalls 2d, fork/specs/typed-asks.md): the worker asked with `shepherdr-task ask`. Its id is the ask's, its
+- **typed** (Stalls 2d, docs/specs/typed-asks.md): the worker asked with `shepherdr-task ask`. Its id is the ask's, its
   mark `ask:<id>`, and it stays open while its worker works: only `shepherdr-task answer`, a newer ask, its ready, the
   person's Stop or the task ending closes it. `answer` settles a reply wait (typed or inferred) with a settled `up`.
   Another wait that takes the record (a conflict, failing checks, a stop) only hides the ask (`ask.hidden`, feedback
@@ -100,7 +100,7 @@ def open_wait(t):
     return w if isinstance(w, dict) and w.get("id") and not w.get("outcome") else None
 
 
-# ---- typed asks (Stalls 2d: fork/specs/typed-asks.md) ------------------------------------------------------------
+# ---- typed asks (Stalls 2d: docs/specs/typed-asks.md) ------------------------------------------------------------
 
 def open_ask(t):
     """The worker's typed ask (shepherdr-task ask) still waiting on its answer, else None."""
@@ -228,7 +228,7 @@ REQUEST = re.compile(r"\b(you|your|yours|wait|waits|waiting|need|needs|needed|ho
 
 
 def statement(mark, asked=lambda: True):
-    """Stalls 4b (fork/specs/never-stalls.md, "What we build now", step 4): a reply wait read only from its worker's own
+    """Stalls 4b (docs/specs/never-stalls.md, "What we build now", step 4): a reply wait read only from its worker's own
     words (its last sentence or its status line) that ask nothing: no "?" in them, no words asking someone for something
     (REQUEST), and its last message asks nothing (asked(): agents.last_question, read only when needed). It records no
     action only the person can take, so it stays its Shepherdr's, quiet, with no deadline that hands it to the person

@@ -1,4 +1,4 @@
-// dmalis/shepherdr#119 (fork/specs/urgent-tasks.md, slice 2): the one rule the service reads a task's urgency by, the
+// dmalis/shepherdr#119 (docs/specs/urgent-tasks.md, slice 2): the one rule the service reads a task's urgency by, the
 // same table of cases as shepherdr-task's urgent_now (test/test_shepherdr_task.py Urgent.test_the_rule), and the order it gives
 // Working and Up next. Made-up tasks only.
 import { expect, test } from 'bun:test'

@@ -1,4 +1,4 @@
-// dmalis/shepherdr#730 (slice 4 of The last mile; fork/specs/last-mile.md, "Slice 4 as built"): a task's settings in
+// dmalis/shepherdr#730 (slice 4 of The last mile; docs/specs/last-mile.md, "Slice 4 as built"): a task's settings in
 // the order of its life, on Settings › Tasks (Everything's and a repo's) and in What applies here alike:
 // Starting, Working, Review, Landing, Telling you. The words of the rows this slice adds or folds together live here,
 // beside the groups, so the settings page, the sheet and the service say the same.

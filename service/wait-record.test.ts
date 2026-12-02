@@ -1,5 +1,5 @@
 // fork "Needs you 6a: wait lifecycle": an inferred wait is keyed by the record shepherdr-task keeps where it happens
-// (shepherdr_task/wait_record.py), not by a guess from the task's status. The acceptance cases of fork/specs/needs-you.md's
+// (shepherdr_task/wait_record.py), not by a guess from the task's status. The acceptance cases of docs/specs/needs-you.md's
 // part 6a, service side. Made-up data.
 import { expect, test } from "bun:test";
 import { attend } from "./attention.ts";

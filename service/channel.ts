@@ -1,4 +1,4 @@
-// dmalis/shepherdr#848 (fork/specs/channels.md): which channel a project runs on, for the app. The rule is
+// dmalis/shepherdr#848 (docs/specs/channels.md): which channel a project runs on, for the app. The rule is
 // shepherdr_task/channel.py's of_project/runs_here: a repo's own `git config shepherdr.channel`, else Stable's; Stable's
 // home folder is its own. A channel works only in its own home folder (paths.ts WORK_HOME, Insiders' test folder) and
 // a task worktree of a repo there: everything else is Stable's. The service reads it for the notice that takes a

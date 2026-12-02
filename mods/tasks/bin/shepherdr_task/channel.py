@@ -1,4 +1,4 @@
-"""Which channel this Shepherdr is, and which projects it takes (dmalis/shepherdr#848, fork/specs/channels.md).
+"""Which channel this Shepherdr is, and which projects it takes (dmalis/shepherdr#848, docs/specs/channels.md).
 
 A channel is one whole Shepherdr install on a machine: Stable (no root, today's places) or Insiders (its own root,
 named by SHEPHERDR_ROOT and its marker). The places themselves are layout.py's; this module only says the channel's

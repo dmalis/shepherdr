@@ -1,4 +1,4 @@
-"""A reviewer's own answer, read from its own session log (dmalis/shepherdr#4, fork/specs/reviewer-owns-verdict.md).
+"""A reviewer's own answer, read from its own session log (dmalis/shepherdr#4, docs/specs/reviewer-owns-verdict.md).
 
 The round's findings are the reviewer's words, never its worker's retelling: the answer to the prompt Herdr launched it
 with (its first turn), from the log of exactly that launch. Local files only: nothing here contacts a provider,

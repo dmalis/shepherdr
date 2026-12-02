@@ -1,5 +1,5 @@
-// Needs, step 1: the rule and the record, read-only (fork/specs/deep-modules.md, "Needs you: the design", "Built in
-// this order" step 1; fork/specs/communication.md's build order, row 3's first part). The developer's words: "I need
+// Needs, step 1: the rule and the record, read-only (docs/specs/deep-modules.md, "Needs you: the design", "Built in
+// this order" step 1; docs/specs/communication.md's build order, row 3's first part). The developer's words: "I need
 // to see red dots whenever I'm needed and not before." One place decides what needs the developer: each need has one
 // level and one owner, worked out here by one rule from one table (needs-rule.json), never by a reader.
 //

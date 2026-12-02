@@ -1,4 +1,4 @@
-// dmalis/shepherdr#848 (fork/specs/channels.md, "The app says which one you're in"): which Shepherdr this is. A
+// dmalis/shepherdr#848 (docs/specs/channels.md, "The app says which one you're in"): which Shepherdr this is. A
 // channel other than Stable (snap.channel) shows its name as a neutral chip at the top of whatever is on screen: a
 // chat's or a task's header, on a phone too. Not the list's top row: at its narrowest (240 px) the name, the bell and
 // Search leave 44 px, and the chip needs 56 without cutting the name. It names the install, it isn't a state: no

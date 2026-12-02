@@ -16,7 +16,7 @@ for any other agent, set at launch), Shepherdr's ("shepherdr") and the Herdr app
 
 Who gets it, all through this module:
 - a task's agent and its reviewer (launch.py: guard_argv). SHEPHERDR_GUARD_SESSION also marks a task's terminal for
-  what only the person may do (self_update.py, base.py, fork/sync/state.py), and nothing there can say yes for them;
+  what only the person may do (self_update.py, base.py, tools/sync/state.py), and nothing there can say yes for them;
 - each space's Assistant, however it starts (assistant_argv; GUARD_SH in core/clean-env.js and service/restart.sh,
   run on the Assistant's own machine through `shepherdr-task _guard-dir`). Unlike a task, an Assistant may still do one
   of these when the person asked for exactly that: it puts SHEPHERDR_GUARD_ASKED=1 on that one command;

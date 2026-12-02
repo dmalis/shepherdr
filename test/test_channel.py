@@ -1,4 +1,4 @@
-"""dmalis/shepherdr#848 (fork/specs/channels.md): which channel this Shepherdr is, and which projects it takes.
+"""dmalis/shepherdr#848 (docs/specs/channels.md): which channel this Shepherdr is, and which projects it takes.
 
 Every test works on a throwaway home and a scratch git repo (tempfile): never the person's install or projects.
 """

@@ -1,4 +1,4 @@
-// Report from a failed action (friction loop, slice 7, #94: fork/specs/friction-loop.md). An action the app asked for
+// Report from a failed action (friction loop, slice 7, #94: docs/specs/friction-loop.md). An action the app asked for
 // that failed shows its error in a notice (kernel.ts tryAct); with this plugin on, that notice has Report, as Sentry's
 // crash-report dialog follows an error. Report opens the Feedback page's box, prefilled with safe words only: the
 // action's own label from the fixed list below and "didn't work", never the error's text (it can hold paths, names or

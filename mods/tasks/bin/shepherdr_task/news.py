@@ -122,7 +122,7 @@ def news_line(s, t, v, event, words=None):
     # dmalis/shepherdr "Needs you 6a": the wait it is about, by the id Herdr keeps for it (wait_record.py)
     w = wait_record.open_wait(t) if event in ("waiting", "failed") else None
     kind += f' wait="{attr(w["id"])}"' if w and w.get("kind") == v.get("needs") else ""
-    # Stalls 2d (fork/specs/typed-asks.md): the worker's own `shepherdr-task ask`, its choices in the words
+    # Stalls 2d (docs/specs/typed-asks.md): the worker's own `shepherdr-task ask`, its choices in the words
     typed = event == "waiting" and w and w.get("typed") and w.get("kind") == v.get("needs")
     if typed:
         kind += ' ask="typed"'

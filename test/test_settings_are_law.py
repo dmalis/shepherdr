@@ -1,4 +1,4 @@
-"""Switches are law (dmalis/shepherdr#617, fork/specs/settings-are-law.md).
+"""Switches are law (dmalis/shepherdr#617, docs/specs/settings-are-law.md).
 
 Review rounds the Assistant adds on its own only as its project's "assistant_rounds" allows, one per decision, the rest
 handed up to the person as one question; a task's Review, Review rounds, Final check, Merge and Who decides changed

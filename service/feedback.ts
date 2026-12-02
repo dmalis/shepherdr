@@ -1,4 +1,4 @@
-// The Feedback page's data and the person's calls on it (friction loop, slice 2, #94: fork/specs/friction-loop.md).
+// The Feedback page's data and the person's calls on it (friction loop, slice 2, #94: docs/specs/friction-loop.md).
 // What this machine kept of problems in Shepherdr itself is shepherdr-task's record (`shepherdr-task feedback --list --all
 // --json`, read only): read when the record's file changes, at most every few seconds, and after each call. A read
 // that fails keeps the last list. The person's calls (Not now, Never, Undo, the box's report) run shepherdr-task's

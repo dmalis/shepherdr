@@ -1,4 +1,4 @@
-// A still waiting picture (fork/specs/ui-polish.md, slice 2; docs/design.md, Motion and Performance): a tile that waits
+// A still waiting picture (docs/specs/ui-polish.md, slice 2; docs/design.md, Motion and Performance): a tile that waits
 // for its picture is a still frame with a sketch of a page's first lines, never a pulse, and its picture loads lazily
 // into a frame that keeps its shape. web/demo/still-check.ts measures it in a browser through the seams pinned here.
 import { expect, test } from 'bun:test'

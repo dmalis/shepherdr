@@ -37,7 +37,7 @@ def due(s, t, v):
 
 
 def green(s, t, v, word, pr=None):
-    """Stalls 2d (fork/specs/typed-asks.md, item 4): a Working task whose open pull request is green at a commit its
+    """Stalls 2d (docs/specs/typed-asks.md, item 4): a Working task whose open pull request is green at a commit its
     worker hasn't said ready on, its worktree clean there, and whose only wait is one Shepherdr inferred from its quiet
     worker (no typed ask): the incident's shape, where the pull request waited hours on prose. The commit, else None.
     Once per commit (pr.green_told), and never where due() speaks (a task back from Ready by itself). pr: one its

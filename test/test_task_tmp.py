@@ -959,7 +959,7 @@ class TestsInATasksTerminal(unittest.TestCase):
     folder the guard keeps tests out of. Each reported test file, in a fresh run of its own, in each place a task's
     TMPDIR lives under the home: it passes, says nothing of RealHome, and leaves the task's folder empty."""
 
-    REPORTED = (("test", "test_layout.ProjectId"), ("fork/tests", "test_rules_loaded"),
+    REPORTED = (("test", "test_layout.ProjectId"), ("test/tools", "test_rules_loaded"),
                 ("test", "test_shepherdr_task.Schedules32"))
 
     def run_in(self, rel):

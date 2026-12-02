@@ -1,4 +1,4 @@
-// fork Needs you 4/6, exact links (dmalis/shepherdr; the design: fork/specs/needs-you.md).
+// fork Needs you 4/6, exact links (dmalis/shepherdr; the design: docs/specs/needs-you.md).
 // - A tap on an alert names its action (`action=` in its link): once the snapshot is in, the screen goes to that
 //   action's live card (its card may have moved on to a newer one of the same action), or, when it closed, stays on its
 //   task or chat and says what came of it: "Answered · …", "Task moved on · …".

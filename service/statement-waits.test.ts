@@ -1,4 +1,4 @@
-// Stalls 4b (fork/specs/never-stalls.md, "What we build now", step 4): red only for a record of an action only the
+// Stalls 4b (docs/specs/never-stalls.md, "What we build now", step 4): red only for a record of an action only the
 // person can take. A reply wait read from a worker's words that ask nothing ("Already fixed, to close: #287 …") is its
 // Shepherdr's, quiet: its deadline never hands it to the person. A hand-up, or no Shepherdr running in its space, still
 // does. Made-up data.

@@ -1,4 +1,4 @@
-// Every linked machine's problems on one Feedback page (friction loop, slice 8, #94: fork/specs/friction-loop.md).
+// Every linked machine's problems on one Feedback page (friction loop, slice 8, #94: docs/specs/friction-loop.md).
 // Each machine's list is read there through herdr-core's own way to run a command on another machine (machine.exec,
 // what `hc exec --on` does), with the explicit path shepherdr-task's own remote calls use (shepherdr_task/cli.py): a core
 // started by launchd or systemd hands remote commands a bare PATH. Never `shepherdr-task --on`, which copies its bundle over,

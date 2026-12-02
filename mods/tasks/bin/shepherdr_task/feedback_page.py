@@ -1,5 +1,5 @@
 """The person's own calls on a kept problem, from the Feedback page (friction loop, slice 2, #94:
-fork/specs/friction-loop.md): Not now (`--later tomorrow|week|again`), Never (`--no --person`), Undo or Restore
+docs/specs/friction-loop.md): Not now (`--later tomorrow|week|again`), Never (`--no --person`), Undo or Restore
 (`--undo`), and what they write in the page's box (`--person "<line>" --space <id>`, plus `--action "<label>"` when the
 box was opened from a failed action's Report, slice 7). Each is refused in an agent's terminal: only the service runs
 them, for the person's tap. Nothing here posts anything; the decision stays local.

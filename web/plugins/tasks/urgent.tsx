@@ -1,4 +1,4 @@
-// Urgent tasks in the app (dmalis/shepherdr#119, fork/specs/urgent-tasks.md slice 2): the person marks a task urgent,
+// Urgent tasks in the app (dmalis/shepherdr#119, docs/specs/urgent-tasks.md slice 2): the person marks a task urgent,
 // "this one first". Its mark is Linear's urgent shape, an exclamation mark in a filled square, in the text's own colour
 // (never Needs you's red nor Working's amber: the shape and its word carry it). dmalis/shepherdr#415: the mark always
 // carries its word, "Urgent", first in a row's second line as in an open task's header ("Urgent · Working"), so the

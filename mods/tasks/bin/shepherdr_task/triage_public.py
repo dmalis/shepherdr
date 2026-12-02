@@ -1,12 +1,12 @@
-"""Triage's privacy check (dmalis/shepherdr#235, fork/specs/issue-loop.md, "Privacy"): run on the exact payload of every
+"""Triage's privacy check (dmalis/shepherdr#235, docs/specs/issue-loop.md, "Privacy"): run on the exact payload of every
 GitHub call Triage makes, inside the one wrapper every call goes through (triage_gh.call). It says what kind of thing it
 found and on which line, never the text. Its answer is pass, unsure or hit.
 
 - **Hit: the deny list**, read at runtime and never committed: the person's emails (git config, `gh api user/emails`),
   home paths whole or with a tilde, this machine's host name and every linked machine's (`hc machine ls`), the names of
   the machine's other spaces and repos (the settings file, and `gh repo list` once a day), `triage.private_words`, and
-  what `fork/sync/public.py` refuses (tailnet and `.local` names, IP addresses, installer output and tracebacks), ported
-  here since shepherdr-task can't import `fork/`; and a task's key (feedback.task_keys: "AB-12"), which feedback.redact()
+  what `tools/sync/public.py` refuses (tailnet and `.local` names, IP addresses, installer output and tracebacks), ported
+  here since shepherdr-task can't import `tools/`; and a task's key (feedback.task_keys: "AB-12"), which feedback.redact()
   turns into "a task" in every draft.
 - **Unsure:** a phone-number shape; anything feedback.redact() would change; a capitalised word that isn't at a
   sentence's start, or a word mixing letters and digits, that appears nowhere in the repo's own text.
@@ -26,7 +26,7 @@ DAY_MS = 24 * 3600000
 DENY_FILE = os.path.join(STORE, ".triage-deny.json")
 WORDS_FILE = os.path.join(STORE, ".triage-words.json")
 
-# ported from fork/sync/public.py (kept in step by test/test_triage.py)
+# ported from tools/sync/public.py (kept in step by test/test_triage.py)
 HOME_PATH = re.compile(r"(?:^|[\s\"'`(=:\[<])(?:/home/|/Users/|/root/|/var/home/)|[A-Za-z]:\\Users\\", re.I)
 TILDE_PATH = re.compile(r"(?:^|[^\w/])~[\w.-]*/")
 EMAIL = re.compile(r"[\w.%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")

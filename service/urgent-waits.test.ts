@@ -1,4 +1,4 @@
-// dmalis/shepherdr#119 (fork/specs/urgent-tasks.md, slice 3): in the one action list (web/shared/attention.ts), the
+// dmalis/shepherdr#119 (docs/specs/urgent-tasks.md, slice 3): in the one action list (web/shared/attention.ts), the
 // waits Shepherdr holds on urgent tasks come first, so Shepherdr takes those first. Nothing else changes: the same ids,
 // owners, counts and deadlines, and the person's own actions (counts, Needs you, the badge, the phone feed, what may
 // push) in the same order as before. Made-up tasks only.

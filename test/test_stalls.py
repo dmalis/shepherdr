@@ -1,6 +1,6 @@
 """The quiet stall view's one record in shepherdr-task (dmalis/shepherdr#488): news_pass keeps the stalls stall_of() already
 found in `.stall-view/stalls.json`, atomically, bounded, and a failure there never stops the news. Plus the held words' parity:
-the app's (service/stalls.ts heldWords) are the sync's own (fork/sync/gate.py held_words)."""
+the app's (service/stalls.ts heldWords) are the sync's own (tools/sync/gate.py held_words)."""
 import home_guard  # noqa: F401  (first: a throwaway HOME, the agent's own terminal dropped)
 
 import json
@@ -15,7 +15,7 @@ import test_shepherdr_task as th
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, th.BIN)
-sys.path.insert(0, os.path.join(ROOT, "fork"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
 
 from shepherdr_task import stalls  # noqa: E402
 

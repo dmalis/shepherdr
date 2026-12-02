@@ -1,6 +1,6 @@
 // fork Needs you 5/6, one list: every count and list reads one projection of the open actions (web/shared/attention.ts),
 // so the space's count, Everything's, Tasks › Needs you, the app badge, the glance feed and what may push always agree.
-// The acceptance cases of fork/specs/needs-you.md's part 5. Made-up data.
+// The acceptance cases of docs/specs/needs-you.md's part 5. Made-up data.
 import { expect, test } from "bun:test";
 import { attend } from "./attention.ts";
 import { alertsOf, pushChanges } from "./push.ts";

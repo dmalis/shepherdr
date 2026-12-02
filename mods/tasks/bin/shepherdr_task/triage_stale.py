@@ -1,4 +1,4 @@
-"""Stale reports (dmalis/shepherdr#428, fork/specs/issue-loop.md, "2. File"): a finding whose reports all came from code
+"""Stale reports (dmalis/shepherdr#428, docs/specs/issue-loop.md, "2. File"): a finding whose reports all came from code
 older than a fix on main is not filed as a live bug.
 
 - **Every report records** where it came from, in words fit for a public repo: when (`at`), the machine's role

@@ -1,7 +1,7 @@
 // fork Needs you 5/6, one list: the service works out every open action once per snapshot (web/shared/attention.ts
 // projectAttention, the one rule) and sends it with the snapshot, each task carrying its lead action. The pages' counts
 // and lists, the app badge, the glance feed and which alerts may reach a device (service/push.ts alertsOf) all read
-// this one result, so they never disagree. The design: fork/specs/needs-you.md.
+// this one result, so they never disagree. The design: docs/specs/needs-you.md.
 import { inOrder, projectAttention, withActions, type Action } from "../web/shared/attention.ts";
 import type { Snapshot } from "../web/shared/types.ts";
 

@@ -1,4 +1,4 @@
-"""Triage, phase 2 (dmalis/shepherdr#235, fork/specs/issue-loop.md): file and score, at Score only, on a throwaway repo.
+"""Triage, phase 2 (dmalis/shepherdr#235, docs/specs/issue-loop.md): file and score, at Score only, on a throwaway repo.
 
 The tests the spec names: nothing is posted twice; the destination fails closed; another space's field makes a draft
 wait; the scorer can't add `ready`; no CLI records the app's yes; the pause and the plugin switch stop everything; a
@@ -612,7 +612,7 @@ class Scoring(Triaged):
     def test_no_doc_offers_a_by_hand_way_to_lift_a_hold(self):
         # #721 round 4: removing a hold from the record by hand races a scoring run and can lose a newer hold
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        for doc in ("docs/settings.md", "fork/specs/issue-loop.md", "docs/agents-and-terms.md"):
+        for doc in ("docs/settings.md", "docs/specs/issue-loop.md", "docs/agents-and-terms.md"):
             text = open(os.path.join(repo_root, doc), encoding="utf-8").read()
             self.assertNotIn("under `ban_risk` in Triage's", text, doc)
             self.assertNotIn("removes its entry from the record", text, doc)
@@ -1069,12 +1069,12 @@ class Privacy(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_its_patterns_stay_in_step_with_the_forks_public_check(self):
-        path = os.path.join(ROOT, "fork", "sync", "public.py")
+        path = os.path.join(ROOT, "tools", "sync", "public.py")
         with open(path, encoding="utf-8") as f:
             src = f.read()
         for name in ("HOME_PATH", "TILDE_PATH", "EMAIL", "TAILNET", "MDNS", "IPV4"):
             m = re.search(rf"^{name} = re\.compile\((r[\"'].*?[\"'])(?:, re\.I)?\)", src, re.M)
-            self.assertIsNotNone(m, f"{name} moved in fork/sync/public.py: port it to triage_public.py")
+            self.assertIsNotNone(m, f"{name} moved in tools/sync/public.py: port it to triage_public.py")
             self.assertEqual(eval(m.group(1)), getattr(public, name).pattern, name)  # noqa: S307  (a literal from our repo)
 
 
@@ -1348,7 +1348,7 @@ class LostPost(Triaged):
 
 
 class BatchYes(Triaged):
-    """The backlog's one batch yes (fork/specs/issue-loop.md, "The backlog"): the service keeps one row per ticked draft,
+    """The backlog's one batch yes (docs/specs/issue-loop.md, "The backlog"): the service keeps one row per ticked draft,
     each bound to its revision and text and marked with the batch's hash. The publisher posts them one at a time, two
     seconds apart, under GitHub's documented limits instead of Triage's 10 an hour, still through the gate, the
     privacy check and the receipts."""

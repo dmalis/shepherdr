@@ -1,4 +1,4 @@
-// "Ask me after" (fork Needs you 6b; the design: fork/specs/needs-you.md): how long a wait Shepherdr handles first stays
+// "Ask me after" (fork Needs you 6b; the design: docs/specs/needs-you.md): how long a wait Shepherdr handles first stays
 // Shepherdr's before it is the person's (red, one alert), counted from when the wait was first confirmed. Kept as
 // tasks.ask_after in the settings file, minutes (0: right away), Everything's or a repo's; shepherdr-task reads it when it
 // records a wait (mods/tasks/bin/shepherdr_task/wait_record.py ask_after_ms), so a change applies to waits from then on.
