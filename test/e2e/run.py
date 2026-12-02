@@ -117,6 +117,7 @@ class Run:
         self.clones = {}         # {folder: its starting commit}, the slot's clones this run reset: cleanup resets only these
         self.assistant_ids = set()   # the current Assistant's terminal (address and id): its cards are this setup's
         self.chat_key = None     # the current setup's Assistant chat (p:<space>)
+        self.space = None        # its space's id
         self.mine = []           # the current setup's folders (its clone, its tasks' worktrees): only its agents count
         self.held_since = {}     # {terminal address: when it was first seen held}, for HELD_S
         self.unread = {}         # {terminal address: why} a screen that couldn't be read at the last look: a prompt check left open
@@ -235,6 +236,7 @@ class Run:
             return o
         o.event(f"space added for {os.path.basename(folder)}", "person")
         chat = self.chat_key = f"p:{space}"
+        self.space = space
         if setup["name"] == "main-breaks":
             self.break_main(o)
         started = time.time()
@@ -364,6 +366,15 @@ class Run:
         return o
 
     # ---- what the driver does as the person, or by hand ----------------------------------------------------------
+    def assistant_of(self, space):
+        """The space's Assistant's live terminal (hc's record), or None."""
+        r = self.svc.hc("ls", "--json", "--label", f"shepherdr.coordinator.space={space}")
+        try:
+            rows = json.loads(r.stdout).get("terminals") or []
+        except (ValueError, AttributeError):
+            rows = []
+        return next((x for x in rows if x.get("state") == "live"), None)
+
     def wait_assistant(self, o, space, folder, wait=180):
         """The space's Assistant (its first message starts it: actions.ts startFresh), once it runs."""
         until = time.time() + wait
@@ -372,17 +383,12 @@ class Run:
             if where:
                 self.stop_on_prompt(o, where, folder)
                 return None
-            r = self.svc.hc("ls", "--json", "--label", f"shepherdr.coordinator.space={space}")
-            try:
-                rows = json.loads(r.stdout).get("terminals") or []
-            except ValueError:
-                rows = []
-            for x in rows:
-                if x.get("state") == "live":
-                    o.event(f"the Assistant runs ({x['address']})")
-                    # its question cards are this setup's: the ask hook names each by its terminal (id.began.pid)
-                    self.assistant_ids = {str(v) for v in (x.get("address"), x.get("id")) if v}
-                    return x["address"]
+            x = self.assistant_of(space)
+            if x:
+                o.event(f"the Assistant runs ({x['address']})")
+                # its question cards are this setup's: the ask hook names each by its terminal (id.began.pid)
+                self.assistant_ids = {str(v) for v in (x.get("address"), x.get("id")) if v}
+                return x["address"]
             time.sleep(3)
         o.problem("the space's Assistant didn't start within 3 minutes")
         return None
@@ -463,15 +469,23 @@ class Run:
                 o.problem(*line)
 
     def chats_of(self, o, folder, snap):
-        """{chat key: the terminals that are its own}: the Assistant's chat (p:<space>) and the setup's task's worker chat
-        (<task id>/worker, the store's agents), for a card shown in its own chat (a sign-in card) to be linked to a terminal."""
-        out = {self.chat_key: {str(a) for a in self.assistant_ids}} if self.chat_key else {}
+        """{chat key: the one terminal that is its own}: where the service routes a chat, for a card shown in its own chat (a
+        sign-in card) to be linked to a terminal. The Assistant's chat (p:<space>) is its space's live Assistant (asked of hc,
+        so a prompt met while it starts is read too); the task's worker chat (<task id>/worker) is the service's own pick
+        among the task's live agents that aren't helpers (service/model.ts): the blocked one first, else the first."""
+        assistant = self.assistant_of(self.space) if self.space else None
+        out = {self.chat_key: {str(assistant["address"])}} if assistant and self.chat_key else {}
         # the prompt may have stopped the run before its loop first found the task: the folder's task is looked up here
         ref = o.task or (self.find_task(folder, o.t0 - 5) or {}).get("ref")
         tid = observe.task_row_id(snap.get("tasks"), ref) if ref else None
         if tid:
             raw = self.raw(folder, ref)
-            out[f"{tid}/worker"] = {str(a.get("address")) for a in raw.get("agents") or [] if isinstance(a, dict)}
+            ever = {str(a.get("address")) for a in raw.get("agents") or [] if isinstance(a, dict)}
+            mine = [x for x in self.own_terminals() if x.get("state") == "live" and str(x.get("address")) in ever
+                    and not observe.is_helper(x, ever)]
+            pick = next((x for x in mine if observe.status_of(x) == "blocked"), mine[0] if mine else None)
+            if pick:
+                out[f"{tid}/worker"] = {str(pick["address"])}
         return out
 
     def open_card(self, o, own=None):
@@ -576,10 +590,7 @@ class Run:
             time.sleep(POLL_S)
 
     def finish_setup(self, o, setup, folder, chat):
-        self.settle(o, folder)
-        where = None if o.stopped_on_prompt else self.prompt_now(o)   # one that opened as the setup ended still stops it
-        if where:
-            self.stop_on_prompt(o, where, folder)
+        self.settle(o, folder)   # the last look at the prompts: nothing scans again after it
         o.unresolved = [] if o.stopped_on_prompt else self.unresolved_checks()   # open checks: no pass (setups.py)
         for s in o.sends:
             s["state"] = self.person.send_state(s["cid"])

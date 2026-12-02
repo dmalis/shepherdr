@@ -185,7 +185,7 @@ class StoppingOnAPrompt(unittest.TestCase):
     def meeting(self, screen, status="blocked", agent="claude-code", needs=None, held_for=0, **term_kw):
         r = run.Run.__new__(run.Run)
         r.svc, r.mine, r.assistant_ids, r.held_since = FakeHc(), ["/clone"], set(), {}
-        r.unread, r.terminals_unread, r.listed, r.chat_key = {}, False, True, None
+        r.unread, r.terminals_unread, r.listed, r.chat_key, r.space = {}, False, True, None, None
         term = {"address": "t7", "state": "live", "agent": agent, "status": status, "cwd": "/clone", "template": "worker", **term_kw}
         if agent is None:
             del term["agent"]
@@ -353,6 +353,15 @@ class Reading(unittest.TestCase):
         none = observe.card_on_screen_wait(snap(), bash)
         self.assertFalse(none["needs_you"] or none["says_where"])
         self.assertEqual(observe.need_words(card("x", "Trust this folder?", choices=[{"label": "Yes"}])), "Trust this folder? · Yes")
+
+    def test_a_card_that_shows_a_folder_names_the_terminals_folder_in_full_or_its_visible_end(self):
+        clone = "/slots/one/e2e-hands-off"
+        self.assertTrue(observe.same_folder(clone, clone))
+        self.assertFalse(observe.same_folder("/other/slot/e2e-hands-off", clone), "the same last name is another folder")
+        self.assertFalse(observe.same_folder("/slots/one/e2e-careful", clone))
+        self.assertTrue(observe.same_folder("…/one/e2e-hands-off", clone), "a path the screen shortened shows its end")
+        self.assertFalse(observe.same_folder("…/two/e2e-hands-off", clone))
+        self.assertFalse(observe.same_folder("…/e2e-careful", clone))
 
     def test_a_blocked_screen_says_its_question_not_its_banner(self):
         s = "▐▛███▜▌ Claude Code\n Sonnet\n❯ Please add\n─────\n ☐ Codex trust\n│ Let Codex trust it?\n❯ 1. Trust it\n  2. No\n"

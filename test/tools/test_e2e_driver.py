@@ -90,7 +90,7 @@ class World:
     def add_task(self, **kw):
         self.task = {"ref": "E-1", "key": "E-1", "id": "E-1", "title": "Add sub", "state": "running",
                      "status_text": "Working", "created": self.clock.now, **kw}
-        self.raw = {"id": 1}
+        self.raw = {"id": 1, "mode": "worktree"}   # a task on its own branch: the Accept is a merge
         self.write_raw()
 
     def update(self, raw=None, **kw):
@@ -318,6 +318,44 @@ class TheCardThatNamesThePrompt(unittest.TestCase):
         self.assertEqual(self.findings(self.signed_out(card("E-1/worker", "E-1/worker"), own=True)), [])
         self.assertEqual(len(self.findings(self.signed_out(card("E-1/worker", "E-1/worker")))), 1, "a chat no terminal of this run is in")
 
+    def test_a_trust_card_for_the_same_folder_name_in_another_slot_is_no_card_for_this_terminal(self):
+        other = dict(self.TRUSTED, trust={**self.TRUSTED["trust"], "folder": "/other/slot/e2e-hands-off"})
+        o = self.stopped_with(self.card("scr-t7-1", "Trust this folder?", **other))
+        self.assertEqual(len(self.findings(o)), 1)
+
+    def test_a_worker_chats_sign_in_card_counts_for_the_terminal_the_service_routes_it_to(self):
+        """Both t7 and t8 are in the task's history; the chat is routed to the live agent that is blocked, else the first."""
+        card = {"id": "login-1", "chat": "E-1/worker", "task": "E-1", "question": {
+            "title": "Sign in to Codex", "login": {"how": "Choose how to sign in", "terminal": "E-1/worker"}}}
+
+        def run_with(blocked, live):
+            w = World("hands-off")
+            w.needs = [card]
+            w.at(15, lambda w: (w.add_task(state="need"), w.update(raw={"agents": [{"address": "t7"}, {"address": "t8"}]})))
+            for addr in live:
+                w.at(20, lambda w, addr=addr: w.terminal(addr, screen=self.SIGN_IN if addr == blocked else BUSY,
+                                                         status="blocked" if addr == blocked else "working"))
+            return self.findings(w.play()[0])
+        self.assertEqual(run_with("t7", ["t7", "t8"]), [], "t7 is the blocked one: its chat is routed there")
+        self.assertEqual(len(run_with("t7", ["t8", "t7"])), 0)
+        # t8 (not t7) is where the chat goes when t7 is gone: t7's prompt is then no terminal at all; and with t8 blocked,
+        # a sign-in screen on t7 is not what the card is for
+        w = World("hands-off")
+        w.needs = [card]
+        w.at(15, lambda w: (w.add_task(state="need"), w.update(raw={"agents": [{"address": "t7"}, {"address": "t8"}]})))
+        w.at(20, lambda w: (w.terminal("t8", screen=BUSY, status="blocked"), w.terminal("t7", screen=self.SIGN_IN, status="working")))
+        self.assertEqual(len(self.findings(w.play()[0])), 1)
+
+    def test_the_assistants_own_sign_in_card_counts_though_the_prompt_came_before_its_address_was_known(self):
+        w = World("hands-off")
+        w.needs = [{"id": "login-9", "chat": "p:sp1", "question": {"title": "Sign in to Claude Code", "login": {
+            "how": "Run /login in its terminal", "terminal": "p:sp1"}}}]
+        w.terminal("t1", "assistant", assistant=True, screen=self.SIGN_IN, status="blocked")   # signed out from its first moment
+        o, r = w.play()
+        self.assertEqual(verdict(o), "STOPPED ON A PROMPT")
+        self.assertIn("t1", o.stopped_on_prompt["where"])
+        self.assertEqual(self.findings(o), [])
+
     def test_a_card_for_another_prompt_of_this_terminal_does_not_name_it(self):
         o = self.stopped_with(self.card("scr-t7-1", "Run: npm test", choices=[{"label": "Run"}]))
         self.assertEqual(len(self.findings(o)), 1)
@@ -370,6 +408,13 @@ class NoScriptedAccept(unittest.TestCase):
         o, r = w.play()
         self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
         self.assertIsNone(o.reached_accept)
+
+    def test_a_ready_card_for_marking_a_task_done_in_the_folder_is_not_the_accept(self):
+        w = self.careful()
+        w.events[0][1] = lambda w: (w.add_task(), w.update(raw={"mode": "here"}))   # no branch: its card says Mark as done
+        o, r = w.play()
+        self.assertIsNone(o.reached_accept)
+        self.assertNotEqual(verdict(o), "REACHED THE DEVELOPER'S ACCEPT")
 
     def test_a_ready_card_for_closing_a_task_that_changed_nothing_is_not_the_accept(self):
         for extra in ({"nothing_to_merge": True}, {"nothing_to_merge": True, "left_files": ["x.txt"]}, {"closed_alone": "auto"}):
@@ -526,6 +571,27 @@ class ADialogFirstSeenAtTheEnd(unittest.TestCase):
             o, r = w.play()
         self.assertEqual(verdict(o), "STOPPED ON A PROMPT")
         self.assertIn("t2", o.stopped_on_prompt["where"])
+
+
+class TheLastLookOwnsTheLastScan(unittest.TestCase):
+    def test_the_setups_end_makes_no_scan_after_the_one_that_found_it_quiet(self):
+        """Whatever scans after the one that closed every check could see a dialog for the first time and have no wait left."""
+        w = World("hands-off")
+        w.hands_off_flow()
+        scans = []
+        original, finish = run.Run.prompt_now, run.Run.finish_setup
+
+        def finish_setup(self, *a, **kw):
+            scans.append("finish")
+            return finish(self, *a, **kw)
+
+        def prompt_now(self, o):
+            scans.append("scan")
+            return original(self, o)
+        with mock.patch.object(run.Run, "finish_setup", finish_setup), mock.patch.object(run.Run, "prompt_now", prompt_now):
+            o, r = w.play()
+        self.assertEqual(verdict(o), "PASS")
+        self.assertEqual(scans[scans.index("finish"):], ["finish", "scan"], "one scan at the end, settle's, and no other")
 
 
 class AVisibleWaitDoesNotCutAHoldShort(unittest.TestCase):

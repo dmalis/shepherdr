@@ -172,6 +172,12 @@ def is_plain_shell(terminal):
     return _agents.front({**(terminal or {}), "state": "live"}) == "shell"
 
 
+def is_helper(terminal, task_agents):
+    """Whether a terminal is a task's helper (its worker's reviewer), never the one its worker chat is routed to:
+    Shepherdr's own rule (agents.is_helper: labelled reviewer or helper, or a child of one of the task's agents)."""
+    return bool(_agents.is_helper(terminal, task_agents))
+
+
 def status_of(terminal):
     """A terminal's status word: hc gives it as a string, or as {"state": …} in a newer shape."""
     st = terminal.get("status")
@@ -233,10 +239,12 @@ def at_developers_accept(t, raw):
     """Whether a task read (`t`, the list's row; `raw`, the store's) is the Ready card a developer's Accept would merge, as
     the person sees it: its visible status is Ready (a stored state of ready with the card still showing Working, or checks
     pending, is not), its merge hold, the card's own `waits_why` (an Ask me first match, Merge = ask me), is the developer's,
-    and what the Accept does is a merge: a card that waits for the developer to close a task that changed nothing (or to
-    delete the files it left) is a different decision."""
+    and what the Accept does is a merge: a task on its own branch (`mode` worktree) that changed something. A card that waits
+    for the developer to close a task that changed nothing, to delete the files it left, or to mark done one that worked in
+    the folder itself (web/shared/ready-words.ts) is a different decision."""
     raw = raw or {}
     return (t.get("status") == "ready" and t.get("state") == "ready" and bool(raw.get("waits_why") or t.get("waits_why"))
+            and raw.get("mode") == "worktree"
             and not any(x.get(k) for x in (t, raw) for k in ("nothing_to_merge", "closed_alone", "left_files")))
 
 
@@ -285,11 +293,19 @@ def need_is_for(need, prompt, owners=None):
     linked = bool(address) and (nid.startswith(f"scr-{address}-") or nid.startswith(f"{address}.") or own
                                 or f"t:{address}" in (q.get("terminalChat"), login.get("terminal")))
     folder = (q.get("trust") or {}).get("folder") if isinstance(q.get("trust"), dict) else None
-    if linked and folder and prompt.get("cwd"):
-        same = os.path.realpath(folder) == os.path.realpath(prompt["cwd"]) or \
-            os.path.basename(folder.rstrip("/")) == os.path.basename(prompt["cwd"].rstrip("/"))
-        return same
-    return linked
+    return linked and (not folder or not prompt.get("cwd") or same_folder(folder, prompt["cwd"]))
+
+
+def same_folder(shown, cwd):
+    """Whether the folder a card shows is the terminal's `cwd`: the same path in full (symlinks resolved, `~` as the home),
+    or, for a path the screen shortened with a leading "…", its visible components as the end of the cwd's. Never by the
+    last name alone: the same name under another slot is another folder."""
+    shown = str(shown).strip()
+    if shown[:1] in ("…", ".") and shown.lstrip("….").startswith("/"):
+        tail = [p for p in shown.lstrip("….").split("/") if p]
+        have = [p for p in os.path.realpath(cwd).split("/") if p]
+        return bool(tail) and have[-len(tail):] == tail
+    return os.path.realpath(os.path.expanduser(shown)) == os.path.realpath(cwd)
 
 
 def need_words(need):
