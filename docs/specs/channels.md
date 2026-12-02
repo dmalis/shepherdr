@@ -255,6 +255,18 @@ places themselves stay in `layout.py`.
 - **Rollback, Insiders alone:** a failed health points `current` back at its last healthy release, never below its first
   install (older commits have no `--channel`) and never across a layout its data has moved past (read from the
   commit before anything moves; Insiders is then fixed by the next merge). Stable is never touched.
+- **One record of what Insiders runs:** its `installed.json` (the healthy release it names). The pipeline reads it at
+  `baseline` and again at rollback: a run's installer may finish an earlier release itself (`recover`), and the
+  rollback then goes back to that release, not to "nothing". An empty first baseline meeting a release Insiders'
+  own installer marked healthy takes it and says so; any other difference still holds as installed by hand.
+  "Nothing to go back to" only when no release was ever healthy. The person's words name the merged task, never a
+  commit: "Rolled back: the install of <title> failed at <step>. Insiders still runs: <title>."
+- **Its scheduler follows `current`:** it is started as, and re-execs into, the release's `shepherdr-task` by its
+  path through `<root>/current` (`layout.through_current`, `base.LIVE_ENTRY`), so its 15 s re-exec check sees the new
+  release's code once `current` moves, as Stable's sees its install folder change. One an older release started by
+  that release's own path never would: the activation's `scheduler --ensure` replaces it. Chosen over stopping the
+  scheduler at every switch, which the runner already does around the files but the installer's own recovery
+  doesn't. Stable's start path is unchanged.
 - **The first install** is a step of the switch-over, the same runner with `main`'s tip.
 
 ### The app says which one you're in

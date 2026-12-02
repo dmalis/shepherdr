@@ -1068,6 +1068,13 @@ def baseline(p, run_key, folder, capture=False, live=True, hostname=None, adopt=
     # `.get` on both sides: a channel with no healthy release has a baseline of no sha and no version (a failed first
     # install records it, and the next run sees the same), which is one baseline, not a missing key.
     if identity(have) != identity(seen):
+        if s.channel and not have.get("sha") and not have.get("release") and channel.own_healthy(s, seen):
+            # the channel's own record is the one record: an empty first baseline meeting a release its installer
+            # marked healthy takes it, and says so (the Assistant's call on #848)
+            with state.locked(p) as st:
+                state.owns_lease(st, run_key, folder)
+                st["baseline"] = dict(seen, captured=state.stamp(), adopted=True)
+            return {"baseline": seen, "captured": False, "adopted": True, "says": channel.adopted_words(s, seen)}
         raise Refused(mismatch(have, seen), outcome="held", kind="pipeline", gate="baseline", seen=seen)
     return {"baseline": seen, "captured": False}
 
@@ -1621,7 +1628,15 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         if ins.get("passed"):
             raise Refused("health passed on the candidate (its tag is pending): run health, not rollback",
                           outcome="stop")
-        return channel.first_rollback(p, cand, ins)
+        # no baseline was recorded, but the run's installer may have finished an earlier release itself: the channel's
+        # own record, read again now, is what it runs, and the rollback goes back to that
+        seen = channel.healthy_now(s, cand)
+        if not seen:
+            return channel.first_rollback(p, s, cand, ins)
+        base_sha, base = seen["sha"], seen
+        with state.locked(p) as st:
+            state.owns_lease(st, run_key, folder)
+            st["baseline"] = dict(seen, captured=state.stamp(), adopted=True)
     unsent, read = never_sent(s, rb.get("ask"), "rollback", now) if phase == "rolling-back" else (False, None)
     if unsent == "late":
         why = f"the rollback's update has no outcome: {LATE}"
@@ -1707,13 +1722,18 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
     if failed:
         broken(p, cand, base_sha, f"health on the baseline ({step_words(*failed)})", health=words)
         raise Refused(f"health on the baseline failed at {failed[0]}: {failed[1]}", outcome="broken", lines=words)
+    # a channel's words name the merged tasks, never a commit (channel.rolled_back_words)
+    titles = {"from": channel.title(s, cand), "back": channel.title(s, base_sha)} if s.channel else None
     with state.locked(p) as st:
         step = (st.get("install") or {}).get("failed") or "health"
-        st["rollback"] = dict(st.get("rollback") or {}, health=words, **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}))
+        st["rollback"] = dict(st.get("rollback") or {}, health=words, **({"titles": titles} if titles else {}),
+                              **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}))
         state.quarantine(st, cand, step)
         state.set_phase(st, "rolled-back")
     return {"outcome": "rolled-back", "baseline": base_sha, "quarantined": cand, "lines": words,
-            **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}), "report": report(ins, base, step)}
+            **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}),
+            "report": (channel.rolled_back_words(s.channel, titles, step) + " It is quarantined." if s.channel
+                       else report(ins, base, step))}
 
 
 def stand_down(p, run_key, folder, live=True, hostname=None, sleep=time.sleep):

@@ -201,7 +201,8 @@ def round_record(st, r):
             if held_by else None,
             "candidate": st.get("candidate"), "baseline": st.get("baseline"),
             "quarantined": (st.get("quarantine") or [{}])[-1] if st.get("phase") == "rolled-back" else None,
-            "first": bool((st.get("rollback") or {}).get("first"))}      # the channel's first install: nothing to go back to
+            "first": bool((st.get("rollback") or {}).get("first")),     # the channel's first install: nothing to go back to
+            "titles": (st.get("rollback") or {}).get("titles") if st.get("phase") == "rolled-back" else None}
 
 
 # --- CI on main after an install of ours ---

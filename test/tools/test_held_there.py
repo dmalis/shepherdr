@@ -253,7 +253,9 @@ class Seams(unittest.TestCase):
         start = '"--name", SCHEDULER, "--cwd", HOME,'
         self.assertIn(start, inspect.getsource(scheduler.ensure_scheduler))
         self.assertIn(start, inspect.getsource(held_there.ensure_runner))
-        self.assertIn('"--", sys.executable, ENTRY, "scheduler"', inspect.getsource(scheduler.ensure_scheduler))
+        # both on LIVE_ENTRY: a channel's release through current, Stable's own ENTRY (dmalis/shepherdr#848)
+        self.assertIn('"--", sys.executable, LIVE_ENTRY, "scheduler"', inspect.getsource(scheduler.ensure_scheduler))
+        self.assertIn('"--", sys.executable, LIVE_ENTRY, "scheduler"', inspect.getsource(held_there.ensure_runner))
         self.assertIn("while True:", inspect.getsource(__import__("shepherdr_task.automations", fromlist=["x"]).cmd_scheduler))
 
 

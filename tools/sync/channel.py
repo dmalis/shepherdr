@@ -14,8 +14,14 @@ here, each piece called from the one place in install.py that does Stable's:
 - **Health:** the runner's outcome, `current` naming the candidate's release marked healthy (the installer's own
   activation: its service answered as the channel on its port), and the channel's `shepherdr doctor`.
 - **Rollback:** the installer already points `current` back at the last healthy release when activation fails; the
-  step checks out the baseline and asks again, which re-points a release already whole. A first install has no
-  baseline: rollback quarantines the candidate and leaves the channel as its installer left it."""
+  step checks out the baseline and asks again, which re-points a release already whole. With no baseline recorded,
+  it reads the channel's own record again first (healthy_now): the run's installer may have finished an earlier
+  release itself, which is then the baseline. Only when no release was ever healthy is there nothing to go back to:
+  rollback quarantines the candidate and leaves the channel as its installer left it.
+- **The record:** the channel's `installed.json` is the one record of what it runs. A stored first (empty) baseline
+  meeting a healthy release its own installer marked takes that release (adopted, and said); a stored baseline that
+  differs otherwise still holds as installed by hand.
+- **The words:** the merged tasks' titles, never a commit ("Insiders still runs: <title>")."""
 import os
 import shutil
 import sys
@@ -85,6 +91,34 @@ def read_baseline(s):
     sha = sha.strip() if ok else None
     return {"sha": sha, "release": rid, "version": version_at(s.folder, sha) if sha else None,
             "channel": s.p.channel, "at": rec.get("at")}
+
+
+def own_healthy(s, seen):
+    """Whether a baseline read_baseline saw is a healthy release the channel's own installer recorded: its record
+    names the channel's checkout as its source, and its commit is found there. Such a release is what the channel
+    runs, whatever the pipeline recorded before (a first install's empty baseline, or a run whose installer finished
+    an earlier release itself: channel_install.recover)."""
+    from .install import record, same_path
+    return bool(seen.get("sha")) and same_path((record(s) or {}).get("source"), s.folder)
+
+
+def healthy_now(s, cand):
+    """Insiders' own record read again at rollback: the healthy release it names (read_baseline's), when its own
+    installer marked one that isn't the candidate; else None (no release was ever healthy: nothing to go back to)."""
+    seen = read_baseline(s)
+    return seen if own_healthy(s, seen) and seen["sha"] != cand else None
+
+
+def title(s, sha):
+    """A commit's merged task title (its subject without the pull request's number), for the person's words; None
+    when the channel's checkout doesn't have it."""
+    from .merged import subject
+    return subject(s.folder, sha) if sha and os.path.isdir(s.folder) else None
+
+
+def adopted_words(s, seen):
+    return (f"{s.p.channel.capitalize()}'s own record names a healthy release its installer marked: "
+            f"{title(s, seen.get('sha')) or 'its last healthy release'}. Taken as the baseline.")
 
 
 def before_checks(s, st, repo, sha, run_key, folder, env_=None, ours=False):
@@ -219,19 +253,35 @@ def version(s, sha):
     return version_at(s.folder, sha)
 
 
-def first_rollback(p, cand, ins):
-    """A first install that failed: nothing to go back to. The candidate is quarantined; the channel stays as its
-    installer left it (no `current`, or one never marked healthy, which nothing promotes)."""
+def first_rollback(p, s, cand, ins):
+    """A failed install with no release ever healthy (healthy_now found none): nothing to go back to. The candidate is
+    quarantined; the channel stays as its installer left it (no `current`, or one never marked healthy, which nothing
+    promotes)."""
+    titles = {"from": title(s, cand)}
     with state.locked(p) as st:
         step = (st.get("install") or {}).get("failed") or "health"
         state.quarantine(st, cand, step)
-        st["rollback"] = {"sha": None, "from": cand, "at": state.stamp(), "first": True}
+        st["rollback"] = {"sha": None, "from": cand, "at": state.stamp(), "first": True, "titles": titles}
         state.set_phase(st, "rolling-back")      # the phases' one way to rolled-back
         state.set_phase(st, "rolled-back")
     return {"outcome": "rolled-back", "baseline": None, "quarantined": cand, "lines": [],
-            "report": first_failed_words(p.channel, cand, step) + " It is quarantined; the next merge installs again."}
+            "report": first_failed_words(p.channel, titles, step) + " It is quarantined; the next merge installs again."}
 
 
-def first_failed_words(channel_, sha, step):
-    """What a failed first install says, here and in the run's completion words (gate.rolled_back_words)."""
-    return f"The first {channel_.capitalize()} install of {str(sha or '')[:12]} failed at {step}: there was nothing to go back to."
+MERGED = "the latest merged work"           # a title the checkout can't say
+LAST_HEALTHY = "its last healthy release"
+
+
+def first_failed_words(channel_, titles, step):
+    """What a failed install with nothing to go back to says, here and in the run's completion words
+    (gate.rolled_back_words): the merged task's title, never a commit."""
+    return (f"The first {channel_.capitalize()} install of {(titles or {}).get('from') or MERGED} failed at {step}: "
+            "there was nothing to go back to.")
+
+
+def rolled_back_words(channel_, titles, step):
+    """What a channel's rollback to its last healthy release says: the merged tasks' titles, and what the person
+    still has ("Insiders still runs: <title>"), never a commit."""
+    titles = titles or {}
+    return (f"Rolled back: the install of {titles.get('from') or MERGED} failed at {step}. "
+            f"{channel_.capitalize()} still runs: {titles.get('back') or LAST_HEALTHY}.")
