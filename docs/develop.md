@@ -153,7 +153,8 @@ row 1, keeps the baseline). Test fixtures only; nothing in the product reads the
   `test/timing_bridge.ts`. `cd test && python3 -m unittest test_timing` checks them; `bunx tsc` type-checks the
   TypeScript ones.
 - What it leaves out: the person's own shell start (the rig sets `SHELL=/bin/sh`), a real agent's thinking time,
-  and other machines: a figure from the dev VM is not the serving machine's.
+  and other machines: a figure from one machine is not another's, and the bridge's rule decides on the machine that
+  serves the web app.
 
 ## Checks
 

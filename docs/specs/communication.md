@@ -1915,8 +1915,8 @@ P and slices 1 to 15.
 Row 1's before numbers, which later rows compare against. Rerun them with `python3 test/timing.py flows` and
 `python3 test/timing.py bridge` (docs/develop.md, "The timing harness").
 
-**How they were taken.** The figures were measured on 2 December 2026, at night, on the dev VM (Linux, 32 cores),
-not on the serving machine. The 1-minute load average stayed between 1.0 and 3.6. The settings and review flows are
+**How they were taken.** The figures were measured on 2 December 2026, at night, on the machine that serves the web
+app (Linux, 32 cores), on throwaway cores and services; the live one was not touched. The 1-minute load average stayed between 1.0 and 3.6. The settings and review flows are
 from a rerun the same morning (load 1.0 to 2.4), after their turns were counted once each and the review's screen
 figure was renamed.
 - **The setup:** one throwaway herdr-core and one throwaway service from this checkout. The built web app runs in a
@@ -2008,23 +2008,24 @@ with it loaded:
   turns from herdr-core's notices to the Assistant or the worker: a prompt shown, a reviewer exited. A review round
   costs 5.6 turns in all, and a failing check 4.9. Row 8's token rules count these.
 
-**The bridge, on the dev VM: 243 ms p95. Its verdict is pending.**
-- **The rule decides only on the serving machine, so this is not proven here.** This run is on the dev VM, and a
-  branch's fixtures stay off the serving machine. The verdict is owed to row 11: it comes from Shepherdr Insiders
-  once that is live.
+**The bridge: 237 ms p95 on the serving machine. Decided: the bridge stays.**
+- **The rule's verdict:** within 250 ms p95 on the machine that serves the web app, so the bridge stays and Python
+  stays the one writer and reader. Measured there on a throwaway service, 1-minute load 1.2 to 2.2 on 32 cores.
+  An earlier run the same night gave 243 ms (its load not recorded). Row 11 measures the real flow again under the
+  same rule.
 - **What was timed:** a fresh `shepherdr-task` process, with its package as installed, read the changed rows from a
-  scratch store of a real day's size. The whole path from commit to render took 231 ms at p50 and 243 ms at p95 (40
-  runs). That is 7 ms inside 250 on this machine. A slower serving machine would go over.
-  - **Starting Python and importing `shepherdr_task`** took 221 / 230 ms of that. This includes the modules its entry
+  scratch store of a real day's size. The whole path from commit to render took 229 ms at p50 and 237 ms at p95 (40
+  runs): 13 ms inside 250. A slower machine, or a heavier load, would go over.
+  - **Starting Python and importing `shepherdr_task`** took 218 / 227 ms of that. This includes the modules its entry
     point loads first, but not their checks of the person's data. The installed copy keeps no bytecode of its own
     package (`sys.dont_write_bytecode`): 26 of its 145 modules had any here. So each start compiles the rest.
   - **The wake, the patch and the render** took about 17 ms.
 - **Other ways, for comparison:**
-  - the same process with its package's bytecode made first: 66 / 74 ms;
-  - a lean Python reader with sqlite3 alone: 33 / 41 ms;
-  - the direct read with `bun:sqlite`: 10 / 17 ms.
+  - the same process with its package's bytecode made first: 74 / 85 ms;
+  - a lean Python reader with sqlite3 alone: 36 / 45 ms;
+  - the direct read with `bun:sqlite`: 10 / 18 ms.
 
-  Making the bytecode at install would give the bridge about 175 ms of room.
+  Making the bytecode at install would give the bridge about 165 ms of room.
 - **An earlier run is corrected here.** It made Python compile its standard library too, and put the bridge at
   380 ms.
 
@@ -2038,8 +2039,8 @@ with it loaded:
   Layer 1 stays open until they have them.
 - **A usage limit over, then resumed:** this needs a real agent's limit. rebuild.md takes it on layer 6's proof day
   (U7).
-- **The serving machine, the person's shell start, a real agent's thinking time and other machines:** the rig runs
-  stand-ins on one VM. Row 12 times links.
+- **The person's shell start, a real agent's thinking time and other machines:** the rig runs stand-ins on one
+  machine. Row 12 times links.
 
 ### What each task builds
 

@@ -103,9 +103,10 @@ def bridge(way, runs=40, tasks=100):
 
 def bridge_report(runs=40):
     """Each way's steps and its whole path, and the rule's verdict on the bridge's. -> a dict for the report."""
-    out = {}
+    out, loads = {}, [os.getloadavg()[0]]
     for way in WAYS:
         rs = bridge(way, runs)
+        loads.append(os.getloadavg()[0])
         out[way] = {
             "commit to wake": summary([r["woken"] - r["committed"] for r in rs]),
             "wake to read": summary([r["read"] - r["woken"] for r in rs]),
@@ -115,6 +116,7 @@ def bridge_report(runs=40):
             "samples": rs,
         }
     out["machine"] = os.uname().machine
+    out["load"] = {"min": round(min(loads), 1), "max": round(max(loads), 1)}   # 1-minute, before and after each way
     out["on this machine"] = bridge_verdict(out["bridge"]["commit to render"]["p95"])
     return out
 
@@ -127,7 +129,8 @@ def print_bridge(rep):
             if step != "samples":
                 print(f"    {step:22} {s['p50']:>8} {s['p95']:>8} {s['max']:>8}   n={s['n']}")
     print(f"The rule on this machine's numbers (p95 within {BRIDGE_LIMIT_MS} ms or not): {rep['on this machine']}. "
-          "It decides only when run on the machine that serves the web app.")
+          f"It decides only when run on the machine that serves the web app. Load {rep['load']['min']} to "
+          f"{rep['load']['max']} on {os.cpu_count()} cores.")
 
 
 # ---- the flows ------------------------------------------------------------------------------------------------------
