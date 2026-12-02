@@ -499,6 +499,10 @@ class StoreFixtures(unittest.TestCase):
         self.assertEqual((got["tasks"][0]["id"], got["tasks"][0]["state"]), (1, "todo"))
         self.assertEqual(got["next"], 52)
         self.assertEqual({t["state"] for t in got["tasks"][1:]}, {"done"})
+        for t in got["tasks"][1:]:          # settled, with a history of their own: nothing for the scheduler to end or tidy
+            self.assertTrue(t["ended_at"] > t["done_at"] > t["created"])
+            self.assertNotIn("worktree", t)
+            self.assertNotIn("agents", t)
         self.assertEqual([t["id"] for t in got["tasks"]], list(range(1, 52)))
         self.assertTrue(190_000 < size < 210_000, size)      # about what was asked
         self.assertEqual(os.path.getsize(path), size)
@@ -509,8 +513,19 @@ class StoreFixtures(unittest.TestCase):
         self.assertEqual(timing_tasks.summary([]), {"n": 0, "no sample": True})
         self.assertEqual(timing_tasks.summary([None]), {"n": 0, "no sample": True})
         with mock.patch("os.getloadavg", return_value=(2.5, 0, 0)):
-            vals, failed, loads = timing_tasks.timed_each(3, mock.Mock(side_effect=[5.0, RuntimeError("no"), 7.0]))
+            vals, failed, loads, tries = timing_tasks.timed_each(3, mock.Mock(side_effect=[5.0, RuntimeError("no"), 7.0]))
         self.assertEqual((vals, failed, loads), ([5.0, 7.0], 1, [2.5, 2.5]))
+        self.assertEqual(tries, [[5.0, "ok", 2.5], [None, "RuntimeError: no", 2.5], [7.0, "ok", 2.5]])   # each attempt
+
+    @unittest.skipUnless(shutil.which("bun"), "bun reads the service's own reader out of core/tasklists.js")
+    def test_the_service_reads_a_list_in_a_marker_when_nothing_changed(self):
+        home = timing_tasks.Home()
+        self.addCleanup(home.close)
+        home.make(30, 150_000)
+        got = timing_tasks.transfer(home)
+        self.assertGreater(got["first read"], 100_000)             # the whole list, once
+        self.assertLess(got["nothing changed"], 1000)               # a marker
+        self.assertLess(got["one task changed"], 20_000)            # the changed task, the rest by their hashes
 
     def test_every_run_keeps_its_figure_and_the_load_it_ended_in(self):
         got = timing_tasks.summary([10.0, 30.0], [1.5, 9.0])
@@ -531,40 +546,43 @@ class StoreFixtures(unittest.TestCase):
 
 
 class StoreWatching(unittest.TestCase):
-    def test_a_list_opened_and_one_moved_into_place_are_a_read_and_a_save_never_a_lock_or_a_copy(self):
+    def _watch(self):
         import timing_flows as tf
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         watch = tf.StoreWatch(d)
         self.addCleanup(setattr, watch, "stop", True)
+        return tf, d, watch
+
+    def _write(self, d, name, data):
+        tmp = os.path.join(d, name + ".1.tmp")
+        with open(tmp, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, os.path.join(d, name))
+
+    def test_a_task_list_opened_and_one_moved_into_place_are_a_read_and_a_save_never_a_lock_or_a_copy(self):
+        tf, d, watch = self._watch()
         a = tf.now()
-        with open(os.path.join(d, "list.json"), "w") as f:      # made: an open, no save
-            f.write("{}")
+        self._write(d, "list.json", {"folder": d, "tasks": []})     # made: a save
         with open(os.path.join(d, ".list.json.lock"), "a"):
             pass
-        with open(os.path.join(d, "list.json.9.tmp"), "w") as f:
-            f.write("{}")
-        os.replace(os.path.join(d, "list.json.9.tmp"), os.path.join(d, "list.json"))
         with open(os.path.join(d, "list.json")) as f:
-            f.read()
+            size = len(f.read())
         time.sleep(0.6)
-        self.assertEqual(watch.between(a, tf.now() + 1), {"reads": 2, "read bytes": 4, "saves": 1})
+        self.assertEqual(watch.between(a, tf.now() + 1), {"reads": 1, "read bytes": size, "saves": 1})
 
-    def test_the_schedulers_own_files_are_not_a_task_list(self):
-        import timing_flows as tf
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d, True)
-        watch = tf.StoreWatch(d)
-        self.addCleanup(setattr, watch, "stop", True)
+    def test_the_store_says_what_a_task_list_is_so_a_dotted_list_counts_and_a_dotted_helper_file_does_not(self):
+        tf, d, watch = self._watch()
         a = tf.now()
-        for name in (".seen.json", ".scheduler.json"):
-            with open(os.path.join(d, name + ".1.tmp"), "w") as f:
-                f.write("{}")
-            os.replace(os.path.join(d, name + ".1.tmp"), os.path.join(d, name))
-            with open(os.path.join(d, name)) as f:
+        self._write(d, ".config-x.json", {"folder": d, "tasks": []})     # a real list: its slug starts with a dot
+        self._write(d, ".seen.json", {"_heard": {}})                     # the scheduler's own file
+        self._write(d, ".scheduler.json", {"pid": 1})
+        for n in (".config-x.json", ".seen.json", ".scheduler.json"):
+            with open(os.path.join(d, n)) as f:
                 f.read()
         time.sleep(0.6)
-        self.assertEqual(watch.between(a, tf.now() + 1), {"reads": 0, "read bytes": 0, "saves": 0})
+        got = watch.between(a, tf.now() + 1)
+        self.assertEqual((got["reads"], got["saves"]), (1, 1))
 
 
 class NewFlows(unittest.TestCase):
@@ -588,12 +606,16 @@ class NewFlows(unittest.TestCase):
         self.assertEqual(f["round 3 prompt chars"], {"n": 0, "no sample": True})      # never attempted
         self.assertEqual(f["round 2 received"]["never"], 1)
 
-    def test_an_install_that_got_no_task_to_done_stays_a_sample_with_what_it_measured(self):
+    def test_an_install_whose_commit_fails_keeps_every_stage_it_got_through(self):
         import timing_flows as tf
+
+        class FakePage:
+            def wait(self, test, after, timeout=0):
+                return tf.now()
 
         class FakeRig:
             def __init__(self, tree=None):
-                pass
+                self.page, self.workers = FakePage(), {}
 
             def __enter__(self):
                 return self
@@ -607,28 +629,42 @@ class NewFlows(unittest.TestCase):
             def log(self):
                 return ""
 
-        def broken(rig, n):
+            def add(self, title):
+                return "TIMI-1"
+
+            def start(self, ref):
+                self.workers[ref] = "t9"
+                return tf.now(), {"at": tf.now()}
+
+            def settle(self, *a):
+                return {"after": 0, "about": [], "terms": ["t9"], "to": [], "quiet": 0}
+
+        def no_commit(rig, w, n):
             raise RuntimeError("commit: nothing to commit")
 
         done = subprocess.CompletedProcess([], 0, "", "")
         with mock.patch.object(tf.subprocess, "run", return_value=done), mock.patch.object(tf, "Rig", FakeRig), \
-                mock.patch.object(tf, "complete", broken), mock.patch.object(tf, "SETTLE_S", 0):
+                mock.patch.object(tf, "commit_in", no_commit), mock.patch.object(tf, "SETTLE_S", 0):
             samples, failed = tf.fresh_install(1, lambda *_: None)
-        self.assertEqual(len(samples), 1)
-        self.assertEqual(len(failed), 1)
+        self.assertEqual((len(samples), len(failed)), (1, 1))
         self.assertIn("commit: nothing to commit", failed[0])
-        self.assertIsNotNone(samples[0]["install"])
-        self.assertIsNotNone(samples[0]["service up"])
-        self.assertFalse(samples[0]["reached done"])
+        got = samples[0]
+        for stage in ("install", "service up", "added on the socket", "worker received"):
+            self.assertIsNotNone(got[stage], stage)             # what it measured before the commit stays
+        self.assertIsNotNone(got["turns"])                        # and so do the turns it cost
+        self.assertIsNone(got["ready command"])
+        self.assertFalse(got["reached done"])
         f = timing.figures(samples, failed, 150_000, None, tf.FRESH)
         self.assertEqual(f["reached done"], {"yes": 0, "of": 1})
         self.assertEqual(f["total"]["never"], 1)        # the figure it never reached counts as the slowest
+        self.assertEqual(f["install"]["never"], 0)
 
     def test_an_idle_hour_has_the_lists_read_and_the_load_beside_the_programs(self):
         idle = {"seconds": 60, "bytes": 0, "turns": 0, "programs": {}, "from": {},
-                "store": {"reads": 4, "read bytes": 400, "saves": 1}, "load": [3.0, 5.5]}
+                "store": {"reads": 4, "read bytes": 400, "saves": 1}, "service list reads": 2, "load": [3.0, 5.5]}
         got = timing.per_hour(idle)
         self.assertEqual(got["store"], {"reads": 240, "read bytes": 24_000, "saves": 60})
+        self.assertEqual(got["service list reads"], 120)
         self.assertEqual(got["load"], [3.0, 5.5])
 
 

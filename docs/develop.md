@@ -146,8 +146,9 @@ row 1, keeps the baseline). Test fixtures only; nothing in the product reads the
   started per hour, the page's bytes per hour and agent turns, with the page open and with none, then with one task at
   work, each with what started it, the page's messages by type, the task lists read and saved and the bytes the reads
   opened (the kernel's count, inotify, task lists only: a read the service makes in its own process shows only there)
-  and the load at its start and end. "Bytes" is the one page's socket traffic, so none with no page; the lists' own
-  traffic is the read bytes. Then, unless `--no-big`, the same with a 220-task, 1 MB task list loaded. About 75 minutes
+  and the load at its start and end. "Bytes" is the one page's socket traffic, so none with no page; the read bytes are
+  what the opens could read, and what a machine's list read puts on the wire is the `store` report's transfer figures,
+  with the service's own list reads (programs) counted here beside it. Then, unless `--no-big`, the same with a 220-task, 1 MB task list loaded. About 75 minutes
   for 10 runs. Each sample keeps the machine's 1-minute load
   average: run it when the machine is quiet (other agents at rest), or a busy machine's spread reads as Shepherdr's.
 - `python3 test/timing.py fresh [--runs N] [--json FILE]`: a fresh install (`install.sh --root <scratch> --yes
@@ -163,8 +164,9 @@ row 1, keeps the baseline). Test fixtures only; nothing in the product reads the
   save and a read while a second writer saves back to back (the worst case, which no scheduler is), with the share of time
   the list's lock was held by that writer alone. Then, on a throwaway service, the real scheduler beside each list with
   three tasks at work (it skips a list with none): the lock's held share over 45 s with nothing else running, the
-  lists read and saved and the programs started in that time, and `show` and `edit` of an active task as it runs. Every
-  run's figure is kept in the JSON with the load it ended in. The Storage choice (rebuild.md) waits on these.
+  lists read and saved and the programs started in that time, and `show` and `edit` of an active task as it runs. Also what
+  the service's own list read (core/tasklists.js's program) puts on the wire for a first read, a read when nothing changed
+  and one when a task changed. Every attempt is kept in the JSON, failures too, with its outcome and the load it ended in. The Storage choice (rebuild.md) waits on these.
 - `python3 test/timing.py thin [--runs N] [--json FILE]`: a command's start through a thin client (one line over a
   Unix socket to a stand-in owner: Python with the standard library only, and a Bun script) beside `shepherdr-task`'s
   `where`, `show` and `list` today, and the interpreters' own floors.

@@ -2041,19 +2041,22 @@ with it loaded:
 **Layer 1's last part** (#827; taken on 2 December 2026 afterwards, on the same machine and kind of rig, the load
 beside each run): rerun with `python3 test/timing.py fresh`, `store`, `thin` and `flows` (docs/develop.md, "The timing
 harness"). Each figure is p50 / p95 in ms unless it says otherwise.
-- **A fresh install's first task to done** (5 runs, each on a fresh `install.sh --root <scratch> --yes --no-hooks`;
-  load 6.8 to 8.5; every attempted install is a sample, and **5 of 5 reached done**):
-  - the install itself: 417 / 3 051 (the first run's install was 3.05 s, the other four 398 to 460);
-  - the service up from that folder, with its web app, its Assistant told its settings: 2 797 / 2 876 (the rig's own
+- **A fresh install's first task to done** (3 runs, each on a fresh `install.sh --root <scratch> --yes --no-hooks`;
+  load 11.9 to 16; every attempted install is a sample, and **3 of 3 reached done**; an earlier 5-run set, load 6.8 to
+  8.5, gave the same within 6 %):
+  - the install itself: 488 / 3 729 (the first run's install took 3.7 s, the other two about 0.4 s);
+  - the service up from that folder, with its web app, its Assistant told its settings: 2 816 / 2 818 (the rig's own
     start);
-  - the task added, on the page's socket: 401 / 431;
-  - started, the worker has its brief: 356 / 396;
-  - the worker's `ready` returns, with the pull request open: 575 / 607;
-  - checks pass and it merges, done on the socket, from `ready`'s end: 10 040 / 10 240;
-  - the whole way, add to done: 11 455 / 11 624. One agent turn per run, the worker's brief: `ready` and the merge cost
+  - the task added, on the page's socket: 434 / 453;
+  - started, the worker has its brief: 406 / 472;
+  - the worker's `ready` returns, with the pull request open: 619 / 716;
+  - checks pass and it merges, done on the socket, from `ready`'s end: 10 184 / 10 235;
+  - the whole way, add to done: 11 686 / 11 756. One agent turn per run, the worker's brief: `ready` and the merge cost
     none.
   - The done-wait was about 10.0 s in every run here and 5.1 and 10.2 s in two runs on a checkout: a wait with a step of
     its own, not a spread. Which poll it is was not traced.
+  - A run that fails keeps what it measured (its install, its service, each step it got through, its turns); the steps
+    after it read as the slowest, and "reached done" counts how many got there.
 - **"Service answers after restart"** is the restart flow above, run again (4 runs, the rest of a run that was stopped
   to save time, so a spread and no p95; load 7.1 to 10.6): the app is live again at 507 to 515, `/api/state` answers at 85
   to 93, and the install's check passes at 2 002 to 2 043. The earlier table stands.
@@ -2078,45 +2081,52 @@ harness"). Each figure is p50 / p95 in ms unless it says otherwise.
   358, 309 / 351 and 299 / 308 in rounds 1, 2 and 3; the worker's `reviewed` has the verdict 944 / 965, 920 / 922 and
   915 / 921 after the reviewer ends its turn. **The prompt's size per round:** 3 021, 3 538 and 3 698 characters (the
   same each run): it grows by 517 and then 160. **Agent turns: 16 per run** for the three rounds and the task's start.
-- **The task store**, in a throwaway home, no core, load 17 to 21 (the machine was busy; each run keeps its figure
-  and the load it ended in, in the JSON). The list is made as a busy project's: 220 tasks and 972 KB, and 634 tasks
-  and 8.5 MB (#820's largest real list), the tasks a project's own record and its done ones after them; a long prompt
-  and many small records on each, so the parse is a list's, not one long string's. The file is dropped from the page
-  cache (`posix_fadvise`) and read, 10 runs each; p50 / p95 in ms:
+- **The task store**, in a throwaway home, no core, load 7 to 8 (a quieter machine than the first try's 14 to 21; every
+  run's figure is kept in the JSON, failures too, with the load it ended in). The list is made as a busy project's: 220
+  tasks and 974 KB, and 634 tasks and 8.5 MB (#820's largest real list): the task it has, and Done rows after it that
+  are settled (finished long ago, their agents ended, no worktree, so the scheduler has nothing to end or tidy in them), a long prompt and many small
+  records on each, so the parse is a list's, not one long string's. The file is dropped from the page cache
+  (`posix_fadvise`) and read, 10 runs each; p50 / p95 in ms:
 
   | | 1 MB list | Largest real list |
   |---|---|---|
-  | Read, cold, in the store's own code | 3.1 / 4.9 | 26.7 / 31.5 |
-  | Read, warm | 1.8 / 2.0 | 23.0 / 33.0 |
-  | `show`, cold, through the command | 344 / 446 | 529 / 638 |
-  | `show`, warm | 408 / 451 | 479 / 536 |
-  | `list --json`, warm (its output) | 327 / 387 (1.08 MB) | 397 / 469 (8.98 MB) |
-  | One-task save, in the store's code (the whole file rewritten) | 9.6 / 14.5 | 61.5 / 67.9 |
-  | One-task save, `edit` | 325 / 367 | 344 / 392 |
-  | `edit`, while another writer saves back to back | 352 / 383 | 356 / 379 |
-  | `show`, while it does | 368 / 537 | 406 / 550 |
-  | The lock held by that back-to-back writer alone, of the time (33 and 32 saves, none refused) | 7 % | 28 % |
-  | **With the real scheduler and 3 tasks at work** (45 s, nothing else running): lock held | 1.1 % | 5.1 % |
-  | Task lists read, in the 45 s | 96 (94 MB) | 104 (887 MB) |
-  | Task lists saved, in the 45 s | 1 | 2 |
-  | Programs started, in the 45 s | 14 | 23 |
-  | `show` of an active task, with the scheduler running | 268 / 302 | 630 / 899 |
-  | `edit` of an active task, with the scheduler running | 252 / 351 | 509 / 580 |
+  | Read, cold, in the store's own code | 1.8 / 3.1 | 17.9 / 19.5 |
+  | Read, warm | 1.4 / 1.5 | 15.0 / 15.9 |
+  | `show`, cold, through the command | 228 / 238 | 387 / 399 |
+  | `show`, warm | 237 / 268 | 381 / 392 |
+  | `list --json`, warm (its output) | 219 / 227 (1.08 MB) | 351 / 356 (8.99 MB) |
+  | One-task save, in the store's code (the whole file rewritten) | 7.6 / 8.2 | 58.5 / 61.3 |
+  | One-task save, `edit` | 220 / 237 | 337 / 346 |
+  | `edit`, while another writer saves back to back | 234 / 246 | 344 / 395 |
+  | `show`, while it does | 239 / 264 | 395 / 436 |
+  | The lock held by that back-to-back writer alone, of the time (39 and 33 saves, none refused) | 6.9 % | 27.6 % |
+  | **With the real scheduler and 3 tasks at work** (45 s, nothing else running): lock held, by the scheduler and the service together | 0.5 % | 1.5 % |
+  | The three tasks, after the window | all running | all running |
+  | Task lists read in the 45 s, by the whole rig (the scheduler and the service) | 81 (79 MB) | 81 (692 MB) |
+  | Task lists saved, in the 45 s | 0 | 0 |
+  | Programs started, in the 45 s | 21 | 23 |
+  | `show` of an active task, with the scheduler running | 262 / 296 | 461 / 490 |
+  | `edit` of an active task, with the scheduler running | 223 / 230 | 365 / 371 |
+  | **The service's own list read** (core/tasklists.js's program, run on the list): bytes on the wire, the first read | 978 KB | 4.2 MB (its 4 MiB budget) |
+  | The same, when nothing changed | 106 bytes | 107 bytes |
+  | The same, when one task changed | 5.2 KB | 13.9 KB |
 
   - **The Python start is most of every command at 1 MB:** `shepherdr-task where` takes 214 / 224 on a quiet machine. The
-    store's own work is 2 ms to read a 1 MB list and 23 ms for 8.5 MB, and 10 and 62 ms to save one task, since a save
-    rewrites the whole file: it grows with the list. At 8.5 MB the command is 480 to 630 ms with the scheduler
+    store's own work is 1.4 ms to read a 1 MB list and 15 ms for 8.5 MB, and 8 and 59 ms to save one task, since a save
+    rewrites the whole file: it grows with the list. At 8.5 MB the command is 340 to 460 ms with the scheduler
     running.
-  - **The real scheduler reads the big list about twice a second** while tasks are at work: 104 reads of the 8.5 MB
-    list in 45 s is 887 MB, about 20 MB a second, and 887 MB read is what a list this size costs a machine with three
-    tasks at work, before anyone asks it anything. It saves it once or twice in that time, and holds its lock 1 to 5 %
-    of the time. It starts 14 to 23 programs in 45 s.
-  - **A cold read costs little here:** about 1 and 4 ms more than warm. The disk is fast; a slow disk, or a file out of
+  - **The real scheduler reads the list about twice a second** while tasks are at work: 81 reads in 45 s of either
+    list, which is 692 MB for the largest, and saves it none in that time (nothing changed). That is the whole rig's
+    count (the scheduler and the service; the reader is not told apart), so the lock's 0.5 and 1.5 % held are theirs
+    together. The count is what a list this size costs a machine with three tasks at work, before anyone asks it
+    anything. With the first try's fixture (Done rows copied from a running task, which the scheduler looked at one by one) the
+    scheduler read 96 to 104 times and held the lock 1 to 5 %: that fixture was wrong and is replaced.
+  - **A cold read costs little here:** about 0.4 and 3 ms more than warm. The disk is fast; a slow disk, or a file out of
     memory for hours, shows more. The Storage choice is not made by a cold read on this machine.
   - **Contention:** a second writer saving back to back (the worst case, which no scheduler is) holds the lock 7 % of
-    the time on the 1 MB list and 28 % on the largest. No `edit` or `show` was refused (`Busy`); `show`'s p95 grows
-    (537 against 451 at 1 MB), since readers take no lock and read the file whole after its replacement.
-  - **The 0.9 s `list` of the largest real list was not reproduced:** a fixture's `list --json` takes 397 ms there,
+    the time on the 1 MB list and 28 % on the largest. No `edit` or `show` was refused (`Busy`); the commands' medians
+    moved by 15 ms at most (readers take no lock and read the file whole after its replacement).
+  - **The 0.9 s `list` of the largest real list was not reproduced:** a fixture's `list --json` takes 351 ms there,
     and the real list's records are what the fixture does not have.
 - **A thin client's start** (30 runs, load 10 to 13; a stand-in owner answering one line on a Unix socket at once, so
   the owner's own work is not in it):
@@ -2136,29 +2146,39 @@ harness"). Each figure is p50 / p95 in ms unless it says otherwise.
   A thin client starts in about 7 ms, 30 times faster than today's 214 ms: far inside "well under 0.2 s". The
   figures leave out what the owner takes to answer. A Bun-compiled client was not measured (rebuild.md turns it
   down until it beats this).
-- **Idle, with the lists counted** (the kernel's count of task list files opened and saved, which `/proc` never sees; the
-  scheduler's own files are not counted). Taken on rigs of their own that no flow has used, 45 s of each case, so the
-  tasks at work are the ones named. The machine was busy (load 10 to 22), which changes the programs started, not the
-  lists. Per hour:
+- **Idle, with the lists counted** (the kernel's count of task list files opened and saved, which `/proc` never sees; a file
+  counts only when the store's own rule, `is_task_list`, says it is a task list, so the scheduler's own files do not).
+  Taken on rigs of their own that no flow has used, 45 s of each case, so the tasks at work are the ones named; the
+  machine's load was 9 to 38 (other agents), which changes the programs started, not the lists. Per hour:
 
   | Per hour | No tasks, page open | No tasks, no page | One task at work, page open |
   |---|---|---|---|
-  | Programs started | 880 | 1 440 | 1 520 |
+  | Programs started | 1 200 | 1 760 | 2 320 |
   | The one page's socket bytes | 55 KB (720 patches) | 0 | 165 KB (880 patches) |
   | Agent turns | 0 | 0 | 0 |
-  | Task lists read | 0 | 0 | 7 040 (11.4 MB) |
+  | Task lists read (kernel), and the bytes those opens could read | 0 | 0 | 7 200 (11.6 MB) |
   | Task lists saved | 0 | 0 | 400 |
-  | **The 1 MB list, with no task at work:** lists read | 4 800 (4.7 GB) | 3 520 (3.4 GB) | |
-  | **The 1 MB list, one task at work:** lists read, saved | | | 10 640 (3.5 GB), 400 |
+  | The service's own list reads (programs started) | 800 | 1 040 | 1 440 |
+  | **With the 1 MB list in the store:** lists read (bytes opened); saved | 3 600 (3.5 GB); 0 | 3 600 (3.5 GB); 0 | 10 240 (3.5 GB); 320 |
+  | The service's own list reads, with the 1 MB list | 1 120 | 960 | 1 120 |
 
-  - **With nothing at work and no tasks, nothing reads or saves a list.** One task at work makes the scheduler and the
-    service read the small list about twice a second and save it about every 9 s.
-  - **A big list is read even with no task at work:** 3 500 to 4 800 times an hour (about once a second) with the 1 MB
-    list in the store, 3.4 to 4.7 GB an hour, and none saved. Something opens every list about once a second. Which reader it is was not traced here (`hc serve`'s listing, the service's
-    poll, or the scheduler's `store_files`, which parses every list to find which are task lists).
-  - "The one page's socket bytes" is that page's traffic only, so none with no page. The lists' own traffic, per
-    machine, is the read bytes in the table; the traffic of the machine's own programs (`hc exec`, git, gh) is not
-    counted.
+  - **With nothing at work and no tasks, nothing reads or saves a list.** One task at work makes the rig read the small
+    list twice a second and save it about every 9 s.
+  - **A big list is read about once a second even with no task at work:** 3 600 times an hour with the 1 MB list in the
+    store, 3.5 GB an hour opened, and none saved, with a page or without. The reads are not the service's: its own
+    reader (core/tasklists.js's program, one `hc exec` each, the 800 to 1 440 an hour above) opens a list only when its
+    stamp changed, and nothing was saved. The scheduler's pass reads every list, which its code does twice a pass
+    (`store_files` and the pass's own read); that matches one a second, but which process opens the file was not
+    traced.
+  - **What goes over the wire per machine** is the service's list read, not those opens: a list that did not change
+    comes back as 106 bytes, so the 800 to 1 440 reads an hour are 85 to 153 KB an hour of task-list traffic when nothing
+    changes. A save sends that list's changed tasks whole and the others by their hashes: 5.2 KB on the 1 MB list and
+    13.9 KB on the largest, so the 320 saves an hour of one task at work on the 1 MB list are at most 1.7 MB an hour (an
+    upper bound: a read does not follow every save), and 400 saves an hour of the largest would be at most 5.6 MB. The first read, after a restart or the
+    first time, is the whole list: 978 KB, or 4.2 MB at most for a big one. That is computed from the program's measured
+    payloads and the reads counted here; the bytes `hc exec` carried were not counted on the link itself.
+  - "The one page's socket bytes" is that page's traffic only, so none with no page. The traffic of the machine's own
+    programs (`hc exec`, git, gh) beyond the list read is not counted.
   - The earlier idle counts of this document, taken after flows with their tasks left at work, were higher (14 list
     reads a second) and followed those tasks: they are replaced by these.
 - **Not run in this part:** the flows on the 8.5 MB list (only the 1 MB list's flows are in "The big list"); a restart

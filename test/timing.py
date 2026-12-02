@@ -288,6 +288,8 @@ def per_hour(idle):
         out["store"] = {what: round(n * k) for what, n in idle["store"].items()}
     if idle.get("load"):
         out["load"] = idle["load"]
+    if "service list reads" in idle:
+        out["service list reads"] = round(idle["service list reads"] * k)
     if "tasks at work" in idle:
         out["tasks at work"] = idle["tasks at work"]
     if idle.get("messages"):   # the page's: {type: [messages, bytes]} per hour
