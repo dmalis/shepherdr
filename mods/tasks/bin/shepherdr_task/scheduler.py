@@ -27,7 +27,6 @@ def follow(started):
 
 
 SCHEDULER = "shepherdr-automations"
-MOVED = "Restarted the scheduler on the release current names: it ran an older release by its own path."
 
 
 def record(path, budget=10, entry=None):
@@ -230,6 +229,6 @@ def ensure_scheduler(quiet=False, want=False):
         run(["hc", "rm", SCHEDULER])
     r = run(["hc", "run", "--bg", "--json", "--keep", "--no-parent", "--no-notify", "--name", SCHEDULER, "--cwd", HOME,
              "--", sys.executable, LIVE_ENTRY, "scheduler"])
-    started, done = r.returncode == 0, MOVED if moved else "Started the scheduler."
+    started, done = r.returncode == 0, "Restarted the scheduler through current: an older release ran it." if moved else "Started the scheduler."
     return {"running": started, "started": started, "needed": True, **({"restarted": True} if moved else {}),
             "note": done if started else f"Couldn't start the scheduler: {r.stderr.strip()}"}
