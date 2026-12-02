@@ -842,6 +842,19 @@ class Install(unittest.TestCase):
             finally:
                 server.shutdown()
 
+    def test_bun_is_fetched_at_the_version_ci_uses(self):
+        """Both places the installer fetches Bun (here, and the script run on another machine) ask bun.sh for the
+        one version CI runs (#872), and nothing is run here: the fetch is faked."""
+        sh = installer()
+        ran = []
+        with mock.patch.object(sh.subprocess, "run", lambda argv, **kw: ran.append(argv)), \
+                mock.patch.object(sh, "bun_path", lambda: None), mock.patch.object(sh, "say", lambda *a: None):
+            sh.install_bun()
+        self.assertEqual(len(ran), 1)
+        self.assertIn(f"| bash -s bun-v{sh.BUN_VERSION}", ran[0][-1])
+        self.assertIn(f"| bash -s bun-v{sh.BUN_VERSION} ", sh.INSTALL_THERE)
+        self.assertNotIn("BUN_VERSION", sh.INSTALL_THERE)
+
     def test_pack_installs_another_machine(self):
         """Serve from: what `shepherdr web install-on` sends (pack) installs from itself, the installed folder is a
         whole source to send on again (the Herdr button and the hooks with it), and uninstall puts back the helper it

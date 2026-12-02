@@ -1283,3 +1283,16 @@ class ChannelRoot(unittest.TestCase):
         if "if not test and not layout.is_root():" not in src:
             bad.append("automations.py: the scheduler's maintenance round runs under a root")
         self.assertEqual(bad, [], "a legacy entry without the root check (docs/specs/channels.md, 'A root has no old data')")
+
+
+class OneBunVersion(unittest.TestCase):
+    """The Bun the installer fetches when none is there is the Bun every CI job runs (#872): one version, so a machine
+    that installs Bun builds and runs the service on what the checks proved."""
+
+    def test_the_installer_fetches_the_bun_ci_uses(self):
+        with open(J(".github", "workflows", "check.yml"), encoding="utf-8") as f:
+            ci = set(re.findall(r"bun-version:\s*(\S+)", f.read()))
+        self.assertEqual(len(ci), 1, f"every CI job pins the same Bun, got {sorted(ci)}")
+        with open(J("bin", "shepherdr"), encoding="utf-8") as f:
+            installer = re.search(r'^BUN_VERSION = "([^"]+)"', f.read(), re.M).group(1)
+        self.assertEqual({installer}, ci)
