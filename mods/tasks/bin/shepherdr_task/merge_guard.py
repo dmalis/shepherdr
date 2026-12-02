@@ -24,7 +24,7 @@ runs on `edited`, reads as running again until GitHub lists the new run (then gi
 import re
 
 from . import github
-from .base import now
+from .base import git, now
 
 RUNNING = "Checks are still running."  # commands.CHECKS_RUNNING: a wait, never a failure
 PASSED = {"SUCCESS", "NEUTRAL", "SKIPPED"}
@@ -143,10 +143,30 @@ def checks_wait(err):
     return err in (RUNNING, WAITING) or str(err or "").startswith("Couldn't reach") or waits(err)
 
 
-def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False):
-    """The one `gh pr merge` of a task: at exactly head (--match-head-commit), never --delete-branch (#1045). v: the
+# ---- dmalis/shepherdr#889: the merge commit's author is never a personal address ---------------------------------------
+
+NO_REPLY = re.compile(r"^[^@\s]+@users\.noreply\.github\.com$", re.I)
+# The words of the wait when no no-reply address can be found. They start "Couldn't reach", so commands.merge_waits() reads
+# them as a wait (never its agent's merge failure); Accept and Merge keep the task merging (auto_merge) and the tick tries again.
+AUTHOR_WAIT = "Couldn't reach a GitHub no-reply address"
+
+
+def author_email(t, s, call):
+    """-> (the email GitHub's merge commit names as its author, why not). With no author given, GitHub uses the
+    account's primary email: the developer's personal address, public on every merge. So the merge always names one,
+    always a GitHub no-reply address: the repo's own `git config user.email` when it is one, else the account's
+    (`gh api user`: <id>+<login>@users.noreply.github.com). Neither: (None, why) and the merge waits (pr_merge)."""
+    folder = t.get("worktree") or (s.loc.get("folder") if s is not None else None)
+    email = git(folder, "config", "user.email")[1] if folder else ""
+    ok, out, err = (True, email, "") if NO_REPLY.match(email) else call("api", "user", "--jq", r'"\(.id)+\(.login)@users.noreply.github.com"')
+    return (out, None) if ok and NO_REPLY.match(out) else (None, f"{AUTHOR_WAIT} to name as the merge's author ({err or 'its git email is not one'}): it merges once it can.")
+
+
+def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False, forge=None):
+    """The one `gh pr merge` of a task: at exactly head (--match-head-commit), never --delete-branch (#1045), and
+    naming a no-reply author email (#889: author_email()). v: the
     view its caller just read and decided on; None: read here, fresh (s: as a merge reads it, edits and cut-off runs
-    seen). call: the caller's gh (github.gh). accept: the person's own Accept. -> (ok, err, held): held when the guard
+    seen). call: the caller's gh (github.gh). forge: the GitHub port (GhCli(call) when None). accept: the person's own Accept. -> (ok, err, held): held when the guard
     kept it from asking GitHub (err says why)."""
     from .triage_fix import queue_hold
     held = queue_hold(t, head)
@@ -196,8 +216,11 @@ def pr_merge(t, head, method="--squash", v=None, s=None, call=None, accept=False
         why = landing.saved_first(s, t)   # on disk before GitHub merges: a failed save after it can't lose the record
         if why:
             return False, why, True
+    email, why = author_email(t, s, call or github.gh)
+    if why:
+        return False, why, True   # a leak is worse than a wait: GitHub is never asked to merge without an author named
     from .github_port import GhCli
-    ok, err = GhCli(call).merge(t["pr"]["repo"], t["pr"]["number"], head, method)   # the GitHub port: the one door's one call
+    ok, err = (forge or GhCli(call)).merge(t["pr"]["repo"], t["pr"]["number"], head, email, method)   # the GitHub port: the one door's one call
     return ok, err, False
 
 

@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.join(harness.ROOT, "mods", "tasks", "bin"))
 from shepherdr_task import base, github, github_port, herdr_core_port  # noqa: E402
 
 REPO = "flow/shop"
+AUTHOR = "1+dev@users.noreply.github.com"   # a merge always names its commit's author (dmalis/shepherdr#889)
 
 
 class CoreCases:
@@ -192,11 +193,11 @@ class ForgeCases:
         self.assertIsNone(self.forge.pr_view(REPO, 99))
 
     def test_a_merge_goes_only_at_the_head_it_was_asked_about(self):
-        ok, err = self.forge.merge(REPO, self.number, "0" * 40)
+        ok, err = self.forge.merge(REPO, self.number, "0" * 40, AUTHOR)
         self.assertFalse(ok)
         self.assertIn("modified", err)
         self.assertEqual(self.forge.pr_view(REPO, self.number)["state"], "OPEN")
-        self.assertTrue(self.forge.merge(REPO, self.number, self.head)[0])
+        self.assertTrue(self.forge.merge(REPO, self.number, self.head, AUTHOR)[0])
         self.assertEqual(self.forge.pr_view(REPO, self.number)["state"], "MERGED")
 
     def test_a_commits_checks_say_whether_they_were_all_read(self):
@@ -253,7 +254,7 @@ class MemoryForgeCases(ForgeCases, unittest.TestCase):
         self.assertIsNone(self.forge.pr_view(REPO, 7))
         self.assertIsNone(self.forge.base(REPO, "main"))
         self.assertTrue(self.forge.checks(REPO, self.head)["limited"])
-        ok, err = self.forge.merge(REPO, 7, self.head)
+        ok, err = self.forge.merge(REPO, 7, self.head, AUTHOR)
         self.assertFalse(ok)
         self.assertTrue(github_port.ghbudget.limited(err))
 

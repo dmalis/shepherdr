@@ -29,12 +29,6 @@ def label(ch=None):
     return LABELS.get(ch or name(), "Stable")
 
 
-def app_name(ch=None):
-    """The app's name as its tab and installed app show it: "Shepherdr", or "Shepherdr Insiders"."""
-    ch = ch or name()
-    return "Shepherdr" if ch == "stable" else f"Shepherdr {label(ch)}"
-
-
 def of_project(folder):
     """The channel a project runs on: its repo's shepherdr.channel when that names a channel, else Stable."""
     if not folder:

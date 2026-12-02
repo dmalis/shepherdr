@@ -861,11 +861,6 @@ def recorded(t):
     return "; ".join(said_as_recorded(x) for x in xs) if xs else None
 
 
-def passed_agents(t):
-    """The reviewers whose newest outcome this run is a recorded pass."""
-    return {x["agent"] for x in reviewers(t) if x["state"] == "passed"}
-
-
 def all_passed(t):
     xs = reviewers(t)
     return bool(xs) and all(x["state"] in ("passed", "waived") for x in xs) and any(x["state"] == "passed" for x in xs)

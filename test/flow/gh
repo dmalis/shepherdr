@@ -169,8 +169,11 @@ def main(a):
                 return print(f"Pull request #{n} will be added to the merge queue")
             subprocess.run(["git", "--git-dir", os.environ["FLOW_GH_REMOTE"], "update-ref", f"refs/heads/{pr['base']}", pr["sha"]], check=True)
             pr["state"], pr["merged"] = "MERGED", pr["sha"]
+            pr["author_email"] = opt(a, "--author-email")   # dmalis/shepherdr#889: the merge commit's author (main's merges name none)
             save(d)
             return print(f"Merged pull request #{n}")
+    if a[:2] == ["api", "user"]:
+        return print("1+flow@users.noreply.github.com")   # dmalis/shepherdr#889: the account's no-reply address (its --jq), the merge's author
     if a[:1] == ["api"]:
         path = next((x for x in a[1:] if not x.startswith("-") and (x.startswith("repos/") or x == "graphql")), "")
         rows, required = checks()

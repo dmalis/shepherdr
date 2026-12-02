@@ -47,10 +47,8 @@ class Channel(unittest.TestCase):
         with self.insiders():
             self.assertEqual(channel.name(), "insiders")
             self.assertEqual(channel.label(), "Insiders")
-            self.assertEqual(channel.app_name(), "Shepherdr Insiders")
         with self.stable():
             self.assertEqual(channel.name(), "stable")
-            self.assertEqual(channel.app_name(), "Shepherdr")
 
     def test_insiders_takes_only_its_test_folder(self):
         """An Insiders agent never works where it could act on Stable's projects: its own home folder is the test

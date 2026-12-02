@@ -20,8 +20,19 @@ from shepherdr_task import agents, github, landing, main_breaks, merge_guard, se
 from cmdspace import commands  # noqa: E402
 import test_task_delivery  # noqa: E402
 
+import no_base_ci  # noqa: E402  (dmalis/shepherdr#889: the merge's author is not under test here; the base is)
+
+
+def setUpModule():
+    no_base_ci.fixed_author()
+
+
+def tearDownModule():
+    no_base_ci.restore()
+
+
 MIN = 60_000
-RUN = "https://github.com/o/r/actions/runs/{}/job/1"
+RUN ="https://github.com/o/r/actions/runs/{}/job/1"
 
 
 def run(name, conclusion, n=7, status="COMPLETED", at="2026-12-01T10:00:00Z", wf="check.yml", app="github-actions", app_id=None):

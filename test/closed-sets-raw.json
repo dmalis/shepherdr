@@ -572,7 +572,6 @@
   "current: r.get(\"state\") == \"open\"": 1,
   "false_claims: x[\"state\"] != \"passed\"": 1,
   "judged_last: x.get(\"outcome\") in (\"passed\", \"must_fix\")": 1,
-  "passed_agents: x[\"state\"] == \"passed\"": 1,
   "record: x.get(\"state\") in (\"passed\", \"must_fix\")": 1,
   "reviewers: last.get(\"state\") == \"failed\"": 1,
   "said_as_recorded: x[\"state\"] in (\"failed\", \"missing\", \"waived\")": 1,
