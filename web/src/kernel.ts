@@ -94,8 +94,9 @@ export interface SettingsSection {
   /** `place`: the space whose settings these are, or 'all' */
   View: FC<{ place: string }>
   /** dmalis/shepherdr#995: its rows for Settings' search: a label as it shows, or a row with the words that find it
-   *  and the scope it shows at (`project` or `everywhere`, as Settings' own index marks its rows) */
-  rows?: (string | { label: string; words?: string; project?: true; everywhere?: true })[]
+   *  and the scope it shows at (`project` or `everywhere`, as Settings' own index marks its rows), and the row that
+   *  shows it (`under`: while that is off, a result rings it instead) */
+  rows?: (string | { label: string; words?: string; project?: true; everywhere?: true; under?: string })[]
 }
 
 export interface Registry {

@@ -102,7 +102,11 @@ test('every row a plugin page names for search is on that page, at the scope sea
     for (const r of p.rows ?? []) {
       const row = typeof r === 'string' ? { label: r } : r
       const at = 'project' in row && row.project ? [shop] : 'everywhere' in row && row.everywhere ? [null] : [null, shop]
-      for (const repo of at) if (!draw(repo).includes(same(row.label))) missing.push(`${p.name} › ${row.label}${repo ? ' (shop)' : ''}`)
+      const under = 'under' in row ? row.under : undefined
+      for (const repo of at) {
+        const page = draw(repo)
+        if (!page.includes(same(row.label)) && !(under && page.includes(same(under)))) missing.push(`${p.name} › ${row.label}${repo ? ' (shop)' : ''}`)
+      }
     }
   }
   expect(missing).toEqual([])
