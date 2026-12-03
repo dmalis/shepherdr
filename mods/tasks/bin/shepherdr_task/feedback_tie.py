@@ -14,7 +14,10 @@ The tie is kept on the problem as `fixed_by`: {task?: {key, title, folder}, issu
 - It comes back: a new report once its task is done or its issue closed (the fix didn't hold) unties it (kept in
   `tied_before`) and brings it back under Found, where Triage takes it as usual. A task that was deleted, or archived
   before it was done, holds nothing: the row waits under Found again.
-- `--fixed-by` the same target again changes nothing; another target replaces it; `none` unties it.
+- `--fixed-by` the same target again changes nothing; another target replaces it; `none` unties it (a task that tied
+  the wrong row takes its tie back so; an agent's `--undo`, the person's, names it).
+- A merged pull request (`#n` or its URL) names the task here that opened it (its `pr`): tied to that task, never read
+  as issue #n. A `#n` no task here opened stays an issue, as before.
 
 Reads only the task lists on this machine and, for an issue, its state on GitHub through feedback_track (read only)."""
 
@@ -31,6 +34,7 @@ SETTINGS_WORDS = ("A problem a task or issue already fixes: shepherdr-task feedb
 TASK_KEY = re.compile(r"([A-Za-z]+[0-9]*)-([0-9]+)")
 ISSUE_URL = re.compile(r"https://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/issues/(\d+)/?$")
 ISSUE_REF = re.compile(r"(?:([A-Za-z0-9-]+/[A-Za-z0-9._-]+)#|#)?(\d+)")
+PR_URL = re.compile(r"https://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9._-]+)/pull/(\d+)/?$")
 # a brief's Feedback keys: on a line with --key or "feedback key(s)", each 10-hex-digit key (feedback.id_of)
 KEY_LINE = re.compile(r"--key\b|feedback[ \t]+keys?\b", re.I)
 KEY = re.compile(r"\b[0-9a-f]{10}\b")
@@ -59,9 +63,17 @@ def tasks_here():
         for t in d["tasks"] + aside:
             if isinstance(t, dict) and t.get("id") is not None:
                 key = f"{pre}-{t['id']}"
+                pr = t.get("pr") if isinstance(t.get("pr"), dict) else {}
                 out[key] = {"key": key, "title": one_line(t.get("title"), 120), "folder": d["folder"],
-                            "state": t.get("state") or "todo", "archived": bool(t.get("archived"))}
+                            "state": t.get("state") or "todo", "archived": bool(t.get("archived")),
+                            **({"pr": (pr["repo"], pr["number"])} if pr.get("repo") and isinstance(pr.get("number"), int) else {})}
     return out
+
+
+def opened(tasks, repo, n):
+    """The task here that opened pull request repo#n (Feedback 70f62a5fba: a fix found by its pull request), else None.
+    GitHub numbers a repo's issues and pull requests from one count, so #n names one or the other, never both."""
+    return next((t for t in tasks.values() if t.get("pr") == (repo, n)), None)
 
 
 # ---- what a tie names ---------------------------------------------------------------------------
@@ -94,9 +106,21 @@ def target(value, tasks=None, d=None):
         if not t:
             raise Fail(f"No task {v} on this machine: name a task by its key (shepherdr-task list shows them), or an issue as #n.")
         return {"task": {k: t[k] for k in ("key", "title", "folder")}}
+    m = PR_URL.fullmatch(v)
+    if m:   # a pull request's URL: only ever the task that opened it
+        repo, n = m.group(1), int(m.group(2))
+        t = opened(tasks_here() if tasks is None else tasks, repo, n)
+        if not t:
+            raise Fail(f"No task here opened pull request #{n} ({repo}): name its task by its key, or the issue it fixed as #n.")
+        return {"task": {k: t[k] for k in ("key", "title", "folder")}}
     i = issue_of_ref(v, d)
     if not i:
-        raise Fail("--fixed-by is an issue (#n, owner/name#n or its URL), a task's key, or none.")
+        raise Fail("--fixed-by is an issue (#n, owner/name#n or its URL), a pull request a task here opened (#n or its "
+                   "URL), a task's key, or none.")
+    tasks = tasks_here() if tasks is None else tasks
+    t = opened(tasks, i["repo"], i["number"])
+    if t:   # #n is that task's pull request, so no issue: tied to the task, whose state says how far its fix is
+        return {"task": {k: t[k] for k in ("key", "title", "folder")}}
     return {"issue": i}
 
 
