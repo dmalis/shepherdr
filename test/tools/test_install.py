@@ -579,6 +579,60 @@ class Outcomes(World):
         self.assertIn("failed at the update", fin["told"])
         self.assertIsNone(self.st()["lease"])
 
+    def restarting(self, up_at):
+        """Health on a fake clock and sleep, the service's page not there until `up_at` seconds (None: never) and then
+        served; a str `page` is a wrong answer. -> (the clock, the sleep that moves it, the calls the page saw)."""
+        t, seen = [0.0], []
+
+        def sleep(d):
+            t[0] += d
+
+        def page(site, timeout=5, **kw):
+            seen.append(t[0])
+            if isinstance(up_at, str):
+                return up_at
+            return None if up_at is not None and t[0] >= up_at else install.Pending("the service didn't come up")
+        for patch in (mock.patch.object(install, "clock", lambda: t[0]), mock.patch.object(install, "service_page", page),
+                      mock.patch.dict(os.environ, {"FORK_SYNC_HEALTH_WAIT_S": "30"})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return t, sleep, seen
+
+    def test_a_slow_restart_passes_the_install(self):
+        """#774 gap 3 and #782: the service is still restarting for six seconds after the update; health asks again
+        and passes, with no rollback."""
+        self.set(plan=["ok"])
+        self.install()
+        t, sleep, seen = self.restarting(6)
+        out = self.health(sleep=sleep)
+        self.assertEqual(out["outcome"], "installed", out)
+        self.assertGreater(len(seen), 1)
+        self.assertLess(t[0], 10, "no longer than it had to")
+        self.assertEqual(self.st()["phase"], "healthy")
+
+    def test_a_service_that_never_comes_up_fails_at_its_deadline_and_rolls_back(self):
+        self.set(plan=["ok", "ok"])
+        self.install()
+        t, sleep, seen = self.restarting(None)
+        with self.assertRaises(Refused) as e:
+            self.health(sleep=sleep)
+        self.assertEqual(e.exception.fields["outcome"], "rollback")
+        self.assertRegex(e.exception.why, r"^health failed at web: the service didn't come up.*, after 30 s \(\d+ tries\)$")
+        self.assertGreaterEqual(t[0], 30)
+        self.assertLess(t[0], 33, "never past the deadline")
+        self.assertEqual(self.calls("doctor"), [], "doctor never runs on an install another line failed")
+        self.assertEqual(self.rollback(sleep=sleep)["outcome"], "rolled-back")
+
+    def test_a_real_failure_rolls_back_without_waiting(self):
+        """Another app on the port is no restart: the web line fails at once, nothing waits."""
+        self.set(plan=["ok", "ok"])
+        self.install()
+        t, sleep, seen = self.restarting("another app answers on port 1")
+        with self.assertRaises(Refused) as e:
+            self.health(sleep=sleep)
+        self.assertEqual((e.exception.fields["outcome"], t[0], len(seen)), ("rollback", 0, 1), e.exception.fields)
+        self.assertIn("another app answers on port 1", e.exception.why)
+
     def test_a_rollback_names_the_task_on_stable_too(self):
         """Layer 4a: the rollback records the merged tasks' titles for Stable as for a channel, and its words (the
         report and the hand-in) name the tasks, not a commit; a title that isn't public falls back to the commit."""
