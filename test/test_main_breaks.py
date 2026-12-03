@@ -61,7 +61,7 @@ class FakeGH:
         if self.down:
             return False, "", "HTTP 502"
         if a[:2] == ("pr", "merge"):
-            return True, "", ""
+            return (False, "", self.merge_err) if getattr(self, "merge_err", None) else (True, "", "")
         if a[:2] == ("pr", "view"):
             return True, json.dumps({"baseRefName": self.into}), ""   # --json baseRefName
         if a[0] == "api" and a[1] == "repos/o/r/rules/branches/main":
@@ -825,6 +825,27 @@ class CITurnedOff(Base):
         github._ACTIONS_ON.clear()
         self.gh.actions = False
         self.assertIsNone(github.expected_checks(self.store, self.task, sha))
+
+
+class APassingGitHubError(Base):
+    """Layer 8 (#832; Feedback 55b8129382): GitHub's own passing failure at the merge (a 5xx, no server, a dropped
+    link) is a wait the merge retries, never a fix-it sent to its worker; GitHub's no (a 4xx, a conflict) still is."""
+
+    def test_a_5xx_at_the_merge_waits_and_is_retried(self):
+        self.gh.required = []
+        self.main_commit("green", run("check", "SUCCESS", 5))
+        for said in ("HTTP 503: No server is currently available to service your request.",
+                     "HTTP 502: Bad Gateway (https://api.github.com/graphql)",
+                     "Post \"https://api.github.com/graphql\": read tcp: connection reset by peer",
+                     "error connecting to api.github.com"):
+            with self.subTest(said):
+                self.gh.merge_err = said
+                self.next_pass()
+                ok, err, held = self.merge()
+                self.assertFalse(ok)
+                self.assertTrue(commands.merge_waits(err), err)
+        for said in ("HTTP 422: Pull Request is not mergeable", "HTTP 405: Required status check \"check\" is failing"):
+            self.assertFalse(commands.merge_waits(said), said)
 
 
 class StopWithdrawsAMerge(Base):

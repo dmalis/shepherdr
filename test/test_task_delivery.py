@@ -3542,9 +3542,19 @@ class RebasedPush(unittest.TestCase):
         with self.assertRaises(self.commands.Fail) as e:
             github.pr_push(self.store, self.task, "o/r")
         said = str(e.exception)
-        self.assertIn("GitHub refused the push without giving a reason, twice, a few seconds apart", said)
+        self.assertIn("GitHub refused the push without giving a reason, 3 times, seconds apart", said)
         self.assertIn("(failed)", said)
-        self.assertEqual((self.at(remote), len(seen)), (there, 2))
+        self.assertEqual((self.at(remote), len(seen)), (there, 3))
+
+    def test_githubs_bare_failed_twice_then_the_third_push_goes_through(self):
+        """Layer 8 (#832; Feedback 6b5ddcd986, d07ad2d82c): one retry wasn't always enough; a second, after a longer
+        pause, pushes it without the agent running ready again"""
+        import shepherdr_task.github as github
+        remote, there, tip = self.rebased()
+        seen = self.pushes(refused=2)
+        github.pr_push(self.store, self.task, "o/r")
+        self.assertEqual((self.at(remote), len(seen)), (tip, 3))
+        self.assertEqual(self.task["pushed"]["sha"], tip)
 
     def test_a_refusal_with_githubs_reason_says_it_and_is_not_tried_again(self):
         import shepherdr_task.github as github
