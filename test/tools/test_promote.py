@@ -455,6 +455,72 @@ class Promote(syncworld.World):
         self.assertEqual((st["phase"], st["candidate"]), ("settled", pinned))
         self.assertEqual(st["stable_yes"]["used"]["run"], self.RUN)
 
+    # SD-815's walk record, as the old code saved it (its kept worktree's install-merged.json): it never reached done,
+    # as its finish looped; a call without --from goes on at finish
+    OLD_RECORD = {"run": "SYNC-1", "items": [], "device": [], "told_for": [], "swept": True,
+                  "next": {"step": "finish", "candidate": None}}
+
+    def old_held_run(self, pinned):
+        """Stable's state as SD-815's run left it under the old code: held at its permission, its lease kept, its own
+        title still pending from preflight (recorded before any settle of today's code), no yes, the earlier run's
+        candidate the baseline; and its walk record in the old shape."""
+        self.edit(candidate=self.v21, main=self.v21, stable_yes=None,
+                  pending={"at": ago(1), "ms": int((time.time() - 3600) * 1000), "titles": ["Move Stable up to main"]})
+        code, out = self.sync("hold", "--run", self.RUN, "--folder", self.space, "--blocker", "main-permission",
+                              "--tag", "v3.2.21", "--sha", self.v21, "--kind", "permission", "--head", pinned,
+                              "--line", "waits for the developer's yes")
+        self.assertEqual(code, 0, out)
+        st = self.st()
+        self.assertEqual((st["phase"], st["run"]["held"], st["lease"]["run"]),
+                         ("held", {"blocker": "main-permission", "new": True}, self.RUN))
+        gitdir = git(self.wt, "rev-parse", "--absolute-git-dir")
+        with open(os.path.join(gitdir, walk.PROGRESS), "w") as f:
+            json.dump(self.OLD_RECORD, f)
+
+    def test_a_run_held_under_the_old_code_ends_once_when_started_again(self):
+        """Codex audit: the run held now (SD-815) was saved by the old code. Started again without the yes, its
+        finish sends it to settle once (its own old title was pending), that settle is held and takes the title;
+        after the agent's hold, finish ends it."""
+        pinned = self.our_merge("a.txt", "one, ours, pinned\n")
+        self.old_held_run(pinned)
+        w, out = self.walk()
+        self.assertEqual([s[0] for s in out["steps"]], ["finish", "settle"], out)
+        self.assertEqual((out["outcome"], out["line"]["gate"]), ("agent", "developer-yes"))
+        self.assertIn("--from finish", out["then"])
+        self.assertIsNone(self.st()["pending"])
+        self.hold_for_the_yes(pinned)
+        w, out = self.walk(start="finish")
+        self.assertEqual(out["outcome"], "done", out)
+        self.assertEqual([s[0] for s in out["steps"]], ["finish"])
+        self.assertIsNone(self.st()["lease"])
+
+    def test_a_run_held_under_the_old_code_installs_the_yes_commit_when_started_again(self):
+        pinned = self.our_merge("a.txt", "one, ours, pinned\n")
+        self.our_merge("a.txt", "one, ours, newer\n")
+        self.old_held_run(pinned)
+        self.allow_main(pinned)
+        w, out = self.walk()
+        self.assertEqual([s[0] for s in out["steps"]], ["finish", "settle"], out)
+        self.assertEqual(out["line"]["candidate"], pinned, "the commit the yes named, never main's newer tip")
+        self.assertEqual(self.st()["stable_yes"]["used"]["run"], self.RUN)
+
+    def test_a_held_end_saved_without_its_outcome_field_still_begins_again(self):
+        """A done line the old code saved has no `ended`: its last finish step says held, so a start without --from
+        begins again; `--from finish` still gives the same line."""
+        pinned = self.our_merge("a.txt", "one, ours, pinned\n")
+        self.walk(sha=pinned)
+        self.hold_for_the_yes(pinned)
+        w, done = self.walk(start="finish", sha=pinned)
+        gitdir = git(self.wt, "rev-parse", "--absolute-git-dir")
+        with open(os.path.join(gitdir, walk.PROGRESS), "w") as f:
+            json.dump({"run": self.RUN, "done": done}, f)      # the old shape: no `ended`
+        w, again = self.walk(start="finish", sha=pinned)
+        self.assertEqual(again, done)
+        self.allow_main(pinned)
+        w, out = self.walk(sha=pinned)
+        self.assertEqual([s[0] for s in out["steps"]], ["preflight", "baseline", "settle"], out)
+        self.assertEqual(out["line"]["candidate"], pinned)
+
     def test_a_merge_that_came_while_the_run_was_held_still_sends_it_round_once(self):
         """A merge recorded after the held settle's pin is a new one: finish sends the run to settle again, which
         holds again and takes it; the next finish ends."""

@@ -196,9 +196,18 @@ class Walk:
         return self.now() - self.began > BUDGET_S
 
     # --- the walk ---
+    def ended(self):
+        """How the run's finish ended (held, installed, …): kept as `ended` since that field came; a record saved
+        before it (the old code's) has it only as its done line's last finish step, [finish, ok, outcome]."""
+        if self.progress.get("ended"):
+            return self.progress["ended"]
+        steps = (self.progress.get("done") or {}).get("steps") or []
+        last = [s for s in steps if isinstance(s, list) and len(s) == 3 and s[0] == "finish"]
+        return last[-1][2] if last else None
+
     def go(self, start=None):
         if self.progress.get("done"):
-            if start is None and self.progress.get("ended") == "held":
+            if start is None and self.ended() == "held":
                 # a run that ended held, started again (the developer's yes given since): it begins again, so its
                 # settle takes the yes; `--from finish` still gives the same line (review, round 1)
                 self.progress = {"run": self.run, "items": [], "device": [], "told_for": []}
