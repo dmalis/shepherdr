@@ -442,8 +442,9 @@ _ARCHIVE_NAME = re.compile(r"\.archive-[0-9a-f]{12}\.jsonl")
 
 # The switch's precondition (the Assistant, 2026-12-03): the install step's rollback by tag runs fold_archive (the fence,
 # the staged copy, the journal) before the install tag before this one is put back, since that tag's reader knows no
-# archive. Until that task lands, the switch is in no Settings page and this stays False: nothing is set aside, whatever
-# the settings file says. The wiring task sets it True and lists the switch in service/next.ts PLUGINS.
+# archive. Until it is opened, the switch is in no Settings page and this stays False: nothing is set aside, whatever
+# the settings file says. The wiring (tools/sync/down.py) has landed with 5b's wiring task; the switch's own change sets
+# this True and lists the switch in service/next.ts PLUGINS.
 ARCHIVE_READY = False
 
 

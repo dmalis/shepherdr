@@ -20,8 +20,8 @@ One task's brief splits 5b in three, each handed in when it is whole (the brief,
 |---|---|---|
 | 1, the owner and its reads | `owner.py`: the local API on a Unix socket in the store's folder, served by the scheduler behind the switch `task-owner` (off); `tasks` and `find` answered from memory; `task_store`'s reads go through it, and fall back to the files read-only when it is down; only the same Unix user is served; the owner's start rules (always wanted when on, the rollback's fence, one start admitted at a time) | merged (#945) |
 | 2, writes through it | `change` and `archive` served as named changes; `list`, `show` and `status` its clients; a write with the owner down refused with words, never done around it; daily backups and the tested `restore` ([Writes](#writes-part-2), [Backups](#backups-part-2)) | #961 |
-| **3, `caller()`** | the caller from kernel evidence ([below](#caller-part-3)); `restore`, the first person-only command through the owner, accepts only `developer` | this pull request |
-| The wiring task | the install step's pieces: the per-minute timer, `--ensure` before the health check, the fenced rollback with its down steps ([below](#left-for-the-wiring-task)) | after part 2 (the Assistant, 2026-12-03) |
+| 3, `caller()` | the caller from kernel evidence ([below](#caller-part-3)); `restore`, the first person-only command through the owner, accepts only `developer` | #966 |
+| **The wiring task** | the install step's pieces: the per-minute timer, `--ensure` before the health check, the fenced rollback with its down steps ([below](#the-wiring-the-install-steps-pieces)) | this pull request |
 
 `list` and `show` are not part 1's: both save while they read (a refreshed session, a task back at work), so moving
 them before the writes would make the owner a second writer beside the CLI's. They move with part 2.
@@ -152,7 +152,8 @@ The install step's own pieces (the Assistant, 2026-12-03), built after part 2 me
   5. **Journal and swap:** `rollback-journal.jsonl` in the state folder gets the plan (every list and its census),
      then per list "swap <name> <staged sha>" synced before the rename and "swapped <name>" after. Each list is
      swapped under its lock, and only if its live bytes are still the ones staged (a write since stops the rollback;
-     a list swapped already is readable by both codes). Then "done".
+     a list swapped already is readable by both codes). Then "done". The live archive files stay where they are,
+     named by no list (a copy, never read).
   6. **After a crash** (the rollback resumed, its fence still up): a swap the journal names is finished by the
      checksum at the list's path (there already: marked; else the staged copy put in place), the lists not yet
      swapped are swapped, and the whole store is read again by the target's reader against the plan's census. With
@@ -161,8 +162,10 @@ The install step's own pieces (the Assistant, 2026-12-03), built after part 2 me
      health's `--ensure` starts the owner on the baseline's code. A rollback that ends broken leaves the fence up
      with the journal, for the person (the tag never changed past a half-swapped store).
   The archive's switch opens only after this lands (`store.ARCHIVE_READY`, its own change).
-- **The owner killed comes back:** `test_task_owner.Timer` proves what the timer runs, on a real throwaway
-  herdr-core: the owner killed, then the timer's command run as written brings it back.
+- **The owner killed comes back:** `test_task_owner.OwnerComesBack` proves what the timer runs, on a real throwaway
+  herdr-core (`SHEPHERDR_REAL_CORE=1`): the owner killed (herdr-core leaves a shell), then the timer's command brings it
+  back; with the fence up it starts nothing, and lifted it starts it again. The systemd or launchd unit itself is
+  never installed by a test (it would be the real home's): `test_install` checks the files it writes.
 
 ## Starting the owner
 
@@ -235,23 +238,22 @@ from evidence the caller can't forge, never an argument:
 | The switch off changes nothing (the old path pinned) | `Client.test_with_the_switch_off_reads_never_touch_the_socket`, `Start.test_with_the_switch_off_the_old_rule_stands` |
 | The owner always wanted when on | `Start.test_with_the_switch_on_the_owner_is_wanted_with_nothing_at_work` |
 | The fence: no start while it is up; one start admitted at a time | `Fence` |
-| The owner with no user manager and no CLI traffic; the install step starts it before its health check | settled above; wired in part 2 |
+| The owner with no user manager and no CLI traffic; the install step starts it before its health check | the timer: `test_install.Install.test_the_owner_timer_runs_ensure_each_minute`, `test_task_owner.Timer`; `--ensure` before health: `install.health_result` (`test_tools/test_install`'s rollback test sees it after the fence lifts) |
 | A daily backup restores | `test_task_backups` (every list and its archive back, the store before it kept, a damaged backup restores nothing, one a day, the 7 newest kept, through the owner) |
-| The owner killed comes back (timer, no client); a rollback after writes | the wiring task |
+| The owner killed comes back (timer, no client); a rollback after writes | `test_task_owner.OwnerComesBack` (a real throwaway herdr-core, `SHEPHERDR_REAL_CORE=1`: killed, the timer's command brings it back; fenced, it doesn't); `test/tools/test_down.Rollback.test_the_rollback_after_writes_takes_every_task_to_the_older_reader`, `Crash` |
 | `caller()`'s proofs: a worker's terminal is that worker whatever it passes; a person-only command from the developer's shell and refused from an agent's | `test_caller` (11, and checked live from a worker's terminal, naming the Assistant's), `test_task_backups.test_a_restore_from_an_agents_terminal_is_refused` |
 | The data folder's token is never the developer; a process posing as the service is `unplaced` | the web adapter, with the service's move into the owner |
 | #844's must-keep: the developer's own Herdr shell counts as theirs | waits on the herdr-core gap above (a record of who created a terminal); until then `unplaced` |
 | 3d's launch claim saved before a worker starts | with `start` through the owner (its named change), before the switch goes on |
 | The key allocation across lists | done in layer 5's second part (`store.pick_prefix`); the owner keeps it, as the store's writer |
-| The archive's down step in the fenced rollback before its switch goes on | the wiring task; `owner.fence` is the fence it uses |
+| The archive's down step in the fenced rollback before its switch goes on | `test/tools/test_down` (staged, counted by the older reader, journalled, a crash between two swaps finished, a writer that won't stop, a list written after staging never swapped over); `test/tools/test_install.Outcomes.test_a_rollback_across_the_archive_folds_it_under_the_fence_before_the_tag_changes`; the guard `test_repo.OwnerGuard.test_only_the_rollbacks_down_step_fences_and_runs_a_down_step`. The switch itself opens in its own change |
 
 ## #945's follow-ups, done here
 
 - `Memory` tries a list that failed to read again on the next request (it is no longer kept until its file changes).
 - `/v1/health` reports the hash taken when the owner started (`Server.hash`), never hashing the code per request.
 - `Memory.lists` and `store.store_files` share one discovery (`store.list_paths`).
-- Left: `wake()` still runs `ensure_scheduler` inline in a read that finds the owner down (once per process); moving
-  it out of the read's path is the wiring task's, with the timer.
+- `wake()` starts `scheduler --ensure` detached, off the read's path (the wiring task).
 
 ## Numbers
 

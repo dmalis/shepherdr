@@ -53,6 +53,21 @@ BASE_PY = "import os\nSTORE = os.environ['SHEPHERDR_TASK_STORE']\nENTRY = os.env
 SCHEDULER_PY = ("import hashlib, os\n# version {v}\n\n\ndef script_hash():\n"
                 "    return hashlib.sha1(open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "
                 "'scheduler.py'), 'rb').read()).hexdigest()\n")
+# the store's reader as the tags before the archive have it: a list file alone (the fenced rollback's target reader)
+STORE_PY = '''import json
+
+
+def read_list(p):
+    try:
+        with open(p) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def is_task_list(d):
+    return isinstance(d, dict) and isinstance(d.get("folder"), str) and isinstance(d.get("tasks"), list)
+'''
 SELF_UPDATE_PY = '''import os
 
 
@@ -306,6 +321,7 @@ class World(unittest.TestCase):
         self.put(w, f"{pkg}/base.py", BASE_PY)
         self.put(w, f"{pkg}/scheduler.py", SCHEDULER_PY.format(v=version))
         self.put(w, f"{pkg}/self_update.py", SELF_UPDATE_PY)
+        self.put(w, f"{pkg}/store.py", STORE_PY)
         with open(os.path.join(ROOT, pkg, "layout.py"), encoding="utf-8") as f:
             self.put(w, f"{pkg}/layout.py", f.read())       # the real one: where the sync hold goes
         self.put(w, "tools/pipeline", f"# pipeline {pipeline or 1}\n")

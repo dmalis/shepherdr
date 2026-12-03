@@ -18,6 +18,8 @@ import subprocess
 import sys
 import tempfile
 
+from . import names
+
 JOURNAL = "rollback-journal.jsonl"   # in the state folder (owner.state_path), beside the fence's mark
 STAGED = "rollback-staged"
 _move = os.replace       # a swap's rename (a test cuts it short)
@@ -58,7 +60,7 @@ class Stopped(Exception):
 
 def layout_at(repo, sha):
     """The store layout the tag at sha reads: its store.py's LAYOUT, else 2 when it reads the archive, else 1."""
-    for pkg in ("shepherdr_task", "herdr_task"):    # the older name before 3.2.27 (names.py)
+    for pkg in (f"{names.NEW}_task", f"{names.OLD}_task"):    # the older name before 3.2.27 (names.py)
         r = subprocess.run(["git", "-C", repo, "show", f"{sha}:{STORE_PY.format(pkg)}"], capture_output=True, text=True)
         if r.returncode == 0:
             for line in r.stdout.splitlines():
@@ -88,12 +90,12 @@ def target_bin(repo, sha, into):
     data = subprocess.run(["git", "-C", repo, "archive", sha, "mods/tasks/bin"], capture_output=True, check=True).stdout
     subprocess.run(["tar", "-x", "-C", into], input=data, check=True)
     b = os.path.join(into, "mods", "tasks", "bin")
-    return b, "shepherdr_task" if os.path.isdir(os.path.join(b, "shepherdr_task")) else "herdr_task"
+    return b, names.package(b)
 
 
 def read_with(bin_dir, pkg, folder):
     """{list name: [count, checksum]} of the task lists in folder, read by the code in bin_dir."""
-    env = dict(os.environ, SHEPHERDR_TASK_STORE=folder, HERDR_TASK_STORE=folder)
+    env = {**os.environ, **{f"{pre}STORE": folder for pre in names.task_prefixes()}}
     r = subprocess.run([sys.executable, "-I", "-c", READER, bin_dir, pkg, folder], capture_output=True, text=True,
                        env=env, timeout=300)
     if r.returncode != 0:
