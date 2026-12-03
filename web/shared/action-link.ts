@@ -24,16 +24,6 @@ export function actionUrl(snap: LinkSnap, a: Pick<Action, 'id' | 'place' | 'task
   return `./?${q}`
 }
 
-/** the action a link names, from its address (none: an older link) */
-export function actionOfUrl(url: string | null | undefined): string | null {
-  if (!url) return null
-  try {
-    return new URL(url, 'http://x/').searchParams.get(ACTION_PARAM)
-  } catch {
-    return null
-  }
-}
-
 /** how an action closed: the person answered it (anywhere in Shepherdr), or it went on by itself */
 export type OutcomeKind = 'answered' | 'moved'
 
