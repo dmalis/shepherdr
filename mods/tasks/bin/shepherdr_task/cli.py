@@ -8,8 +8,9 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 
-from . import analytics, durable, layout, link, overrides, urgent
+from . import analytics, durable, layout, link, logs, overrides, urgent
 from .base import bundle, ENTRY, Fail, guard, run, STORE, sync_held, VERSION
 from .agents import LINE_MAX, ROW_MAX, SUMMARY_MAX
 from .launch import cmd_allow, name_tabs
@@ -229,6 +230,21 @@ def given_space(args):
 
 
 def main():
+    """Runs one command. A crash leaves a line in the log with its cause (layer 4b): a detached run's traceback is
+    seen by no one else."""
+    argv = sys.argv[1:]
+    verb = next((a for i, a in enumerate(argv) if not a.startswith("-") and (i == 0 or argv[i - 1] != "--on")), None)
+    logs.setup(verb or "shepherdr-task")
+    try:
+        return _run()
+    except BrokenPipeError:   # its reader went away (… | head): not a crash
+        raise
+    except Exception as e:
+        logs.error("crashed", cause=e, trace=traceback.format_exc())
+        raise
+
+
+def _run():
     argv = sys.argv[1:]
     # dmalis/shepherdr#119: only the person marks a task urgent; a task's own agent is refused before anything goes
     # to another machine or runs as a job

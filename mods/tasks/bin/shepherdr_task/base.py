@@ -143,28 +143,13 @@ def now():
     return int(time.time() * 1000)
 
 
-# ---- the stop log (SHEP-189) ----------------------------------------------------------------------
+# ---- the agent stops (SHEP-189) ----------------------------------------------------------------------
 # Every time an agent goes (Shepherdr ends it, or its terminal is gone while its task is running),
-# one line here: when, what, which terminal, and what Herdr knew then. Kept small: the last
-# STOP_LOG_LINES lines. Never raises: logging must not stop the work it records.
-STOP_LOG = os.path.join(STORE, ".stops.jsonl")
-STOP_LOG_LINES = 500
-
-
-def stop_note(kind, **fields):
-    """Appends {at, kind, ...fields} to the stop log (a JSON line)."""
-    try:
-        os.makedirs(os.path.dirname(STOP_LOG), exist_ok=True)
-        try:
-            with open(STOP_LOG) as f:
-                lines = f.readlines()
-        except OSError:
-            lines = []
-        lines = lines[-(STOP_LOG_LINES - 1):] + [json.dumps({"at": now(), "kind": kind, **fields}, ensure_ascii=False) + "\n"]
-        from . import durable   # here, not at the top: base stays importable beside layout alone (test_flow's clock tree)
-        durable.write(STOP_LOG, "".join(lines))
-    except Exception:  # noqa: BLE001 - a log line never stops the agent work it records
-        pass
+# one line in the log (logs.py): when, what, which terminal, and what Herdr knew then.
+def stop_note(kind, task=None, **fields):
+    """Logs that an agent went: kind is why. Never raises: logging must not stop the work it records."""
+    from . import logs   # here, not at the top: base stays importable beside layout alone (test_flow's clock tree)
+    logs.info("agent gone", task=task, cause=kind, **fields)
 
 
 # ---- Shepherdr's own herdr-core session (3.2) --------------------------------------------------

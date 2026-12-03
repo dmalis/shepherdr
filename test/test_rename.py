@@ -223,7 +223,7 @@ class Move(unittest.TestCase):
         # backed up and logged
         backups = os.path.join(self.state, "rename-backup")
         self.assertTrue(os.path.isdir(backups))
-        with open(os.path.join(self.state, "rename.log")) as f:
+        with open(os.path.join(self.state, "logs", "tasks.jsonl")) as f:
             self.assertIn("changed:", f.read())
         # only the old agent (and its stand-ins) left; then it restarts (a new terminal) and the next run finishes
         self.assertTrue(all("stand-in" in x or "restarted once idle" in x for x in self.left()), self.left())
@@ -441,7 +441,7 @@ class AddFailsAfterTheRemove(unittest.TestCase):
         return next((s for s in self.codex if s["name"] == "fb"), None)
 
     def no_secret_written(self, res):
-        for path in ("rename.log", "rename.json"):
+        for path in (os.path.join("logs", "tasks.jsonl"), "rename.json"):
             with open(os.path.join(self.state, path)) as f:
                 text = f.read()
             self.assertNotIn("s3cret", text, path)
@@ -870,7 +870,7 @@ class RestartOnce(unittest.TestCase):
         self.assertEqual(again, [])
         with open(os.path.join(self.state, "rename.json")) as f:
             self.assertEqual(json.load(f)["tried"], ["dev-demo#3"])
-        with open(os.path.join(self.state, "rename.log")) as f:
+        with open(os.path.join(self.state, "logs", "tasks.jsonl")) as f:
             self.assertEqual(f.read().count("dev-demo#3"), 1)
 
 

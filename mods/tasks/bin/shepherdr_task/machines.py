@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 
-from . import durable
+from . import durable, logs
 from .base import ASK_HOME, OLD_SESSION, SESSION, SHARE, sync_held, bundle, ENTRY, Fail, guard, HOME, hc_json, layout, now, PACKAGE, run, STORE, WHERE
 from .news import NO_AGENT, is_assistant, send_or_hold, typing
 from .agents import front, status_word
@@ -776,12 +776,12 @@ def cmd_machines(args):
 
 # ---- the scheduler's part -------------------------------------------------------------------
 
-def _spawn(argv, log):
-    """A detached shepherdr-task run, so the scheduler's round never waits on another machine."""
+def _spawn(argv):
+    """A detached shepherdr-task run, so the scheduler's round never waits on another machine. It writes what it did in
+    the log, a crash too (cli.main)."""
     os.makedirs(STORE, exist_ok=True)
-    with open(os.path.join(STORE, log), "a") as out:
-        subprocess.Popen([sys.executable, ENTRY, *argv], stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True,
-                         cwd=HOME)
+    subprocess.Popen([sys.executable, ENTRY, *argv], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True, cwd=HOME)
 
 
 def _busy(name):
@@ -821,7 +821,7 @@ def machines_pass(report):
                 e["synced_try"], e["at"] = version, t
     _save_state(look)
     if due and not _busy(".machines-sync.lock"):
-        _spawn(["machines", "sync", "--auto", *due], ".machines-sync.log")
+        _spawn(["machines", "sync", "--auto", *due])
         report.setdefault("synced", []).extend(due)
     # #1104: when the network changes (Tailscale back on, another Wi-Fi) while a link is unreachable, a refresh now,
     # which makes those links try again, and once more NET_AGAIN_MS later (DNS can lag the network by a moment).
@@ -832,13 +832,13 @@ def machines_pass(report):
     if retry and _busy(".reach.lock"):
         pass  # a refresh is under way: the next round looks again (the new network stays unrecorded till then)
     elif retry:
-        _spawn(["machines", "reach", "--refresh", "--quiet"], ".reach.log")
+        _spawn(["machines", "reach", "--refresh", "--quiet"])
         _save_state(lambda d: d.update(net=net, net_again=t + NET_AGAIN_MS if changed else None))
         return
     elif changed or (st.get("net_again") and not down):
         _save_state(lambda d: d.update(net=net, net_again=None))
     if t - (_reach_cache() or {}).get("at", 0) >= REACH_EVERY_MS and not _busy(".reach.lock"):
-        _spawn(["machines", "reach", "--refresh", "--quiet"], ".reach.log")
+        _spawn(["machines", "reach", "--refresh", "--quiet"])
 
 
 def _net():
@@ -863,7 +863,7 @@ def cmd_sync_auto(names):
         return
     r = sync(names)
     for x in r["machines"]:
-        print(f"{time.strftime('%H:%M:%S')} sync {x['machine']}: {x['state']} {'; '.join(x['details'])}".rstrip(), flush=True)
+        logs.info(f"sync {x['state']}", cause="; ".join(x["details"]) or None, machine=x["machine"])
 
 
 # ---- the reach map --------------------------------------------------------------------------

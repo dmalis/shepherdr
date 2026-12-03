@@ -1,6 +1,6 @@
 """Leftovers (SHEP-565): what a task started and left running after it finished (dev servers, previews, test servers,
 browsers, watchers) is stopped, and the private shares (tailscale serve) that pointed at them are closed. Nothing is
-deleted: only processes stop, and each stop is logged (stopped.log).
+deleted: only processes stop, and each stop is logged (logs.py).
 
 Whose a process is: the task key its environment carries (SHEPHERDR_BROWSER_TASK, which every task's shell has and every
 process it starts inherits), else its nearest ancestor's (Chrome overwrites its own), else a Done task's worktree in
@@ -26,7 +26,7 @@ import subprocess
 import sys
 import time
 
-from . import durable
+from . import durable, logs
 from .base import WHERE
 
 DIR = os.environ.get("SHEPHERDR_TASK_LEFTOVERS") or os.path.join(WHERE.roots["state"], "leftovers")
@@ -56,12 +56,6 @@ def _read_json(p, dflt):
 def _write_json(p, d):
     os.makedirs(DIR, exist_ok=True)
     durable.write_json(p, d)
-
-
-def _log(entry):
-    os.makedirs(DIR, exist_ok=True)
-    with open(path("stopped.log"), "a") as f:
-        f.write(json.dumps(entry) + "\n")
 
 
 # ---- what runs here --------------------------------------------------------------------------------------------------
@@ -373,9 +367,10 @@ def _stop(procs, roots, why, force=False):
         done.append({"pid": pid, "task": p.get("owner"), "cmd": p["cmd"][:300], "mb": round(p["kb"] / 1024), "why": why,
                      "signal": "KILL" if force else "TERM"})
     shares = close_shares(ports)
-    at = int(time.time() * 1000)
     for d in done:
-        _log({"at": at, **d, **({"ports": sorted(ports)} if ports else {}), **({"shares": shares} if shares else {})})
+        logs.info("stopped a finished task's leftover", task=d["task"], cause=d["why"],
+                  **{k: v for k, v in d.items() if k not in ("task", "why")},
+                  **({"ports": sorted(ports)} if ports else {}), **({"shares": shares} if shares else {}))
     return done
 
 

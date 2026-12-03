@@ -26,6 +26,9 @@ class Leftovers(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.procs = []
+        env = mock.patch.dict(os.environ, {"SHEPHERDR_TASK_STORE": self.dir})   # its log beside it (logs.folder)
+        env.start()
+        self.addCleanup(env.stop)
         for name, value in (("DIR", os.path.join(self.dir, "state")), ("GRACE_S", 0), ("EVERY_S", 0), ("KILL_S", 0)):
             p = mock.patch.object(L, name, value)
             p.start()
@@ -113,8 +116,9 @@ class Leftovers(unittest.TestCase):
             calls = f.read()
         self.assertIn("serve --https=443 --set-path /shop off", calls)
         self.assertNotIn("/other", calls)
-        with open(os.path.join(L.DIR, "stopped.log")) as f:
-            logged = [json.loads(x) for x in f]
+        with open(os.path.join(self.dir, ".logs", "tasks.jsonl")) as f:
+            logged = [x for x in map(json.loads, f) if x["msg"] == "stopped a finished task's leftover"]
+        self.assertEqual(logged[0]["cause"], "task finished")
         self.assertEqual(logged[0]["task"], "dev-shop#1")
         self.assertEqual(logged[0]["shares"], ["https:443/shop"])
 

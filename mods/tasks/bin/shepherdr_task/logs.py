@@ -1,0 +1,128 @@
+"""The one log of shepherdr-task's processes (layer 4b, docs/specs/layers/4-install-health.md): every process writes
+through info, warn and error. One JSON line each, the same format as the service's (service/logs.ts;
+test/fixtures/log-line.json): at, level, proc, pid, task, cause, msg, then the caller's own fields.
+
+- task: the task the line is about, or null. cause: why it happened (an error, a schedule's reason, who stopped it).
+- The file is tasks.jsonl in the state folder's logs/ (beside a test's own SHEPHERDR_TASK_STORE). It is bounded: at
+  MAX_BYTES it moves to .1 (and .1 to .2, KEEP older files in all). Several processes write at once, so each line is
+  opened, rotated if needed and appended under the file's lock.
+- setup(proc, echo=True): a long-running process also says each line on its own output (herdr-core's terminal).
+- Logging never raises and never stops the work it records.
+
+Not here: records Shepherdr reads back (the task lists, the stall history) and another program's captured output (an
+after-merge command's, a setup's, an install's)."""
+import json
+import logging
+import os
+import sys
+import time
+
+from . import durable
+
+NAME = "tasks.jsonl"
+MAX_BYTES = 2 * 1024 * 1024
+KEEP = 2
+TEXT = 8000          # a longer text is cut, so one line can't be the whole bound
+LOCK_S = 2           # a writer that can't take the lock still appends; it only doesn't rotate
+
+_LEVELS = {logging.INFO: "info", logging.WARNING: "warn", logging.ERROR: "error"}
+_proc, _echo = "shepherdr-task", False
+
+
+def setup(proc, echo=False):
+    """Names this process on its lines; echo: also write each line to its own output."""
+    global _proc, _echo
+    _proc, _echo = proc, echo
+
+
+def folder():
+    """Where the logs are on this machine now."""
+    store = os.environ.get("SHEPHERDR_TASK_STORE")
+    if store:
+        return os.path.join(store, ".logs")
+    from . import base   # here, not at the top: base writes through this module
+    return os.path.join(base.WHERE.roots["state"], "logs")
+
+
+def path():
+    return os.path.join(folder(), NAME)
+
+
+def info(msg, task=None, cause=None, folder=None, **fields):
+    _write(logging.INFO, msg, task, cause, folder, fields)
+
+
+def warn(msg, task=None, cause=None, folder=None, **fields):
+    _write(logging.WARNING, msg, task, cause, folder, fields)
+
+
+def error(msg, task=None, cause=None, folder=None, **fields):
+    _write(logging.ERROR, msg, task, cause, folder, fields)
+
+
+def _cut(v):
+    return v[:TEXT] + "…" if isinstance(v, str) and len(v) > TEXT else v
+
+
+class _Json(logging.Formatter):
+    def format(self, record):
+        task, cause, fields = record.line
+        if isinstance(cause, BaseException):
+            cause = f"{type(cause).__name__}: {cause}"
+        t = record.created
+        out = {"at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + ".%03dZ" % (int(t * 1000) % 1000),
+               "level": _LEVELS[record.levelno], "proc": _proc, "pid": record.process, "task": task,
+               "cause": _cut(cause if cause is None or isinstance(cause, str) else str(cause)), "msg": _cut(record.getMessage())}
+        for k, v in fields.items():
+            out.setdefault(k, _cut(v))
+        return json.dumps(out, ensure_ascii=False, default=str)
+
+
+class _File(logging.Handler):
+    def emit(self, record):
+        try:
+            text = self.format(record) + "\n"
+            if _echo:
+                try:
+                    sys.stdout.write(text)
+                    sys.stdout.flush()
+                except (OSError, ValueError):
+                    pass
+            where = record.folder or folder()
+            file = os.path.join(where, NAME)
+            os.makedirs(where, exist_ok=True)
+            with durable.Lock(file + ".lock", wait=LOCK_S) as lock:
+                if lock.held:
+                    _rotate(file, len(text.encode("utf-8", "replace")))
+                with open(file, "a", encoding="utf-8", errors="replace") as f:
+                    f.write(text)
+        except Exception:  # noqa: BLE001 - a log line never stops the work it records
+            pass
+
+
+def _rotate(file, more):
+    """Moves the file along when `more` bytes would take it past the bound. Called under its lock."""
+    try:
+        if os.path.getsize(file) + more <= MAX_BYTES:
+            return
+    except OSError:
+        return
+    for n in range(KEEP, 0, -1):
+        older = f"{file}.{n - 1}" if n > 1 else file
+        if os.path.exists(older):
+            durable.move(older, f"{file}.{n}")
+
+
+_handler = _File()
+_handler.setFormatter(_Json())
+_logger = logging.getLogger("shepherdr")
+_logger.setLevel(logging.INFO)
+_logger.propagate = False
+_logger.handlers = [_handler]
+
+
+def _write(level, msg, task, cause, where, fields):
+    try:
+        _logger.log(level, "%s", msg, extra={"line": (task, cause, fields), "folder": where})
+    except Exception:  # noqa: BLE001
+        pass

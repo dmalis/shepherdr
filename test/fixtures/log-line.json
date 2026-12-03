@@ -1,0 +1,6 @@
+{
+  "about": "The one log line both languages write (docs/specs/layers/4-install-health.md, 4b): test_task_logs.py and service/logs.test.ts hold their modules to it.",
+  "keys": ["at", "level", "proc", "pid", "task", "cause", "msg"],
+  "levels": ["info", "warn", "error"],
+  "at": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$"
+}
