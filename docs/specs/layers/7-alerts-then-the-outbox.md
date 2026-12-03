@@ -51,8 +51,9 @@ store's `needs.json`, under the same lock", read by the service with that machin
 - **The storage port:** `load()` (the file's data, no lock) and `edit(fn)` (fn on the data under the lock, then saved
   whole and confirmed; fn raising saves nothing). Adapters: `need_rows.NeedsFile` (the real one) and `MemoryNeeds`
   (`test/memory_ports.py`: a failed save as data).
-- **Refused rather than lost:** a save that fails (`durable.NotSaved`) raises, and `shepherdr-task alert` says
-  "Not sent" with words, the file as it was.
+- **Refused rather than lost:** a save that fails (`durable.NotSaved`) raises with words, the file as it was; a
+  writer never starts from an empty file over one it couldn't read or parse (refused, the file left for a person);
+  a folder sync that fails after the rename is `durable.NotConfirmed` (written, a crash may still lose it).
 
 ### No clock acts on a row
 
@@ -63,7 +64,8 @@ or while its task waits on you; a terminal that ended is "ended") is read over a
   the oldest one-off row (`source` `alert` or `triage`, no key of its own) with `how` `overflow`, and adds one to the
   file's `overflow` (`count`, `since`, `why`): the service shows it as one bell line, "N older alerts set aside here",
   with its count and cause (#634's lesson: the notice is outside what was cut). Rows a source keeps by key (the memory
-  guard, the restart notice, a machine's titled alerts) are never set aside. Closed rows keep the newest `CLOSED_KEEP`
+  guard, the restart notice, a machine's titled alerts) are never set aside, nor is the row just raised: with no
+  other one-off left, the bound is passed rather than a new alert lost. Closed rows keep the newest `CLOSED_KEEP`
   (200), by count.
 - **Who clears each:**
 
@@ -85,7 +87,8 @@ A plugin switch until 3c (rebuild.md, "Every layer has these"): `alert-rows` in 
   writes no label; a switch moves the writer, never adds one.
 - **The reader is not switched:** the service always reads rows beside the labels ("the reader ships before the
   writer"). So with the switch turned off after rows were written, they still show, and the sources still clear them:
-  each clear path clears both a row with its id and the label it wrote when off.
+  each clear path clears both a row with its id and the label it wrote when off. A keyed writer that writes its
+  label again (the switch off) clears its own row in the same step, so the newest words show, never an older row's.
 
 ### The reader (the service)
 
@@ -128,6 +131,14 @@ the labels return as the writers' path: no store is converted, so no down step; 
 | A failed save refused with words, nothing half kept | `Table.test_a_save_that_fails_is_refused_and_keeps_nothing` |
 | A held message reports to its sender; "told" after the commit, a pending row never overwritten (#642, #644, #663); "no live Assistant reachable" held and visible; ids across machines minted by `deliver`; the space in the envelope; the kinds, marks and states enums | part 2 (the outbox) |
 | Delete the label and its writers | part 3 |
+
+## Follow-ups from the review round
+
+- The service marks an alert told (`alert-ledger.ts`) before its push and bell row are written: a restart between
+  them tells it never. Today's ledger, for labels and rows alike; "told only after the commit" is part 2's outbox.
+- The rows ride in the task-list read's 8 MiB cap: 300 rows at the largest body can pass it. Budget them apart.
+- The bell keeps 7 days: an open row older than that is in the row file and the page's toasts, not the bell.
+- The guard's count for `needs.py` includes the new `--clear` of a label; count raises and clears apart.
 
 ## Numbers and the ratchet
 

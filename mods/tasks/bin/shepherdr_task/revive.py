@@ -298,6 +298,7 @@ def cut_alert_pass(report):
             report["cut_alert"] = alert["body"]
         return
     if (sched or {}).get("state") == "live" and run(["hc", "label", SCHEDULER, "shepherdr.alert=" + json.dumps(alert, ensure_ascii=False, separators=(",", ":"))]).returncode == 0:
+        need_rows.clear_if_kept(d["id"], "moved-on", "Kept as a label again.")   # the switch off again: one notice shows
         report["cut_alert"] = alert["body"]
 
 

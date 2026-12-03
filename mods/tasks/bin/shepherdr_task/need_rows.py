@@ -51,14 +51,25 @@ class NeedsFile:
     def path(self):
         return os.path.join(self.folder, FILE)
 
-    def load(self):
-        """The file's data as read now (no lock); an empty file's when it is missing or not a rows file."""
+    def load(self, strict=False):
+        """The file's data as read now (no lock); an empty file's when it is missing. One that can't be read or isn't
+        a rows file reads as empty, or, strict (a writer's read), is refused: a write never starts from an empty file
+        over saved rows it couldn't read."""
         try:
             with open(self.path, encoding="utf-8") as f:
                 d = json.load(f)
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return _empty()
-        return d if isinstance(d, dict) and isinstance(d.get("needs"), list) else _empty()
+        except (OSError, ValueError) as e:
+            if strict:
+                raise durable.NotSaved(f"Not saved: the alerts file here can't be read ({getattr(e, 'strerror', None) or e}), "
+                                       "so nothing was written over it.")
+            return _empty()
+        if isinstance(d, dict) and isinstance(d.get("needs"), list):
+            return d
+        if strict:
+            raise durable.NotSaved("Not saved: the alerts file here isn't an alerts file, so nothing was written over it.")
+        return _empty()
 
     def edit(self, fn, wait=30):
         """fn(data) under the lock, then the file saved whole and synced -> what fn returned. fn raising, or
@@ -67,7 +78,7 @@ class NeedsFile:
         with durable.Lock(os.path.join(self.folder, ".need-rows.lock"), wait=wait) as lock:
             if not lock.held:
                 raise Fail("Not saved: the alerts here are busy, try again in a moment. Nothing was changed.")
-            d = self.load()
+            d = self.load(strict=True)
             out = fn(d)
             if out is None:
                 return None
@@ -75,6 +86,11 @@ class NeedsFile:
                 durable.write_json(self.path, d, sync=True, ensure_ascii=False, separators=(",", ":"))
             except OSError as e:
                 raise durable.NotSaved(f"Not saved: the alerts file couldn't be written ({e.strerror or e}).")
+            try:
+                durable.confirm_dir(self.folder)
+            except OSError as e:
+                raise durable.NotConfirmed(f"Save not confirmed: the alerts file was written, but its folder couldn't be "
+                                           f"synced ({e.strerror or e}); a crash may still lose it.")
             return out
 
 
@@ -89,14 +105,15 @@ def _words(need):
     return why, str(need.get("body") or "")
 
 
-def _set_aside(d, at):
+def _set_aside(d, at, new):
     """Past OPEN_MAX open rows: the oldest one-off (no key of its own: an agent's or Triage's alert) closed as
-    overflow, and counted in the file, so the reader says how many and why."""
+    overflow, and counted in the file, so the reader says how many and why. Never `new`, the row just raised: with no
+    other one-off to set aside, the bound is passed rather than a new alert lost."""
     while True:
         rows = [r for r in d["needs"] if not r.get("outcome")]
         if len(rows) <= OPEN_MAX:
             return
-        spare = [r for r in rows if not r.get("keyed")]
+        spare = [r for r in rows if not r.get("keyed") and r is not new]
         if not spare:
             return
         oldest = min(spare, key=lambda r: r.get("since") or 0)
@@ -135,7 +152,7 @@ def raise_need(need, storage=None):
                 row[k] = copy.deepcopy(need[k])
             else:
                 row.pop(k, None)
-        _set_aside(d, at)
+        _set_aside(d, at, row)
         _trim(d)
         return copy.deepcopy(row)
     return (storage or NeedsFile()).edit(edit)

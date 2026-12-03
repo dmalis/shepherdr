@@ -893,6 +893,7 @@ def memory_guard(report):
         g["alerted"] = now()
         report["memory_guard"]["alert"] = alert["title"]
     elif run(["hc", "label", SCHEDULER, "shepherdr.alert=" + json.dumps(alert, ensure_ascii=False, separators=(",", ":"))]).returncode == 0:
+        need_rows.clear_if_kept(MEMORY_NEED, "moved-on", "Kept as a label again.")   # the switch off again: the label's words show
         g["alerted"] = now()
         report["memory_guard"]["alert"] = alert["title"]
     durable.write_json(GUARD_FILE, g)

@@ -75,6 +75,14 @@ class Table:
             need_rows.raise_need(alert("Another"), self.storage)
             self.assertIn(row["id"], self.ids())
 
+    def test_a_new_alert_is_never_the_one_set_aside(self):
+        """With every open row kept by its source's key, a new one-off passes the bound rather than being lost."""
+        for i in range(need_rows.OPEN_MAX):
+            need_rows.raise_need({"source": "machine", "id": f"m{i}", "why": f"Machine {i}"}, self.storage)
+        new = need_rows.raise_need(alert("Deploy is down", "Checks fail"), self.storage)
+        self.assertNotIn("outcome", new)
+        self.assertIn(new["id"], self.ids())
+
     def test_refusals_change_nothing(self):
         for bad in ({"source": "rumour", "why": "x"}, {"source": "alert", "why": "  "}):
             with self.assertRaises(Fail):
@@ -147,6 +155,30 @@ class Files(Table, unittest.TestCase):
             self.assertEqual(p.exitcode, 0)
         whys = sorted(r["why"] for r in need_rows.open_needs(self.storage))
         self.assertEqual(whys, sorted(f"{n} {i}" for n in ("a", "b") for i in range(20)))
+
+    def test_a_file_that_cant_be_read_is_never_written_over(self):
+        first = need_rows.raise_need(alert("Saved first"), self.storage)
+        real = open
+
+        def eio(path, *a, **k):
+            if str(path).endswith(need_rows.FILE) and not a and not k.get("mode"):
+                raise OSError(5, "Input/output error")
+            return real(path, *a, **k)
+        with mock.patch("builtins.open", eio):
+            with self.assertRaises(durable.NotSaved):
+                need_rows.raise_need(alert("Second"), self.storage)
+        self.assertEqual([r["id"] for r in need_rows.open_needs(self.storage)], [first["id"]])
+        with open(os.path.join(self.dir, need_rows.FILE), "w") as f:
+            f.write("{not json")
+        with self.assertRaises(durable.NotSaved):
+            need_rows.raise_need(alert("Third"), self.storage)
+        with open(os.path.join(self.dir, need_rows.FILE)) as f:
+            self.assertEqual(f.read(), "{not json", "left as it was for a person to look at")
+
+    def test_a_folder_that_cant_be_synced_is_not_confirmed(self):
+        with mock.patch.object(durable, "confirm_dir", side_effect=OSError(5, "Input/output error")):
+            with self.assertRaises(durable.NotConfirmed):
+                need_rows.raise_need(alert("Written, not confirmed"), self.storage)
 
     def test_reads_need_nothing_writable(self):
         need_rows.raise_need(alert("Readable"), self.storage)
@@ -253,6 +285,15 @@ class Writers(unittest.TestCase):
         self.assertEqual(r["code"], 0, r["err"])
         self.assertEqual(json.loads(self.labels("w1")["shepherdr.alert"])["title"], "Deploy is down")
         self.assertFalse(os.path.exists(os.path.join(self.th.store, ".need-rows.json")))
+
+    def test_switched_off_a_machine_alert_said_again_shows_its_new_words(self):
+        self.switch(True)
+        self.assertEqual(self.th.ht("alert", "Disk almost full", "--body", "91% used on /")["code"], 0)
+        self.switch(False)
+        self.assertEqual(self.th.ht("alert", "Disk almost full", "--body", "99% used, writes failing")["code"], 0)
+        self.assertEqual(need_rows.open_needs(self.storage), [], "its row gave way to the label")
+        [shown] = json.loads(self.labels("shepherdr-automations")["shepherdr.machine-alerts"])
+        self.assertEqual(shown["body"], "99% used, writes failing")
 
     def test_switched_off_after_rows_the_rows_stay_and_still_clear(self):
         self.switch(True)

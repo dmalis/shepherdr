@@ -105,6 +105,8 @@ def raise_alert(args, title, body):
         say(args, {**row, "title": title, "updated": bool(was)},
             "Updated in the bell (a machine's alert never buzzes)." if was else "Kept in the bell (a machine's alert never buzzes).")
         return
+    # the switch off again: its row from when it was on gives way to the label (one writer: the newest words show)
+    need_rows.clear_if_kept(ident(title), "moved-on", "Kept as a label again.")
     with _locked():
         alerts = held()
         was = next((a for a in alerts if a["title"] == title), None)
