@@ -298,6 +298,24 @@ stated wait outrank fresh progress; `turn_end()` can take a Codex commentary mes
 an async question as answered once the tool acknowledges it, and starts a turn at a user item that mixes injected
 context with typed words.
 
+## A reviewer before its first turn ends
+
+`wait-for` said only "turn 0, still working" about a Codex reviewer that had been running commands for minutes, so
+its worker read the screen by hand each time. Before a reviewer's first turn ends, `reviewer_start.first_turn(k,
+screen) -> {state, words}` now answers from the agent word, and `wait-for` (its line, note and `first_turn` in its
+JSON) and `reviewed`'s "hasn't finished its first answer yet" say it:
+
+| Its word | Said | The worker |
+|---|---|---|
+| working | working since <time> (first turn) | waits again |
+| asking trust or sign-in, or its screen a start screen | on its start screen since <time>: <the ask> | tells the person |
+| no turn and no work, started under 90 s ago | starting since <time> | waits again |
+| the same, older, with no status ever | on its start screen since <time>: its screen's question or last line | reads it |
+| the same, older, with a status (idle, an error) | stopped before its first turn since <time>: <cause> | reads it |
+
+A prompt in its turn (a permission, its own menu) keeps wait-for's "blocked" words. Exit codes are unchanged, and
+nothing is typed or pressed. No switch: it changes what a worker reads, not what anything does to an agent.
+
 ## The switch
 
 None in part 6: it changes no answer a person sees. 6b changes three things: a Claude Code trust screen reported by

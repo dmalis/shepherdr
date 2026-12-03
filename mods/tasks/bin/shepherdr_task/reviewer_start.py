@@ -13,8 +13,12 @@ busy worker is withdrawn once its reviewer moved on (withdraw).
 Nothing here presses a key or answers a screen (AGENTS.md "Nothing that risks a ban").
 """
 
+import datetime
+
+from .agent_word import ASKING, START_ASKS, STARTING, WORKING, agent_state
 from .ask_closed import notice
 from .agents import ASKS, screen_line, startup_reason, status_word
+from .base import now
 
 # Still the same screen this long and no status ever reported: it hasn't begun its session (both CLIs report working
 # within seconds of reading their prompt).
@@ -40,6 +44,48 @@ def start_screen(k, text):
 def before_session(k):
     """It has reported no status at all: still before its session (a start screen, or a slow start)."""
     return not status_word(k)
+
+
+def first_turn(k, text):
+    """What reviewer k does before its first turn has ended, from its agent word (layer 6, agent_word.agent_state):
+    {state, words}, words the rest of a sentence that starts with its name. state: "working"; "starting" (just started:
+    wait again); "start-screen" (the person's to answer); "stopped" (needs a look). None once a turn ended, when it
+    isn't live, or while it waits on a prompt in its turn (wait-for says that itself). text: its screen's, or None.
+    #830: "turn 0" alone never told working from stuck, so its worker read the screen by hand."""
+    if not k or k.get("state", "live") != "live" or k.get("turn"):
+        return None
+    word = agent_state(k, text)
+    born = k.get("created_ms")
+    at = word.since or born
+    since = f" since {datetime.datetime.fromtimestamp(at / 1000):%H:%M}" if at else ""
+
+    def said(state, words):
+        return {"state": state, "words": words}
+    if word.state is WORKING:
+        return said("working", f"is working{since} (first turn)")
+    if word.state is ASKING:
+        screen = start_screen(k, text)
+        asked = screen[1] if screen else START_ASKS.get(word.asks)
+        return said("start-screen", f"is on its start screen{since}: {asked}") if asked else None
+    if not born:
+        return None   # its start unknown, as agents.not_begun: nothing to claim
+    if now() - born < START_MS:
+        return said("starting", f"is starting{since}")
+    if word.state is STARTING and before_session(k):
+        line = screen_line(text)
+        seen = f"its screen {'asks' if asks(text) else 'ends'} \"{line[:80]}\"" if line else "it reports no status"
+        return said("start-screen", f"is on its start screen{since}: {seen}")
+    return said("stopped", f"has stopped before its first turn{since}: {word.cause or 'idle, with no turn yet'}")
+
+
+def next_step(state, name):
+    """What its waiter does about first_turn's state."""
+    if state == "start-screen":
+        return (f"`hc read {name}` shows it: that screen is the person's to answer, so tell them \"Your reviewer is waiting "
+                "on a startup screen; answer it in its terminal\", never press keys in it, then wait for it again.")
+    if state == "stopped":
+        return f"`hc read {name}` to see why."
+    return "wait for it again."
 
 
 def asks(text):

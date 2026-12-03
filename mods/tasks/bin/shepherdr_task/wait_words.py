@@ -22,9 +22,9 @@ def wait_line(name, ht="shepherdr-task"):
 
 
 def worker_rule():
-    """The worker template's wait sentence (its start, up to the turn-0 case it goes on with). templates/worker.md
+    """The worker template's wait sentence (its start, up to when to wait again, which it goes on with). templates/worker.md
     says it as plain text, which the installer copies as it is; test_repo.OneWaitEverywhere fails on a new WAIT_S
     until that file says the same."""
     return (f"Wait for it with {wait_line('<its name>')} (it fits a CLI's 2-minute command limit, so it is never "
             "moved to the background; `hc wait` alone can end at its startup or on a message to you; "
-            "again on a timeout, or when it returns")
+            "again on a timeout")

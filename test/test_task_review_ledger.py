@@ -30,8 +30,11 @@ class ReviewAsAHelperAgent(unittest.TestCase):
             self.assertIn("codex --no-daemon --sandbox read-only", words)
             self.assertIn("claude --permission-mode dontAsk", words)
             self.assertNotIn("permission-mode plan", words)  # #1181
-            self.assertIn("still at turn 0 after a timeout, `hc read <its name>` to see why", words)  # #1191
-            self.assertIn("or when it returns at once at turn 0 while `hc read <its name>` shows it still working", words)  # #1510
+            # layer 6 (#830): what wait-for says decides, never turn 0: run it again while it says working; only a start
+            # screen (#1191) or a stop needs a look
+            self.assertIn("again on a timeout while it says working or starting; only when it says start screen or "
+                          "stopped, `hc read <its name>` to see why:", words)
+            self.assertNotIn("turn 0 after a timeout", words)
             self.assertIn('"Your reviewer is waiting on a startup screen; answer it in its terminal"', words)
             self.assertNotIn("`hc keys <its name> enter`", words)
             self.assertIn("exactly as the Reviewer line gives it", words)
@@ -41,8 +44,9 @@ class ReviewAsAHelperAgent(unittest.TestCase):
         # words and any template still saying the old words (main's shipped one, an edited one) name wait-for
         # #584: the shipped template says the wait made from wait_words, as the built-in does; nothing rewrites a
         # template at a task's start for it (an untouched installed one is updated by the installer's hash check)
-        self.assertIn(templates.ONE_RULE, worker)
-        w562 = worker.replace(templates.ONE_RULE, templates.ONE_OLD)   # the shipped template as #562 left it
+        from shepherdr_task.wait_words import worker_rule
+        self.assertIn(worker_rule(), worker)
+        w562 = worker.replace(worker_rule(), templates.FOREGROUND_RULE)   # the shipped wait sentence as #562 left it
         self.assertNotEqual(w562, worker)
         for words in (templates.WORKER_MD, worker):
             self.assertIn("Wait for it with `shepherdr-task wait-for <its name> --timeout 90` in the foreground, again on "

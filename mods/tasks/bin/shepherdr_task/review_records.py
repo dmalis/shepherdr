@@ -631,6 +631,19 @@ def exit_of(row, k, log=None):
     return out
 
 
+def doing_first(row, k):
+    """What a live reviewer does before its first turn ended (reviewer_start.first_turn), its screen read once."""
+    if not k or not row.get("address"):
+        return None
+    from .reviewer_start import first_turn
+    from .reviewers import screen_text
+    try:
+        text = screen_text(row["address"])
+    except Exception:   # only a reading: never what fails reviewed
+        text = None
+    return first_turn(k, text)
+
+
 def collect(s, t, row, note=None):
     """Reads the launch's reviewer: (record, None, its hc record) once its first turn's answer is in its log, or
     (None, why, k): "waiting" while there is none yet, else why there never will be (the launch failed). Its caller
@@ -898,8 +911,10 @@ def cmd_reviewed(args):
                 text = slots_said   # #730: each reviewer's outcome so far, and the one next step
             elif why == "waiting":
                 name = row.get("name") or row.get("address")
+                first = doing_first(row, k)   # layer 6: at work, on its start screen or stopped, never only "not done"
                 text = (f"{s.name(t)}: your reviewer {name} hasn't finished its first answer yet (commit {row['sha'][:7]}): "
-                        f"no round yet. Wait for it with {wait_line(name, ht)}, then run {again} again. If it "
+                        f"no round yet." + (f" It {first['words']}." if first else "")
+                        + f" Wait for it with {wait_line(name, ht)}, then run {again} again. If it "
                         "waits on a start screen (trust, hooks, imports or sign-in), that screen is the person's to answer: "
                         "tell them \"Your reviewer is waiting on a startup screen; answer it in its terminal\", and never "
                         "press keys in it yourself.")

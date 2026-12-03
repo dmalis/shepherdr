@@ -4216,6 +4216,95 @@ class WaitForSaysWhy(unittest.TestCase):
         self.assertIn("wait-for: ended from outside (SIGTERM)", err)
 
 
+class WaitSaysWhatItsFirstTurnDoes(unittest.TestCase):
+    """Layer 6 (#830): wait-for said "turn 0, still working" for 3 to 6 minutes about a Codex reviewer that was plainly
+    running commands, so its worker read its screen by hand each time. Before a reviewer's first turn ends it now says
+    what its agent word says: working since a time, on its start screen, or stopped before the turn. A fake hc."""
+
+    setUp, wait, idle0 = WorkersNeverStallWait.setUp, WorkersNeverStallWait.wait, WorkersNeverStallWait.idle0
+
+    AT = int(datetime.datetime(2026, 1, 5, 14, 2).timestamp() * 1000)   # "14:02", this machine's time, long ago
+    LOOK = "`hc read sd-1-review`"
+
+    def check_in(self, status="working", **more):
+        return {"ended": False, "reason": "timeout", "status": status, "turn": 0, "terminal": "t2", **more}
+
+    def reviewer(self, agent="codex", **more):
+        self.terminal = {"state": "live", "turn": 0, "status": None, "created_ms": self.AT,
+                         "labels": {"shepherdr.agent": agent}, **more}
+
+    def after_the_whole_wait(self, answer, screen=None):
+        self.calls, self.reads, self.t, self.screen = [], [], [0.0], screen
+        self.answers = [dict(answer) for _ in range(20)]
+        hc = self.hw.hc
+
+        def timed(*args):   # hc's own check-in comes only once the wait's time has passed
+            if args[0] == "wait" and answer.get("reason") == "timeout":
+                self.t[0] += int(args[3])
+            return hc(*args)
+        with unittest.mock.patch.object(self.hw, "hc", timed):
+            out = self.wait(10)
+        return out, self.hw.line("sd-1-review", out, 10, 10)
+
+    def test_working_in_its_first_turn(self):
+        self.reviewer(status={"state": "working"}, status_ms=self.AT, created_ms=self.AT - 5000)
+        for answer in (self.check_in(), self.idle0()):   # its last answer a check-in, or its startup idle again
+            with self.subTest(answer.get("status")):
+                out, said = self.after_the_whole_wait(answer, "• Ran git diff\n› ")
+                self.assertEqual((out["why"], self.hw.WHY[out["why"]]), ("timeout", 3))
+                self.assertEqual(said, "wait-for: timeout: the 10 s ran out and sd-1-review is working since 14:02 "
+                                       "(first turn). Nothing ended: wait for it again.")
+                self.assertEqual(out["note"], "sd-1-review is working since 14:02 (first turn): wait for it again.")
+                self.assertEqual(len(self.reads), 1)
+
+    def test_on_its_start_screen(self):
+        codex_trust = "Do you trust the contents of this directory?\n› 1. Yes, continue\n  2. No, quit"
+        self.reviewer()   # Codex's trust screen: herdr-core hears nothing of it
+        out, said = self.after_the_whole_wait(self.idle0(), codex_trust)
+        self.assertEqual((out["why"], self.hw.WHY[out["why"]]), ("timeout", 3))
+        self.assertIn("sd-1-review is on its start screen since 14:02: Asks to trust this folder.", said)
+        for words in (said, out["note"]):
+            self.assertIn("Your reviewer is waiting on a startup screen; answer it in its terminal", words)
+            self.assertIn("never press keys in it", words)
+        # Claude Code's, reported by herdr-core as a prompt: the same words, still the person's (exit 6)
+        self.reviewer("claude", status={"state": "blocked", "kind": "permission", "msg": "trust this folder"},
+                      status_ms=self.AT)
+        out, said = self.after_the_whole_wait(self.check_in("blocked"))
+        self.assertEqual((out["why"], self.hw.WHY[out["why"]]), ("blocked", 6))
+        self.assertIn("wait-for: blocked: sd-1-review is on its start screen since 14:02: Asks to trust this folder.", said)
+        self.assertNotIn("mid-turn", said)
+        self.assertIn("never press keys in it", said)
+        # a screen nobody here knows, no status ever: still its start screen, with the screen's own question
+        self.reviewer("claude")
+        out, said = self.after_the_whole_wait(self.idle0(), "Allow external CLAUDE.md imports?\n 1. Yes\n 2. No")
+        self.assertIn("is on its start screen since 14:02: its screen asks \"Allow external CLAUDE.md imports?\".", said)
+        out, said = self.after_the_whole_wait(self.idle0(), None)
+        self.assertIn("is on its start screen since 14:02: it reports no status.", said)
+
+    def test_stopped_before_its_first_turn(self):
+        self.reviewer(status={"state": "idle"}, status_ms=self.AT)
+        out, said = self.after_the_whole_wait(self.idle0(), "› ")
+        self.assertIn("sd-1-review has stopped before its first turn since 14:02: idle, with no turn yet. " + self.LOOK, said)
+        self.assertNotIn("working", said)
+
+    def test_one_only_just_started_is_starting(self):
+        # a short wait right after its start is no reason to look at its screen
+        self.reviewer(created_ms=int(time.time() * 1000))
+        out, said = self.after_the_whole_wait(self.idle0(), "")
+        self.assertIn("sd-1-review is starting since", said)
+        self.assertIn("wait for it again", said)
+        self.assertNotIn("hc read", said)
+
+    def test_a_prompt_in_its_first_turn_and_a_later_turn_read_as_before(self):
+        self.reviewer(status={"state": "blocked", "kind": "permission"}, status_ms=self.AT)
+        out, said = self.after_the_whole_wait(self.check_in("blocked"), "Run the tests?\n> 1. Yes\n  2. No")
+        self.assertIn("sd-1-review waits mid-turn on a prompt", said)
+        self.reviewer(status={"state": "working"}, status_ms=self.AT, turn=2)
+        out, said = self.after_the_whole_wait({**self.check_in(), "turn": 2})
+        self.assertIn("sd-1-review is still working.", said)
+        self.assertNotIn("first turn", said)
+
+
 class AgentOnItsMenu(unittest.TestCase):
     """dmalis/shepherdr never-stalls 4a: a reviewer or helper on its own menu (Codex's rate-limit model switch) is the
     person's to answer. Read only off its screen (test/agent-menu-screens.json, the service's twin reads the same);

@@ -7,9 +7,9 @@ a file that reads the generated enums is held to compare none raw (test_repo.Clo
 from collections import namedtuple
 
 from . import harness
-from .agents import front
+from .agents import REASONS, front
 from .base import at_rest
-from .protocol_gen import AgentState
+from .protocol_gen import AgentState, PromptKind
 
 Word = namedtuple("Word", "state since cause asks progress", defaults=(None, None, None, None))
 
@@ -19,6 +19,9 @@ STARTING, WORKING, ASKING, RESTING, GONE = AgentState
 MID_TURN = frozenset({WORKING, ASKING})
 # news waits: its turn isn't over, or it hasn't taken its first message (#444)
 NOT_YET = MID_TURN | {STARTING}
+
+# what an asking agent asks only before its session begins (a start screen), in the words a person reads
+START_ASKS = {PromptKind.TRUST: REASONS["trust"], PromptKind.SIGN_IN: REASONS["signed_out"]}
 
 # herdr-core's status word (its Status.state) -> the word; an unknown word reads as resting, as idle did
 FROM_STATUS = {"working": AgentState.WORKING, "blocked": AgentState.ASKING, "idle": AgentState.RESTING,
