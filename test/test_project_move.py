@@ -30,16 +30,21 @@ def git(*a, cwd):
 class FakeCore:
     """A channel's core: its live terminals and the shared document, written at the version read."""
 
-    def __init__(self, spaces=(), terminals=()):
+    def __init__(self, spaces=(), terminals=(), ident=None):
         self.value, self.version = {"spaces": [dict(s) for s in spaces], "pins": ["keep"]}, 1
-        self.live = [dict(k) for k in terminals]
+        # herdr-core's own record of a live agent's terminal (hc get): the real agent word reads it
+        self.live = [{"state": "live", "agent": "claude", "argv": ["claude"], "turn": 3, **k} for k in terminals]
         self.killed = []
+        self.ident = ident or f"core-{id(self)}"
 
     def terminals(self):
         return [copy.deepcopy(k) for k in self.live]
 
     def working(self, k):
-        return (k.get("status") or {}).get("state") in ("working", "blocked")
+        return pm.busy(k)   # the real predicate, not a stand-in
+
+    def identity(self):
+        return self.ident
 
     def kill(self, address):
         self.killed.append(address)
@@ -161,7 +166,8 @@ class Move(unittest.TestCase):
         self.assertEqual(sorted(p["settings"]), sorted([f"repos/{self.repo}", "spaces/sp1"]))
         self.assertEqual(p["agents"], ["the Assistant of space sp1", "the worker of task proj#2"])
         words = pm.plan_words(p)
-        self.assertIn("These end in Shepherdr Stable, and start again in Shepherdr Insiders", words)
+        self.assertIn("These end in Shepherdr Stable: the Assistant of space sp1; the worker of task proj#2.", words)
+        self.assertIn("neither goes on with its own conversation yet", words)
         self.assertIn("the worker of task proj#2", words)
         self.assertIn("Nothing moved yet", words)
         self.assertEqual(self.read_list("stable", "proj.json"), before)
@@ -291,6 +297,108 @@ class Move(unittest.TestCase):
         with mock.patch.object(pm, "_copy", check):
             self.move()
         self.assertTrue(held and all(held))
+
+    # ---- the review round's findings, each pinned ----
+    def test_a_starting_or_asking_agent_holds_the_move_too(self):
+        for rec in ({"turn": 0, "status": None}, {"status": {"state": "blocked"}}):
+            with self.subTest(rec=rec):
+                self.cores["stable"].live[0].update(rec)
+                got = self.move()
+                self.assertEqual((got["state"], self.cores["stable"].killed), ("draining", []))
+
+    def test_a_space_made_while_the_move_drains_moves_too(self):
+        d = self.read_list("stable", "proj.json")
+        d["tasks"][1]["state"] = "running"
+        self.write_list("stable", "proj.json", d)
+        self.assertEqual(self.move()["state"], "draining")
+        self.cores["stable"].value["spaces"].append({"id": "sp3", "name": "proj web", "folder": os.path.join(self.repo, "web"), "machine": None})
+        s = self.read_settings("stable")
+        s["spaces"]["sp3"] = {"agents": {"suggestions": False}}
+        self.write_settings("stable", s)
+        d["tasks"][1]["state"] = "ready"
+        self.write_list("stable", "proj.json", d)
+        self.assertEqual(self.move()["state"], "moved")
+        self.assertEqual(sorted(s["id"] for s in self.cores["insiders"].value["spaces"]), ["sp1", "sp3"])
+        self.assertIn("sp3", self.read_settings("insiders")["spaces"])
+
+    def test_the_spaces_chat_history_moves_with_it(self):
+        self.cores["stable"].value["chat.history"] = {"sp1": {"kind": "claude", "path": "/h/a.jsonl"}, "sp2": {"kind": "codex", "path": "/h/b.jsonl"}}
+        self.move()
+        self.assertEqual(self.cores["insiders"].value["chat.history"], {"sp1": {"kind": "claude", "path": "/h/a.jsonl"}})
+        self.assertEqual(self.cores["stable"].value["chat.history"], {"sp2": {"kind": "codex", "path": "/h/b.jsonl"}})
+
+    def test_kept_conversations_refuse_the_move_whatever_the_switch_says(self):
+        from shepherdr_task import outbox
+        from memory_ports import MemoryLists
+        tasks = MemoryLists([{"folder": self.repo, "prefix": "PRJ", "tasks": [{"id": 2, "title": "a", "space": "sp1"}]}])
+        outbox.deliver("question:PRJ-2:1", "question", ["assistant:sp1"], "Which?", re="task:PRJ-2", sender="worker:PRJ-2",
+                       payload={"need": "decision", "title": "Which?"}, made="2026-12-01T09:12:00Z", tasks=tasks,
+                       storage=outbox.DbFile(self.stores["stable"]))
+        self.assertEqual(len(outbox.messages_of("space:sp1", storage=outbox.DbFile(self.stores["stable"]))["conversations"]), 1)
+        with self.assertRaises(pm.Refused) as e:
+            self.move()
+        self.assertIn("conversation(s) of this project's spaces as records", str(e.exception))
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", pm.RECORD)))
+
+    def test_a_crash_between_the_copy_and_its_record_resumes(self):
+        real = pm._sha
+        with mock.patch.object(pm, "_sha", side_effect=Crash("after the copy")):
+            with self.assertRaises(Crash):
+                self.move()
+        self.assertTrue(os.path.exists(os.path.join(self.stores["insiders"], "proj.json")))
+        self.assertEqual(pm.record(os.path.join(self.repo, ".git")).get("writing"), "proj.json")
+        self.assertIs(pm._sha, real)
+        self.assertEqual(self.move()["state"], "moved")
+        self.assert_on_insiders()
+
+    def test_a_renamed_repo_moves_the_list_kept_under_its_id(self):
+        git("config", "--local", "shepherdr.id", "pid-1", cwd=self.repo)
+        d = self.read_list("stable", "proj.json")
+        d.update(folder=os.path.join(self.home, "proj-old-name"), project_id="pid-1")
+        self.write_list("stable", "proj.json", d)
+        p = pm.plan(self.repo, "insiders", sides=self.sides())
+        self.assertEqual((p["lists"], p["tasks"]), (["proj.json"], 2))
+        self.move()
+        self.assertEqual(self.read_list("insiders", "proj.json")["project_id"], "pid-1")
+        self.assertIsNone(self.read_list("stable", "proj.json"))
+
+    def test_a_setting_saved_while_the_move_carries_them_is_the_one_that_moves(self):
+        from shepherdr_task import settings_safe
+        real = settings_safe.write_checked
+        calls = []
+
+        def meanwhile(path, guard, **kw):
+            calls.append(path)
+            if len(calls) == 2:   # between the copy into Insiders and the removal from Stable
+                s = self.read_settings("stable")
+                s["repos"][self.repo] = {"tasks": {"review_rounds": 5}}
+                self.write_settings("stable", s)
+            return real(path, guard, **kw)
+        with mock.patch.object(settings_safe, "write_checked", meanwhile):
+            self.move()
+        self.assertEqual(self.read_settings("insiders")["repos"][self.repo], {"tasks": {"review_rounds": 5}})
+        self.assertNotIn(self.repo, self.read_settings("stable")["repos"])
+
+    def test_one_core_behind_both_channels_is_refused_before_anything(self):
+        self.cores["insiders"].ident = self.cores["stable"].ident
+        with self.assertRaises(pm.Refused) as e:
+            self.move()
+        self.assertIn("cores can't be told apart", str(e.exception))
+        self.assertEqual((self.cores["stable"].killed, len(self.cores["stable"].value["spaces"])), ([], 3))
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".git", pm.RECORD)))
+
+    def test_the_switch_waits_until_the_target_reads_the_lists(self):
+        real = pm._spaces
+
+        def break_copy(ctx):
+            with open(os.path.join(self.stores["insiders"], "proj.json"), "w") as f:
+                f.write("{not json")
+            return real(ctx)
+        with mock.patch.dict(pm.STEP_FNS, {"spaces": break_copy}):
+            with self.assertRaises(pm.Fail) as e:
+                self.move()
+        self.assertIn("can't read the task list(s) proj.json", str(e.exception))
+        self.assertNotIn("shepherdr.channel", git("config", "--local", "--list", cwd=self.repo))
 
     # ---- refusals ----
     def test_an_agents_terminal_is_refused_before_anything_is_written(self):

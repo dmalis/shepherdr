@@ -66,13 +66,34 @@ class HcCore:
         self.session = session
 
     def terminals(self):
-        from .carry_over import live_terminals
-        return live_terminals(self.session)
+        """Every live terminal with its record (hc ls, then hc get each). A list that can't be read stops the move:
+        an empty answer would let it end nothing and move the spaces from under a running Assistant."""
+        from .carry_over import hc_json_in
+        rows = hc_json_in(self.session, "ls")
+        if not isinstance(rows, dict) or not isinstance(rows.get("terminals"), list):
+            raise Fail(f"couldn't read the terminals of session {self.session}: run the move again")
+        out = []
+        for k in rows["terminals"]:
+            if k.get("state") == "live" and k.get("address"):
+                d = hc_json_in(self.session, "get", k["address"])
+                if not isinstance(d, dict):
+                    raise Fail(f"couldn't read terminal {k['address']} in session {self.session}: run the move again")
+                if d.get("state") == "live":
+                    out.append(d)
+        return out
 
     def working(self, k):
-        """At work or waiting on the person: the one agent word (layer 6), never the raw status."""
-        from .agent_word import agent_state, MID_TURN
-        return agent_state(k) in MID_TURN
+        """Not at rest: at work, waiting on the person or still starting (the one agent word, layer 6)."""
+        return busy(k)
+
+    def identity(self):
+        """The id of the core that answers this session (its core.json), or None; a socket pinned for every session
+        in herdr-core's config.toml would send both channels to one core, so it is refused."""
+        from . import channel_core
+        if channel_core.pinned():
+            raise Refused("herdr-core's config.toml pins every session's socket: both channels would reach one core, "
+                          "so no project can move. Nothing was changed.")
+        return channel_core.core_id(self.session)
 
     def kill(self, address):
         from .carry_over import hc_in
@@ -95,6 +116,12 @@ class HcCore:
         if ((done["error"].get("data") or {}).get("kind")) == HC_CONFLICT:
             return False
         raise Fail(f"couldn't write the {name} document in session {self.session}: {why(done)}")
+
+
+def busy(k):
+    """An agent not at rest by the one agent word (layer 6): working, asking or starting."""
+    from .agent_word import agent_state, NOT_YET
+    return agent_state(k).state in NOT_YET
 
 
 def side(name, home=None, env=None):
@@ -188,15 +215,35 @@ def _inside(path, top):
 
 
 def lists_of(s, repo):
-    """[(path, list)] of the project's task lists in a channel's store: the repo's and a subfolder project's."""
+    """[(path, list)] of the project's task lists in a channel's store: the repo's and a subfolder project's, and one
+    kept under the repo's id from before it was renamed or moved (the store finds a list by its project_id: SHEP-141)."""
     names = sorted(f for f in os.listdir(s.store) if f.endswith(".json")) if os.path.isdir(s.store) else []
+    pid = _config(repo, "shepherdr.id")
     out = []
     for n in names:
         p = os.path.join(s.store, n)
         d = read_list(p)
-        if is_task_list(d) and _inside(d["folder"], repo):
+        if is_task_list(d) and (_inside(d["folder"], repo) or (pid and d.get("project_id") == pid)):
             out.append((p, d))
     return out
+
+
+def _ours(rec, name):
+    """A file in the target's store this move wrote, or began to write (a crash between the copy and its record)."""
+    return name in ((rec or {}).get("written") or {}) or name == (rec or {}).get("writing")
+
+
+def kept_conversations(s, ids):
+    """How many conversations of these spaces the channel's conversation store keeps (Messages kept as records):
+    whatever its switch says now, those already kept would be left behind."""
+    from . import outbox
+    n = 0
+    for i in ids:
+        try:
+            n += len(outbox.messages_of(f"space:{i}", limit=1, storage=outbox.DbFile(s.store))["conversations"])
+        except Exception as e:   # a store that can't be read refuses the move rather than leaving its rows behind
+            raise Refused(f"Shepherdr {label(s.name)}'s kept messages can't be read ({e}); nothing was changed.") from None
+    return n
 
 
 def _slug(path):
@@ -306,17 +353,24 @@ def plan(folder, to, sides=None):
                 raise Refused(f"{SWITCHES['settlement']} is on in Shepherdr {label(s.name)}: a move across it comes in a later part.")
         if _switch_on(src.settings, "outbox"):
             raise Refused(f"{SWITCHES['outbox']} is on in Shepherdr {label(src.name)}: carrying kept messages comes in a later part.")
+        a, b = src.core.identity(), dst.core.identity()
+        if not a or not b or a == b:
+            raise Refused(f"Shepherdr {label(src.name)}'s and Shepherdr {label(to)}'s cores can't be told apart "
+                          f"({a or 'none answers'}, {b or 'none answers'}): each channel's core must be running, its own. "
+                          "Nothing was changed.")
         lists = lists_of(src, repo)
-        written = (rec or {}).get("written") or {}
         for p, _ in lists:
             there = os.path.join(dst.store, os.path.basename(p))
-            have = _sha(there)
-            if have and have not in written.values():
+            if os.path.exists(there) and not _ours(rec, os.path.basename(p)):
                 raise Refused(f"Shepherdr {label(to)} already keeps a task list at {there} that this move didn't write: "
                               "move it aside first.")
         slugs = (rec or {}).get("slugs") or [_slug(p) for p, _ in lists]
         spaces = spaces_of(src, repo)
-        ids = (rec or {}).get("spaces") or [x["id"] for x in spaces]
+        ids = sorted({*((rec or {}).get("spaces") or []), *(x["id"] for x in spaces)})
+        kept = kept_conversations(src, ids)
+        if kept:
+            raise Refused(f"Shepherdr {label(src.name)} keeps {kept}+ conversation(s) of this project's spaces as "
+                          "records (Messages kept as records): carrying them comes in a later part, so it doesn't move yet.")
         tasks = [t for _, d in lists for t in d.get("tasks") or [] if isinstance(t, dict)]
         agents = agents_of(src, slugs, ids)
         out.update(
@@ -342,8 +396,9 @@ def plan_words(p):
              f"{p['questions']} open question(s)",
              f"- {len(p['settings'])} settings row(s), {p['needs']} open need(s), the space(s) {', '.join(p['spaces']) or 'none'}"]
     if p["agents"]:
-        lines.append(f"These end in Shepherdr {label(p['from'])}, and start again in Shepherdr {label(p['to'])} once you "
-                     "send them a message (an Assistant) or resume them (a task): " + "; ".join(p["agents"]) + ".")
+        lines.append(f"These end in Shepherdr {label(p['from'])}: " + "; ".join(p["agents"]) + ". In Shepherdr "
+                     f"{label(p['to'])} a message in the space's chat starts a new Assistant, and a task's agent starts "
+                     "again when you resume it; neither goes on with its own conversation yet (a later part).")
     if p["running"] or p["working"]:
         lines.append("It waits for these to finish first: " + "; ".join(p["running"] + p["working"]) + ".")
     lines.append("Nothing moved yet. To move it, run this again with --go from a terminal of your own.")
@@ -407,17 +462,17 @@ def _drain(ctx):
     while True:
         running = [f"{_slug(q)}#{t.get('id')}" for q, d in lists_of(src, repo) for t in d.get("tasks") or []
                    if isinstance(t, dict) and t.get("state") == str(TaskState.RUNNING)]
-        busy = [who(k) for k in agents_of(src, rec["slugs"], rec["spaces"]) if src.core.working(k)]
-        if not running and not busy:
+        at_work = [who(k) for k in agents_of(src, rec["slugs"], _space_ids(ctx)) if src.core.working(k)]
+        if not running and not at_work:
             return None
         if time.time() >= until:
-            return {"state": "draining", "waits": running + busy, "project": repo, "to": rec["to"]}
+            return {"state": "draining", "waits": running + at_work, "project": repo, "to": rec["to"]}
         time.sleep(DRAIN_EVERY)
 
 
 def _agents(ctx):
     src, rec = ctx["src"], ctx["rec"]
-    ks = agents_of(src, rec["slugs"], rec["spaces"])
+    ks = agents_of(src, rec["slugs"], _space_ids(ctx))
     if any(src.core.working(k) for k in ks):
         return {"again": "drain"}
     for k in ks:
@@ -437,15 +492,17 @@ def _lists(ctx):
                 return {"again": "drain"}   # Stable's older code started one: it doesn't read the hold
             there = os.path.join(dst.store, name)
             with durable.Lock(lock_path(there)):
-                have = _sha(there)
-                if have and have not in (rec.get("written") or {}).values():
+                if os.path.exists(there) and not _ours(rec, name):
                     raise Refused(f"Shepherdr {label(dst.name)} already keeps a task list at {there} that this move "
                                   "didn't write: move it aside first. The move stays at its lists step.")
+                rec["writing"] = name   # before the copy: a crash after it finds its own file, never a stranger's
+                _save(common, rec)
                 arch = archive_file(p, d)
                 if arch and os.path.exists(arch):
                     _copy(arch, os.path.join(dst.store, os.path.basename(arch)))   # first: the list names it
                 _copy(p, there)
                 rec.setdefault("written", {})[name] = _sha(there)
+                rec.pop("writing", None)
                 _save(common, rec)
             _aside(src, p, arch)
 
@@ -468,10 +525,29 @@ def _aside(s, path, arch):
     durable.sync_dir(s.store)
 
 
-def _settings(ctx):
-    src, dst, rec, repo = ctx["src"], ctx["dst"], ctx["rec"], ctx["repo"]
-    mine = settings_rows(_read_settings(src.settings), repo, rec["spaces"])
-    if _entries(mine):
+class _Changed(Exception):
+    """The source's rows changed between their copy and their removal: copied again."""
+
+
+def _space_ids(ctx):
+    """The project's spaces: those named when the move began and any made on its folders since (a space added while
+    the move drained moves too). Kept in the record."""
+    rec = ctx["rec"]
+    ids = sorted({*rec["spaces"], *(x["id"] for x in spaces_of(ctx["src"], ctx["repo"]))})
+    if ids != rec["spaces"]:
+        rec["spaces"] = ids
+        _save(ctx["common"], rec)
+    return ids
+
+
+def _settings(ctx, tries=5):
+    src, dst, repo = ctx["src"], ctx["dst"], ctx["repo"]
+    ids = _space_ids(ctx)
+    for _ in range(tries):
+        mine = settings_rows(_read_settings(src.settings), repo, ids)
+        if not _entries(mine):
+            return
+
         def put(now_d):
             out = dict(now_d)
             for sec, part in mine.items():
@@ -481,12 +557,20 @@ def _settings(ctx):
         settings_safe.write_checked(dst.settings, put)
 
         def drop(now_d):
+            # under the file's lock: rows changed since their copy (a setting saved meanwhile) are copied again first
+            if settings_rows(now_d, repo, ids) != mine:
+                raise _Changed()
             out = dict(now_d)
             for sec, part in mine.items():
                 if isinstance(out.get(sec), dict):
                     out[sec] = {k: v for k, v in out[sec].items() if k not in part}
             return out
-        settings_safe.write_checked(src.settings, drop, allow=tuple(_entries(mine)))
+        try:
+            settings_safe.write_checked(src.settings, drop, allow=tuple(_entries(mine)))
+            return
+        except _Changed:
+            continue
+    raise Fail("the project's settings kept changing while the move carried them: run the move again")
 
 
 def _needs(ctx):
@@ -511,27 +595,48 @@ def _edit_doc(core, fn, tries=5):
     raise Fail("the spaces list kept changing while the move wrote it: run the move again")
 
 
+HISTORY = "chat.history"   # the shared document's {space id: the Assistant's conversation log}: the chat's reader
+
+
 def _spaces(ctx):
-    src, dst, rec = ctx["src"], ctx["dst"], ctx["rec"]
-    ids = set(rec["spaces"])
+    """The project's spaces and their chat history entries (the conversation log each space's chat reads) go to the
+    target core's document, then leave the source's."""
+    src, dst = ctx["src"], ctx["dst"]
+    ids = set(_space_ids(ctx))
     value, _ = src.core.doc(DOC)
-    mine = [x for x in ((value or {}).get("spaces") or []) if isinstance(x, dict) and not x.get("machine") and x.get("id") in ids]
+    value = value if isinstance(value, dict) else {}
+    mine = [x for x in value.get("spaces") or [] if isinstance(x, dict) and not x.get("machine") and x.get("id") in ids]
+    history = {k: v for k, v in (value.get(HISTORY) or {}).items() if k in ids} if isinstance(value.get(HISTORY), dict) else {}
 
     def add(v):
         have = {x.get("id") for x in v.get("spaces") or [] if isinstance(x, dict) and not x.get("machine")}
         new = [dict(x) for x in mine if x["id"] not in have]
-        return {**v, "spaces": [*(v.get("spaces") or []), *new]} if new else None
+        had = v.get(HISTORY) if isinstance(v.get(HISTORY), dict) else {}
+        hist = {k: h for k, h in history.items() if had.get(k) != h}
+        if not new and not hist:
+            return None
+        return {**v, "spaces": [*(v.get("spaces") or []), *new], **({HISTORY: {**had, **hist}} if hist else {})}
 
     def remove(v):
         keep = [x for x in v.get("spaces") or [] if not (isinstance(x, dict) and not x.get("machine") and x.get("id") in ids)]
-        return {**v, "spaces": keep} if len(keep) != len(v.get("spaces") or []) else None
-    if mine:
+        had = v.get(HISTORY) if isinstance(v.get(HISTORY), dict) else {}
+        hist = {k: h for k, h in had.items() if k not in ids}
+        if len(keep) == len(v.get("spaces") or []) and len(hist) == len(had):
+            return None
+        return {**v, "spaces": keep, **({HISTORY: hist} if HISTORY in v else {})}
+    if mine or history:
         _edit_doc(dst.core, add)
     _edit_doc(src.core, remove)
 
 
 def _switch(ctx):
-    rec = ctx["rec"]
+    """The line names the target, once the target reads every list this move wrote as a task list (else the move
+    stays here, held, and says which)."""
+    rec, dst = ctx["rec"], ctx["dst"]
+    unread = [n for n in (rec.get("written") or {}) if not is_task_list(read_list(os.path.join(dst.store, n)))]
+    if unread:
+        raise Fail(f"Shepherdr {label(dst.name)} can't read the task list(s) {', '.join(unread)} this move wrote: the "
+                   "project stays held, its line unchanged; Stable's copies are kept under .moved/.")
     _set_config(ctx["repo"], GIT_KEY, "" if rec["to"] == "stable" else rec["to"])
 
 
