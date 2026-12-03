@@ -145,7 +145,7 @@ class StartIntent(unittest.TestCase):
 
     # ---- Start: add --start ----
 
-    def test_add_start_adds_and_starts_in_one_write(self):
+    def test_add_start_adds_and_starts_with_one_command(self):
         with mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t1"}):
             v = self.add("Go", start=True, parent="t1", space="sp2")
         t = self.task(v["ref"])
@@ -184,6 +184,18 @@ class StartIntent(unittest.TestCase):
             s.find(1)["state"] = "done"
             s.dirty = True
         self.assertEqual(self.tick_at(NOW + 60_000), ["APP-2"])
+
+    def test_a_refused_add_start_after_is_never_queued(self):
+        self.add("First")
+        with mock.patch.object(start_gate, "other_worktree", lambda s, folder: "/elsewhere"):
+            with self.assertRaises(Fail):
+                self.add("Second", start=True, after=["1"])
+        t = self.task(2)   # kept To do with its intent: the scheduler never starts a start its checks refused
+        self.assertEqual((t["state"], t["start_intent"]["when"], t.get("queue")), ("todo", "now", None))
+        with store.Store(store.locate(self.folder)) as s:
+            s.find(1)["state"] = "done"
+            s.dirty = True
+        self.assertEqual(self.tick_at(NOW + 60_000), [])
 
     def test_start_and_at_together_are_refused(self):
         with self.assertRaises(Fail):

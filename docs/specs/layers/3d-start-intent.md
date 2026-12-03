@@ -288,7 +288,8 @@ Built smaller than sections 1 to 7; what differs, and why:
 - **`add --start` is two writes** (review round 1): the add saves the task To do with its intent `now` (no queue
   entry, so the scheduler leaves it alone), then `start_gate.add_start` runs `start_in` (`start`'s own body) in a
   second write. No worker runs for a task not saved; a start that fails keeps the task, To do with its intent, and
-  names its key. The launch claim and its reconcile (section 4) are a follow-up.
+  names its key. With `--after`, only the start queues it, after its checks (round 2). The launch claim and its
+  reconcile (section 4) are a follow-up.
 - **The intent:** `launch_gate.intend` (`now`, `at`, `after`), written by `start_in`, `schedule()`, `add --after`,
   a schedule's run (`automations.fire`) and a follow-up (`after_merge`); `unschedule()` and a change of state
   (`task_records`) drop it. `added_by` by `launch_gate.added`. A queued or scheduled task counts as intended, any

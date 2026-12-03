@@ -77,7 +77,7 @@ def cmd_add(args):
         if at:
             # Started later by the scheduler, with no caller to ask: its space is kept now.
             schedule(s, t, at, {"space": space or default_space()}, args)
-        elif after:
+        elif after and not getattr(args, "start", False):  # --start: its start queues it, after start's checks
             # dmalis/shepherdr#54: --after starts it by itself afterwards (start_after.py)
             queue_at_add(s, t, space or default_space())
             launch_gate.intend(t, "after", args=args)
