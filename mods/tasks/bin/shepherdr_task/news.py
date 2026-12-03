@@ -195,6 +195,13 @@ def accept_failed(t):
     return aa.get("state") == "failed" and not aa.get("told")
 
 
+def owes(t):
+    """Something about task t the news pass still has to tell, which it reads off the task in its list: a run's told
+    words, a failed "When a task is accepted" command, a merge queue notice, a closed ask's notices (layer 5: a task
+    with any of these is never set aside out of its list, store.Store.set_aside)."""
+    return bool(untold(t) or accept_failed(t) or queue_owed.untold(t) or t.get("ask_closed"))
+
+
 def accept_failure(t):
     from .after_accept import failure_words
     aa = t["after_accept"]

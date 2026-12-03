@@ -18,7 +18,7 @@ from .queues import after_refs, queue_reason
 from .sessions import refresh_sessions
 from .settings import review_limits, settings_block, task_settings
 from .start_after import show_moved
-from .store import is_task_list, locate, open_store, OtherRepo, quoted, read_list, Store, store_files
+from .store import is_task_list, locate, open_store, OtherRepo, quoted, read_list, Store, store_files, TaskState
 from .task_store import set_archived
 
 
@@ -55,16 +55,18 @@ def cmd_list(args):
                 print(e, file=sys.stderr)
                 continue
             out = []
-            archived = sum(1 for t in s.data["tasks"] if t.get("archived"))
-            for t in s.data["tasks"]:
-                if bool(t.get("archived")) != args.archived:
+            # the archived ones: in the list, and set aside in its archive (store.py, "the archive")
+            kept = s.archived_tasks()
+            archived = len(kept)
+            for t in kept if args.archived else s.data["tasks"]:
+                if t.get("archived") and not args.archived:
                     continue
                 # dmalis/shepherdr#560: its reviewers too (task_agents), as news reads it
-                mine, helpers = task_agents(s.key(t)) if t["state"] in ("running", "ready") else ([], [])
+                mine, helpers = task_agents(s.key(t)) if t["state"] in (TaskState.RUNNING, TaskState.READY) else ([], [])
                 if mine:
                     refresh_sessions(s, t, mine)
                 v = assistant_wait.word(t, view(s, t, mine, helpers), on)
-                if t["state"] == "queued":
+                if t["state"] == TaskState.QUEUED:
                     v["reason"] = queue_reason(s, t)
                 out.append(v)
             if args.archived:
@@ -78,9 +80,9 @@ def cmd_list(args):
         if args.all:
             print(f"{g['name']}  {g['folder']}")
         for v in g["tasks"]:
-            if v["state"] != "done" or args.all or args.archived:
+            if v["state"] != TaskState.DONE or args.all or args.archived:
                 print(("  " if args.all else "") + line(v))
-        hidden = sum(1 for v in g["tasks"] if v["state"] == "done") if not args.archived else 0
+        hidden = sum(1 for v in g["tasks"] if v["state"] == TaskState.DONE) if not args.archived else 0
         more = [f"{hidden} done"] if hidden and not args.all else []
         if g.get("archived") and not args.all:
             more.append(f"{g['archived']} archived: --archived lists them")
@@ -104,7 +106,7 @@ def cmd_show(args):
             back_to_work(s, t, "its agent is at work again", auto=True)
         from . import assistant_wait  # dmalis/shepherdr#799: a wait that is its Assistant's, worded so
         v = assistant_wait.word(t, view(s, t, live), assistant_wait.assistants())
-        if t["state"] == "queued":
+        if t["state"] == TaskState.QUEUED:
             v["reason"] = queue_reason(s, t)
         from .queue_stall import root_of, stuck  # dmalis/shepherdr#706: what can't start, for a task elsewhere after it
         v["stuck"] = stuck(s.data["tasks"], t)
@@ -177,24 +179,24 @@ def cmd_show(args):
 def cmd_state(args, state):
     with open_store(args) as s:
         t = s.find(args.id)
-        if state == "done":
+        if state == TaskState.DONE:
             # dmalis/shepherdr#730: an On hold task's close is the person's own (its card's Close it)
             from .landing import close_refused
             no = close_refused(t, args)
             if no:
                 raise Fail(f"{s.name(t)} isn't closed. {no}")
         if state == "reopen":
-            state = "running" if t.get("started") and t["state"] not in ("queued", "scheduled") else "todo"
+            state = "running" if t.get("started") and t["state"] not in (TaskState.QUEUED, TaskState.SCHEDULED) else "todo"
             # #844: reopened after its pull request merged: it stays open (the tick would find that
             # pull request merged and close it again at once) until its agent says ready.
-            if t["state"] == "done" and t.get("merged"):
+            if t["state"] == TaskState.DONE and t.get("merged"):
                 t["kept_open"] = True
                 t["was_merged"] = True  # SHEP-423: its merge stays a fact (done again: merged, not "not merged")
             for k in ("reviews", "review", "auto_merge", "merged", "nothing_to_merge", "accepted_at", "merge_asked", "merge_by", "landing_accepted", "landing_shown", "landing_local", "merge_queued", "closed_unmerged", "kept_why",
                       "quiet", "told", "told_sent", "waits_why", "closed_alone", "left_files"):
                 t.pop(k, None)
         from . import landing
-        if state == "done" and (t.get("was_merged") or (t.get("worktree") and (merged_here(s, t) or landed(s, t)
+        if state == TaskState.DONE and (t.get("was_merged") or (t.get("worktree") and (merged_here(s, t) or landed(s, t)
                                                                                 or landing.agent_merged(s, t)))):
             # SD-576: agent_merged, its agent's own merge here after resolving a conflict on its rebase
             # SHEP-423: reopened after it merged (to tag a release, say), then done again: still merged. Squash-merged on
@@ -202,23 +204,23 @@ def cmd_state(args, state):
             t["merged"] = True
             from .landing import landed as landing_landed
             landing_landed(s, t)   # dmalis/shepherdr#730: the commit its agent landed here, on its record
-        elif state == "done" and t.get("mode") == "worktree" and (t.get("worktree") or t.get("pr")) and not t.get("merged"):
+        elif state == TaskState.DONE and t.get("mode") == "worktree" and (t.get("worktree") or t.get("pr")) and not t.get("merged"):
             # 3.2: Mark as done from its menu closes it without merging ("Done · not merged"): its branch and
             # pull request are left as they are.
             t["closed_unmerged"] = True
         t["state"] = state
         t[{"done": "done_at", "running": "reopened_at", "todo": "reopened_at"}[state]] = now()
-        if state != "done":
+        if state != TaskState.DONE:
             unarchive(s, t)
         for k in ("merge_requested", "attention", "queue", "queued_at", "progress", "retry", "scheduled_for", "held", "auto_merge",
-                  "merge_failed", "merge_failed_at", "start_intent") if state != "running" else ("attention", "scheduled_for"):
+                  "merge_failed", "merge_failed_at", "start_intent") if state != TaskState.RUNNING else ("attention", "scheduled_for"):
             t.pop(k, None)
-        if state != "running":
+        if state != TaskState.RUNNING:
             clear_stopped(t)
         s.dirty = True
         v = view(s, t)
     say(args, v, (f"{s.name(t)} is done" + (", not merged: its branch" + (" and pull request are" if t.get("pr") else " is") + " left as is."
-                                          if t.get("closed_unmerged") else ".")) if state == "done" else f"{s.name(t)} is {state}.")
+                                          if t.get("closed_unmerged") else ".")) if state == TaskState.DONE else f"{s.name(t)} is {state}.")
 
 
 def cmd_archive(args):
@@ -226,12 +228,12 @@ def cmd_archive(args):
     does writing to it). Done tasks still archive themselves after a while (Settings › Tasks › Archive Done after)."""
     with open_store(args) as s:
         t = s.find(args.id)
-        if t["state"] == "running" and any(status_word(k) == "working" for k in workers(s, t)):
+        if t["state"] == TaskState.RUNNING and any(status_word(k) == "working" for k in workers(s, t)):
             raise Fail(f"{s.name(t)} is working: stop it first (shepherdr-task stop {s.ref(t)}), then archive it.")
         was = not set_archived(t, "you")
         v = view(s, t)
         # dmalis/shepherdr#706: a queued one waits until it's back, and so does every task after it: said, never silent
-        holds = "" if was or t["state"] != "queued" else " It won't start until it's back" + (
+        holds = "" if was or t["state"] != TaskState.QUEUED else " It won't start until it's back" + (
             ", and neither will the tasks after it" if any(t["id"] in (x.get("after") or []) and x["state"] in NOT_STARTED
                                                            for x in s.data["tasks"]) else "") + "."
     say(args, v, f"{s.name(t)} is archived already." if was else
@@ -247,7 +249,7 @@ def cmd_unarchive(args):
     say(args, v, f"{s.name(t)} is back in its list." if was else f"{s.name(t)} isn't archived.")
 
 
-NOT_STARTED = ("todo", "scheduled", "queued")
+NOT_STARTED = (TaskState.TODO, TaskState.SCHEDULED, TaskState.QUEUED)
 
 
 def remove_deleted_worktree(s, t):
@@ -260,7 +262,7 @@ def remove_deleted_worktree(s, t):
     if not branch or not tree or tree["branch"] != branch or os.path.realpath(wt) == os.path.realpath(folder) or \
             branch in {t.get("base") or "main", default_branch(folder)} or any(
                 o is not t and branch in (o.get("branch"), o.get("base")) for o in s.data["tasks"]
-                if o.get("state") != "done"):
+                if o.get("state") != TaskState.DONE):
         return f"Its worktree {wt} and branch were kept."
     from .keep_work import changed, head_only_here, kept_words, only_here  # dmalis/shepherdr#326: never work that exists only here
     unsaved = only_here(folder, branch, t.get("base") or "main")
@@ -278,7 +280,7 @@ def cmd_rm(args):
         t = s.find(args.id)
         # Stop the task before asking git to remove its worktree.
         ended, busy = [], False
-        if t["state"] in ("running", "ready") or t.get("agents"):
+        if t["state"] in (TaskState.RUNNING, TaskState.READY) or t.get("agents"):
             for k in live_agents(s.key(t)):
                 stop_note("rm-kill", task=s.ref(t), terminal=k["address"], by="rm")
                 if run(["hc", "kill", k["address"]]).returncode == 0:

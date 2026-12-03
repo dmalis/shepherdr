@@ -131,6 +131,24 @@ def small(t):
         o = {k: v for k, v in o.items() if not isinstance(v, (dict, list))}
     return o
 out = sys.stdout.buffer
+def aside(a, n, live):
+    # a list's tasks set aside in its archive (shepherdr-task's store.py, "the archive"): its committed first n bytes
+    # (the list's archive_len: what lies past them was never committed), each id's last line, but those the live list
+    # holds again. Every change to an archive changes its list too (its archive_len), so the list's own stamp says when
+    # to read both again.
+    got = {}
+    with open(a, "rb") as f:
+        head = f.read(n)
+    if len(head) < n:
+        raise OSError("shorter than its list says")
+    for line in head.splitlines():
+        try:
+            t = json.loads(line).get("task")
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(t, dict) and type(t.get("id")) is int:
+            got[t["id"]] = t
+    return [t for i, t in got.items() if i not in live]
 for n in sorted(os.listdir(".")):
     if not n.endswith(".json"):
         continue
@@ -149,6 +167,9 @@ for n in sorted(os.listdir(".")):
             d = json.loads(raw.decode("utf-8"))
             if not (isinstance(d, dict) and isinstance(d.get("folder"), str) and isinstance(d.get("tasks"), list)):
                 continue
+            a, alen = d.get("archive"), d.get("archive_len")
+            if isinstance(a, str) and a.startswith(".archive-") and a.endswith(".jsonl") and "/" not in a and type(alen) is int and alen > 0:
+                d["tasks"] = d["tasks"] + aside(a, alen, {t.get("id") for t in d["tasks"] if isinstance(t, dict)})
             have = was[1] if was else set()
             tasks = []
             for t in d["tasks"]:

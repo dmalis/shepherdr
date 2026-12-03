@@ -118,6 +118,34 @@ def write_json(path, data, sync=False, private=False, **dump):
     write(path, json.dumps(data, **dump), sync=sync, private=private)
 
 
+def _write_all(fd, data):
+    while data:
+        data = data[os.write(fd, data):]
+
+
+def append(path, text, at, top=None):
+    """`text` written into `path` (a JSON Lines file: the task archive) from byte `at`, its committed end: what lies
+    past it (a write whose save was never committed, or a torn line) is cut first. Synced with the folders that lead to
+    it, then confirmed by its size: a write that left fewer bytes than it was given (a zero-byte copy) is never taken for
+    a save. -> its new end, which the caller commits. Raises OSError; the first `at` bytes stay as they were either way."""
+    data = text.encode("utf-8")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if os.fstat(fd).st_size < at:
+            raise OSError(5, f"the archive {path} is shorter than its list says ({at} bytes)")
+        os.ftruncate(fd, at)
+        os.lseek(fd, at, os.SEEK_SET)
+        step("append", path)
+        _write_all(fd, data)
+        os.fsync(fd)
+        if os.fstat(fd).st_size != at + len(data):
+            raise OSError(5, f"the archive {path} didn't take the whole write")
+    finally:
+        os.close(fd)
+    dirs(os.path.dirname(path), top)
+    return at + len(data)
+
+
 def move(src, dst):
     """`src` renamed over `dst` in one step (a file set aside, a rotation, a staged copy put in place)."""
     os.replace(src, dst)

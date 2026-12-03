@@ -2186,6 +2186,31 @@ class TaskStoreGuard(unittest.TestCase):
                         bad.append(f)
         self.assertEqual(bad, [], "a task list is saved by store.Store (task_store.change), never written around it")
 
+    STORE_FILES = ("store.py", "task_store.py", "archive.py", "task_records.py")
+
+    def test_the_stores_own_files_compare_a_tasks_state_through_its_enum(self):
+        """A task's state is store.TaskState (layer 5, from layer 2's closed sets): the store's own files never compare
+        its raw word, ClosedSets' grandfathered ones included."""
+        import sys
+        sys.path.insert(0, J("mods", "tasks", "bin"))
+        from shepherdr_task.store import TaskState
+        words = {s.value for s in TaskState}
+        bad = []
+        for f in self.STORE_FILES:
+            with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                bad += [f"{f}: {c}" for v, c in ClosedSets.py_compares(fh.read()) if v in words and "state" in c]
+        self.assertEqual(bad, [], "compare a task's state through store.TaskState")
+
+    def test_a_lists_archive_is_written_only_by_the_store(self):
+        """The archive (store.py, "the archive") has one writer: Store.set_aside appends, fold_archive takes it back."""
+        bad = []
+        for f in sorted(os.listdir(self.FOLDER)):
+            if f.endswith(".py") and f not in ("durable.py", "store.py"):
+                with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                    if re.search(r"\bdurable\.append\(|\bfrom \.durable import [^\n]*\bappend\b|\.archive-", fh.read()):
+                        bad.append(f)
+        self.assertEqual(bad, [], "a list's archive is written by store.Store only")
+
 
 class EffectiveSettingsOneDeclaration(unittest.TestCase):
     """Layer 3c (docs/specs/layers/3c-effective-settings.md): the settings declaration is read through the one module.

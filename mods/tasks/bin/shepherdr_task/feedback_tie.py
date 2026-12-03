@@ -52,7 +52,11 @@ def tasks_here():
         if not store.is_task_list(d):
             continue
         pre = (d.get("prefix") or store.auto_prefix(os.path.basename(d["folder"]))).upper()
-        for t in d["tasks"]:
+        try:   # with those set aside in its archive (store.py, "the archive"): a tie to one is still fixed, not gone
+            aside = store.set_aside_tasks(path, d) if d.get("archive") else []
+        except Fail:
+            aside = []
+        for t in d["tasks"] + aside:
             if isinstance(t, dict) and t.get("id") is not None:
                 key = f"{pre}-{t['id']}"
                 out[key] = {"key": key, "title": one_line(t.get("title"), 120), "folder": d["folder"],

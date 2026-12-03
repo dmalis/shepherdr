@@ -165,9 +165,6 @@
   "prompt_answered: v.get(\"status\") != \"working\"": 1
  },
  "mods/tasks/bin/shepherdr_task/archive.py": {
-  "archive_pass.back: t.get(\"state\") != \"done\"": 1,
-  "archive_pass.due: t.get(\"state\") == \"done\"": 1,
-  "archive_pass: t.get(\"state\") == \"done\"": 1,
   "busy_task_keys: status_word(k) in (\"working\", \"blocked\")": 1
  },
  "mods/tasks/bin/shepherdr_task/ask_closed.py": {
@@ -642,9 +639,6 @@
   "cmd_switch: t[\"state\"] in (\"todo\", \"scheduled\", \"queued\", \"done\")": 1,
   "move_into: k not in (\"id\", \"mode\", \"after\", \"after_ext\", \"base\", \"base_set\", \"base_by\", \"branch\", \"branch_set\", \"pr\", \"agents\", \"created\", \"title\", \"prompt\")": 1
  },
- "mods/tasks/bin/shepherdr_task/store.py": {
-  "Store.take_progress: t.get(\"state\") in (\"running\", \"ready\")": 1
- },
  "mods/tasks/bin/shepherdr_task/switch_offer.py": {
   "delivery: got in (\"sent\", \"held\")": 1,
   "offer_rows: mb == \"hold\"": 1,
@@ -657,15 +651,7 @@
   "systemic_pass: tasks[i][\"state\"] in (\"ready\", \"running\")": 1
  },
  "mods/tasks/bin/shepherdr_task/task_records.py": {
-  "cmd_archive: status_word(k) == \"working\"": 1,
-  "cmd_list: t[\"state\"] in (\"running\", \"ready\")": 1,
-  "cmd_list: v[\"state\"] != \"done\"": 1,
-  "cmd_list: v[\"state\"] == \"done\"": 1,
-  "cmd_rm: t[\"state\"] in (\"running\", \"ready\")": 1,
-  "cmd_state: state != \"done\"": 1,
-  "cmd_state: state == \"done\"": 4,
-  "cmd_state: t[\"state\"] == \"done\"": 1,
-  "remove_deleted_worktree: o.get(\"state\") != \"done\"": 1
+  "cmd_archive: status_word(k) == \"working\"": 1
  },
  "mods/tasks/bin/shepherdr_task/task_tmp.py": {
   "_roots: os.path.basename(os.path.dirname(cache)) == \"shepherdr\"": 1,

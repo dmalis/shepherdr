@@ -102,15 +102,25 @@ def _install_done(line):
 _PLUGIN_OF = {"browser": "screens"}
 
 
-def plugin_off(name, which="plugins_off"):
-    """Switched off in Settings › Plugins; which="plugins_on": an off-by-default one (offByDefault) switched on."""
+def _plugins(key):
     path = os.environ.get("SHEPHERDR_TASK_SETTINGS") or WHERE.path("settings")
     try:
         with open(path) as f:
-            off = (json.load(f).get("everywhere") or {}).get(which)
+            names = (json.load(f).get("everywhere") or {}).get(key)
     except (OSError, ValueError, AttributeError):
-        return False
-    return isinstance(off, list) and _PLUGIN_OF.get(name, name) in off
+        return []
+    return names if isinstance(names, list) else []
+
+
+def plugin_off(name, which="plugins_off"):
+    """Switched off in Settings › Plugins; which="plugins_on": an off-by-default one (offByDefault) switched on."""
+    return _PLUGIN_OF.get(name, name) in _plugins(which)
+
+
+def plugin_opted_in(name):
+    """A plugin off until switched on (service/next.ts PLUGINS' offByDefault) is on: in Everywhere's plugins_on, and not
+    switched off again."""
+    return name in _plugins("plugins_on") and not plugin_off(name)
 
 
 addon_off = plugin_off

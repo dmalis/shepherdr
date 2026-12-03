@@ -67,15 +67,14 @@ def _write(p, data):
 def stable_list(folder, home=None, env=None):
     """(the project's main folder, Stable's task list for it, its key prefix slug), opened read-only: Stable's places as
     its own code finds them (no SHEPHERDR_ROOT), never through its commands, which may save."""
-    from .store import folder_store_path, locate, project_id, read_list
+    from .store import folder_store_path, identity, locate, read_list
     env = dict(os.environ if env is None else env)
     env.pop(layout.ROOT_VAR, None)
     # the folder Stable's own code is told to keep its lists in (SHEPHERDR_TASK_STORE, as base.STORE reads it) is its store
     tasks = (os.environ.get("SHEPHERDR_CHANNEL_STABLE_STORE") or env.get("SHEPHERDR_TASK_STORE")
              or layout.Where(home=home, env=env).path("tasks"))
     loc = locate(folder)
-    pid = project_id(loc["folder"]) if loc["kind"] == "repo" else None
-    slug, p = folder_store_path(loc["folder"], tasks, pid)
+    slug, p = folder_store_path(loc["folder"], tasks, identity(loc["folder"]))
     data = read_list(p)
     if not isinstance(data, dict) or data.get("folder") != loc["folder"]:
         raise Fail(f"Shepherdr Stable has no task list for {loc['folder']}: the schedule runs there, on Stable.")

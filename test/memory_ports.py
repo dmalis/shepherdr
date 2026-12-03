@@ -163,23 +163,33 @@ class MemoryLists:
 
     def __init__(self, lists=()):
         self.data = {d["prefix"]: copy.deepcopy(d) for d in lists}
+        self.out = {}            # prefix -> {number: task} set aside in that list's archive (the live list wins)
         self.busy = set()        # prefixes whose lock another writer holds
         self.fail_save = False   # the next saves fail before the list is replaced
         self.saves = 0
 
-    def lists(self):
-        return [copy.deepcopy(d) for d in self.data.values()]
+    def _aside(self, key, d):
+        live = {t.get("id") for t in d["tasks"]}
+        return [copy.deepcopy(t) for n, t in self.out.get(key, {}).items() if n not in live]
 
-    def edit(self, prefix, fn, wait=None):
+    def lists(self, archived=False):
+        return [dict(copy.deepcopy(d), tasks=copy.deepcopy(d["tasks"]) + (self._aside(k, d) if archived else []))
+                for k, d in self.data.items()]
+
+    def edit(self, prefix, fn, wait=None, bring=None):
         from shepherdr_task import durable, store
-        if prefix not in self.data:
+        key = next((k for k, d in self.data.items() if (d.get("prefix") or store.auto_prefix(os.path.basename(d["folder"])))
+                    == prefix), None)
+        if key is None:
             raise base.Fail(f"No task list here has the key {prefix}.")
-        if prefix in self.busy:
+        if key in self.busy:
             raise store.Busy(f"Not saved: busy, try again. The task list {prefix} is busy.")
-        work = copy.deepcopy(self.data[prefix])
+        work = copy.deepcopy(self.data[key])
+        if bring is not None:
+            work["tasks"] += [t for t in self._aside(key, work) if t["id"] == bring]
         out = fn(work)
         if self.fail_save:
             raise durable.NotSaved(f"Not saved: the task list {prefix} couldn't be written.")
-        self.data[prefix] = work
+        self.data[key] = work
         self.saves += 1
         return out

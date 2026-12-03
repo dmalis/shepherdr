@@ -6,7 +6,7 @@ import re
 from .base import hc_json, now
 from .settings import settings_for
 from .agents import status_word
-from .store import locate, read_list, Store, store_files
+from .store import locate, read_list, Store, store_files, TaskState
 from .task_store import set_archived
 
 
@@ -55,7 +55,7 @@ def archive_pass(report, folder=None):
     for p in store_files(folder):
         d = read_list(p)
         tasks = (d or {}).get("tasks") or []
-        if not d or not os.path.isdir(d.get("folder") or "") or not any(t.get("state") == "done" or t.get("archived") for t in tasks):
+        if not d or not os.path.isdir(d.get("folder") or "") or not any(t.get("state") == TaskState.DONE or t.get("archived") for t in tasks):
             continue
         ms = archive_after_ms(settings_for(_Folder(d["folder"]))["tasks"].get("archive_after"))
         slug = os.path.basename(p)[:-5]
@@ -63,12 +63,12 @@ def archive_pass(report, folder=None):
         def due(t):
             am = t.get("after_merge") or {}
             offered = am.get("n") and not am.get("on_main") and not am.get("follow_up")  # dmalis/shepherdr#48: still offered
-            return (ms and t.get("state") == "done" and not t.get("archived") and t.get("done_at") and not offered
+            return (ms and t.get("state") == TaskState.DONE and not t.get("archived") and t.get("done_at") and not offered
                     and t0 - max(t["done_at"], t.get("unarchived") or 0) >= ms and f"{slug}#{t['id']}" not in busy)
 
         def back(t):
             # archived by hand (shepherdr-task archive, 3.2) stays archived in any state until its agent works again
-            return t.get("archived") and ((t.get("state") != "done" and t.get("archived_by") != "you") or f"{slug}#{t['id']}" in busy)
+            return t.get("archived") and ((t.get("state") != TaskState.DONE and t.get("archived_by") != "you") or f"{slug}#{t['id']}" in busy)
 
         if busy is None:
             busy = busy_task_keys()
