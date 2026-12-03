@@ -2364,7 +2364,20 @@ class FanOutGuard(unittest.TestCase):
                          ["ask_outbox.py", "fan_send.py", "page_send.py", "reconcile.py", "settlement.py",
                           "task_conversation.py"])
 
+    HAND_UP = r"[\"']hand-up[\"'], *\[|\bKind\.HAND_UP\.value\b|\btake_back\("
+    HOLDS = r"\boutbox\.holds\(|\bfrom \.outbox import [^\n]*\bholds\b"
+
+    def test_a_hand_up_card_is_recorded_and_closed_only_by_settlement_and_a_hold_read_only_at_the_send(self):
+        """10d part 4: a hand-up's card is recorded (`hand-up`) and taken back on its card (outbox.take_back) only
+        through settlement.py, so `alert --task` and `--settled` have one path to it; whether a hold holds a task's
+        worker (outbox.holds, the contract's held reach) is read only by the send it governs, heads_up.py."""
+        self.assertEqual(self.users(self.HAND_UP, skip=("outbox.py", "protocol.py", "protocol_gen.py")), ["settlement.py"])
+        self.assertEqual(self.users(self.HOLDS, skip=("outbox.py",)), ["heads_up.py"])
+
     def test_a_bypass_fails_it(self):
+        self.assertTrue(re.search(self.HAND_UP, 'outbox.deliver(mid, "hand-up", ["developer"], sender=s)'))
+        self.assertTrue(re.search(self.HAND_UP, "outbox.take_back(mid, words)"))
+        self.assertTrue(re.search(self.HOLDS, "if outbox.holds(cid):"))
         self.assertTrue(re.search(self.TASK, 'outbox.deliver("task:X", Kind.TASK.value, [w], sender=a)'))
         self.assertTrue(re.search(self.TASK, '{"kind": "task", "from": "assistant:sp1"}'))
         self.assertTrue(re.search(self.DELIVER, 'outbox.deliver(mid, "heads-up", [w], sender="shepherdr")'))

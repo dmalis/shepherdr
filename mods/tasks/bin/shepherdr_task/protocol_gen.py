@@ -1489,6 +1489,12 @@ DATA = json.loads(r"""{
    "definitions": {
     "hand-up": {
      "additionalProperties": false,
+     "dependencies": {
+      "recommended": [
+       "options"
+      ]
+     },
+     "description": "Its choices are optional, as a question's: with none (shepherdr-task alert --task without --choice) the developer answers it in their own words, never a pick (10d part 4). A recommendation names one of its options.",
      "properties": {
       "covers": {
        "description": "The questions it carries, if any; the developer's answer closes each one still open.",
@@ -1516,9 +1522,7 @@ DATA = json.loads(r"""{
      },
      "required": [
       "title",
-      "need",
-      "options",
-      "recommended"
+      "need"
      ],
      "type": "object"
     },

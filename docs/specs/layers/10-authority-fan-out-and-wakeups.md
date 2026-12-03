@@ -710,6 +710,73 @@ one record typed once, a dying pass never typing it again, a paste that failed o
 - The token rules' filter, coalescing and references, the budget replay, and setting news riding on the next message
   (next-turn) with its proof; `changed_by` from layer 13.
 
+## Part 10d, part 4: part 3's review items and the hand-up card in the store
+
+Cut again (the brief: what one review round holds, in its order): part 3's review items and the hand-up card; stalls,
+the sweep and its screen are part 5 (below, and on #834). Behind `settlement` (off), as parts 1 to 3: off, nothing
+here runs (`HandUpRecord.test_switched_off_records_nothing`, `HeadsUps.test_switched_off_…`).
+
+### Part 3's review items
+
+- **A heads-up whose store can't be read is kept, never typed the old way** (`heads_up._recorded` -> `ERROR`): with
+  the switch on, a store error leaves the heads-up on its task for the next pass. Typing it as before could type a
+  claimed try a second time. Turned down: falling back after N errors (a stuck store would then type it twice).
+- **A recorded hold holds the heads-up** (the contract's held reach, `control.json`): `outbox.holds(cid)` reads the
+  holds still live on a task's conversation (a hold direct not yet ended by its resume) from the book itself; while
+  one stands, the heads-up is recorded and owed, never typed (`HELD`), and the pass after its resume types it once.
+  Its mark stays pending: no held cause names a hold (`HeldCause` is the agent's own state), and adding one is the
+  contract's change for when the hold's live command comes.
+- **Another project's Assistant directs none of a task's conversations** (`protocol.py` and `contract.ts`'s `take`):
+  a hold, amend or resume from an Assistant whose project didn't open the task is `not-allowed`
+  (`control.json`'s two new steps); the developer and Shepherdr still may.
+- **A task's agents are named by their task's key** (`caller.task_of`, `role_of`): launch labels a task's terminals
+  with its list's own key (`shop#4`), which the contract read as a slot. `role_of` reads the number through that
+  list's prefix (its folder's before it has one), so a worker is `worker:SHOP-4` everywhere: `caller()`,
+  `fan_send.agents_of` (which now also finds its space in `shepherdr.task.space`), the held command's row. A list that
+  can't be read is unplaced (staff to every rule), never the slot form.
+- Still a follow-up: a start refused and then started in another space keeps the first record's sender and brief.
+
+### The hand-up card recorded with the sends (`settlement.record_hand_up`, `take_back_hand_up`)
+
+- **The contract first:** a hand-up's `options` and `recommended` are optional, as a question's (a recommendation
+  needs options); one with no choices is answered in words, never a pick (`protocol/fixtures/hand-up.json`).
+- **Recorded:** `alert --task` writes `hand-up:<its lead>` from the caller check's sender (the Assistant) to the
+  developer, its choices as options when it has two or more (none recommended: today's carry none), `need: decision`.
+  Asked again in the same words, the same record; in new words, `hand-up:<lead>.2` superseding it.
+- **Closed through the store:** `alert --settled` from the Assistant is its withdrawal through `settle` (the contract
+  lets only that conversation's Assistant; another space's is refused and the card stays open in the store); from the
+  developer's card (the service runs it with no terminal) it is Shepherdr's take-back on its sender's behalf,
+  `taken-back:<id>` (`outbox.take_back`, as settle takes one back when every question it covers is settled).
+- **It covers no question yet.** The contract's take-back answers every question it covers with its words, while
+  today's `--settled` gives the wait back to the Assistant to answer: covering them now would close each question in
+  the store while its wait stays open, and the Assistant's answer would then be refused. The covers come with the
+  answer paths (part 5).
+- A store that can't take it never stops the hand-up or its take-back: said on stderr, the card stands as before.
+
+### The guard (`FanOutGuard`, widened)
+
+`test_a_hand_up_card_is_recorded_and_closed_only_by_settlement_and_a_hold_read_only_at_the_send`: a `hand-up` record
+and `outbox.take_back` only in `settlement.py`; `outbox.holds` only in `heads_up.py`.
+
+### Proof
+
+`test_fan_send.HeadsUps` (a store read failing after a claim; a hold until its resume), `test_fan_send.Agents`,
+`test_caller`, `test_protocol` (control.json's steps, hand-up.json, in Python and Bun), `test_hand_up.HandUpRecord`
+(through `shepherdr-task alert`), the guard. **Not proven here:** a live run on two cores.
+
+### Left for 10d, part 5 (also on #834)
+
+- **Stalls one per cause (8c), the stall display and the sweep's repair counts on screen, the tick's other rounds as
+  the sweep, every clock that drops, sends or closes removed:** one piece, with its UI (docs/design.md, the UI skills,
+  shots at 390 px and desktop, light and dark).
+- The hand-up's covers (its covered questions closed with its answer) with the answer paths; a held mark's cause for
+  a hold.
+- Hold and resume to a scope (8b) once a live hold command exists; usage-limit notices (8e), `project-at-rest` news
+  (#696), reactions and switch offers.
+- The token rules' filter, coalescing and references, the budget replay, and setting news riding on the next message
+  (next-turn) with its proof; `changed_by` from layer 13.
+- From part 3's review: a start refused and then started in another space keeps the first record's sender and brief.
+
 ## Part 10c: a project setting's request (#928)
 
 Beside 10c part 2 (the readers through `needsOf`): only the request's raise, show and clear. On the live path, no

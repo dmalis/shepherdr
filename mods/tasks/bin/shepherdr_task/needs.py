@@ -137,11 +137,12 @@ def cmd_alert(args):
     labels = caller_labels()
     ref = None
     alert_id = secrets.token_hex(4)
-    handed, fresh, named, kept = [], [], [], []
+    handed, fresh, named, kept, lead = [], [], [], [], None
     if refs:
-        handed, fresh, named, kept = hand_up_mark(args, refs, alert_id, title, body, choices)
+        handed, fresh, named, kept, lead = hand_up_mark(args, refs, alert_id, title, body, choices)
         ref = named[0]
         if handed and not fresh:
+            _record_hand_up(lead, title, body, choices, labels)
             # asked again (a retry): its card has the new words, and nothing new reaches the person or the bell
             say(args, {"sent": False, "again": True, "handed_up": handed}, f"Already handed up: {', '.join(named)}. Its card says it in these words now.")
             return
@@ -179,11 +180,39 @@ def cmd_alert(args):
         if r.returncode != 0 and not handed:
             raise Fail((r.stderr or r.stdout).strip() or "hc label failed")
     if handed:
+        _record_hand_up(lead, title, body, choices, labels)
         say(args, {**alert, "handed_up": handed},
             f"Handed up: {', '.join(named)} needs the person now (one card, one alert). Its other news stays quiet.")
     else:
         say(args, alert, "Alert sent." if refs or ref or labels.get("shepherdr.role") != "coordinator" else
             "Kept in the bell (an alert about no task never buzzes: name its task with --task to hand it up).")
+
+
+def _record_hand_up(lead, title, body, choices, labels):
+    """Layer 10d part 4: the card recorded with the sends (settlement.record_hand_up). A store that can't take it
+    never stops the hand-up: said on stderr, the card stands as before."""
+    from . import durable, settlement
+    try:
+        settlement.record_hand_up(lead, title, body, choices, labels)
+    except (Exception, durable.SaveError) as e:  # noqa: BLE001
+        print(f"The hand-up wasn't recorded in the message store ({str(e)[:200]}); its card stands.", file=sys.stderr)
+
+
+def _take_back_hand_ups(leads):
+    """Layer 10d part 4: each question taken back closed in the store too (settlement.take_back_hand_up), by who
+    takes it back. A store that can't take it never stops the take-back: said on stderr."""
+    from . import durable, settlement
+    from .caller import DEVELOPER, caller
+    labels = caller_labels()
+    try:
+        person = caller() == DEVELOPER   # the card, from the service (5b's caller: the kernel's evidence)
+    except Exception:  # noqa: BLE001: can't be told: never the developer
+        person = False
+    for lead in leads:
+        try:
+            settlement.take_back_hand_up(lead, labels, by_person=person)
+        except (Exception, durable.SaveError) as e:  # noqa: BLE001
+            print(f"The hand-up wasn't closed in the message store ({str(e)[:200]}).", file=sys.stderr)
 
 
 def clear_refusal(rest):
@@ -267,7 +296,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
     off, unless it was there already): a take-back, in that same lock, reads who holds the question before them or
     after, never between. A question taken back meanwhile, or whose lead can't be found or moved on: busy, nothing
     written (asked again with a new wait, it is a question of its own). Returns (the waits handed up, the waits not
-    handed up before, the tasks' refs, the refs of the tasks whose wait it holds now)."""
+    handed up before, the tasks' refs, the refs of the tasks whose wait it holds now, the question's lead)."""
     from . import hand_up, review_slots
     wait, seen, where, handed, fresh, missed, kept = getattr(args, "wait", None), [], {}, [], [], [], []
     for one in refs:
@@ -278,7 +307,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
                 raise Fail(wrong)
             seen += [w for w in [hand_up.handable(t, wait)] if w]
     if not seen:
-        return [], [], list(where), []
+        return [], [], list(where), [], None
     if not (home := lead_home(lead := hand_up.lead_of(seen))):
         raise Fail(BUSY)
     try:
@@ -303,7 +332,7 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
         print(f"{', '.join(missed)}: its task list was busy, so this question doesn't hold it. Hand it up again for it.", file=sys.stderr)
     elif missed:
         raise Fail(BUSY)
-    return handed, fresh, list(where), kept
+    return handed, fresh, list(where), kept, lead
 
 
 def hand_up_settle(args, refs):
@@ -343,5 +372,6 @@ def hand_up_settle(args, refs):
         raise Fail(f"Not saved: busy, try again. {at}'s task list is busy right now, so {at} wasn't taken back"
                    + (f"; {', '.join(done)} {'was' if len(done) == 1 else 'were'} taken back already" if done else "")
                    + ". Try again in a moment.")
+    _take_back_hand_ups([q for q, r in asked.items() if r])
     say(args, {"settled": done, "questions": asked}, f"Taken back: {', '.join(done)}." if done else
         f"Taken back already: {', '.join(refs)}." if asked else f"Nothing handed up on {', '.join(refs)}.")

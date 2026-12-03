@@ -431,7 +431,7 @@ export class Conversations {
           return refused(Refusal.WRONG_TARGET);
         }
         // a question with no choices takes words, never an invented pick (protocol.py's take)
-        if (conv.kind === Kind.QUESTION && !fits(op, p)) return refused(Refusal.WRONG_TARGET);
+        if ((conv.kind === Kind.QUESTION || conv.kind === Kind.HAND_UP) && !fits(op, p)) return refused(Refusal.WRONG_TARGET);
         if (!answersItsParts(op.parts, p)) return refused(Refusal.WRONG_TARGET);
       }
       if (!moves.from.includes(conv.state)) return refused(Refusal.CLOSED);

@@ -164,6 +164,73 @@ def answer(s, t, wait, how, words, labels, by_person=False, storage=None, path=N
         raise Fail(f"Not answered: the message store didn't save it ({e}). Run the same command again.") from None
 
 
+# ---- the hand-up card recorded with the sends (layer 10d part 4) ---------------------------------------------------
+CHANGES = "Sends this choice as your answer"   # what a card's choice changes (the contract's option.changes)
+
+
+def hand_up_id(lead):
+    return f"hand-up:{lead}"
+
+
+def _hand_ups(lead, storage=None):
+    """The records of the question led by `lead`, oldest first: hand-up:<lead>, then .2, .3 for each asked again in
+    other words."""
+    out, n, mid = [], 1, hand_up_id(lead)
+    while (rec := outbox.state(mid, storage)) is not None:
+        out.append(rec)
+        n += 1
+        mid = f"{hand_up_id(lead)}.{n}"
+    return out
+
+
+def record_hand_up(lead, title, body, choices, labels, storage=None):
+    """A hand-up's card as one `hand-up` record (`alert --task`), from the caller check's sender to the developer ->
+    its record, or None (switched off). Its choices are the card's options when it has two or more (the contract's
+    least), none recommended (today's carry none); with none it is answered in words. Asked again in the same words:
+    the same record; in others: a new one under the next id that supersedes it. It covers no question yet: the
+    contract's take-back answers what it covers, while today's `--settled` gives the wait back to the Assistant
+    (part 5, with the answer paths). Refused (another sender than an Assistant): outbox.Refused."""
+    if not on():
+        return None
+    from .protocol_gen import Need
+    _caller, sender = caller_of(labels)
+    picks = [c for c in choices or [] if c]
+    payload = {"title": " ".join(str(title).split())[:300], "need": Need.DECISION.value,
+               **({"options": [{"id": f"choice-{i}", "label": c, "changes": CHANGES} for i, c in enumerate(picks, 1)]}
+                  if len(picks) >= 2 else {})}
+    had = _hand_ups(lead, storage)
+    last = had[-1] if had else None
+    if last and last["envelope"].get("payload") == payload and (last["envelope"].get("body") or "") == (body or "") \
+            and last["envelope"]["from"] == sender:
+        return last
+    mid = f"{hand_up_id(lead)}.{len(had) + 1}" if had else hand_up_id(lead)
+    return outbox.deliver(mid, "hand-up", ["developer"], body or "", sender=sender, payload=payload,
+                          supersedes=last["id"] if last else None, storage=storage)
+
+
+def take_back_hand_up(lead, labels, by_person=False, storage=None):
+    """`alert --settled`: the newest record of the question led by `lead` closed through the store -> the
+    conversation, or None (switched off, or none recorded). The Assistant's own take-back is its withdrawal through
+    settle (the contract: only that conversation's Assistant); the developer's card (the service, no terminal) a
+    take-back on its sender's behalf (outbox.take_back). Closed already: as it is."""
+    if not on():
+        return None
+    had = _hand_ups(lead, storage)
+    if not had:
+        return None
+    from .protocol_gen import Position
+    _caller, sender = caller_of(labels, by_person)
+    mid = had[-1]["id"]
+    if sender == Position.DEVELOPER:
+        return outbox.take_back(mid, "Answered on its card", storage=storage)
+    try:
+        return outbox.settle(mid, outbox.How.WITHDRAWN, "Taken back", by=sender, storage=storage)
+    except outbox.Refused as e:
+        if e.reason == outbox.Refusal.CLOSED:
+            return None   # taken back already (its card, or this same take-back before)
+        raise
+
+
 def migrate(storage=None, tasks=None):
     """Every open wait of every task recorded as its question (the cutover's migration) -> {"recorded": [ids],
     "had": [ids]}. Each once: run again, nothing new. tasks: [(ref, task)] to read instead of every task list."""
