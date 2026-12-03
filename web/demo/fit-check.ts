@@ -10,6 +10,7 @@
 //     sits inside that card or row, on both sides. Only two kinds of clipping box excuse what they cut: a scroller (a
 //     code block, a wide table) and a one-line ellipsis (a task's name); anything else cut off counts.
 //   - the case that broke is there to measure: #blog's review card and its done row.
+//   - a task's name with no break point in it (the demo's ?case=long) wraps inside its line.
 // A scene reports every break it finds, not only the first.
 //
 //   bun run build && bun web/demo/fit-check.ts [--shots <dir>]
@@ -36,7 +37,7 @@ async function startDemo() {
 }
 
 /** the demo's chats: Everything, each space's, and two tasks' threads (a review card's own, a long worker's) */
-const PLACES = ['place=p:mac-mini:~', 'place=p:mac-mini:blog', 'place=p:mac-mini:shop', 'place=p:mac-mini:notes', 'place=p:vm:garden-app', 'task=BLOG-10', 'task=SHOP-15']
+const PLACES = ['place=p:mac-mini:~', 'place=p:mac-mini:blog', 'place=p:mac-mini:blog&case=long', 'place=p:mac-mini:shop', 'place=p:mac-mini:notes', 'place=p:vm:garden-app', 'task=BLOG-10', 'task=SHOP-15']
 type Scene = { width: number; text: 'Default' | 'Larger' }
 
 /** what reaches past its box in the chat on screen now, in words */
@@ -98,7 +99,7 @@ async function check(browser: Browser, base: string, s: Scene) {
     const page = await ctx.newPage()
     page.setDefaultTimeout(8000)
     for (const where of PLACES) {
-      await page.goto(`${base}?${where.replace(/=(.*)/, (_, v: string) => `=${encodeURIComponent(v)}`)}`)
+      await page.goto(`${base}?${where.replace(/=([^&]*)/, (_, v: string) => `=${encodeURIComponent(v)}`)}`)
       await page.locator(':is(.chat, .pane) > .scroll > .msgs >> visible=true').first().waitFor()
       // its cards' files and checks come in after the first paint (useEvidence): wait for the page to settle
       await page.waitForLoadState('networkidle')
@@ -110,6 +111,11 @@ async function check(browser: Browser, base: string, s: Scene) {
         // dmalis/shepherdr#898: a hand-in and a done task are each one line (TaskLine) now, never a card or a done row
         if (!(await msgs.locator(':scope > .chl', { hasText: 'Fix typo on the About page' }).count())) fails.push(`${where}: no line for "Fix typo on the About page" to measure`)
         if (!(await msgs.locator(':scope > .chl', { hasText: 'Check the broken RSS link' }).count())) fails.push(`${where}: no line for "Check the broken RSS link" to measure`)
+      }
+      // dmalis/shepherdr#898: a task's name with no break point in it wraps inside its line, the status after it still seen
+      if (where.endsWith('&case=long')) {
+        const msgs = page.locator('.chat > .scroll > .msgs >> visible=true').first()
+        if (!(await msgs.locator(':scope > .chl', { hasText: 'AboutPageHeadingTypoFix' }).count())) fails.push(`${where}: no line for the unbroken name to measure`)
       }
       if (shots) await page.screenshot({ path: `${shots}/${`${s.width} ${s.text} ${where}`.replace(/[^\w]+/g, '-')}.png` })
     }

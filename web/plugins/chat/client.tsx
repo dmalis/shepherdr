@@ -60,9 +60,9 @@ import { BoxLabel } from './box-label.tsx'
 import { enterHint, sendsNow } from '@client/enter.ts'
 import { folderRows } from './folder-row.tsx'
 import { Jobs } from './jobs.tsx'
-import { newsRow, type NewsRow } from './news.ts'
+import { newsRow, queueLined, type NewsRow } from './news.ts'
 import { rowTheirs } from './wait-owner.ts'
-import { cardsAfter, cardsNow, stillLoading, TRIES, wantsEarlier } from './hold.ts'
+import { cardsAfter, cardsFrom, cardsNow, stillLoading, TRIES, wantsEarlier } from './hold.ts'
 import { onPageReturn } from '@client/viewport.ts'
 import { keepAtEnd, movedUp, rowEdges } from './stick.ts'
 import { OFF_PX, asksBelow, isOffEnd, newSince, onAsk, onEnd, questionsBelow, setOffEnd, toAsk, toEnd, useOffEnd } from './newest.ts'
@@ -899,7 +899,10 @@ function Messages({ thread }: { thread: Thread }) {
   let lastEnded = ''
   // the app's own cards (a review, a stopped agent), each where it came up among the messages
   // none while its messages are still on their way: never a wall of task rows standing in for the chat (SHEP-445)
-  const cards = cardsAfter(cardsNow(registry.chatCards.flatMap((c) => c.cards(snap, thread)), chat, tried), rows.map((r) => r.msg)).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity))
+  // while it fills in: only the newest rows, with the cards among them; the older cards come in with their rows
+  const cards = cardsFrom(cardsAfter(cardsNow(registry.chatCards.flatMap((c) => c.cards(snap, thread)), chat, tried), rows.map((r) => r.msg)).sort((a, b) => (a.at ?? Infinity) - (b.at ?? Infinity)), start ? rows[start]?.msg.at : undefined)
+  // the cards drawn: what a task's logged news may leave to its own line (queueLined)
+  const drawn = [...cards]
   // what you sent still shows at once; the rest waits with the cards
   const held = stillLoading(chat, tried)
   const cardsUntil = (at: number) => {
@@ -911,9 +914,6 @@ function Messages({ thread }: { thread: Thread }) {
     }
   }
   const stub: Chat = chat ?? { key: thread.chat, messages: [], cli: '' }
-  // while it fills in: only the newest rows, with the cards among them; the older cards come in with their rows
-  const from = rows[start]?.msg.at
-  if (start && from) while (cards.length && (cards[0]!.at ?? Infinity) < from) cards.shift()
   const shown = start ? rows.slice(start) : rows
   for (const [ri, { msg: m, pending, failed, unsure, mark }] of shown.entries()) {
     if (held && m.who !== 'you') continue
@@ -944,7 +944,7 @@ function Messages({ thread }: { thread: Thread }) {
       // Herdr's news of a task, never a message (SHEP-365): one quiet row under the task's line, or nothing for what
       // the app shows by itself from the task's status (its review card, its Done line)
       const t = taskOf(snap, m.news.task)
-      const row = newsRow(m.news, t ? `the ${taskKind(t).toLowerCase()} ${t.name}` : '', !!t && !!m.news.live && rowTheirs(snap, t.id, m.news.needs), !!t?.queueUnsure)   // dmalis/shepherdr#799: by its own wait
+      const row = newsRow(m.news, t ? `the ${taskKind(t).toLowerCase()} ${t.name}` : '', !!t && !!m.news.live && rowTheirs(snap, t.id, m.news.needs), queueLined(t, drawn))   // dmalis/shepherdr#799: by its own wait
       if (!row) continue
       if (t && !thread.task && t.id !== lastRef) out.push(<TaskRef key={`r:${k}`} id={t.id} title={t.name} t={t} />)
       if (t) lastRef = t.id

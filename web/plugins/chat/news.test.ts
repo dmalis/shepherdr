@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test'
 import { newsWords } from '../../../core/chat-view.js'
 import { TIER_WORDS } from '@shared/needs-words.ts'
-import { newsRow } from './news.ts'
+import { lineKey } from '@shared/chat-lines.ts'
+import { cardsFrom } from './hold.ts'
+import { newsRow, queueLined } from './news.ts'
 
 const LONG = 'The proof was listed under the scratchpad folder, so ready said there was no such artifact for the task. '.repeat(2)
 const REPORT = "shepherdr-artifact publish registers a proof under the shell's cwd · Goal: publish a proof. Tried: ran it. Fix: use the task's folder."
@@ -78,4 +80,20 @@ test("the newest row of a task that still waits says whose it is now, both ways"
   expect(newsRow(kind('needs-you', '"Research" needs you: Asks permission', undefined, true), 'Research', false)?.label).toBe(`${W} · Asks permission`)
   // history (not its newest, or it moved on) keeps the tier its line said: Shepherdr's, so no row
   expect(newsRow(kind('waiting', '"Research" is waiting: Done?', 'reply'), 'Research', true)).toBeNull()
+})
+
+// dmalis/shepherdr#898 follow-up: the logged warning is held back only for a line that is really drawn. While a long
+// chat fills in, the cards from before its first drawn row wait (hold.ts cardsFrom): their task's warning shows then.
+test('the logged merge queue warning is held back only while its task’s line is among the cards drawn', () => {
+  const line = { key: lineKey('queue', 'SHOP-2'), at: 100 }
+  const other = { key: lineKey('decision', 'SHOP-2'), at: 100 }
+  const task = { id: 'SHOP-2', queueUnsure: true }
+  expect(queueLined(task, [line])).toBe(true)
+  // its line is not drawn: the card cut off by where the chat starts, another kind of line, or no line at all
+  expect(queueLined(task, cardsFrom([line], 200))).toBe(false)
+  expect(queueLined(task, [other])).toBe(false)
+  expect(queueLined({ id: 'SHOP-2' }, [line])).toBe(false)
+  expect(queueLined(undefined, [line])).toBe(false)
+  // a line with no time stands at the chat's end: it is never cut off
+  expect(queueLined(task, cardsFrom([{ key: line.key }], 200))).toBe(true)
 })
