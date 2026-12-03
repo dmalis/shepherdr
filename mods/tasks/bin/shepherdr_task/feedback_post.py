@@ -34,6 +34,7 @@ import time
 
 from . import feedback as fbm
 from .base import Fail, now
+from .triage_gh import pages
 from .feedback import FIELDS, FILING_MS, feedback_on, feedback_repo, one_line, problems, problems_read, repo_of
 
 TITLE_MAX = 120
@@ -560,19 +561,6 @@ def posted(key, post, url):
                    "outcome": {"url": issue}}  # its issue; GitHub's side is read by --track (feedback_track)
     return ({"key": key, "filed": True, "url": url},
             f"{'Commented' if t['action'] == 'comment' else 'Filed'}: {url} — tell the person this link in one line.")
-
-
-def pages(text):
-    """gh api --paginate's answer: one JSON array per page, back to back."""
-    out, i, dec = [], 0, json.JSONDecoder()
-    s = str(text or "")
-    while True:
-        while i < len(s) and s[i].isspace():
-            i += 1
-        if i >= len(s):
-            return out
-        v, i = dec.raw_decode(s, i)
-        out.extend(v if isinstance(v, list) else [v])
 
 
 def iso(ms):

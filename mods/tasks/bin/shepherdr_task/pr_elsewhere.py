@@ -16,15 +16,11 @@ rename is never one to switch to."""
 import os
 import shlex
 
+from .after_merge import _rev
 from .base import git
 
 SHOWN = 3   # commit subjects named
 MANY = 200  # commits held only by history, at most, each checked by its change (#630); more: said, never guessed
-
-
-def _rev(folder, ref):
-    ok, out, _ = git(folder, "rev-parse", "--verify", "--quiet", ref)
-    return out if ok and out else None
 
 
 def here(wt):

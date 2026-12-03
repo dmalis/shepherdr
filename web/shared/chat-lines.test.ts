@@ -51,7 +51,7 @@ test('merged: one line, with what came after, and a follow-up to start', () => {
   expect(said(merged)).toEqual(['Done and merged · 1 change after the merge'])
   expect(taskLines(merged, false)[0]).toMatchObject({ kind: 'done', at: NOW - 3 * min, act: 'follow-up' })
   // what its hand-in left unproven, by its heads (the record has the whole line)
-  const unproven = task('SHOP-19', { status: 'done', state: 'done', doneAt: NOW, merged: true, repo: 'branch', unproven: ['Not reviewed: Review is off', 'No proof: Proof is off', 'Check not run: e2e (skipped)', 'Check not run: mac (skipped)'] })
+  const unproven = task('SHOP-19', { status: 'done', state: 'done', doneAt: NOW, merged: true, repo: 'branch', unproven: ['Not reviewed: review was off', 'No proof: none was asked for', 'Check not run: e2e (skipped)', 'Check not run: mac (skipped)'] })
   expect(said(unproven)).toEqual(['Done and merged · Not reviewed · No proof · Check not run'])
   // merged while main was red, on the developer's own Accept
   const red = task('SHOP-9', { status: 'done', state: 'done', doneAt: NOW - 3 * min, merged: true, redMerge: { state: 'red', base: 'main' } })

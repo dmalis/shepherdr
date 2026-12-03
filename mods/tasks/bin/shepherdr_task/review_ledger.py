@@ -264,7 +264,12 @@ def review_refusal(s, t, wt):
         return None  # dmalis/shepherdr#388: its worktree is gone: ready says that (cmd_ready), never "isn't reviewed"
     revs = rounds_this_run(t)
     head = t.get("head") if wt else None
-    if covered(s, t, wt, head):
+    if (any(r.get("head") == head for r in revs) if wt else bool(revs)):
+        return None
+    heads = {r.get("head") for r in revs if r.get("head")}
+    if wt and head and head in moved_reviewed(t, heads):
+        return None  # dmalis/shepherdr#388: Herdr's own rebase of a reviewed commit onto a new base (stack.move)
+    if wt and head and carried_over(s, t, wt, heads, head):
         return None
     ref, ht, folder = s.ref(t), own_path(), shlex.quote(s.loc["folder"])
     what = f"your final commit {head[:7]}" if head else "this task's work"
@@ -286,18 +291,6 @@ def review_refusal(s, t, wt):
             f"{folder} --report \"<findings, a line>\"` (it records your HEAD, the commit the reviewer read; committed since? "
             f"add `--commit <the commit the reviewer read>`). Then fix what must be fixed and run ready again.{delta} "
             f"{rounds - rounds_used(t)} of {rounds} rounds left.")
-
-
-def covered(s, t, wt, head):
-    """A round of this run speaks for head: on it, on the commit Herdr's own rebase made it from (dmalis/shepherdr#388,
-    stack.move), or one that carries over to it. In the folder itself (no wt), any round."""
-    revs = rounds_this_run(t)
-    if not wt:
-        return bool(revs)
-    if any(r.get("head") == head for r in revs):
-        return True
-    heads = {r.get("head") for r in revs if r.get("head")}
-    return bool(head) and (head in moved_reviewed(t, heads) or carried_over(s, t, wt, heads, head))
 
 
 def moved_reviewed(t, heads):

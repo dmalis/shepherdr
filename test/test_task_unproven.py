@@ -65,8 +65,8 @@ class HandIn(unittest.TestCase):
     def test_review_off_and_proof_off_are_named_beside_the_workers_own_words(self):
         self.world(review=False, proof=False)
         got = self.ready("--details", "- Not tested on a phone")
-        self.assertIn("Not reviewed: Review is off", got)
-        self.assertIn("No proof: Proof is off", got)
+        self.assertIn("Not reviewed: review was off", got)
+        self.assertIn("No proof: none was asked for", got)
         self.assertIn("Not tested on a phone", self.task()["details"])   # the worker's own line stays
         shown = json.loads(self.ok("show", "1", "--evidence", "--json"))
         self.assertEqual(shown["evidence"]["unproven"], got)             # what its card reads
@@ -78,13 +78,13 @@ class HandIn(unittest.TestCase):
         t = dict(self.task(), state="done", merged=True)
         line = news_line(types.SimpleNamespace(ref=lambda t: "A-1", name=lambda t: "Add neg", data={"tasks": [t]},
                                                loc={"folder": self.repo, "kind": "repo"}), t, {"status": "done"}, "done")
-        self.assertIn("Add neg is done: merged · Unproven: Not reviewed: Review is off; No proof: Proof is off", line)
+        self.assertIn("Add neg is done: merged · Unproven: Not reviewed: review was off; No proof: none was asked for", line)
 
     def test_a_task_that_merges_at_once_still_names_them(self):
         self.world(review=False, proof=False, merge="auto")
         got = self.ready()
         self.assertEqual(self.task()["state"], "done")
-        self.assertIn("Not reviewed: Review is off", got)
+        self.assertIn("Not reviewed: review was off", got)
 
     def test_a_fix_no_round_read_is_named(self):
         self.world(review=True, review_rounds=1, proof=True)
@@ -106,7 +106,7 @@ class Checks(unittest.TestCase):
 
     def lines(self, rows):
         forge = MemoryForge(prs=[{"repo": "o/r", "number": 7, "state": "MERGED", "statusCheckRollup": rows}])
-        t = {"pr": {"repo": "o/r", "number": 7}, "unproven": ["No proof: Proof is off"]}
+        t = {"pr": {"repo": "o/r", "number": 7}, "unproven": ["No proof: none was asked for"]}
         checkwait.keep(types.SimpleNamespace(data={"tasks": [t]}, dirty=False), t, forge.pr_view("o/r", 7))
         unproven.checks(t, done=True)
         return t["unproven"][1:]

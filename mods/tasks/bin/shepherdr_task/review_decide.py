@@ -22,6 +22,7 @@ import secrets
 
 from .base import Fail, git, now
 from . import review_ledger
+from .review_without import _add
 
 FINAL_MAX = 2          # final checks per task, ever (#558): the first, and one of its fix
 FINDINGS_MAX = 1500    # of the findings in the wait's question (the whole of them: shepherdr-task show)
@@ -201,10 +202,4 @@ def unread(t, head):
 
 def with_note(text, t, bullet=True):
     """text with the follow-up line added once (as a details bullet, or a paragraph)."""
-    line = note(t)
-    if not line or line in str(text or ""):
-        return text
-    text = str(text or "").rstrip()
-    if bullet:
-        return f"{text}\n- {line}" if text else f"- {line}"
-    return f"{text}\n\n{line}" if text else line
+    return _add(text, note(t), bullet)
