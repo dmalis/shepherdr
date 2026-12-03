@@ -69,7 +69,7 @@ test("#11: Everything's and a repo's rounds and Must fix, set and Reset through 
   expect(read().everywhere.tasks).toEqual({ merge: "checks", review_rounds: 2, must_fix: "blocker" });
 });
 
-test("#11, #730 slice 4: the Tasks page draws the rows in the task's life: Review's under Reviewers, then Landing's", () => {
+test("#11, #730 slice 4, #995: Tasks, Review and Merge and landing draw the rows in the task's life: Review's under Reviewers, then Landing's", () => {
   // the patch's call sites in upstream's Settings page: a release that reworks TaskRows can drop them in a clean merge
   const tsx = readFileSync(join(import.meta.dir, "../web/src/settings.tsx"), "utf8");
   expect(tsx).toContain("import { AskFirstRow, ReviewRows } from './review-rows.tsx'");
@@ -77,8 +77,9 @@ test("#11, #730 slice 4: the Tasks page draws the rows in the task's life: Revie
   expect(start).toBeGreaterThan(-1);
   const body = tsx.slice(start, tsx.indexOf("\n}\n", start));
   const at = (s: string) => body.indexOf(s);
-  const order = ["{title('starting')}", "<StartRows ", "<VisionRow ", "{title('working')}", "<DecidesRow ", '<Tgl label="Proof"', "{title('review')}",
-    "<Seg label={REVIEWERS_LABEL}", "<ReviewRows ", "{title('landing')}", '<Seg label="Merge"', "<AskFirstRow ", "<VisionChangesHere ", "{title('telling')}", "<Tgl label={DAILY_NOTE_LABEL}", "<AskAfterRow "]
+  // #995: Who decides (Approvals, #603) first on Tasks; Review and Merge and landing are their own pages, titled by the page
+  const order = ["{part === 'Tasks' && <>", "<DecidesRow ", "{title('starting')}", "<StartRows ", "<VisionRow ", "{title('working')}", '<Tgl label="Proof"', "{part === 'Review' && <>",
+    "<Seg label={REVIEWERS_LABEL}", "<ReviewRows ", "{part === 'Merge and landing' && <>", '<Seg label="Merge"', "<AskFirstRow ", "<VisionChangesHere ", "{title('telling')}", "<Tgl label={DAILY_NOTE_LABEL}", "<AskAfterRow "]
   for (const s of order) expect(at(s)).toBeGreaterThan(-1);
   for (let i = 1; i < order.length; i++) expect(at(order[i]!)).toBeGreaterThan(at(order[i - 1]!));
   // the removed switches show nowhere

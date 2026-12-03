@@ -46,7 +46,7 @@ test("#794: a Working row after Proof, shown as advice, in What applies here and
   const tsx = readFileSync(join(import.meta.dir, "../web/src/settings.tsx"), "utf8");
   const body = tsx.slice(tsx.indexOf("\nfunction TaskRows("));
   expect(body.indexOf("<Tgl label={BUILD_TO_LAST_LABEL}")).toBeGreaterThan(body.indexOf('<Tgl label="Proof"'));
-  expect(body.indexOf("<Tgl label={BUILD_TO_LAST_LABEL}")).toBeLessThan(body.indexOf("{title('review')}"));
+  expect(body.indexOf("<Tgl label={BUILD_TO_LAST_LABEL}")).toBeLessThan(body.indexOf("{part === 'Review' && <>"));
   expect(body).toContain("<small>{BUILD_TO_LAST_HINT} {BUILD_TO_LAST_ADVICE}</small>");
 });
 
