@@ -762,3 +762,33 @@ test("12e final check, review: its own receipt counts though a message that only
   await sends.idle();
   expect(store()).toMatchObject([{ id: "chat:fc-7", state: "taken", seen: "delivered" }]);
 });
+
+test("12e final check, audit: an ended Assistant whose Waiting (starting) couldn't be saved isn't started again: Not delivered", async () => {
+  // shepherdr-task as the service runs it, its store refusing that one move
+  const fake = join(dir, "task-no-held");
+  writeFileSync(fake, `#!/bin/sh\nif [ "$2" = held ]; then echo '{"error":"Not saved"}'; exit 1; fi\nexec python3 ${JSON.stringify(TASK)} "$@"\n`, { mode: 0o755 });
+  process.env.SHEPHERDR_HERDR_TASK = fake;
+  try {
+    let revived = 0;
+    const w = ended(async (hub) => (revived++, hub.terminals.set("t2", { ...RESTING, address: "t2" }), "t2"));
+    expect(await act(w.hub, { type: "send", chat: "p:sp1", text: "hello", cid: "fc-8" }, w.compat)).toMatchObject({ ok: false, notSent: true });
+    expect(revived).toBe(0);
+    expect(w.sent).toEqual([]);
+    await sends.idle();
+    expect(store()).toMatchObject([{ id: "chat:fc-8", state: "pending" }]);
+  } finally {
+    process.env.SHEPHERDR_HERDR_TASK = TASK;
+  }
+});
+
+test("12e final check, audit: an ended Assistant's restart the service stopped in the middle of is never started again under its id", async () => {
+  // (its Waiting (starting) was saved, then the service stopped before its end reached the store)
+  await sends.record("p:sp1", "fc-9", "hello");
+  await sends.move("fc-9", "held", { cause: HeldCause.STARTING });
+  restart();
+  let revived = 0;
+  const w = ended(async (hub) => (revived++, hub.terminals.set("t2", { ...RESTING, address: "t2" }), "t2"));
+  await expect(act(w.hub, { type: "send", chat: "p:sp1", text: "hello", cid: "fc-9" }, w.compat)).rejects.toThrow(MAY_HAVE_STARTED);
+  expect(revived).toBe(0);
+  expect(w.sent).toEqual([]);
+});

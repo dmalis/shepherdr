@@ -752,8 +752,10 @@ async function sendToEnded(hub: Hub, b: any, compat: Compat, old: string): Promi
   const kept = await sends.record(b.chat, cid, bodyOf({ ...b, quote, tags, quoteTask }, text, Array.isArray(b.attachments) ? b.attachments : []));
   const replay = replayOf(kept);
   if (replay) return replay;
-  if (kept) void sends.move(cid, "held", { cause: HeldCause.STARTING });
-  // (12e's final check: its own Waiting (starting), met again as sendNow records it after the restart, is no lost start)
+  // (12e's final check: Waiting (starting) is in the store before its Assistant starts again, or nothing starts: Not
+  // delivered, with Send again; its own Waiting (starting), met again as sendNow records it after the restart, is no
+  // lost start)
+  if (kept && !(await sends.move(cid, "held", { cause: HeldCause.STARTING }))) throw notSentOf(new Error(NOT_KEPT));
   if (kept && cid) sends.startingNow.add(cid);
   try { return await startedAgain(hub, b, compat, old, sp, place, r, { quote, tags, quoteTask }, !!kept, cid); }
   catch (e) {
