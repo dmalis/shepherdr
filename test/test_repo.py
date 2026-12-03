@@ -2356,11 +2356,13 @@ class FanOutGuard(unittest.TestCase):
     def test_a_task_s_conversation_is_recorded_only_at_its_start_and_messages_only_by_their_own_module(self):
         """10d part 3: a task's own conversation (`task:<task>`) is recorded only by task_conversation.py, and the
         store is written only by the modules that own a kind's send: a heads-up, a setting and every fan-out go
-        through fan_send.py, a typed ask through ask_outbox.py, a migrated wait through settlement.py, a carry through
-        reconcile.py. A new deliver elsewhere is a second path to a message."""
+        through fan_send.py, the page's own messages through page_send.py (12c), a typed ask through ask_outbox.py, a
+        migrated wait through settlement.py, a carry through reconcile.py. A new deliver elsewhere is a second path to
+        a message."""
         self.assertEqual(self.users(self.TASK, skip=("protocol.py", "protocol_gen.py")), ["task_conversation.py"])
         self.assertEqual(self.users(self.DELIVER, skip=("outbox.py",)),
-                         ["ask_outbox.py", "fan_send.py", "reconcile.py", "settlement.py", "task_conversation.py"])
+                         ["ask_outbox.py", "fan_send.py", "page_send.py", "reconcile.py", "settlement.py",
+                          "task_conversation.py"])
 
     def test_a_bypass_fails_it(self):
         self.assertTrue(re.search(self.TASK, 'outbox.deliver("task:X", Kind.TASK.value, [w], sender=a)'))

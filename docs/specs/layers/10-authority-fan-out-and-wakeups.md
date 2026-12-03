@@ -662,7 +662,7 @@ here runs (`test_task_conversation`'s and `test_fan_send.HeadsUps`' switched-off
 
 `test_a_task_s_conversation_is_recorded_only_at_its_start_and_messages_only_by_their_own_module`: a `task` message is
 made only in `task_conversation.py`, and `outbox.deliver` is called only by the modules that own a kind's send
-(`ask_outbox`, `fan_send`, `reconcile`, `settlement`, `task_conversation`).
+(`ask_outbox`, `fan_send`, `page_send`, `reconcile`, `settlement`, `task_conversation`).
 
 ### Proof
 
