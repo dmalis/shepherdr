@@ -19,8 +19,10 @@
 //   sends.move(cid, how, o)    its mark moved, in order per message, in the store it was recorded in (o.at: its agent's
 //                              address, for one this run didn't record: taken up after a restart); never stops or slows
 //                              the send
-//   replayOf(kept)             12d: what a send asked again under its id answers from its record alone: taken, the
-//                              first's answer (never typed again); unknown, it may have gone in (thrown); else null: go
+//   replayOf(kept, again?)     12d: what a send asked again under its id answers from its record alone: taken or typed
+//                              (it went in), the first's answer, never typed again (again: a Retry of one that stayed
+//                              in its box, whose Enter only goes); unknown, it may have gone in (thrown); else null: go
+//   sends.recording()          whether the store keeps the developer's sends now (the switch)
 //   sends.starting(chat, cid, body, go, went?)   12d: a send that starts its agent first (a new Assistant, an ended
 //                              one, a stopped task's reply): recorded before it starts, held (starting) meanwhile,
 //                              typed once go() said it went in (went(answer), else it stays held: a first message
@@ -62,8 +64,8 @@ export const MAY_HAVE_GONE = "It may have gone in: Shepherdr stopped while typin
 
 /** 12d: the store is the lasting record of what went (sent.json keeps a send's answer an hour): one its agent took is
  *  never typed again under its id, and one the service stopped while typing may have gone in (#921), so neither is */
-export function replayOf(kept: Kept | null): { ok: true; at: number; already: true } | null {
-  if (kept?.state === Mark.TAKEN) return { ok: true, at: kept.since ?? Date.now(), already: true };
+export function replayOf(kept: Kept | null, again = false): { ok: true; at: number; already: true } | null {
+  if (kept?.state === Mark.TAKEN || (kept?.state === Mark.TYPED && !again)) return { ok: true, at: kept.since ?? Date.now(), already: true };
   if (kept?.state === Mark.UNKNOWN) throw new Error(MAY_HAVE_GONE);
   return null;
 }
@@ -81,6 +83,10 @@ export class Sends {
   /** what a move changed: the page's read is asked to look now */
   moved: () => void = () => {};
   constructor(private run: Run = shepherdrTask, private on: () => boolean = () => pluginOn(LAYER_12)) {}
+
+  recording(): boolean {
+    return this.on();
+  }
 
   /** one call of `chat-mark` in the store of `machine` */
   private call(machine: string | null, args: string[], stdin?: string): Promise<Out> {

@@ -12,6 +12,7 @@ import { act, forgetHeld, MAY_HAVE_GONE } from "./actions.ts";
 import { forgetAll } from "./send-once.ts";
 import { boxWatch, wholeIn } from "./box-watch.ts";
 import { recipientOf, Sends, sends } from "./sends.ts";
+import { appHome } from "./paths.ts";
 import { spawnSync } from "./spawn.ts";
 
 setDefaultTimeout(30_000);
@@ -29,7 +30,8 @@ beforeAll(() => {
   const hc = join(dir, "hc");
   settings = join(dir, "settings.json");
   writeFileSync(join(dir, "screen"), IDLE);
-  writeFileSync(hc, `#!/bin/sh\nif [ "$1" = read ]; then cat ${JSON.stringify(join(dir, "screen"))}; exit 0; fi\necho "hc $1: not in this test" >&2\nexit 1\n`, { mode: 0o755 });
+  // (put: a file copied to another machine lands at /remote/<its name>)
+  writeFileSync(hc, `#!/bin/sh\nif [ "$1" = read ]; then cat ${JSON.stringify(join(dir, "screen"))}; exit 0; fi\nif [ "$1" = put ]; then echo '{"path":"/remote/a.png"}'; exit 0; fi\necho "hc $1: not in this test" >&2\nexit 1\n`, { mode: 0o755 });
   process.env.SHEPHERDR_HC = hc;
   process.env.SHEPHERDR_TASK_SETTINGS = settings;
   process.env.SHEPHERDR_HERDR_TASK = TASK;
@@ -369,4 +371,79 @@ test("on: an ended Assistant that couldn't start again, nor a fresh one: Not del
   await sends.idle();
   expect(store()).toMatchObject([{ id: "chat:e-2", state: "failed", seen: "not-delivered" }]);
   expect(w.sent).toEqual([]);
+});
+
+// ---- 12d's review round: its blockers, each its repro ------------------------------------------------------------
+
+test("review: safe delivery off, a turn hold the service stopped while typing is unknown after a restart, never typed twice", async () => {
+  const w = space();
+  working(w);
+  await act(w.hub, { type: "send", chat: "p:sp1", text: "Fix the login page", cid: "s-11", hold: true }, w.compat);
+  restart();
+  // after the restart its agent rests and it goes: the disk as it was at that moment is kept
+  const atTyping = join(dir, "held-at-typing-11.json");
+  const after = space({ typing: () => copyFileSync(HELD(), atTyping) });
+  await act(after.hub, { type: "send-state", cid: "s-11" }, after.compat);
+  await until(() => after.sent.length > 0);
+  await sends.idle();
+  // the service stopped right there
+  restart();
+  copyFileSync(atTyping, HELD());
+  const again = space();
+  await act(again.hub, { type: "send-state", cid: "s-11" }, again.compat);
+  await Bun.sleep(2500);
+  expect(again.sent).toEqual([]);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:s-11", state: "unknown" }]);
+});
+
+test("review: safe delivery off, a turn hold older than a day still comes back after a restart and goes", async () => {
+  const w = space();
+  working(w);
+  await act(w.hub, { type: "send", chat: "p:sp1", text: "Fix the login page", cid: "s-12", hold: true }, w.compat);
+  restart();
+  const rows = JSON.parse(readFileSync(HELD(), "utf8"));
+  writeFileSync(HELD(), JSON.stringify(rows.map((r: any) => ({ ...r, at: Date.now() - 2 * 86_400_000 }))));
+  const after = space();
+  await act(after.hub, { type: "send-state", cid: "s-12" }, after.compat);
+  await until(() => after.sent.length > 0);
+  expect(after.sent).toEqual(["Fix the login page"]);
+});
+
+test("review: a replay under the same id of one that went in (typed) is never typed again, once the page's kept answer is gone", async () => {
+  const w = space();
+  await send(w, "Fix the login page", "s-13");
+  await sends.idle();
+  forgetAll();
+  rmSync(join(dir, "data", "sent.json"), { force: true });
+  const again = space();
+  expect(await send(again, "Fix the login page", "s-13")).toMatchObject({ ok: true, already: true });
+  expect(again.sent).toEqual([]);
+});
+
+test("review: a file message to an ended Assistant on another machine reaches it: one record before the restart and after the copy", async () => {
+  // that machine's store: here, the same throwaway store through the real shepherdr-task
+  sends.there = async (_m, argv, stdin) => {
+    const r = spawnSync(["python3", TASK, ...argv], { env: process.env, stdin: stdin === undefined ? "ignore" : Buffer.from(stdin) });
+    return { code: r.exitCode ?? 1, stdout: r.stdout.toString() };
+  };
+  try {
+    const w = ended(async (hub) => {
+      hub.terminals.set("mini/t2", { ...RESTING, address: "mini/t2" });
+      return "mini/t2";
+    });
+    w.hub.terminals.delete("t1");
+    w.hub.terminals.set("mini/t1", { ...RESTING, address: "mini/t1", state: "finished", status: null });
+    w.compat.spaceList = [{ id: "mini/sp1", machine: "mini", folder: "/srv/garden", assistant: "mini/t1" }];
+    w.compat.addrOf = (k: string) => (k === "p:mini:sp1" ? "mini/t1" : null);
+    const pic = join(appHome(), "data", "chat-attach", "a.png");
+    const r: any = await act(w.hub, { type: "send", chat: "p:mini:sp1", text: "See the picture", attachments: [pic], cid: "e-3" }, w.compat);
+    expect(r).toMatchObject({ ok: true });
+    // what went: its words and the file where it landed on that machine
+    expect(w.sent).toEqual(["See the picture\n\n/remote/a.png"]);
+    await sends.idle();
+    expect(store()).toMatchObject([{ id: "chat:e-3", state: "typed" }]);
+  } finally {
+    sends.there = null;
+  }
 });

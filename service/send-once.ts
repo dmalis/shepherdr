@@ -99,6 +99,13 @@ export function failedOf(addr: string | null | undefined): { cid: string; error:
   return (heldFailed.get(addr ?? "") ?? []).filter((f) => Date.now() - f.at < KEEP).map(({ cid, error }) => ({ cid, error }));
 }
 
+/** its kept answer let go: the send goes once more under its id (12d: a first message kept for an offline machine,
+ *  started for real once the machine is back) */
+export function release(cid: string) {
+  going.delete(cid);
+  if (load().delete(cid)) save();
+}
+
 /** tests: a restart (what is on disk is read again) */
 export function forgetAll() {
   done = null;

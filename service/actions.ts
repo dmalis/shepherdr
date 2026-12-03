@@ -22,7 +22,7 @@ import { iconValue } from "../core/space-icon.js";
 import { withGroupSlots } from "../core/group-slots.js";
 const { READ, assistantOf, withMove, withSection, withoutSection, withSectionName, withIcon, withMachineLook, withOrder, withMachineOrder, DELETED, deletedSection, withRestoredSection } = SP as any;
 import { type Compat } from "./compat.ts";
-import { failedFor, noteFailed, noteWent, once, wentIn } from "./send-once.ts";
+import { failedFor, noteFailed, noteWent, once, release, wentIn } from "./send-once.ts";
 import { execTemplate, ownId, withoutSpace } from "./spaces.ts";
 import * as MA from "../core/machine-add.js";
 import { exec } from "./model.ts";
@@ -121,9 +121,12 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   const cid = typeof b.cid === "string" ? b.cid.slice(0, 80) : undefined;
   // layer 12c (switch Conversations and marks): recorded in Delivery's store before it is held or typed; a refusal is
   // the send's, and nothing goes (service/sends.ts)
-  const kept = await sends.record(b.chat, cid, body);
-  // 12d: one its agent took is never typed again under its id, nor one that may have gone in (sends.ts replayOf)
-  const replay = replayOf(kept);
+  // (its record keeps the message as sent from here, this machine's file paths: the same message whichever machine
+  // its agent is on, so an ended Assistant's record made before its restart is this one, sendToEnded)
+  const kept = await sends.record(b.chat, cid, bodyOf(b, text, sent));
+  // 12d: one that went in is never typed again under its id (a Retry of one stuck in its box presses its Enter only),
+  // nor one that may have gone in (sends.ts replayOf)
+  const replay = replayOf(kept, again);
   if (replay) return replay;
   // once it goes: the chat knows it again by its words (its id and files), so the page sees it went in
   const note = () => { if (cid) compat.noteSend?.(a, { cid, text, files: sent, at: Date.now() }); };
@@ -264,7 +267,8 @@ function restoreHeld(hub: Hub, compat: Compat) {
     if (!existsSync(HELD_FILE())) return;
     for (const h of JSON.parse(readFileSync(HELD_FILE(), "utf8")) as (Held & { going?: number })[]) {
       // layer 9d (on): a hold of any age comes back (stalled, since it was held); off: a day at most, as before
-      if (!h.cid || held.some((x) => x.cid === h.cid) || (!on && Date.now() - (h.at ?? 0) > KEEP_HELD)) continue;
+      // (12d: a turn hold kept for its record comes back at any age too, stalled while it waits)
+      if (!h.cid || held.some((x) => x.cid === h.cid) || (!on && !h.turn && Date.now() - (h.at ?? 0) > KEEP_HELD)) continue;
       // layer 9d: one that was going in when the service stopped may have gone: never typed again (switch or not)
       // (12d: its record says so too, unknown: never delivered nor not delivered, as nobody knows)
       if (h.going) { unsure.set(h.cid, { ...h, hub, going: h.going } as any); void sends.move(h.cid, "unknown", { why: MAY_HAVE_GONE, at: h.addr }); continue; }
@@ -320,7 +324,7 @@ export function sendState(cid: string) {
   // why: what the send gate holds it for now (layer 9c, switch safe-delivery), in words
   const g = h && gate(h.hub, h.addr);
   // layer 9d (safe-delivery on): past its limit, stalled since it was held, still waiting (never dropped)
-  const stalled = h && h.at && safeDelivery() && Date.now() - h.at >= HELD_LIMIT_MS ? { stalledSince: h.at } : {};
+  const stalled = h && h.at && (safeDelivery() || h.turn) && Date.now() - h.at >= HELD_LIMIT_MS ? { stalledSince: h.at } : {};
   if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn", ...(h.dialog ? { dialogSince: h.dialog } : {}), ...(g ? { why: g.why } : {}), ...stalled };
   // dmalis/shepherdr#671: out of the held line, not yet noted as went in: it is going in now
   if (onItsWay.has(cid)) return { ok: true, state: "sending" };
@@ -371,7 +375,8 @@ function drain() {
         held.splice(i, 1);
         // layer 9d (safe-delivery on): on disk as going in before it is typed (#921: a restart never types it again);
         // a mark that couldn't be saved keeps it in its place, untyped, for the next pass
-        if (alive && m.cid && safeDelivery()) {
+        // (12d: also every hold the store keeps a record of, safe delivery or not: a restart never types it twice)
+        if (alive && m.cid && (safeDelivery() || sends.recording())) {
           going.set(m.cid, { ...m, going: Date.now() });
           if (saveHeld() === "not saved") { going.delete(m.cid); held.splice(i, 0, m); behind.add(m.addr); continue; }
         }
@@ -426,7 +431,8 @@ function startWhenBack() {
     for (const [space, w] of [...starts]) {
       const machine = space.split("/")[0];
       if (Date.now() - w.at > 86_400_000) starts.delete(space);
-      else if (up.has(machine)) { starts.delete(space); await act(w.hub, w.b, w.compat).catch(() => null); }
+      // (its first answer, waiting for the machine, was kept under its id: let go, so this start is the send's)
+      else if (up.has(machine)) { starts.delete(space); if (typeof w.b.cid === "string") release(w.b.cid.slice(0, 80)); await act(w.hub, w.b, w.compat).catch(() => null); }
     }
     if (!starts.size && startTimer) { clearInterval(startTimer); startTimer = null; }
   }, 15_000);
@@ -1079,7 +1085,11 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
   if (b?.type === "send" && typeof b.cid === "string" && unsure.has(b.cid.slice(0, 80))) throw new Error(MAY_HAVE_GONE);
   // (one refused for good and sent again, its Retry: no longer failed on disk)
   if (b?.type === "send" && typeof b.cid === "string" && refusedRows.delete(b.cid.slice(0, 80))) saveHeld();
-  if (b?.type === "send" && typeof b.chat === "string" && b.chat.startsWith("p:") && !compat.addrOf(b.chat)) return notSentAnswer(startFresh(hub, b, compat));
+  if (b?.type === "send" && typeof b.chat === "string" && b.chat.startsWith("p:") && !compat.addrOf(b.chat)) {
+    // (12d: asked again under its id, the first's answer, as any send's: never a second start nor a second message)
+    const cid = typeof b.cid === "string" && b.cid ? b.cid.slice(0, 80) : null;
+    return notSentAnswer(cid ? once(cid, () => startFresh(hub, b, compat)) : startFresh(hub, b, compat));
+  }
   if (b?.type === "send" && typeof b.chat === "string" && b.chat.startsWith("p:")) {
     // a space's Assistant that ended (killed, crashed, exited: SHEP-297): the message starts it again and goes to it,
     // once (the same id asked again gets the same answer: send-once.ts), never to the finished terminal
