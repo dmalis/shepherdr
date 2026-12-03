@@ -13,6 +13,7 @@ import * as SC from "../core/secrets.js";
 import * as HC from "../core/host.js";
 import { PY } from "../core/paths.js";
 import { spawn } from "./spawn.ts";
+import { log } from "./logs.ts";
 
 const { NAME, ASK, asksIn, keptLine, declinedLine, SECRETS_DOC, secretsRecord, believeRecord, autoKeeper, followTo, COUNT_SCRIPT } = SC as any;
 const { HOST_DOC, newestHost } = HC as any;
@@ -328,7 +329,7 @@ export class SecretsHome {
         await this.hub.call("doc.set", { name: SECRETS_DOC, value: best, version: t.doc.version ?? 0, on: t.n }).catch(() => {});
       this.record = best;
     } catch (err) {
-      console.error(`secrets: ${(err as Error).message}`);
+      log.error("secrets failed", { cause: err });
     } finally {
       this.busy = false;
     }

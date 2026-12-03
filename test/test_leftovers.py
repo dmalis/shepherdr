@@ -3,6 +3,7 @@
 Only a finished task's orphans stop, after the grace; a running task's, an untagged process, Shepherdr's own and a kept
 one never do. Their private shares close, each stop is logged, and usage.json says the memory by task."""
 import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import io
 import json
 import shlex
 import os
@@ -12,11 +13,12 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import redirect_stdout
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
-from shepherdr_task import archive, browsers, leftovers as L  # noqa: E402
+from shepherdr_task import archive, browsers, leftovers as L, logs  # noqa: E402
 
 LISTEN = ("import socket,time,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); "
           "s.bind(('127.0.0.1',0)); s.listen(); print(s.getsockname()[1], flush=True); time.sleep(300)")
@@ -26,6 +28,9 @@ class Leftovers(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.procs = []
+        env = mock.patch.dict(os.environ, {"SHEPHERDR_TASK_STORE": self.dir})   # its log beside it (logs.folder)
+        env.start()
+        self.addCleanup(env.stop)
         for name, value in (("DIR", os.path.join(self.dir, "state")), ("GRACE_S", 0), ("EVERY_S", 0), ("KILL_S", 0)):
             p = mock.patch.object(L, name, value)
             p.start()
@@ -49,6 +54,26 @@ class Leftovers(unittest.TestCase):
                 os.kill(pid, 9)
             except OSError:
                 pass
+
+    def test_a_stopped_commands_secrets_reach_neither_the_log_nor_the_schedulers_copy(self):
+        """A mock preview server (no process is signalled): its token argument, and a password in a URL that the
+        log's 300-character cut of the command would otherwise leave half of."""
+        logs.setup("scheduler", echo=True)
+        self.addCleanup(logs.setup, "shepherdr-task")
+        long = "node vite preview " + "x" * 262 + " https://user:pw123456@example.com"
+        procs = {n: {"pid": n, "ppid": 1, "cmd": cmd, "kb": 1024, "owner": "SHOP-1"}
+                 for n, cmd in ((999901, "node vite preview --token VALUE-1234 --port 4000"), (999902, long))}
+        out = io.StringIO()
+        with mock.patch.object(L.os, "kill"), mock.patch.object(L, "ports_of", lambda pids: set()), redirect_stdout(out):
+            done = L._stop(procs, list(procs.values()), "task finished")
+        path = os.path.join(self.dir, ".logs", "tasks.jsonl")
+        with open(path) as f:
+            kept = f.read()
+        for text in (kept, out.getvalue(), json.dumps(done)):
+            self.assertIn("--token [redacted] --port 4000", text)
+            self.assertNotIn("VALUE-1234", text)
+            self.assertNotIn("pw1", text)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
 
     def fake_tailscale(self, port):
         status = {"TCP": {"443": {"HTTPS": True}}, "Web": {"demo.ts.net:443": {"Handlers": {
@@ -113,8 +138,9 @@ class Leftovers(unittest.TestCase):
             calls = f.read()
         self.assertIn("serve --https=443 --set-path /shop off", calls)
         self.assertNotIn("/other", calls)
-        with open(os.path.join(L.DIR, "stopped.log")) as f:
-            logged = [json.loads(x) for x in f]
+        with open(os.path.join(self.dir, ".logs", "tasks.jsonl")) as f:
+            logged = [x for x in map(json.loads, f) if x["msg"] == "stopped a finished task's leftover"]
+        self.assertEqual(logged[0]["cause"], "task finished")
         self.assertEqual(logged[0]["task"], "dev-shop#1")
         self.assertEqual(logged[0]["shares"], ["https:443/shop"])
 

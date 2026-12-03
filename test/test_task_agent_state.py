@@ -157,10 +157,14 @@ class TickAsPasses(unittest.TestCase):
             raise RuntimeError("it broke")
         steps = (("first", broken), ("second", ran.append))
         out = io.StringIO()
+        from shepherdr_task import logs
+        logs.setup("scheduler", echo=True)   # as the scheduler sets it: its terminal says each line
+        self.addCleanup(logs.setup, "shepherdr-task")
         with mock.patch.object(self.au, "ROUND_AFTER", steps), contextlib.redirect_stdout(out):
             self.au.one_pass({})
         self.assertEqual(len(ran), 1)
-        self.assertIn("first: it broke", out.getvalue())
+        said = [json.loads(x) for x in out.getvalue().splitlines()]
+        self.assertIn(("first failed", "RuntimeError: it broke"), [(x["msg"], x["cause"]) for x in said])
 
 
 class MemoryGuardRepeat(unittest.TestCase):
@@ -3083,26 +3087,24 @@ class ReachProbeSpaces(unittest.TestCase):
 
 
 class StopLog(unittest.TestCase):
-    """SHEP-189: the stop log keeps the last lines as JSON, and never raises into the work it logs."""
+    """SHEP-189: each agent that goes leaves a line (when, which task, why, what Herdr knew), in the one log (layer
+    4b), and logging never raises into the work it records."""
 
-    def test_keeps_the_last_lines_as_json(self):
+    def test_a_stop_is_a_line_with_the_task_and_why(self):
         import shepherdr_task.base as base
-        d = tempfile.mkdtemp()
         from unittest import mock
-        with mock.patch.object(base, "STOP_LOG", os.path.join(d, "stops.jsonl")):
-            for i in range(base.STOP_LOG_LINES + 5):
-                base.stop_note("end-done", n=i)
-            with open(base.STOP_LOG) as f:
-                lines = f.read().splitlines()
-        self.assertEqual(len(lines), base.STOP_LOG_LINES)
-        last = json.loads(lines[-1])
-        self.assertEqual((last["kind"], last["n"]), ("end-done", base.STOP_LOG_LINES + 4))
-        self.assertIn("at", last)
+        d = tempfile.mkdtemp()
+        with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_STORE": d}):
+            base.stop_note("end-done", task="SHEP-1", terminal="t4", status="idle")
+        with open(os.path.join(d, ".logs", "tasks.jsonl")) as f:
+            line, = [json.loads(x) for x in f]
+        self.assertEqual((line["task"], line["cause"], line["terminal"], line["status"]), ("SHEP-1", "end-done", "t4", "idle"))
+        self.assertIn("at", line)
 
     def test_a_log_that_cannot_be_written_does_not_raise(self):
         import shepherdr_task.base as base
         from unittest import mock
-        with mock.patch.object(base, "STOP_LOG", "/proc/forbidden/stops.jsonl"):
+        with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_STORE": "/proc/forbidden"}):
             base.stop_note("gone", task="SHEP-1")  # must not raise
 
 

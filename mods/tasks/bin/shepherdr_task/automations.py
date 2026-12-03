@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 
-from . import analytics, durable, rename
+from . import analytics, durable, logs, rename
 from .base import core_listening, core_socket, ENTRY, Fail, git, guard, hc_json, later, layout, LIVE_ENTRY, now, plugin_off, STORE, WHERE
 from .durable import SaveError  # dmalis/shepherdr#599: a list that can't be saved ends its own turn, never the round
 from .when import parse_at
@@ -1100,7 +1100,7 @@ SEEN = os.path.join(STORE, ".seen.json")
 LOCK_WAIT_S = 60  # a round waits this long for a tick to finish (one takes about a second)
 
 
-# What the round does after the folders, in this order: (the label its error is printed under, the step). One that raises
+# What the round does after the folders, in this order: (the label its error is logged under, the step). One that raises
 # is said and the rest run.
 ROUND_AFTER = (
     ("archive", lambda report: archive_pass(report)),
@@ -1127,7 +1127,7 @@ def one_pass(report):
         try:  # dmalis/shepherdr#754: first, so a run its provider just stopped holds its schedule in this same round
             stopped_pass(report)
         except (Exception, SaveError) as e:  # never stops the scheduler
-            print(f"{time.strftime('%H:%M:%S')} stopped: {e}", flush=True)
+            logs.error("stopped failed", cause=e)
         seen_all = read_list(SEEN) or {}
         lists = [d for d in map(read_list, store_files()) if d and os.path.isdir(d.get("folder") or "")]
         feeds = feeds_for(lists)
@@ -1151,15 +1151,37 @@ def one_pass(report):
                 # saved, and its record goes back as it was: its events stay news for the next round.
                 if slug:
                     seen_all[slug] = json.loads(kept)
-                print(f"{time.strftime('%H:%M:%S')} {d.get('folder')}: {e}", flush=True)
+                logs.error("a folder's turn failed", cause=e, folder_of=d.get("folder"))
         for label, run_step in ROUND_AFTER:
             try:
                 run_step(report)
             except (Exception, SaveError) as e:  # never stops the scheduler
-                print(f"{time.strftime('%H:%M:%S')} {label}: {e}", flush=True)
+                logs.error(f"{label} failed", cause=e)
         durable.write_json(SEEN, seen_all)
     finally:
         lock.close()
+
+
+def log_round(report):
+    """The scheduler's round in the log: what it did, to which task, and why."""
+    for f in report.get("fired") or []:
+        logs.info("a schedule added its task", task=f["task"], cause=f["why"], automation=f["automation"])
+    for f in report.get("started") or []:
+        logs.info("task started", task=f["ref"])
+    for f in report.get("news") or []:
+        logs.info("news told", to=f["to"], lines=len(f["lines"]))
+    for f in report.get("stopped") or []:
+        logs.warn("task stopped", task=f["task"], cause=f"{f['by']}: {f['why']}")
+    for f in report.get("home") or []:
+        logs.info("home news told", to=f["to"], lines=len(f["lines"]))
+    for m, e in (report.get("home_errors") or {}).items():
+        logs.error("a machine's home news couldn't be read", cause=str(e), machine=m)
+    for f in report.get("ended") or []:
+        logs.info("a done task's terminals ended", task=f["task"], terminals=f["terminals"])
+    if report.get("tmp_removed"):
+        logs.info("removed task temp folders", folders=report["tmp_removed"])
+    if (report.get("memory_guard") or {}).get("alert"):
+        logs.warn("memory guard", cause=report["memory_guard"]["alert"])
 
 
 def cmd_scheduler(args):
@@ -1182,6 +1204,7 @@ def cmd_scheduler(args):
     if not me.held:
         say(args, {"running": True}, "Another scheduler is running.")
         return
+    logs.setup("scheduler", echo=True)   # its terminal shows each line it logs
     started = script_hash()
     try:
         from .machine_alert import restore   # dmalis/shepherdr#783: this machine's own alerts, on its new terminal
@@ -1193,50 +1216,30 @@ def cmd_scheduler(args):
     with open(os.path.join(STORE, ".scheduler.json"), "w") as f:
         json.dump({"pid": os.getpid(), "hash": started, "at": now(), "terminal": os.environ.get("HC_TERMINAL_ID"),
                    "started": process_start(os.getpid())}, f)     # when this process began: what a reused pid isn't
-    print(f"shepherdr-automations: watching {STORE} every 15 s.", flush=True)
+    logs.info("scheduler watching its task lists every 15 s", store=STORE)
     from . import owner
     served = None   # layer 5b: the owner's API, while its switch is on (owner.keep)
     while True:
         report = {"started": [], "done": [], "attention": [], "fired": []}
         began = time.time()
         if not args.once:
-            served = owner.keep(served, say=lambda line: print(f"{time.strftime('%H:%M:%S')} {line}", flush=True))
+            served = owner.keep(served, say=lambda line: logs.info(line, cause="owner"))
         try:
             if not test and not layout.is_root():   # a channel's root has no old data (#848)
                 layout.heal_back(WHERE)       # rolled back: what was written at the new paths just after, taken back
                 for k in layout.heal(WHERE):  # an older writer's file at an old path: taken in
-                    print(f"{time.strftime('%H:%M:%S')} took in {k} written at its old path", flush=True)
-                moved = rename.ensure()        # 3.2.27's rename, until nothing old is left (at most once a minute)
-                for line in (moved or {}).get("changed") or []:
-                    print(f"{time.strftime('%H:%M:%S')} rename: {line}", flush=True)
-                for line in rename.agents_pass():
-                    print(f"{time.strftime('%H:%M:%S')} rename: {line}", flush=True)
+                    logs.info("took in a file written at its old path", file=k)
+                rename.ensure()                # 3.2.27's rename, until nothing old is left (at most once a minute); it logs what it did
+                rename.agents_pass()           # logs what it did too
             one_pass(report)
         except (Exception, SaveError) as e:  # one bad list never stops the rest
-            print(f"{time.strftime('%H:%M:%S')} error: {e}", flush=True)
+            logs.error("a round failed", cause=e)
         try:
             # dmalis/shepherdr#229: schedules' checks run after the round, each in a thread, outside every lock
             schedule_gate.start_checks(report, wait=args.once)
         except (Exception, SaveError) as e:  # never stops the scheduler
-            print(f"{time.strftime('%H:%M:%S')} checks: {e}", flush=True)
-        for f in report["fired"]:
-            print(f"{time.strftime('%H:%M:%S')} {f['automation']} -> {f['task']} ({f['why']})", flush=True)
-        for f in report["started"]:
-            print(f"{time.strftime('%H:%M:%S')} started {f['ref']}", flush=True)
-        for f in report.get("news") or []:
-            print(f"{time.strftime('%H:%M:%S')} news to {f['to']}: {len(f['lines'])} line(s)", flush=True)
-        for f in report.get("stopped") or []:
-            print(f"{time.strftime('%H:%M:%S')} {f['task']} stopped ({f['by']}): {f['why']}", flush=True)
-        for f in report.get("home") or []:
-            print(f"{time.strftime('%H:%M:%S')} home news to {f['to']}: {len(f['lines'])} line(s)", flush=True)
-        for m, e in (report.get("home_errors") or {}).items():
-            print(f"{time.strftime('%H:%M:%S')} home: {m}: {e}", flush=True)
-        for f in report.get("ended") or []:
-            print(f"{time.strftime('%H:%M:%S')} {f['task']} is done: ended {', '.join(f['terminals'])}", flush=True)
-        if report.get("tmp_removed"):
-            print(f"{time.strftime('%H:%M:%S')} removed task temp folders: {', '.join(report['tmp_removed'])}", flush=True)
-        if (report.get("memory_guard") or {}).get("alert"):
-            print(f"{time.strftime('%H:%M:%S')} memory guard: {report['memory_guard']['alert']}", flush=True)
+            logs.error("checks failed", cause=e)
+        log_round(report)
         if args.once:
             say(args, report, None)
             return

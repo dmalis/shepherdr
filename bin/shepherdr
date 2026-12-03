@@ -945,8 +945,7 @@ def unit_path(root, bun=None):
     PATH lacks; and the tools shepherdr-task and the agents run (gh, git, node, agent-browser, the CLIs…) where this
     install finds them (mise, nvm, brew…); hc (herdr-core) too, wherever it is: a Nix or other package manager's install
     isn't in ~/.local/bin (GitHub #1048)."""
-    tools = ["hc", "herdr-app", "gh", "git", "node", "agent-browser", "claude", "codex", "python3", "tailscale", "pw-record",
-             "pw-play", "jq"]
+    tools = ["hc", "herdr-app", "gh", "git", "node", "agent-browser", "claude", "codex", "python3", "tailscale", "jq"]
     found = [tool_dir(t, p) for t in tools for p in [shutil.which(t)] if p]
     dirs = [os.path.join(root, BIN), *([os.path.dirname(bun)] if bun else []), *found, "/usr/local/bin", "/opt/homebrew/bin",
             "/usr/bin", "/bin", "/usr/sbin", "/sbin"]

@@ -117,7 +117,7 @@ From 3.2.27 they are Shepherdr's: `shepherdr-task`, `shepherdr-artifact`, `sheph
 
 Nothing to do: the update moves each machine over by itself (`shepherdr update` here, the next sync on a machine that
 only runs tasks), backs up what it rewrites in `~/.local/state/shepherdr/rename-backup/` and logs it in
-`~/.local/state/shepherdr/rename.log`:
+`~/.local/state/shepherdr/logs/tasks.jsonl` (the lines whose `cause` is `rename`; older versions: `rename.log`):
 
 | Old | New |
 | --- | --- |

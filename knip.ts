@@ -60,8 +60,6 @@ export default {
   ignoreDependencies: [
     // the font's files reach the page by the font-family name in ds.css; test_repo keeps the package
     'inter-ui',
-    // the data source web/plugins/reactions/emoji-data.ts is written from (tools/supply-chain DATA_SOURCES)
-    'emojibase-data',
     // what Herdr's window runtime gives its mods (herdr/*/main.js imports them; herdr-app resolves them, not node)
     'gpui-kit',
     'gpui-base',

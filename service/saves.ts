@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { SH } from "../core/paths.js";
 import { when } from "../core/machines.js";
+import { log } from "./logs.ts";
 
 export type Saved = "saved" | "not saved" | "not confirmed";
 
@@ -234,7 +235,7 @@ function keep() {
   let kept = !stores.length;
   for (const f of stores) {
     const r = write(f, text, 0o600);
-    if (r.saved !== "saved") console.error(`saves: the list of saves still waiting ${r.saved} (${f}): ${r.error?.message ?? ""}`);
+    if (r.saved !== "saved") log.error("saves: the list of saves still waiting wasn't saved as asked", { cause: r.error?.message ?? r.saved, saved: r.saved, file: f });
     else kept = true;
   }
   // no copy could be written: tried again until one is, so a restart doesn't lose what waits
@@ -287,7 +288,7 @@ export function noted(kind: string, what: string, key: string, r: { saved: Saved
   if (r.saved === "saved") { rec.last = now(); delete rec.failed; }
   else {
     rec.failed = { how: r.saved, since: rec.failed?.since ?? now(), why: r.error?.message ?? "", ...(sha ? { sha } : {}) };
-    console.error(`${what}: ${r.saved === "not saved" ? "not saved" : "save not confirmed"} (${rec.path ?? key}): ${rec.failed.why}`);
+    log.error(`${what}: ${r.saved === "not saved" ? "not saved" : "save not confirmed"}`, { cause: rec.failed.why, file: rec.path ?? key });
   }
   if (was !== JSON.stringify(rec.failed ? [rec.failed.how, rec.failed.sha] : null)) { keep(); changed(); }
   return r.saved;

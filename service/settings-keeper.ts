@@ -16,6 +16,7 @@ import { basename, dirname, join } from "node:path";
 import type { Host } from "./host.ts";
 import { DATA, HOME, settingsFile, throwaway, underTest, writableSettings } from "./paths.ts";
 import { boundaryOn, entries, lost, vouched, wiped, writeSettingsFile } from "./settings-safe.ts";
+import { log } from "./logs.ts";
 
 /** In each node record: this Shepherdr has the guard (a peer without it is too old to sync settings with). */
 export const SETTINGS_GUARD = 1;
@@ -95,7 +96,7 @@ export class Keeper {
     private oldPeers: () => string[] = () => [], private settle = 2000) {}
 
   start() {
-    for (const p of fencePaths()) try { fence(p); fenceSync(p); } catch (err) { console.error(`settings keeper: no fence at ${p}: ${(err as Error).message}`); }
+    for (const p of fencePaths()) try { fence(p); fenceSync(p); } catch (err) { log.error("settings keeper: no fence", { cause: err, file: p }); }
     this.check(true);
     const file = this.path();
     try { if (existsSync(dirname(file))) watch(dirname(file), (_e, name) => { if (!name || String(name).startsWith(basename(file))) this.check(); }); } catch {}
@@ -126,7 +127,7 @@ export class Keeper {
       if (stamp === this.seen && !starting && this.suspect?.stamp !== stamp) return null;
       this.seen = stamp;
     } catch { return null; }
-    try { fenceSync(path); } catch (err) { console.error(`settings keeper: no fence at ${path}: ${(err as Error).message}`); }
+    try { fenceSync(path); } catch (err) { log.error("settings keeper: no fence", { cause: err, file: path }); }
     let now: unknown;
     try { now = JSON.parse(text); } catch { return null; }   // half-written or hand-broken: the next change
     if (!isObj(now)) return null;
@@ -147,10 +148,10 @@ export class Keeper {
       // carries a Who decides or Merge from its own earlier copy (layer 10b)
       writeSettingsFile(writableSettings(path), { ...fixed, version: 1 }, { trusted: true, tmp: "keep-tmp", mode: 0o600, writer: "keeper" });
     } catch (err) {
-      console.error(`settings keeper: couldn't put back ${gone.join(", ")}: ${(err as Error).message}`);
+      log.error(`settings keeper: couldn't put back ${gone.join(", ")}`, { cause: err });
       return null;
     }
-    console.error(`settings keeper: an unchecked write dropped ${gone.join(", ")}; put back from the last copy (the write kept as ${basename(path)}.1)`);
+    log.warn(`settings keeper: put back ${gone.join(", ")} from the last copy (the write kept as ${basename(path)}.1)`, { cause: "an unchecked write dropped them" });
     this.putBack = { at: Date.now(), gone, by: this.oldPeers() };
     this.seen = "";
     this.remember({ ...fixed, version: 1 });

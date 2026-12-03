@@ -5318,6 +5318,9 @@ class ConfirmedSaves(unittest.TestCase):
             with self.store_mod.Store(self.store_mod.locate(folder)) as s:
                 s.new("Queued")["state"] = "queued"
         turns = []
+        from shepherdr_task import logs
+        logs.setup("scheduler", echo=True)   # as the scheduler sets it: its terminal says each line
+        self.addCleanup(logs.setup, "shepherdr-task")
 
         def tick_store(s, report):
             turns.append(s.loc["folder"])

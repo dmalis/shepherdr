@@ -240,7 +240,7 @@ class NetworkBack(unittest.TestCase):
                   mock.patch.object(machines, "now", lambda: self.t),
                   mock.patch.object(machines, "_net", lambda: list(self.net), create=True),
                   mock.patch.object(machines, "sync_held", lambda: True),
-                  mock.patch.object(machines, "_spawn", lambda argv, log: self.spawned.append(argv))):
+                  mock.patch.object(machines, "_spawn", lambda argv: self.spawned.append(argv))):
             p.start()
             self.addCleanup(p.stop)
         with open(machines.REACH, "w") as f:

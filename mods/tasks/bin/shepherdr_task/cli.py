@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import analytics, durable, layout, link, overrides, urgent
+from . import analytics, durable, layout, link, logs, overrides, urgent
 from .base import bundle, ENTRY, Fail, guard, run, STORE, sync_held, VERSION
 from .agents import LINE_MAX, ROW_MAX, SUMMARY_MAX
 from .launch import cmd_allow, name_tabs
@@ -228,6 +228,7 @@ def given_space(args):
         args.space = None
 
 
+@logs.crashes
 def main():
     argv = sys.argv[1:]
     # dmalis/shepherdr#119: only the person marks a task urgent; a task's own agent is refused before anything goes

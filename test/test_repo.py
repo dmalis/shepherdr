@@ -2869,6 +2869,35 @@ class OwnerGuard(unittest.TestCase):
         self.assertEqual(bad, [], "the store is backed up and put back only by backups.py")
 
 
+class OneLogPerLanguage(unittest.TestCase):
+    """Layer 4b (docs/specs/layers/4-install-health.md): shepherdr-task's processes write their log through logs.py and
+    the service through log.ts, in one line format: no module keeps a log file or a line format of its own."""
+    PY = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task")
+    # a file of another program's captured output, or a record Shepherdr reads back, is not a process's log
+    OWN = re.compile(r"""\blogging\b|open\([^\n]*\.(log|jsonl)["'][^\n]*, ["']a["']|strftime\(["']%H:%M:%S["']\)""")
+
+    def test_no_python_module_but_logs_writes_a_log_of_its_own(self):
+        bad = []
+        for f in sorted(os.listdir(self.PY)):
+            if f.endswith(".py") and f != "logs.py":
+                with open(os.path.join(self.PY, f), encoding="utf-8") as fh:
+                    bad += [f"{f}: {x.strip()}" for x in fh.read().splitlines()
+                            if self.OWN.search(x.split("#")[0]) and "logging must not" not in x]
+        self.assertEqual(bad, [], "log through logs.info, logs.warn or logs.error (logs.py)")
+
+    def test_the_service_logs_only_through_its_log(self):
+        """The two commands that print their answer to the person or as JSON are not logs."""
+        answers = {"secrets-move.ts", "serve-from.ts"}
+        bad = []
+        for dirpath, _, files in os.walk(os.path.join(ROOT, "service")):
+            for n in sorted(files):
+                if n.endswith((".ts", ".js")) and ".test." not in n and n not in answers and "vendor" not in dirpath:
+                    with open(os.path.join(dirpath, n), encoding="utf-8") as fh:
+                        bad += [f"{n}: {x.strip()[:80]}" for x in fh.read().splitlines()
+                                if re.search(r"\bconsole\.\w+\(", x.split("//")[0])]
+        self.assertEqual(bad, [], "log through log.info, log.warn or log.error (service/logs.ts)")
+
+
 class EffectiveSettingsOneDeclaration(unittest.TestCase):
     """Layer 3c (docs/specs/layers/3c-effective-settings.md): the settings declaration is read through the one module.
     Only settings.py (its DEFAULTS' cap) and effective_settings.py import its generated copy, and the service and the

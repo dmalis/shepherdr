@@ -5,7 +5,7 @@ its first start after a sync brought the new copy (a machine that only runs task
 nothing old is left.
 
 What it changes, each step safe to run again, backed up first (state/rename-backup/<time>/) and logged
-(state/rename.log, and the journal state/rename.json):
+(state/logs/tasks.jsonl, and the journal state/rename.json):
 
   ~/.local/bin/herdr-<tool>        removed (and old .bak copies). While an agent started before the update still runs
                                    (its permission hook and its commands name the old tool), each is a small stand-in
@@ -44,7 +44,7 @@ import sys
 import time
 from contextlib import nullcontext
 
-from . import durable
+from . import durable, logs
 
 TOOLS = ("task", "artifact", "secret", "browser", "desktop", "mcp")
 OLD = "herdr"                 # the old prefix: herdr-<tool>, herdr.<label>, <herdr-<tag>>, HERDR_<VAR>
@@ -829,6 +829,11 @@ def _state_json(path):
     return j if isinstance(j, dict) else {}
 
 
+def _log(c, line):
+    """A rename line in the log of the home it works on."""
+    logs.info(line, cause="rename", folder=os.path.join(c.state, "logs"))
+
+
 def _journal(c, res):
     os.makedirs(c.state, exist_ok=True)
     path = os.path.join(c.state, "rename.json")
@@ -839,13 +844,10 @@ def _journal(c, res):
     if not res["waiting"] and not res["left"]:
         j.setdefault("done", res["at"])
     durable.write_json(path, j, indent=2)
-    if res["changed"] or res["left"]:
-        with open(os.path.join(c.state, "rename.log"), "a") as f:
-            at = time.strftime("%Y-%m-%d %H:%M:%S")
-            for line in res["changed"]:
-                f.write(f"{at} changed: {line}\n")
-            for line in res["left"]:
-                f.write(f"{at} left: {line}\n")
+    for line in res["changed"]:
+        _log(c, f"changed: {line}")
+    for line in res["left"]:
+        _log(c, f"left: {line}")
 
 
 def pending(home=None, state=None):
@@ -972,7 +974,7 @@ def agents_pass(home=None):
         role = labels.get(f"{NEW}.role") or labels.get(f"{OLD}.role")
         if key and role not in ("reviewer", "helper"):
             # SHEP-569: one try per task, ever: a restart that failed (or whose agent exited at start) is
-            # reported once here and in rename.log, never tried again round after round
+            # reported once here and in the log, never tried again round after round
             if key in tried:
                 continue
             ref = _task_ref(c, key)
@@ -990,10 +992,8 @@ def agents_pass(home=None):
             why = []
             ok = restart_assistant_resumed(c, k, why=why)
             out.append(f"Assistant {k['address']}: {'restarted on its conversation' if ok else 'not restarted (not tried again)' + (': ' + why[-1] if why else '')}")
-    if out:
-        with open(os.path.join(c.state, "rename.log"), "a") as f:
-            for line in out:
-                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} agents: {line}\n")
+    for line in out:
+        _log(c, f"agents: {line}")
     return out
 
 

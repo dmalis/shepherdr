@@ -15,6 +15,7 @@ import { copyFileSync, existsSync, readFileSync, renameSync, rmSync } from "node
 import { refused, saveOrThrow, write } from "./saves.ts";
 import { taskCommand } from "./paths.ts";
 import { spawnSync } from "./spawn.ts";
+import { log } from "./logs.ts";
 
 export const BACKUPS = 5;
 export class SettingsEmptied extends Error {}
@@ -101,7 +102,7 @@ function throughBoundary(path: string, next: unknown, o: { reset: boolean; allow
   if (out?.ok) return;
   const why = out?.error ?? (r.stderr.toString().trim().split("\n").pop() || `exit ${r.exitCode}`);
   // saved, its copy for settles not committed: settles wait until it is caught up (authority.ready)
-  if (out?.saved) { console.error(`settings: ${why}`); return; }
+  if (out?.saved) { log.warn("settings: saved, its copy for settles not committed", { cause: why }); return; }
   // a refusal (a wipe, an unreadable file) wrote nothing; anything else is a save that failed: flagged (#599)
   if (!out?.refused) refused("settings", "Settings", path, new Error(why));
   throw new SettingsEmptied(`Not written: ${why.replace(/^Not written: /, "")} (${path}). Nothing was changed.`);
@@ -141,7 +142,7 @@ export function writeSettingsFile(path: string, next: unknown, { reset = false, 
   saveOrThrow("settings", "Settings", `${path}.sum`, [was, sum(text)].filter(Boolean).join("\n") + "\n", 0o600);
   saveOrThrow("settings", "Settings", path, text, mode);
   const r = write(`${path}.sum`, sum(text) + "\n", 0o600);
-  if (r.saved !== "saved") console.error(`settings: its checksum keeps the sum before too (${r.saved}): ${r.error?.message ?? ""}`);
+  if (r.saved !== "saved") log.warn("settings: its checksum keeps the sum before too", { cause: r.error?.message ?? r.saved });
 }
 
 /** A shell step for a write on another machine (`f` set to its settings file): its file before kept as .1 to .5. A
