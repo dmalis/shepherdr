@@ -3,15 +3,15 @@
 a message reaches; the contract (protocol.py) then decides how it reaches each (wake, next-turn, screen, held).
 
 Pure: it reads the registry (kinds.json, the role profiles) and what it is given, and writes nothing.
-    fan_out(event, agents, open=()) -> {to, same, supersedes, refused, ends}
+    fan_out(event, agents, open=()) -> {to, same, supersedes, refused (stale, wrong-scope, wrong-sender), ends}
 event: {kind, from (the caller), scope, payload, body?, concerns?}; scope: {task, space} | {space} | {everything: true};
 agents: [{address, space, task?}], every agent here; open: the open records [{id, kind, scope, payload, body?, to}].
 ends: for a resume, each recipient's own hold it ends (one resume message per task, naming it)."""
 
 from .protocol import Contract, Party, canonical
-from .protocol_gen import Act, Kind, Position, Writes
+from .protocol_gen import Act, Kind, Position, Refusal, Writes
 
-WRONG_SCOPE, WRONG_SENDER = "wrong-scope", "wrong-sender"
+WRONG_SCOPE, WRONG_SENDER, STALE = "wrong-scope", "wrong-sender", Refusal.STALE.value
 _CONTRACT = []
 
 
@@ -76,7 +76,9 @@ def fan_out(event, agents, open=()):  # noqa: A002: the records still open, the 
             continue
         to.add(a["address"])
     to = sorted(to)
-    same, supersedes = _cause(k, kind, scope, payload, event.get("body"), to, open)
+    same, supersedes, stale = _cause(k, kind, scope, payload, event.get("body"), to, open)
+    if stale:
+        return _answer(refused=STALE)
     return _answer([] if same else to, same, supersedes)
 
 
@@ -85,7 +87,9 @@ def _cause(k, kind, scope, payload, body, to, open):  # noqa: A002
     (a hold's: the one fan-out it came from, its group); a kind with neither is never the same as another message (a
     retry is the contract's duplicate, by its id). The same cause with the same words is the same record: nobody is
     told again. Changed words supersede it only when the newer reaches everyone the open one still owes, so no
-    recipient loses an update (a narrower one is a record of its own)."""
+    recipient loses an update (a narrower one is a record of its own). A payload with a `seq` (a setting's revision,
+    10d) changed under the same keys is newer only with a higher seq: an older or equal one is stale (a replay never
+    supersedes what is still owed, #955's follow-up). -> (same, supersedes, stale)"""
     keys = k.get("coalesce") or (("group",) if payload.get("group") else ())
     supersedes = None
     for o in open:
@@ -94,10 +98,18 @@ def _cause(k, kind, scope, payload, body, to, open):  # noqa: A002
                 or any(canonical(op.get(x)) != canonical(payload.get(x)) for x in keys):
             continue
         if canonical(op) == canonical(payload) and canonical(o.get("body")) == canonical(body):
-            return o["id"], None
+            return o["id"], None, False
+        if _older(payload, op):
+            return None, None, True
         if set(o.get("to") or ()) <= set(to):
             supersedes = o["id"]
-    return None, supersedes
+    return None, supersedes, False
+
+
+def _older(payload, was):
+    """Whether payload, changed under the same cause as was, is no newer: both carry a seq and its is not higher."""
+    a, b = payload.get("seq"), was.get("seq")
+    return isinstance(a, int) and isinstance(b, int) and a <= b
 
 
 def _release(hold, open):  # noqa: A002

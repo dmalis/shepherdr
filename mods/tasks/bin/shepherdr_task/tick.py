@@ -1175,6 +1175,7 @@ PASSES = (
     ("daily_note_error", later("daily_note", "daily_pass", True)),   # dmalis/shepherdr#730: each repo's note of what landed, once
     ("switch_offer_error", later("switch_offer", "offer_pass")),     # dmalis/shepherdr#730: each repo's Assistant offers its switches
     ("news_error", lambda report, folder: news_pass(report, folder)),
+    ("reconcile_error", later("reconcile", "sweep_pass")),   # layer 10d: the stored questions' safety sweep (settlement)
     ("replies_error", later("machines", "replies_pass")),
     ("ended_error", lambda report, folder: ended_pass(report, folder)),
     ("logs_error", lambda report, folder: lost_logs_pass(report, folder)),

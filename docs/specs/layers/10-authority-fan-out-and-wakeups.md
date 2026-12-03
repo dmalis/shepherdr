@@ -16,8 +16,8 @@ Started early, beside layer 9's last two parts and 5b's owner, so it is cut wher
 |---|---|---|---|
 | **10a** | The rules, pure, from data: Needs' `may_settle(need, caller, authority)`, a second column of the Needs table, in both readers, played from one file; Delivery's `fan_out(event, agents, open)`, one message to a scope once, coalesced and superseded by the kind's own keys, refused outside the sender's reach; a hold's wider scope in `protocol/`; the guard | merged layers only (2, 3a, 3c) | merged (#955) |
 | **10b** (part 1: this one) | The authority keys' boundary: Settings' `change` for the keys `needs-rule.json` names as `authority`, under the conversation store's write lock, with the settings file's revision; every writer through it (the page, the CLI, `service/sync.ts`, `service/settings-keeper.ts`), the older peer's fence, the crash check; the guard that fails on a write outside it. Part 2: who may set a task's Review, rounds and proof (#920's cases) | 7's conversation store; part 2 on 5b's `caller()` | part 1: #971; part 2: built (below) |
-| **10c** | Settlement's cutover behind `settlement` (off). Part 1: every answer path to 9b's `settle`, which asks `may_settle` inside its transaction on the store's copy; the wait record's open waits migrated; a hand-up's own card told apart from its questions; the raw-compare rule for Need's words in Needs' files. Part 2: the tray, voice and Radar to `needsOf`, their shadows, the switch-on proof | 9b, 10b | part 1: this pull request; part 2 next |
-| **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | last |
+| **10c** | Settlement's cutover behind `settlement` (off). Part 1: every answer path to 9b's `settle`, which asks `may_settle` inside its transaction on the store's copy; the wait record's open waits migrated; a hand-up's own card told apart from its questions; the raw-compare rule for Need's words in Needs' files. Part 2: the tray, voice and Radar to `needsOf`, their shadows, the switch-on proof | 9b, 10b | part 1: #979; part 2: beside 10d |
+| **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | part 1: this pull request (the seam, setting news, reconciliation, 8i, the two-core proof); part 2 next |
 
 Why the cut there: everything in 10a is decided from data alone and proven by tables. 10b needs the store 7b writes
 and the caller 5b serves; building either here would be a second copy of theirs. No switch in 10a: nothing live calls
@@ -346,6 +346,114 @@ asker with the Assistant down: the closing is the store's, to the worker, pendin
   settle too; today it closes the task lists' records only, after each covered question was answered through settle.
   A wait Shepherdr clears (`overrides.settle_stale`, a hold gone) closes its stored question by reconciliation.
 
+## Part 10d, part 1: the first send through fan_out, reconciliation, 8i and the two-core proof
+
+Cut in two (the Assistant's answer, 2026-12-03): this part builds the live seam and its first send, keyed
+reconciliation of the stored questions, 8i's table and the live two-core proof; part 2 moves the other sends (list
+below, also on #834). Behind the layer's switch, `settlement` (off): **off, every path is as before**
+(`test_fan_send.SettingNews.test_switched_off_records_nothing`, `test_reconcile.Switch`).
+
+### The words
+
+- **Owed:** a recipient whose mark still waits for a try (pending, held or failed). A send types only what a record
+  owes, so a pass that died before typing types it next time, and one whose typed mark was saved never types it
+  again. **Not yet closed:** a pass that dies between the paste and its typed mark types it once more next time (part
+  2: the try's own evidence, Delivery's `unknown` mark).
+- **Carried:** a stored question re-addressed to the Assistant of the space its task moved to, superseding the old one.
+- **Repair:** what the sweep had to fix because an event missed it; counted per module (communication.md, "The safety
+  sweep": a count above zero is a missed wake to find).
+
+### Delivery's live fan-out: `fan_send.py`
+
+- **Interface:** `send(event, agents, *, id) -> {record, same, supersedes, refused, owes}`; `agents_of(terminals)`
+  (herdr-core's live terminals as fan_out's agents, their address from `caller.role_of`, their space by id);
+  `open_of(kind)` (the records still owed, none superseded, in fan_out's `open` shape, read through
+  `outbox.of_kind`); `typed(id, recipient)`; `terminals(sent, agents)`.
+- **One record before anything is typed:** fan_out's answer is written with `outbox.deliver` under the event's
+  natural key, a pending mark per recipient; the same cause again is that record (nobody new), still owed until its
+  try; a supersede withdraws the older record's untried marks in the same pass (8f: the older is never typed after
+  the newer; a mark already typed stays). Refused (stale, wrong-scope, wrong-sender) or nobody in scope: nothing
+  recorded.
+- **An older sequence never supersedes** (#955's follow-up): fan_out's rule, played from `fan-out.json`: under the same
+  coalesce keys, a payload whose `seq` is not higher than the open record's is `refused: stale`, nobody told. A
+  setting's `seq` is the settings file's revision (10b's counter).
+- **A kind's scope is read back from its own envelope** (`SCOPES`): a setting's payload `scope` (`project:<id>`,
+  `task:<key>`, `everywhere`). Turned down: a column of the scope beside the envelope (a second record of it).
+
+### The first send through it: the Assistants' setting news
+
+`assistant_settings.settings_pass`, with `settlement` on and a file that carries its revision: each changed line is
+one `setting` record (`setting:<space>:<key>:<revision>`) to the space's Assistant fan_out finds (concerns:
+assistant, by space id), and only the lines a record owes that Assistant are typed, in today's one notice; each is
+marked typed once it went. So a pass that lost its label after the mark is never typed twice, a busy Assistant gets
+it next time from the same record, and a newer change before the try withdraws the older. A notice that could not be
+typed (a shell in front, the Assistant's restart failed) never goes to the held queue, which could drop it while its
+record said typed: its record and the label stay as they were, and the next pass tries again. What stays
+as before, said: the whole block to an Assistant started before (no single setting), the `instructions` line
+(Shepherdr's own), an Assistant that started after its record (not in it), a file with no revision yet, and any store
+error (the line goes as today). `changed_by` says `developer` until Settings' change record names who (layer 13).
+
+### Keyed reconciliation: `reconcile.py`
+
+- **Interface:** `task(ref, t)` (one task's questions made true to it now) -> `{carried, cleared}`; `current(ref, t,
+  wait)` (the open question for that wait, carried first) -> its id; `at_move(ref, t)`; `sweep(tasks)`;
+  `sweep_pass(report)`; `repairs()`.
+- **Carried with a move** (10c's follow-up): a question its task brought from another space is re-addressed to the new
+  space's Assistant as `question:<task>:<wait>@<space>` (`.2`, `.3` when it comes back), superseding the old, so the
+  new Assistant may settle it and the old one is refused (`other-space`); the answer still reaches its asker.
+- **Cleared when its wait is over for good** (10c's "Left for 10d"): a stored question whose wait the task's record
+  shows answered or settled (`overrides.settle_stale`, an answer from before the switch) is closed as moved on, by its
+  own asker's record. A wait that only moved on may come back under the same id (wait_record's reopen), so its
+  question stays open and answerable.
+- **One lookup through a carry:** `outbox.latest(id)` follows a question's supersedes to the one that stands now;
+  `ask_outbox.live_id` reads through it for wait-for, its receipts, its answer's mark and the settle shadow, so a carried
+  question never reads as gone.
+- **At the event, and by the sweep:** edit `--space` calls `at_move`, and `settlement.answer` reconciles its own key
+  (`current`) before it settles, so a missed carry never refuses the right Assistant. The scheduler's round runs
+  `sweep_pass` (its pass `reconcile_error`, after the news), at most once per 5 minutes, jittered; each carry or clear
+  it makes is a repair, counted in `<store>/.repairs.json` by module. **Not here:** a move to another folder
+  (`--move-to`) makes a new task key before its worker starts, so it has no open question to carry.
+- **The guard** (`test_repo.FanOutGuard`): `fan_out.fan_out` has one live caller, `fan_send.py`; `outbox.of_kind` is
+  read only there; a question is carried (`@{space}`) or closed as moved on only in `reconcile.py`.
+
+### 8i: each promise's failure state after layer 10's modules (`test/test_promise_failures.py`)
+
+| Promise | Its failure state, through layer 10's modules | Test |
+|---|---|---|
+| 1 Work never stalls unseen | an owed setting shows Not yet confirmed, since when | `test_1_…` |
+| 2 No message lost unseen | a superseded setting reads withdrawn, the newer owed; nothing dropped | `test_2_…` |
+| 3 Saved work never lost | a settings save whose copy didn't commit is NotConfirmed, and settles wait, said | `test_3_…` |
+| 4 Nothing decided silently | not this layer's: the hand-in's list (10b part 2 adds the Assistant's own choices) | `test_assistant_decides` |
+| 5 Only the Assistant talks to the developer | a worker's fan-out and its settle are refused, said | `test_5_…` |
+| 6 Nothing that needs the developer lost | a moved task's answer still reaches its asker, pending until taken | `test_6_…` |
+| 7 Done says what is proven | not this layer's modules | layer 8's |
+| 8 Switches are law | an older setting replayed never overrides a newer one (stale) | `test_8_…` |
+| 9 Improves from what it finds | the sweep counts each repair it had to make | `test_reconcile` |
+
+### The live proof on two cores (`test/test_two_cores.py`, opt-in `SHEPHERDR_REAL_CORE=1`)
+
+Two throwaway herdr-core sessions; `a` links `b` as a machine (`--via 'sh -c'`), and every step on b runs over that
+link (`hc exec --on vmb`) with b's own store and settings file, `settlement` on:
+- a Stable peer's whole-file write through `<file>.sync-tmp` fails at b's fence, and b's file and copy stay as they
+  were;
+- a synced revocation through b's boundary (`shepherdr-task _settings-save` over the link) moves b's copy to the next
+  revision, and b's settle of a review decision then refuses the Assistant it let before; given back, it settles;
+- fan-out live on b: one setting news is typed once into sp1's Assistant's terminal, never into sp2's (one folder);
+  sent again, nothing; an older revision refused and typed nowhere.
+
+**Not proven here:** the readers' shadows and the pinned card live (10c part 2's), an answer reaching its asker with
+the Assistant down on a real service (proven on the store in `test_settlement`).
+
+### Left for 10d, part 2 (also on #834)
+
+- The other sends through `fan_send`: hold and resume to a scope (8b; no live hold command yet), usage-limit notices
+  (8e), stalls one per cause (8c), heads-ups (8j), `project-at-rest` news (#696), reactions and switch offers; the
+  hand-up card recorded with the sends, so `alert --settled` goes through settle.
+- The stall display and the sweep's repair counts on screen (diagnostics), the tick's other rounds as the sweep, and
+  every clock that drops, sends or closes removed.
+- The token rules' filter, coalescing and references, and the budget replay on a recorded day.
+- `changed_by` from Settings' change record (layer 13) instead of `developer`.
+
 ### Must-adds, each to its test or its part
 
 | Item (#834, rebuild.md) | Where |
@@ -358,7 +466,7 @@ asker with the Assistant down: the closing is the store's, to the worker, pendin
 | 8f a superseded directive withdrawable and delivered once | `fan-out.json`'s superseding heads-up; the contract's move to superseded (`control.json`); withdrawing untaken marks: 9c |
 | 8g no fan-out across spaces or same-folder spaces | `fan-out.json` (a space sharing the folder) and `may-settle.cases.json` (its Assistant refused) |
 | 8h a time window across midnight fires | Already fixed (#559): `test_task_schedules.test_an_overnight_window_runs_through_the_night` |
-| 8i each promise's failure state checked after every module (#438, #595, #696) | 10d, with the live paths |
+| 8i each promise's failure state checked after every module (#438, #595, #696) | 10d part 1: `test_promise_failures` (the table above); #696 (`project-at-rest` news): 10d part 2 |
 | 8j main-moved heads-ups held | Covered: the contract's held reach (`control.json`); `fan-out.json`'s same cause |
 | 8k a wake only if idle (#741) | 9c's send gate (the contract's delivery class says wake; the gate types it only to a resting agent) |
 | The raw-compare rule for `need`'s words, `yes` and `decision`, scoped to Needs' files (from layer 2) | 10c part 1: `ClosedSets.test_needs_own_files_compare_a_needs_words_through_its_enum` |

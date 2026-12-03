@@ -114,7 +114,7 @@ class TickAsPasses(unittest.TestCase):
     def test_the_tick_runs_these_passes_in_this_order(self):
         self.assertEqual([k for k, _ in self.tick.PASSES], [
             "record_error", "stopped_error", "reviewers_error", "archive_error", None, "daily_note_error", "switch_offer_error",
-            "news_error", "replies_error", "ended_error", "logs_error", "browser_error", "leftovers_error"])
+            "news_error", "reconcile_error", "replies_error", "ended_error", "logs_error", "browser_error", "leftovers_error"])
 
     def test_a_pass_that_raises_is_said_under_its_key_and_the_rest_run(self):
         from types import SimpleNamespace

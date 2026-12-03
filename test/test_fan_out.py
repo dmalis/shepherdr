@@ -30,7 +30,7 @@ class Cases(unittest.TestCase):
 
     def test_every_refusal_is_played(self):
         self.assertEqual(sorted({c["expect"]["refused"] for c in book()["cases"] if c["expect"]["refused"]}),
-                         ["wrong-scope", "wrong-sender"])
+                         ["stale", "wrong-scope", "wrong-sender"])
 
     def test_each_hold_the_cases_send_is_one_the_contract_takes(self):
         """A project hold is one hold message per task in scope, all of one group: each is a hold the contract accepts,

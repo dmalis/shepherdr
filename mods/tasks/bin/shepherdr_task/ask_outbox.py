@@ -40,6 +40,17 @@ def message_id(ref, ask_id):
     return f"question:{ref}:{ask_id}"
 
 
+def live_id(ref, ask_id):
+    """The ask's question as it stands now: its natural key, or the question a move carried it to (layer 10d,
+    reconcile.py), so wait-for, its receipts and its answer's mark never read a carried question as gone. A store that
+    can't be read: the natural key."""
+    mid = message_id(ref, ask_id)
+    try:
+        return outbox.latest(mid)
+    except Exception:  # noqa: BLE001
+        return mid
+
+
 def _slug(label, taken):
     s = re.sub(r"[^a-z0-9]+", "-", str(label).lower()).strip("-")[:36] or "choice"
     out, n = s, 2
@@ -137,7 +148,7 @@ def typed(ask_id):
 def cited(ref, ask_id):
     """Its Assistant answered it by the ask's id (`shepherdr-task answer --wait <id>`): evidence 3, cited, that the
     question reached it, judged by Delivery (outbox.confirm). Switch off, or not recorded: nothing."""
-    _confirm(message_id(ref, ask_id), None)
+    _confirm(live_id(ref, ask_id), None)
 
 
 def _confirm(mid, to):
@@ -160,7 +171,7 @@ ANSWER_OPEN = re.compile(r'<shepherdr-answer task="([^"]+)" wait="([0-9a-f]{16})
 
 def answer_id(ref, ask_id):
     """The answer to the ask's question: settle's closing message (outbox's natural key)."""
-    return f"answer:{message_id(ref, ask_id)}"
+    return f"answer:{live_id(ref, ask_id)}"
 
 
 def answers_typed(text):
@@ -230,7 +241,7 @@ def conversation(ref, ask_id):
     """The ask's question as the store keeps it (messages_of's shape), else None (an unreadable store too: wait-for
     reads it beside today's record, never instead of it)."""
     try:
-        got = outbox.messages_of(only=[message_id(ref, ask_id)])["conversations"]
+        got = outbox.messages_of(only=[live_id(ref, ask_id)])["conversations"]
     except Exception:  # noqa: BLE001
         return None
     return got[0] if got else None
@@ -261,7 +272,7 @@ def arrived(ref, since):
 
 
 def _mark_of(ref, ask_id):
-    rec = outbox.state(message_id(ref, ask_id))
+    rec = outbox.state(live_id(ref, ask_id))
     return next(iter(rec["marks"].values()), None) if rec and rec["marks"] else None
 
 

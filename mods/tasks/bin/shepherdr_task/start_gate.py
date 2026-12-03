@@ -584,6 +584,9 @@ def cmd_edit(args):
         # 10b part 2: what its Assistant set, checked again at the project or folder it moved to
         put_back = (t.pop("moved_put_back", "") + overrides.after_move(s, t)
                     if moved or getattr(args, "space", None) is not None else "")
+        if getattr(args, "space", None) is not None:
+            from . import reconcile   # layer 10d: its open question goes with it to the new space's Assistant
+            reconcile.at_move(s.ref(t), t)
         if args.prompt is not None or args.prompt_file:
             brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: its new brief's rounds
         if [t.get(k) for k in ("agent", "model", "effort", "flags", "speed", "perm", "compact")] != pick:
