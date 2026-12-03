@@ -219,6 +219,73 @@ class PersonAsks(unittest.TestCase):
         self.refused(self.asked, "can't offer a task's Accept too", q="Merge Light theme?", accept_task=other,
                      setting="review_rounds=2")
 
+    def test_a_re_ask_never_overtakes_an_accept_under_way(self):
+        """Part 6's review, its first blocker: the card asked again to offer another task while its tap's Accept runs.
+        The card is claimed before the Accept starts, so the re-ask is refused and only the task it showed is
+        accepted; the card is answered with that Accept."""
+        ref, other = self.ready("Dark theme"), self.ready("Light theme")
+        a = self.asked("Merge Dark theme?", accept_task=ref)["ask"]
+        import shepherdr_task.merge_gate as mg
+        real, tried = mg.cmd_accept, []
+
+        def racing(ns):
+            with self.assertRaises(self.Fail) as e:
+                self.asked("Merge Light theme?", ask=a, accept_task=other)
+            tried.append(str(e.exception))
+            with self.assertRaises(self.Fail):
+                self.asked(q="", ask=a, settled=True)   # nor withdrawn
+            return real(ns)
+        with mock.patch.object(mg, "cmd_accept", racing):
+            out = self.answered(a, accept=True, rev=self.pa.rev_of(self.asks()[0]))
+        self.assertIn("being set now", tried[0])
+        self.assertEqual((out["answer"], self.task(ref)["state"], self.task(other)["state"]),
+                         ("Accept “Dark theme”", "done", "ready"))
+        x = self.asks()[0]
+        self.assertEqual((x["accepts"]["task"], "claim" in x, "accepting" in x), (ref, False, False))
+
+    def test_an_accept_whose_answer_died_still_reaches_its_assistant(self):
+        """Part 6's review, its second blocker: the task's Accept went through and the tap died before the answer was
+        saved. The card's intent, saved first, lets the news pass close the card as that Accept and tell its Assistant
+        once the dead tap's claim runs out, and a tap again only answers it, never accepting twice."""
+        ref = self.ready("Dark theme")
+        a = self.asked("Merge Dark theme?", accept_task=ref)["ask"]
+        rev = self.pa.rev_of(self.asks()[0])
+        with mock.patch.object(self.pa, "_answered", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.answered(a, accept=True, rev=rev)
+        self.assertEqual((self.task(ref)["state"], self.pa.is_open(self.asks()[0]), self.held), ("done", True, []))
+        # while its claim holds, a tap again waits; the news pass leaves it to the tap
+        self.refused(self.answered, "being set now", ask=a, accept=True, rev=rev)
+        with self.store_mod.Store(self.store_mod.locate(self.folder), write=False) as s:
+            self.assertTrue(self.pa.any_untold(s.data), "the news pass reads a card whose Accept is under way")
+        later = self.pa.now() + self.pa.CLAIM_MS + 1
+        import shepherdr_task.merge_gate as mg
+        with mock.patch.object(self.pa, "now", lambda: later), \
+                mock.patch.object(mg, "cmd_accept", side_effect=AssertionError("accepted twice")):
+            # a tap again once the claim ran out: answered, its Assistant told, the task not accepted again
+            out = self.answered(a, accept=True, rev=rev)
+        self.assertEqual((out["answer"], self.pa.is_open(self.asks()[0])), ("Accept “Dark theme”", False))
+        self.assertIn("Accept “Dark theme”", self.held[0][1])
+
+    def test_a_died_accept_is_closed_by_the_news_pass(self):
+        """the same death with no tap again: the news pass closes the card as its Accept, told once; an Accept that
+        never went through (it died before) only drops its intent, the card offered as before"""
+        ref, other = self.ready("Dark theme"), self.ready("Light theme")
+        a = self.asked("Merge Dark theme?", accept_task=ref)["ask"]
+        b = self.asked("Merge Light theme?", accept_task=other)["ask"]
+        import shepherdr_task.merge_gate as mg
+        with mock.patch.object(self.pa, "_answered", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.answered(a, accept=True, rev=self.pa.rev_of(next(x for x in self.asks() if x["id"] == a)))
+        with mock.patch.object(mg, "cmd_accept", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.answered(b, accept=True, rev=self.pa.rev_of(next(x for x in self.asks() if x["id"] == b)))
+        later = self.pa.now() + self.pa.CLAIM_MS + 1
+        with mock.patch.object(self.pa, "now", lambda: later), self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            self.pa.tell_pass(s)
+        xa, xb = (next(x for x in self.asks() if x["id"] == i) for i in (a, b))
+        self.assertEqual((xa["answered"]["text"], xa["answered"]["how"]), ("Accept “Dark theme”", "accept"))
+        self.assertEqual([h[1].count("Accept “Dark theme”") for h in self.held], [1])
+        self.assertEqual((self.pa.is_open(xb), "accepting" in xb, "claim" in xb, self.task(other)["state"]),
+                         (True, False, False, "ready"))
+
     def test_only_the_person_taps_accept(self):
         ref = self.ready("Dark theme")
         a = self.asked("Merge Dark theme?", accept_task=ref)["ask"]

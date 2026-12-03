@@ -945,6 +945,18 @@ card asked again, accepted once, never another task; only the person), `service/
 **Not proven here:** a vision-held task's Accept from the card (the pair is passed as the task's own card passes it;
 no test plays the vision hold through the card).
 
+### Its review round (three blockers fixed here)
+
+- **A re-ask raced the tap's Accept:** the card is now claimed (the Set's `claim`, CLAIM_MS) with the Accept's intent
+  (`accepting`) under its list's lock before the Accept runs, so a re-ask or withdrawal while it runs is refused
+  ("being set now") and only the task the card showed is accepted. A refused Accept frees the card.
+- **An Accept whose answer died:** one rule, `person_ask.accept_went_through` (the task's `accepted_at` at or after the
+  intent: it may still be Ready while its checks run). A tap again only answers it, never accepting twice; once the
+  dead tap's claim runs out, the news pass (`tell_pass`, `settle_accept`) closes the card as that Accept and tells its
+  Assistant, and a re-ask or withdrawal finds it answered. An intent whose Accept never went through is dropped.
+- **The early word's record with settlement on:** its payload is the contract's `base-moved` (an early word is a base
+  move; the newest per fact wins), its id keeps `base-overlaps`. No new fact in the contract.
+
 ### Left for 10d, part 7 (also on #834)
 
 - **Stalls one per cause (8c), the stall display and the sweep's repair counts on screen, the tick's other rounds as
@@ -955,6 +967,10 @@ no test plays the vision hold through the card).
   (#696), reactions and switch offers; the token rules' filter, coalescing and references, the budget replay, and
   setting news riding on the next message; `changed_by` from layer 13; part 5's follow-ups (#834).
 - From this part: wait-for on another machine's task; the Assistant's words naming wait-for's three waits.
+- From part 6's review: a pause (the Assistant's hold) silencing a first heads-up too, with a test through resume;
+  the early word for a base moved by a merge outside Shepherdr (the tick reads only `base_moved` and a heads-up owed);
+  a vision-held task's Accept from an Assistant's card showing the vision pair it approves, or sending the developer
+  to the task's card; wait-for reading an archived task's landing (today an archived landed task reads as closed).
 
 ## Part 10c: a project setting's request (#928)
 

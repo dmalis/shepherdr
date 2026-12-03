@@ -166,7 +166,9 @@ def _recorded(s, t, c, k, text, report, fact=MOVED):
         task_conversation.ensure(ref, t, space)
         got = fan_send.send({"kind": "heads-up", "from": "shepherdr", "scope": {"task": ref},
                              "re": task_conversation.current(ref), "body": text,
-                             "payload": {"fact": fact, "base": (c["commits"][0][0] if c.get("commits") else c["sha"][:12]),
+                             # the contract's fact is base-moved for both words (an early word is a base move too:
+                             # protocol/kinds.json, the newest per fact wins); `fact` here only keys the record's id
+                             "payload": {"fact": MOVED, "base": (c["commits"][0][0] if c.get("commits") else c["sha"][:12]),
                                          "files": list(c["files"])}},
                             # the worker by its task's key, as its conversation names it (its terminal's label carries
                             # the task list's own key instead)
