@@ -2910,7 +2910,7 @@ class StartAfter(unittest.TestCase):
         self.assertIn("began = time.time()", self.source("automations.py"))
         add = inspect.getsource(self.commands.cmd_add)
         self.assertIn("queue_at_add(s, t, space or default_space())", add)
-        self.assertIn("queue_reason(s, t, hold=first_start(t))", inspect.getsource(self.commands.cmd_start))
+        self.assertIn("queue_reason(s, t, hold=first_start(t))", inspect.getsource(self.commands.start_in))
         self.assertIn("follow_move(", inspect.getsource(self.commands.move_task))
         self.assertIn("new_ref, new_id = move_into(t, loc, old_ref, old_prefix)\n        s.data[\"tasks\"].remove(t)", inspect.getsource(self.commands.move_task))
         self.assertIn("show_moved(args)", inspect.getsource(self.commands.cmd_show))
@@ -3383,7 +3383,7 @@ class QueueStall(unittest.TestCase):
         self.assertIn('t.get("state") == "queued" and t.get("attention")', inspect.getsource(wr._track))
         self.assertIn("stuck = reason(s, task)", inspect.getsource(self.queues.queue_reason))
         self.assertIn('if st == "queued" and task.get("attention")', inspect.getsource(self.agents.task_status))
-        self.assertIn("unarchive(s, t)  # dmalis/shepherdr#706", inspect.getsource(self.commands.cmd_start))
+        self.assertIn("unarchive(s, t)  # dmalis/shepherdr#706", inspect.getsource(self.commands.start_in))
         import shepherdr_task.filing_gate as gate
         self.assertIn("can_start(d[\"tasks\"], t)", inspect.getsource(gate.tasks_of))
         with open(os.path.join(ROOT, "core", "tasks.js")) as f:

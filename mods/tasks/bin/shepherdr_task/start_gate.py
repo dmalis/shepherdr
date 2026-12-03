@@ -34,6 +34,9 @@ def cmd_add(args):
         with open(args.prompt_file) as f:
             prompt = f.read()
     at = scheduled_at(args)  # refused before anything is added
+    if getattr(args, "start", False) and at:
+        raise Fail("--start starts it now; --at or --in start it later: give one of them.")
+    from . import launch_gate
     with open_store(args) as s:
         from .channel import runs_here  # dmalis/shepherdr#848: a project runs on one channel only
         no = runs_here(s.loc["folder"])
@@ -51,6 +54,7 @@ def cmd_add(args):
         if triage_fix.adding():
             # dmalis/shepherdr#235: a fix Triage adds, linked in this same write (before its brief is read for settings)
             t["triage_fix"] = dict(triage_fix.adding())
+        launch_gate.added(t, "triage" if t.get("triage_fix") else launch_gate.caller(args))
         space = bare(args.space) if args.space else (space_for_folder(s.loc["folder"], caller_space()) or caller_space())
         if space:
             # the space it is for, from the start (3.2: a task not started yet shows there, and `edit --space` moves it)
@@ -72,10 +76,12 @@ def cmd_add(args):
             set_after(s, t, *parse_after(s, after))
         if at:
             # Started later by the scheduler, with no caller to ask: its space is kept now.
-            schedule(s, t, at, {"space": space or default_space()})
+            schedule(s, t, at, {"space": space or default_space()}, args)
         elif after:
             # dmalis/shepherdr#54: --after starts it by itself afterwards (start_after.py)
             queue_at_add(s, t, space or default_space())
+            launch_gate.intend(t, "after", args=args)
+        begun = add_start(args, s, t) if getattr(args, "start", False) else None
         v = view(s, t)
         waits = queue_reason(s, t) if t["state"] == "queued" else None
         if t["state"] == "queued":
@@ -87,12 +93,16 @@ def cmd_add(args):
             v["brief_heads_up"] = heads
         # SHEP-335: what it got from its repo's settings (or Everywhere's), so the Assistant knows the repo's, not its own
         got = [x for x in task_settings(s, t) if x["by"] and x["by"] != "task" and x["label"] in ("Review", "Merge", "Proof", "Agent")]
+    if begun:
+        return told(args, s, t, *begun, said=f"{s.name(t)} added (its key, for commands only: {s.ref(t)}). ")
     if at or t["state"] == "queued":
         ensure_scheduler_quietly()
     if t["state"] == "queued" and not waits:
         wake()  # nothing left to wait for: the scheduler's next round starts it now
     said = "; ".join(f"{x['label']} {x['text'].split(':')[0]} ({SET_BY[x['by']]})" for x in got)
+    v["ref"] = s.ref(t)
     say(args, v, f"{s.name(t)} added (its key, for commands only: {s.ref(t)})" + (f": {v['why']}" if at else "")
+        + ("" if at or t["state"] == "queued" else "\nNot started: nothing starts it until a start (add --start starts it now).")
         + (f"\nIt is queued ({waits}) and starts by itself when it can: no start needed." if waits else
            "\nIt is queued and starts by itself in a moment: no start needed." if t["state"] == "queued" else "")
         + (f"\nIts settings: {said}." if said else "")
@@ -157,6 +167,16 @@ def shared_branch_warning(s, t):
             f"once started: shepherdr-task edit {s.ref(t)} --branch <that branch>.")
 
 
+def add_start(args, s, t):
+    """add --start (Start, decision 7): the add above and start_in in one store write, all or nothing: a start refused
+    or failed adds nothing (its words say why); a provider's stop holds it queued (Held), its start still asked for."""
+    import argparse
+    # the add set its agent, picks, branch and pull request on the task already: the start takes them from there
+    go = argparse.Namespace(**{**vars(args), **dict.fromkeys(("model", "effort", "speed", "permission", "compact", "argv",
+                                                              "agent", "at", "in_", "branch", "pr")), "now": False})
+    return start_in(s, t, go, first=True)
+
+
 def scheduled_at(args):
     """--at / --in as a moment (ms), or None when neither was given."""
     at, within = getattr(args, "at", None), getattr(args, "in_", None)
@@ -165,12 +185,14 @@ def scheduled_at(args):
     return when_from(at, within)
 
 
-def schedule(s, t, at, plan=None):
+def schedule(s, t, at, plan=None, args=None):
     if t["state"] not in ("todo", "scheduled", "queued"):
         raise Fail(f"{s.name(t)} has already started ({STATUSES.get(t['state'], t['state'])}); only a task not started yet can be scheduled.")
     q = plan or t.get("queue") or {}
     check_automatic_agent(q.get("argv") or worker_argv(s, t, q.get("space") or t.get("space")))
     t["state"], t["scheduled_for"] = "scheduled", at
+    from . import launch_gate
+    launch_gate.intend(t, "at", args=args)
     if plan is not None:
         t["queue"] = plan
     for k in ("queued_at", "held"):
@@ -183,7 +205,7 @@ def unschedule(t):
     if t["state"] != "scheduled":
         return
     t["state"] = "todo"
-    for k in ("scheduled_for", "queue", "queued_at", "held"):
+    for k in ("scheduled_for", "queue", "queued_at", "held", "start_intent"):  # its intent taken back with it
         t.pop(k, None)
 
 
@@ -214,8 +236,10 @@ def begin(s, t, argv, space, parent=None, hold=None, by=None, pressed=None):
     put the task back in the queue, its plan kept, and raise Held with them. by, pressed: the person's own action that
     releases a provider's stop for this launch (launch_gate); the gate reads the stop again after the brief too, and a
     refusal there puts the task back the same way."""
+    from .launch_gate import may_start
     from .triage import start_refusal
-    no = start_refusal(s, t)  # a queued run of Triage's schedule: its Pause and plugin hold when it starts (#235)
+    # layer 3d: a first worker needs a start intent; a queued run of Triage's schedule: its Pause and plugin hold (#235)
+    no = may_start(t) or start_refusal(s, t)
     if no:
         raise Fail(no)
     from .queue_stall import before_start, put_back
@@ -323,86 +347,102 @@ def cmd_start(args):
         if no:
             raise Fail(no)
         t = s.find(args.id)
-        live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)] or [a for a in [just_started(t)] if a]
-        if live:
-            raise Fail(f"{s.name(t)} is already running ({live[0]['address']}). Use switch or resume.")
-        if t["state"] == "done":
-            raise Fail(f"{s.name(t)} is done. Reopen it first.")
-        unarchive(s, t)  # dmalis/shepherdr#706: a start puts it back to work, so back in its list (archived, it never starts)
-        from . import launch_gate  # dmalis/shepherdr#754: only the person's own start lifts a provider's stop
-        by = launch_gate.by_person("start", args)
-        if by and t.pop("stop_hold", None):
-            t.pop("attention", None)
-            t.pop("attention_at", None)
-            s.dirty = True
-        if args.here:
-            t["mode"] = "here"
-        elif args.worktree and worktrees_on(s):
-            t["mode"] = "worktree"
-        if t.get("mode") != "worktree":
-            other = other_worktree(s, getattr(args, "folder", None))
-            if other:
-                raise Fail(f"{other} is another worktree of {s.loc['folder']}: a start in the folder itself (--here) runs in "
-                           f"{s.loc['folder']}, never there. Start it without --here to give it a worktree of its own.")
-        set_branch(s, t, getattr(args, "branch", None))
-        take_pr(s, t, getattr(args, "pr", None))
-        q = t.get("queue") or {}
-        # --space, the one it was queued with or added for, its repo's own space (#1209: its news go to that space's Assistant), the caller's
-        space = bare(args.space) if args.space else (q.get("space") or t.get("space") or space_for_folder(s.loc["folder"], caller_space()) or default_space())
-        # 3.2: started on any pick: its model, effort, speed and permission mode are kept on the task (as edit's)
-        picked = False
-        for flag in ("model", "effort", "speed", "permission", "compact"):
-            if getattr(args, flag, None) is not None:
-                set_task(t, flag, getattr(args, flag))
-                picked = True
-        if picked:
-            t["pick_at"] = now()
-            if q.get("argv") and not q.get("custom"):
-                q.pop("argv")
-        argv = agent_argv(None, args.argv) if args.argv else worker_argv(s, t, space, args.agent) if args.agent else \
-            (q.get("argv") or worker_argv(s, t, space))
-        if not args.argv and not q.get("custom"):
-            require_task_cli(agent_key(argv))
-        parent = args.parent or q.get("parent")
-        plan = {"argv": argv, "space": space, "parent": parent, **({"custom": True} if args.argv else {})}
-        at = scheduled_at(args)
-        if not at and t["state"] == "scheduled" and not args.now:
-            at = t.get("scheduled_for")
-        # dmalis/shepherdr#745: a task it comes after that ended without merging held it: a start goes past that one
-        anyway = [] if at or args.now else go_past(s, t)
-        if at:
-            # start --at / --in: it starts by itself then, as this start would now.
-            schedule(s, t, at, plan)
-            v = view(s, t)
-            reason = "scheduled"
-        # A queued task started again goes now, past a busy machine, but still after its --after tasks (#54: added
-        # --after, it is queued already, its first start is as a To do one's, and a start stays harmless); other
-        # tasks wait their turn unless --now was given.
-        elif (reason := None if args.now else queue_reason(s, t, hold=first_start(t))):
-            t["queued_at"] = (t["state"] == "queued" and t.get("queued_at")) or now()
-            t["state"] = "queued"
-            t.pop("scheduled_for", None)
-            t["queue"] = plan
-            s.dirty = True
-            v = view(s, t)
-        else:
+        got = start_in(s, t, args)
+    told(args, s, t, *got)
+
+
+def start_in(s, t, args, first=False):
+    """start's checks, then scheduled, queued or begun: the one start of `start` and `add --start` (first: its own
+    add's, which keeps the tasks it comes after, never going past them). Returns told()'s (v, reason, a, anyway,
+    argv, space); refusals raise before anything is begun."""
+    live = [k for k in map(detail, live_agents(s.key(t))) if agent_running(k)] or [a for a in [just_started(t)] if a]
+    if live:
+        raise Fail(f"{s.name(t)} is already running ({live[0]['address']}). Use switch or resume.")
+    if t["state"] == "done":
+        raise Fail(f"{s.name(t)} is done. Reopen it first.")
+    unarchive(s, t)  # dmalis/shepherdr#706: a start puts it back to work, so back in its list (archived, it never starts)
+    from . import launch_gate  # dmalis/shepherdr#754: only the person's own start lifts a provider's stop
+    by = launch_gate.by_person("start", args)
+    if by and t.pop("stop_hold", None):
+        t.pop("attention", None)
+        t.pop("attention_at", None)
+        s.dirty = True
+    if args.here:
+        t["mode"] = "here"
+    elif args.worktree and worktrees_on(s):
+        t["mode"] = "worktree"
+    if t.get("mode") != "worktree":
+        other = other_worktree(s, getattr(args, "folder", None))
+        if other:
+            raise Fail(f"{other} is another worktree of {s.loc['folder']}: a start in the folder itself (--here) runs in "
+                       f"{s.loc['folder']}, never there. Start it without --here to give it a worktree of its own.")
+    set_branch(s, t, getattr(args, "branch", None))
+    take_pr(s, t, getattr(args, "pr", None))
+    q = t.get("queue") or {}
+    # --space, the one it was queued with or added for, its repo's own space (#1209: its news go to that space's Assistant), the caller's
+    space = bare(args.space) if args.space else (q.get("space") or t.get("space") or space_for_folder(s.loc["folder"], caller_space()) or default_space())
+    # 3.2: started on any pick: its model, effort, speed and permission mode are kept on the task (as edit's)
+    picked = False
+    for flag in ("model", "effort", "speed", "permission", "compact"):
+        if getattr(args, flag, None) is not None:
+            set_task(t, flag, getattr(args, flag))
+            picked = True
+    if picked:
+        t["pick_at"] = now()
+        if q.get("argv") and not q.get("custom"):
+            q.pop("argv")
+    argv = agent_argv(None, args.argv) if args.argv else worker_argv(s, t, space, args.agent) if args.agent else \
+        (q.get("argv") or worker_argv(s, t, space))
+    if not args.argv and not q.get("custom"):
+        require_task_cli(agent_key(argv))
+    parent = args.parent or q.get("parent")
+    plan = {"argv": argv, "space": space, "parent": parent, **({"custom": True} if args.argv else {})}
+    at = scheduled_at(args)
+    if not at and t["state"] == "scheduled" and not args.now:
+        at = t.get("scheduled_for")
+    # dmalis/shepherdr#745: a task it comes after that ended without merging held it: a start goes past that one
+    anyway = [] if at or args.now or first else go_past(s, t)
+    a = None
+    if at:
+        # start --at / --in: it starts by itself then, as this start would now.
+        schedule(s, t, at, plan, args)
+        v = view(s, t)
+        reason = "scheduled"
+    # A queued task started again goes now, past a busy machine, but still after its --after tasks (#54: added
+    # --after, it is queued already, its first start is as a To do one's, and a start stays harmless); other
+    # tasks wait their turn unless --now was given.
+    else:
+        reason = None if args.now else queue_reason(s, t, hold=first_start(t))
+        launch_gate.intend(t, "after" if reason and t.get("after") else "now", args=args)
+        if not reason:
             a = begin(s, t, argv, space, parent, by=by)
-            v = view(s, t)
+        else:
+            t["queued_at"] = (t["state"] == "queued" and t.get("queued_at")) or now()
+            t["state"], t["queue"] = "queued", plan
+            t.pop("scheduled_for", None)
+            s.dirty = True
+        v = view(s, t)
+    return v, reason, a, anyway, argv, space
+
+
+def told(args, s, t, v, reason, a, anyway, argv, space, said=""):
+    """start's answer (and add --start's, said first)."""
     # The scheduler starts queued tasks and tells the Assistant its tasks' news.
     try:
         ensure_scheduler(quiet=True)
     except Exception:
         pass
+    v = {**v, **({"ref": s.ref(t), "started": bool(a)} if said else {})}
     if reason == "scheduled":
-        say(args, v, f"{s.name(t)} is scheduled: {v['why']}. It starts by itself then.")
+        say(args, v, f"{said}{s.name(t)} is scheduled: {v['why']}. It starts by itself then.")
         return
     past = f" It no longer waits for {', '.join(anyway)}, which ended without merging." if anyway else ""
     if reason:
         say(args, {**v, "queued": True, "reason": reason, **({"anyway": anyway} if anyway else {})},
-            f"{s.name(t)} is queued ({reason}). It starts by itself when it can.{past}")
+            f"{said}{s.name(t)} is queued ({reason}). It starts by itself when it can.{past}")
         return
     out = {**v, "terminal": a["address"], "space": space, "parent": a.get("parent"), **({"anyway": anyway} if anyway else {})}
-    text = f"{s.name(t)} started: {a['address']} in {folder_desc(t, s)}" + (f".{past}" if past else "")
+    text = f"{said}{s.name(t)} started: {a['address']} in {folder_desc(t, s)}" + (f".{past}" if past else "")
     # Codex's sandbox can't start here (SHEP-227, #998): whoever started it hears why and the fix, once per start.
     from .launch import dont_ask_default, folder_for
     if dont_ask_default(argv, folder_for(s, t)):
@@ -736,6 +776,8 @@ def cmd_switch(args):
         if t["state"] == "done" and t.get("merged"):
             t["ended_at"] = now()  # dmalis/shepherdr#48: its change merged: it stays done, its new agent left to run
         elif t["state"] in ("todo", "scheduled", "queued", "done"):
+            if launch_gate.may_start(t):
+                raise Fail(f"{s.name(t)} hasn't started: {launch_gate.may_start(t)}")
             t["state"] = "running"
             t.setdefault("started", now())
             t.pop("queue", None)

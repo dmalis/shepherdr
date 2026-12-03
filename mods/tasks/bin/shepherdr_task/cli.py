@@ -438,6 +438,9 @@ def main():
                                    "machine's with the machine first (vm-b:HAT-12). Only for a task that needs their result "
                                    "(or a release): with worktrees, tasks on the same files still run in parallel")
     c.add_argument("--space", help="the space it's for, whose settings it takes (default: yours)")
+    c.add_argument("--start", action="store_true", help="Start: add it and start it in one command (as start); without it, "
+                   "it is added for later and nothing starts it until a start")
+    c.add_argument("--parent", help="with --start: a coordinator's terminal, the agent's hc parent (as start --parent)")
     urgent.flag(c)
     when_opts(c)
     c = cmd("show", cmd_show, "one task")
