@@ -29,6 +29,7 @@ import { CODEX_TRUST_KEY, codexTrustOf, setCodexTrust } from "./codex-trust.ts";
 import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
 import { repoApplies, type Layers } from "../web/shared/applies.ts";
 import * as SC from "../core/settings.js";
+import { sourcesOf, type Read as EffectiveRead } from "./effective.ts";  // layer 3c, behind rebuild.effective_settings
 
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
 /** offByDefault: off until switched on in Settings › Plugins (kept in everywhere.plugins_on). demo: only the demo
@@ -103,6 +104,9 @@ const pickOf = (v: any): AgentPick | null => (v && typeof v === "object" && type
   ...(compactOf(v.compact) ? { compact: compactOf(v.compact) } : {}) } : null);
 
 const PICK_FIELDS = ["agent", "model", "effort", "fast", "perm", "compact"];
+/** an agent entry's fields its row never shows (an older launch command, argv): a Reset keeps them (layer 3c) */
+const unshown = (p: unknown): Record<string, unknown> => (p && typeof p === "object" && !Array.isArray(p)
+  ? Object.fromEntries(Object.entries(p).filter(([f]) => !PICK_FIELDS.includes(f) && f !== "agents")) : {});
 
 /** What an unset role runs: the first installed agent's own defaults; reviews, the other agent where there is one. */
 export type Defaults = { Chats: AgentPick; Tasks: AgentPick; Reviews: AgentPick };
@@ -251,7 +255,9 @@ export function repoLevel(l: Layers, all: LevelConfig): LevelConfig & { own: str
   return { ...lv, own, ...(older.own.length ? { older: older.own } : {}) };
 }
 
-export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[] }): Config {
+/** effective: layer 3c's Python read (service/effective.ts), given only while Everywhere's rebuild.effective_settings is
+ *  on: each level's sources (from), Reset (own) and older rows come from it instead of levelOf. */
+export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[]; effective?: EffectiveRead }): Config {
   const f = file();
   const start: LevelConfig = { agents: input.defaults, review: false, reviewBoth: false, merge: "decides", proof: true, rounds: 0, mustFix: "major" };
   const all = levelOf(f.everywhere, start).lv;
@@ -275,8 +281,23 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     return { ...r, ...repoLevel(l, all), applies: repoApplies(l, { plain }) };
   });
   const off = offPlugins();
+  const eff = input.effective;
+  if (eff?.answer) {
+    const a = eff.answer;
+    Object.assign(all, { from: sourcesOf(a.all, "everywhere").from });
+    for (const [id, lv] of Object.entries(spaces)) {
+      const s = sourcesOf(a.spaces?.[id], "space");
+      Object.assign(lv, { from: s.from, own: s.own });
+    }
+    for (const r of repos) {
+      const s = sourcesOf(a.repos?.[r.key], "project");
+      Object.assign(r, { from: s.from, own: s.own });
+      if (s.older.length) r.older = s.older; else delete r.older;
+    }
+  }
   return {
     all, spaces, repos,
+    ...(eff ? { settingsRead: { ...(eff.loading ? { loading: true as const } : {}), ...(eff.stale ? { stale: eff.stale } : {}) } } : {}),
     secrets: input.secrets.map((s) => ({ name: s.name, scope: s.space ?? "all" })),
     plugins: PLUGINS.filter((p) => !p.demo).map((p) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}), ...(p.about ? { about: p.about } : {}) })),
     plans: input.plans,
@@ -385,7 +406,11 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     // fork #219: Default on a repo or a space is the CLI's own (0), not the size Everywhere sets (shepherdr-task merges a
     // pick's fields over Everywhere's)
     const pick = p && (place === "all" || p.compact ? p : { ...p, compact: 0 });
-    if (pick) layer[role] = { ...pick, ...several }; else if (several) layer[role] = several; else delete layer[role];
+    // layer 3c, review round 2: Reset clears only the fields the row shows; an older launch command (argv) the row
+    // never shows stays, so a Reset can't delete saved work
+    const hidden = value === null ? unshown(layer[role]) : {};
+    const kept = { ...hidden, ...several };
+    if (pick) layer[role] = { ...pick, ...several }; else if (Object.keys(kept).length) layer[role] = kept; else delete layer[role];
   } else if (key === "reviewBoth") {
     // on: Claude Code and Codex both review (reviewer.agents); off: one ([] says so over a level below); null: inherit
     const rv = { ...(layer.reviewer ?? {}) };
@@ -488,7 +513,7 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     delete next.repos[repoPlace!];
     if (!Object.keys(next.repos).length) delete next.repos;
     Object.assign(next.spaces[from!], before);
-    const wrote = spreadChange(next, there, before, after, REPO_SECTIONS);
+    const wrote = spreadChange(next, there, before, after, REPO_SECTIONS, unshown);
     return writeSettings(next, { allow: wrote.map((id) => `spaces/${id}`) });
   }
   // the one place this change is in (settings-safe.ts wiped): that entry may go with its last row, nothing else

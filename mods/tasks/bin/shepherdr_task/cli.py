@@ -736,6 +736,8 @@ def main():
     cmd("rm", cmd_rm, "remove a task")
     c = cmd("config", cmd_config, "this folder's settings", id=False)
     c.add_argument("--prefix", help=argparse.SUPPRESS)  # SHEP-322: tasks are named by title; taken and left alone
+    # layer 3c: the service's reader, a request on stdin, every table as JSON (effective_settings.answer)
+    c.add_argument("--table", action="store_true", help=argparse.SUPPRESS)
     c = cmd("tick", cmd_tick, "start queued tasks that can go; mark merged ones done (Herdr runs this)", id=False)
     c.add_argument("--machine", help=argparse.SUPPRESS)  # this machine's name, from Herdr's window (HERD-40)
     c.add_argument("--hold", help=argparse.SUPPRESS)  # its start limits as JSON, from Settings > Machines

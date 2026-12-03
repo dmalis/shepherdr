@@ -41,6 +41,7 @@ class Repo(unittest.TestCase):
         self.assertTrue(os.path.isfile(J("mods", "tasks", "bin", "shepherdr-task")))
         self.assertTrue(os.path.isfile(J("mods", "artifacts", "bin", "shepherdr-artifact")))
         self.assertTrue(os.path.isfile(J("mods", "artifacts", "ARTIFACTS.md")))
+        # layer 3c: lib/ also holds the settings declaration (docs/specs/layers/3c-effective-settings.md)
         self.assertEqual(sorted(os.listdir(J("lib"))), ["addons.json"])
         for f in ("ask-hook.sh", "ask-end.py", "session-note.sh"):
             self.assertTrue(os.path.isfile(J("hooks", f)), f)
@@ -2079,3 +2080,23 @@ class TaskStoreGuard(unittest.TestCase):
                     if re.search(r"\bdurable\.replace\(|\bfrom \.durable import [^\n]*\breplace\b", fh.read()):
                         bad.append(f)
         self.assertEqual(bad, [], "a task list is saved by store.Store (task_store.change), never written around it")
+
+
+class EffectiveSettingsOneDeclaration(unittest.TestCase):
+    """Layer 3c (docs/specs/layers/3c-effective-settings.md): the settings declaration is read through the one module.
+    Only settings.py (its DEFAULTS' cap) and effective_settings.py import its generated copy, and the service and the
+    app read web/shared/settings-schema.json only through service/effective.ts and web/shared/settings-schema.ts."""
+
+    def test_the_declaration_has_one_reader_per_side(self):
+        py = os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task")
+        readers = {n for n in os.listdir(py) if n.endswith(".py") and n != "settings_schema_gen.py"
+                   and "settings_schema_gen" in open(os.path.join(py, n), encoding="utf-8").read()}
+        self.assertEqual(readers, {"settings.py", "effective_settings.py"})
+        ts = set()
+        for folder in ("service", "web/src", "web/shared", "web/plugins", "core"):
+            for dirpath, _, files in os.walk(os.path.join(ROOT, folder)):
+                for n in files:
+                    if n.endswith((".ts", ".tsx", ".js")) and ".test." not in n:
+                        if "settings-schema.json" in open(os.path.join(dirpath, n), encoding="utf-8").read():
+                            ts.add(os.path.relpath(os.path.join(dirpath, n), ROOT))
+        self.assertLessEqual(ts, {"service/effective.ts", "web/shared/settings-schema.ts"})

@@ -15,6 +15,7 @@ from .base import Fail, HOME, json_dict, now, WHERE
 from . import flags as FLAGS
 from . import review_sandbox
 from .reply_note import SETTINGS_ON
+from .settings_schema_gen import DATA as _SCHEMA
 
 
 # What each agent key starts by default. Unknown keys run as themselves; --argv overrides.
@@ -58,6 +59,8 @@ DEFAULTS = {"tasks": {"merge": "decides",  # dmalis/shepherdr#882: Your Assistan
             "automations": {"enabled": True}, "worker": {}, "reviewer": {}, "coordinator": {},
             "agents": {"reactions": True, "suggestions": True, "feedback": True, "feedback_repo": "eliasstravik/shepherdr"}}
 LEVELS = ["blocker", "major", "minor"]
+# #602, #588: the round cap a reviewed task gets with no count set, from the declaration (web/shared/settings-schema.json)
+ROUND_CAP = next(r for r in _SCHEMA["settings"] if r["key"] == "tasks.review_rounds")["when_on"]
 
 
 # The machine layer's key for the computer whose Herdr window wrote the file. A copy the window
@@ -135,10 +138,10 @@ def space_own(d, folder, space=None):
     return {k: v for k, v in sp.items() if k not in REPO_SECTIONS}
 
 
-def settings_layers(s, space=None):
+def settings_layers(s, space=None, d=None):
     """(Everywhere's, this machine's, this repo's) raw settings, least specific first. The third is the repo's own task
     settings (repo_own) with the starting space's own other settings beside them (space_own)."""
-    d = read_settings()
+    d = read_settings() if d is None else d
     folder = s.loc["folder"]
     machine = (d.get("machines") or {}).get(d.get("here") or LOCAL_MACHINE)
     return d.get("everywhere") or {}, machine or {}, {**space_own(d, folder, space), **repo_own(d, folder, space)}
@@ -150,13 +153,13 @@ def settings_layers(s, space=None):
 # file. A file that still holds the key is fine: nothing here reads it (the update keeps the words in a plain file).
 
 
-def settings_for(s, space=None):
+def settings_for(s, space=None, d=None):
     """The settings for this folder's tasks: Shepherdr settings' Everywhere, then this machine's,
     then the override of the space working in this folder (--space's when several do): the most
     specific wins. The window no longer writes agent or task values for a machine (only its
     machine-only rows, read by machine_limits/machine_option); ones set before still apply here. Written by the settings window (~/.config/shepherdr/settings.json); shepherdr-task only
-    reads them."""
-    everywhere, machine, pick = settings_layers(s, space)
+    reads them. d: the file as one read captured it (effective_settings.read), else read now."""
+    everywhere, machine, pick = settings_layers(s, space, d)
     out = {k: dict(v) for k, v in DEFAULTS.items()}
 
     def merge(part):
@@ -171,11 +174,11 @@ def settings_for(s, space=None):
     return out
 
 
-def setting_sources(s, space=None):
+def setting_sources(s, space=None, d=None):
     """Where each of a folder's task settings comes from (shepherdr-task config, SHEP-335): {"tasks.merge": "repo", ...},
     one of "repo" (its own, or "space" for a space's own), "machine" (set before machine scope went), "Everywhere" or
     "default"."""
-    everywhere, machine, mine = settings_layers(s, space)
+    everywhere, machine, mine = settings_layers(s, space, d)
     out = {}
     for section, vals in DEFAULTS.items():
         keys = list(vals) if vals else [None]
@@ -204,10 +207,10 @@ def notes_part(head, text):
     return f"{head}:\n{text}" if "\n" in text else f"{head}: {text}" if text else ""
 
 
-def worktrees_on(s, space=None):
+def worktrees_on(s, space=None, d=None):
     """Tasks here get a git worktree each: in a git repo, unless the person's Shepherdr settings
     turn worktrees off for it (then it works in the folder itself, as a folder without git)."""
-    return s.loc["kind"] == "repo" and settings_for(s, space)["tasks"].get("worktrees") is not False
+    return s.loc["kind"] == "repo" and settings_for(s, space, d)["tasks"].get("worktrees") is not False
 
 
 def tier_args(agent, fast):
@@ -1109,16 +1112,16 @@ def task_settings(s, t, space=None, argv=None, live=False):
             shown.append(a)
         must = sets.get("must_fix") or (k.get("must_fix") if k.get("must_fix") in LEVELS else "major")
         add("Must fix", MUST_WORDS[must], must, "task" if "must_fix" in sets else by_layer(s, space, "tasks", "must_fix", must, "major"))
-        rounds = sets.get("review_rounds") or (kept_rounds or {}).get("rounds") or (rounds_cfg if rounds_cfg > 0 else 3)
+        rounds = sets.get("review_rounds") or (kept_rounds or {}).get("rounds") or (rounds_cfg if rounds_cfg > 0 else ROUND_CAP)
         more = int(t.get("review_rounds_added") or 0)
         from .overrides import rounds_words   # dmalis/shepherdr#617: who added each
         add("Review rounds", f"at most {rounds + more}" + rounds_words(t), rounds + more,
             "task" if "review_rounds" in sets else kept_rounds.get("rounds_by") if kept_rounds else
-            by_layer(s, space, "tasks", "review_rounds", rounds, 3))
+            by_layer(s, space, "tasks", "review_rounds", rounds, ROUND_CAP))
         if kept_rounds:
             lines[-1]["kept"] = True   # #527: show says the number is its brief's
         if "review_rounds" in sets or kept_rounds:
-            lines[-1]["usual"] = rounds_cfg if rounds_cfg > 0 else 3   # #602: what its repo's tasks get now, beside it
+            lines[-1]["usual"] = rounds_cfg if rounds_cfg > 0 else ROUND_CAP   # #602: what its repo's tasks get now, beside it
         from .review_records import final_line  # dmalis/shepherdr#5: one more round of the last fix, when asked for
         final = final_line(s, t, space)
         if final:

@@ -52,7 +52,7 @@ export function spacesOn(f: any, folder: string, machine: string | null): string
 /** A repo's change on an older file whose spaces on its folder keep different task settings: written into each of
  *  them instead of a repo entry, which would replace what the others' tasks get. `before`/`after`: the first space's
  *  sections around the change; a task setting changes field by field, an agent pick whole. Returns the spaces written. */
-export function spreadChange(f: any, ids: string[], before: any, after: any, sections: readonly string[]): string[] {
+export function spreadChange(f: any, ids: string[], before: any, after: any, sections: readonly string[], unshown: (pick: unknown) => object = () => ({})): string[] {
   const spaces = obj(f?.spaces);
   for (const id of ids) {
     const sp = spaces[id];
@@ -67,8 +67,14 @@ export function spreadChange(f: any, ids: string[], before: any, after: any, sec
           if (k in obj(a)) t[k] = obj(a)[k]; else delete t[k];
         }
         if (Object.keys(t).length) sp.tasks = t; else delete sp.tasks;
-      } else if (a === undefined) delete sp[sec];
-      else sp[sec] = structuredClone(a);
+      } else if (a !== undefined && (typeof a !== "object" || obj(a).agent)) sp[sec] = structuredClone(a);
+      else {
+        // a Reset (no pick left): each space keeps its own fields the row never showed (an older launch command),
+        // never the first space's
+        const theirs = unshown(a);
+        const v = { ...Object.fromEntries(Object.entries(obj(a)).filter(([k]) => !(k in theirs))), ...unshown(sp[sec]) };
+        if (Object.keys(v).length) sp[sec] = structuredClone(v); else delete sp[sec];
+      }
     }
   }
   return ids.filter((id) => spaces[id]);
