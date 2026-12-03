@@ -497,8 +497,9 @@ export function argvFor(pick, old) {
     if (pick.model) a.push("--model", pick.model);
     if (pick.effort) a.push("--effort", pick.effort);
     a.push(...compactArgs("claude", pick.compact));
-    // dmalis/shepherdr#670: its question hook's day-long wait comes with it (core/ask-wait.js)
-    a.push("--settings", JSON.stringify(withAskWait({ fastMode: Boolean(pick.fast) })));
+    // dmalis/shepherdr#670: its question hook's day-long wait comes with it (core/ask-wait.js); #847: Full access's
+    // only on its question tool
+    a.push("--settings", JSON.stringify(withAskWait({ fastMode: Boolean(pick.fast) }, pick.perm === "bypassPermissions")));
     if (pick.perm === "bypassPermissions") a.push("--dangerously-skip-permissions");
     else if (pick.perm) a.push("--permission-mode", pick.perm === "manual" ? "default" : pick.perm);
     if (same && old.session) return { argv: [...a, "--resume", old.session], resume: true, base: a };

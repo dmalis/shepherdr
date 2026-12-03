@@ -136,7 +136,7 @@ if [ -n "$chat" ]; then
 fi
 # The new agent never inherits a parent Claude Code session's markers the holder may carry (SHEP-86):
 # the same line as core/clean-env.js CLEAN_ENV (test_repo keeps them equal).
-clean='for v in $(env | sed -nE '"'"'s/^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_[A-Za-z0-9_]+)=.*/\1/p'"'"' | grep -vE '"'"'^CLAUDE_CODE_(USE|SKIP|DISABLE|ENABLE|MAX|OAUTH|CLIENT|API)_'"'"'); do unset "$v"; done;'
+clean='for v in $(env | sed -nE '"'"'s/^(CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_[A-Za-z0-9_]+)=.*/\1/p'"'"' | grep -vE '"'"'^CLAUDE_CODE_(USE|SKIP|DISABLE|ENABLE|MAX|OAUTH|CLIENT|API|EVEN_MORE_DANGEROUSLY)_'"'"'); do unset "$v"; done;'
 # dmalis/shepherdr#247: and it starts with Shepherdr's guard first on its PATH, as a fresh one does (core/clean-env.js
 # GUARD, the same line; test_guard keeps them equal).
 guard='g=$(shepherdr-task _guard-dir 2>/dev/null) && [ -d "$g" ] && export PATH="$g:$PATH" SHEPHERDR_GUARD_LIVE="${HC_SESSION:-default}";'

@@ -128,6 +128,73 @@ class AskHook(unittest.TestCase):
         out = self.out(p)
         self.assertEqual(out, b"")
 
+    # dmalis/shepherdr#847: a Claude in Full access asks only its questions, through a PreToolUse hook (a PermissionRequest
+    # hook would switch off the developer's CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS): the same card, its
+    # answer given back in PreToolUse's words, as Claude Code's docs say a question tool's hook answers
+    QUESTION = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "cwd": "/tmp/x", "transcript_path": "",
+                "tool_input": {"questions": [{"question": "Which one?", "header": "Pick", "multiSelect": False,
+                                              "options": [{"label": "A", "description": "a"}, {"label": "B", "description": "b"}]}]}}
+
+    def question_answered(self, answer, env=None):
+        p = self.start(self.QUESTION, **(env or {}))
+        ask = self.waiting()
+        self.assertIsNotNone(ask, "the question waits for its card")
+        with open(os.path.join(self.asks, "req", ask + ".json")) as f:
+            self.assertEqual(json.load(f), self.QUESTION, "the card reads the request as it came")
+        a = os.path.join(self.asks, "ans", ask + ".json")
+        with open(a, "w") as f:
+            f.write(answer)
+        out = self.out(p)
+        self.assertTrue(os.path.exists(a + ".sent"), "its receipt: delivered")
+        return json.loads(out) if out.strip() else None
+
+    def test_a_full_access_question_gets_the_cards_answer_as_pretooluse_words(self):
+        picked = {**self.QUESTION["tool_input"], "answers": {"Which one?": "B"}}
+        answer = json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+                                                    "decision": {"behavior": "allow", "updatedInput": picked}}})
+        self.assertEqual(self.question_answered(answer), {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": picked}})
+        deny = json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+                                                  "decision": {"behavior": "deny", "message": "Talk it over first."}}})
+        self.assertEqual(self.question_answered(deny), {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "Talk it over first."}})
+        # Answer in terminal: no decision, so Claude asks in its terminal
+        self.assertIsNone(self.question_answered(""))
+
+    def test_a_full_access_question_is_never_taken_as_answered_in_the_terminal(self):
+        # Claude shows no prompt of its own while a PreToolUse hook runs: its status moving is no answer
+        p = self.start(self.QUESTION)
+        ask = self.waiting()
+        self.term({"state": "live", "status": "blocked", "argv": ["claude"]})
+        time.sleep(0.8)
+        self.term({"state": "live", "status": "working", "argv": ["claude"]})
+        time.sleep(0.8)
+        self.assertIsNone(p.poll(), "still waiting for the card")
+        self.assertTrue(os.path.exists(os.path.join(self.asks, "req", ask + ".json")))
+        picked = {**self.QUESTION["tool_input"], "answers": {"Which one?": "A"}}
+        with open(os.path.join(self.asks, "ans", ask + ".json"), "w") as f:
+            json.dump({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow", "updatedInput": picked}}}, f)
+        self.assertEqual(json.loads(self.out(p))["hookSpecificOutput"]["updatedInput"], picked)
+
+    def test_a_full_access_question_without_jq(self):
+        # where jq is missing (no hc either: only while a chat shows the agent), python3 gives the same words
+        bare = os.path.join(self.tmp, "bare")
+        os.makedirs(bare)
+        for tool in ("sh", "cat", "mv", "rm", "mkdir", "find", "grep", "stat", "sleep", "python3", "tr", "sed", "cut",
+                     "ps", "dirname", "printf", "touch"):
+            # the system's own, never a wrapper earlier on PATH (an agent's guard)
+            found = next((x for x in (f"/usr/bin/{tool}", f"/bin/{tool}") if os.path.exists(x)), None)
+            if found:
+                os.symlink(found, os.path.join(bare, tool))
+        os.symlink(os.path.join(self.bin, "date"), os.path.join(bare, "date"))
+        os.makedirs(os.path.join(self.asks, "open"))
+        open(os.path.join(self.asks, "open", "t9"), "w").close()
+        picked = {**self.QUESTION["tool_input"], "answers": {"Which one?": "B"}}
+        answer = json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+                                                    "decision": {"behavior": "allow", "updatedInput": picked}}})
+        self.assertEqual(self.question_answered(answer, {"PATH": bare}), {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": picked}})
+
     def test_a_task_workers_codex_hands_it_over_through_its_own_hook(self):
         # Codex runs ~/.codex/hooks.json's copy beside the worker's `shepherdr-task _allow` and waits for both: this copy
         # steps aside, and the one _allow runs (SHEPHERDR_ASK_CHAINED) asks the card
