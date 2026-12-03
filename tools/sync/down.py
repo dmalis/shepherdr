@@ -188,21 +188,27 @@ def _run(mod, owner, store, lines, steps, stop, reader):
     if not lines:
         shutil.rmtree(staged, ignore_errors=True)
         os.makedirs(staged)
-        lists = {}
+        lists, want = {}, {}
         for p in store.list_paths():
-            d = store.read_list(p)
-            if not store.is_task_list(d):
+            if not store.is_task_list(store.read_list(p)):
                 continue
             name = os.path.basename(p)
-            shutil.copy2(p, os.path.join(staged, name))
-            a = store.archive_file(p, d)
-            if a and os.path.exists(a):
-                shutil.copy2(a, os.path.join(staged, os.path.basename(a)))
-            lists[name] = _sha(p)
+            # under the list's lock, from the very bytes its checksum is taken of: a save after it is seen at the swap
+            with mod("durable").Lock(store.lock_path(p)):
+                with open(p, "rb") as f:
+                    raw = f.read()
+                d = json.loads(raw)
+                with open(os.path.join(staged, name), "wb") as f:
+                    f.write(raw)
+                a = store.archive_file(p, d)
+                if a and os.path.exists(a):
+                    shutil.copy2(a, os.path.join(staged, os.path.basename(a)))
+            lists[name] = hashlib.sha256(raw).hexdigest()
+            want[name] = census(d["tasks"] + store.set_aside_tasks(os.path.join(staged, name), d))
         for name in lists:
             for step in steps:
                 step(os.path.join(staged, name))
-        want, got = live_census(store), reader(staged)
+        got = reader(staged)
         if want != got:
             bad = sorted(n for n in set(want) | set(got) if want.get(n) != got.get(n))
             raise Stopped(f"the target's reader doesn't read the down step's copy as the store holds it ({', '.join(bad)})")

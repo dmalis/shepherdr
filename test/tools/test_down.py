@@ -172,6 +172,29 @@ class Rollback(Scratch):
         self.assertEqual(self.lists(), before)
         self.assertIsNone(owner.fenced())
 
+    def test_a_schedule_saved_while_its_list_is_staged_is_never_lost(self):
+        """The review's blocker: a save landing between the list's copy and its checksum was swapped over. The list is
+        staged under its lock from the bytes it checksums, so the save waits, lands after, and stops the swap."""
+        import threading
+        real, saver = store.archive_file, []
+
+        def save_schedule():
+            with mock.patch.object(owner, "fenced", lambda: None):
+                with store.Store(store.locate(self.shop)) as s:
+                    s.data["automations"] = [{"id": "a1", "title": "confirmed schedule"}]
+
+        def staging(path, d):
+            if not saver and os.path.dirname(path) == self.tasks_dir and "shop" in os.path.basename(path):
+                saver.append(threading.Thread(target=save_schedule))
+                saver[0].start()
+                saver[0].join(0.5)      # it waits on the list's lock (the fix), or lands now (the bug)
+            return real(path, d)
+        with mock.patch.object(store, "archive_file", staging), self.assertRaisesRegex(down.Stopped, "changed after"):
+            self.run_down()
+        saver[0].join(5)
+        shop = next(d for n, d in self.lists().items() if "shop" in n)
+        self.assertEqual(shop.get("automations"), [{"id": "a1", "title": "confirmed schedule"}])
+
     def test_a_list_written_after_staging_is_never_swapped_over(self):
         def write_meanwhile(folder):
             got = self.reader(folder)

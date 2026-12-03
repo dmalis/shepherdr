@@ -1837,8 +1837,10 @@ def fenced_down(p, s, cand, base_sha):
     """The fenced rollback's down steps (down.py), before the checkout: what moved, or None when the tag reads this
     store's layout (or nothing in it needs a step). One that stops is broken: with nothing moved, the fence is lifted
     and the service started again; after a swap, the fence and the journal stay for the person."""
-    if s.channel:
-        return None     # a channel's store: its own task (the archive's switch stays shut until then)
+    if s.channel or not s.live:
+        # a channel's store: its own task (the archive's switch stays shut until then). A scratch root (the rehearsal)
+        # keeps the real HOME, so the store this process's shepherdr_task names isn't the site's: never touched
+        return None
     try:
         out = down.run(tasks_module, s.folder, base_sha, lambda: stop_writers(s),
                        why=f"rolling back to {base_sha[:12]}")
@@ -1904,7 +1906,7 @@ def stop_writers(s, sleep=time.sleep):
 
 def rollback_checks(s, run_key, folder, cand, base_sha, env=None):
     """Rollback's own checks before it moves anything: None, or why not."""
-    if not s.channel and base_sha:
+    if s.live and not s.channel and base_sha:
         try:
             down.plan(tasks_module, s.folder, base_sha)    # a layout with no down step: said before anything is fenced
         except down.Stopped as e:

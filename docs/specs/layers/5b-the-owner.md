@@ -140,13 +140,16 @@ The install step's own pieces (the Assistant, 2026-12-03), built after part 2 me
   `fold_archive`). Rolling back to a lower layout:
   1. **Said before anything is fenced** when a layout between has no down step: the rollback is refused, nothing moved.
   2. **Only when the store may hold the newer layout** (a list names an archive, or the archive's switch is on): else
-     there is nothing to fold, and the rollback is today's.
+     there is nothing to fold, and the rollback is today's. **Only the live install's own** (not a channel's, its own
+     task; not a scratch root's, whose rehearsal keeps the real HOME, so this process's store isn't the site's: the
+     review's blocker).
   3. **Fence, then stop every writer, never trusting it to stop:** `owner.fence`; the service's unit stopped and waited
      for (live Stable only); the owner's terminal killed, its pid waited for, then killed by signal; still alive, the
      rollback stops (the fence lifted, the service started again, nothing moved). While fenced no save sets a task
      aside (`store.archive_on`), so the update's own writes keep the folded layout.
-  4. **Stage and count:** every list and its archive copied to `rollback-staged/` in the state folder, each down step
-     run on the copies, then the target tag's own `store.read_list` (its code from `git archive`, in a scratch folder)
+  4. **Stage and count:** every list and its archive copied to `rollback-staged/` in the state folder, each list under
+     its lock from the very bytes its checksum is taken of (a save after it is seen at the swap: the review's
+     blocker), each down step run on the copies, then the target tag's own `store.read_list` (its code from `git archive`, in a scratch folder)
      reads the staged lists: each list's task count and checksum (its tasks by id) must equal the live store's as
      the installed code reads it (list and archive). A mismatch stops the rollback, nothing swapped.
   5. **Journal and swap:** `rollback-journal.jsonl` in the state folder gets the plan (every list and its census),

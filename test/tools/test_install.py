@@ -596,6 +596,39 @@ class Outcomes(World):
         self.assertEqual(self.st()["rollback"]["down"], {"lists": 1, "tasks": 4})
         self.assertIsNone(owner.fenced())
 
+    def test_a_scratch_roots_rollback_never_touches_the_runners_store(self):
+        """The review's blocker: a rehearsal's rollback (a scratch root, the real HOME kept) folded the store the
+        runner's environment names, not its own. A rollback that isn't the live install's runs no down step."""
+        store, owner = install.tasks_module("store"), install.tasks_module("owner")
+        settings = os.path.join(self.tmp, "settings.json")
+        with open(settings, "w") as f:
+            json.dump({"everywhere": {"plugins_on": ["task-archive"]}}, f)
+        for p in (mock.patch.object(store, "STORE", self.store), mock.patch.object(store, "ARCHIVE_READY", True),
+                  mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": settings, "SHEPHERDR_TASK_SYNC_TOP": self.tmp})):
+            p.start()
+            self.addCleanup(p.stop)
+        folder = os.path.join(self.tmp, "shop")
+        os.makedirs(folder)
+        with store.Store(store.locate(folder)) as s:
+            s.data["tasks"] = [{"id": 1, "title": "Run 1", "state": "done", "done_at": 1, "archived": 1, "merged": True}]
+            s.data["next"] = 2
+        with store.Store(store.locate(folder)) as s:
+            s.data["touched"] = 1
+        before = {n: open(os.path.join(self.store, n), "rb").read() for n in sorted(os.listdir(self.store))
+                  if os.path.isfile(os.path.join(self.store, n)) and not n.endswith(".lock")}
+        self.assertTrue(any(b"archive" in b for b in before.values()), "the runner's store holds an archive")
+        self.set(plan=["failed", "ok"])
+        with mock.patch.object(install, "stop_writers", side_effect=AssertionError("stopped the runner's writers")):
+            with self.assertRaises(Refused):
+                self.install(live=False)
+            with self.assertRaises(Refused):
+                self.health(live=False)
+            self.rollback(live=False)
+        after = {n: open(os.path.join(self.store, n), "rb").read() for n in before}
+        self.assertEqual(after, before, "byte for byte")
+        self.assertIsNone(owner.fenced())
+        self.assertNotIn("down", self.st().get("rollback") or {})
+
     def test_the_tag_counts_on(self):
         subprocess.run(["git", "-C", self.origin, "tag", "ours-3.2.22-1", self.B], check=True)
         self.set(plan=["ok"])
