@@ -869,6 +869,19 @@ def cmd_messages(args):
     print(json.dumps(page_read(max(0, int(args.after or 0))), ensure_ascii=False, separators=(",", ":")))
 
 
+def latest(id, storage=None):
+    """The message that stands for id now: id itself, or the newest that supersedes it, followed to the end (layer 10d:
+    a question carried to another space's Assistant, reconcile.py). Every reader of a question by its natural key
+    (wait-for, its receipts, settle) reads through this, so a carry never reads as gone."""
+    with (storage or DbFile()).reading() as db:
+        seen = [id]
+        q = "select id, envelope from messages where instr(envelope, ?) > 0 order by rowid"
+        while db is not None and (nxt := next((cid for cid, env in db.execute(q, (json.dumps(seen[-1]),))
+                                               if cid not in seen and json.loads(env).get("supersedes") == seen[-1]), None)):
+            seen.append(nxt)
+        return seen[-1]
+
+
 def of_kind(kind, storage=None):
     """[(id, envelope, {recipient: mark state})] of every message of this kind, in recorded order (layer 10d: the
     fan-out send's read of what is still owed, fan_send.open_of)."""

@@ -47,7 +47,7 @@ class AssistantSettings(unittest.TestCase):
             (aset, "STATE", os.path.join(self.dir, ".assistant-settings.json")), (aset, "hc_json", hc_json),
             (aset, "run", run), (aset.reactions, "run", run),
             (aset, "coordinators", lambda: list(self.terminals)),
-            (news, "news_send", lambda addr, text: self.sent.append((addr, text)) or True),
+            (news, "news_send", lambda addr, text, **k: self.sent.append((addr, text)) or True),
         ]:
             p = mock.patch.object(target, name, value)
             p.start()

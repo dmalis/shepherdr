@@ -161,8 +161,27 @@ class SettingNews(unittest.TestCase):
         self.assistant()
         self.aset.session_note("t5")
         self.save(3, 5)
-        with mock.patch.object(self.news, "news_send", lambda addr, text: False):
+        with mock.patch.object(self.news, "news_send", lambda addr, text, **k: False):
             self.aset.settings_pass({}, {})
+        self.assertEqual(outbox.state("setting:sp1:review:5", self.store)["marks"]["assistant:sp1"]["state"], "pending")
+        self.save(3, 5)
+        self.aset.settings_pass({}, {})
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(outbox.state("setting:sp1:review:5", self.store)["marks"]["assistant:sp1"]["state"], "typed")
+
+    def test_a_notice_that_could_not_be_typed_stays_owed_never_in_the_held_queue(self):
+        """The review's third blocker: a shell in front and the Assistant's restart failed. Its recorded lines are
+        never handed to the held queue (which can drop them while the record says typed): the record stays owed, and
+        the next pass types it."""
+        from unittest import mock
+        self.save(2, 4)
+        self.assistant()
+        self.aset.session_note("t5")
+        self.save(3, 5)
+        got = []
+        with mock.patch.object(self.news, "news_send", lambda addr, text, **k: got.append(k.get("unheld")) or "held"):
+            self.aset.settings_pass({}, {})
+        self.assertTrue(got and any('name="review"' in x for x in got[0]), "its lines are not the held queue's")
         self.assertEqual(outbox.state("setting:sp1:review:5", self.store)["marks"]["assistant:sp1"]["state"], "pending")
         self.save(3, 5)
         self.aset.settings_pass({}, {})
@@ -175,7 +194,7 @@ class SettingNews(unittest.TestCase):
         self.assistant()
         self.aset.session_note("t5")
         self.save(3, 5)
-        with mock.patch.object(self.news, "news_send", lambda addr, text: False):
+        with mock.patch.object(self.news, "news_send", lambda addr, text, **k: False):
             self.aset.settings_pass({}, {})
         self.save(4, 6)
         self.aset.settings_pass({}, {})

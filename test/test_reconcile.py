@@ -88,9 +88,33 @@ class Moved(st.Base):
         c = self.answer(self.t, labels=st.SHOP)
         self.assertEqual(c["closed"]["by"], "assistant:shop")
 
-    def test_a_wait_cleared_without_an_answer_closes_its_question_as_moved_on(self):
-        self.t.pop("wait")
-        self.t.pop("ask")
+    def test_wait_for_follows_a_carried_question_to_its_answer(self):
+        """The review's first blocker: wait-for, its receipts and its answer's mark read the question by its natural
+        key; a carry must never read as gone."""
+        from shepherdr_task import ask_outbox
+        self.move("cart")
+        reconcile.task("SHOP-7", self.t, storage=self.store)
+        with mock.patch.object(outbox, "DbFile", lambda folder=None: self.store):
+            self.assertEqual(ask_outbox.conversation("SHOP-7", "w1")["state"], "open")
+            self.assertIsNone(ask_outbox.stored("SHOP-7", "w1"), "still open: wait-for keeps waiting")
+            self.answer(self.t, labels=CART)
+            self.assertEqual(ask_outbox.stored("SHOP-7", "w1")["state"], "answered")
+            self.assertEqual(ask_outbox.answer_id("SHOP-7", "w1"), "answer:question:SHOP-7:w1@cart")
+
+    def test_a_wait_that_only_moved_on_keeps_its_question_answerable(self):
+        """The review's second blocker: a wait that moved on may come back under the same id; the sweep leaves its
+        question open, and once it is back the answer goes through."""
+        self.t["wait"]["outcome"] = {"how": "moved-on", "at": 5}
+        self.t["ask"]["outcome"] = {"how": "moved-on", "at": 5}
+        self.assertEqual(self.sweep(), {"carried": 0, "cleared": 0})
+        self.assertEqual(self.conv(OLD)["state"], "open")
+        self.t["wait"].pop("outcome")
+        self.t["ask"].pop("outcome")
+        self.assertEqual(self.answer(self.t)["closed"]["by"], "assistant:shop")
+
+    def test_a_wait_settled_for_good_closes_its_question_as_moved_on(self):
+        from shepherdr_task import overrides
+        overrides.settle_stale(self.t, "w1")   # Shepherdr settles a review wait whose hold is gone
         self.assertEqual(self.sweep(), {"carried": 0, "cleared": 1})
         c = self.conv(OLD)
         self.assertEqual((c["state"], c["closed"]["how"], c["closed"]["by"]), ("withdrawn", "moved-on", "worker:SHOP-7"))

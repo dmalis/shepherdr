@@ -498,9 +498,16 @@ def settings_pass(report, quiet):
                 run(["hc", "label", addr, f"{LABEL}={digest(rs)}"])
                 continue
             text = notice(changed)
-        if not news_send(addr, text):
-            continue  # busy with the person: next time
-        _typed(recorded, report)
+        if not recorded:
+            if not news_send(addr, text):
+                continue  # busy with the person: next time
+        else:
+            # 10d: a recorded line stays owed in Delivery until it really went: never into the held queue (which can
+            # drop it while its record says typed); held or not sent, its record and the label wait for the next pass
+            got = news_send(addr, text, unheld=text.split("\n"))
+            if got not in (True, "restarted"):
+                continue
+            _typed(recorded, report)
         run(["hc", "label", addr, f"{LABEL}={digest(rs)}"])
         on = next(r for r in rs if r["key"] == "reactions")["value"]
         run(["hc", "label", addr, f"{reactions.LABEL}={on}"])

@@ -46,8 +46,8 @@ def answered(ref, ask_id, how, words, by):
     None (switched off, the question not recorded there, or settle disagreed: logged)."""
     if not plugin_on(SWITCH):
         return None
-    from .ask_outbox import message_id
-    mid = message_id(ref, ask_id)
+    from .ask_outbox import live_id
+    mid = live_id(ref, ask_id)
     try:
         if outbox.state(mid) is None:
             return None

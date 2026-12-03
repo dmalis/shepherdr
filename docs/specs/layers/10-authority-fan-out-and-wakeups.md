@@ -356,7 +356,9 @@ below, also on #834). Behind the layer's switch, `settlement` (off): **off, ever
 ### The words
 
 - **Owed:** a recipient whose mark still waits for a try (pending, held or failed). A send types only what a record
-  owes, so a pass that died before typing types it next time and one that typed it never types it again.
+  owes, so a pass that died before typing types it next time, and one whose typed mark was saved never types it
+  again. **Not yet closed:** a pass that dies between the paste and its typed mark types it once more next time (part
+  2: the try's own evidence, Delivery's `unknown` mark).
 - **Carried:** a stored question re-addressed to the Assistant of the space its task moved to, superseding the old one.
 - **Repair:** what the sweep had to fix because an event missed it; counted per module (communication.md, "The safety
   sweep": a count above zero is a missed wake to find).
@@ -383,8 +385,10 @@ below, also on #834). Behind the layer's switch, `settlement` (off): **off, ever
 `assistant_settings.settings_pass`, with `settlement` on and a file that carries its revision: each changed line is
 one `setting` record (`setting:<space>:<key>:<revision>`) to the space's Assistant fan_out finds (concerns:
 assistant, by space id), and only the lines a record owes that Assistant are typed, in today's one notice; each is
-marked typed once it went. So a pass that died after typing and before its label is never typed twice, a busy
-Assistant gets it next time from the same record, and a newer change before the try withdraws the older. What stays
+marked typed once it went. So a pass that lost its label after the mark is never typed twice, a busy Assistant gets
+it next time from the same record, and a newer change before the try withdraws the older. A notice that could not be
+typed (a shell in front, the Assistant's restart failed) never goes to the held queue, which could drop it while its
+record said typed: its record and the label stay as they were, and the next pass tries again. What stays
 as before, said: the whole block to an Assistant started before (no single setting), the `instructions` line
 (Shepherdr's own), an Assistant that started after its record (not in it), a file with no revision yet, and any store
 error (the line goes as today). `changed_by` says `developer` until Settings' change record names who (layer 13).
@@ -397,8 +401,13 @@ error (the line goes as today). `changed_by` says `developer` until Settings' ch
 - **Carried with a move** (10c's follow-up): a question its task brought from another space is re-addressed to the new
   space's Assistant as `question:<task>:<wait>@<space>` (`.2`, `.3` when it comes back), superseding the old, so the
   new Assistant may settle it and the old one is refused (`other-space`); the answer still reaches its asker.
-- **Cleared when its wait is gone** (10c's "Left for 10d"): a stored question whose wait the task no longer holds
-  (`overrides.settle_stale`, an answer from before the switch) is closed as moved on, by its own asker's record.
+- **Cleared when its wait is over for good** (10c's "Left for 10d"): a stored question whose wait the task's record
+  shows answered or settled (`overrides.settle_stale`, an answer from before the switch) is closed as moved on, by its
+  own asker's record. A wait that only moved on may come back under the same id (wait_record's reopen), so its
+  question stays open and answerable.
+- **One lookup through a carry:** `outbox.latest(id)` follows a question's supersedes to the one that stands now;
+  `ask_outbox.live_id` reads through it for wait-for, its receipts, its answer's mark and the settle shadow, so a carried
+  question never reads as gone.
 - **At the event, and by the sweep:** edit `--space` calls `at_move`, and `settlement.answer` reconciles its own key
   (`current`) before it settles, so a missed carry never refuses the right Assistant. The scheduler's round runs
   `sweep_pass` (its pass `reconcile_error`, after the news), at most once per 5 minutes, jittered; each carry or clear
