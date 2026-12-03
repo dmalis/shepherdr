@@ -190,11 +190,11 @@ export class BoxWatch {
           const v = judge(w, { box, state: word.state, dialog, replied: repliedIn(io.items(addr), w) }, now);
           // layer 12c: Delivered in the store only when the log holds these very words, never a longer message that
           // starts with them (lastSaid's match is by the first words)
-          // (12e's final check: an answer to another message that holds its words, "Do not continue" for "continue", is
-          // not its receipt: its log alone is watched on, as its box is past it)
-          if (v === Verdict.TAKEN && !wholeIn(io.items(addr), w)) { Object.assign(w, { logOnly: true, seen: undefined, left: undefined }); continue; }
-          if (v === Verdict.TAKEN) this.onTaken?.(w.cid, addr);
-          if (v === Verdict.TAKEN || v === Verdict.GONE) this.drop(w.cid);
+          // (12e's final check: its own receipt, wherever it is in the log, is taken; an answer to another message that
+          // holds its words, "Do not continue" for "continue", is not: its log alone is watched on, as its box is past it)
+          if (v !== Verdict.GONE && wholeIn(io.items(addr), w)) { this.onTaken?.(w.cid, addr); this.drop(w.cid); continue; }
+          if (v === Verdict.TAKEN) { Object.assign(w, { logOnly: true, seen: undefined, left: undefined }); continue; }
+          if (v === Verdict.GONE) this.drop(w.cid);
           else if (v === Verdict.CLEAR) { w.seen = undefined; w.left = undefined; }
           else if (v === Verdict.SEEN) { w.seen ??= now; this.next.set(addr, Math.min(this.next.get(addr) ?? Infinity, w.seen + STEADY)); }
           else if (v === Verdict.SUBMIT) {
@@ -328,11 +328,11 @@ const said = (v: string) => String(v ?? "").replace(/^\s*<hc\b[^>]*\/>\s*$/gm, "
 const REPLIES: ReadonlySet<string> = new Set(["agent", "tools", "ask", "artifact"]);
 /** how much earlier than the service's clock an agent's log may stamp a message (another machine's clock) */
 const CLOCKS = 60_000;
-/** 12e's final check: an agent on this machine stamps its log by the same clock, so a send watched in its log only (a
- *  restored one, a first message, one past its box) counts only a message from when it went (its log's rounding
- *  aside): an older one of the same words its log showed late (a stale read) is never its receipt. Another
- *  machine's keeps CLOCKS. */
-const SAME_CLOCK = 2_000;
+/** 12e's final check: an agent on this machine stamps its log by the same clock, in milliseconds, after the send went
+ *  (`at` is read before it is typed), so a send watched in its log only (a restored one, a first message, one past its
+ *  box) counts only a message from then on: an older one of the same words its log showed late (a stale read) is
+ *  never its receipt. Another machine's keeps CLOCKS. */
+const SAME_CLOCK = 0;
 /** from when a log's message may be this send's */
 const fromOf = (w: { at: number; addr?: string; logOnly?: boolean }) => w.at - (w.logOnly && w.addr && !w.addr.includes("/") ? SAME_CLOCK : CLOCKS);
 const idOf = (x: any) => String(x?.id ?? `@${x?.at ?? ""}`);
@@ -361,10 +361,16 @@ export function loggedIn(items: any[] | undefined, w: Pick<Watched, "text" | "at
  *  own words), not only its first ones: the receipt Delivery records as taken. (12e: a started agent's first message
  *  is watched with what its start typed, its template's words and the developer's, as its body: exactly that.) */
 export function wholeIn(items: any[] | undefined, w: Pick<Watched, "text" | "body" | "at" | "prior"> & Partial<Pick<Watched, "addr" | "logOnly">>): boolean {
-  const i = lastSaid(items, w.text, fromOf(w));
-  if (i < 0 || (w.prior && idOf(items![i]) === w.prior)) return false;
-  const got = said(items![i].text);
-  return got === said(w.body) || got === said(w.text);
+  // (12e's final check: the newest message of exactly these words, answered after it, however many messages that only
+  // hold its words ("Do not continue") came after it)
+  if (!Array.isArray(items)) return false;
+  const want = [said(w.body), said(w.text)], since = fromOf(w);
+  for (let j = items.length - 1; j >= 0; j--) {
+    const x = items[j];
+    if (x?.kind !== "user" || x.from || (x.at ?? 0) < since || !want.includes(said(x.text))) continue;
+    return !(w.prior && idOf(x) === w.prior) && items.slice(j + 1).some((y) => y && REPLIES.has(y.kind));
+  }
+  return false;
 }
 /** Its agent answered after it: the log has this message (newer than its receipt) and anything of the agent's after
  *  it. Claude Code's log keeps a message it handed back to its box, with nothing after it: that is not taken. Nor is

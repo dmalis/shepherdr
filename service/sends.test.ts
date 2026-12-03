@@ -12,7 +12,7 @@ import { act, firstWhenIdle, forgetFirsts, forgetHeld, MAY_HAVE_GONE } from "./a
 import { forgetAll } from "./send-once.ts";
 import { boxWatch, judge, wholeIn } from "./box-watch.ts";
 import { AgentState } from "../web/shared/protocol-gen.ts";
-import { maybeGoneOf, MAY_HAVE_STARTED, recipientOf, Sends, sends } from "./sends.ts";
+import { HeldCause, maybeGoneOf, MAY_HAVE_STARTED, recipientOf, Sends, sends } from "./sends.ts";
 import { appHome } from "./paths.ts";
 import { spawnSync } from "./spawn.ts";
 
@@ -728,10 +728,36 @@ test("12e final check: a send restored as unknown isn't Delivered by an older me
   copyFileSync(atTyping, HELD());
   const again = space();
   const went = Date.now();
-  // the earlier one, typed 30 s before this went and answered: not this one
-  again.compat.reader = (a: string) => (a === "t1" ? { conv: { items: [{ kind: "user", id: "u0", text: "Fix the login page", at: went - 30_000 }, { kind: "agent", id: "a0", text: "On it", at: went - 29_000 }] } } : null);
+  // the earlier one, typed a second before this went and answered: not this one (review: within any slack)
+  again.compat.reader = (a: string) => (a === "t1" ? { conv: { items: [{ kind: "user", id: "u0", text: "Fix the login page", at: went - 1_000 }, { kind: "agent", id: "a0", text: "On it", at: went - 999 }] } } : null);
   await act(again.hub, { type: "send-state", cid: "fc-5" }, again.compat);
   await boxWatch.pass(true);
   await sends.idle();
   expect(store()).toMatchObject([{ id: "chat:fc-5", state: "unknown" }]);
+});
+
+test("12e final check, review: a record a lost start left Waiting (starting) is never typed by a send to its live Assistant", async () => {
+  const w = space();
+  // (a start under this id ran, its link dropped before its end reached the store)
+  await sends.record("p:sp1", "fc-6", "Fix the login page");
+  await sends.move("fc-6", "held", { cause: HeldCause.STARTING });
+  await expect(send(w, "Fix the login page", "fc-6")).rejects.toThrow(MAY_HAVE_STARTED);
+  expect(w.sent).toEqual([]);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:fc-6", state: "unknown" }]);
+});
+
+test("12e final check, review: its own receipt counts though a message that only holds its words came after it", async () => {
+  const w = space();
+  const items: any[] = [];
+  w.compat.reader = (a: string) => (a === "t1" ? { conv: { items } } : null);
+  await send(w, "continue", "fc-7");
+  await sends.idle();
+  const now = Date.now();
+  // one log update: its own words answered, then another message holding them, answered
+  items.push({ kind: "user", id: "u1", text: "continue", at: now }, { kind: "agent", id: "a1", text: "On it.", at: now + 1 },
+    { kind: "user", id: "u2", text: "Do not continue", at: now + 2 }, { kind: "agent", id: "a2", text: "Stopped.", at: now + 3 });
+  await boxWatch.pass(true);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:fc-7", state: "taken", seen: "delivered" }]);
 });

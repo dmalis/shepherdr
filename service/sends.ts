@@ -103,6 +103,9 @@ export class Sends {
   private queue = new Map<string, Promise<boolean>>();
   /** 12d: the machine whose store keeps each message this run recorded (null: this one) */
   private where = new Map<string, string | null>();
+  /** 12e's final check: the starts this run has under way, by id (starting, an ended Assistant's restart): their own
+   *  Waiting (starting) is no lost start */
+  readonly startingNow = new Set<string>();
   /** 12d: shepherdr-task on another machine (main.ts); null: another machine's chat isn't recorded */
   there: ((machine: string, argv: string[], stdin?: string) => Promise<Out>) | null = null;
   /** what a move changed: the page's read is asked to look now */
@@ -130,7 +133,14 @@ export class Sends {
     // nothing was typed: the page says Not delivered, with Send again (notSent), never Not yet confirmed
     if (r.code !== 0 || !out.ok) throw notSentOf(new Error(out.error || NOT_KEPT));
     this.moved();
-    return out.marks?.[to] ?? { state: "pending" };
+    const kept = out.marks?.[to] ?? { state: "pending" };
+    // (12e's final check: still Waiting (starting) with no start of this run's under way: a start whose end never
+    // reached the store (its link lost, a restart) may have run, so it is never started nor typed again, by any route)
+    if (kept.state === Mark.HELD && kept.cause === HeldCause.STARTING && !this.startingNow.has(cid)) {
+      void this.move(cid, "unknown", { why: MAY_HAVE_STARTED });
+      throw new Error(MAY_HAVE_STARTED);
+    }
+    return kept;
   }
 
   move(cid: string | undefined, how: Move, o: { cause?: HeldCause; why?: string; started?: boolean; at?: string } = {}): Promise<boolean> {
@@ -153,22 +163,18 @@ export class Sends {
     const replay = replayOf(kept);
     if (replay) return replay;
     if (!kept) return go();
-    // (12e's final check: a start under this id began and its end never reached the store (its link lost, a restart):
-    // it may have started, so never a second start; and Waiting (starting) is in the store before anything starts, or
-    // nothing does: a later ask finds every start that may have run)
-    if (kept.state === Mark.HELD && kept.cause === HeldCause.STARTING) {
-      void this.move(cid, "unknown", { why: MAY_HAVE_STARTED });
-      throw new Error(MAY_HAVE_STARTED);
-    }
+    // (12e's final check: Waiting (starting) is in the store before anything starts, or nothing does, so a later ask
+    // finds every start that may have run: record())
     if (!(await this.move(cid, "held", { cause: HeldCause.STARTING }))) throw notSentOf(new Error(NOT_KEPT));
     let answer: T;
+    this.startingNow.add(cid!);
     try { answer = await go(); }
     catch (e) {
       const why = (e as Error)?.message || "Its agent didn't start.";
       // (12e: one that may have started is unknown: a Send again under its id is refused, never a second start)
       void this.move(cid, (e as { maybe?: boolean })?.maybe ? "unknown" : "failed", { why });
       throw e;
-    }
+    } finally { this.startingNow.delete(cid!); }
     if (went(answer)) void this.move(cid, "typed");
     return answer;
   }

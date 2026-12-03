@@ -753,13 +753,15 @@ async function sendToEnded(hub: Hub, b: any, compat: Compat, old: string): Promi
   const replay = replayOf(kept);
   if (replay) return replay;
   if (kept) void sends.move(cid, "held", { cause: HeldCause.STARTING });
+  // (12e's final check: its own Waiting (starting), met again as sendNow records it after the restart, is no lost start)
+  if (kept && cid) sends.startingNow.add(cid);
   try { return await startedAgain(hub, b, compat, old, sp, place, r, { quote, tags, quoteTask }, !!kept, cid); }
   catch (e) {
     // 12e: as sure as its failure says (sends.starting): one that may have started is unknown, never sent again under
     // its id; a refusal (notSent) is Not delivered with Send again; else failed, its error as it was
     if (kept) void sends.move(cid, (e as { maybe?: boolean })?.maybe ? "unknown" : "failed", { why: (e as Error)?.message || "The Assistant didn't start." });
     throw e;
-  }
+  } finally { if (cid) sends.startingNow.delete(cid); }
 }
 async function startedAgain(hub: Hub, b: any, compat: Compat, old: string, sp: any, place: string, r: any, q: { quote: string | null; tags: string; quoteTask: string | null }, recorded: boolean, cid: string | undefined): Promise<unknown> {
   const { quote, tags, quoteTask } = q;
