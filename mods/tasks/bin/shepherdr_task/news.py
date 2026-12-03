@@ -828,7 +828,8 @@ def person_send(address, text):
     f = front(k)
     if f == "shell":
         return NO_AGENT
-    if f == "other" or typing(address, k):
+    from .send_gate import held as gate_holds  # layer 9c: starting or asking, never typed (switch safe-delivery)
+    if f == "other" or typing(address, k) or gate_holds(k):
         hold(address, text)
         return "held"
     if run(["hc", "send", address, text]).returncode != 0:
@@ -836,16 +837,24 @@ def person_send(address, text):
     return "sent"
 
 
+GATED = "gated"   # plain_send's last read: the send gate holds it now (layer 9d); nothing was typed or kept
+
+
 def plain_send(address, text, mark=None, for_task=None):
     """An agent's message (hc send) to `address`, herdr-core's send alone. Never typed into a terminal whose agent isn't
     in front (SHEP-324: not_typed()): then "kept" (dmalis/shepherdr#741: held for its task's next agent, not
-    delivered; truthy, as before) or "restarted:<address>" (an Assistant started with it), else False."""
+    delivered; truthy, as before) or "restarted:<address>" (an Assistant started with it), else False. GATED: its
+    agent, read right before the send, is starting or asking (the send gate, switch safe-delivery): nothing typed, and
+    the caller holds it."""
     k = hc_json("get", address)
     f = front(k)
     if f == "shell":
         return not_typed(address, text, "send", k, mark=mark, for_task=for_task) or False
     if f != "agent":
         return False
+    from .send_gate import held as gate_holds  # layer 9d: the gate on the last read, right before it types
+    if gate_holds(k):
+        return GATED
     from .ask_closed import sent_to
     sent_to(text, address)  # dmalis/shepherdr#653: a notice of Herdr's in it is for this agent, unless it went before
     return run(["hc", "send", address, text]).returncode == 0
@@ -1234,11 +1243,16 @@ def send_or_hold(address, text, how="send", for_task=None, mark=None):
     if f == "shell":
         return NO_AGENT
     from .answer_first import answer_held  # dmalis/shepherdr#580: an answer held for it goes first
-    if f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)) or answer_held(address):
+    from .send_gate import held as gate_holds  # layer 9c: starting or asking, never typed (switch safe-delivery)
+    if (f == "other" or typing(address, k) or codex_busy(k) or (how == "news" and waits_for_news(k)) or answer_held(address)
+            or gate_holds(k)):
         hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}))
         return "held"
     got = (news_send(address, text, check=False, mark=mark, for_task=for_task) if how == "news"
            else plain_send(address, text, mark=mark, for_task=for_task))
+    if got == GATED:   # layer 9d: its word changed between the two reads
+        hold(address, text, how, **({"for_task": for_task} if for_task else {}), **({"mark": mark} if mark else {}))
+        return "held"
     return "held" if got in ("held", "kept") else "sent" if got else None
 
 
@@ -1268,8 +1282,20 @@ def held_pass(report, only=None):
             if only is not None and addr not in only:
                 continue
             # dmalis/shepherdr#580: an answer whose save never came, its notices given back (dmalis/shepherdr#591)
-            items[:] = prune([x for x in items if now() - (x.get("at") or 0) < held_keep_ms(x)], tasks)
             k = hc_json("get", addr) if items else None
+            from . import send_gate
+            if items and k is None and send_gate.on():
+                # layer 9d: a record that couldn't be read says nothing of its agent: what waits stays (its age and
+                # since when kept), never dropped as gone, and is looked at again next pass
+                continue
+            # layer 9c (switch safe-delivery): what waits for an agent that hasn't begun is never dropped by its age (the
+            # overdue row shows it waiting, since when and why), and its keep counts again from the gate's last hold
+            from .send_gate import held as gate_holds
+            if k and gate_holds(k):
+                for x in items:
+                    x["gated"] = now()
+            items[:] = prune([x for x in items if now() - max(x.get("at") or 0, x.get("gated") or 0) < held_keep_ms(x)], tasks)
+            k = k if items else None
             f = front(k)
             if f == "gone":
                 # dmalis/shepherdr#741: a review wake stays too, kept for its task's next agent (take_kept), so its record
@@ -1298,6 +1324,10 @@ def held_pass(report, only=None):
             why = typing(addr, k) if f != "other" else None
             blocked = ("other" if f == "other" else "dialog" if why == "dialog" else "typing" if why
                        else "busy" if codex_busy(k) else "asking" if asking(k) else None)
+            if not blocked:
+                from .send_gate import held as gate_holds  # layer 9c (switch safe-delivery): the word's own hold
+                g = gate_holds(k)
+                blocked = str(g.state) if g else None
             if not blocked and any(is_answer(x) and (held_back(x) or unsaved(x, tasks)) for x in items):
                 # dmalis/shepherdr#580: an answer that waits for the person's go, or for its decision's save, holds all
                 # that follows it
@@ -1328,6 +1358,11 @@ def held_pass(report, only=None):
                 text = "\n\n".join(x["text"] for x in batch)
                 was = list(items)
                 ok = news_send(addr, text, check=False) if how == "news" else plain_send(addr, text)
+                if ok == GATED:
+                    # layer 9d: its word changed since this pass's first read: nothing typed, and the rest wait in place
+                    g = gate_holds(hc_json("get", addr))
+                    saw(addr, k, str(g.state) if g else "starting")
+                    break
                 seen["went"] = True
                 if ok in ("held", "kept"):
                     # dmalis/shepherdr#741: its agent exited between two reads: nothing went. They stay as they were, with
@@ -1344,6 +1379,8 @@ def held_pass(report, only=None):
                     delivered(batch)
                     from .ask_wait import ids_in, note
                     note(ids_in(text), now())  # a typed ask's line held, typed in now: wait-for says delivered
+                    from .ask_outbox import answers_typed
+                    answers_typed(text)  # layer 9d, U2's mark (#861): an answer typed into its worker, tied to its ask
                     items[:] = [x for x in items if x not in batch]
                     report.setdefault("held", []).append({"to": addr, "messages": len(batch)})
             if not items:

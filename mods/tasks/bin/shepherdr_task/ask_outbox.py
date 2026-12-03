@@ -105,12 +105,15 @@ def never_held(batch):
 def _mark(ask_id, state, cause=None, evidence=None):
     """The ask's question recorded (record) and its Assistant's mark moved -> whether the outbox holds it now (False:
     not switched on, no task has it, or the write didn't commit). A move the outbox refuses (it went further already)
-    changes nothing; a write that didn't commit is said."""
+    changes nothing; a write that didn't commit is said. typed: one try kept (outbox.typed)."""
     try:
         rec = record(ask_id)
         if rec is None:
             return False
-        outbox.mark(rec["id"], rec["envelope"]["to"][0], state, cause=cause, evidence=evidence)
+        if state == Mark.TYPED:
+            outbox.typed(rec["id"], rec["envelope"]["to"][0])
+        else:
+            outbox.mark(rec["id"], rec["envelope"]["to"][0], state, cause=cause, evidence=evidence)
         return True
     except outbox.Refused:
         return True
@@ -123,6 +126,66 @@ def _mark(ask_id, state, cause=None, evidence=None):
 def typed(ask_id):
     """Its line went into its Assistant's terminal -> whether the outbox recorded it."""
     return _mark(ask_id, Mark.TYPED)
+
+
+def cited(ref, ask_id):
+    """Its Assistant answered it by the ask's id (`shepherdr-task answer --wait <id>`): evidence 3, cited, that the
+    question reached it, judged by Delivery (outbox.confirm). Switch off, or not recorded: nothing."""
+    _confirm(message_id(ref, ask_id), None)
+
+
+def _confirm(mid, to):
+    """mid's mark for `to` (None: its one recipient) checked against evidence 3, cited; never stops the command. Behind
+    layer 9's switch too (safe-delivery), not only the store's."""
+    from .send_gate import on as safe_delivery
+    if not outbox.on() or not safe_delivery():
+        return
+    try:
+        rec = outbox.state(mid)
+        if rec and rec["marks"]:
+            outbox.confirm(mid, to or next(iter(rec["marks"])), {"log": None, "rested": False, "cited": True})
+    except (outbox.Refused, durable.NotSaved):
+        pass
+
+
+# ---- the answer's mark (layer 9d, U2's delivery mark: #861) ----------------------------------------------------------
+ANSWER_OPEN = re.compile(r'<shepherdr-answer task="([^"]+)" wait="([0-9a-f]{16})"')
+
+
+def answer_id(ref, ask_id):
+    """The answer to the ask's question: settle's closing message (outbox's natural key)."""
+    return f"answer:{message_id(ref, ask_id)}"
+
+
+def answers_typed(text):
+    """The held queue typed text into a worker's terminal: each <shepherdr-answer> in it that the store holds as the
+    answer to its ask (settle wrote it) gets one try on its worker's mark (typed), tied to the ask's id. A store that
+    can't record it, or no such answer: nothing, and the send stands. Behind safe-delivery too."""
+    from .send_gate import on as safe_delivery
+    if not outbox.on() or not safe_delivery():
+        return
+    for ref, ask_id in dict.fromkeys(ANSWER_OPEN.findall(str(text or ""))):
+        try:
+            if outbox.state(answer_id(ref, ask_id)):
+                outbox.typed(answer_id(ref, ask_id), f"worker:{ref}")
+        except (outbox.Refused, durable.NotSaved):
+            pass
+
+
+def answer_reached(ref, ask_id):
+    """Its worker's wait-for returned the answer: evidence 3, cited (it used the ask's id and got the answer)."""
+    _confirm(answer_id(ref, ask_id), f"worker:{ref}")
+
+
+def answer_typed_at(ref, ask_id):
+    """When the answer first went into its worker's terminal by its mark (typed, or taken after a try), else None."""
+    try:
+        rec = outbox.state(answer_id(ref, ask_id))
+    except Exception:  # noqa: BLE001 - a read never stops wait-for
+        return None
+    m = (rec or {}).get("marks", {}).get(f"worker:{ref}")
+    tries = ((m or {}).get("evidence") or {}).get("tries") or []
+    return tries[0].get("at") if tries else None
 
 
 def starting(ask_id, to=None, space=None):

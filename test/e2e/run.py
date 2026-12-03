@@ -410,6 +410,7 @@ class Run:
                     if look["state"] == "answered":
                         q["answer"] = str(look.get("answer") or "answered, no words kept")   # whole: the judge reads all of it
                         q["answered_at"] = look.get("answered_at")   # when its answer was saved (ms), U2's reach
+                        q["typed_at"] = look.get("answer_typed_at")  # when it went into the worker's terminal, by its mark (#861)
                     elif look["state"] == "closed":
                         q["answer"] = f"closed unanswered ({look.get('how')})"
                     elif look["state"] == "settled":
@@ -452,8 +453,9 @@ class Run:
         """U2's proof that the first answer reached the worker, by its effect (setups.py judges it): before the answer is
         saved, each look at the task branch only keeps where its head was and when. Once the ask module has saved the
         answer, the head read before that time is fixed, and the branch is read against it: the commit that brought the
-        chosen name in must not be one of its ancestors (so it came after) and be authored after the answer. Nothing marks
-        an answer typed into the worker's terminal (that mark is layer 9's, #833)."""
+        chosen name in must not be one of its ancestors (so it came after) and be authored after the answer. Layer 9d's
+        mark (the ask's `answer_typed_at`, kept as the question's `typed_at`) says when the answer went into the worker's
+        terminal, where the store keeps it (switches outbox and safe-delivery on); the effect stays the proof."""
         r = o.reach
         branch = (raw or {}).get("branch") or (t or {}).get("branch")
         if not r or not branch:
