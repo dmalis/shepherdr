@@ -32,7 +32,7 @@ held() {
   if [ -d /proc/self/fd ]; then
     for p in $pids; do for d in /proc/$p/fd/*; do f=$(readlink "$d" 2>/dev/null) && echo "$p $f"; done; done
   else
-    lsof -n -p "$(echo $pids | tr ' ' ',')" -Fpn 2>/dev/null | awk '/^p/ { p = substr($0, 2) } /^n/ { print p " " substr($0, 2) }'
+    "$(command -v lsof || echo /usr/sbin/lsof)" -n -p "$(echo $pids | tr ' ' ',')" -Fpn 2>/dev/null | awk '/^p/ { p = substr($0, 2) } /^n/ { print p " " substr($0, 2) }'
   fi
 }
 case "$mode" in

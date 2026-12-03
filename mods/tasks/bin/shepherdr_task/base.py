@@ -395,6 +395,10 @@ def run(args, cwd=None, check=False, env=None, stdin=None, new_session=False, ti
     return r
 
 
+# lsof's path, or None. macOS keeps it in /usr/sbin, which herdr-core's PATH can lack (#948): the one way to name it here.
+lsof_path = lambda: __import__("shutil").which("lsof") or __import__("shutil").which("/usr/sbin/lsof")
+
+
 # git never asks anyone for a password (#1260): a fetch or push to an HTTPS remote with no
 # credential helper fails at once instead of waiting for a username nobody will type, which held
 # every shepherdr-task call for that folder.

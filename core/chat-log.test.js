@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOG, Conversation, records, sendsOf } from "./chat-log.js";
@@ -17,6 +17,15 @@ async function read(lines, kind = "claude") {
   return c;
 }
 const said = (c) => c.items.filter((x) => x.kind === "agent").map((x) => x.text);
+const codex172 = readFileSync(new URL("./fixtures/codex-0.172.jsonl", import.meta.url), "utf8");
+
+test("Codex 0.172 shows the reply and suggestions once", async () => {
+  const c = await read(codex172.trim().split("\n").map((line) => JSON.parse(line)), "codex");
+  expect(c.items.map(({ kind, text, suggests }) => [kind, text, suggests])).toEqual([
+    ["user", "Hello!", undefined],
+    ["agent", "Hi! What can I help with?", ["Show me the changes"]],
+  ]);
+});
 
 test("Codex's queued questions open independently and close by native answer or turn end", async () => {
   const event = (payload) => ({ timestamp: "2026-11-27T09:42:42Z", type: "event_msg", payload });
@@ -369,7 +378,7 @@ test("odd characters and quotes in a suggestion come through as written; a repea
 // GitHub #1201: a Codex process holds its approval reviewer's ("guardian") and its spawned helpers' rollouts open
 // beside its own; the chat must show its own, whichever the process opened first.
 import { FIND } from "./chat-log.js";
-import { mkdirSync, chmodSync } from "node:fs";
+import { mkdirSync, chmodSync, symlinkSync } from "node:fs";
 const meta = (id, source) => JSON.stringify({ timestamp: "2026-11-21T10:00:00.000Z", type: "session_meta",
   payload: { id, timestamp: "2026-11-21T10:00:00.000Z", cwd: "/w", originator: "codex-tui", source } }) + "\n";
 function rollouts() {
@@ -408,6 +417,37 @@ test("FIND: the same through lsof, as on macOS (#1201)", async () => {
   chmodSync(join(bin, "lsof"), 0o755);
   expect(await find(999999, `${bin}:${process.env.PATH}`, "bash")).toBe(r.own);
   rmSync(r.dir, { recursive: true });
+});
+
+// GitHub #948: herdr-core's PATH can lack /usr/sbin. A PATH with no lsof on it, and a stand-in in /usr/sbin/lsof's
+// place that really runs.
+test("FIND: lsof is found with none on PATH, where macOS keeps it (#948)", async () => {
+  const r = rollouts();
+  const bin = join(r.dir, "bin");
+  mkdirSync(bin);
+  for (const tool of ["env", "bash", "cat", "awk", "sort", "ps", "sed", "grep", "head"]) symlinkSync(Bun.which(tool), join(bin, tool));
+  const sbin = join(r.dir, "sbin-lsof");
+  writeFileSync(sbin, `#!/bin/sh\nprintf 'p999999\\nf3\\nn${r.guardian}\\nf4\\nn${r.own}\\n'\n`);
+  chmodSync(sbin, 0o755);
+  const script = FIND.replaceAll("/usr/sbin/lsof", sbin);
+  const p = Bun.spawn(["env", "-i", `PATH=${bin}`, "bash", "-c", script, "chat", "codex", "999999"], { stdout: "pipe", stderr: "ignore" });
+  expect((await new Response(p.stdout).text()).trim()).toBe(r.own);
+  rmSync(r.dir, { recursive: true });
+});
+
+test.skipIf(process.platform !== "darwin")("FIND: macOS finds a live Codex rollout without sbin on PATH", async () => {
+  const r = rollouts();
+  writeFileSync(r.own, codex172);
+  const code = "import sys,time\nf=open(sys.argv[1])\nprint(1,flush=True)\ntime.sleep(30)";
+  const p = Bun.spawn(["python3", "-c", code, r.own], { stdout: "pipe" });
+  try {
+    await p.stdout.getReader().read();
+    expect(await find(p.pid, "/usr/bin:/bin")).toBe(realpathSync(r.own));
+  } finally {
+    p.kill();
+    await p.exited;
+    rmSync(r.dir, { recursive: true });
+  }
 });
 
 // GitHub #1120: a Claude Code run with its own CLAUDE_CONFIG_DIR (a profile, a dev container's /app/claude) keeps its

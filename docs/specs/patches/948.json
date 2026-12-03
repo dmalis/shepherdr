@@ -1,0 +1,21 @@
+{
+  "issue": 948,
+  "name": "Codex replies show in chats on a Mac whatever herdr-core's PATH is",
+  "files": [
+    "core/chat-log.js",
+    "core/bg-jobs.js",
+    "core/fixtures/codex-0.172.jsonl",
+    "mods/tasks/bin/shepherdr_task/base.py",
+    "mods/tasks/bin/shepherdr_task/sessions.py",
+    "mods/tasks/bin/shepherdr_task/github.py",
+    "mods/tasks/bin/shepherdr_task/leftovers.py",
+    "docs/agents-and-terms.md"
+  ],
+  "tests": [
+    "core/chat-log.test.js",
+    "core/bg-jobs.test.js",
+    "test/test_lsof.py",
+    "test/test_task_start_gate.py",
+    "test/test_repo.py"
+  ]
+}
