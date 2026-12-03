@@ -301,5 +301,54 @@ class AssistantSets(unittest.TestCase):
         self.assertIsNone(self.overrides.with_assistant_note({}, None))
 
 
+    # ---- the review round's blockers, each as found ----------------------------------------------------------------
+
+    def test_a_move_that_fails_later_still_checked_at_the_destination(self):
+        """Found: the destination's list was saved with the Assistant's values before the edit failed, unchecked."""
+        other = self.other_folder()
+        said = self.run_text(self.commands.cmd_add, title="Labels", here=True, space="sp1", set=["review=off", "proof=off"])
+        ref = said.split("for commands only: ")[1].split(")")[0]
+        self.write_settings(repos={other: {"tasks": {"decides": "person"}}})
+        self.who, self.terminal = DEVELOPER, False
+        with self.assertRaises(self.Fail):
+            self.run_text(self.commands.cmd_edit, id=ref, set=["proof=maybe"], why=None, move_to=other)
+        with self.store_mod.Store(self.store_mod.locate(other), write=False) as s:
+            t = json.loads(json.dumps(s.data["tasks"][-1]))
+        self.assertFalse({"review", "proof"} & set(t.get("set") or {}), "back to the destination's settings")
+
+    def test_a_tasks_own_who_decides_never_stands_for_its_folders(self):
+        """Found: a task's own decides=assistant let its Assistant set Review where the folder keeps it the developer's."""
+        self.write_settings(decides="person")
+        self.edit(set={"decides": "assistant"}, overrides={"decides": {"by": "person", "how": "direct", "at": 1}})
+        self.assertIn("Who decides is the developer", self.asked(set=["review=off"]))
+
+    def test_a_schedules_run_keeps_its_assistants_values_as_its_assistants(self):
+        """Found: a run wraps the Assistant's attribution under its schedule, so a move and the hand-in missed it."""
+        other = self.other_folder()
+        a = {"title": "Nightly notes", "space": "sp1", "set_by": {"review": {"by": "assistant", "how": "own", "at": 1}}}
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            t = s.find(self.ref)
+            t.update(state="todo", set={"review": "off"})
+            self.overrides.from_schedule(t, a)
+            s.dirty = True
+        t = self.stored()
+        self.assertEqual(self.overrides.with_assistant_note(t, None), "- Set by the Assistant: Review off")
+        self.write_settings(repos={other: {"tasks": {"decides": "person"}}})
+        self.who, self.terminal = DEVELOPER, False
+        said = self.run_text(self.commands.cmd_edit, id=self.ref, set=None, why=None, move_to=other)
+        self.assertIn("Review is back to its settings here", said)
+
+    def test_a_workers_own_details_line_is_never_taken(self):
+        """Found: ready dropped a worker's own "- Set by the Assistant: …" line, the switch off too."""
+        mine = "- Checked it\n- Set by the Assistant: deployment target"
+        self.assertEqual(self.overrides.with_assistant_note({}, mine), mine, "nothing of its own: as written")
+        t = {"set": {"review": "off"}, "overrides": {"review": {"by": "assistant", "how": "own"}}}
+        got = self.overrides.with_assistant_note(t, mine)
+        self.assertEqual(got, mine + "\n- Set by the Assistant: Review off")
+        self.assertEqual(self.overrides.with_assistant_note(t, got), got, "its own line swapped, the worker's kept")
+        t["set"], t["overrides"] = {}, {}
+        self.assertEqual(self.overrides.with_assistant_note(t, got), mine, "only its own line goes")
+
+
 if __name__ == "__main__":
     unittest.main()

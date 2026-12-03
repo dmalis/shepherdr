@@ -16,12 +16,16 @@ export function extraRoundsOf(v: unknown): number | null {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= MAX ? v : 0
 }
 
-export const FIELDS = ['review', 'review_rounds', 'final_check', 'merge', 'decides'] as const
+// layer 10b part 2 (#920): Proof too, guarded with the settlement switch on (a worker's Proof change is a card)
+export const FIELDS = ['review', 'review_rounds', 'final_check', 'merge', 'decides', 'proof'] as const
 export type Field = typeof FIELDS[number]
-export const NAMES: Record<Field, string> = { review: 'Review', review_rounds: 'Review rounds', final_check: 'Final check', merge: 'Merge', decides: 'Who decides' }
+export const NAMES: Record<Field, string> = { review: 'Review', review_rounds: 'Review rounds', final_check: 'Final check', merge: 'Merge', decides: 'Who decides', proof: 'Proof' }
 
 const obj = (x: unknown): Record<string, any> => (x && typeof x === 'object' && !Array.isArray(x) ? x as Record<string, any> : {})
 const short = (v: unknown, n = 80) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined)
+
+/** layer 10b part 2 (#920): the record of a value the task's own Assistant set itself (shepherdr-task overrides.OWN) */
+const OWN = { by: 'assistant', how: 'own' } as const
 
 /** dmalis/shepherdr#882: who may set a Merge that asks more of the developer without their yes, in the app's words */
 const STRICTER_BY: Record<string, string> = { assistant: 'Shepherdr', agent: 'its task agent' }
@@ -39,8 +43,10 @@ export function overrideFacts(task: unknown): Pick<TaskSettingFacts, 'roundGrant
     const r = obj(obj(t.overrides)[f])
     // dmalis/shepherdr#882: an agent's change that asks more of the developer applies without their yes: kept as whose
     const stricter = r.how === 'stricter' && !!STRICTER_BY[String(r.by)]
-    if (r.by !== 'person' && r.by !== 'triage' && r.by !== 'schedule' && !stricter) continue
-    own[f] = { by: r.by, ...(r.how === 'direct' || r.how === 'confirmed' || stricter ? { how: r.how } : {}),
+    // layer 10b part 2 (#920): the task's own Assistant set it itself (shepherdr-task overrides.own)
+    const mine = r.by === OWN.by && r.how === OWN.how
+    if (r.by !== 'person' && r.by !== 'triage' && r.by !== 'schedule' && !stricter && !mine) continue
+    own[f] = { by: r.by, ...(r.how === 'direct' || r.how === 'confirmed' || stricter || mine ? { how: r.how } : {}),
       // who asked for the change the person said yes to: Shepherdr, or a task's agent (never its words)
       ...(r.how === 'confirmed' ? { asked: r.asked_by === 'the Assistant' ? 'shepherdr' as const : 'agent' as const } : {}),
       // the person's own words, when they set it by answering (answer --final-check): theirs to see, never an agent's
@@ -75,6 +81,7 @@ export function whoSet(f: TaskSettingFacts, field: Field): string | undefined {
   if (r.by === 'triage') return `Set by Triage: ${r.rule ?? 'its rule'}`
   if (r.by === 'schedule') return `From its schedule${r.title ? ` ${r.title}` : ''}`
   if (r.how === 'stricter') return `Set by ${STRICTER_BY[r.by] ?? 'its task agent'}: it asks more of you`
+  if (r.how === 'own') return 'Set by Shepherdr'
   if (r.how !== 'confirmed') return r.said ? `Set by you: “${r.said}”` : 'Set by you'
   return `Set by you, on its card, when ${r.asked === 'shepherdr' ? 'Shepherdr' : 'its task agent'} asked`
 }

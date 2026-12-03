@@ -137,6 +137,18 @@ test("#617: What applies here: who added a task's rounds and who set its own val
   for (const b of BUILT_IN.filter((x) => x.issue === 617)) expect(b.words).not.toContain("Assistant");
 });
 
+test("layer 10b part 2 (#920): a worker's Proof request reaches the developer's card, and the Assistant's own value says so", () => {
+  const l = (project: object) => ({ everywhere: {}, legacy: {}, project });
+  const f = taskFacts({ set: { proof: "on", review: "off" },
+    overrides: { proof: { by: "assistant", how: "own" }, review: { by: "assistant", how: "own" } },
+    override_asks: [{ id: "abcdef123456", field: "proof", value: "off", by: "its worker", at: 5 }] });
+  expect(f.overrideAsks!.map((r) => askWords(r))).toEqual(["Proof to Off"]);
+  expect(whoSet({ repo: "", ...f }, "proof")).toBe("Set by Shepherdr");
+  const rows = byId(taskApplies(repoApplies(l({})), { repo: "/r/shop", ...f }, { status: "work" }));
+  expect(rows.proof.note).toContain("Set by Shepherdr");
+  expect(rows.review.note).toContain("Set by Shepherdr");
+});
+
 test("#882: a Merge card says the Settings row's own words, and who asked more of the developer", () => {
   const ask = (value: string) => ({ id: "abcdef123456", field: "merge" as const, value, by: "its worker", at: 5 });
   expect(askWords(ask("decides"))).toBe("Merge to Your Assistant decides");

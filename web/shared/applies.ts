@@ -422,7 +422,7 @@ export function taskApplies(project: AppliesRow[], f: TaskSettingFacts, t: Pick<
         : { value: 'The folder’s current branch', from: 'default', when: 'worktree' })
   }
   // dmalis/shepherdr#617: who set its own Review, Review rounds, Final check, Merge and Who decides
-  const field: Partial<Record<AppliesRow['id'], Field>> = { review: 'review', rounds: 'review_rounds', final_check: 'final_check', merge: 'merge', decides: 'decides' }
+  const field: Partial<Record<AppliesRow['id'], Field>> = { review: 'review', rounds: 'review_rounds', final_check: 'final_check', merge: 'merge', decides: 'decides', proof: 'proof' }
   for (const r of out) {
     const k = field[r.id]
     const who = k && r.from === 'task' ? whoSet(f, k) ?? (k === 'review' ? whoSet(f, 'review_rounds') : undefined) : undefined

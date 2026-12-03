@@ -534,6 +534,10 @@ def move_into(t, loc, old_ref, old_prefix):
         if ext:
             n["after_ext"] = ext
         n["moved_from"] = old_ref
+        from . import overrides   # 10b part 2: its Assistant's values checked again here, before this list is saved
+        put_back = overrides.after_move(d, n)
+        if put_back:
+            n["moved_put_back"] = put_back
         if n.get("queue") and not n["queue"].get("custom"):
             n["queue"].pop("argv", None)  # its agent as that folder's settings say
         d.dirty = True
@@ -576,7 +580,8 @@ def cmd_edit(args):
         set_opts(t, args, s)
         overrides.after_set(was, t, args, auth, s)
         # 10b part 2: what its Assistant set, checked again at the project or folder it moved to
-        put_back = overrides.after_move(s, t) if moved or getattr(args, "space", None) is not None else ""
+        put_back = (t.pop("moved_put_back", "") + overrides.after_move(s, t)
+                    if moved or getattr(args, "space", None) is not None else "")
         if args.prompt is not None or args.prompt_file:
             brief_rounds.apply(t, t.get("prompt"))  # dmalis/shepherdr#215: its new brief's rounds
         if [t.get(k) for k in ("agent", "model", "effort", "flags", "speed", "perm", "compact")] != pick:

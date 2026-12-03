@@ -262,7 +262,8 @@ def set_facts(s, t, t2, args=None, space=None):
     base = copy.deepcopy(t or {})
     if space:
         base["space"] = space
-    return {"decides": decides(s, base, fresh=True)[0],
+    folder = {"space": base.get("space")}   # Who decides in its folder's settings: never the task's own value
+    return {"decides": decides(s, folder, fresh=True)[0],
             "ready": bool(base.get("ready_at") or base.get("auto_merge") or base.get("state") in handed_in()),
             "moves": moves(t, args), "hold": developers_hold(base), "more_rounds": more_rounds(s, base, t2)}
 
@@ -635,7 +636,7 @@ def assistant_set(t):
     """[(field, value)] the task's own Assistant set for it itself (authority.may_set's ASSISTANT), as it holds now."""
     sets, own_ = t.get("set") or {}, t.get("overrides") or {}
     return [(f, sets[f]) for f in GUARDED_ON if f in sets and isinstance(own_.get(f), dict)
-            and is_own(own_[f])]
+            and (is_own(own_[f]) or (own_[f].get("by") == "schedule" and is_own(own_[f].get("then"))))]
 
 
 def assistant_words(t, short=False):
@@ -679,14 +680,15 @@ def after_move(s, t):
 def with_assistant_note(t, text):
     """ready's details with one line listing what the task's own Assistant set (VISION promise 4): swapped for this
     hand-in's, none when it set nothing."""
-    head = "- Set by the Assistant: "
-    keep = [x for x in str(text or "").split("\n") if not x.startswith(head)]
-    text = "\n".join(keep).rstrip()
-    said = assistant_words(t)
+    was, said = t.get("assistant_note"), assistant_words(t, short=True)
+    if not (was or said):
+        return text   # nothing of its own here: the details exactly as written
+    body = "\n".join(x for x in str(text or "").split("\n") if x != was).rstrip()   # only its own line goes
     if not said:
-        return text or None
-    line = head + assistant_words(t, short=True)
-    return f"{text}\n{line}" if text else line
+        t.pop("assistant_note", None)
+        return body or None
+    line = t["assistant_note"] = "- Set by the Assistant: " + said
+    return f"{body}\n{line}" if body else line
 
 
 # ---- an extra round ---------------------------------------------------------------------------------------------
