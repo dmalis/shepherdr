@@ -383,6 +383,13 @@ reader is as before** (`needs-readers.test.ts`, "switched off").
   talk comes after, and with the Assistant stopped, until their record goes (`needs-readers.test.ts`).
 - **The guard** (`test_repo.NeedsReadersGuard`): the readers above never call `attentionOf`, `yours` or
   `projectAttention`, nor read `.attention.actions`: whose an action is comes only through the door.
+- **Every switch in one list** (the developer's ask, 2026-12-03): each switch read from `plugins_on` is declared in
+  `PLUGINS`, the list the service (`pluginOn`, a Settings toggle) and the page (`off`) both read; `task-archive` and
+  `task-owner` as `hidden` (not listed in Settings › Plugins, turned on by their switch-on step). Found doing it: a
+  Settings toggle of any plugin dropped from `plugins_on` every id `PLUGINS` didn't declare, so it switched those layers
+  off unseen (`task-archive`, `task-owner`, and `settlement` before this part). No page reader of `off` acted on a switch
+  that was really off: the page reads it only for its web plugins, all declared. The guard: `test_repo.LayerSwitches`,
+  with a test that a missing switch is seen.
 - **From the review round (its blocker):** part 1's `settlement.need_of` read a landing decision request (its `review:
   landing` mark, landing.ask_fields) as a review decision, so with Who decides at the developer `may_settle` refused its
   own Assistant while the readers showed it as the Assistant's. A landing request is a wait, as part 1's note says

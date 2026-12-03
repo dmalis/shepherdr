@@ -39,6 +39,8 @@ the rest. [`web/plugins.json`](../web/plugins.json) is the list, in order.
 | settlement | yes, off until switched on | Settlement (core rebuild layer 10, [docs/specs/layers/10-authority-fan-out-and-wakeups.md](specs/layers/10-authority-fan-out-and-wakeups.md)): the authority keys saved through one boundary with their copy in the message store; every answer settled by whoever Needs' rule (`may_settle`) lets settle it at that moment; and Needs you's tray, the glance feed, the phone's alerts, voice and Radar list only what Needs gives the developer (`web/shared/needs.ts` `attentionNow`) | Settings save, answers go and Needs you lists as before |
 | diff | yes, off until switched on | Diff viewer: the Changes pane beside Tasks and Artifacts. What a task changed against its base, or what isn't committed in a space's folder, file by file; read only. A Ready card's files open there | No Changes button, pane or menu row |
 
+The core rebuild's layer switches `task-archive` and `task-owner` (layers 5 and 5b) are declared there too, marked `hidden`: Settings › Plugins doesn't list them and their switch-on step turns them on (`everywhere.plugins_on`). Every switch read from `plugins_on` is declared in `PLUGINS` (`test/test_repo.py` `LayerSwitches`), so the snapshot's `off` names it while it is off, and a toggle of another plugin keeps it in `plugins_on`.
+
 Settings › Plugins has the switches. They are kept as `everywhere.plugins_off` in `~/.config/shepherdr/settings.json`
 (`service/next.ts` `PLUGINS`). A plugin marked `offByDefault` there stays off until switched on, kept as
 `everywhere.plugins_on`. An open page starts again when a switch flips.

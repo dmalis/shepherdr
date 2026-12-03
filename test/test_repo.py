@@ -2836,6 +2836,72 @@ class NeedsReadersGuard(unittest.TestCase):
             self.assertNotRegex(door, self.BYPASS)
 
 
+class LayerSwitches(unittest.TestCase):
+    """Every switch read from Everywhere's plugins_on/plugins_off is declared in one list, service/next.ts PLUGINS,
+    which the service (pluginOn, a Settings toggle) and the page (the snapshot's `off`) both read. One read elsewhere
+    and missing there is on in the page's eyes while it is off, and a toggle of another plugin drops it from plugins_on
+    (found in 10c part 2: settlement, task-archive, task-owner)."""
+
+    READERS = r"(?:plugin_on|plugin_opted_in|plugin_off|addon_off|pluginOn)"
+    # a switch's id handed to a reader by its literal or by a module constant, or a constant a direct reader of
+    # plugins_on names (authority.py's SWITCH, settings-safe.ts's BOUNDARY)
+    CONSTANT = r"[A-Z][A-Z_]*"
+
+    @staticmethod
+    def declared():
+        with open(J("service/next.ts"), encoding="utf-8") as f:
+            text = f.read()
+        block = text[text.index("export const PLUGINS"):]
+        block = block[:block.index("\n];")]
+        return set(re.findall(r'\{\s*id:\s*"([a-z][a-z0-9-]*)"', block))
+
+    @classmethod
+    def named(cls, text):
+        """The switch ids this file reads -> (ids, constants it names but never sets to a literal)."""
+        if not re.search(r"plugins_on|plugins_off|" + cls.READERS + r"\(", text):
+            return set(), set()
+        names = set(re.findall(cls.READERS + r"""\(\s*["']([a-z][a-z0-9-]*)["']""", text))
+        consts = set(re.findall(cls.READERS + r"\(\s*(" + cls.CONSTANT + r")\b", text))
+        if "plugins_on" in text:
+            consts |= set(re.findall(r"\b((?:[A-Z_]*_)?SWITCH|BOUNDARY)\s*(?::\s*\w+\s*)?=\s*[\"']", text))
+        unresolved = set()
+        for c in consts:
+            m = re.search(r"^(?:export\s+)?(?:const\s+)?" + c + r"(?:\s*,\s*\w+)*\s*(?::\s*\w+\s*)?=\s*[\"']([a-z][a-z0-9_-]*)[\"']", text, re.M)
+            if m:
+                names.add(m.group(1))
+            else:
+                unresolved.add(c)
+        return names, unresolved
+
+    def test_every_switch_read_is_declared_in_plugins(self):
+        declared, files = self.declared(), ClosedSets.code_files()
+        # base.py's aliases (an older name read as its plugin's: "browser" is Screens)
+        alias = dict(re.findall(r'"([a-z-]+)":\s*"([a-z-]+)"', re.search(r"_PLUGIN_OF\s*=\s*\{[^}]*\}",
+                                files["mods/tasks/bin/shepherdr_task/base.py"]).group(0)))
+        self.assertTrue(set(alias.values()) <= declared, alias)
+        missing, unresolved = [], []
+        for rel, text in sorted(files.items()):
+            if rel == "service/next.ts":
+                continue
+            names, consts = self.named(text)
+            missing += [f"{rel}: {n}" for n in sorted({alias.get(x, x) for x in names} - declared)]
+            unresolved += [f"{rel}: {c}" for c in sorted(consts)]
+        self.assertEqual(missing, [], "a switch read from plugins_on is declared in service/next.ts PLUGINS (hidden: true "
+                                      "for one Settings › Plugins doesn't list)")
+        self.assertEqual(unresolved, [], "a switch handed to a plugin reader by a constant set in the same file")
+        self.assertGreaterEqual(declared, {"settlement", "task-archive", "task-owner", "outbox", "safe-delivery"})
+
+    def test_the_guard_sees_a_switch_missing_from_the_list(self):
+        declared = self.declared()
+        for text, want in (('SWITCH = "brand-new"\ndef on():\n    return plugin_opted_in(SWITCH)\n', "brand-new"),
+                           ('export const BOUNDARY = "brand-new";\nconst on = (e) => e.plugins_on.includes(BOUNDARY);\n', "brand-new"),
+                           ('if (pluginOn("brand-new")) start();\n', "brand-new"),
+                           ('PLUGIN, KEY = "brand-new", "k"\nplugin_off(PLUGIN)\n', "brand-new")):
+            names, _ = self.named(text)
+            self.assertIn(want, names - declared, text)
+        self.assertEqual(self.named('x = plugin_on(NAME)\n')[1], {"NAME"})
+
+
 class OwnerGuard(unittest.TestCase):
     """Layer 5b (docs/specs/layers/5b-the-owner.md): the owner's API has one server, one client and one start rule.
     Only owner.py serves a Unix socket or reads a peer's credentials, names the owner's socket or the rollback's mark,
