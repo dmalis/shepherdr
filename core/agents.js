@@ -285,11 +285,6 @@ export function menuFor(agent, dflt, current = null) {
   return { name: NAMES.codex, perms: PERMS.codex, models: all };
 }
 
-// The levels a model typed by id gets: its agent's usual ones.
-export function typedModel(agent, id) {
-  return { id, name: agent === "claude" ? modelName(id) : id, efforts: agent === "claude" ? CLAUDE_EFFORTS : ["low", "medium", "high", "xhigh"], defaultEffort: null, fast: false, typed: true };
-}
-
 // The person's picks in the model menus (the window's and the web's alike), in PICKS_FILE under the
 // home of the machine the menu runs on: { pinned: ["codex:gpt-6-sol"], recent: [...] }, recent newest first.
 export const PICKS_FILE = ".herdr/model-picks.json";
@@ -308,64 +303,6 @@ export function withRecent(picks, key) {
 // The star: pinned to the top of its agent's list, or not any more.
 export function withPin(picks, key) {
   return { ...picks, pinned: picks.pinned.includes(key) ? picks.pinned.filter((k) => k !== key) : [...picks.pinned, key] };
-}
-
-// Every word typed is in the model's name or id somewhere, any case ("op 1m" finds Opus 5.5 · 1M).
-export function modelMatches(m, q) {
-  const hay = `${m.name ?? ""} ${m.id}`.toLowerCase().replace(/[^a-z0-9.\[\] ]+/g, " ");
-  return String(q ?? "").toLowerCase().split(/[^a-z0-9.\[\]]+/).filter(Boolean).every((w) => hay.includes(w));
-}
-
-// The model list as the picker shows it: sections of rows, at most CAP rows each (`more` counts the rest).
-// Nothing typed: the agent shown (`agent`), its pinned models, then its recent ones, then all the rest in the
-// CLI's order. Typed: every agent's matches, an agent to a section (its pinned and recent first), and, for one
-// word no model of an agent has as its id, a row per such agent to start it on that id (`typed`).
-// Each row: { agent, ...model, pinned }; a section: { key, title, agent, rows, more }.
-export const CAP = 200;
-export function modelSections(menus, agent, picks, q) {
-  picks = picks ?? { pinned: [], recent: [] };
-  const query = String(q ?? "").trim();
-  const order = (k, models) => {
-    const rank = (m) => {
-      const key = pickKey(k, m.id), p = picks.pinned.indexOf(key), r = picks.recent.indexOf(key);
-      return p >= 0 ? p : r >= 0 ? 1000 + r : 2000;
-    };
-    return models.map((m, i) => ({ m, i, r: rank(m) })).sort((a, b) => a.r - b.r || a.i - b.i)
-      .map(({ m }) => ({ agent: k, ...m, pinned: picks.pinned.includes(pickKey(k, m.id)) }));
-  };
-  // a pinned or recent model typed by id (no CLI lists it) stays on offer
-  const saved = (k) => {
-    const models = menus?.[k]?.models ?? [], known = new Set(models.map((m) => m.id));
-    const ids = [...new Set([...picks.pinned, ...picks.recent].filter((x) => x.startsWith(`${k}:`)).map((x) => x.slice(k.length + 1)))];
-    return [...models, ...ids.filter((id) => !known.has(id)).map((id) => ({ ...typedModel(k, id), typed: false }))];
-  };
-  const capped = (key, title, k, rows) => ({ key, title, agent: k, rows: rows.slice(0, CAP), more: Math.max(0, rows.length - CAP) });
-  if (!query) {
-    const rows = order(agent, saved(agent));
-    const pinned = rows.filter((r) => r.pinned);
-    const recent = rows.filter((r) => !r.pinned && picks.recent.includes(pickKey(agent, r.id)));
-    const rest = rows.filter((r) => !r.pinned && !picks.recent.includes(pickKey(agent, r.id)));
-    return [
-      ...(pinned.length ? [capped("pinned", "Pinned", agent, pinned)] : []),
-      ...(recent.length ? [capped("recent", "Recent", agent, recent)] : []),
-      ...(rest.length ? [capped("all", pinned.length || recent.length ? "All models" : "Models", agent, rest)] : []),
-    ];
-  }
-  const out = [];
-  // the agent shown first, then the others in their usual order
-  for (const k of [agent, ...Object.keys(menus ?? {}).filter((x) => x !== agent)]) {
-    const m = menus?.[k];
-    if (!m) continue;
-    const rows = order(k, saved(k).filter((x) => modelMatches(x, query)));
-    if (rows.length) out.push(capped(k, m.name, k, rows));
-  }
-  // one word that could be an id, and no model has it: start any agent on it as typed
-  if (/^[\w.\[\]-]{2,60}$/.test(query)) {
-    const rows = [agent, ...Object.keys(menus ?? {}).filter((x) => x !== agent)]
-      .filter((k) => menus?.[k] && !saved(k).some((m) => m.id === query)).map((k) => ({ agent: k, ...typedModel(k, query), pinned: false }));
-    if (rows.length) out.push({ key: "typed", title: "Use the id typed", agent, rows, more: 0 });
-  }
-  return out;
 }
 
 // The picker row that is what runs now (`c` from current()), or the model as it is.
@@ -525,52 +462,6 @@ export function sessionOf(kind, path) {
   const m = kind === "claude" ? /([0-9a-f-]{36})\.jsonl$/.exec(path ?? "") : /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/.exec(path ?? "");
   return m ? m[1] : null;
 }
-
-// The same conversation again, after its agent ended (an Assistant's /exit, GitHub #1039): its own flags, model, effort
-// and speed, resuming `session`.
-export function resumeArgv(kind, argv, session) {
-  const out = stripSession(kind, argv)?.out ?? [kind];
-  return kind === "claude" ? [...out, "--resume", session] : [out[0], "resume", ...out.slice(1), session];
-}
-
-// A copy of the conversation in a new tab beside this one, through the CLI's own fork.
-export function forkArgv(kind, argv, session) {
-  argv = argv ?? [];
-  // The same model, effort and speed as the original.
-  const same = kind === "claude"
-    ? [...["--model", "--effort", "--settings"].flatMap((f) => { const v = flag(argv, f); return v ? [f, v] : []; }),
-      ...compactArgs("claude", flag(argv, "--autocompact"))]
-    : (() => {
-      const m = flag(argv, "-m", "--model"), o = overrides(argv);
-      return [...(m ? ["-m", m] : []), "--no-daemon",
-        ...["model_reasoning_effort", "service_tier"].flatMap((k) => (o[k] ? ["-c", `${k}="${o[k]}"`] : [])),
-        ...compactArgs("codex", argvCompact(argv))];
-    })();
-  const flags = [...kept(kind, argv), ...same];
-  return kind === "claude" ? ["claude", ...flags, "--resume", session, "--fork-session"] : ["codex", "fork", ...flags, session];
-}
-
-// #1050: a fork of a task's conversation while the task's agent runs works in the same folder, so two agents would
-// edit one worktree. The task's live agent (a terminal record from `all`, reviewers and helpers aside) when `t` is a
-// task's terminal, else null: the fork then asks first (FORK_LIVE).
-const AGENT_APPS = new Set(["claude-code", "claude", "codex"]);
-// a foreground program's own name, Nix's ".claude-wrapped" as "claude" (#1410; core/send.js progName)
-const progName = (name) => String(name ?? "").split("/").pop().replace(/^\.(.+)-wrapped$/, "$1");
-export function liveTaskAgent(t, all) {
-  const task = t?.labels?.["shepherdr.task"];
-  if (!task) return null;
-  return [...(all ?? [])].find((k) => k?.state === "live" && k.labels?.["shepherdr.task"] === task
-    && !["reviewer", "helper"].includes(k.labels?.["shepherdr.role"])
-    // an agent runs there (a record that doesn't say what runs counts: better to ask once too often)
-    && (AGENT_APPS.has(k.status?.app) || AGENT_APPS.has(progName(k.foreground?.name)) || (!k.status?.app && !k.foreground))) ?? null;
-}
-// The ask, in the window's confirm and the web's alike: keep the live agent (Cancel) or fork anyway.
-export const FORK_LIVE = {
-  title: "This task's agent is still running",
-  detail: "A fork starts a second agent in the task's folder, and both would edit the same files. Keep working with the live one, or fork anyway.",
-  verb: "Fork anyway",
-  cancel: "Keep the live one",
-};
 
 // The arguments an agent's terminal runs with (SHEP-298): its CLI's own while it runs, else the ones its resume label
 // kept (shepherdr.resume argv: an Assistant started from a template runs under `sh -c "… exec claude --model …"`, so the

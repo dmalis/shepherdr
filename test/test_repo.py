@@ -2855,7 +2855,6 @@ class SendGateGuard(unittest.TestCase):
     }
     LEFT = {
         "core/send.js": 2,                                   # the typing itself (sendTyped): its callers ask the gate
-        "core/person.js": 1,                                 # the window's person send: the person's own words, typed as they asked
         "mods/tasks/bin/shepherdr_task/herdr_core_port.py": 1,  # the port's send: the harness adapter's type-in (6c) moves it
         "mods/tasks/bin/shepherdr_task/machines.py": 1,      # another machine's send: refuses a starting, asking or working agent itself
         "service/main.ts": 2,                                # the jobs' and the engine's sends through the service: 9d

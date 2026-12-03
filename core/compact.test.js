@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { argvFor, compactArgs, compactDefault, compactName, compactOf, compactRecommended, compactSizes, current, extraFlags, forkArgv, menuFor, resumeArgv, windowOf } from "./agents.js";
+import { argvFor, compactArgs, compactDefault, compactName, compactOf, compactRecommended, compactSizes, current, extraFlags, menuFor, windowOf } from "./agents.js";
 
 // fork #219: Compact at, said with each CLI's documented per-run switch: Claude Code's --autocompact <tokens>, Codex's
 // -c model_auto_compact_token_limit=<n>. Nothing writes an agent's own settings file or types /compact.
@@ -79,8 +79,6 @@ test("a size in the person's own flags is said once: replaced by a pick's, kept 
   const again = argvFor({ agent: "codex", model: "gpt-6.2-sol", compact: 300000 }, { agent: "codex", argv: ["codex", "-c", "model_auto_compact_token_limit=200000"] }).argv;
   expect(again.filter((a) => a.includes("model_auto_compact_token_limit")).length).toBe(1);
   expect(again).toContain("model_auto_compact_token_limit=300000");
-  // a fork keeps the person's own form once, and a size once
-  expect(forkArgv("claude", ["claude", "--autocompact=auto"], "s1").filter((a) => a.startsWith("--autocompact"))).toEqual(["--autocompact=auto"]);
 });
 
 test("an agent switch carries the size in the new CLI's words", () => {
@@ -88,14 +86,4 @@ test("an agent switch carries the size in the new CLI's words", () => {
   const x = argvFor({ agent: "codex", compact: 300000 }, { agent: "claude", argv: c }).argv;
   expect(x).toContain("model_auto_compact_token_limit=300000");
   expect(x).not.toContain("--autocompact");
-});
-
-test("a resume and a fork keep it", () => {
-  const c = ["claude", "--model", "opus", "--autocompact", "300000"];
-  expect(resumeArgv("claude", c, "s1")).toEqual(["claude", "--model", "opus", "--autocompact", "300000", "--resume", "s1"]);
-  expect(forkArgv("claude", c, "s1")).toEqual(["claude", "--model", "opus", "--autocompact", "300000", "--resume", "s1", "--fork-session"]);
-  const x = ["codex", "--no-daemon", "-m", "gpt-6.2-sol", "-c", "model_auto_compact_token_limit=300000"];
-  expect(resumeArgv("codex", x, "s1")).toContain("model_auto_compact_token_limit=300000");
-  const f = forkArgv("codex", x, "s1");
-  expect(f.filter((a) => a === "model_auto_compact_token_limit=300000").length).toBe(1);
 });

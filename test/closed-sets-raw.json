@@ -58,9 +58,6 @@
  "core/menus.js": {
   "taskMenu: status !== \"done\"": 1
  },
- "core/person.js": {
-  "sendAsPerson: f === \"other\"": 1
- },
  "core/screens.js": {
   "ScreenWatch.open: c?.state === \"open\"": 1,
   "ScreenWatch.tick: last?.state === \"open\"": 2,
