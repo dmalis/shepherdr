@@ -573,8 +573,12 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
 
 /* ---------- the picker's lists ---------- */
 
+export const BYPASS_ABOUT = "Never asks; its questions still come as cards. Claude Code's own check before a risky delete stays " +
+  "unless CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 is set where Shepherdr starts its agents.";
 const PERM_ABOUT: Record<string, Record<string, string>> = {
-  claude: { manual: "Asks before edits and commands", default: "Asks before edits and commands", acceptEdits: "Edits files without asking", plan: "Plans first and changes nothing", auto: "Decides by itself what is safe to run", bypassPermissions: "Never asks" },
+  claude: { manual: "Asks before edits and commands", default: "Asks before edits and commands", acceptEdits: "Edits files without asking", plan: "Plans first and changes nothing", auto: "Decides by itself what is safe to run",
+    // dmalis/shepherdr#847: what it means now that it starts without Shepherdr's permission hook (launch.py ask_hooks)
+    bypassPermissions: BYPASS_ABOUT },
   codex: { "read-only": "Reads, and asks before anything else", auto: "Can edit the workspace. Uses Shepherdr’s setting to ask when it needs more access.", approve: "Its own review allows safe steps, asks you about risky ones", full: "Runs outside the sandbox without asking. Matches danger-full-access with approvals off." },
 };
 const PERM_LABEL: Record<string, string> = { manual: "Default", bypassPermissions: "Bypass" };

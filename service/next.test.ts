@@ -80,6 +80,17 @@ test("the picker's lists come from each agent's own menus; an agent Shepherdr ca
   expect(c.agents[1]).toMatchObject({ id: "pi", installed: false, why: "No chat yet" });
 });
 
+test("Claude's Full access row says what it means now: no prompts, questions as cards, Claude Code's own delete check", async () => {
+  // dmalis/shepherdr#847: it starts without Shepherdr's permission hook, so the developer's variable takes effect
+  const { menuFor } = await import("../core/agents.js") as any;
+  const perms = typeof menuFor === "function" ? menuFor("claude")?.perms : null;
+  const c = catalogOf("mini", [{ kind: "claude", name: "Claude Code", models: [], perms: perms ?? [{ id: "bypassPermissions", label: "Full access" }] }], { claude: true });
+  const about = c.agents[0]!.perms.find((p) => p.id === "bypassPermissions")!.about;
+  expect(about).toContain("questions still come as cards");
+  expect(about).toContain("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1");
+  expect(about).not.toBe("Never asks");
+});
+
 test("two home spaces on this computer: Everything is always the same one, and neither is listed (SHEP-296)", async () => {
   const { enrich } = await import("./next.ts");
   const { HOME } = await import("./paths.ts");

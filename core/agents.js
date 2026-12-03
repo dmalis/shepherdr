@@ -98,12 +98,9 @@ export function compactArgs(agent, v) {
 // Permission modes as each CLI has them (Claude: --permission-mode, or
 // --dangerously-skip-permissions for full access; Codex: its sandbox and approvals, and Approve for me: its own
 // automatic review answers what it would ask, #1464).
-export const FULL_ACCESS_ABOUT = "Runs without asking you; its questions still come as cards. Claude Code's own check on risky " +
-  "deletes stays unless CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1 is set where Shepherdr starts.";
 const PERMS = {
   claude: [{ id: "manual", label: "Ask" }, { id: "auto", label: "Auto" }, { id: "acceptEdits", label: "Accept edits" },
-    // dmalis/shepherdr#847: what Full access now means, on its row (launch.py ask_hooks)
-    { id: "plan", label: "Plan" }, { id: "bypassPermissions", label: "Full access", about: FULL_ACCESS_ABOUT }],
+    { id: "plan", label: "Plan" }, { id: "bypassPermissions", label: "Full access" }],
   codex: [{ id: "read-only", label: "Read only" }, { id: "auto", label: "Auto" },
     { id: "approve", label: "Approve for me" }, { id: "full", label: "Full access" }],
 };

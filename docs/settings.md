@@ -54,10 +54,10 @@ app. The warnings line says each of them too.
 
 ## Permissions
 
-Permissions in the picker lists the agent's own modes. Claude Code: Ask, Auto, Accept edits, Plan, Full access. Codex:
+Permissions in the picker lists the agent's own modes. Claude Code: Default, Auto, Accept edits, Plan, Bypass. Codex:
 Read only, Auto, Approve for me, Full access.
 
-Claude Code's Full access (dmalis/shepherdr#847) starts it with `--dangerously-skip-permissions` and without
+Claude Code's Bypass, Full access in Settings › Agents (dmalis/shepherdr#847), starts it with `--dangerously-skip-permissions` and without
 Shepherdr's permission hook: while any PermissionRequest hook is set, Claude Code ignores
 `CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS=1`, its own documented off switch for the prompt it still shows in
 bypass mode before a removal it can't rule out ([permission modes](https://code.claude.com/docs/en/permission-modes)).

@@ -179,13 +179,15 @@ def ask_hooks(hooks, argv, own):
     """A Claude launch's --settings hooks with Shepherdr's question hook as its mode wants it (#847, above): in Full access
     only a PreToolUse hook on its question tool; else `own`, the PermissionRequest entry it asks through (a worker's
     _allow, an Assistant's ASK_WAIT_COMMAND), added unless it has one (_waited gives it its day). Hooks of anyone else's
-    are kept as they are."""
+    are kept as they are. Full access's runs own's command too: a worker's _allow finds the card's hook where the
+    machine has it (ask_hook: a machine that only runs tasks keeps a synced copy, never Shepherdr's install)."""
     hooks = dict(hooks) if isinstance(hooks, dict) else {}
     pre = [e for e in hooks.get("PreToolUse") or [] if not _ours(e)] if isinstance(hooks.get("PreToolUse"), list) else []
     asks = _waited(hooks.get("PermissionRequest"))
     if full_access(argv):
         asks = [e for e in asks if not _ours(e)]
-        pre.append({"matcher": QUESTION_TOOL, "hooks": [{"type": "command", "command": ASK_WAIT_COMMAND, "timeout": CLAUDE_ASK_TIMEOUT}]})
+        cmd = own["hooks"][0]["command"] if own else ASK_WAIT_COMMAND
+        pre.append({"matcher": QUESTION_TOOL, "hooks": [{"type": "command", "command": cmd, "timeout": CLAUDE_ASK_TIMEOUT}]})
     elif own and not any(_ours(e) for e in asks):
         asks.append(own)
     for event, entries in (("PermissionRequest", asks), ("PreToolUse", pre)):

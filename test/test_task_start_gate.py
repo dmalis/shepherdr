@@ -2937,3 +2937,48 @@ class FullAccessAsksOnlyItsQuestions(unittest.TestCase):
         self.assertIn("CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS", names)
         self.assertIn("CLAUDE_CODE_USE_BEDROCK", names)
         self.assertFalse({"CLAUDECODE", "CLAUDE_CODE_CHILD_SESSION"} & names)
+
+    def test_a_full_access_workers_question_reaches_its_card_where_only_tasks_run(self):
+        # the review of #847: a machine that only runs tasks has no Shepherdr install, only the hook a sync left in
+        # ~/.local/share/shepherdr-tools/ask; the Full access worker's own question hook (its _allow) finds that one
+        import shutil
+        import time
+        from shepherdr_task import launch, settings
+        home = tempfile.mkdtemp()
+        ask = os.path.join(home, ".local", "share", "shepherdr-tools", "ask")
+        os.makedirs(ask)
+        for name in ("ask-hook.sh", "ask-end.py"):
+            shutil.copy(os.path.join(ROOT, "hooks", name), ask)
+        fake = os.path.join(home, "bin")
+        os.makedirs(fake)
+        with open(os.path.join(fake, "hc"), "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = get ] || exit 1\necho \'{"state": "live", "status": "working", "argv": ["claude"]}\'\n')
+        os.chmod(os.path.join(fake, "hc"), 0o755)
+        app = os.path.join(home, "app")
+        argv = launch.own_argv(settings.argv_for({"agent": "claude", "perm": "bypassPermissions"}))
+        [entry] = self.hooks(argv)["PreToolUse"]
+        self.assertEqual(entry["matcher"], "AskUserQuestion")
+        env = {"HOME": home, "PATH": f"{fake}:{os.environ['PATH']}", "SHEPHERDR_SHARE": os.path.join(home, "none"),
+               "HC_TERMINAL_ID": "t9", "HERDR_APP_HOME": app}
+        question = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "cwd": home, "transcript_path": "",
+                    "tool_input": {"questions": [{"question": "Which one?", "header": "Pick", "multiSelect": False,
+                                                  "options": [{"label": "A", "description": "a"}, {"label": "B", "description": "b"}]}]}}
+        p = subprocess.Popen(["sh", "-c", entry["hooks"][0]["command"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, env=env)
+        p.stdin.write(json.dumps(question).encode())
+        p.stdin.close()
+        req, end = os.path.join(app, "data", "chat-asks", "req"), time.time() + 15
+        while time.time() < end and not (os.path.isdir(req) and os.listdir(req)):
+            time.sleep(0.05)
+        waiting = [n for n in os.listdir(req) if n.endswith(".json")] if os.path.isdir(req) else []
+        self.assertEqual(len(waiting), 1, "the question waits on its card (and so under Needs you)")
+        picked = {**question["tool_input"], "answers": {"Which one?": "B"}}
+        with open(os.path.join(app, "data", "chat-asks", "ans", waiting[0]), "w") as f:
+            json.dump({"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+                                              "decision": {"behavior": "allow", "updatedInput": picked}}}, f)
+        p.wait(timeout=15)
+        with p.stdout, p.stderr:
+            out, err = p.stdout.read(), p.stderr.read()
+        self.assertEqual(p.returncode, 0, err)
+        self.assertEqual(json.loads(out), {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+                                                                  "updatedInput": picked}})
