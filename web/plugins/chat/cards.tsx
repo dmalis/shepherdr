@@ -45,12 +45,6 @@ export function Code({ text }: { text: string }) {
 
 const answer = (chat: string, q: Question, body: Record<string, unknown>) => attempt({ type: 'answer', chat, question: q.id, ...body })
 
-/** where a card's task runs, when the link to that machine is down: no buttons, it waits until the link is back */
-function downLine(snap: Snapshot | null, place: string | undefined) {
-  const m = snap && place ? placeDown(snap, place) : undefined
-  return m ? <DoneRow icon="warn">Can't reach {m.name}: this waits until the link is back</DoneRow> : null
-}
-
 /** #600 (layer 11c): a trust, permission or sign-in prompt's recommendation, a quiet line of words: never an answer */
 export function Advice({ q }: { q: Question }) {
   const words = promptAdvice(q)

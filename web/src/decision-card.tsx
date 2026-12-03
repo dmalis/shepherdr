@@ -13,7 +13,7 @@
 // under the rows, role alert, every row pressable again); answered and withdrawn (DecisionDone); read only, with why
 // (last known while Shepherdr can't be reached, a machine out of reach): what it asked, each choice and what it does,
 // and nothing to press. No motion of its own beyond a press: a card or a row comes and goes at once.
-import { useId, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { agoShort, agoWords } from '@shared/view.ts'
 import type { IconName } from './icons.ts'
 import { press, waiting } from './pending.ts'
@@ -33,7 +33,8 @@ export const KIND_MARK: Record<DecisionKind, { n: IconName; c: string }> = {
   proposal: { n: 'ask', c: 'c-ask' },
   prompt: { n: 'term', c: 'c-ask' },
   command: { n: 'prompt', c: 'c-ask' },
-  'hand-in': { n: 'ready', c: 'c-ready' },
+  // a hand-in waits for you as any decision does: its mark the ask's, never Ready's green check, which reads as done
+  'hand-in': { n: 'ask', c: 'c-ask' },
 }
 
 /** the words of the field that opens your own answer */
@@ -131,11 +132,16 @@ export function Since({ at }: { at: number }) {
   )
 }
 
+/** the card focus was last in: once it settles to its line, that line takes the focus its pressed row had, rather
+ *  than drop it to the page (WCAG 2.4.3) */
+let focusedCard: string | null = null
+
 export function DecisionCard(p: DecisionProps) {
   const id = useId()
   const tid = `${id}q`, wid = `${id}w`
   const mark = KIND_MARK[p.kind]
   const ro = !!p.readOnly
+  const optErr = !ro && !!p.acts?.now?.error && !!p.options?.some((o) => o.id === p.acts!.now!.which)
   const busy = waiting(p.acts?.now)
   const kicker = !p.flat && (p.who || p.since || p.step)
   return (
@@ -147,6 +153,7 @@ export function DecisionCard(p: DecisionProps) {
       aria-labelledby={p.flat ? p.flat.labelledBy : p.title ? tid : undefined}
       aria-describedby={p.why ? wid : undefined}
       aria-busy={busy || undefined}
+      onFocus={() => { focusedCard = p.id }}
     >
       {kicker && (
         <p className="dc-k">
@@ -161,6 +168,8 @@ export function DecisionCard(p: DecisionProps) {
       {p.why && <p className="dc-why" id={wid}>{p.why}</p>}
       {p.children}
       {!!p.options?.length && <Options options={p.options} several={!!p.several} acts={p.acts} readOnly={ro || !!p.readChoices} />}
+      {/* a choice's press that failed says so under the choices, where the eye is; an action's under its button */}
+      {optErr && <ActError acts={p.acts!} />}
       {p.own && !ro && (p.own.open ? p.own.box : (
         <button type="button" className="dc-own" disabled={busy} onClick={p.own.onOpen}>
           <I n="pen" />
@@ -169,7 +178,7 @@ export function DecisionCard(p: DecisionProps) {
       ))}
       {p.actions && !ro && <div className="acts">{p.actions}</div>}
       {p.after}
-      {p.acts && !ro && <ActError acts={p.acts} />}
+      {p.acts && !ro && !optErr && <ActError acts={p.acts} />}
     </section>
   )
 }
@@ -192,7 +201,12 @@ export function Options({ options, several, acts, readOnly }: { options: Decisio
     )
   const p = acts?.now
   const anyGoing = waiting(p) || options.some((o) => o.going)
+  // what a pressed row is doing, read out once it shows ("Stop the deploy: Sending…"); the region is there, empty,
+  // before any press, so its words are announced
+  const going = options.find((o) => o.going || (waiting(p) && p!.which === o.id && !!p!.shown))
   return (
+    <>
+    <span className="vh" role="status">{going ? `${going.label}: ${going.busy ?? 'Sending…'}` : ''}</span>
     <div className="dc-opts" role="group" aria-label={several ? 'Pick any' : 'Pick one'} onKeyDown={moveIn}>
       {options.map((o, i) => {
         const mine = waiting(p) && p!.which === o.id
@@ -222,6 +236,7 @@ export function Options({ options, several, acts, readOnly }: { options: Decisio
         )
       })}
     </div>
+    </>
   )
 }
 
@@ -270,8 +285,16 @@ export function DecisionRow({ kind, title, who, since, note, open, toggle, contr
 /** the card once settled, where it stood: a quiet line, its question and what became of it ("You answered: Stripe",
  *  "Withdrawn: answered in its terminal"), as Slack replaces a message's buttons with what was picked */
 export function DecisionDone({ id, title, said, icon = 'check', data }: { id: string; title?: ReactNode; said: ReactNode; icon?: 'check' | 'minus' | 'warn'; data?: Record<`data-${string}`, string> }) {
+  const ref = useRef<HTMLDivElement>(null)
+  // its card had the focus and took it away when it settled: the line holds it, so Tab goes on from here
+  useEffect(() => {
+    const a = document.activeElement
+    if (focusedCard !== id || (a && a !== document.body)) return
+    focusedCard = null
+    ref.current?.focus({ preventScroll: true })
+  }, [id])
   return (
-    <div className={cx('dc-done', icon !== 'check' && 'quiet')} data-card={id} data-done="" {...data}>
+    <div ref={ref} tabIndex={-1} className={cx('dc-done', icon !== 'check' && 'quiet')} data-card={id} data-done="" {...data}>
       <I n={icon} c="s16" />
       <span className="dc-dt">
         {title && <span className="dc-dq">{title}</span>}

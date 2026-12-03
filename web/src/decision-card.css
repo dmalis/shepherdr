@@ -47,9 +47,10 @@ button.dc-opt:disabled>.dc-mk,li.dc-opt>.dc-mk{opacity:.5}
 .dc-ro{display:flex;align-items:flex-start;gap:6px;color:var(--sub);font-size:var(--sec);line-height:var(--secl);overflow-wrap:anywhere}
 .dc-ro>.i{flex:none;width:var(--ic-sm);height:var(--ic-sm);margin-top:2px;color:var(--muted)}
 /* the folded row: its mark, the question cut with …, who asks and since when (under it on a phone), a chevron */
-.dc-row{display:flex;align-items:center;gap:8px;width:100%;min-width:0;min-height:var(--row);padding:4px 8px;border-radius:8px;text-align:start;touch-action:manipulation}
+/* the mark and the chevron sit on the question's first line however many it wraps to, as Linear's inbox rows do */
+.dc-row{display:flex;align-items:start;gap:8px;width:100%;min-width:0;min-height:var(--row);padding:max(4px,(var(--row) - var(--uil)) / 2) 8px;border-radius:8px;text-align:start;touch-action:manipulation}
 @media(hover:hover){.dc-row:hover{background:var(--control)}}
-.dc-row>.i{flex:none}
+.dc-row>.i{flex:none;margin-block:calc((var(--uil) - var(--ic)) / 2)}
 .dc-rt{flex:1;min-width:0;display:flex;align-items:baseline;gap:12px}
 .dc-rq{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .dc-rw{flex:none;max-width:40%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--muted);font-size:var(--sec);line-height:var(--secl)}
@@ -66,3 +67,4 @@ html[data-motion="reduced"] .dc-chev{transition:none}
 .dc-dt{display:flex;flex-wrap:wrap;column-gap:8px;min-width:0}
 .dc-dq{color:var(--sub);overflow-wrap:anywhere}
 .dc-ds{overflow-wrap:anywhere}
+.dc-opts+.acterr{text-align:start}
