@@ -3,9 +3,10 @@
 import type { Chat, Task, TaskBrief } from '@shared/types.ts'
 import { signOf } from './typing.ts'
 
-/** whether its agent has the brief, under it as a sent message's mark */
-export function deliveryWord(state: TaskBrief['state']): string {
-  return state === 'read' ? 'Read' : state === 'sent' ? 'Sent' : 'Not sent yet'
+/** whether its agent has the brief, under it as a sent message's mark. marks (12d, Conversations and marks on): one
+ *  that went in and isn't read yet is Not yet confirmed, VISION's word, never Sent */
+export function deliveryWord(state: TaskBrief['state'], marks = false): string {
+  return state === 'read' ? 'Read' : state === 'sent' ? (marks ? 'Not yet confirmed' : 'Sent') : 'Not sent yet'
 }
 
 /** a brief longer than its few shown lines (six, about 40 characters each on a phone): it starts folded, with Show all.

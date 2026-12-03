@@ -7,23 +7,38 @@
 // bridge, `shepherdr-task chat-mark` (shepherdr_task/page_send.py), never the store's file.
 //
 // Interface:
-//   recipientOf(chat)          the store's address of a chat's agent (web/shared/marks.ts, the page's rule too); null for
-//                              another machine's chat (its store is that machine's: not yet)
-//   sends.record(chat, cid, body)   recorded before it is typed -> whether it was (off, no id, another machine: false);
-//                              a refusal or a store that couldn't keep it throws its words (marked notSent), and
+//   recipientOf(chat)          the store's address of a chat's agent (web/shared/marks.ts, the page's rule too); 12d:
+//                              another machine's chat is kept in that machine's store (machineOf), reached through
+//                              `there` (main.ts: herdr-core's exec, as the read reaches it); with no way there, none
+//   sends.record(chat, cid, body)   recorded before it is typed -> its recipient's mark as the store has it now
+//                              ({state, since}; null: not recorded: off, no id, another machine). The same id again
+//                              is the same message, so its mark says whether a replay may type it (12d: taken never
+//                              is). A refusal or a store that couldn't keep it throws its words (marked notSent), and
 //                              nothing is typed: act answers {ok: false, notSent, error}, which the page shows as Not
 //                              delivered with Send again
-//   sends.move(cid, how, o)    its mark moved, in order per message; never stops or slows the send
+//   sends.move(cid, how, o)    its mark moved, in order per message, in the store it was recorded in (o.at: its agent's
+//                              address, for one this run didn't record: taken up after a restart); never stops or slows
+//                              the send
+//   replayOf(kept, again?)     12d: what a send asked again under its id answers from its record alone: taken or typed
+//                              (it went in), the first's answer, never typed again (again: a Retry of one that stayed
+//                              in its box, whose Enter only goes); unknown, it may have gone in (thrown); else null: go
+//   sends.recording()          whether the store keeps the developer's sends now (the switch)
+//   sends.starting(chat, cid, body, go, went?)   12d: a send that starts its agent first (a new Assistant, an ended
+//                              one, a stopped task's reply): recorded before it starts, held (starting) meanwhile,
+//                              typed once go() said it went in (went(answer), else it stays held: a first message
+//                              that waits for its Assistant moves on its own), failed with go()'s words
 //   sends.idle()               once the moves asked for so far are in the store
 //   causeOf(hold)              the held cause for the send gate's hold
-import { AgentState, HeldCause } from "../web/shared/protocol-gen.ts";
+import { AgentState, HeldCause, Mark } from "../web/shared/protocol-gen.ts";
 import type { Hold } from "./send-gate.ts";
-import { recipientOf } from "../web/shared/marks.ts";
+import { machineOf, recipientOf } from "../web/shared/marks.ts";
 import { LAYER_12, pluginOn } from "./next.ts";
 import { taskCommand } from "./paths.ts";
 import { spawn } from "./spawn.ts";
 
-export type Move = "held" | "typed" | "taken" | "failed";
+export type Move = "held" | "typed" | "taken" | "failed" | "unknown";
+/** a recipient's mark as the store gave it back */
+export type Kept = { state: string; since?: number };
 type Out = { code: number; stdout: string };
 type Run = (args: string[], stdin?: string) => Promise<Out>;
 
@@ -44,36 +59,80 @@ async function shepherdrTask(args: string[], stdin?: string): Promise<Out> {
 }
 
 const NOT_KEPT = "Not sent: Shepherdr couldn't record it. Send it again in a moment.";
+/** layer 9d: what send-state and a Send again say of one the service stopped while typing (#921) */
+export const MAY_HAVE_GONE = "It may have gone in: Shepherdr stopped while typing it. Look in the chat before you send it again as a new message.";
+
+/** 12d: the store is the lasting record of what went (sent.json keeps a send's answer an hour): one its agent took is
+ *  never typed again under its id, and one the service stopped while typing may have gone in (#921), so neither is */
+export function replayOf(kept: Kept | null, again = false): { ok: true; at: number; already: true } | null {
+  if (kept?.state === Mark.TAKEN || (kept?.state === Mark.TYPED && !again)) return { ok: true, at: kept.since ?? Date.now(), already: true };
+  if (kept?.state === Mark.UNKNOWN) throw new Error(MAY_HAVE_GONE);
+  return null;
+}
+
+/** the machine of an agent's address (`<machine>/<terminal>`): null, this one */
+const machineAt = (addr: string | undefined) => (addr?.includes("/") ? addr.split("/")[0]! : null);
 
 export class Sends {
   /** each message's moves, one after another, so the store sees them in the order the send made them */
   private queue = new Map<string, Promise<void>>();
+  /** 12d: the machine whose store keeps each message this run recorded (null: this one) */
+  private where = new Map<string, string | null>();
+  /** 12d: shepherdr-task on another machine (main.ts); null: another machine's chat isn't recorded */
+  there: ((machine: string, argv: string[], stdin?: string) => Promise<Out>) | null = null;
   /** what a move changed: the page's read is asked to look now */
   moved: () => void = () => {};
   constructor(private run: Run = shepherdrTask, private on: () => boolean = () => pluginOn(LAYER_12)) {}
 
-  async record(chat: unknown, cid: string | undefined, body: string): Promise<boolean> {
-    const to = recipientOf(chat);
-    if (!cid || !to || !this.on()) return false;
-    const r = await this.run(["record", cid, "--to", to], body);
-    let out: { ok?: boolean; error?: string } = {};
+  recording(): boolean {
+    return this.on();
+  }
+
+  /** one call of `chat-mark` in the store of `machine` */
+  private call(machine: string | null, args: string[], stdin?: string): Promise<Out> {
+    return machine ? this.there!(machine, ["chat-mark", ...args], stdin) : this.run(args, stdin);
+  }
+
+  async record(chat: unknown, cid: string | undefined, body: string): Promise<Kept | null> {
+    const to = recipientOf(chat), machine = machineOf(chat);
+    if (!cid || !to || !this.on() || (machine && !this.there)) return null;
+    this.where.set(cid, machine);
+    // (bounded: past it, a move finds its store by its agent's address, as after a restart)
+    if (this.where.size > 5000) this.where.delete(this.where.keys().next().value!);
+    const r = await this.call(machine, ["record", cid, "--to", to], body).catch(() => ({ code: 1, stdout: "" }));
+    let out: { ok?: boolean; error?: string; marks?: Record<string, Kept> } = {};
     try { out = JSON.parse(r.stdout || "{}"); } catch {}
     // nothing was typed: the page says Not delivered, with Send again (notSent), never Not yet confirmed
     if (r.code !== 0 || !out.ok) throw Object.assign(new Error(out.error || NOT_KEPT), { notSent: true });
     this.moved();
-    return true;
+    return out.marks?.[to] ?? { state: "pending" };
   }
 
-  move(cid: string | undefined, how: Move, o: { cause?: HeldCause; why?: string; started?: boolean } = {}): Promise<void> {
+  move(cid: string | undefined, how: Move, o: { cause?: HeldCause; why?: string; started?: boolean; at?: string } = {}): Promise<void> {
     if (!cid || !this.on()) return Promise.resolve();
+    const machine = this.where.has(cid) ? this.where.get(cid)! : machineAt(o.at);
+    if (machine && !this.there) return Promise.resolve();
     const args = [how, cid, ...(o.cause ? ["--cause", o.cause] : []), ...(o.why ? ["--why", o.why.slice(0, 500)] : []), ...(o.started ? ["--started"] : [])];
     const next = (this.queue.get(cid) ?? Promise.resolve()).then(async () => {
-      const r = await this.run(args).catch(() => null);
+      const r = await this.call(machine, args).catch(() => null);
       if (r?.code === 0) this.moved();
     });
     this.queue.set(cid, next);
     void next.finally(() => { if (this.queue.get(cid) === next) this.queue.delete(cid); });
     return next;
+  }
+
+  async starting<T>(chat: unknown, cid: string | undefined, body: string, go: () => Promise<T>, went: (answer: T) => boolean = () => true): Promise<T | { ok: true; at: number; already: true }> {
+    const kept = await this.record(chat, cid, body);
+    const replay = replayOf(kept);
+    if (replay) return replay;
+    if (!kept) return go();
+    void this.move(cid, "held", { cause: HeldCause.STARTING });
+    let answer: T;
+    try { answer = await go(); }
+    catch (e) { void this.move(cid, "failed", { why: (e as Error)?.message || "Its agent didn't start." }); throw e; }
+    if (went(answer)) void this.move(cid, "typed");
+    return answer;
   }
 
   /** once every move asked for so far has reached the store (tests, and the page's read after a send) */

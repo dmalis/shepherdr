@@ -82,7 +82,17 @@ test("12c: your own chat messages draw no quiet line of their own, and the space
   expect(text(renderToStaticMarkup(left.node as ReactElement))).toBe('3 older conversations not shown')
   expect(left.at).toBeLessThan(Math.min(...cards.slice(1).map((c) => c.at)))
   expect(leftOutWords(1)).toBe('1 older conversation not shown')
+  // 12d: another space's chat says only its own count
+  expect(conversationCards({ ...snap, conversationsLeftOut: { 'p:mac-mini:garden': 2 } }, thread).map((c) => c.key)).not.toContain('cv:left-out')
   // a task's own chat: only its conversations, and no count of the machine's
   const task = snap.tasks.find((t) => t.id === 'SHOP-21')!
   expect(conversationCards(snap, { ...thread, chat: 'SHOP-21/worker', task }).map((c) => c.key)).toEqual(['cv:q-thumbs'])
+})
+
+test("12d: your message typed long ago and not confirmed says so, with since when and its cause; never Sent nor Not sent", () => {
+  const old = Date.now() - 2 * 60 * 60_000
+  const msg = { id: 'm', who: 'you', text: 'hi', delivery: { to: ['assistant:shop'], marks: { 'assistant:shop': { state: 'typed', seen: 'not-yet-confirmed', since: old } } } } as unknown as Parameters<typeof MessageMarks>[0]['msg']
+  const said = text(renderToStaticMarkup(<MessageMarks msg={msg} />))
+  expect(said).toMatch(/^Not yet confirmed since .+, cause unknown$/)
+  expect(said).not.toMatch(/\bSent\b|Not sent/)
 })

@@ -12,7 +12,7 @@
 import { useSnap, type Thread } from '@client/kernel.ts'
 import { openDialog } from '@client/overlay.tsx'
 import { Btn, cx, I } from '@client/ui.tsx'
-import { lineOf, markWords, recipientWords, SENDING, SENT, tickOf, ticksOf, WAITING, whyWaits, type PageConversation, type Ticks } from '@shared/marks.ts'
+import { lateOf, lineOf, markWords, recipientWords, SENDING, SENT, tickOf, ticksOf, WAITING, whyWaits, type PageConversation, type Ticks } from '@shared/marks.ts'
 import { Position, Seen } from '@shared/protocol-gen.ts'
 import type { Message, Snapshot } from '@shared/types.ts'
 import { mineOf } from './client.tsx'
@@ -45,7 +45,9 @@ const ICON = { [SENDING]: 'clock', [WAITING]: 'clock', [SENT]: 'check', [Seen.DE
 
 /** a message's marks: one button, its icon only (its words are its name); a tap opens each recipient's own */
 export function Marks({ ticks, name, words = false }: { ticks: Ticks; name: (a: string) => string; words?: boolean }) {
-  const said = markWords(ticks)
+  // 12d: an overdue one check says since when and why, still Not yet confirmed
+  const late = lateOf(ticks, Date.now())
+  const said = markWords(ticks) + (late ? ` since ${clock(late.since)}, ${late.why}` : '')
   // 11b: with several recipients, one sentence says which it waits for and why (one recipient: its row says it)
   const why = ticks.each.length > 1 ? whyWaits(ticks, name) : null
   return (

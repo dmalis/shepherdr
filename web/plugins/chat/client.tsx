@@ -69,7 +69,7 @@ import { cardsAfter, cardsFrom, cardsNow, stillLoading, TRIES, wantsEarlier } fr
 import { onPageReturn } from '@client/viewport.ts'
 import { keepAtEnd, movedUp, rowEdges } from './stick.ts'
 import { OFF_PX, asksBelow, isOffEnd, newSince, onAsk, onEnd, questionsBelow, setOffEnd, toAsk, toEnd, useOffEnd } from './newest.ts'
-import { editedDraft, heldOf, isHeld } from './queued.ts'
+import { editedDraft, heldOf, isHeld, queuedWords } from './queued.ts'
 import { AskLine, boxLine, heldLine, startLine } from './asking-box.tsx'
 import { commandMode, commandOf, commandWord, type CommandState } from './command.ts'
 import { toggleSpaceTerm, toggleTaskTerm } from '@plugins/terminal/menu.ts'
@@ -548,6 +548,8 @@ function PasteChips({ pastes, onRemove, onEdit }: { pastes: Paste[]; onRemove: (
 /** A task's brief, the first message of its chat (SHEP-330): from its space's Assistant, the task's title and the prompt
  *  as written, a few lines with Show all when long, its Settings folded away, and under it whether its agent has it. */
 export function BriefMessage({ msg, b, space }: { msg: Message; b: TaskBrief; space?: string }) {
+  // 12d: with Conversations and marks on (the snapshot carries its conversations), never Sent before it is confirmed
+  const marks = !!useSnap()?.conversations
   const [all, setAll] = useState(false)
   const [settings, setSettings] = useState(false)
   const [long, setLong] = useState(() => looksLong(b.text))
@@ -585,7 +587,7 @@ export function BriefMessage({ msg, b, space }: { msg: Message; b: TaskBrief; sp
         )}
       </div>
       {/* SHEP-329's Sent / Read under a sent message */}
-      <div className="seen" role="status">{deliveryWord(b.state)}</div>
+      <div className="seen" role="status">{deliveryWord(b.state, marks)}</div>
     </>
   )
 }
@@ -596,30 +598,38 @@ export function FileRow({ msg, chat, gap }: { msg: Message; chat: Chat; gap: boo
   const { small, full, box } = sourcesOf(chat.key, f)
   // one that can't be read (its machine is away, its log moved on): a plain line that says so, never a broken link; it comes back once it loads (#56)
   const [lost, onLost] = useLost(small)
-  if (lost && isImage(f.name)) return <div className={cx('ref', mine && 'mine')} data-msg={msg.id}><I n="image" c="s16" /><span>{lostLine}</span></div>
+  // 12d: your message's last part is a file: its marks under it, as under words (the plugins' message edge)
+  const edge = mine && registry.messageEdge.map((x, i) => <x.View key={i} msg={msg} chat={chat} />)
+  if (lost && isImage(f.name)) return <><div className={cx('ref', mine && 'mine')} data-msg={msg.id}><I n="image" c="s16" /><span>{lostLine}</span></div>{edge}</>
   // a picture or video shows itself (this screen's own copy while it still goes up); a tap opens the preview
   if (full && (isImage(f.name) || isVideo(f.name)))
     return (
-      <a
-        className={cx('pic', mine && 'mine', gap && 'gap')}
-        href={full}
-        target="_blank"
-        rel="noreferrer"
-        aria-label={f.alt || f.name}
-        data-msg={msg.id}
-        onClick={(e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0 || isVideo(f.name)) return
-          e.preventDefault()
-          openPreview(chat.key, f)
-        }}
-      >
-        {isVideo(f.name) ? <video src={full} controls playsInline preload="metadata" /> : <img src={small} alt={f.alt || f.name} loading="lazy" style={box} onError={onLost} />}
-      </a>
+      <>
+        <a
+          className={cx('pic', mine && 'mine', gap && 'gap')}
+          href={full}
+          target="_blank"
+          rel="noreferrer"
+          aria-label={f.alt || f.name}
+          data-msg={msg.id}
+          onClick={(e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0 || isVideo(f.name)) return
+            e.preventDefault()
+            openPreview(chat.key, f)
+          }}
+        >
+          {isVideo(f.name) ? <video src={full} controls playsInline preload="metadata" /> : <img src={small} alt={f.alt || f.name} loading="lazy" style={box} onError={onLost} />}
+        </a>
+        {edge}
+      </>
     )
   return (
-    <div className={cx('athr', mine && 'mine')} data-msg={msg.id}>
-      <SentThumb chat={chat.key} f={f} />
-    </div>
+    <>
+      <div className={cx('athr', mine && 'mine')} data-msg={msg.id}>
+        <SentThumb chat={chat.key} f={f} />
+      </div>
+      {edge}
+    </>
   )
 }
 
@@ -1039,6 +1049,7 @@ function Held({ thread }: { thread: Thread }) {
   const key = thread.chat
   const chat = useChat(key)
   const outbox = useStore((s) => s.outbox)
+  const conversations = useSnap()?.conversations
   const rows = heldOf(outbox, key, chat)
   if (!rows.length) return null
   // taken back from Shepherdr's line first: one that went in meanwhile stays (it says so)
@@ -1054,7 +1065,7 @@ function Held({ thread }: { thread: Thread }) {
             {/* waiting for its agent's answer (dmalis/shepherdr#59): it can't go before, so no Send now */}
             {/* its agent's own dialog was open when it was to go: not delivered, since when (task "Messages held while a dialog is open") */}
             {/* a new Assistant's first message held until it is ready (layer 7): it goes by itself, so no Send now; past its limit, not delivered yet since when */}
-            <span className="hs">{o.waitsFor === 'answer' ? heldLine(o, chat) : o.waitsFor === 'start' ? startLine(o) : 'Queued'}</span>
+            <span className="hs">{o.waitsFor === 'answer' ? heldLine(o, chat) : o.waitsFor === 'start' ? startLine(o) : queuedWords(o, conversations, key)}</span>
           </span>
           {o.waitsFor !== 'answer' && o.waitsFor !== 'start' && <button type="button" className="fold" onClick={() => void tryAct({ type: 'held-now', cid: o.cid } as never)}>Send now</button>}
           <button type="button" className="fold" onClick={() => take(o, () => { const now = getDraft(key) ?? ''; setDraft(key, editedDraft(o.text, now), { from: 0, to: now.trim() ? 0 : now.length }); focusBox(key) })}>Edit</button>

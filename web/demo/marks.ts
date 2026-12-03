@@ -55,7 +55,7 @@ export function marksConversations(now: number, tasks: Snapshot['tasks']): PageC
   ], null, tasks).map((c) => ({ ...c, space: 'p:mac-mini:shop' }))   // the demo's #shop: the serving machine's own
 }
 
-export const marksDay = (s: Snapshot, now = Date.now()): Snapshot => ({ ...s, conversations: marksConversations(now, s.tasks), conversationsLeftOut: 3 })
+export const marksDay = (s: Snapshot, now = Date.now()): Snapshot => ({ ...s, conversations: marksConversations(now, s.tasks), conversationsLeftOut: { 'p:mac-mini:shop': 3 } })
 
 /** your messages to #shop's Assistant, by the id the page gave each: one it took into its turn (two checks), one typed
  *  and not yet confirmed (one), one held while it works (a clock, why) */

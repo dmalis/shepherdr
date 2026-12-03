@@ -3,13 +3,14 @@
 // hand (hc rm). Now a message to it starts it again on its own conversation (the Stopped card's Restart) and goes to
 // the new one once, however often the page asks; one that can't start again gives way to a fresh Assistant.
 import { afterAll, beforeEach, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agents } from "./agents.ts";
 import { Compat } from "./compat.ts";
 import { act, REVIVE_WAIT } from "./actions.ts";
 import { forgetAll } from "./send-once.ts";
+import { DATA } from "./paths.ts";
 
 REVIVE_WAIT.ms = 3000;
 REVIVE_WAIT.every = 10;
@@ -48,7 +49,11 @@ function world() {
   return { hub, compat, sent, revives: () => revives };
 }
 
-beforeEach(() => forgetAll());
+// each test starts with no send kept: another file's send under the same id (a fresh start's is kept too) is not this one
+beforeEach(() => {
+  rmSync(join(process.env.SHEPHERDR_DATA || DATA, "sent.json"), { force: true });
+  forgetAll();
+});
 
 test("a message to a space whose Assistant was killed starts it again and goes to the new one, once", async () => {
   const { hub, compat, sent, revives } = world();

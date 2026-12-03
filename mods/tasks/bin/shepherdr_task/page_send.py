@@ -9,7 +9,8 @@ Interface:
                                    recipient whose mark failed is pending again, the others are left as they are.
   move(cid, to, how, ...)          its mark moved (to None: its one recipient): held (with its cause), typed (a try, started: herdr-core's answer said
                                    it began a turn), taken (the words were found in the agent's log after the try:
-                                   box-watch's receipt, the bare chat's in-log evidence), failed (with why) -> its record.
+                                   box-watch's receipt, the bare chat's in-log evidence), failed (with why), unknown (with why: the
+                                   service stopped while typing it, 12d) -> its record.
 A move the store refuses (the mark went further already) leaves the record as it is.
 """
 import json
@@ -40,7 +41,7 @@ def record(cid, to, body, storage=None):
 
 
 # the moves the service makes, by the mark each moves to
-MOVES = (Mark.HELD, Mark.TYPED, Mark.TAKEN, Mark.FAILED)
+MOVES = (Mark.HELD, Mark.TYPED, Mark.TAKEN, Mark.FAILED, Mark.UNKNOWN)
 
 
 def move(cid, to, how, *, cause=None, why=None, started=False, storage=None):
@@ -61,8 +62,9 @@ def move(cid, to, how, *, cause=None, why=None, started=False, storage=None):
             seen = {"log": {"session": None, "file": None, "size": 0, "from": 0, "whole": False, "holds": True},
                     "rested": False, "cited": False}
             return outbox.confirm(mid, to, seen, storage=storage)[0]
-        if how == Mark.FAILED:
-            return outbox.mark(mid, to, Mark.FAILED, evidence={"why": why} if why else None, storage=storage)
+        if how in (Mark.FAILED, Mark.UNKNOWN):
+            # unknown (12d, #921): the service stopped while typing it; it may have gone in, and is never typed again
+            return outbox.mark(mid, to, how, evidence={"why": why} if why else None, storage=storage)
     except outbox.Refused as e:
         if e.reason == Refusal.CLOSED:
             return outbox.state(mid, storage)

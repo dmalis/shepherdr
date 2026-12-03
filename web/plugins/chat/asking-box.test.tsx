@@ -81,7 +81,7 @@ test('the box: Send stays, the line describes the words, a held row waiting for 
   expect(src).toContain('const after = past ? null : boxLine(chat, filled)')
   expect(src).toContain('{after && <AskLine id={`ask-${key}`} words={after} />}')
   expect(src).toContain('aria-describedby={after ? `ask-${key}` : undefined}')
-  expect(src).toContain("{o.waitsFor === 'answer' ? heldLine(o, chat) : o.waitsFor === 'start' ? startLine(o) : 'Queued'}")
+  expect(src).toContain("{o.waitsFor === 'answer' ? heldLine(o, chat) : o.waitsFor === 'start' ? startLine(o) : queuedWords(o, conversations, key)}")
   expect(src).toContain("{o.waitsFor !== 'answer' && o.waitsFor !== 'start' && <button")
   expect(src).not.toContain('Answer its question above first')
   const css = readFileSync(new URL('./asking.css', import.meta.url), 'utf8')

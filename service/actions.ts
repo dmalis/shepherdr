@@ -22,7 +22,7 @@ import { iconValue } from "../core/space-icon.js";
 import { withGroupSlots } from "../core/group-slots.js";
 const { READ, assistantOf, withMove, withSection, withoutSection, withSectionName, withIcon, withMachineLook, withOrder, withMachineOrder, DELETED, deletedSection, withRestoredSection } = SP as any;
 import { type Compat } from "./compat.ts";
-import { failedFor, noteFailed, noteWent, once, wentIn } from "./send-once.ts";
+import { failedFor, noteFailed, noteWent, once, release, wentIn } from "./send-once.ts";
 import { execTemplate, ownId, withoutSpace } from "./spaces.ts";
 import * as MA from "../core/machine-add.js";
 import { exec } from "./model.ts";
@@ -34,7 +34,7 @@ import { rowTerminals } from "./alert-rows.ts";
 import { askRecap } from "./recap.ts";
 import { answerAsk } from "./person-asks.ts"; // dmalis/shepherdr#756
 import { tipCopied } from "./trust-tip.ts";
-import { causeOf, HeldCause, sends } from "./sends.ts";
+import { causeOf, HeldCause, MAY_HAVE_GONE, replayOf, sends } from "./sends.ts";
 import { visionPairArgs } from "../web/shared/vision-changes.ts";
 import { cardArgs } from "../web/shared/landing.ts";  // dmalis/shepherdr#882
 import { feedback } from "./feedback.ts";
@@ -86,6 +86,10 @@ const typeIo = (hub: Hub, compat: Compat, a: string, cid?: string) =>
   ({ hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(a) as any)?.status?.state ?? null, card: () => carded(compat, a), asking: () => asking(hub, compat, a) || !!gate(hub, a), boxed: boxedIn(a, cid) });
 /** #965: the screen right before a send types (in its turn) holds another message of the developer's: nothing is typed */
 const boxedIn = (a: string, cid?: string) => (screen: string) => boxWatch.holds(a, screen, cid);
+/** what a page's message types: its reply-to and task lines, its words, then its files' paths (as they are on its
+ *  agent's machine) */
+const bodyOf = (b: any, text: string, files: string[]) =>
+  [messageBody({ text, quote: typeof b.quote === "string" ? b.quote.slice(0, 2000) : null, tags: typeof b.tags === "string" ? b.tags : "", task: typeof b.quoteTask === "string" ? b.quoteTask : null, feedback: b.feedback ?? null }), ...files].filter(Boolean).join("\n\n");
 /** One page's message to its agent, its files' paths after its words. -> { ok, at } once it is in the agent's terminal
  *  (Claude Code's box clear: core/send.js settleBox), or { waiting } held for the agent's turn or for the answer to
  *  its question; else it throws. */
@@ -112,12 +116,18 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
     if (put.code !== 0 || !landed) throw new Error("A file didn't reach that machine.");
     return landed;
   }));
-  const body = [messageBody({ text, quote: typeof b.quote === "string" ? b.quote.slice(0, 2000) : null, tags: typeof b.tags === "string" ? b.tags : "", task: typeof b.quoteTask === "string" ? b.quoteTask : null, feedback: b.feedback ?? null }), ...files].filter(Boolean).join("\n\n");
+  const body = bodyOf(b, text, files);
   // held on purpose (Ctrl+Enter, a long press): it goes once the agent stops working
   const cid = typeof b.cid === "string" ? b.cid.slice(0, 80) : undefined;
   // layer 12c (switch Conversations and marks): recorded in Delivery's store before it is held or typed; a refusal is
   // the send's, and nothing goes (service/sends.ts)
-  await sends.record(b.chat, cid, body);
+  // (its record keeps the message as sent from here, this machine's file paths: the same message whichever machine
+  // its agent is on, so an ended Assistant's record made before its restart is this one, sendToEnded)
+  const kept = await sends.record(b.chat, cid, bodyOf(b, text, sent));
+  // 12d: one that went in is never typed again under its id (a Retry of one stuck in its box presses its Enter only),
+  // nor one that may have gone in (sends.ts replayOf)
+  const replay = replayOf(kept, again);
+  if (replay) return replay;
   // once it goes: the chat knows it again by its words (its id and files), so the page sees it went in
   const note = () => { if (cid) compat.noteSend?.(a, { cid, text, files: sent, at: Date.now() }); };
   // starting: hc said its agent is still starting (dmalis/shepherdr#921): held the same way, tried again by the held
@@ -127,11 +137,13 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // paste; a gated one is kept on disk, as one waiting for an answer is, and restored by a restart)
   const forTurn = (starting = false, gated = false) => {
     void sends.move(cid, "held", { cause: starting ? HeldCause.STARTING : gated ? causeOf(gate(hub, a)) : boxWatch.blocks(a) ? HeldCause.DEVELOPER_TYPING : HeldCause.WORKING });
-    const row: Held = { addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), at: Date.now(), ...(starting ? { starting } : {}), ...(gated || (starting && safeDelivery()) ? { text, files: sent } : {}), ...(gated ? { gated } : {}), ...(again ? { again: true } : {}) };
+    // 12d (#598): with its record in the store, a turn hold is kept on disk as well, so a restart never leaves it held
+    const turn = !!kept && !starting && !gated;
+    const row: Held = { addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), at: Date.now(), ...(starting ? { starting } : {}), ...(gated || turn || (starting && safeDelivery()) ? { text, files: sent } : {}), ...(gated ? { gated } : {}), ...(turn ? { turn } : {}), ...(again ? { again: true } : {}) };
     held.push(row);
     // (layer 9d, safe-delivery on: one held for its start by herdr-core's refusal is kept on disk too, and only one
     // kept is acknowledged as waiting)
-    if (gated || (starting && safeDelivery())) keptOrRefused(row);
+    if (gated || turn || (starting && safeDelivery())) keptOrRefused(row);
     drain();
     return { ok: true, waiting: true, waitsFor: "turn" };
   };
@@ -201,7 +213,8 @@ const said = (v: string) => v.replace(/\s+/g, " ").trim();
 // asks: its agent asks something now (dmalis/shepherdr#59): none goes then, Send now or not, as it would be typed into
 // its question. answer: one sent while it asked: it waits only while that is so, then goes at once (a working agent
 // takes it mid-turn, as any message; an answer that ended its turn gets it as the next message)
-type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean; dialog?: number; again?: boolean; starting?: boolean; gated?: boolean };
+// turn (12d, switch Conversations and marks): held for its agent's turn with its record in the store, kept on disk too
+type Held = { addr: string; kind: string; body: string; hub: Hub; cid?: string; now?: boolean; note?: () => void; asks: () => boolean; card: () => boolean; answer?: boolean; text?: string; files?: string[]; at?: number; atStart?: boolean; dialog?: number; again?: boolean; starting?: boolean; gated?: boolean; turn?: boolean };
 const held: Held[] = [];
 /** agents whose question went at the last look: what waited for its answer may go now (dmalis/shepherdr#59) */
 const cleared = new Set<string>();
@@ -213,8 +226,7 @@ const HELD_FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "held.json");
 const KEEP_HELD = 24 * 60 * 60_000;
 /** layer 9d (safe-delivery on): past this a held message reads stalled, since it was held (service/stalls.ts's held) */
 const HELD_LIMIT_MS = 5 * 60_000;
-/** layer 9d: what send-state and a Send again say of one the service stopped while typing (#921) */
-export const MAY_HAVE_GONE = "It may have gone in: Shepherdr stopped while typing it. Look in the chat before you send it again as a new message.";
+export { MAY_HAVE_GONE };
 // layer 9d (#921, "A restart mid-send replays"), safe-delivery on: a held message leaving the line is kept on disk as
 // going in (`going`) before it is typed, until its answer is noted; a restart that finds one never types it again, and
 // keeps it as may-have-gone-in (`unsure`), refused under its id
@@ -224,23 +236,24 @@ const unsure = new Map<string, Held & { going: number }>();
 // layer 9d (safe-delivery on): one the held line refused for good (its agent ended): failed, and so after a restart too
 // (send-once.ts keeps failures in memory only), never unknown; a day at most
 const refusedRows = new Map<string, Held & { failed: string }>();
-const kept = ({ addr, kind, body, cid, text, files, at, atStart, dialog, again, gated, starting, going: g, failed }: Held & { going?: number; failed?: string }) => ({ addr, kind, body, cid, text, files, at, ...(atStart ? { atStart } : {}), ...(dialog ? { dialog } : {}), ...(again ? { again } : {}), ...(gated ? { gated } : {}), ...(starting ? { starting } : {}), ...(g ? { going: g } : {}), ...(failed ? { failed } : {}) });
+const onDisk = ({ addr, kind, body, cid, text, files, at, atStart, dialog, again, gated, starting, turn, going: g, failed }: Held & { going?: number; failed?: string }) => ({ addr, kind, body, cid, text, files, at, ...(atStart ? { atStart } : {}), ...(dialog ? { dialog } : {}), ...(again ? { again } : {}), ...(gated ? { gated } : {}), ...(starting ? { starting } : {}), ...(turn ? { turn } : {}), ...(g ? { going: g } : {}), ...(failed ? { failed } : {}) });
 function saveHeld() {
   const on = safeDelivery();
   for (const [cid, r] of refusedRows) if (Date.now() - (r.at ?? 0) > KEEP_HELD) refusedRows.delete(cid);
-  const list = held.filter((h) => (h.answer || h.gated || (on && h.starting)) && h.cid).map(kept);
-  list.push(...[...going.values(), ...unsure.values(), ...refusedRows.values()].map(kept));
+  const list = held.filter((h) => (h.answer || h.gated || h.turn || (on && h.starting)) && h.cid).map(onDisk);
+  list.push(...[...going.values(), ...unsure.values(), ...refusedRows.values()].map(onDisk));
   return save("held", "Held messages", HELD_FILE(), JSON.stringify(list), 0o600); // dmalis/shepherdr#599
 }
 /** layer 9d: what a hold that couldn't be kept on disk says (safe-delivery on): never acknowledged as waiting */
 export const NOT_KEPT = "Not saved: Shepherdr couldn't keep it to wait for its agent. Send it again in a moment.";
 /** A new hold, saved; with safe-delivery on, one whose save failed is taken back and refused (a restart would lose it). */
 function keptOrRefused(row: Held) {
-  if (saveHeld() !== "not saved" || !safeDelivery()) return;
+  // (12d: a turn hold kept for its record is refused the same way: its record says failed, never held for ever)
+  if (saveHeld() !== "not saved" || !(safeDelivery() || row.turn)) return;
   const i = held.indexOf(row);
   if (i >= 0) held.splice(i, 1);
   if (row.cid) noteFailed(row.addr, row.cid, NOT_KEPT);
-  void sends.move(row.cid, "failed", { why: NOT_KEPT });
+  void sends.move(row.cid, "failed", { why: NOT_KEPT, at: row.addr });
   throw new Error(NOT_KEPT);
 }
 /** herdr-core's list has been read (the subscription's first snapshot): before it, no terminal is known not to run */
@@ -254,16 +267,19 @@ function restoreHeld(hub: Hub, compat: Compat) {
     if (!existsSync(HELD_FILE())) return;
     for (const h of JSON.parse(readFileSync(HELD_FILE(), "utf8")) as (Held & { going?: number })[]) {
       // layer 9d (on): a hold of any age comes back (stalled, since it was held); off: a day at most, as before
-      if (!h.cid || held.some((x) => x.cid === h.cid) || (!on && Date.now() - (h.at ?? 0) > KEEP_HELD)) continue;
+      // (12d: a turn hold kept for its record comes back at any age too, stalled while it waits)
+      if (!h.cid || held.some((x) => x.cid === h.cid) || (!on && !h.turn && Date.now() - (h.at ?? 0) > KEEP_HELD)) continue;
       // layer 9d: one that was going in when the service stopped may have gone: never typed again (switch or not)
-      if (h.going) { unsure.set(h.cid, { ...h, hub, going: h.going } as any); continue; }
+      // (12d: its record says so too, unknown: never delivered nor not delivered, as nobody knows)
+      if (h.going) { unsure.set(h.cid, { ...h, hub, going: h.going } as any); void sends.move(h.cid, "unknown", { why: MAY_HAVE_GONE, at: h.addr }); continue; }
       // layer 9d: one refused for good stays failed
       const failed = (h as any).failed;
       if (failed) { refusedRows.set(h.cid, { ...h, hub, failed } as any); noteFailed(h.addr, h.cid, failed); continue; }
       const { addr: a, cid, text = "", files = [] } = h;
       delete h.going;
-      // a gated one (layer 9c) waits for its agent's word again, not for an answer; so does one held for its start
-      held.push({ ...h, hub, answer: !h.gated && !h.starting, asks: () => asking(hub, compat, a), card: () => carded(compat, a), note: () => compat.noteSend?.(a, { cid, text, files, at: Date.now() }) });
+      // a gated one (layer 9c) waits for its agent's word again, not for an answer; so does one held for its start, and
+      // one held for its agent's turn (12d)
+      held.push({ ...h, hub, answer: !h.gated && !h.starting && !h.turn, asks: () => asking(hub, compat, a), card: () => carded(compat, a), note: () => compat.noteSend?.(a, { cid, text, files, at: Date.now() }) });
     }
   } catch {}
   if (held.length) drain();
@@ -308,7 +324,7 @@ export function sendState(cid: string) {
   // why: what the send gate holds it for now (layer 9c, switch safe-delivery), in words
   const g = h && gate(h.hub, h.addr);
   // layer 9d (safe-delivery on): past its limit, stalled since it was held, still waiting (never dropped)
-  const stalled = h && h.at && safeDelivery() && Date.now() - h.at >= HELD_LIMIT_MS ? { stalledSince: h.at } : {};
+  const stalled = h && h.at && (safeDelivery() || h.turn) && Date.now() - h.at >= HELD_LIMIT_MS ? { stalledSince: h.at } : {};
   if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn", ...(h.dialog ? { dialogSince: h.dialog } : {}), ...(g ? { why: g.why } : {}), ...stalled };
   // dmalis/shepherdr#671: out of the held line, not yet noted as went in: it is going in now
   if (onItsWay.has(cid)) return { ok: true, state: "sending" };
@@ -359,7 +375,8 @@ function drain() {
         held.splice(i, 1);
         // layer 9d (safe-delivery on): on disk as going in before it is typed (#921: a restart never types it again);
         // a mark that couldn't be saved keeps it in its place, untyped, for the next pass
-        if (alive && m.cid && safeDelivery()) {
+        // (12d: also every hold the store keeps a record of, safe delivery or not: a restart never types it twice)
+        if (alive && m.cid && (safeDelivery() || sends.recording())) {
           going.set(m.cid, { ...m, going: Date.now() });
           if (saveHeld() === "not saved") { going.delete(m.cid); held.splice(i, 0, m); behind.add(m.addr); continue; }
         }
@@ -378,11 +395,11 @@ function drain() {
         if (m.cid) going.delete(m.cid);
         // it asks again (a next question right after the answer): back in its place, waiting for that answer too
         // (or its own dialog is open: not delivered, since the first look that saw it)
-        if (r.code !== 0 && r.asking) { void sends.move(m.cid, "held", { cause: HeldCause.PROMPT_OPEN }); held.splice(Math.min(i, held.length), 0, { ...m, now: false, answer: m.answer || !!r.dialog, dialog: r.dialog ? m.dialog ?? Date.now() : undefined }); cleared.delete(m.addr); behind.add(m.addr); continue; }
+        if (r.code !== 0 && r.asking) { void sends.move(m.cid, "held", { cause: HeldCause.PROMPT_OPEN, at: m.addr }); held.splice(Math.min(i, held.length), 0, { ...m, now: false, answer: m.answer || !!r.dialog, dialog: r.dialog ? m.dialog ?? Date.now() : undefined }); cleared.delete(m.addr); behind.add(m.addr); continue; }
         // its agent is still starting (dmalis/shepherdr#921), or the developer's earlier words showed in its box (#965):
         // nothing was typed, back in its place until that settles
         if (stillStarting(r) || (r.code !== 0 && r.boxed)) {
-          void sends.move(m.cid, "held", { cause: r.boxed ? HeldCause.DEVELOPER_TYPING : HeldCause.STARTING });
+          void sends.move(m.cid, "held", { cause: r.boxed ? HeldCause.DEVELOPER_TYPING : HeldCause.STARTING, at: m.addr });
           const j = held.findIndex((h) => h.addr === m.addr && !ahead.has(h));
           held.splice(j < 0 ? held.length : j, 0, { ...m, ...(r.boxed ? {} : { starting: true }) });
           behind.add(m.addr);
@@ -394,7 +411,7 @@ function drain() {
         // it went: asked again with its id (a page that lost its answer, or checking on it), it says so, across a restart
         if (r.code === 0 && m.cid) noteWent(m.cid, at);
         if (r.code === 0 || r.stuck) watchBox(m.addr, m.kind, m.cid, m.body, m.text ?? m.body, at, prior);
-        void sends.move(m.cid, r.code === 0 || r.stuck ? "typed" : "failed", { why: refusal(r).message });
+        void sends.move(m.cid, r.code === 0 || r.stuck ? "typed" : "failed", { why: refusal(r).message, at: m.addr });
       }
     } finally {
       busy = false;
@@ -414,7 +431,8 @@ function startWhenBack() {
     for (const [space, w] of [...starts]) {
       const machine = space.split("/")[0];
       if (Date.now() - w.at > 86_400_000) starts.delete(space);
-      else if (up.has(machine)) { starts.delete(space); await act(w.hub, w.b, w.compat).catch(() => null); }
+      // (its first answer, waiting for the machine, was kept under its id: let go, so this start is the send's)
+      else if (up.has(machine)) { starts.delete(space); if (typeof w.b.cid === "string") release(w.b.cid.slice(0, 80)); await act(w.hub, w.b, w.compat).catch(() => null); }
     }
     if (!starts.size && startTimer) { clearInterval(startTimer); startTimer = null; }
   }, 15_000);
@@ -461,6 +479,9 @@ function holdFirst(hub: Hub, f: First, every: number) {
     if (i >= 0) { firsts.splice(i, 1); saveFirsts(); }
     if (f.cid && went) noteWent(f.cid, Date.now());
     else if (f.cid && why) noteFailed(f.addr, f.cid, why, false);
+    // 12d: its record moves with it: typed; it took a turn of its own first, unknown (it may have gone in); else failed
+    if (went) void sends.move(f.cid, "typed", { at: f.addr });
+    else if (why) void sends.move(f.cid, why === FIRST_TURN ? "unknown" : "failed", { why, at: f.addr });
   };
   const timer = setInterval(async () => {
     if (firstsUnsaved) saveFirsts();
@@ -592,7 +613,7 @@ function taskOf(b: any) {
 /** A space's Assistant chat with no Assistant yet: the first message starts it (the assistant template) with the
  *  message as its task, labelled for its space. -> { ok, started, at, addr } (waiting for its start too, when hc
  *  couldn't hand it its first message yet: firstWhenIdle), or { waiting } for an offline machine. */
-async function startFresh(hub: Hub, b: any, compat: Compat): Promise<any> {
+async function startFresh(hub: Hub, b: any, compat: Compat, recorded = false): Promise<any> {
   // a space's Assistant chat with no Assistant yet: the first message starts it (the assistant template) with the
   // message as its task, labelled for its space
   const space = b.chat.slice(2).replace(":", "/"), sp = compat.spaceOf(space);
@@ -611,6 +632,14 @@ async function startFresh(hub: Hub, b: any, compat: Compat): Promise<any> {
     startWhenBack();
     return { ok: true, waiting: true };
   }
+  const cid = typeof b.cid === "string" ? b.cid.slice(0, 80) : undefined;
+  // 12d (switch Conversations and marks): recorded before its Assistant starts, Waiting (starting) meanwhile, Not yet
+  // confirmed once hc handed it its first message; one that waits for its start moves on with it (holdFirst).
+  // recorded: an ended Assistant's send recorded it already (sendToEnded)
+  const go = () => startNew(hub, b, compat, sp, bare, text, files, task, cid);
+  return recorded ? go() : sends.starting(b.chat, cid, task, go, (r: any) => !r.waiting);
+}
+async function startNew(hub: Hub, b: any, compat: Compat, sp: any, bare: string, text: string, files: string[], task: string, cid: string | undefined): Promise<any> {
   const labels = ["--label", "shepherdr.role=coordinator", "--label", `shepherdr.coordinator.space=${bare}`, "--label", `shepherdr.space=${bare}`];
   const tpl = await execTemplate(hub, "assistant", sp.machine ?? null, compat.assistantPick?.(sp.id) ?? null);
   // when it began to go in, by this clock: the page knows its message again in the chat by it, as any send's
@@ -624,7 +653,6 @@ async function startFresh(hub: Hub, b: any, compat: Compat): Promise<any> {
   const first = join(appHome(), "data", "chat-first");
   const addr = sp.machine && !String(out.address).includes("/") ? `${sp.machine}/${out.address}` : String(out.address);
   // not sent yet (a screen of its own came first): held until it is idle, and the page told it waits for its start
-  const cid = typeof b.cid === "string" ? b.cid.slice(0, 80) : undefined;
   const holding = out.first_message?.sent === false && !!tpl.words;
   if (holding) firstWhenIdle(hub, addr, `${tpl.words}\n\n${task}`, 2000, cid);
   try { mkdirSync(first, { recursive: true }); writeFileSync(writable(join(first, `${String(addr).replace(/[^\w.-]/g, "_")}.txt`)), text); } catch {}
@@ -688,6 +716,18 @@ async function sendToEnded(hub: Hub, b: any, compat: Compat, old: string): Promi
   // what it replies to and the tasks it mentions, from the chat as it shows (the old one's)
   const r = compat.reader?.(old);
   const { quote, tags, quoteTask } = quoteOf(b, compat, r);
+  // 12d (switch Conversations and marks): recorded before it starts again, as sendNow will type it (this machine's
+  // files are where they are), Waiting (starting) meanwhile; one that didn't start is Not delivered, with why
+  const cid = typeof b.cid === "string" ? b.cid.slice(0, 80) : undefined;
+  const kept = await sends.record(b.chat, cid, bodyOf({ ...b, quote, tags, quoteTask }, text, Array.isArray(b.attachments) ? b.attachments : []));
+  const replay = replayOf(kept);
+  if (replay) return replay;
+  if (kept) void sends.move(cid, "held", { cause: HeldCause.STARTING });
+  try { return await startedAgain(hub, b, compat, old, sp, place, r, { quote, tags, quoteTask }, !!kept, cid); }
+  catch (e) { if (kept) void sends.move(cid, "failed", { why: (e as Error)?.message || "The Assistant didn't start." }); throw e; }
+}
+async function startedAgain(hub: Hub, b: any, compat: Compat, old: string, sp: any, place: string, r: any, q: { quote: string | null; tags: string; quoteTask: string | null }, recorded: boolean, cid: string | undefined): Promise<unknown> {
+  const { quote, tags, quoteTask } = q;
   const me = Symbol("send");
   let p = reviving.get(place);
   if (!p) {
@@ -699,8 +739,9 @@ async function sendToEnded(hub: Hub, b: any, compat: Compat, old: string): Promi
         if (!compat.agents?.revive) throw new Error("no restart here");
         return { addr: await compat.agents.revive(old, r ?? null) };
       } catch {
-        // it couldn't start again: a fresh Assistant, this message its task
-        const result: any = await startFresh(hub, b, compat);
+        // it couldn't start again: a fresh Assistant, this message its task (its record kept: the same message)
+        const result: any = await startFresh(hub, b, compat, recorded);
+        if (recorded && !result?.waiting) void sends.move(cid, "typed");
         return { addr: result.addr, mine: me, result };
       }
     })().finally(() => reviving.delete(place));
@@ -728,10 +769,16 @@ export function bindBox(hub: Hub, compat: Compat) {
   // a Not sent mark found or gone: the chat's open pages are told at once
   boxWatch.onChange = (a) => { void compat.refreshChat?.(a)?.catch(() => undefined); };
   // layer 12c: its agent answered after it (its log, newer than the receipt): taken, the bare chat's evidence
-  boxWatch.onTaken = (cid) => void sends.move(cid, "taken");
+  boxWatch.onTaken = (cid, a) => void sends.move(cid, "taken", { at: a });
   hub.on?.((e: any) => { if (e?.type === "agent" && typeof e.terminal === "string") boxWatch.poke(e.terminal); });
 }
 /** watch one that went in, from the app, to an agent whose box Shepherdr can read */
+/** layer 12c: a send refused before anything was typed (Delivery's record refused it): said so, never kept as its
+ *  answer (once keeps no failure), so Send again under the same id tries afresh */
+const notSentAnswer = (p: Promise<unknown>) => p.catch((e) => {
+  if ((e as { notSent?: boolean })?.notSent) return { ok: false, notSent: true, error: (e as Error).message };
+  throw e;
+});
 const watchBox = (a: string, kind: string, cid: string | undefined, body: string, text: string, at: number, prior?: string) => {
   if (cid && (kind === "claude" || kind === "codex")) boxWatch.watch(a, kind, { cid, body, text, at, prior });
 };
@@ -1038,7 +1085,11 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
   if (b?.type === "send" && typeof b.cid === "string" && unsure.has(b.cid.slice(0, 80))) throw new Error(MAY_HAVE_GONE);
   // (one refused for good and sent again, its Retry: no longer failed on disk)
   if (b?.type === "send" && typeof b.cid === "string" && refusedRows.delete(b.cid.slice(0, 80))) saveHeld();
-  if (b?.type === "send" && typeof b.chat === "string" && b.chat.startsWith("p:") && !compat.addrOf(b.chat)) return startFresh(hub, b, compat);
+  if (b?.type === "send" && typeof b.chat === "string" && b.chat.startsWith("p:") && !compat.addrOf(b.chat)) {
+    // (12d: asked again under its id, the first's answer, as any send's: never a second start nor a second message)
+    const cid = typeof b.cid === "string" && b.cid ? b.cid.slice(0, 80) : null;
+    return notSentAnswer(cid ? once(cid, () => startFresh(hub, b, compat)) : startFresh(hub, b, compat));
+  }
   if (b?.type === "send" && typeof b.chat === "string" && b.chat.startsWith("p:")) {
     // a space's Assistant that ended (killed, crashed, exited: SHEP-297): the message starts it again and goes to it,
     // once (the same id asked again gets the same answer: send-once.ts), never to the finished terminal
@@ -1047,7 +1098,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
     // would run there as a shell command
     if (!old.startsWith("log:") && (hub.terminals.get(old)?.state !== "live" || (await hub.front?.(old)) === "shell")) {
       const cid = typeof b.cid === "string" && b.cid ? b.cid.slice(0, 80) : null;
-      return cid ? once(cid, () => sendToEnded(hub, b, compat, old)) : sendToEnded(hub, b, compat, old);
+      return notSentAnswer(cid ? once(cid, () => sendToEnded(hub, b, compat, old)) : sendToEnded(hub, b, compat, old));
     }
   }
   if (b?.type === "send" && typeof b.chat === "string" && b.chat.endsWith("/worker")) {
@@ -1062,17 +1113,19 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       // dmalis/shepherdr#51: a reply (a tapped suggested reply is one) keeps its reply-to line here too
       const q = quoteOf(b, compat, a ? compat.reader?.(a) : null);
       const words = messageBody({ text, quote: q.quote, tags: q.tags, task: q.quoteTask });
-      const go = async () => {
-        const r = await task(["reply", t.ref, [words, ...files].join("\n\n")], t.folder, t.machine);
+      const cid = typeof b.cid === "string" && b.cid ? b.cid.slice(0, 80) : null;
+      const body = [words, ...files].join("\n\n");
+      // 12d (switch Conversations and marks): recorded before its agent starts, Waiting (starting) meanwhile
+      const go = () => sends.starting(b.chat, cid ?? undefined, body, async () => {
+        const r = await task(["reply", t.ref, body], t.folder, t.machine);
         let out: any = null;
         try { out = JSON.parse(r.stdout); } catch {}
         if (r.code !== 0 || out?.error) throw new Error(out?.error || r.stderr.trim().split("\n").pop() || "Its agent didn't start.");
         return { ok: true, started: true, at: Date.now() };
-      };
+      });
       // dmalis/shepherdr#741: the same send asked again (a reload, Retry, its worker gone since it went in) is the same
       // one: its kept answer, never a second reply (which would start its agent again, and carry on past a newer Stop)
-      const cid = typeof b.cid === "string" && b.cid ? b.cid.slice(0, 80) : null;
-      return cid ? once(cid, go) : go();
+      return notSentAnswer(cid ? once(cid, go) : go());
     }
   }
   if (b?.type === "send" && typeof b.chat === "string") {
@@ -1141,8 +1194,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       if (onItsWay.has(cid)) return { ok: true, waiting: true, waitsFor: "turn" };
       // layer 12c: refused before anything was typed (Delivery's record refused it): said so, never kept as its answer
       // (once keeps no failure), so Send again under the same id tries afresh
-      try { return await once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || said(await sendNow(hub, b, compat, again))); }
-      catch (e) { if ((e as { notSent?: boolean })?.notSent) return { ok: false, notSent: true, error: (e as Error).message }; throw e; }
+      return notSentAnswer(once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || said(await sendNow(hub, b, compat, again))));
     }
     case "unsent": {
       // #965: Send again or Discard on the developer's words left in an agent's box (box-watch.ts)

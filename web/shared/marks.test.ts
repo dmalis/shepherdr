@@ -4,7 +4,7 @@
 // recipient's own, and a message that couldn't be delivered gets a mark of its own with its cause.
 import { expect, test } from 'bun:test'
 import { HeldCause } from './protocol-gen.ts'
-import { causeWords, deliveryOf, lineOf, markWords, recipientOf, recipientWords, ticksOf, whyWaits, withDelivery, type PageConversation, type PageMark, type PageMessage } from './marks.ts'
+import { causeWords, deliveryOf, LATE_MS, lateOf, lineOf, machineOf, markWords, recipientOf, recipientWords, ticksOf, whyWaits, withDelivery, type PageConversation, type PageMark, type PageMessage } from './marks.ts'
 import type { Message } from './types.ts'
 
 const T = 1_796_290_000_000
@@ -204,9 +204,10 @@ test("your own chat message is drawn as the message itself, with its marks: no q
   expect(lineOf(chatOf('c1', m('typed', 'not-yet-confirmed')), name)).toEqual({ show: 'message' })
 })
 
-test("the store's address of a chat's agent: a space's Assistant, a task's worker; another machine's chat has none yet", () => {
+test("the store's address of a chat's agent: a space's Assistant, a task's worker; another machine's in its own store (12d)", () => {
   expect([recipientOf('p:shop'), recipientOf('SHOP-2/worker'), recipientOf('p:mini:shop'), recipientOf('mini:SHOP-2/worker'), recipientOf(3)])
-    .toEqual(['assistant:shop', 'worker:SHOP-2', null, null, null])
+    .toEqual(['assistant:shop', 'worker:SHOP-2', 'assistant:shop', 'worker:SHOP-2', null])
+  expect([machineOf('p:shop'), machineOf('SHOP-2/worker'), machineOf('p:mini:shop'), machineOf('mini:SHOP-2/worker')]).toEqual([null, null, 'mini', 'mini'])
 })
 
 test('your message finds its record by the id the page gave it; the tap is drawn at once as Sending until the record comes', () => {
@@ -244,4 +245,26 @@ test('a send refused takes its tap back: the row says Not delivered on its own l
   expect(markWords(ticksOf(on[0]!.msg.delivery!))).toBe('Sending')
   const refused = withDelivery([row('out:c9', {}, { failed: 'Not sent: a message chat:c9 with other words is recorded already.' })], [], 'p:shop', () => undefined)
   expect(refused[0]!.msg.delivery).toBeUndefined()
+})
+
+test('12d: while the read catches up, one that went shows Not yet confirmed (one check), never Sent; then its record', () => {
+  const went = { ...row('m5', { cid: 'c5', at: T }), mark: 'sent' as const }
+  const got = withDelivery([went], [], 'p:shop', () => undefined)
+  expect(markWords(ticksOf(got[0]!.msg.delivery!))).toBe('Not yet confirmed')
+  expect(withDelivery([went], [chatOf('c5', m('taken', 'delivered'))], 'p:shop', () => undefined)[0]!.msg.delivery!.marks['assistant:shop']!.state).toBe('taken')
+  // a row the chat shows as read (an older message, from before the switch) stays as it was: no guess
+  expect(withDelivery([{ ...row('m6', { cid: 'c6' }), mark: 'read' as const }], [], 'p:shop', () => undefined)[0]!.msg.delivery).toBeUndefined()
+})
+
+test("12d (the Assistant's correction): an overdue typed message stays Not yet confirmed, with since when and its cause; never Sent nor Not sent", () => {
+  const typed = (state: 'typed' | 'unknown', ago: number) => ticksOf({ to: ['assistant:shop'], marks: { 'assistant:shop': { state, seen: 'not-yet-confirmed', since: T - ago } as PageMark } })
+  // not past its limit yet: the plain words
+  expect(lateOf(typed('typed', 60_000), T)).toBeNull()
+  // past it: since when, and its cause, or that it isn't known (promise 1)
+  expect(lateOf(typed('typed', LATE_MS), T)).toEqual({ since: T - LATE_MS, why: 'cause unknown' })
+  expect(lateOf(typed('unknown', LATE_MS), T)).toEqual({ since: T - LATE_MS, why: 'Shepherdr stopped while typing it' })
+  expect(markWords(typed('typed', LATE_MS))).toBe('Not yet confirmed')
+  // a held one says its own cause already; a delivered one is never late
+  expect(lateOf(ticksOf({ to: ['assistant:shop'], marks: { 'assistant:shop': m('held', 'not-yet-confirmed', 'working') } }), T + LATE_MS * 10)).toBeNull()
+  expect(lateOf(ticksOf({ to: ['assistant:shop'], marks: { 'assistant:shop': m('taken', 'delivered') } }), T + LATE_MS * 10)).toBeNull()
 })
