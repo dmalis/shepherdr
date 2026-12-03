@@ -368,8 +368,8 @@ def _stop(procs, roots, why, force=False):
                      "signal": "KILL" if force else "TERM"})
     shares = close_shares(ports)
     for d in done:
-        logs.info("stopped a finished task's leftover", task=d["task"], cause=d["why"],
-                  **{k: v for k, v in d.items() if k not in ("task", "why")},
+        rest = dict(d)
+        logs.info("stopped a finished task's leftover", task=rest.pop("task"), cause=rest.pop("why"), **rest,
                   **({"ports": sorted(ports)} if ports else {}), **({"shares": shares} if shares else {}))
     return done
 

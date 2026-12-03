@@ -105,9 +105,9 @@ class OneLog(unittest.TestCase):
 
     def test_a_command_that_crashes_leaves_a_line_with_its_cause(self):
         """Every process writes through the one log: a detached run's traceback is no longer a file of its own."""
-        from shepherdr_task import cli
+        from shepherdr_task import cli, urgent
         with mock.patch.dict(os.environ, {"SHEPHERDR_TASK_STORE": self.dir}), \
-                mock.patch.object(cli, "_run", side_effect=RuntimeError("boom")), \
+                mock.patch.object(urgent, "refusal", side_effect=RuntimeError("boom")), \
                 mock.patch.object(sys, "argv", ["shepherdr-task", "tick"]):
             with self.assertRaises(RuntimeError):
                 cli.main()

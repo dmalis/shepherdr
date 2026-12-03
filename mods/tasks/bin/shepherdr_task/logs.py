@@ -11,11 +11,13 @@ test/fixtures/log-line.json): at, level, proc, pid, task, cause, msg, then the c
 
 Not here: records Shepherdr reads back (the task lists, the stall history) and another program's captured output (an
 after-merge command's, a setup's, an install's)."""
+import functools
 import json
 import logging
 import os
 import sys
 import time
+import traceback
 
 from . import durable
 
@@ -33,6 +35,24 @@ def setup(proc, echo=False):
     """Names this process on its lines; echo: also write each line to its own output."""
     global _proc, _echo
     _proc, _echo = proc, echo
+
+
+def crashes(main):
+    """The command line's entry (cli.main): names the process by its command, and a crash leaves a line with its cause
+    and traceback (a detached run's is seen by no one else)."""
+    @functools.wraps(main)
+    def run(*a, **k):
+        argv = sys.argv[1:]
+        setup(next((x for i, x in enumerate(argv) if not x.startswith("-") and (i == 0 or argv[i - 1] != "--on")),
+                   "shepherdr-task"))
+        try:
+            return main(*a, **k)
+        except BrokenPipeError:   # its reader went away (… | head): not a crash
+            raise
+        except Exception as e:
+            error("crashed", cause=e, trace=traceback.format_exc())
+            raise
+    return run
 
 
 def folder():
