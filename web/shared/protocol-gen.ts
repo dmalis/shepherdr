@@ -3065,7 +3065,7 @@ export const DATA: ProtocolData = {
      "type": "string"
     },
     "id": {
-     "description": "A message id, made by the sender before the first try and the same on every retry. A natural key where the thing has one (question:<task>:<n>, review-result:<task>:<round>:<slot>:<attempt>).",
+     "description": "A message id, made by the sender before the first try and the same on every retry. A natural key where the thing has one (question:<task>:<n>, review-result:<task>:<round>:<slot>:<attempt>); else minted by Delivery on the first send as <machine>.<UUIDv7, 32 hex> (the minted definition), so two machines never make the same one, and a retry passes it back.",
      "pattern": "^[A-Za-z0-9][A-Za-z0-9:._/#@+-]{0,199}$",
      "type": "string"
     },
@@ -3088,6 +3088,11 @@ export const DATA: ProtocolData = {
       "unknown",
       "withdrawn"
      ],
+     "type": "string"
+    },
+    "minted": {
+     "description": "An id Delivery minted: the minting machine's name, a dot, a UUIDv7 in 32 hex digits.",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,62}\\.[0-9a-f]{12}7[0-9a-f]{3}[89ab][0-9a-f]{15}$",
      "type": "string"
     },
     "need": {
@@ -3364,6 +3369,11 @@ export const DATA: ProtocolData = {
       "$ref": "common.schema.json#/definitions/ref"
      },
      "type": "array"
+    },
+    "space": {
+     "description": "The space Delivery resolved the recipient in (a task's address: its task's space; a project's: the project), stamped by deliver as the caller check stamps from, never by the caller. Outside the print: a retry after a task moved is the same message.",
+     "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?$",
+     "type": "string"
     },
     "supersedes": {
      "$ref": "common.schema.json#/definitions/id",

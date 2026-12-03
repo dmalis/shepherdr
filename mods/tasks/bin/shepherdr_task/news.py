@@ -528,6 +528,12 @@ def news_pass(report, folder=None):
         if now() - min(x["at"] for x in batch) < NEWS_SETTLE_MS:
             continue
         to = coordinator_in(space)
+        if not to:
+            try:  # layer 7's outbox: a typed ask here is held, "no live Assistant reachable", visible to its worker
+                from .ask_outbox import unreachable
+                unreachable(batch)
+            except Exception:  # never stops the news
+                pass
         k = hc_json("get", to) if to else None
         batch = [x for x in batch if ask_closed.can_send(x, k)]  # dmalis/shepherdr#639: never into the held queue
         # dmalis/shepherdr#653: one its Assistant's session already carries (a restart took it, the save after failed)
@@ -538,12 +544,28 @@ def news_pass(report, folder=None):
             batch = [x for x in batch if x not in done]
         if not batch:
             continue
+        # layer 7's outbox (switch on): no typed ask's line is typed before its row is committed; one not recorded
+        # waits in the outbox for the next pass
+        try:
+            from . import ask_outbox
+            unrecorded = ask_outbox.before_send(batch)
+        except Exception:  # never stops the news
+            unrecorded = []
+        batch = [x for x in batch if x not in unrecorded]
+        if not batch:
+            continue
         # dmalis/shepherdr#119: urgent tasks' lines first, each marked as its task is now, led by what urgent means
         # for a running chat not told yet
         batch = urgent.first(batch, marks, k)
         lead = urgent.lead(k, batch) if to else None
-        # dmalis/shepherdr#646: a closed question's line never goes to the held queue (a shell found in front after all)
+        # dmalis/shepherdr#646: a closed question's line never goes to the held queue (a shell found in front after all);
+        # nor, switched on, a typed ask's (layer 7: the held queue drops it with its terminal or after six hours)
         keep = ask_closed.never_held(batch)
+        try:
+            from .ask_outbox import never_held
+            keep += never_held(batch)
+        except Exception:  # never stops the news
+            pass
         got = news_send(to, "\n".join(([lead[0]] if lead else []) + [x["text"] for x in batch]),
                         unheld=[x["text"] for x in keep]) if to else False
         if got:

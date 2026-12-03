@@ -6,6 +6,9 @@
 //   the same alert, not a new one. One about a new round of the same thing (a task Ready again) names a new action.
 // - actions: each of the person's open actions (web/shared/attention.ts) and, once it closed, how: answered (the person
 //   answered its card, wrote in its chat or accepted its task, anywhere in Shepherdr) or moved on by itself. Kept 7 days.
+// - owed (layer 7, part 2): each alert made to go out, from the moment it is kept until its bell row is saved and its
+//   push has gone (main.ts alertNew: owe, the bell, the push, then paid). One still owed after a restart is made
+//   again, once: the bell (inbox.ts record's `owed`) adds no second row for it.
 // An alert sent goes one way to each device: to its app on screen as a notice of its own (eventOf, over the page's
 // socket), else as a push.
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -28,7 +31,10 @@ export const CLOSE_AFTER_MS = 20_000;
 export type Kept = { action?: string; muted?: true; stale?: true; sent?: true; gone?: number };
 /** an action of the person's: what it was, since when this service knows it, and, once gone, since when and how */
 type Rec = { what: string; kind?: string; task?: string; place?: string; chat?: string; card: string | null; seen: number; missing?: number; closed?: number; outcome?: Outcome["outcome"] };
-type File = { v: 1; sent: Record<string, Kept>; actions: Record<string, Rec>; touched: Record<string, number>; alerted?: Record<string, number> };
+/** an owed alert not made again within a week (its source cleared it while we were down) is owed no more */
+export const OWED_KEEP_MS = 7 * 86_400_000;
+
+type File = { v: 1; sent: Record<string, Kept>; actions: Record<string, Rec>; touched: Record<string, number>; alerted?: Record<string, number>; owed?: Record<string, number> };
 
 /** a made alert as push.ts alertsOf has it (only what is kept) */
 type Made = { action?: string; muted?: true; stale?: true; sent?: true };
@@ -44,6 +50,8 @@ export class AlertLedger {
   /** fork Needs you 6b: each wait that reached the person, and when: a wait escalates once, so it never alerts again under
    *  any key (one question's lead task gone, Shepherdr back and then its deadline, a restart) */
   private alerted = new Map<string, number>();
+  /** layer 7: each alert made to go out and not yet told (its bell row saved, its push sent), since when */
+  private owed = new Map<string, number>();
   /** read from disk: false on the very first run (nothing is new then: what waits was there before) */
   readonly known: boolean;
   /** made once this run: from then on, what is new is new */
@@ -60,6 +68,7 @@ export class AlertLedger {
     for (const [k, v] of Object.entries(f!.actions ?? {})) if (v && typeof v === "object" && typeof v.seen === "number") this.actions.set(k, v);
     for (const [k, v] of Object.entries(f!.touched ?? {})) if (typeof v === "number") this.touched.set(k, v);
     for (const [k, v] of Object.entries(f!.alerted ?? {})) if (typeof v === "number") this.alerted.set(k, v);
+    for (const [k, v] of Object.entries(f!.owed ?? {})) if (typeof v === "number") this.owed.set(k, v);
   }
 
   /** the alerts before this snapshot's, as push.ts pushChanges and the bell compare: the ones made last (or kept from
@@ -70,13 +79,14 @@ export class AlertLedger {
     if (!this.known && !this.primed) return null;
     const out = new Map<string, Kept>();
     for (const [k, v] of this.sent) {
-      if (this.expired(v)) continue;
+      // made but never told (a restart came between): new again, so it goes once
+      if (this.expired(v) || this.owed.has(k)) continue;
       const a = now.get(k)?.action;
       if (a && v.action && a !== v.action) continue;
       out.set(k, v);
     }
     // a wait that reached the person before, under whatever key: not new
-    for (const [k, m] of now) if (!out.has(k) && m.action && isWait(m.action) && this.alerted.has(m.action)) out.set(k, { action: m.action });
+    for (const [k, m] of now) if (!out.has(k) && !this.owed.has(k) && m.action && isWait(m.action) && this.alerted.has(m.action)) out.set(k, { action: m.action });
     return out;
   }
 
@@ -94,8 +104,25 @@ export class AlertLedger {
       const was = this.sent.get(k);
       if (!was || was.gone || was.action !== v.action || !!was.muted !== !!v.muted || !!was.stale !== !!v.stale || !!was.sent !== !!v.sent) { this.sent.set(k, v); this.dirty = true; }
     }
+    // one owed stays owed while it is not made (its machine away, a restart's first read before it can see it): told
+    // when it comes back; one gone a week has nothing left to tell
+    for (const [k, t] of this.owed) if (!now.has(k) && at - t > OWED_KEEP_MS) { this.owed.delete(k); this.dirty = true; }
     if (!this.known && !this.primed) this.dirty = true;
     this.primed = true;
+  }
+
+  /** these alerts are to go out: owed until paid(), kept with the next save (before any of them goes anywhere) */
+  owe(keys: string[]) {
+    const at = this.clock();
+    for (const k of keys) if (!this.owed.has(k)) { this.owed.set(k, at); this.dirty = true; }
+  }
+
+  /** what is owed, since when (the bell's `owed`: a row it made since then is this alert's, not a second one) */
+  owing(): Map<string, number> { return new Map(this.owed); }
+
+  /** these alerts were told (their bell row saved and confirmed; their push settled, or none was to go): owed no more */
+  paid(keys: Iterable<string>) {
+    for (const k of keys) if (this.owed.delete(k)) this.dirty = true;
   }
 
   /** an alert gone 10 minutes is gone, unless its action is still open: not seen closed (its machine away) */
@@ -107,7 +134,7 @@ export class AlertLedger {
 
   /** alerts made but not kept (the file couldn't be written): none of them went, so they are new next time */
   unsend(keys: string[]) {
-    for (const k of keys) { const a = this.sent.get(k)?.action; if (a) this.alerted.delete(a); this.sent.delete(k); }
+    for (const k of keys) { const a = this.sent.get(k)?.action; if (a) this.alerted.delete(a); this.sent.delete(k); this.owed.delete(k); }
     this.dirty = true;
   }
 
@@ -165,7 +192,7 @@ export class AlertLedger {
   /** written only when something changed. False: it couldn't be; nothing may be sent then (it would go again) */
   save(): boolean {
     if (!this.dirty) return true;
-    const f: File = { v: 1, sent: Object.fromEntries(this.sent), actions: Object.fromEntries(this.actions), touched: Object.fromEntries(this.touched), alerted: Object.fromEntries(this.alerted) };
+    const f: File = { v: 1, sent: Object.fromEntries(this.sent), actions: Object.fromEntries(this.actions), touched: Object.fromEntries(this.touched), alerted: Object.fromEntries(this.alerted), owed: Object.fromEntries(this.owed) };
     try {
       const tmp = `${this.file}.tmp`;
       writeFileSync(tmp, JSON.stringify(f), { mode: 0o600 });

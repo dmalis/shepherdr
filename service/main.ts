@@ -279,6 +279,8 @@ function readNews(snap: any) {
   }
 }
 const newsOf = (key: string) => lastWords(key) ?? news.get(key)?.said ?? null;
+/** layer 7: the alerts whose push is under way in this process (alertNew): not sent again until it settles */
+const alertsSending = new Set<string>();
 function alertNew(snap: any) {
   // their words: service/push.ts alertsOf
   const now = alertsOf(snap, lastSaid);
@@ -294,17 +296,36 @@ function alertNew(snap: any) {
   // fork Needs you 4/6: each alert once per action, kept on disk before it goes anywhere (the glance feed, the app on
   // screen, a push); how each closed action ended. One whose machine can't be read isn't closed (nor sent again later).
   const alerted = ledger.prior(now);
-  let out = alerted ? pushChanges(alerted, now, waitingNow.count, waitingNow.tags) : [];
+  // an owed alert whose push is under way here isn't sent again by the next tick (after a restart it is, once)
+  let out = alerted ? pushChanges(alerted, now, waitingNow.count, waitingNow.tags).filter((a) => !alertsSending.has(a.key)) : [];
   if (snap.attention) ledger.track(snap.attention, away);
   ledger.keep(now);
+  // layer 7: owed from here until its bell row is saved and its push has gone; a restart between tells it again, once
+  // (each new bell row too, muted or not pushed: the bell's row is told again after a restart until it is confirmed)
+  const rows = alerted ? [...now.keys()].filter((k) => !alerted.has(k) && !alertsSending.has(k)) : [];
+  ledger.owe([...out.map((a) => a.key), ...rows]);
   if (!ledger.save()) { ledger.unsend(out.map((a) => a.key)); out = []; }
   push.made = new Set([...now.values()].map((a) => a.tag).filter(Boolean) as string[]);
   // the phone's and watch's glance, with these same words (service/glance.ts)
   try { readNews(snap); glance.set(glanceOf(snap, now, Date.now(), newsOf)); } catch (err) { console.error(`glance: ${(err as Error).message}`); }
   // a device with the app on screen hears it there, as a notice of the app's own (none when its card is on screen);
   // every other device by push
-  for (const { key, ...a } of out) { if (!BELL_ONLY.includes(a.topic)) live.alert(eventOf(key, a)); void push.send(a); }
-  inbox.record(alerted as Map<string, any> | null, now, away);
+  // the bell's row first, kept on disk: nothing goes before it (owed, it goes on a later tick once the list is saved)
+  inbox.record(alerted as Map<string, any> | null, now, away, ledger.owing());
+  if (!inbox.saved) return;
+  // paid one by one: a pushed alert once its push settled, the rest shown now once the bell's row is confirmed on disk
+  // (one owed but not shown, its machine away, stays owed until it shows)
+  const going = new Set(out.map((a) => a.key));
+  if (inbox.confirmed) { ledger.paid([...ledger.owing().keys()].filter((k) => now.has(k) && !going.has(k) && !alertsSending.has(k))); ledger.save(); }
+  for (const { key, ...a } of out) {
+    if (!BELL_ONLY.includes(a.topic)) live.alert(eventOf(key, a));
+    alertsSending.add(key);
+    void push.send(a).catch(() => 0).finally(() => {
+      alertsSending.delete(key);
+      // its bell row is in place (an unconfirmed one too: paying only once confirmed would push it again each tick)
+      ledger.paid([key]); ledger.save();
+    });
+  }
 }
 compat.agents = new Agents(hub);
 (compat.agents as Agents).onOffer = () => live.refresh();

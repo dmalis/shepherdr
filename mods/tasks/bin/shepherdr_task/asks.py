@@ -170,6 +170,14 @@ def cmd_ask(args):
             s.dirty = True
     except Busy:
         raise Fail("Not saved: busy, try again. The task list was busy, so nothing was asked. Run the same command again.")
+    # layer 7's outbox (its switch on): the question recorded as a message, after its save; one this can't record now,
+    # the news pass records before it tells it (ask_wait.record_ask)
+    try:
+        from .ask_outbox import record
+        record(ask["id"])
+    except Exception as e:  # the ask is saved and goes either way
+        from .ask_wait import say as tell
+        tell(f"Its record in the message store waits for the next pass ({e}).")
     # dmalis/shepherdr#639: the question it replaces closed unanswered: its worker hears it here, at once
     replaced = f' It replaces your open question (wait {had["id"]}), which closed without an answer.' if had else ""
     say(args, {"ask": ask, "wait": ask["id"], "task": ref, **({"replaced": had["id"]} if had else {})},

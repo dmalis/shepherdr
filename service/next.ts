@@ -57,6 +57,9 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   { id: "radar", name: "Radar (prototype)", offByDefault: true, demo: true },
   // core rebuild layer 7 (docs/specs/layers/7-alerts-then-the-outbox.md): the writers' switch; the reader is always on
   { id: "alert-rows", name: "Alerts kept as records", offByDefault: true, about: "Keeps each alert as a record on its machine, so two alerts at once both stay and an alert from a timer needs no agent. Off, alerts work as before; ones kept while it was on still show until they’re cleared." },
+  // core rebuild layer 7, part 2: the outbox's writer switch (a worker's question to its Assistant recorded as a message
+  // with its delivery marks); its reader, wait-for, is always on
+  { id: "outbox", name: "Messages kept as records", offByDefault: true, about: "Keeps each question a task asks its Assistant as a record with its delivery state, so its worker sees whether it reached the Assistant, or why not yet. Off, questions are told as before; ones kept while it was on still show their state." },
 ];
 
 function file(): any { try { return readSettings(); } catch { return {}; } }

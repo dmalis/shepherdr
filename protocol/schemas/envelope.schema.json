@@ -16,6 +16,7 @@
     "re": {"description": "For an act that changes a conversation, the conversation it acts on. For an opener, the larger conversation it belongs to (a review under its hand-in, a question under its task).", "$ref": "common.schema.json#/definitions/id"},
     "supersedes": {"description": "An earlier message of the same kind by the same sender that this one replaces. Its pending marks are withdrawn and an open conversation becomes superseded.", "$ref": "common.schema.json#/definitions/id"},
     "made": {"$ref": "common.schema.json#/definitions/time"},
+    "space": {"description": "The space Delivery resolved the recipient in (a task's address: its task's space; a project's: the project), stamped by deliver as the caller check stamps from, never by the caller. Outside the print: a retry after a task moved is the same message.", "type": "string", "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)?$"},
     "body": {"description": "Prose, whole. Never cut: over the inline limit it is typed as a reference.", "type": "string"},
     "refs": {"type": "array", "items": {"$ref": "common.schema.json#/definitions/ref"}},
     "payload": {"description": "The kind's typed fields: schemas/acts/<act>.schema.json.", "type": "object"}

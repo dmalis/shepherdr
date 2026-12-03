@@ -62,10 +62,17 @@ def ids_in(text):
 
 def note(ids, now, to=None, space=None):
     """These asks' lines reached their Assistant now; with to (its new address) or space: it was started again with
-    them as its first message, so they are delivered only once it takes them up (confirm)."""
+    them as its first message, so they are delivered only once it takes them up (confirm). Layer 7's outbox switched
+    on: the ask's question's mark records it (typed; held, cause starting), and the file isn't written, but for one
+    whose mark couldn't be committed after its line went: the file keeps that receipt, which every reader reads too."""
     ids = [i for i in dict.fromkeys(ids) if i]
     if not ids:
         return
+    from . import ask_outbox, outbox
+    if outbox.on():
+        ids = [i for i in ids if not (ask_outbox.starting(i, to, space) if to or space else ask_outbox.typed(i))]
+        if not ids:
+            return
     with record(now) as rec:
         for i in ids:
             if i in rec["told"]:
@@ -112,7 +119,11 @@ def confirm(now, get=None, coordinator=None):
         with open(record_path()) as f:
             pending = (json.load(f) or {}).get("pending") or {}
     except (OSError, ValueError, AttributeError):
-        return
+        pending = {}
+    # layer 7's outbox: the questions held while their Assistant starts (read whatever the switch says)
+    from .ask_outbox import starting_asks
+    for i, v in starting_asks().items():
+        pending.setdefault(i, v)
     seen, done = {}, []
     for i, v in pending.items():
         to = v.get("to") or (coordinator(v["space"]) if v.get("space") else None)
@@ -121,8 +132,14 @@ def confirm(now, get=None, coordinator=None):
     note(done, now)
 
 
-def told_at(ask_id):
-    """When the ask's line reached its Assistant, else None."""
+def told_at(ask_id, ref=None):
+    """When the ask's line reached its Assistant, else None: its question's mark in layer 7's outbox (typed or taken),
+    then the file. ref: its task's key, which names the question."""
+    if ref:
+        from . import ask_outbox
+        at = ask_outbox.told_at(ref, ask_id)
+        if at:
+            return at
     try:
         with open(record_path()) as f:
             at = ((json.load(f) or {}).get("told") or {}).get(ask_id)
@@ -132,9 +149,10 @@ def told_at(ask_id):
 
 
 def find(ask_id):
-    """(its task's key, the task, the ask record) of the ask with this id, else None. An answered ask a newer one
-    replaced keeps its outcome on the newer one's `prev` (wait_record.new_ask)."""
-    from .store import read_list, store_files
+    """(its task's key, the task, the ask record, the task's ref) of the ask with this id, else None. An answered ask a
+    newer one replaced keeps its outcome on the newer one's `prev` (wait_record.new_ask)."""
+    from .store import is_task_list, read_list, store_files
+    from .task_store import prefix_of
     for p in store_files():
         d = read_list(p)
         for t in (d or {}).get("tasks") or []:
@@ -142,10 +160,11 @@ def find(ask_id):
             if not isinstance(a, dict):
                 continue
             key = f"{os.path.basename(p)[:-5]}#{t.get('id')}"
+            ref = f"{prefix_of(d)}-{t.get('id')}" if is_task_list(d) else None
             if a.get("id") == ask_id:
-                return key, t, a
+                return key, t, a, ref
             if isinstance(a.get("prev"), dict) and a["prev"].get("id") == ask_id:
-                return key, t, a["prev"]
+                return key, t, a["prev"], ref
     return None
 
 
@@ -162,10 +181,16 @@ def look(ask_id):
     got = find(ask_id)
     if not got:
         return None
-    key, t, a = got
+    key, t, a, ref = got
     out = (a.get("outcome") or {}) if isinstance(a.get("outcome"), dict) else {}
-    at = told_at(ask_id)
+    at = told_at(ask_id, ref)
     now = {"wait": ask_id, "task": key, **({"told_at": at} if at else {})}
+    if not at and not out and ref:
+        # layer 7's outbox: held, with its cause and since when ("no live Assistant reachable": no-agent)
+        from . import ask_outbox
+        h = ask_outbox.held(ref, ask_id)
+        if h:
+            now.update(held=h[0], held_since=h[1])
     if out.get("how") == "answered":
         at_ = out.get("at")
         return {**now, "state": "answered", "answer": answer_of(t, ask_id),
@@ -188,6 +213,12 @@ SAYS = {"queued": "queued: your Assistant can't take it yet (busy, or its own di
         "delivered": "delivered to your Assistant; waiting for its answer"}
 
 
+def held_words(got):
+    """A queued ask the outbox holds, said with its cause and since when; None when it isn't held."""
+    from .ask_outbox import held_words as words
+    return words(got)
+
+
 def wait(ask_id, timeout, mine=None, clock=None, sleep=None):
     """Polls the ask until it is answered or closed, or timeout seconds: its last look, with "why"."""
     clock, sleep = clock or time.monotonic, sleep or time.sleep
@@ -199,9 +230,10 @@ def wait(ask_id, timeout, mine=None, clock=None, sleep=None):
         if mine is not None and got["task"] != mine:
             from .base import Fail
             raise Fail("That question isn't your task's: wait-for takes the id your own shepherdr-task ask printed.")
-        if got["state"] != last and got["state"] in SAYS:
-            say(f"wait-for: your question (wait {ask_id}) is {SAYS[got['state']]}.")
-        last = got["state"]
+        shown = (got["state"], got.get("held"))
+        if shown != last and got["state"] in SAYS:
+            say(f"wait-for: your question (wait {ask_id}) is {held_words(got) or SAYS[got['state']]}.")
+        last = shown
         if got["state"] in ("answered", "settled"):
             return {**got, "why": "done"}
         if got["state"] == "closed":
@@ -221,8 +253,8 @@ def line(got, timeout):
         return f"wait-for: your question closed unanswered ({got.get('how')}): ask again if you still need it."
     if st == "unknown":
         return "wait-for: no task list has that question: check the id your shepherdr-task ask printed."
-    return (f"wait-for: no answer in {timeout} s; it is still {st}. Wait again (in the foreground), or end your turn: "
-            "the answer comes as a <shepherdr-answer> message.")
+    return (f"wait-for: no answer in {timeout} s; it is still {held_words(got) or st}. Wait again (in the foreground), "
+            "or end your turn: the answer comes as a <shepherdr-answer> message.")
 
 
 def cmd_wait_for_ask(args, timeout):

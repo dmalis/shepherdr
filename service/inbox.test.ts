@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Inbox, KEEP_MAX, KEEP_MS } from "./inbox.ts";
+import { Inbox, KEEP_MAX, KEEP_MS, type Made } from "./inbox.ts";
 import { alertsOf, Push } from "./push.ts";
 
 const dir = () => mkdtempSync(join(tmpdir(), "inbox-"));
@@ -144,6 +144,62 @@ test("kept 7 days, at most 200", () => {
   expect(JSON.parse(readFileSync(file, "utf8"))).toHaveLength(KEEP_MAX);
 });
 
+// Layer 7, part 2 (docs/specs/layers/7-alerts-then-the-outbox.md): no row dropped by age. An alert still open (it waits on
+// you, or a machine's alert stands until its source clears it) stays in the bell past 7 days and past 200.
+test("an open alert stays in the bell however old, and past 200; closed ones go by 7 days and 200", () => {
+  let t = 10 * KEEP_MS;
+  const file = join(dir(), "inbox.json");
+  const box = new Inbox(file, () => t);
+  const stands = { title: "Memory at 95%", body: "close something", tag: "ops", topic: "ops", stands: true as const };
+  const keep = new Map<string, Made>([["alert:mem", stands]]);
+  box.record(new Map(), keep);
+  t += 2 * KEEP_MS;
+  const one = (i: number) => new Map([...keep, [`alert:${i}`, { title: `a${i}`, body: "", tag: `alert:${i}`, topic: "needs" }]]);
+  let before = keep as Map<string, any>;
+  for (let i = 1; i <= KEEP_MAX + 5; i++) { const now = one(i); box.record(before, now); before = now; }
+  expect(box.list()).toHaveLength(KEEP_MAX);
+  expect(box.list().find((x) => x.key === "alert:mem")).toMatchObject({ title: "Memory at 95%", waits: true });
+  expect(box.list().find((x) => x.key === "alert:mem")!.closed).toBeUndefined();
+  expect(JSON.parse(readFileSync(file, "utf8")).some((x: any) => x.key === "alert:mem")).toBe(true);
+  // read again after a restart, older still: kept
+  t += 30 * KEEP_MS;
+  expect(new Inbox(file, () => t).list().some((x) => x.key === "alert:mem")).toBe(true);
+  // once it no longer stands, it closes, and goes by the list's 7 days
+  box.record(before, new Map());
+  t += KEEP_MS + 1;
+  box.record(new Map(), new Map());
+  expect(box.list().some((x) => x.key === "alert:mem")).toBe(false);
+});
+
+test("an alert owed again after a restart adds no second row; a new round of it after its row was told does", () => {
+  let t = 1000;
+  const file = join(dir(), "inbox.json");
+  const now = new Map([["alert:a1", { title: "Deploy is down", body: "checks fail", tag: "alert:a1", topic: "needs" }]]);
+  const box = new Inbox(file, () => t);
+  box.record(new Map(), now, () => false, new Map([["alert:a1", 1000]]));
+  expect(box.list()).toHaveLength(1);
+  // restarted before the push went: told again (before lacks it), still owed since 1000
+  t = 2000;
+  const again = new Inbox(file, () => t);
+  again.record(new Map(), now, () => false, new Map([["alert:a1", 1000]]));
+  expect(again.list()).toHaveLength(1);
+  // a later round of the same key, owed from after its row: a new row, as before
+  again.record(new Map(), now, () => false, new Map([["alert:a1", 1500]]));
+  expect(again.list()).toHaveLength(2);
+});
+
+test("a list that couldn't be saved says so, and is saved again on the next record", () => {
+  const d = dir();
+  const box = new Inbox(join(d, "missing", "inbox.json"));
+  const now = new Map([["alert:a1", { title: "Deploy is down", body: "", tag: "alert:a1", topic: "needs" }]]);
+  box.record(new Map(), now);
+  expect(box.saved).toBe(false);
+  (box as any).file = join(d, "inbox.json");
+  box.record(now, now);
+  expect(box.saved).toBe(true);
+  expect(JSON.parse(readFileSync(join(d, "inbox.json"), "utf8"))).toHaveLength(1);
+});
+
 test("pin: Push lists its devices by a hash, never an endpoint, with last seen and its last alert", async () => {
   const file = join(dir(), "push.json");
   const p = new Push(() => "mailto:x@example.com", file);
@@ -231,4 +287,21 @@ test("a task Ready again is a new row; the old round's row closes", () => {
   const rows = box.list().filter((x) => x.key === "ready:HERD-4");
   expect(rows.map((x) => [x.action, !!x.closed])).toEqual([["review:HERD-4:2", false], ["review:HERD-4:1", true]]);
   expect(rows[0].url).toContain("action=review%3AHERD-4%3A2");
+});
+
+test("an agent's alert row stands, so it stays open in the bell past 7 days; a row made before it stood is opened", () => {
+  let t = 10 * KEEP_MS;
+  const file = join(dir(), "inbox.json");
+  const box = new Inbox(file, () => t);
+  const plain = { title: "Deploy is down", body: "checks fail", tag: "alert:n1", topic: "needs" };
+  // made by an older service: no stands
+  box.record(new Map(), new Map([["alert:n1", plain]]));
+  expect(box.list()[0].waits).toBeUndefined();
+  // this one reads it again from its durable row (alert-rows.ts: every row stands)
+  const now = new Map<string, Made>([["alert:n1", { ...plain, stands: true }]]);
+  box.record(new Map([["alert:n1", plain]]), now);
+  expect(box.list()[0].waits).toBe(true);
+  t += 3 * KEEP_MS;
+  box.record(now, now);
+  expect(box.list().map((x) => x.key)).toEqual(["alert:n1"]);
 });

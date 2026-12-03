@@ -76,16 +76,18 @@ test("in new words, its bell row is updated: one row, on top, unread; cleared, i
   expect(box.list().map((x) => [x.key, stateOf(x)])).toEqual([["alert:md", "Resolved"], ["alert:mu", "Waiting"]]);
 });
 
-test("one whose row the bell no longer keeps (past 7 days) comes back as a new row when its words change", () => {
+// layer 7, part 2 (docs/specs/layers/7-alerts-then-the-outbox.md): an alert still open never leaves the bell by its 7
+// days; it used to, and came back as a new row only when its words changed
+test("one still open stays in the bell past 7 days, and says its new words when they change", () => {
   let t = 1000;
   const box = new Inbox(join(mkdtempSync(join(tmpdir(), "malert-")), "inbox.json"), () => t);
   const first = bell([disk("91% used on /")]);
   box.record(new Map(), first);
   t += KEEP_MS + 1;
-  // still the same words: nothing new to say, and its old row is gone
+  // still the same words: nothing new to say, and its row is still there, open
   box.record(first, first);
-  expect(box.list()).toEqual([]);
+  expect(box.list().map((x) => [x.key, x.body, stateOf(x)])).toEqual([["alert:md", "91% used on /", "Waiting"]]);
   const again = bell([disk("97% used on /")]);
-  expect(box.record(first, again)).toBe(true);
-  expect(box.list().map((x) => [x.key, x.body, x.at, stateOf(x)])).toEqual([["alert:md", "97% used on /", t, "Waiting"]]);
+  box.record(first, again);
+  expect(box.list().find((x) => x.body === "97% used on /")).toMatchObject({ key: "alert:md", at: t });
 });

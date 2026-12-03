@@ -542,15 +542,8 @@ class Conversations:
                 homes.update(self.party(a).home for a in conv["message"]["to"])
         return homes
 
-    def take(self, message, caller):
-        """Check one message in protocol/README.md's order, record it when accepted, and answer as a fixture step
-        does. caller is the caller check's answer (#750), required: from becomes it, whatever the message says, and
-        with no verified caller (None) the message is invalid."""
-        try:
-            m = as_doubles(dict(message))  # one numeric domain, before any check or print
-        except ValueError:
-            return Answer(Expect.INVALID)
-        m["from"] = caller
+    def _shape(self, m):
+        """Checks 1 to 3 of protocol/README.md's order: its version, its kind, its schema and act. None: it passes."""
         c = self.c
         v = m.get("v")
         if _type_of(v) == "number" and float(v).is_integer() and v > c.registry["version"]:
@@ -565,14 +558,12 @@ class Conversations:
             return Answer(Expect.INVALID, limit=limit or None)
         if kind == Kind.QUESTION and not _parts_apart(m["payload"].get("parts")):  # one id per part
             return Answer(Expect.INVALID)
-        mid = m["id"]
-        printed = canonical({f: m[f] for f in _PRINT if f in m})
-        if mid in self.messages:
-            first = self.messages[mid]
-            if first["print"] != printed:
-                return _refused(Refusal.SAME_ID_OTHER_PRINT)
-            return Answer(Expect.DUPLICATE, first["answer"].state, first["answer"].reaches)
-        k = c.kinds[kind]
+        return None
+
+    def _parties(self, m):
+        """Checks 5 and 6: who may send it and who may receive it. None: they may."""
+        k = self.c.kinds[m["kind"]]
+        kind = m["kind"]
         sender = self.party(m["from"])
         if sender.position is None or sender.position not in k["from"] or (
                 sender.profile is not None and kind not in sender.profile["sends"]):
@@ -586,6 +577,46 @@ class Conversations:
                 return _refused(Refusal.WRONG_RECIPIENT)
             if sender.position == Position.STAFF and r.position == Position.STAFF and not self._same_task(sender, r):
                 return _refused(Refusal.WRONG_RECIPIENT)
+        return None
+
+    def refusal(self, message, caller):
+        """What the contract says of one envelope on its own, before any record is written: checks 1 to 3, 5 and 6 of
+        protocol/README.md's order (what needs the conversations, 4 and 7, is the record's). -> (the message as
+        checked, None) when it passes, or (None, the Answer: invalid or {"refused": reason}). caller is the sender."""
+        try:
+            m = as_doubles(dict(message))
+        except ValueError:
+            return None, Answer(Expect.INVALID)
+        m["from"] = caller
+        bad = self._shape(m) or self._parties(m)
+        return (None, bad) if bad else (m, None)
+
+    def take(self, message, caller):
+        """Check one message in protocol/README.md's order, record it when accepted, and answer as a fixture step
+        does. caller is the caller check's answer (#750), required: from becomes it, whatever the message says, and
+        with no verified caller (None) the message is invalid."""
+        try:
+            m = as_doubles(dict(message))  # one numeric domain, before any check or print
+        except ValueError:
+            return Answer(Expect.INVALID)
+        m["from"] = caller
+        c = self.c
+        bad = self._shape(m)
+        if bad:
+            return bad
+        mid = m["id"]
+        printed = print_of(m)
+        if mid in self.messages:
+            first = self.messages[mid]
+            if first["print"] != printed:
+                return _refused(Refusal.SAME_ID_OTHER_PRINT)
+            return Answer(Expect.DUPLICATE, first["answer"].state, first["answer"].reaches)
+        bad = self._parties(m)
+        if bad:
+            return bad
+        kind = m["kind"]
+        k = c.kinds[kind]
+        sender = self.party(m["from"])
         act = Act(m["act"])
         changes = {}
         effects = []  # run once every check passed
@@ -767,3 +798,9 @@ def _answers_its_parts(parts, p):
 
 _KIND = re.compile(r"^[a-z][a-z0-9-]{0,39}\Z")
 _PRINT = ("act", "kind", "from", "to", "re", "supersedes", "made", "body", "refs", "payload")  # print-is-the-whole-envelope
+
+
+def print_of(m):
+    """A message's print: canonical JSON of the whole envelope as sent (_PRINT), the same bytes on every retry. Its id
+    and version are the key, and `space`, Delivery's own stamp, is outside it: a retry after a task moved is the same."""
+    return canonical({f: m[f] for f in _PRINT if f in m})

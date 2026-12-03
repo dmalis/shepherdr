@@ -2169,11 +2169,13 @@ class NeedRowsGuard(unittest.TestCase):
     """Layer 7 (docs/specs/layers/7-alerts-then-the-outbox.md, part 1): alerts are durable Needs rows, raised and
     cleared only through need_rows.py, the one writer of the machine's .need-rows.json; and the shared shepherdr.alert
     label (four writers, last one wins: Feedback 4b5aa9627a) gains no writer. LABEL_LEFT counts each file's writes of it,
-    which stay only for the switch's off side: they only go down (part 3 takes them to none)."""
+    which stay only for the switch's off side: they only go down (part 3 takes them to none). Raises and clears are
+    counted apart (part 2): a clear of the label (an empty value) never pays for a new raise."""
 
     FOLDER = J("mods", "tasks", "bin", "shepherdr_task")
-    LABEL = re.compile(r"shepherdr\.alert=|\{ALERT\}=")
-    LABEL_LEFT = {"needs.py": 2, "revive.py": 2, "tick.py": 2, "triage.py": 1}
+    LABEL = re.compile(r"(?:shepherdr\.alert|\{ALERT\})=(\"\])?")
+    RAISES_LEFT = {"needs.py": 1, "revive.py": 1, "tick.py": 1, "triage.py": 1}
+    CLEARS_LEFT = {"needs.py": 1, "revive.py": 1, "tick.py": 1}
 
     def files(self):
         for f in sorted(os.listdir(self.FOLDER)):
@@ -2186,9 +2188,46 @@ class NeedRowsGuard(unittest.TestCase):
         self.assertEqual(bad, [], "the alert rows are raised and cleared through need_rows (raise_need, clear_need)")
 
     def test_the_shared_label_gains_no_writer(self):
-        got = {f: n for f, text in self.files() if (n := len(self.LABEL.findall(text)))}
-        self.assertEqual(got, self.LABEL_LEFT, "a new alert is a row (need_rows.raise_need), never the shared label "
-                         "(a removal lowers its LABEL_LEFT count)")
+        raises, clears = {}, {}
+        for f, text in self.files():
+            for clear in self.LABEL.findall(text):
+                d = clears if clear else raises
+                d[f] = d.get(f, 0) + 1
+        self.assertEqual(raises, self.RAISES_LEFT, "a new alert is a row (need_rows.raise_need), never the shared label "
+                         "(a removal lowers its RAISES_LEFT count)")
+        self.assertEqual(clears, self.CLEARS_LEFT, "a label's clear stays only beside its raise (a removal lowers its "
+                         "CLEARS_LEFT count)")
+
+
+class OutboxGuard(unittest.TestCase):
+    """Layer 7 (docs/specs/layers/7-alerts-then-the-outbox.md, part 2): the conversation store has one writer, outbox.py.
+    No other file of shepherdr_task names its file or opens SQLite, and nothing in the service writes it."""
+
+    FOLDER = J("mods", "tasks", "bin", "shepherdr_task")
+
+    def test_only_the_outbox_opens_the_store(self):
+        bad = []
+        for f in sorted(os.listdir(self.FOLDER)):
+            if not f.endswith(".py") or f == "outbox.py":
+                continue
+            with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                text = fh.read()
+            if ".conversations.db" in text or re.search(r"^\s*(import sqlite3|from sqlite3 )", text, re.M):
+                bad.append(f)
+        self.assertEqual(bad, [], "the message store is read and written through outbox.py (deliver, state, mark)")
+
+    def test_the_service_never_writes_the_store(self):
+        bad = []
+        for root in (J("service"), J("core"), J("web")):
+            for d, _, names in os.walk(root):
+                if "node_modules" in d:
+                    continue
+                for n in names:
+                    if n.endswith((".ts", ".tsx", ".js")):
+                        with open(os.path.join(d, n), encoding="utf-8", errors="replace") as fh:
+                            if ".conversations.db" in fh.read():
+                                bad.append(os.path.join(d, n))
+        self.assertEqual(bad, [], "Bun never writes the conversation store (rebuild.md, the bridge rule)")
 
 
 class ReviewLedgerGuard(unittest.TestCase):

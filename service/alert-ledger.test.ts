@@ -6,7 +6,8 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AlertLedger, CLOSE_AFTER_MS, GONE_GRACE_MS, eventOf } from "./alert-ledger.ts";
+import { AlertLedger, CLOSE_AFTER_MS, GONE_GRACE_MS, OWED_KEEP_MS, eventOf } from "./alert-ledger.ts";
+import { Inbox } from "./inbox.ts";
 import { alertsOf, pushChanges } from "./push.ts";
 import { withAttention } from "../web/shared/attention.ts";
 
@@ -188,4 +189,109 @@ test("nothing goes while what was sent can't be kept; it goes once it can", () =
   (l as any).file = join(dir, "alerted.json");
   at += 1000;
   expect(tick(l, snapOf({ ask: "q1" }))).toEqual(["need:SHOP-1/worker:q1"]);
+});
+
+// Layer 7, part 2 (docs/specs/layers/7-alerts-then-the-outbox.md): an alert is owed from the moment it is kept until its
+// bell row is saved and its push has gone (main.ts alertNew). A restart in between tells it again, once.
+function tellTick(l: AlertLedger, snap: any, box: Inbox, crash = false) {
+  const now = alertsOf(snap);
+  const before = l.prior(now);
+  let out = before ? pushChanges(before as any, now, 1) : [];
+  l.track(snap.attention);
+  l.keep(now);
+  l.owe([...out.map((a) => a.key), ...(before ? [...now.keys()].filter((k) => !before.has(k)) : [])]);
+  if (!l.save()) { l.unsend(out.map((a) => a.key)); out = []; }
+  if (crash) return out.map((a) => a.key);   // stopped here: kept and owed, its bell row and push never made
+  box.record(before as any, now, () => false, l.owing());
+  if (!box.saved) return [];
+  if (box.confirmed) l.paid([...l.owing().keys()].filter((k) => now.has(k)));
+  l.save();
+  return out.map((a) => a.key);
+}
+
+test("an alert kept but never told (a restart came between) goes once after the restart, one bell row", () => {
+  const file = fileIn();
+  const bell = join(mkdtempSync(join(tmpdir(), "ledger-")), "inbox.json");
+  let at = T0;
+  const l1 = new AlertLedger(file, () => at);
+  tellTick(l1, snapOf(), new Inbox(bell, () => at));
+  at += 1000;
+  expect(tellTick(l1, snapOf({ ask: "q1" }), new Inbox(bell, () => at), true)).toEqual(["need:SHOP-1/worker:q1"]);
+  expect(Object.keys(JSON.parse(readFileSync(file, "utf8")).owed)).toEqual(["need:SHOP-1/worker:q1"]);
+  // started again: still owed, so it goes, and only once
+  at += 1000;
+  const l2 = new AlertLedger(file, () => at);
+  const box = new Inbox(bell, () => at);
+  expect(tellTick(l2, snapOf({ ask: "q1" }), box)).toEqual(["need:SHOP-1/worker:q1"]);
+  expect(box.list().filter((x) => x.key === "need:SHOP-1/worker:q1")).toHaveLength(1);
+  expect(tellTick(l2, snapOf({ ask: "q1" }), box)).toEqual([]);
+  expect(new AlertLedger(file, () => at).owing().size).toBe(0);
+  // stopped after the bell row, before the push: told again once, still one row
+  at += 1000;
+  expect(tellTick(l2, snapOf({ ask: "q2" }), box, true)).toEqual(["need:SHOP-1/worker:q2"]);
+  box.record(l2.prior(alertsOf(snapOf({ ask: "q2" }))) as any, alertsOf(snapOf({ ask: "q2" })), () => false, l2.owing());
+  const l3 = new AlertLedger(file, () => at);
+  const box3 = new Inbox(bell, () => at);
+  expect(tellTick(l3, snapOf({ ask: "q2" }), box3)).toEqual(["need:SHOP-1/worker:q2"]);
+  expect(box3.list().filter((x) => x.key === "need:SHOP-1/worker:q2")).toHaveLength(1);
+});
+
+test("nothing goes before its bell row is kept; it goes once the list can be saved", () => {
+  let at = T0;
+  const d = mkdtempSync(join(tmpdir(), "ledger-"));
+  const l = new AlertLedger(fileIn(), () => at);
+  const box = new Inbox(join(d, "missing", "inbox.json"), () => at);
+  tellTick(l, snapOf(), box);
+  at += 1000;
+  expect(tellTick(l, snapOf({ ask: "q1" }), box)).toEqual([]);
+  (box as any).file = join(d, "inbox.json");
+  at += 1000;
+  expect(tellTick(l, snapOf({ ask: "q1" }), box)).toEqual(["need:SHOP-1/worker:q1"]);
+  expect(tellTick(l, snapOf({ ask: "q1" }), box)).toEqual([]);
+});
+
+test("an owed alert its machine can't show after a restart stays owed, and goes once when it shows again", () => {
+  const file = fileIn();
+  const bell = join(mkdtempSync(join(tmpdir(), "ledger-")), "inbox.json");
+  let at = T0;
+  const l1 = new AlertLedger(file, () => at);
+  tellTick(l1, snapOf(), new Inbox(bell, () => at));
+  at += 1000;
+  tellTick(l1, snapOf({ ask: "q1" }), new Inbox(bell, () => at), true);
+  // started again while its machine is away: the first read can't see it
+  at += 1000;
+  const l2 = new AlertLedger(file, () => at);
+  const box = new Inbox(bell, () => at);
+  expect(tellTick(l2, snapOf(), box)).toEqual([]);
+  expect(new AlertLedger(file, () => at).owing().has("need:SHOP-1/worker:q1")).toBe(true);
+  // back: told once, one bell row
+  at += 1000;
+  expect(tellTick(l2, snapOf({ ask: "q1" }), box)).toEqual(["need:SHOP-1/worker:q1"]);
+  expect(tellTick(l2, snapOf({ ask: "q1" }), box)).toEqual([]);
+  expect(box.list().filter((x) => x.key === "need:SHOP-1/worker:q1")).toHaveLength(1);
+  // one that never comes back is owed no more after a week
+  at += 1000;
+  tellTick(l2, snapOf({ ask: "q2" }), box, true);
+  at += OWED_KEEP_MS + 1;
+  tellTick(l2, snapOf(), box);
+  expect(l2.owing().has("need:SHOP-1/worker:q2")).toBe(false);
+});
+
+test("a bell row whose save isn't confirmed stays owed (told again after a restart); confirmed, it's paid", () => {
+  const file = fileIn();
+  const bell = join(mkdtempSync(join(tmpdir(), "ledger-")), "inbox.json");
+  let at = T0;
+  const l = new AlertLedger(file, () => at);
+  const box = new Inbox(bell, () => at);
+  tellTick(l, snapOf(), box);
+  at += 1000;
+  const real = (box as any).save.bind(box);
+  (box as any).save = () => { real(); box.confirmed = false; };
+  tellTick(l, snapOf({ ask: "q1" }), box);
+  expect(new AlertLedger(file, () => at).owing().has("need:SHOP-1/worker:q1")).toBe(true);
+  (box as any).save = real;
+  at += 1000;
+  tellTick(l, snapOf({ ask: "q1" }), box);
+  expect(new AlertLedger(file, () => at).owing().size).toBe(0);
+  expect(box.list().filter((x) => x.key === "need:SHOP-1/worker:q1")).toHaveLength(1);
 });
