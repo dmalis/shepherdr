@@ -3446,6 +3446,49 @@ class ADecisionSurvivesARebase(Base):
         self.assertEqual(self.policy("checks"), "checks")
         self.assertTrue(self.merged(b), "it merges at the rebased commit once its checks pass")
 
+    def test_an_answer_for_a_commit_is_never_asked_again_for_it(self):
+        """Must-keep (other spaces' Assistants, 2026-12-03): its Assistant answered "Out of review rounds" for a commit,
+        and was asked again twice for that same commit. Every ready again on it hands in on that answer."""
+        a = self.decided()
+        wid = self.task["ask"]["id"]
+        for _ in range(2):
+            self.task["state"] = "running"   # its worker took it up again, and changed nothing
+            self.assertIsNone(self.ready_cmd(), "the same commit: its answer stands")
+            self.assertEqual(self.task["ask"]["id"], wid, "nothing asked again")
+            self.assertEqual(landing.decision(self.store, self.task, a)["answer"], "merge")
+
+    def test_an_answer_after_a_rebase_only_move_is_taken_once(self):
+        """Must-keep (other spaces' Assistants, 2026-12-03): a landing answer given after its worker rebased was refused
+        twice with "asked for another base", while its worker waited for that answer. Asked at a, rebased to b with its
+        own change the same (the carry rule): the answer to that request is taken, its worker's next ready asks nothing
+        again, and it merges at b. A rebase that changed a line of its own is still refused, every time."""
+        a = self.work()
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        wid = self.task["ask"]["id"]
+        self.assertEqual(self.task["ask"]["landing"], a)
+        self.main_moves()
+        b = self.rebase()
+        self.decide("merge")
+        self.assertIsNone(self.ready_cmd(), "the same change on the new main: nothing asked again")
+        self.assertEqual(self.task["ask"]["id"], wid)
+        d = self.task["landing_decision"]
+        self.assertEqual((d["head"], d["answer"], d["rebased_from"]), (b, "merge", a))
+        self.assertEqual(self.policy("checks"), "checks")
+        self.assertTrue(self.merged(b), "it merges at the rebased commit")
+
+    def test_an_answer_after_a_rebase_that_changed_its_own_line_is_refused(self):
+        a = self.work()
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        self.main_moves()
+        b = self.rebase(mine="mine, changed while rebasing")
+        for _ in range(2):
+            with self.assertRaises(Fail) as e:
+                self.decide("merge")
+            self.assertIn("another base", str(e.exception))
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd(), "asked again, for b")
+        self.assertEqual(self.task["ask"]["landing"], b)
+        self.assertIsNone(landing.decision(self.store, self.task, b))
+
     def test_a_rebase_with_one_changed_line_of_its_own_asks_again(self):
         a = self.decided()
         wid = self.task["ask"]["id"]

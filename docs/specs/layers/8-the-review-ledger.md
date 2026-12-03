@@ -112,6 +112,29 @@ landing record, its save and the merge call stay `pr_merge`'s, after `decide`.
   being checked" because another run is going; a run that exists keeps its link on the wait. Starting a missing run
   (once per workflow and commit) is a follow-up.
 
+## The open must-keeps before Stable's checkpoint
+
+#850's must-land list keeps #923's older approval paths open for this layer; each must-keep has a test, listed with
+"was there" or "added" in its pull request. What this part adds, all through the Merge gate's one check:
+
+- **Any later read, at the one merge call too.** `merge_gate.decide`'s checks hold binds the person's Accept to the
+  view it reads (`landing.accept_hold`) before the checks' own wait, so a retry that reads GitHub itself (a red base
+  let go) ends an Accept GitHub has shown once it reads another head. That commit is its own landing policy's to decide
+  at the same merge (`merge_hold`), its card saying what the Accept was for and what it is now.
+- **The guard reads each function on its own** (#923's item 4): `test_repo.accept_check_misses`, a nested function by
+  its path. **A clean rebase replays on git 2.38 and 2.39** (item 5): `after_merge._put` falls back to throwaway
+  commits whose one merge base holds the base's tree, since `merge-tree --merge-base` came in 2.40.
+- **An Assistant's hold blocks Mark as done** (other spaces' Assistants; the Assistant's answer, 2026-12-03): the
+  developer passes On hold only from the card that showed it at its commit (`accept --on-hold`, kept on the Accept as
+  the hold's mark, `landing.hold_mark`); any other Accept is refused with the hold's words, an agent never passes it,
+  and an Accept given before the hold never lands a later merge. Turned down: the developer's Accept passing any hold
+  (main before this), and refusing the developer until the Assistant lifts it (the developer is the owner).
+- **An answer after a rebase is taken** when the worker's commit replays exactly the asked commit's change
+  (`landing.rebased_only`, the carry rule's `replayed`): ready then carries it. Before, the request stayed open and
+  each answer was refused with "asked for another base" while its worker waited for it.
+- **#908:** main's "a base move asks again" stays: Shepherdr rebases nothing itself. A move the worker rebased over
+  with its own change the same carries by the range-diff rule (`ADecisionSurvivesARebase`), and any other asks again.
+
 ## The guard
 
 `test/test_repo.py`'s `ReviewLedgerGuard`: no engine file but `review_ledger.py` appends to or assigns

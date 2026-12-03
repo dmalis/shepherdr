@@ -1355,6 +1355,20 @@ def keep_decision(s, t, head, base, at_point, how, words, by, wid, checks_seen, 
     s.dirty = True
 
 
+def rebased_only(s, t, a, head, by):
+    """answer(), a request asked at head whose base moved since: its worker has rebased it onto that base, and its
+    worktree's commit now replays exactly head's own change (replayed: carry_rebase's rule). Then the answer is for head,
+    and the worker's next ready carries it to the rebased commit, as a decision made before the rebase would be; never
+    refused again and again while the worker waits for it (other spaces' Assistants, 2026-12-03). The person's own
+    answer binds only its commit (#923). -> bool."""
+    wt, was = t.get("worktree"), a.get("landing_point")
+    if by == "person" or not (wt and os.path.isdir(wt) and was and head) or a.get("landing_base", base_of(t)) != base_of(t):
+        return False
+    ok, now_head, _ = git(wt, "rev-parse", "HEAD")
+    at = point(s, t, now_head) if ok and now_head and now_head != head else None
+    return bool(at) and not base_moved(s, t, at, now_head) and replayed(wt, was, head, at, now_head)
+
+
 def answered_again(args, t, name):
     """#883's follow-up: `answer --wait <wid> --land <how>` on a wait answered already, judged by the decision saved on
     it. The same choice: said as a success that sends and decides nothing again (the person's card retries what came
@@ -1393,8 +1407,8 @@ def answer(s, t, wid, how, words, by):
         raise Fail(f"{s.name(t)}'s worktree isn't here, so Herdr can't say which commit the decision is for. Nothing was "
                    "answered.")
     base, at_point = a.get("landing_base", base_of(t)), a.get("landing_point")
-    if base != base_of(t) or (at_point and a.get("landing") and point(s, t, head) not in (None, at_point)) or \
-            base_moved(s, t, a.get("landing_base_at"), head):
+    if (base != base_of(t) or (at_point and a.get("landing") and point(s, t, head) not in (None, at_point)) or
+            base_moved(s, t, a.get("landing_base_at"), head)) and not rebased_only(s, t, a, head, by):
         raise Fail(f"Wait {wid} on {s.name(t)} was asked for another base than its pull request's now: its worker's "
                    "next ready asks again, with the change as it merges now. Nothing was answered.")
     if a.get("red") and how in LANDS:
