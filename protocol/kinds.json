@@ -234,6 +234,16 @@
     "summary_chars": 300,
     "review_packet_inline_chars": 4000
   },
+  "seen": {
+    "about": "What a sender sees of each mark (#598, promise 2): delivered only when the mark is taken, which only evidence moves it to; not delivered only when it failed; every other state, a try included, not yet confirmed, with its cause and since when. Withdrawn is a message taken back, never a delivery.",
+    "pending": "not-yet-confirmed",
+    "held": "not-yet-confirmed",
+    "typed": "not-yet-confirmed",
+    "taken": "delivered",
+    "failed": "not-delivered",
+    "unknown": "not-yet-confirmed",
+    "withdrawn": "withdrawn"
+  },
   "stall_limits": {
     "about": "G7: how long each state, mark and held cause may last before it shows as stalled, in minutes from its own since when; null is an explicit none. A limit only shows: it never sends, drops or stops anything.",
     "agent_state": {"starting": 3, "working": 20, "asking": null, "resting": null, "gone": null},

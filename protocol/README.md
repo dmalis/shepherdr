@@ -17,6 +17,7 @@ read it and how to extend it.
 | `schemas/kinds.schema.json`, `schemas/fixture.schema.json` | The shape of the registry and of a fixture |
 | `roles/` | The built-in profiles: `assistant`, `worker`, `reviewer`, `helper` |
 | `fixtures/` | Whole conversations played step by step, each step with the answer the protocol must give |
+| `cases/evidence.json` | Delivery's evidence rule, case by case (its shape: `schemas/evidence-cases.schema.json`): when a mark may turn taken, and when a message may be typed again on its own; both languages' `judge` must give each verdict |
 | `asyncapi.yaml` | The contract seen from Delivery (AsyncAPI 3.1): the machine's door, each agent's inbox, the record's events |
 
 The schemas are JSON Schema draft-07, the version AsyncAPI 3.1 must support.
@@ -56,7 +57,11 @@ message's own `from` is replaced by it. Numbers have one domain, the double Java
 nearest double before any check (`2^53 + 1` is `2^53`), and one no double holds (`1e400`) is `invalid`. A message's
 print is canonical JSON with each number as JavaScript writes it (`3800.0` is `3800`, `10^21` is `1e+21`), so a retry
 has one print in both languages. G7's stall limits are `kinds.json`'s
-`stall_limits`: every agent state, mark and held cause, in minutes or an explicit `null`.
+`stall_limits`: every agent state, mark and held cause, in minutes or an explicit `null`. What a sender sees of each
+mark is `kinds.json`'s `seen` (delivered only from `taken`, not delivered from `failed`, withdrawn, and every other
+mark not yet confirmed), read through each reader's `seen(mark)`. A many-part question carries `parts` instead of
+`options`, each with its own id and choices, and its answer answers every part once by its id
+(`fixtures/many-part.json`).
 
 On an inform, `re` names any known message (a reply to a chat, a fact about a task), never a conversation it
 moves; `supersedes` names an earlier fact of the same kind, sender and `coalesce` keys, which becomes `superseded`.

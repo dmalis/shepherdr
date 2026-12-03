@@ -32,6 +32,9 @@
     "delivery": {"description": "How a kind reaches an agent's context.", "type": "string", "enum": ["wake", "next-turn", "screen"]},
     "conversation_state": {"type": "string", "enum": ["open", "accepted", "closed", "withdrawn", "superseded"]},
     "mark": {"description": "One recipient's state for one message (the record's, never in the envelope).", "type": "string", "enum": ["pending", "held", "typed", "taken", "failed", "unknown", "withdrawn"]},
+    "seen": {"description": "What a sender sees of one recipient's mark: VISION's three delivery states, and withdrawn for a message taken back. kinds.json's seen maps each mark to one; nothing else decides it.", "type": "string", "enum": ["delivered", "not-delivered", "not-yet-confirmed", "withdrawn"]},
+    "evidence": {"description": "What proves a message was taken (communication.md, The marks): herdr-core's answer to that very try started a turn (turn-started); the recipient's own session log holds the id (in-log); the recipient cited the id in a typed command (cited). Nothing else counts.", "type": "string", "enum": ["turn-started", "in-log", "cited"]},
+    "unconfirmed": {"description": "Why a message with no evidence may not be typed again on its own: it was typed bare, with no id in its text (bare-text); no log is known for a try or none was read (no-log); the log was replaced by another session or file (log-replaced); it shrank below a try's length (log-shrunk); it was not read whole from the earliest try (part-read); no turn ended after the last try (not-rested).", "type": "string", "enum": ["bare-text", "no-log", "log-replaced", "log-shrunk", "part-read", "not-rested"]},
     "agent_state": {"description": "Agent state's word for one agent (never in the envelope).", "type": "string", "enum": ["starting", "working", "asking", "resting", "gone"]},
     "verdict": {"type": "string", "enum": ["pass", "must-fix", "no-result"]},
     "action": {

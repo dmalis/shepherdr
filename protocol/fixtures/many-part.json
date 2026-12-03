@@ -1,0 +1,120 @@
+{
+  "$schema": "../schemas/fixture.schema.json",
+  "title": "A many-part question, and its answer",
+  "about": "One shape for a question with several parts, and one for its answer (#833, from layer 2): each part has its own id and choices, and the answer answers every part once by its id. Upstream answers arrived as '[object Object]' because neither side had a shape.",
+  "steps": [
+    {
+      "note": "The task opens.",
+      "message": {"v": 1, "id": "task:SHOP-30", "act": "request", "kind": "task", "from": "assistant:shop", "to": ["worker:SHOP-30"], "made": "2026-12-03T09:00:00Z",
+        "payload": {"title": "Sessions that survive a restart", "brief": {"id": "brief:SHOP-30", "rev": "30a30a30", "title": "Sessions that survive a restart: brief", "size": 2100}}},
+      "expect": "accepted", "state": {"task:SHOP-30": "open"}
+    },
+    {
+      "note": "Three parts: two with their own choices, one answered in words.",
+      "message": {"v": 1, "id": "question:SHOP-30:1", "act": "ask", "kind": "question", "from": "worker:SHOP-30", "to": ["assistant:shop"], "re": "task:SHOP-30", "made": "2026-12-03T09:10:00Z",
+        "body": "Three things decide how sessions are kept; each is its own choice.",
+        "payload": {"need": "decision", "title": "How should sessions be kept?", "blocking": true, "parts": [
+          {"id": "store", "title": "Where do sessions live?", "recommended": "db",
+           "options": [{"id": "db", "label": "In the database", "changes": "One table more; survives every restart"},
+                       {"id": "redis", "label": "In Redis", "changes": "A new service to run"}]},
+          {"id": "expiry", "title": "How long does a session last?"},
+          {"id": "cookie", "title": "Keep the old cookie name?",
+           "options": [{"id": "keep", "label": "Keep it", "changes": "Nobody is signed out"},
+                       {"id": "drop", "label": "Drop it", "changes": "Everyone signs in once more"}]}]}},
+      "expect": "accepted", "state": {"question:SHOP-30:1": "open"}, "reaches": {"assistant:shop": "wake"}
+    },
+    {
+      "note": "A question has its own choices or parts, never both.",
+      "message": {"v": 1, "id": "question:SHOP-30:2", "act": "ask", "kind": "question", "from": "worker:SHOP-30", "to": ["assistant:shop"], "re": "task:SHOP-30", "made": "2026-12-03T09:11:00Z",
+        "payload": {"need": "decision", "title": "Both at once?",
+          "options": [{"id": "a", "label": "A", "changes": "a"}, {"id": "b", "label": "B", "changes": "b"}],
+          "parts": [{"id": "one", "title": "One?"}, {"id": "two", "title": "Two?"}]}},
+      "expect": "invalid"
+    },
+    {
+      "note": "Two parts with one id can't be answered apart: refused.",
+      "message": {"v": 1, "id": "question:SHOP-30:3", "act": "ask", "kind": "question", "from": "worker:SHOP-30", "to": ["assistant:shop"], "re": "task:SHOP-30", "made": "2026-12-03T09:12:00Z",
+        "payload": {"need": "decision", "title": "Twice the same part?", "parts": [{"id": "one", "title": "One?"}, {"id": "one", "title": "One again?"}]}},
+      "expect": "invalid"
+    },
+    {
+      "note": "A hand-up carries one pick for every question it covers, which can't answer each part: it may not cover a many-part question, which stays open for its own answer.",
+      "message": {"v": 1, "id": "hand-up:shop:30", "act": "ask", "kind": "hand-up", "from": "assistant:shop", "to": ["developer"], "made": "2026-12-03T09:14:00Z",
+        "payload": {"need": "decision", "title": "How should sessions be kept?", "covers": ["question:SHOP-30:1"], "recommended": "db",
+          "options": [{"id": "db", "label": "In the database", "changes": "One table more"}, {"id": "redis", "label": "In Redis", "changes": "A new service"}]}},
+      "expect": {"refused": "wrong-target"}, "state": {"question:SHOP-30:1": "open"}
+    },
+    {
+      "note": "A pick for the whole question means nothing when it has parts.",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:1:a", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:1", "made": "2026-12-03T09:15:00Z",
+        "payload": {"outcome": "answered", "pick": "db"}},
+      "expect": {"refused": "wrong-target"}, "state": {"question:SHOP-30:1": "open"}
+    },
+    {
+      "note": "An answer that leaves a part out is refused: every part is answered once.",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:1:b", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:1", "made": "2026-12-03T09:15:00Z",
+        "payload": {"outcome": "answered", "parts": [{"part": "store", "pick": "db"}, {"part": "expiry", "words": "Thirty days"}]}},
+      "expect": {"refused": "wrong-target"}, "state": {"question:SHOP-30:1": "open"}
+    },
+    {
+      "note": "A part answered twice is refused, even when every part is named.",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:1:c", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:1", "made": "2026-12-03T09:15:00Z",
+        "payload": {"outcome": "answered", "parts": [{"part": "store", "pick": "db"}, {"part": "store", "pick": "redis"}, {"part": "expiry", "words": "Thirty days"}, {"part": "cookie", "pick": "keep"}]}},
+      "expect": {"refused": "wrong-target"}, "state": {"question:SHOP-30:1": "open"}
+    },
+    {
+      "note": "A part nobody asked is refused.",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:1:d", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:1", "made": "2026-12-03T09:15:00Z",
+        "payload": {"outcome": "answered", "parts": [{"part": "store", "pick": "db"}, {"part": "expiry", "words": "Thirty days"}, {"part": "theme", "pick": "dark"}]}},
+      "expect": {"refused": "wrong-target"}, "state": {"question:SHOP-30:1": "open"}
+    },
+    {
+      "note": "A part's pick must be one of that part's own choices.",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:1:e", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:1", "made": "2026-12-03T09:15:00Z",
+        "payload": {"outcome": "answered", "parts": [{"part": "store", "pick": "keep"}, {"part": "expiry", "words": "Thirty days"}, {"part": "cookie", "pick": "keep"}]}},
+      "expect": {"refused": "wrong-target"}, "state": {"question:SHOP-30:1": "open"}
+    },
+    {
+      "note": "Every part once, by its id: accepted, the question closes and its asker is woken with the whole answer.",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:1", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:1", "made": "2026-12-03T09:16:00Z",
+        "payload": {"outcome": "answered", "words": "Go with the recommended ones.", "parts": [{"part": "cookie", "pick": "keep"}, {"part": "store", "pick": "db", "words": "Postgres is already there"}, {"part": "expiry", "words": "Thirty days, renewed on use"}]}},
+      "expect": "accepted", "state": {"question:SHOP-30:1": "closed"}, "reaches": {"worker:SHOP-30": "wake"}
+    },
+    {
+      "note": "A plain question, with no parts.",
+      "message": {"v": 1, "id": "question:SHOP-30:4", "act": "ask", "kind": "question", "from": "worker:SHOP-30", "to": ["assistant:shop"], "re": "task:SHOP-30", "made": "2026-12-03T09:20:00Z",
+        "payload": {"need": "decision", "title": "Log the session ids?", "options": [{"id": "yes", "label": "Log them", "changes": "Ids in the logs"}, {"id": "no", "label": "Don't", "changes": "Nothing logged"}]}},
+      "expect": "accepted", "state": {"question:SHOP-30:4": "open"}
+    },
+    {
+      "note": "Parts in the answer to a question that has none are refused.",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:4:a", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:4", "made": "2026-12-03T09:21:00Z",
+        "payload": {"outcome": "answered", "parts": [{"part": "yes", "pick": "yes"}, {"part": "no", "words": "no"}]}},
+      "expect": {"refused": "wrong-target"}, "state": {"question:SHOP-30:4": "open"}
+    },
+    {
+      "note": "Its plain answer is taken as before.",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:4", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:4", "made": "2026-12-03T09:22:00Z",
+        "payload": {"outcome": "answered", "pick": "no"}},
+      "expect": "accepted", "state": {"question:SHOP-30:4": "closed"}
+    },
+    {
+      "note": "Another many-part question.",
+      "message": {"v": 1, "id": "question:SHOP-30:5", "act": "ask", "kind": "question", "from": "worker:SHOP-30", "to": ["assistant:shop"], "re": "task:SHOP-30", "made": "2026-12-03T09:30:00Z",
+        "payload": {"need": "decision", "title": "Two more things?", "parts": [{"id": "one", "title": "Rename the table?"}, {"id": "two", "title": "Drop the old column?"}]}},
+      "expect": "accepted", "state": {"question:SHOP-30:5": "open"}
+    },
+    {
+      "note": "No answer needed closes it with no parts: parts there are refused.",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:5:a", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:5", "made": "2026-12-03T09:31:00Z",
+        "payload": {"outcome": "no-answer-needed", "parts": [{"part": "one", "words": "no"}, {"part": "two", "words": "no"}]}},
+      "expect": {"refused": "wrong-target"}, "state": {"question:SHOP-30:5": "open"}
+    },
+    {
+      "note": "No answer needed, in words, closes the whole many-part question.",
+      "message": {"v": 1, "id": "answer:question:SHOP-30:5", "act": "resolve", "kind": "answer", "from": "assistant:shop", "to": ["worker:SHOP-30"], "re": "question:SHOP-30:5", "made": "2026-12-03T09:32:00Z",
+        "payload": {"outcome": "no-answer-needed", "words": "Both are in the brief already: leave them"}},
+      "expect": "accepted", "state": {"question:SHOP-30:5": "closed"}, "reaches": {"worker:SHOP-30": "wake"}
+    }
+  ]
+}

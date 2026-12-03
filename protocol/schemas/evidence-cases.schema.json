@@ -1,0 +1,102 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "evidence-cases.schema.json",
+  "title": "Delivery's evidence rule, case by case",
+  "description": "Each case is one recipient's mark (its tries) and what was read now, with the verdict both readers must give: whether it was taken and by which evidence, and else whether it may be typed again on its own and why not (docs/specs/communication.md, The marks and G3).",
+  "type": "object",
+  "required": ["title", "about", "cases"],
+  "additionalProperties": false,
+  "definitions": {
+    "log": {
+      "description": "Which session log, by the session's id and the file's identity, and how long it was.",
+      "type": "object",
+      "required": ["session", "file", "size"],
+      "additionalProperties": false,
+      "properties": {
+        "session": {"type": "string"},
+        "file": {"type": "string"},
+        "size": {"type": "integer", "minimum": 0}
+      }
+    },
+    "mark": {
+      "description": "One recipient's mark, as Delivery keeps it: bare when the text carried no id (the developer's own chat), and every try not yet resolved, each with the log it was typed under (null: none known) and whether herdr-core's answer to that very try said it started a turn.",
+      "type": "object",
+      "required": ["bare", "tries"],
+      "additionalProperties": false,
+      "properties": {
+        "bare": {"type": "boolean"},
+        "tries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["log", "started"],
+            "additionalProperties": false,
+            "properties": {
+              "log": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/log"}]},
+              "started": {"type": "boolean"}
+            }
+          }
+        }
+      }
+    },
+    "now": {
+      "description": "What was read at the check: the recipient's log (null: none read), from where it was read, whether to its end, whether the id is in it; whether a turn ended after the last try (rested); whether the recipient cited the id in a typed command.",
+      "type": "object",
+      "required": ["log", "rested", "cited"],
+      "additionalProperties": false,
+      "properties": {
+        "log": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "required": ["session", "file", "size", "from", "whole", "holds"],
+              "additionalProperties": false,
+              "properties": {
+                "session": {"type": "string"},
+                "file": {"type": "string"},
+                "size": {"type": "integer", "minimum": 0},
+                "from": {"type": "integer", "minimum": 0},
+                "whole": {"type": "boolean"},
+                "holds": {"type": "boolean"}
+              }
+            }
+          ]
+        },
+        "rested": {"type": "boolean"},
+        "cited": {"type": "boolean"}
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "required": ["taken", "by", "retype", "why"],
+      "additionalProperties": false,
+      "properties": {
+        "taken": {"type": "boolean"},
+        "by": {"oneOf": [{"type": "null"}, {"$ref": "common.schema.json#/definitions/evidence"}]},
+        "retype": {"type": "boolean"},
+        "why": {"oneOf": [{"type": "null"}, {"$ref": "common.schema.json#/definitions/unconfirmed"}]}
+      }
+    }
+  },
+  "properties": {
+    "$schema": {"type": "string"},
+    "title": {"type": "string"},
+    "about": {"type": "string"},
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["note", "mark", "now", "expect"],
+        "additionalProperties": false,
+        "properties": {
+          "note": {"type": "string"},
+          "mark": {"$ref": "#/definitions/mark"},
+          "now": {"$ref": "#/definitions/now"},
+          "expect": {"$ref": "#/definitions/verdict"}
+        }
+      }
+    }
+  }
+}

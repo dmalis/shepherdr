@@ -37,6 +37,18 @@ export const MARK = ["pending", "held", "typed", "taken", "failed", "unknown", "
 export type Mark = (typeof MARK)[number];
 export const Mark = { PENDING: "pending", HELD: "held", TYPED: "typed", TAKEN: "taken", FAILED: "failed", UNKNOWN: "unknown", WITHDRAWN: "withdrawn" } as const satisfies Record<string, Mark>;
 
+export const SEEN = ["delivered", "not-delivered", "not-yet-confirmed", "withdrawn"] as const;
+export type Seen = (typeof SEEN)[number];
+export const Seen = { DELIVERED: "delivered", NOT_DELIVERED: "not-delivered", NOT_YET_CONFIRMED: "not-yet-confirmed", WITHDRAWN: "withdrawn" } as const satisfies Record<string, Seen>;
+
+export const EVIDENCE = ["turn-started", "in-log", "cited"] as const;
+export type Evidence = (typeof EVIDENCE)[number];
+export const Evidence = { TURN_STARTED: "turn-started", IN_LOG: "in-log", CITED: "cited" } as const satisfies Record<string, Evidence>;
+
+export const UNCONFIRMED = ["bare-text", "no-log", "log-replaced", "log-shrunk", "part-read", "not-rested"] as const;
+export type Unconfirmed = (typeof UNCONFIRMED)[number];
+export const Unconfirmed = { BARE_TEXT: "bare-text", NO_LOG: "no-log", LOG_REPLACED: "log-replaced", LOG_SHRUNK: "log-shrunk", PART_READ: "part-read", NOT_RESTED: "not-rested" } as const satisfies Record<string, Unconfirmed>;
+
 export const AGENT_STATE = ["starting", "working", "asking", "resting", "gone"] as const;
 export type AgentState = (typeof AGENT_STATE)[number];
 export const AgentState = { STARTING: "starting", WORKING: "working", ASKING: "asking", RESTING: "resting", GONE: "gone" } as const satisfies Record<string, AgentState>;
@@ -907,6 +919,16 @@ export const DATA: ProtocolData = {
    "staff-never-to-developer": "No message from a staff sender has the developer among its recipients, whatever the kind. What reaches the developer from a task is its Assistant's hand-up, or the Needs rule's.",
    "staff-to-staff-in-its-task": "Staff writes to staff only within its own task (a reviewer's result to its worker). Across tasks it goes through the Assistant."
   },
+  "seen": {
+   "about": "What a sender sees of each mark (#598, promise 2): delivered only when the mark is taken, which only evidence moves it to; not delivered only when it failed; every other state, a try included, not yet confirmed, with its cause and since when. Withdrawn is a message taken back, never a delivery.",
+   "failed": "not-delivered",
+   "held": "not-yet-confirmed",
+   "pending": "not-yet-confirmed",
+   "taken": "delivered",
+   "typed": "not-yet-confirmed",
+   "unknown": "not-yet-confirmed",
+   "withdrawn": "withdrawn"
+  },
   "stall_limits": {
    "about": "G7: how long each state, mark and held cause may last before it shows as stalled, in minutes from its own since when; null is an explicit none. A limit only shows: it never sends, drops or stops anything.",
    "agent_state": {
@@ -1301,6 +1323,34 @@ export const DATA: ProtocolData = {
      ],
      "type": "object"
     },
+    "part": {
+     "additionalProperties": false,
+     "dependencies": {
+      "recommended": [
+       "options"
+      ]
+     },
+     "description": "One part of a many-part question: a stable id, its one line, its own choices and recommendation. The answer names it by its id; the contract refuses two parts with one id.",
+     "properties": {
+      "id": {
+       "$ref": "../common.schema.json#/definitions/option/properties/id"
+      },
+      "options": {
+       "$ref": "../common.schema.json#/definitions/options"
+      },
+      "recommended": {
+       "$ref": "#/definitions/recommended"
+      },
+      "title": {
+       "$ref": "#/definitions/question/properties/title"
+      }
+     },
+     "required": [
+      "id",
+      "title"
+     ],
+     "type": "object"
+    },
     "prompt": {
      "additionalProperties": false,
      "description": "An agent's own screen. Nobody answers it by message: it closes when it leaves the screen.",
@@ -1374,6 +1424,12 @@ export const DATA: ProtocolData = {
       ]
      },
      "description": "title is the one line a card or a quiet line shows; the whole question is the body, never cut.",
+     "not": {
+      "required": [
+       "options",
+       "parts"
+      ]
+     },
      "properties": {
       "blocking": {
        "description": "true: the asker can't go on without it. Shown, never a clock.",
@@ -1384,6 +1440,15 @@ export const DATA: ProtocolData = {
       },
       "options": {
        "$ref": "../common.schema.json#/definitions/options"
+      },
+      "parts": {
+       "description": "A many-part question: two or more parts, each answered by its own id (#833). Its choices are the parts', never the question's own.",
+       "items": {
+        "$ref": "#/definitions/part"
+       },
+       "maxItems": 8,
+       "minItems": 2,
+       "type": "array"
       },
       "recommended": {
        "$ref": "#/definitions/recommended"
@@ -2255,7 +2320,7 @@ export const DATA: ProtocolData = {
    "definitions": {
     "answer": {
      "additionalProperties": false,
-     "description": "A pick, words, or both. 'no-answer-needed' closes a question the Assistant judged needs none, and its asker is told.",
+     "description": "A pick, words, or both; to a many-part question, parts: one answer per part, by its id, each a pick, words or both. 'no-answer-needed' closes a question the Assistant judged needs none, and its asker is told.",
      "if": {
       "properties": {
        "outcome": {
@@ -2278,6 +2343,15 @@ export const DATA: ProtocolData = {
        ],
        "type": "string"
       },
+      "parts": {
+       "description": "The answer to a many-part question: every part once, by its id.",
+       "items": {
+        "$ref": "#/definitions/part-answer"
+       },
+       "maxItems": 8,
+       "minItems": 2,
+       "type": "array"
+      },
       "pick": {
        "type": "string"
       },
@@ -2299,9 +2373,45 @@ export const DATA: ProtocolData = {
         "required": [
          "words"
         ]
+       },
+       {
+        "required": [
+         "parts"
+        ]
        }
       ]
      },
+     "type": "object"
+    },
+    "part-answer": {
+     "additionalProperties": false,
+     "anyOf": [
+      {
+       "required": [
+        "pick"
+       ]
+      },
+      {
+       "required": [
+        "words"
+       ]
+      }
+     ],
+     "description": "One part's answer: the part's id, and a pick (one of that part's options), words, or both.",
+     "properties": {
+      "part": {
+       "$ref": "../common.schema.json#/definitions/option/properties/id"
+      },
+      "pick": {
+       "type": "string"
+      },
+      "words": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "part"
+     ],
      "type": "object"
     },
     "result": {
@@ -2883,6 +2993,15 @@ export const DATA: ProtocolData = {
      },
      "type": "object"
     },
+    "evidence": {
+     "description": "What proves a message was taken (communication.md, The marks): herdr-core's answer to that very try started a turn (turn-started); the recipient's own session log holds the id (in-log); the recipient cited the id in a typed command (cited). Nothing else counts.",
+     "enum": [
+      "turn-started",
+      "in-log",
+      "cited"
+     ],
+     "type": "string"
+    },
     "finding": {
      "additionalProperties": false,
      "properties": {
@@ -3059,8 +3178,30 @@ export const DATA: ProtocolData = {
      ],
      "type": "string"
     },
+    "seen": {
+     "description": "What a sender sees of one recipient's mark: VISION's three delivery states, and withdrawn for a message taken back. kinds.json's seen maps each mark to one; nothing else decides it.",
+     "enum": [
+      "delivered",
+      "not-delivered",
+      "not-yet-confirmed",
+      "withdrawn"
+     ],
+     "type": "string"
+    },
     "time": {
      "format": "date-time",
+     "type": "string"
+    },
+    "unconfirmed": {
+     "description": "Why a message with no evidence may not be typed again on its own: it was typed bare, with no id in its text (bare-text); no log is known for a try or none was read (no-log); the log was replaced by another session or file (log-replaced); it shrank below a try's length (log-shrunk); it was not read whole from the earliest try (part-read); no turn ended after the last try (not-rested).",
+     "enum": [
+      "bare-text",
+      "no-log",
+      "log-replaced",
+      "log-shrunk",
+      "part-read",
+      "not-rested"
+     ],
      "type": "string"
     },
     "verdict": {
@@ -3251,6 +3392,219 @@ export const DATA: ProtocolData = {
     "made"
    ],
    "title": "The envelope, version 1",
+   "type": "object"
+  },
+  "evidence-cases.schema.json": {
+   "$id": "evidence-cases.schema.json",
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "additionalProperties": false,
+   "definitions": {
+    "log": {
+     "additionalProperties": false,
+     "description": "Which session log, by the session's id and the file's identity, and how long it was.",
+     "properties": {
+      "file": {
+       "type": "string"
+      },
+      "session": {
+       "type": "string"
+      },
+      "size": {
+       "minimum": 0,
+       "type": "integer"
+      }
+     },
+     "required": [
+      "session",
+      "file",
+      "size"
+     ],
+     "type": "object"
+    },
+    "mark": {
+     "additionalProperties": false,
+     "description": "One recipient's mark, as Delivery keeps it: bare when the text carried no id (the developer's own chat), and every try not yet resolved, each with the log it was typed under (null: none known) and whether herdr-core's answer to that very try said it started a turn.",
+     "properties": {
+      "bare": {
+       "type": "boolean"
+      },
+      "tries": {
+       "items": {
+        "additionalProperties": false,
+        "properties": {
+         "log": {
+          "oneOf": [
+           {
+            "type": "null"
+           },
+           {
+            "$ref": "#/definitions/log"
+           }
+          ]
+         },
+         "started": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "log",
+         "started"
+        ],
+        "type": "object"
+       },
+       "type": "array"
+      }
+     },
+     "required": [
+      "bare",
+      "tries"
+     ],
+     "type": "object"
+    },
+    "now": {
+     "additionalProperties": false,
+     "description": "What was read at the check: the recipient's log (null: none read), from where it was read, whether to its end, whether the id is in it; whether a turn ended after the last try (rested); whether the recipient cited the id in a typed command.",
+     "properties": {
+      "cited": {
+       "type": "boolean"
+      },
+      "log": {
+       "oneOf": [
+        {
+         "type": "null"
+        },
+        {
+         "additionalProperties": false,
+         "properties": {
+          "file": {
+           "type": "string"
+          },
+          "from": {
+           "minimum": 0,
+           "type": "integer"
+          },
+          "holds": {
+           "type": "boolean"
+          },
+          "session": {
+           "type": "string"
+          },
+          "size": {
+           "minimum": 0,
+           "type": "integer"
+          },
+          "whole": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "session",
+          "file",
+          "size",
+          "from",
+          "whole",
+          "holds"
+         ],
+         "type": "object"
+        }
+       ]
+      },
+      "rested": {
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "log",
+      "rested",
+      "cited"
+     ],
+     "type": "object"
+    },
+    "verdict": {
+     "additionalProperties": false,
+     "properties": {
+      "by": {
+       "oneOf": [
+        {
+         "type": "null"
+        },
+        {
+         "$ref": "common.schema.json#/definitions/evidence"
+        }
+       ]
+      },
+      "retype": {
+       "type": "boolean"
+      },
+      "taken": {
+       "type": "boolean"
+      },
+      "why": {
+       "oneOf": [
+        {
+         "type": "null"
+        },
+        {
+         "$ref": "common.schema.json#/definitions/unconfirmed"
+        }
+       ]
+      }
+     },
+     "required": [
+      "taken",
+      "by",
+      "retype",
+      "why"
+     ],
+     "type": "object"
+    }
+   },
+   "description": "Each case is one recipient's mark (its tries) and what was read now, with the verdict both readers must give: whether it was taken and by which evidence, and else whether it may be typed again on its own and why not (docs/specs/communication.md, The marks and G3).",
+   "properties": {
+    "$schema": {
+     "type": "string"
+    },
+    "about": {
+     "type": "string"
+    },
+    "cases": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "expect": {
+        "$ref": "#/definitions/verdict"
+       },
+       "mark": {
+        "$ref": "#/definitions/mark"
+       },
+       "note": {
+        "type": "string"
+       },
+       "now": {
+        "$ref": "#/definitions/now"
+       }
+      },
+      "required": [
+       "note",
+       "mark",
+       "now",
+       "expect"
+      ],
+      "type": "object"
+     },
+     "minItems": 1,
+     "type": "array"
+    },
+    "title": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "title",
+    "about",
+    "cases"
+   ],
+   "title": "Delivery's evidence rule, case by case",
    "type": "object"
   },
   "fixture.schema.json": {

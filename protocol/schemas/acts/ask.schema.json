@@ -26,7 +26,22 @@
         "need": {"$ref": "../common.schema.json#/definitions/need"},
         "options": {"$ref": "../common.schema.json#/definitions/options"},
         "recommended": {"$ref": "#/definitions/recommended"},
-        "blocking": {"description": "true: the asker can't go on without it. Shown, never a clock.", "type": "boolean"}
+        "blocking": {"description": "true: the asker can't go on without it. Shown, never a clock.", "type": "boolean"},
+        "parts": {"description": "A many-part question: two or more parts, each answered by its own id (#833). Its choices are the parts', never the question's own.", "type": "array", "minItems": 2, "maxItems": 8, "items": {"$ref": "#/definitions/part"}}
+      },
+      "dependencies": {"recommended": ["options"]},
+      "not": {"required": ["options", "parts"]}
+    },
+    "part": {
+      "description": "One part of a many-part question: a stable id, its one line, its own choices and recommendation. The answer names it by its id; the contract refuses two parts with one id.",
+      "type": "object",
+      "required": ["id", "title"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "../common.schema.json#/definitions/option/properties/id"},
+        "title": {"$ref": "#/definitions/question/properties/title"},
+        "options": {"$ref": "../common.schema.json#/definitions/options"},
+        "recommended": {"$ref": "#/definitions/recommended"}
       },
       "dependencies": {"recommended": ["options"]}
     },

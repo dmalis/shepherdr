@@ -1,5 +1,5 @@
 // Plays every fixture in a folder through the TypeScript contract and prints one JSON object:
-// {"lint": [...], "fixtures": {"<file>": {"roles": [...], "steps": [answer + "after", ...]}}, "stalls": {...}}.
+// {"lint": [...], "fixtures": {"<file>": {"roles": [...], "steps": [answer + "after", ...]}}, "stalls": {...}, "seen": {...}}.
 // A step without a caller is vouched for by the fixture: its from is the caller check's answer.
 // test/test_protocol.py runs it and compares every step with Python's answer.
 //   bun service/protocol/play.ts protocol/fixtures
@@ -34,5 +34,6 @@ if (import.meta.main) {
   for (const [table, values] of [["agent_state", AGENT_STATE], ["mark", MARK], ["held_cause", HELD_CAUSE]] as const) {
     stalls[table] = Object.fromEntries(values.map((v) => [v, contract.stallLimit(...([table, v] as Parameters<Contract["stallLimit"]>))]));
   }
-  process.stdout.write(canonical({ lint: contract.lint(), fixtures, stalls }) + "\n");
+  const seen = Object.fromEntries(MARK.map((m) => [m, contract.seen(m)]));
+  process.stdout.write(canonical({ lint: contract.lint(), fixtures, stalls, seen }) + "\n");
 }

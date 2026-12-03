@@ -14,7 +14,7 @@
   ],
   "definitions": {
     "answer": {
-      "description": "A pick, words, or both. 'no-answer-needed' closes a question the Assistant judged needs none, and its asker is told.",
+      "description": "A pick, words, or both; to a many-part question, parts: one answer per part, by its id, each a pick, words or both. 'no-answer-needed' closes a question the Assistant judged needs none, and its asker is told.",
       "type": "object",
       "required": ["outcome"],
       "additionalProperties": false,
@@ -22,11 +22,24 @@
         "outcome": {"type": "string", "enum": ["answered", "no-answer-needed"]},
         "pick": {"type": "string"},
         "words": {"type": "string"},
+        "parts": {"description": "The answer to a many-part question: every part once, by its id.", "type": "array", "minItems": 2, "maxItems": 8, "items": {"$ref": "#/definitions/part-answer"}},
         "head": {"description": "On a landing: the exact pair this answer settles.", "$ref": "../common.schema.json#/definitions/commit"},
         "base": {"$ref": "../common.schema.json#/definitions/commit"}
       },
       "if": {"properties": {"outcome": {"const": "answered"}}},
-      "then": {"anyOf": [{"required": ["pick"]}, {"required": ["words"]}]}
+      "then": {"anyOf": [{"required": ["pick"]}, {"required": ["words"]}, {"required": ["parts"]}]}
+    },
+    "part-answer": {
+      "description": "One part's answer: the part's id, and a pick (one of that part's options), words, or both.",
+      "type": "object",
+      "required": ["part"],
+      "additionalProperties": false,
+      "properties": {
+        "part": {"$ref": "../common.schema.json#/definitions/option/properties/id"},
+        "pick": {"type": "string"},
+        "words": {"type": "string"}
+      },
+      "anyOf": [{"required": ["pick"]}, {"required": ["words"]}]
     },
     "review-result": {
       "type": "object",
