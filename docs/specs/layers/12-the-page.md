@@ -224,6 +224,19 @@ chat; behind the same switch, one review round (the developer's speed rule).
   to answer there: next part, with them. Delivered for a fresh start's first message: nothing watches its log for the
   receipt yet, so it stays Not yet confirmed.
 
+- **Overdue, still Not yet confirmed** (the Assistant's correction, from communication.md's Mark): a message that went
+  out and isn't confirmed past `LATE_MS` (5 minutes) says since when and its cause, "cause unknown" or "Shepherdr
+  stopped while typing it" (`lateOf`); never Sent, and Not sent only from box-watch's sight of the words in its box. A
+  task's brief in its agent's terminal and not yet read says Not yet confirmed too (switch on).
+
+**The review round** found four blockers, each fixed after it with its repro (not reviewed again): a hold's in-flight
+claim kept on disk whenever its record is in the store (safe delivery off, a restart typed it twice); a turn hold of
+any age comes back; a fresh start goes through once per id and a typed record answers a replay with the first's
+answer; the record keeps the message as sent from here, so an ended remote Assistant's file message is one record
+before the restart and after the copy. Its follow-ups: a receipt for a send restored as unknown (its log position isn't
+kept); a definite start failure answered as `notSent`; a held send drawn from the store in a browser that didn't send
+it.
+
 **Left for 12d's next part** (on #837): the held line's records in the store (one record); question-card answers, and
 artifact and browser notes, through Delivery; the receipt (Delivered) for a started agent's first message; the
 record's mark said on the page when the chat has no row for it; deleting the old send paths and per-feature marks
