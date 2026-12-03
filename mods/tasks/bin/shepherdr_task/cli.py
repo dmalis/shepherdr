@@ -657,8 +657,14 @@ def main():
     # Stalls 2d (docs/specs/typed-asks.md): a worker's typed question and its Assistant's typed answer
     c = cmd("ask", cmd_ask, "worker: ask your Assistant, typed: ask <task> \"Rename the flag or keep it?\" [--choice Rename "
             "--choice Keep], then end your turn; the answer comes as a <shepherdr-answer> line with the same wait id")
-    c.add_argument("question", nargs="?", default="", help="the question, one line")
-    c.add_argument("--choice", action="append", help="an answer to offer (up to 4, 40 characters each)")
+    # #833 (Feedback 60): its limits up front, never found only by a refusal; the detail goes in --context
+    from .asks import ASK_MAX, CONTEXT_MAX
+    from .hand_up import CHOICE_MAX, MAX_CHOICES
+    c.add_argument("question", nargs="?", default="", help=f"the question, one line, at most {ASK_MAX} characters")
+    c.add_argument("--choice", action="append",
+                   help=f"an answer to offer (up to {MAX_CHOICES}, at most {CHOICE_MAX} characters each)")
+    c.add_argument("--context", help=f"what your Assistant needs to decide (the numbers, each option's cost), at most "
+                                     f"{CONTEXT_MAX} characters: it reads it under the question")
     c = cmd("answer", cmd_answer, "Assistant: answer a task's reply wait by its id (its waiting news line's wait=\"…\"): "
             "answer <task> --wait <id> \"<the answer>\", or --settled when nothing more is needed")
     c.add_argument("text", nargs="?", default="", help="the answer, sent to its worker as typed news")

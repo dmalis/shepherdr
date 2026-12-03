@@ -144,6 +144,9 @@ def typed_words(s, t, text):
     q = " ".join(str((t.get("ask") or {}).get("q") or "").split())
     if q:
         text = f"{s.name(t)} is waiting: {q}"
+    # #833 (Feedback 60): the worker's --context, its lines joined (one tag)
+    context = " / ".join(ln for ln in str((t.get("ask") or {}).get("context") or "").splitlines() if ln.strip())
+    text = text + (f" · Context: {context}" if context else "")
     picks = [str(c) for c in ((t.get("ask") or {}).get("choices") or []) if str(c).strip()]
     text = text + (f" · Choices: {' / '.join(picks)}" if picks else "")
     if not (t.get("ask") or {}).get("landing"):

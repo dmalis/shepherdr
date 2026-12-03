@@ -19,6 +19,9 @@ from .store import Busy, open_store
 from . import wait_record
 
 ASK_MAX = 300
+# #833 (Feedback 60): a decision's context (its numbers, each option's cost) beside the one-line question, which stays
+# the card's title. Its lines are kept on the ask; its Assistant's waiting line has them joined by " / " (one tag).
+CONTEXT_MAX = 1500
 LOCK_WAIT = 5  # as status: a busy list fails loudly, never hangs the agent
 
 # The Assistant's settings-note row (assistant_settings.rows), as asking.py's is, so upstream's templates stay as they
@@ -135,10 +138,19 @@ def cmd_ask(args):
     if not q:
         raise Fail("Say the question: shepherdr-task ask <task> \"Rename the flag or keep it?\" --choice Rename --choice Keep (the choices are optional)")
     if len(q) > ASK_MAX:
-        raise Fail(f"Keep the question to one line, at most {ASK_MAX} characters: the detail belongs in your chat.")
+        # #833 (Feedback 60): the length it got and how much to cut, and where the detail goes
+        raise Fail(f"Your question has {len(q)} characters; a question is one line, at most {ASK_MAX}: cut {len(q) - ASK_MAX} "
+                   f"or more, and put the detail (numbers, each option's cost) in --context \"…\" (at most {CONTEXT_MAX} "
+                   f"characters), which your Assistant reads under it. Nothing was asked.")
+    context = "\n".join(" ".join(ln.split()) for ln in str(getattr(args, "context", None) or "").strip().splitlines()).strip()
+    if len(context) > CONTEXT_MAX:
+        raise Fail(f"--context is at most {CONTEXT_MAX} characters, and this one has {len(context)}: cut "
+                   f"{len(context) - CONTEXT_MAX} or more. Nothing was asked.")
     ask = {"id": secrets.token_hex(8), "q": q, "choices": _choices(getattr(args, "choice", None)), "at": now()}
     if not ask["choices"]:
         ask.pop("choices")
+    if context:
+        ask["context"] = context
     me = caller()
     try:
         with open_store(args, wait=LOCK_WAIT) as s:
