@@ -207,3 +207,19 @@ processes).
 | Gap 10, open waits listed after a resume | `Table.test_open_conversations_of_a_task_are_listed` (`messages_of(task)`'s open ones); the command is 10c's |
 | A free-text part requires words (9a's follow-up) | `test_protocol.ManyPart`, `BothLanguages` |
 | A crash across the real send and receipt (7b's follow-up) | `test_settle.Crash` |
+
+### Follow-ups from 9b's review round
+
+Its two blockers are fixed after the round, not reviewed again: a question a hand-up's card closed now carries the
+winning answer on its own closed record (its pick, label and words), so the asker's wait-for has it; blank words are no
+words for a free-text question or part, in both readers. Kept as designed: a card's pick answers the questions it
+covers (layer 2's researcher.json). Below the bar, for 9c, 9d and 10c:
+- A re-queued ask killed after its second receipt is typed a third time: `went` needs the queued line's own identity,
+  and the crash test should drive the real `news_pass`.
+- `arrived` lists by when a message was recorded, not delivered, and wait-for calls `typed` delivered: 9d's evidence,
+  with U2's delivery mark (#861).
+- The wait-for shadow compares how a question closed, not the answer's words.
+- The review-result and landing-pair cases through `settle` (stub ledger ids, `carries`): `_closing` makes only a
+  question's answer or a withdrawal.
+- The helper wait finds its task from the helper's name, not the caller's labels.
+- `_family` finds what names a message by a substring scan: an index of references before every send records here.
