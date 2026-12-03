@@ -136,7 +136,7 @@ test("look tasks: as Tasks › Now groups them, each row in the screen's own wor
   expect(all).toContain('"Voice reads the new app" in #shop: Working, 10 min left. Writing tests');
   expect(all).toContain('"Fast switch in the picker" in #shop: Ready for review, for 2h. The Fast switch is back');
   // fork Needs you 5/6: a stop at its plan's limit is its space's Shepherdr's first: quiet, no time
-  expect(all).toContain('"Nightly links" in #shop: With Shepherdr. It hit its plan\'s limit.');
+  expect(all).toMatch(/"Nightly links" in #shop: Waiting on Shepherdr since \S+\. It hit its plan's limit\./);  // #965: whom it waits on, since when
   expect(all).toContain('"Sign in to the store" in #shop: Needs you, for 1m. Needs your hands: Sign in to the store');
   expect(all).toContain('"Later work" in #shop: Up next. Starts after Voice reads the new app');
   expect(all).not.toContain("Old thing");
@@ -170,7 +170,7 @@ test("look task: by words of its title or 'this'; a Ready one with what Mark as 
   expect(need).toContain("It asks: Which list? (choices: Sweden, Norway).");
   expect(await look({ what: "task", id: "sign in" })).toContain("It needs your hands on its Screen: Sign in to the store.");
   expect(await look({ what: "task", id: "check the links" })).toContain("Done, nothing to do");
-  expect(await look({ what: "task", id: "nightly links" })).toContain("With Shepherdr, It hit its plan's limit.");
+  expect(await look({ what: "task", id: "nightly links" })).toMatch(/Waiting on Shepherdr since \S+, It hit its plan's limit\./);
 });
 
 test("look needs: every question, command, step for the person's hands, review and stop, each once", async () => {

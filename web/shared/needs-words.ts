@@ -28,8 +28,23 @@ export const NEUTRAL_WORDS = {
 /** #883: a wait of Shepherdr's that is the person's because no Shepherdr runs to settle it: its need says so first */
 export const NOT_RUNNING = "Shepherdr isn't running"
 
-/** #883: Shepherdr's own wait past its Late after, a stall, never the person's: "Waiting for Shepherdr since 14:02" */
-export const lateWords = (since: string) => `Waiting for Shepherdr since ${since}`
+/** #965 (the developer's words: "Waiting on shep or other task or process. And not me"): a task's wait Shepherdr
+ *  settles, whom it waits on, as Linear's and GitHub's "waiting on" say it */
+export const WAITING_ON = 'Waiting on Shepherdr'
+/** since when: "Waiting on Shepherdr since 14:02" (#883: past its Late after it says this in amber) */
+export const lateWords = (since: string) => `${WAITING_ON} since ${since}`
+
+/** #965: a late wait whose question went once more with no answer, or can't go at all: a stall, with its cause */
+export const STALLED = 'Stalled'
+export const stalledWords = (since: string, cause: string) => `${STALLED} · Shepherdr hasn't answered since ${since} · ${cause}`
+
+/** #965: what its delivery check found, as the cause of the stall (shepherdr_task/delivery_check.py). at: a time's words */
+export function stallCause(c: { found: 'no-assistant' | 'developer-typing' | 'typed' | 'not-typed'; since: number; resent?: number }, at: (ms: number) => string): string {
+  if (c.found === 'developer-typing') return `unsent words in its message box since ${at(c.since)} hold its messages: send or clear them in its chat`
+  if (c.found === 'no-assistant') return 'no Shepherdr could be reached for its space'
+  const again = c.resent ? at(c.resent) : ''
+  return c.found === 'typed' ? `it is idle: the question reached it and was sent again at ${again}` : `the question never reached it; sent again at ${again}`
+}
 
 /** a machine its last known row comes from, that can't be read now */
 export const cantCheck = (machine: string) => `Can't check ${machine} right now`

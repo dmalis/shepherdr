@@ -1,0 +1,164 @@
+"""#965: a worker's typed ask past its Late after, while its space's Assistant sits idle, gets its delivery checked and
+one resend under the same id before it shows as stalled; a task never carries the space "null" (the Assistant's own
+SPACE line printed it when its terminal had no space label), and one that does finds its Assistant again.
+
+The live evidence (#965): two typed asks of one project waited 19 and 36 minutes in the news outbox under the space
+"null", which no Assistant has, so neither was ever typed in; its Assistant sat idle at its prompt. A throwaway news file
+and store; hc is never run."""
+import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import argparse
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BIN = os.path.join(ROOT, "mods", "tasks", "bin")
+sys.path.insert(0, BIN)
+from test_task_needs import AcceptCommandNews  # noqa: E402
+
+ASK = "d" * 16
+IDLE = {"state": "live", "status": {"state": "done"}, "turn": 3, "labels": {"shepherdr.space": "sp1"}}
+WORKING = {"state": "live", "status": {"state": "working"}, "turn": 3, "labels": {"shepherdr.space": "sp1"}}
+
+
+class CheckRules(unittest.TestCase):
+    """The rule alone: what the check finds, and when it sends the question again."""
+
+    def setUp(self):
+        import shepherdr_task.delivery_check as dc
+        self.dc = dc
+
+    def test_what_it_finds(self):
+        dc = self.dc
+        self.assertEqual(dc.found(None, None, None, None), dc.NO_ASSISTANT)
+        self.assertEqual(dc.found("t1", {"state": "ended"}, None, None), dc.NO_ASSISTANT)
+        self.assertEqual(dc.found("t1", IDLE, "input", 5), dc.DEVELOPER_TYPING)
+        self.assertEqual(dc.found("t1", IDLE, "chat", None), dc.DEVELOPER_TYPING)
+        self.assertEqual(dc.found("t1", IDLE, None, 5), dc.TYPED)
+        self.assertEqual(dc.found("t1", IDLE, None, None), dc.NOT_TYPED)
+
+    def test_one_resend_only_to_an_idle_assistant_that_has_it_or_lost_it(self):
+        dc = self.dc
+        chk, again = dc.step({}, dc.TYPED, idle=True, queued=False, at=100)
+        self.assertEqual((chk, again), ({"found": dc.TYPED, "since": 100, "resent": 100}, True))
+        chk2, again = dc.step({"check": chk}, dc.TYPED, idle=True, queued=False, at=200)
+        self.assertEqual((chk2, again), (chk, False), "once per wait")
+        # a line never typed and no longer queued is lost: sent again; one still queued waits its turn
+        self.assertTrue(dc.step({}, dc.NOT_TYPED, idle=True, queued=False, at=1)[1])
+        self.assertFalse(dc.step({}, dc.NOT_TYPED, idle=True, queued=True, at=1)[1])
+        # an Assistant at work, one behind the developer's words, or none: no resend, its cause kept
+        self.assertFalse(dc.step({}, dc.TYPED, idle=False, queued=False, at=1)[1])
+        self.assertEqual(dc.step({}, dc.DEVELOPER_TYPING, idle=True, queued=True, at=7), ({"found": dc.DEVELOPER_TYPING, "since": 7}, False))
+        self.assertEqual(dc.step({}, dc.NO_ASSISTANT, idle=False, queued=True, at=7), ({"found": dc.NO_ASSISTANT, "since": 7}, False))
+        # its since stays while it finds the same, and moves when it finds something else
+        held = {"check": {"found": dc.DEVELOPER_TYPING, "since": 7}}
+        self.assertEqual(dc.step(held, dc.DEVELOPER_TYPING, idle=True, queued=True, at=9)[0]["since"], 7)
+        self.assertEqual(dc.step(held, dc.TYPED, idle=False, queued=False, at=9)[0], {"found": dc.TYPED, "since": 9})
+
+
+class SpaceNull(unittest.TestCase):
+    """The Assistant's SPACE line (templates/assistant.md) printed "null" with no label: never a space."""
+
+    def test_a_space_that_names_none_is_no_space(self):
+        from shepherdr_task.launch import real_space
+        for junk in ("null", "NULL", "undefined", "None", "", "  ", None):
+            self.assertIsNone(real_space(junk), junk)
+        self.assertEqual(real_space("sp1"), "sp1")
+        self.assertEqual(real_space("vm/sp1"), "vm/sp1")
+
+    def test_the_command_line_reads_it_as_not_given(self):
+        from shepherdr_task.cli import given_space
+        a = argparse.Namespace(space="null", folder="x")
+        given_space(a)
+        self.assertIsNone(a.space)
+        b = argparse.Namespace(space="sp2")
+        given_space(b)
+        self.assertEqual(b.space, "sp2")
+        given_space(argparse.Namespace(folder="x"))  # a command with no --space
+
+    def test_the_assistant_template_never_prints_null(self):
+        with open(os.path.join(ROOT, "templates", "assistant.md")) as f:
+            line = next(x for x in f if x.startswith("SPACE="))
+        self.assertIn("// empty", line)
+
+
+class OverdueAskToAnIdleAssistant(unittest.TestCase):
+    """The news pass, end to end on a throwaway store: told once on time; late, with its Assistant idle, sent again
+    once under its own id, the check kept on its wait; behind the developer's words, never typed over them."""
+    setUp = AcceptCommandNews.setUp
+
+    def begin(self, space="sp1", **task):
+        from shepherdr_task.base import now
+        import shepherdr_task.wait_record as wr
+        self.now = now
+        self.hc = {"asst-1": IDLE}
+        self.typing = None
+        self.news.news_pass({})  # a first look
+        self.task.update(state="running", merged=False, space=space, agents=[{"address": "t1", "at": 1, "parent": "asst-1"}], **task)
+        self.task["ask"] = {"id": ASK, "q": "Merge it, or one targeted fix?", "at": now() - 60_000}
+        wr.open_typed(self.task, self.task["ask"])
+
+    def tick(self):
+        v = {"status": "needs", "needs": "reply", "why": "Merge it, or one targeted fix?"}
+        m = self.mock.patch.object
+        with m(self.news, "live_agents", return_value=[]), m(self.news, "task_agents", return_value=([], [])), \
+                m(self.news, "view", lambda s, t, live=None, helpers=(): dict(v)), m(self.news, "stall_of", lambda *a: None), \
+                m(self.news, "turn_began", lambda t: None), m(self.news, "last_question", lambda t: None), \
+                m(self.news, "written_since", lambda *a, **k: False), \
+                m(self.news, "coordinator_in", lambda space: "asst-1" if space == "sp1" else None), \
+                m(self.news, "hc_json", lambda *a: self.hc.get(a[1]) if len(a) > 1 and a[0] == "get" else {}), \
+                m(self.news, "typing", lambda address, k=None, there=None: self.typing):
+            self.sent.clear()
+            self.news.news_pass({})
+        return [x for _, text in self.sent for x in text.split("\n")]
+
+    def asked(self, lines):
+        return [x for x in lines if f'wait="{ASK}" ask="typed"' in x]
+
+    def late(self):
+        self.task["wait"]["deadline"] = self.now() - 1
+
+    def test_late_and_idle_it_is_sent_again_once_under_its_id(self):
+        self.begin()
+        self.assertEqual(len(self.asked(self.tick())), 1, "told once, on time")
+        self.assertEqual(self.asked(self.tick()), [])
+        self.late()
+        again = self.asked(self.tick())
+        self.assertEqual(len(again), 1, "late, its Assistant idle: the same question again")
+        chk = self.task["wait"]["check"]
+        self.assertEqual((chk["found"], bool(chk.get("resent"))), ("typed", True))
+        self.assertEqual(self.asked(self.tick()), [], "one resend only")
+        self.assertEqual(self.task["wait"]["id"], ASK, "the same wait, under the same id")
+
+    def test_an_assistant_at_work_gets_no_resend_yet(self):
+        self.begin()
+        self.tick()
+        self.hc = {"asst-1": WORKING}
+        self.late()
+        self.assertEqual(self.asked(self.tick()), [])
+        self.assertNotIn("resent", self.task["wait"]["check"])
+        self.hc = {"asst-1": IDLE}
+        self.assertEqual(len(self.asked(self.tick())), 1, "sent again once it rests")
+
+    def test_behind_the_developers_words_it_is_held_and_said(self):
+        self.begin()
+        self.typing = "input"
+        self.tick()
+        self.late()
+        self.tick()
+        chk = self.task["wait"]["check"]
+        self.assertEqual(chk["found"], "developer-typing")
+        self.assertNotIn("resent", chk)
+
+    def test_a_task_in_space_null_finds_its_assistant_again(self):
+        """#965's live case: never told, its Assistant idle. Its space is read again from the Assistant that started
+        it (its agent's parent), kept, and its question goes there."""
+        self.begin(space="null")
+        lines = self.tick()
+        self.assertEqual(self.task["space"], "sp1")
+        self.assertEqual(len(self.asked(lines)), 1)
+        self.assertEqual(self.sent[0][0], "asst-1")
+
+
+if __name__ == "__main__":
+    unittest.main()

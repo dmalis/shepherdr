@@ -17,7 +17,7 @@ import { join } from "node:path";
 import { SH } from "../core/paths.js";
 import { HOME, where } from "./paths.ts";
 import type { Snapshot, StallHeld, StallWait, TaskStall, WaitKind } from "../web/shared/types.ts";
-import { lateWait, withShepherdr } from "../web/shared/view.ts";
+import { lateWait, stallCauseOf, withShepherdr } from "../web/shared/view.ts";
 
 /** shepherdr-task's stalls file in its task store, in a folder of its own (shepherdr_task/stalls.py STALLS) */
 export const STALLS_FILE = ".stall-view/stalls.json";
@@ -308,10 +308,11 @@ export class Stalls {
       }
     }
     // #883: each late wait Shepherdr settles, from the projection: its since and its cause are its task row's (what it
-    // says after "Waiting for Shepherdr since"), one row per task (its stop first). Only an open task has a wait's action
+    // says after "Waiting on Shepherdr since"), one row per task (its stop first). Only an open task has a wait's action.
+    // #965: a stalled one's cause is what its delivery check found
     for (const t of snap.tasks) {
       if (listed.has(t.id) || !lateWait(t)) continue;
-      out.push({ id: `|late-wait:${t.action!.id}`, kind: "waiting", what: t.name, since: t.action!.since, cause: t.action!.what || null, task: t.id,
+      out.push({ id: `|late-wait:${t.action!.id}`, kind: "waiting", what: t.name, since: t.action!.since, cause: stallCauseOf(t) ?? (t.action!.what || null), task: t.id,
         ...(t.place ? { place: t.place } : {}) });
     }
     return out.sort((a, b) => a.since - b.since);

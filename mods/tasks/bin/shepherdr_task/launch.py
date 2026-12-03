@@ -1456,6 +1456,30 @@ def coordinator_in(space):
     return None
 
 
+# #965: words that name no space. The Assistant's SPACE line (templates/assistant.md) printed "null" from a terminal with
+# no space label, and `start --space null` kept it: that task's news went to a space no Assistant has, never sent.
+NO_SPACE = frozenset({"", "null", "undefined", "none"})
+
+
+def real_space(space):
+    """The space as given, or None when it names none ("null", "undefined", "None", blank)."""
+    return None if space is None or str(space).strip().lower() in NO_SPACE else space
+
+
+def space_of_parent(t, get=None):
+    """#965: a task kept with a space that names none: the space of the live Assistant that started it (its agents'
+    `parent`, by that terminal's own space label), else None. get(address): its hc get."""
+    get = get or (lambda a: hc_json("get", a))
+    for a in reversed(t.get("agents") or []):
+        p = a.get("parent") if isinstance(a, dict) else None
+        k = get(p) if p else None
+        labels = (k or {}).get("labels") or {}
+        sp = real_space(labels.get("shepherdr.space") or labels.get("shepherdr.coordinator.space"))
+        if (k or {}).get("state") == "live" and sp:
+            return bare(sp)
+    return None
+
+
 def parent_for(parent, space):
     """A task agent's parent: `parent` while it's live, else the space's coordinator."""
     return live_parent(parent) or coordinator_in(space)

@@ -325,9 +325,13 @@ export function askWords(n: Need): string {
 
 /** A task in one line, as its row reads: its title, where, its status word and what it says now. */
 export function taskSaid(snap: Snapshot, t: Task, withPlace = true) {
-  const s = tstate(t), word = statusWord(t).word, line = taskLine(t);
+  const s = tstate(t), line = taskLine(t);
+  let word = statusWord(t).word;
   // the row's second line, without the status said twice ("Stopped · it hit its limit" after "Stopped")
-  const rest = line.startsWith(word) ? line.slice(word.length).replace(/^[\s·…]+/, "") : line.startsWith(word.split(" · ")[0]) ? "" : line;
+  let rest = line.startsWith(word) ? line.slice(word.length).replace(/^[\s·…]+/, "") : line.startsWith(word.split(" · ")[0]) ? "" : line;
+  // #965: "Waiting on Shepherdr since 13:12 · …" is said as one: its since stays with whom it waits on
+  const since = /^since ([^·]+?)(?:\s+·\s+(.*))?$/.exec(rest);
+  if (since) [word, rest] = [`${word} since ${since[1]}`, since[2] ?? ""];
   const what = s === "ready" ? t.summary ?? "" : handsOf(snap, `task:${t.id}`) ? `Needs your hands: ${handsOf(snap, `task:${t.id}`)}` : rest;
   const when = tstate(t) === "working" ? leftWords(etaOf(t)) : taskWhen(t);
   const time = !when || when === "now" ? "" : s === "working" ? `, ${when}` : s === "ask" || s === "ready" ? `, for ${when}` : "";

@@ -241,6 +241,45 @@ def late_wait(t):
     return None if handed or not assistant_wait.late(t) else (f"late-wait:{w['id']}:{w.get('gen', 1)}", LATE_WAIT)
 
 
+def respace(s, t, key, outbox, told_in):
+    """#965: a task kept with a space that names none ("null": its Assistant's SPACE line found no label) is told
+    nowhere: no Assistant has that space. Its space is read again from the Assistant that started it, kept, and its
+    lines already queued go there too. True when it changed."""
+    from .launch import real_space, space_of_parent
+    if t.get("space") is None or real_space(t["space"]) is not None:
+        return False
+    sp = space_of_parent(t, get=lambda a: hc_json("get", a))
+    if not sp:
+        return False
+    t["space"] = sp
+    s.dirty = True
+    for x in outbox:
+        if x.get("key") == key and real_space(x.get("space")) is None:
+            x["space"] = told_in(sp)
+    return True
+
+
+def delivery_checked(s, t, ask, space, outbox):
+    """#965: the late typed ask's delivery checked (delivery_check.py), kept on its wait as `check`. True: send its line
+    again now, once."""
+    from . import delivery_check as dc
+    from .agent_word import RESTING
+    from .ask_wait import told_at
+    from .launch import real_space
+    to = coordinator_in(space) if real_space(space) else None
+    k = hc_json("get", to) if to else None
+    why = typing(to, k) if k and k.get("state") == "live" else None
+    found = dc.found(to, k, why, told_at(ask["id"], s.ref(t)))
+    queued = any(ask_of(x) == ask["id"] and real_space(x.get("space")) for x in outbox)
+    idle = bool(k) and agent_state(k).state is RESTING
+    w = wait_record.open_wait(t)
+    chk, again = dc.step(w, found, idle, queued, now())
+    if w.get("check") != chk:
+        w["check"] = chk
+        s.dirty = True
+    return again
+
+
 def news_pass(report, folder=None):
     """Notes each task's status; queues a line for each change worth telling, and sends the lines
     that settled, one message per Assistant. Runs inside the tick lock (scheduler, tick)."""
@@ -288,6 +327,8 @@ def news_pass(report, folder=None):
                 person_ask.tell_pass(s)  # dmalis/shepherdr#756: held_pass at this pass's end sends them
             for t in s.data["tasks"]:
                 key = f"{s.slug}#{t['id']}"
+                if s.write and not t.get("archived"):
+                    respace(s, t, key, outbox, told_in)  # #965: a space that names none ("null"), found again
                 overdue.seen(s, t)
                 if t["state"] in ("running", "ready") and hc_json("ls", "--label", f"shepherdr.task={s.key(t)}") is None:
                     unknown.add(key)
@@ -461,6 +502,12 @@ def news_pass(report, folder=None):
                         and not (settle and event == "waiting"):  # #745: its settle line is that line
                     words = "its earlier question or wait has cleared" if event == "working-again" and wait_cleared else None
                     lines.append((event, news_line(s, t, v, event, words)))
+                # #965: late while its Assistant rests: what became of its question is kept on its wait, and an idle
+                # Assistant that has it (or lost it) gets the same question once more, under its id (before the
+                # stall line, which a newer line of the task would replace in the outbox)
+                if s.write and ask and wait == ask["id"] and stall and str(stall[0]).startswith("late-wait:") \
+                        and delivery_checked(s, t, ask, told_in(bare(t["space"])), outbox):
+                    lines.append(("waiting", ask_line(s, t)))
                 if stall and stall[0] != (prev or {}).get("stall"):
                     lines.append(("stalled", news_line(s, t, v, "stalled", stall[1])))
                 # dmalis/shepherdr#45: a prompt herdr-core told its Assistant about, answered (answered.py)
