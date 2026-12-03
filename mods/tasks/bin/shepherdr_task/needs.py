@@ -14,6 +14,8 @@ from .base import Fail, now, own_core_check, run, STORE
 from .launch import caller_labels
 from .output import minutes, say, view
 from .store import Busy, open_store, queue_progress, TaskState
+from . import kept_writes
+from .kept_writes import Missed, turn_wait
 
 
 def parse_left(text):
@@ -53,7 +55,7 @@ def cmd_status(args):
             raise Fail(f"{s.name(t)} isn't being worked on ({STATUSES.get(t['state'], t['state'])}); nothing to report.")
         t["progress"] = dict(progress)
         s.dirty = True
-        return t, view(s, t, [detail(k) for k in live_agents(s.key(t))])
+        return t
 
     queued = False
     from . import owner
@@ -61,20 +63,23 @@ def cmd_status(args):
         if owner.client():
             # layer 5b: read here without the lock (the view with its new line); the owner saves it, checking again
             with open_store(args, write=False) as s:
-                t, v = put(s)
+                t = put(s)
             from .task_changes import Change
             from .task_store import change
             change(s.ref(t), Change("progress", progress=progress), wait=STATUS_WAIT)
         else:
             # #1130: a status line never waits minutes behind a busy list
             with open_store(args, wait=STATUS_WAIT) as s:
-                t, v = put(s)
+                t = put(s)
     except Busy:
         # #1490: nor is it dropped: kept aside, the list's next holder puts it on its task (Store.take_progress())
         with open_store(args, write=False) as s:
-            t, v = put(s)
+            t = put(s)
             queue_progress(s.path, t["id"], progress)
         queued = True
+    # layer 5: its agents read from herdr-core (hc ls, seconds on a busy core) only now, the list let go: read under its
+    # lock, every status line held the list past ask's wait (the holder found live, 2026-12-03)
+    v = view(s, t, [detail(k) for k in live_agents(s.key(t))])
     note = f" Cut to {LINE_MAX} characters: \"{shown}\". Keep it shorter next time." if shown != text else ""
     if queued:
         # dmalis/shepherdr#474: said as kept, never as busy, so it is never run again by hand
@@ -142,10 +147,15 @@ def cmd_alert(args):
         raise Fail("Run it from an agent's own terminal (there's no HC_TERMINAL_ID here).")
     labels = caller_labels()
     ref = None
-    alert_id = secrets.token_hex(4)
+    # layer 5: a kept alert runs again with its id (kept_writes), so it is one alert, never two
+    alert_id = getattr(args, "alert_id", None) or secrets.token_hex(4)
     handed, fresh, named, kept, lead, covered = [], [], [], [], None, []
     if refs:
-        handed, fresh, named, kept, lead, covered = hand_up_mark(args, refs, alert_id, title, body, choices)
+        try:
+            handed, fresh, named, kept, lead, covered = hand_up_mark(args, refs, alert_id, title, body, choices)
+        except Missed as e:
+            e.pins.setdefault("alert_id", alert_id)
+            raise
         ref = named[0]
         if handed and not fresh:
             _record_hand_up(lead, title, body, choices, labels, covered)
@@ -177,9 +187,15 @@ def cmd_alert(args):
     if need_rows.on():
         # layer 7 (docs/specs/layers/7-alerts-then-the-outbox.md): a durable row, its words whole, beside every other
         # alert; never a label two writers share. The switch moves the writer: no label is written beside it.
-        row = need_rows.raise_need({"source": "alert", "why": title, "body": body if refs else alert["body"],
-                                    "terminal": me, "role": labels.get("shepherdr.role"),
-                                    **{k: alert[k] for k in ("task", "about", "tasks", "waits") if k in alert}})
+        try:
+            # a kept alert's row is keyed by its id (kept_writes): raised again after its save, it is the same row
+            row = need_rows.raise_need({"source": "alert", "why": title, "body": body if refs else alert["body"],
+                                        "terminal": me, "role": labels.get("shepherdr.role"),
+                                        **({"id": f"alert:{alert_id}"} if getattr(args, "alert_id", None) else {}),
+                                        **{k: alert[k] for k in ("task", "about", "tasks", "waits") if k in alert}})
+        except Missed as e:
+            e.pins.setdefault("alert_id", alert_id)
+            raise
         alert = {**alert, "id": row["id"], "at": row["at"]}
     else:
         r = run(["hc", "label", me, f"{ALERT}={json.dumps(alert, ensure_ascii=False, separators=(',', ':'))}"])
@@ -336,10 +352,12 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
     if no := _hand_up_refused(lead):
         raise Fail(no)
     try:
-        with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=STATUS_WAIT) as s:
+        # layer 5: the question's own list waits its turn (kept_writes.turn_wait); the others, read while it is held, a
+        # moment each
+        with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=turn_wait()) as s:
             h = (x := s.find(home[0])).get("wait") or {}
             if lead in (x.get("taken_back") or ()) or h.get("id") != lead or (h.get("up") or {}).get("settled"):
-                raise Busy
+                raise Fail(BUSY)   # taken back or moved on meanwhile: refused, never kept (asked again, it is new)
             had = {**holders(lead), **((h.get("up") or {}).get("tasks") or {})}   # its tasks so far, also one its list missed
             for one, folder in where.items():
                 try:
@@ -354,11 +372,30 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
                 h["up"]["tasks"], s.dirty = {r: f for r, f in {**had, **where}.items() if r in had or r not in missed}, True
     except Busy:
         missed = list(where)
-    if missed and handed:
+    # layer 5: an agent's is kept (kept_writes.run) with the waits it saw pinned, so done again it is the same question
+    # on the same waits, never a wait that replaced one meanwhile; those handed up already are asked again (a retry)
+    pins = {} if wait else {"wait": sorted(w["id"] for w in seen)}
+    if missed and handed and not kept_writes.keeping():
         print(f"{', '.join(missed)}: its task list was busy, so this question doesn't hold it. Hand it up again for it.", file=sys.stderr)
     elif missed:
-        raise Fail(BUSY)
+        raise Missed(BUSY, pins=pins)
     return handed, fresh, list(where), kept, lead, covered
+
+
+def _questions(args, refs):
+    """The question each of refs holds now (its hand-up's lead, else its open wait), read without a lock."""
+    from . import hand_up
+    qs = set()
+    for r in refs:
+        try:
+            with open_store(argparse.Namespace(folder=args.folder, id=r), write=False) as s:
+                t = s.find(r)
+        except Fail:
+            continue
+        q = ((hand_up.up_of(t, None, settled=True) or {}).get("lead")) or (t.get("wait") or {}).get("id")
+        if q:
+            qs.add(q)
+    return qs
 
 
 def hand_up_settle(args, refs):
@@ -384,7 +421,7 @@ def hand_up_settle(args, refs):
             if q not in asked:
                 _close_hand_up(q)   # the store first: refused or not saved, nothing below is written
             home, asked[q] = lead_home(q) or next(iter(mine.items())), asked.get(q, [])   # none: the named task's list
-            with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=STATUS_WAIT) as s:
+            with open_store(argparse.Namespace(folder=home[1], id=home[0]), wait=turn_wait()) as s:
                 if q not in (lead := s.find(home[0])).setdefault("taken_back", []):
                     lead["taken_back"].append(q)
                     s.save()
@@ -396,8 +433,10 @@ def hand_up_settle(args, refs):
                         if hand_up.settle([x for x in o.data["tasks"] if o.ref(x) == r], wait=q):
                             done, asked[q], o.dirty = done + [r], asked[q] + [r], True
     except Busy:
-        # dmalis/shepherdr#599: only this task's change is refused; the ones before it are saved
-        raise Fail(f"Not saved: busy, try again. {at}'s task list is busy right now, so {at} wasn't taken back"
+        # dmalis/shepherdr#599: only this task's change is refused; the ones before it are saved. Layer 5: an agent's is
+        # kept, its questions pinned as they are now, so done again it takes back these, never one asked meanwhile
+        pins = {"wait": sorted(_questions(args, refs))} if not wait and kept_writes.keeping() else {}
+        raise Missed(pins=pins, words=f"Not saved: busy, try again. {at}'s task list is busy right now, so {at} wasn't taken back"
                    + (f"; {', '.join(done)} {'was' if len(done) == 1 else 'were'} taken back already" if done else "")
                    + ". Try again in a moment.")
     say(args, {"settled": done, "questions": asked}, f"Taken back: {', '.join(done)}." if done else

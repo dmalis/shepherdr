@@ -35,6 +35,7 @@ from .durable import SaveError
 from .base import Fail, now, plugin_off
 from .output import say
 from .store import Busy, open_store
+from .kept_writes import Missed, turn_wait
 
 READY = "ready"   # a task list's Ready state (store.py), the only one whose Accept a card offers
 ACCEPTED = "accept"   # an answer's how (beside "words") when it was the card's one-tap Accept (layer 10d part 6)
@@ -49,7 +50,7 @@ Q_MAX = 300
 WHY_MAX = 600
 ANSWER_MAX = 2000
 KEEP_MS = 24 * 3600 * 1000   # an answered or withdrawn ask stays this long (a page that still shows it reads why it went)
-LOCK_WAIT = 5   # as asks.py: a busy list fails loudly, never hangs the agent
+# a busy list: waited for in turn (kept_writes.turn_wait), and an agent's kept past it (kept_writes.Missed)
 # A setting request's Set claims its card before it writes the setting (#928's follow-up): while the claim holds, the
 # card is never withdrawn, asked again, answered otherwise or closed by the setting's move. A Set that died frees it
 # after this long; its write, if it landed, then closes it as a change in Settings (moved_pass). Its write must land
@@ -396,7 +397,7 @@ def cmd_ask_person(args):
         raise Fail("A setting request can't offer a task's Accept too: ask them apart. Nothing was asked.")
     at = now()
     try:
-        with open_store(args, wait=LOCK_WAIT) as s:
+        with open_store(args, wait=turn_wait()) as s:
             prune(s, at)
             # dmalis/shepherdr#775: a task this card names, by its title or its key, is told as its review was recorded
             from . import review_slots
@@ -456,7 +457,7 @@ def cmd_ask_person(args):
                 x["asked_again"] = max(at, rev_of(x) + 1)
             s.dirty = True
     except Busy:
-        raise Fail("Not saved: busy, try again. The task list was busy, so nothing was asked. Run the same command again.")
+        raise Missed("Not saved: busy, try again. The task list was busy, so nothing was asked. Run the same command again.")
     st = x.get("setting")
     say(args, {"ask": x["id"], "again": again, "q": q, **({"choices": choices} if choices else {}),
                **({"setting": st} if st else {}), **({"accepts": accepts} if accepts else {})},
@@ -500,7 +501,7 @@ def accept_answer(args, ask_id):
     rev, at = getattr(args, "rev", None), now()
     claim = secrets.token_hex(6)
     try:
-        with open_store(args, wait=LOCK_WAIT) as s:
+        with open_store(args, wait=turn_wait()) as s:
             x = next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
             if not x:
                 raise Fail("That question isn't here any more: nothing was accepted.")
@@ -547,7 +548,7 @@ def accept_answer(args, ask_id):
 def _unclaim(args, ask_id, claim):
     """An Accept refused: its claim and intent off the card, so it can be answered, asked again or withdrawn."""
     try:
-        with open_store(args, wait=LOCK_WAIT) as s:
+        with open_store(args, wait=turn_wait()) as s:
             x = next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
             if x and (x.get("claim") or {}).get("id") == claim:
                 x.pop("claim", None)
@@ -561,7 +562,7 @@ def withdraw(args, ask_id, space):
     if not ask_id:
         raise Fail("Name the ask you withdraw: shepherdr-task alert --ask <its id> --settled. Nothing was withdrawn.")
     try:
-        with open_store(args, wait=LOCK_WAIT) as s:
+        with open_store(args, wait=turn_wait()) as s:
             x = next((x for x in asks_of(s) if isinstance(x, dict) and x.get("id") == ask_id and x.get("space") == space), None)
             if not x:
                 raise Fail(f"Ask {ask_id} isn't in this space: nothing was withdrawn.")
@@ -575,7 +576,7 @@ def withdraw(args, ask_id, space):
             prune(s, x["withdrawn"])
             s.dirty = True
     except Busy:
-        raise Fail("Not saved: busy, try again. The task list was busy, so nothing was withdrawn. Run the same command again.")
+        raise Missed("Not saved: busy, try again. The task list was busy, so nothing was withdrawn. Run the same command again.")
     say(args, {"ask": ask_id, "withdrawn": True}, f"Ask {ask_id} withdrawn: its card is gone from Needs you.")
 
 
@@ -588,7 +589,7 @@ def claim_answer(args, ask_id):
     rev = getattr(args, "rev", None)
     at = now()
     try:
-        with open_store(args, wait=LOCK_WAIT) as s:
+        with open_store(args, wait=turn_wait()) as s:
             x = next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
             if not x:
                 raise Fail("That question isn't here any more: nothing was set.")
@@ -613,7 +614,7 @@ def claim_answer(args, ask_id):
             x["claim"] = {"id": secrets.token_hex(6), "at": at}
             s.dirty = True
     except Busy:
-        raise Fail("Not saved: busy, try again. The task list was busy, so nothing was set. Run the same command again.")
+        raise Missed("Not saved: busy, try again. The task list was busy, so nothing was set. Run the same command again.")
     say(args, {"ask": ask_id, "claim": x["claim"]["id"], "space": x.get("space"),
                "setting": {k: st.get(k) for k in ("key", "value", "was")}},
         f"Claimed for its Set (claim {x['claim']['id']}): write the setting, then answer with --claimed.")
@@ -622,14 +623,14 @@ def claim_answer(args, ask_id):
 def release_claim(args, ask_id, claim):
     """ask-answer --release <claim>: a Set whose write was refused frees its card at once (another Set's claim stays)."""
     try:
-        with open_store(args, wait=LOCK_WAIT) as s:
+        with open_store(args, wait=turn_wait()) as s:
             x = next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
             mine = bool(x) and (x.get("claim") or {}).get("id") == claim
             if mine:
                 x.pop("claim")
                 s.dirty = True
     except Busy:
-        raise Fail("Not saved: busy, try again. The task list was busy, so the card wasn't freed. Run the same command again.")
+        raise Missed("Not saved: busy, try again. The task list was busy, so the card wasn't freed. Run the same command again.")
     say(args, {"ask": ask_id, "released": mine}, "Its card is free again." if mine else "That claim isn't on its card.")
 
 
@@ -664,7 +665,7 @@ def _answered(args, ask_id, text, how, rev, claimed, accepted=None):
 
     at = now()
     try:
-        with open_store(args, wait=LOCK_WAIT) as s:
+        with open_store(args, wait=turn_wait()) as s:
             x = find(s)
             if not x:
                 raise Fail("That question isn't here any more: nothing was answered.")
@@ -686,10 +687,10 @@ def _answered(args, ask_id, text, how, rev, claimed, accepted=None):
             prune(s, at)
             s.dirty = True
     except Busy:
-        raise Fail("Not saved: busy, try again. The task list was busy, so nothing was answered. Run the same command again.")
+        raise Missed("Not saved: busy, try again. The task list was busy, so nothing was answered. Run the same command again.")
     to, retrying = None, False
     try:
-        with open_store(args, wait=LOCK_WAIT) as s:
+        with open_store(args, wait=turn_wait()) as s:
             y = find(s)
             if y:
                 changed, to = deliver(y)
@@ -702,7 +703,7 @@ def _answered(args, ask_id, text, how, rev, claimed, accepted=None):
         from .news import held_pass
         held_pass({}, only={to})   # sent now if the Assistant rests, else once its turn ends (never typed into a turn)
         try:
-            with open_store(args, wait=LOCK_WAIT) as s:
+            with open_store(args, wait=turn_wait()) as s:
                 y = find(s)
                 if y and deliver(y)[0]:
                     s.dirty = True

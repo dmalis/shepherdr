@@ -72,13 +72,16 @@ class NeedsFile:
             raise durable.NotSaved("Not saved: the alerts file here isn't an alerts file, so nothing was written over it.")
         return _empty()
 
-    def edit(self, fn, wait=30):
+    def edit(self, fn, wait=None):
         """fn(data) under the lock, then the file saved whole and synced -> what fn returned. fn raising, or
-        returning None (it changed nothing), saves nothing; a lock not had within `wait` seconds or a save that fails
-        is refused with words."""
+        returning None (it changed nothing), saves nothing; a lock not had within `wait` seconds (None: the command's
+        turn, kept_writes.turn_wait, at least 30 s) or a save that fails is refused with words (an agent's alert is kept
+        past its turn: kept_writes.Missed)."""
+        from .kept_writes import Missed, turn_wait
+        wait = max(30, turn_wait()) if wait is None else wait
         with durable.Lock(os.path.join(self.folder, ".need-rows.lock"), wait=wait) as lock:
             if not lock.held:
-                raise Fail("Not saved: the alerts here are busy, try again in a moment. Nothing was changed.")
+                raise Missed("Not saved: the alerts here are busy, try again in a moment. Nothing was changed.")
             d = self.load(strict=True)
             out = fn(d)
             if out is None:
