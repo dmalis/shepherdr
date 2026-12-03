@@ -255,8 +255,10 @@ def wait(ask_id, timeout, mine=None, clock=None, sleep=None):
             say(f"wait-for: your question (wait {ask_id}) is {held_words(got) or SAYS[got['state']]}.")
         last = shown
         if got["state"] in ("answered", "settled"):
-            if ref:
-                from .ask_outbox import answer_reached   # layer 9d: its asker has how it closed (evidence 3, cited)
+            if ref and mine is not None:
+                # layer 9d: its own worker asked by the ask's id and has how it closed (evidence 3, cited); another
+                # caller's look (the person's shell, the end-to-end runner) is no evidence the worker has it
+                from .ask_outbox import answer_reached
                 answer_reached(ref, ask_id)
             return {**got, "why": "done"}
         if got["state"] == "closed":

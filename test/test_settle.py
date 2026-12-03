@@ -530,7 +530,10 @@ class Delivered(Flow):
         """Evidence 3 (cited): the asker used the ask's id in a typed command, and got the answer back."""
         self.answer()
         self.write_task(outcome={"how": "answered", "at": 1_700_000_100_000})
+        # another caller's look (the person's shell, the end-to-end runner: no task of its own) is no evidence
         got = ask_wait.wait(self.ASK, 1, clock=iter(range(100)).__next__, sleep=lambda s: None)
+        self.assertEqual((got["why"], self.answer_mark()["state"]), ("done", "pending"))
+        got = ask_wait.wait(self.ASK, 1, mine="shop#7", clock=iter(range(100)).__next__, sleep=lambda s: None)
         self.assertEqual(got["why"], "done")
         m = self.answer_mark()
         self.assertEqual((m["state"], m["evidence"]["by"]), ("taken", "cited"))
