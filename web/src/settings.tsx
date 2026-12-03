@@ -171,8 +171,16 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
   const rv = reviewersOf(lv)
   const merge = mergeChoice(lv.merge)
   const title = (g: TaskGroup) => <h3>{groupTitle(g)}</h3>
+  const read = snap.config!.settingsRead
   return (
     <>
+      {/* layer 3c: sources that are being read, or are the last good read, say so (never a guess) */}
+      {read?.loading && <p className="hint" role="status">Reading settings…</p>}
+      {read?.stale && (
+        <p className="hint" role="status">
+          {read.stale.since ? `Settings last read at ${new Date(read.stale.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${read.stale.why}` : `Settings couldn’t be read: ${read.stale.why}`}
+        </p>
+      )}
       {title('starting')}
       <Agents snap={snap} place={place} only={['Tasks']} />
       <StartRows place={place} lv={lv} own={own} />

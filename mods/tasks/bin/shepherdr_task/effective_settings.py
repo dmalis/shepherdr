@@ -186,17 +186,14 @@ def effective(r, subject, key):
     return Effective(value, source)
 
 
+# the scopes a subject's table shows: a repo's What applies here has its own keys and its spaces'
+_SHOWN = {Everywhere: {"everywhere"}, Machine: {"machine"}, Space: {"space"}, Repo: {"repo", "space"}}
+
+
 def _applies(rw, subject):
-    scopes = set(rw["scopes"])
     if rw.get("retired") or rw.get("reader"):
         return False
-    if isinstance(subject, Everywhere):
-        return "everywhere" in scopes
-    if isinstance(subject, Machine):
-        return "machine" in scopes
-    if isinstance(subject, Space):
-        return "space" in scopes
-    return bool(scopes & {"repo", "space"})
+    return bool(set(rw["scopes"]) & _SHOWN[type(subject)])
 
 
 def table(r, subject):

@@ -29,6 +29,7 @@ import { CODEX_TRUST_KEY, codexTrustOf, setCodexTrust } from "./codex-trust.ts";
 import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChange } from "./applies.ts";
 import { repoApplies, type Layers } from "../web/shared/applies.ts";
 import * as SC from "../core/settings.js";
+import { sourcesOf, type Read as EffectiveRead } from "./effective.ts";  // layer 3c, behind rebuild.effective_settings
 
 /** the plugins: Tasks, Artifacts, Search and Alerts are always on; the rest each have a switch */
 /** offByDefault: off until switched on in Settings › Plugins (kept in everywhere.plugins_on). demo: only the demo
@@ -251,7 +252,9 @@ export function repoLevel(l: Layers, all: LevelConfig): LevelConfig & { own: str
   return { ...lv, own, ...(older.own.length ? { older: older.own } : {}) };
 }
 
-export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[] }): Config {
+/** effective: layer 3c's Python read (service/effective.ts), given only while Everywhere's rebuild.effective_settings is
+ *  on: each level's sources (from), Reset (own) and older rows come from it instead of levelOf. */
+export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[]; effective?: EffectiveRead }): Config {
   const f = file();
   const start: LevelConfig = { agents: input.defaults, review: false, reviewBoth: false, merge: "decides", proof: true, rounds: 0, mustFix: "major" };
   const all = levelOf(f.everywhere, start).lv;
@@ -275,8 +278,23 @@ export function configOf(input: { defaults: Defaults; spaces: string[]; secrets:
     return { ...r, ...repoLevel(l, all), applies: repoApplies(l, { plain }) };
   });
   const off = offPlugins();
+  const eff = input.effective;
+  if (eff?.answer) {
+    const a = eff.answer;
+    Object.assign(all, { from: sourcesOf(a.all, "everywhere").from });
+    for (const [id, lv] of Object.entries(spaces)) {
+      const s = sourcesOf(a.spaces?.[id], "space");
+      Object.assign(lv, { from: s.from, own: s.own });
+    }
+    for (const r of repos) {
+      const s = sourcesOf(a.repos?.[r.key], "project");
+      Object.assign(r, { from: s.from, own: s.own });
+      if (s.older.length) r.older = s.older; else delete r.older;
+    }
+  }
   return {
     all, spaces, repos,
+    ...(eff ? { settingsRead: { ...(eff.loading ? { loading: true as const } : {}), ...(eff.stale ? { stale: eff.stale } : {}) } } : {}),
     secrets: input.secrets.map((s) => ({ name: s.name, scope: s.space ?? "all" })),
     plugins: PLUGINS.filter((p) => !p.demo).map((p) => ({ id: p.id, name: p.name, on: !off.includes(p.id), ...(p.always ? { always: true } : {}), ...(p.about ? { about: p.about } : {}) })),
     plans: input.plans,

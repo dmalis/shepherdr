@@ -70,6 +70,7 @@ import { RemoteCalls, hubExec } from "./mcp/remote.ts";
 import { CallIndex } from "./mcp/records.ts";
 import { TaskLogs } from "./task-logs.ts";
 import { Settings, onWritten, mayPush, PUSH, pushBody, readSettings } from "./settings.ts";
+import { reader as effectiveReader, switchOn as effectiveOn } from "./effective.ts";  // layer 3c
 import { Secrets, SecretsHome, secretValue } from "./secrets.ts";
 import { Agents } from "./agents.ts";
 import { Updates } from "./agent-update.ts";
@@ -512,13 +513,22 @@ void store.load().catch(() => {});
 /** the snapshot as the app shows it (with 3.2's facts): what the voice reads too */
 let shown: Snapshot | null = null;
 /** 3.2 (service/next.ts): what the new app shows on top of the model's snapshot */
+// layer 3c: the settings page's sources from one Python read, only while Everywhere's rebuild.effective_settings is on
+const effective = effectiveReader();
+const effectiveNow = (repos: { key: string; spaces: string[] }[], spaces: string[]) => {
+  let on = false;
+  try { on = effectiveOn(readSettings()); } catch {}
+  return on ? effective.now({ repos: repos.map((r) => ({ key: r.key, spaces: r.spaces })), spaces }, () => model.rebuild()) : undefined;
+};
 const withNext = (snap: Snapshot, b: Parameters<NonNullable<typeof model.onBuild>>[0]): Snapshot => {
   const d = pickFrom(settings.choices?.defaults) ?? { agent: "claude" };
   // reviews run on the other agent where there is one, as before
   const others = Object.keys(settings.choices?.menus ?? {}).filter((k) => k !== d.agent);
   const review = others.length ? { agent: others[0], model: settings.choices.menus[others[0]]?.models?.[0]?.id ?? null, effort: null, fast: false as const, perm: null } : d;
-  const config = configOf({ defaults: { Chats: d, Tasks: d, Reviews: review }, spaces: b.spaces.map((x: any) => x.id), secrets: secretNames, plans: plansOf(snap),
-    addMachine: "hc machine add <its name on your tailnet>", desktops: desktopsOf(), repos: reposOf(b.spaces, snap.tasks ?? [], me?.host ?? null) });
+  const repos = reposOf(b.spaces, snap.tasks ?? [], me?.host ?? null);
+  const spaceIds = b.spaces.map((x: any) => x.id);
+  const config = configOf({ defaults: { Chats: d, Tasks: d, Reviews: review }, spaces: spaceIds, secrets: secretNames, plans: plansOf(snap),
+    addMachine: "hc machine add <its name on your tailnet>", desktops: desktopsOf(), repos, effective: effectiveNow(repos, spaceIds) });
   const asked = (chat: string) => {
     const a = compat.addrOf(chat);
     if (a) for (const x of compat.asks?.open.values() ?? []) if ((x as any).terminal === a) return (x as any).words?.kind === "permission" ? "permission" as const : "question" as const;

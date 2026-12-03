@@ -41,7 +41,8 @@ class Repo(unittest.TestCase):
         self.assertTrue(os.path.isfile(J("mods", "tasks", "bin", "shepherdr-task")))
         self.assertTrue(os.path.isfile(J("mods", "artifacts", "bin", "shepherdr-artifact")))
         self.assertTrue(os.path.isfile(J("mods", "artifacts", "ARTIFACTS.md")))
-        self.assertEqual(sorted(os.listdir(J("lib"))), ["addons.json"])
+        # layer 3c: lib/ also holds the settings declaration (docs/specs/layers/3c-effective-settings.md)
+        self.assertEqual(sorted(os.listdir(J("lib"))), ["addons.json", "settings-schema.json"])
         for f in ("ask-hook.sh", "ask-end.py", "session-note.sh"):
             self.assertTrue(os.path.isfile(J("hooks", f)), f)
 

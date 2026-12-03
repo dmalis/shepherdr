@@ -223,3 +223,21 @@ desktop, light and dark, with the sources shown.
 
 The write side (layer 17); the lean list's removals; `taskApplies`' port (layer 17); Advanced's editable rows (they
 show in What applies here; the controls wait for the one writer).
+
+## 11. What the first pull request built (2026-12-03, the developer chose speed)
+
+The developer chose speed: one review round, no wait for 3b's Insiders proof, proof off. So this pull request builds
+the read side's core and leaves the rest to 3c's second pull request, which must do it before it deletes the old path:
+
+- **Built:** the declaration and `bin/settings-gen`; `read()`'s four states; `effective()`, `table()`, `page_table()`,
+  `round_cap()` for `Everywhere`, `Machine`, `Repo` and `Space`; `config --json`'s `effective` and `file`, its old
+  fields from the same read; `settings_pass` silent on a lost or unreadable file; the three literal round caps gone.
+  A value the declaration can't read counts as not set (the lower layer's applies), as the page's rows read it.
+- **The service reads once per revision** with `shepherdr-task config --table` (one request on stdin, one answer), not
+  a long-running `--serve`: a settings read happens only when the file or the repos change, and only with the switch
+  on. `--serve` comes if the switch-on timing shows the start cost.
+- **The page, switch on:** each row's source and its Reset (`own`) and older rows come from the Python read; the values
+  are still `levelOf`'s. The tests hold both paths to the same Reset and older rows, except the named fix.
+- **Left for the second pull request:** the values from the Python read (blocker 1's other half); the `Task` subject and
+  the task sheet's review state from it (blocker 2); What applies here grouped by the declaration with every row
+  (blocker 5); a remote repo's older-file fallback by machine; the switch-on timing and a full settings read's timing.

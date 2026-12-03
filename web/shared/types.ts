@@ -1956,6 +1956,9 @@ export interface Catalog {
 
 /** what one level sets: everything's, or a space's own on top of it */
 export interface LevelConfig {
+  /** layer 3c (rebuild.effective_settings on): where each row's value comes from, by its row id ("merge",
+   *  "agents.Tasks", "review_rounds"…): task, brief, project, space, legacy, machine, everywhere or default */
+  from?: Record<string, string>
   /** what chats, tasks and reviews run on */
   agents: { Chats: AgentPick; Tasks: AgentPick; Reviews: AgentPick }
   /** a second agent reviews each task before it is handed in */
@@ -2153,6 +2156,8 @@ export interface RepoConfig extends LevelConfig {
 
 export interface Config {
   all: LevelConfig
+  /** layer 3c (rebuild.effective_settings on): how fresh the sources are: none yet, or the last good read and why */
+  settingsRead?: { loading?: true; stale?: { since: number; why: string } }
   /** a space's own values, and which of them it set itself ("agents.Chats", "merge", …): the rest are Everything's */
   spaces: Record<string, LevelConfig & { own: string[] }>
   /** SHEP-335: the repos and folders tasks work in (or a space sits on), per machine, with their task settings (what
