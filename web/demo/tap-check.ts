@@ -92,6 +92,8 @@ async function measure(page: Page, allow: string[]) {
           const x = cx + dx * (n + 1), y = cy + dy * (n + 1)
           if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return 40
           if (dy && clip && (y < clip.top || y >= clip.bottom)) return 40
+          // nothing there: past the screen's last whole pixel (843.5 on an 844 px screen), so its edge, open
+          if (!document.elementFromPoint(x, y)) return 40
           if (!mine(x, y)) break
         }
         return n
