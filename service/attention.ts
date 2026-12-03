@@ -4,6 +4,7 @@
 // this one result, so they never disagree. The design: docs/specs/needs-you.md.
 import { inOrder, projectAttention, withActions, type Action } from "../web/shared/attention.ts";
 import type { Snapshot } from "../web/shared/types.ts";
+import { ownedByNeeds, settlementOn } from "../web/shared/needs.ts";
 
 /** fork Needs you 6b: when the next wait Shepherdr handles reaches its deadline (ms: Late after), and the machines of the
  *  waits due then; none: no wait has one. #883: at its deadline a wait turns late, a stall on its task, never the
@@ -69,7 +70,10 @@ export function stampPending(tasks: Snapshot["tasks"], now: number, memo = pendi
 export function attend<S extends Snapshot>(snap: S, now = Date.now(), memo = held): S {
   stampPending(snap.tasks, now);
   const att = projectAttention({ ...snap, attention: undefined }, now);
-  const withIt = withActions(snap, { at: att.at, actions: keepLast(snap, att.actions, memo) });
+  const kept = { at: att.at, actions: keepLast(snap, att.actions, memo) };
+  // layer 10c part 2: with the switch settlement on, each action's owner is Needs' (web/shared/needs.ts ownedByNeeds),
+  // set once here so every count, the badge, toasts, voice, the glance feed and what may push read the same owners
+  const withIt = withActions(snap, settlementOn(snap) ? ownedByNeeds({ ...snap, attention: kept }, now) : kept);
   // in place: the service's snapshot is one object its later steps (push, glance, the inbox) read from
   snap.tasks = withIt.tasks;
   snap.attention = withIt.attention;

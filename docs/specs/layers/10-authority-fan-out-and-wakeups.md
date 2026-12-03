@@ -359,11 +359,16 @@ reader is as before** (`needs-readers.test.ts`, "switched off").
   readers read the same snapshot. Its rule is the one `authority.on` and `settings-safe.ts` `boundaryOn` read:
   Everywhere's `plugins_on` has it and `plugins_off` doesn't. `needs.ts` `settlementOn(snap)`: no `off` list (a test, an
   older service) reads as off.
-- **One door: `needs.ts` `attentionNow(snap, now)` and `yoursNow(snap, place, now)`.** Off: today's attention, the
-  same object. On: today's actions with each owner read from Needs (`ownedByNeeds`): the developer's exactly when a
-  Level 2 need came from that action (`needsOf` keeps, inside, which action each need came from). So Needs you lists
-  only what the rule gives the developer (#965's merged rule kept: a wait on an Assistant, another task or a process
-  is never theirs).
+- **Needs' owners, set once: `needs.ts` `ownedByNeeds`.** Today's actions with each owner read from Needs: the
+  developer's exactly when a Level 2 need came from that action (`needsOf` keeps, inside, which action each need came
+  from). With the switch on, the service sets them where it builds the snapshot's attention (`service/attention.ts`
+  `attend`), so every count, the app badge, toasts, voice's tools, the glance feed and what may push read the same
+  owners and still agree (the Assistant's answer, 2026-12-03: the badge must never say 1 while the tray says 0). So
+  Needs you lists only what the rule gives the developer (#965's merged rule kept: a wait on an Assistant, another task
+  or a process is never theirs). Reading them again moves nothing (proven on every demo day).
+- **One door for the named readers: `attentionNow(snap, now)` and `yoursNow(snap, place, now)`.** Off: today's
+  attention, the same object. On: `ownedByNeeds`, so a reader is right on a snapshot the service didn't build too (the
+  page's own projection, a test).
 - **The readers:** the tray (`needs-you.ts` `needsYou` and `waitsOnPerson`, read by the glance feed and the chat's
   wait-owner and news rows), what reaches a device and the glance feed's Ready rows (`service/push.ts` `alertsOf`),
   voice (`service/voice-hear.ts` `needsNow`) and Radar (`radar/row.tsx` `liveOf`, `page.tsx`'s card link).
@@ -378,8 +383,9 @@ reader is as before** (`needs-readers.test.ts`, "switched off").
   talk comes after, and with the Assistant stopped, until their record goes (`needs-readers.test.ts`).
 - **The guard** (`test_repo.NeedsReadersGuard`): the readers above never call `attentionOf`, `yours` or
   `projectAttention`, nor read `.attention.actions`: whose an action is comes only through the door.
-- **Not moved here:** the Tasks panel's counts and groups and the app badge (`view.ts` `needsCount`, `nowGroups`) read
-  today's attention still: they follow in Needs' step 2 with `compareWithToday`'s fixes.
+- **Not moved here:** the Tasks panel's counts, groups and badge read the service's attention, so they follow the
+  owners it sets; they are not yet drawn from `needsOf`'s records (one need per hold, a hand-up counted once:
+  `compareWithToday`'s other fixes), which is Needs' step 2.
 
 ## Part 10d, part 1: the first send through fan_out, reconciliation, 8i and the two-core proof
 

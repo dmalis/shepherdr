@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { attentionOf } from './attention.ts'
 import { FIXES, compareOwners } from './needs-compare.ts'
-import { SETTLEMENT, attentionNow, settlementOn } from './needs.ts'
+import { SETTLEMENT, attentionNow, ownedByNeeds, settlementOn } from './needs.ts'
 import { needsYou, waitsOnPerson } from './needs-you.ts'
 import { needsNow } from '../../service/voice-hear.ts'
 import { alertsOf } from '../../service/push.ts'
@@ -148,6 +148,9 @@ describe("the shadow: the readers' answers on Needs' path differ from today's on
       // what reaches a device (and the glance feed's Ready rows): the same
       const todaySent = new Set(pushed(off)), needsSent = pushed(on)
       for (const k of needsSent) expect([k, todaySent.has(k)]).toEqual([k, true])
+      // the service sets Needs' owners once (service/attention.ts attend); a reader's door reading them again moves nothing
+      const once = ownedByNeeds(on, now), owners = (x: { actions: { id: string; owner: string }[] }) => x.actions.map((y) => [y.id, y.owner])
+      expect(owners(ownedByNeeds({ ...on, attention: once } as Snapshot, now))).toEqual(owners(once))
       // Radar: its red cards are Triage's, the developer's either way
       expect([...liveOf(on).cards].sort()).toEqual([...liveOf(off).cards].sort())
     })
