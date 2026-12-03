@@ -55,9 +55,20 @@ function answersItsParts(parts: Rec[] | undefined, p: Rec): boolean {
   return (p.parts as Rec[]).every((a) => {
     const part = asked.get(a.part)!;
     // a part with choices takes one of them; a part with none takes words, never an invented pick
-    if (!("options" in part)) return "words" in a && !("pick" in a);
+    if (!("options" in part)) return said(a) && !("pick" in a);
     return !("pick" in a) || (part.options as Rec[]).some((o) => o.id === a.pick);
   });
+}
+
+function said(a: Rec): boolean {
+  return String(a.words ?? "").trim() !== "";
+}
+
+/** A question with no choices and no parts is answered only in words, never a pick or blank words invented for it.
+ *  protocol.py's _fits. */
+function fits(q: Rec, p: Rec): boolean {
+  if (p.outcome !== AnswerOutcome.ANSWERED || "options" in q || "parts" in q) return true;
+  return !("pick" in p) && said(p);
 }
 
 const PRINT = ["act", "kind", "from", "to", "re", "supersedes", "made", "body", "refs", "payload"]; // print-is-the-whole-envelope
@@ -420,7 +431,7 @@ export class Conversations {
           return refused(Refusal.WRONG_TARGET);
         }
         // a question with no choices takes words, never an invented pick (protocol.py's take)
-        if ("pick" in p && conv.kind === Kind.QUESTION && !("options" in op)) return refused(Refusal.WRONG_TARGET);
+        if (conv.kind === Kind.QUESTION && !fits(op, p)) return refused(Refusal.WRONG_TARGET);
         if (!answersItsParts(op.parts, p)) return refused(Refusal.WRONG_TARGET);
       }
       if (!moves.from.includes(conv.state)) return refused(Refusal.CLOSED);

@@ -66,7 +66,8 @@ class Table(Base):
         self.assertEqual(closing["marks"][WORKER]["state"], "pending")
         self.assertEqual(closing["marks"][WORKER]["seen"], "not-yet-confirmed")
         self.assertEqual(c["closed"], {"how": "answered", "by": ASSISTANT, "with": f"answer:{Q7}",
-                                       "at": closing["marks"][WORKER]["since"]})
+                                       "at": closing["marks"][WORKER]["since"],
+                                       "answer": {"pick": "rename", "label": "Rename", "words": "Rename it to --fast"}})
 
     def test_the_same_answer_again_is_the_first_result(self):
         """#731: settle by id after any wait's deadline gives the same result; nothing new is written."""
@@ -433,6 +434,15 @@ class Wait(Flow):
         outbox.settle(self.mid(), "answered", "Rename it", by=ASSISTANT)
         got = ask_wait.wait(self.ASK, 1, clock=iter(range(100)).__next__, sleep=lambda s: None)
         self.assertEqual((got["state"], got["answer"], got["why"]), ("answered", "Rename it", "done"))
+
+    def test_a_hand_up_cards_answer_reaches_the_covered_asks_wait(self):
+        """The review round's blocker: the developer answers the card, the worker waiting on its own ask gets it."""
+        outbox.deliver("hand-up:shop:1", "hand-up", [DEV], "", sender=ASSISTANT, made="2026-12-03T09:05:00Z",
+                       payload={"need": "decision", "title": "Rename?", "covers": [self.mid()], "recommended": "keep",
+                                "options": OPTIONS})
+        outbox.settle("hand-up:shop:1", "answered", "Keep it for now", by=DEV, pick="keep")
+        got = ask_wait.look(self.ASK)
+        self.assertEqual((got["state"], got["answer"]), ("answered", "Keep · Keep it for now"))
 
     def test_a_disagreement_keeps_the_tasks_answer_and_is_logged(self):
         outbox.settle(self.mid(), "answered", "Rename it", by=ASSISTANT)

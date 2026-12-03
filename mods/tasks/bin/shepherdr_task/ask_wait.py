@@ -193,7 +193,8 @@ def look(ask_id):
             now.update(held=h[0], held_since=h[1])
     # layer 9b: the store's settle needs no live recipient; until the cutover the task's own record stands, and a
     # disagreement is logged (settle_shadow)
-    stored = _stored(ref, ask_id) if ref else None
+    from .ask_outbox import stored as stored_
+    stored = stored_(ref, ask_id) if ref else None
     if stored and not out:
         return {**now, **stored}
     if stored and stored["state"] != {"answered": "answered", "settled": "settled"}.get(out.get("how"), "closed"):
@@ -208,15 +209,6 @@ def look(ask_id):
     if out:
         return {**now, "state": "closed", "how": out.get("how")}
     return {**now, "state": "delivered" if at else "queued"}
-
-
-def _stored(ref, ask_id):
-    """The ask as the store closed it (ask_outbox.stored), else None; an unreadable store leaves today's answer."""
-    from .ask_outbox import stored
-    try:
-        return stored(ref, ask_id)
-    except Exception:  # noqa: BLE001 - the store is a shadow here
-        return None
 
 
 def say(text):
@@ -268,10 +260,7 @@ def _with_arrived(got, ref, since):
     if got is None or not ref:
         return got
     from .ask_outbox import arrived
-    try:
-        came = arrived(ref, since)
-    except Exception:  # noqa: BLE001 - never stops the wait
-        came = []
+    came = arrived(ref, since)
     return {**got, "arrived": came} if came else got
 
 

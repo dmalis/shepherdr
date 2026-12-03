@@ -338,9 +338,10 @@ def deliver(id, kind, to, body="", re=None, *, sender, payload=None, made=None, 
         if (checked.get("payload") or {}).get("covers") or any(_known(db, x) for x in names):
             # what it names is recorded: the conversation checks (a hand-up's covered questions still open, what it
             # supersedes still open), on the store's copy under this write's lock (the hand-up's must-keeps 1 and 5)
-            ans = _book(db, names)[0].take(_rooted(checked, _known_of(db, names)), sender)
+            ans = _book(db, names)[0].take(_rooted(checked, {x for x in names if _known(db, x)}), sender)
             if ans.refused:
-                raise Refused(Refusal(ans.refused), _refused_words(ans.refused, mid))
+                raise Refused(Refusal(ans.refused), f"Not sent: {mid} was refused ({ans.refused}): what it names is "
+                              "settled, replaced or not recorded (a question settled once is never handed up again).")
         at = now()
         _insert(db, checked, sender, space, printed, at)
         _after_insert()
@@ -359,13 +360,6 @@ def _insert(db, m, sender, space, printed, at):
         db.execute("insert into marks (message, recipient, state, since) values (?, ?, ?, ?)",
                    (m["id"], r, Mark.PENDING.value, at))
     _log(db, "message", m["id"], 1, at)
-
-
-def _refused_words(reason, mid):
-    if reason == Refusal.CLOSED:
-        return (f"Not sent: {mid} names a conversation that is settled or replaced already (a question settled once is "
-                "never handed up again). Nothing was recorded.")
-    return f"Not sent: the message was refused ({reason}). Nothing was recorded."
 
 
 def state(id, storage=None):
@@ -431,10 +425,6 @@ def _known(db, mid):
     return db.execute("select 1 from messages where id = ?", (mid,)).fetchone() is not None
 
 
-def _known_of(db, ids):
-    return {x for x in ids if _known(db, x)}
-
-
 def _family(db, start):
     """{id: (rowid, envelope, at)} of every recorded message a conversation's state depends on: from each id in start,
     what it names (its re, what it supersedes, the questions it covers) and what names it, to the end."""
@@ -491,8 +481,7 @@ def _how(closing, cid):
         return How.SUPERSEDED
     if closing["kind"] == Kind.ANSWER:
         return How((closing.get("payload") or {}).get("outcome") or How.ANSWERED)
-    prefix = closing["id"].split(":", 1)[0]
-    return next((h for h, p in _CLOSER.items() if p == prefix and closing["kind"] != Kind.ANSWER), How.WITHDRAWN)
+    return {"moved-on": How.MOVED_ON, "taken-back": How.TAKEN_BACK}.get(closing["id"].split(":", 1)[0], How.WITHDRAWN)
 
 
 def _said(closing, opener):
@@ -532,11 +521,6 @@ def _closing(book, opener, how, words, by, pick, parts, made):
     return out
 
 
-def _same(a, b):
-    """The same closing: one sender, kind and payload (made and the print aside: a retry later is the same)."""
-    return all(canonical(a.get(k)) == canonical(b.get(k)) for k in ("id", "kind", "from", "payload"))
-
-
 def settle(id, how, words="", *, by, pick=None, parts=None, may_settle=None, storage=None):
     """Closes the conversation id exactly once -> it, as messages_of shows it. how: How (answered, no-answer-needed,
     withdrawn, moved-on). by: the caller check's answer, never a field of the message. may_settle(conversation id,
@@ -548,10 +532,8 @@ def settle(id, how, words="", *, by, pick=None, parts=None, may_settle=None, sto
       (withdrawn on a hand-up) answers each one first; a question's settle that leaves a hand-up nothing open takes that
       hand-up back. NotSaved when it didn't commit: nothing of it is kept."""
     how = How(how)
-    if how in (How.TAKEN_BACK, How.SUPERSEDED):
-        raise Refused(Refusal.INVALID, f"{how} is Shepherdr's own: settle takes answered, no-answer-needed, withdrawn or "
-                      "moved-on. Nothing was changed.")
-    words = str(words or "")
+    if how in (How.TAKEN_BACK, How.SUPERSEDED):   # Shepherdr's own
+        raise Refused(Refusal.INVALID, f"settle takes answered, no-answer-needed, withdrawn or moved-on, not {how}.")
 
     def write(db):
         book, fam, closer = _book(db, [id], may_settle)
@@ -559,10 +541,11 @@ def settle(id, how, words="", *, by, pick=None, parts=None, may_settle=None, sto
             raise Refused(Refusal.UNKNOWN_CONVERSATION, f"No question or request {id} is recorded here: nothing was "
                           "settled.")
         opener = dict(book.convs[id]["message"], space=fam[id][1].get("space"))
-        msgs = _closing(book, opener, how, words, by, pick, parts, iso(now()))
+        msgs = _closing(book, opener, how, str(words or ""), by, pick, parts, iso(now()))
         if book.convs[id]["state"] not in contract().live:
             won = fam.get(closer.get(id), (0, {}, 0))[1]
-            if won and _same(won, msgs[-1]):
+            # the same closing (one sender, kind and payload; made and the print aside): the first result
+            if won and all(canonical(won.get(k)) == canonical(msgs[-1].get(k)) for k in ("id", "kind", "from", "payload")):
                 return None   # the first result, read below
             who = _BY.get(won.get("from"), won.get("from") or "someone")
             raise Refused(Refusal.CLOSED, f"Not settled: {id} was already settled by {who}: "
@@ -602,11 +585,24 @@ def settle(id, how, words="", *, by, pick=None, parts=None, may_settle=None, sto
 _TASK = re.compile(r"^task:([A-Za-z0-9][A-Za-z0-9-]*)$")
 
 
-def _view(env, at, marks):
-    c = contract()
+def _view(env, at, marks, c):
     return {**{k: env[k] for k in ("id", "kind", "act", "from", "to", "made") if k in env},
             **{k: env[k] for k in ("re", "supersedes", "body", "payload", "refs", "space") if env.get(k) not in (None, "")},
             "at": at, "marks": {to: {**m, "seen": c.seen(m["state"]).value} for to, m in marks.items()}}
+
+
+def _answer_of(closing, fam):
+    """What a closing answer said: {"pick", "label" (the pick's words, from the choices it was one of), "words",
+    "parts"}, only what it has; None for a closing that answers nothing."""
+    if closing.get("kind") != Kind.ANSWER:
+        return None
+    p = closing.get("payload") or {}
+    opener = fam.get(closing.get("re"), (0, {}, 0))[1]
+    labels = {o["id"]: o["label"] for o in (opener.get("payload") or {}).get("options") or []}
+    out = {k: p[k] for k in ("pick", "words", "parts") if p.get(k)}
+    if p.get("pick") in labels:
+        out["label"] = labels[p["pick"]]
+    return out or None
 
 
 def messages_of(scope=None, *, since=None, limit=100, only=None, storage=None):
@@ -650,7 +646,7 @@ def messages_of(scope=None, *, since=None, limit=100, only=None, storage=None):
                 groups.setdefault(cid, []).append(mid)
         out = []
         for cid, mids in groups.items():
-            msgs = [_view(fam[m][1], fam[m][2], _record(db, m)["marks"]) for m in mids]
+            msgs = [_view(fam[m][1], fam[m][2], _record(db, m)["marks"], contract()) for m in mids]
             if since is not None and max(m["at"] for m in msgs) < since:
                 continue
             conv = book.convs.get(cid)
@@ -661,6 +657,9 @@ def messages_of(scope=None, *, since=None, limit=100, only=None, storage=None):
             if cid in closer:
                 won = fam[closer[cid]]
                 c["closed"] = {"how": str(_how(won[1], cid)), "by": won[1]["from"], "with": closer[cid], "at": won[2]}
+                said = _answer_of(won[1], fam)
+                if said:   # what won, read on this conversation too (a hand-up's card closes its covered questions)
+                    c["closed"]["answer"] = said
             out.append(c)
     out.sort(key=lambda c: -c.pop("last"))
     return {"conversations": out[:limit], "left_out": max(0, len(out) - limit)}

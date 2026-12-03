@@ -680,7 +680,7 @@ class Conversations:
                     return _refused(Refusal.WRONG_TARGET)
                 if "pick" in p and "options" in op and p["pick"] not in [o["id"] for o in op["options"]]:
                     return _refused(Refusal.WRONG_TARGET)
-                if "pick" in p and conv["kind"] == Kind.QUESTION and "options" not in op:  # words, never an invented pick
+                if conv["kind"] == Kind.QUESTION and not _fits(op, p):  # words, never an invented pick
                     return _refused(Refusal.WRONG_TARGET)
                 if not _answers_its_parts(op.get("parts"), p):
                     return _refused(Refusal.WRONG_TARGET)
@@ -797,8 +797,21 @@ def _answers_its_parts(parts, p):
     if sorted(named) != sorted(asked):
         return False
     # a part with choices takes one of them; a part with none takes words, never an invented pick (#946's follow-up)
-    return all("words" in a and "pick" not in a if "options" not in asked[a["part"]]
+    return all(_words(a) and "pick" not in a if "options" not in asked[a["part"]]
                else "pick" not in a or a["pick"] in [o["id"] for o in asked[a["part"]]["options"]] for a in p["parts"])
+
+
+def _words(a):
+    return bool(str(a.get("words") or "").strip())
+
+
+def _fits(q, p):
+    """An answer fits a question with no choices and no parts only in words, never a pick (or blank words) invented
+    for it. A question with choices or parts is checked by its own rules; a hand-up's card answers the questions it
+    covers with its own choices (researcher.json)."""
+    if p.get("outcome") != AnswerOutcome.ANSWERED or "options" in q or "parts" in q:
+        return True
+    return "pick" not in p and _words(p)
 
 
 _KIND = re.compile(r"^[a-z][a-z0-9-]{0,39}\Z")

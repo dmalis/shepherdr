@@ -21,17 +21,9 @@ FILE = ".settle-shadow.jsonl"
 KEEP = 500
 
 
-def on():
-    return plugin_on(SWITCH)
-
-
-def _path():
-    return os.path.join(STORE, FILE)
-
-
 def read():
     try:
-        with open(_path()) as f:
+        with open(os.path.join(STORE, FILE)) as f:
             return [json.loads(x) for x in f if x.strip()]
     except (OSError, ValueError):
         return []
@@ -44,7 +36,7 @@ def differs(kind, id, today, settle):
         if rows and [rows[-1].get(k) for k in ("kind", "id", "today", "settle")] == [kind, id, today, settle]:
             return
         rows = rows[-(KEEP - 1):] + [{"at": now(), "kind": kind, "id": id, "today": today, "settle": settle}]
-        durable.write(_path(), "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+        durable.write(os.path.join(STORE, FILE), "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     except Exception:  # noqa: BLE001 - a log line never stops the answer it records
         pass
 
@@ -52,7 +44,7 @@ def differs(kind, id, today, settle):
 def answered(ref, ask_id, how, words, by):
     """Today's answer to ref's typed ask (how: answered or settled), settled in the store too -> the conversation, or
     None (switched off, the question not recorded there, or settle disagreed: logged)."""
-    if not on():
+    if not plugin_on(SWITCH):
         return None
     from .ask_outbox import message_id
     mid = message_id(ref, ask_id)
@@ -67,8 +59,3 @@ def answered(ref, ask_id, how, words, by):
         differs("answer", mid, how, f"not saved: {e}")
     return None
 
-
-def state_of(conv):
-    """What wait-for says of a conversation the store closed: answered, settled (no answer needed) or closed."""
-    how = (conv.get("closed") or {}).get("how")
-    return "answered" if how == outbox.How.ANSWERED else "settled" if how == outbox.How.NO_ANSWER_NEEDED else "closed"

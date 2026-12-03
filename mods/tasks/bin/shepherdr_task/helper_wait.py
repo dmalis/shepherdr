@@ -146,14 +146,9 @@ def arrived(name, since):
     """What the conversation store recorded to the worker of the task whose reviewer or helper name is, since then
     (ms): each message with its sender and text. [] when none, or the store can't be read."""
     import re
-    m = re.match(r"^(.*?)-(?:review|helper)(?:-[\w.-]+)?$", name or "")
-    if not m:
-        return []
     from .ask_outbox import arrived as stored
-    try:
-        return stored(m.group(1).upper(), since)
-    except Exception:  # noqa: BLE001 - never stops the wait
-        return []
+    m = re.match(r"^(.*?)-(?:review|helper)(?:-[\w.-]+)?$", name or "")
+    return stored(m.group(1).upper(), since) if m else []
 
 
 def gone(res):

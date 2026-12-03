@@ -157,32 +157,37 @@ def went(batch):
 
 
 def conversation(ref, ask_id):
-    """The ask's question as the store keeps it (messages_of's shape), else None."""
-    got = outbox.messages_of(only=[message_id(ref, ask_id)])["conversations"]
+    """The ask's question as the store keeps it (messages_of's shape), else None (an unreadable store too: wait-for
+    reads it beside today's record, never instead of it)."""
+    try:
+        got = outbox.messages_of(only=[message_id(ref, ask_id)])["conversations"]
+    except Exception:  # noqa: BLE001
+        return None
     return got[0] if got else None
 
 
 def stored(ref, ask_id):
     """The ask as the store closed it, in wait-for's words: {"state": answered | settled | closed, "answer"?,
     "answered_at"?}, else None (open there, or not kept)."""
-    from .settle_shadow import state_of
     c = conversation(ref, ask_id)
     if not c or not c.get("closed"):
         return None
-    won = next((m for m in c["messages"] if m["id"] == c["closed"]["with"]), {})
-    p = won.get("payload") or {}
-    said = p.get("outcome") == AnswerOutcome.ANSWERED
-    return {"state": state_of(c),
-            **({"answer": p.get("words") or p.get("pick"), "answered_at": c["closed"]["at"]} if said else {})}
+    a = c["closed"].get("answer") or {}   # the winning answer, a hand-up card's too
+    how = c["closed"]["how"]
+    said = how == AnswerOutcome.ANSWERED
+    words = " · ".join(x for x in (a.get("label") or a.get("pick"), a.get("words")) if x) or None
+    return {"state": "answered" if said else "settled" if how == AnswerOutcome.NO_ANSWER_NEEDED else "closed", **({"answer": words, "answered_at": c["closed"]["at"]} if said else {})}
 
 
 def arrived(ref, since):
     """What the store recorded to ref's worker since then (ms), oldest first: each message with its sender and text
     (#833: a wait that returned on a message said neither)."""
     me = f"worker:{ref}"
-    msgs = [m for c in outbox.messages_of(f"task:{ref}", since=since, limit=1000)["conversations"]
-            for m in c["messages"] if me in m["marks"] and m["at"] >= since]
-    return sorted(msgs, key=lambda m: m["at"])
+    try:
+        convs = outbox.messages_of(f"task:{ref}", since=since, limit=1000)["conversations"]
+    except Exception:  # noqa: BLE001 - never stops the wait
+        return []
+    return sorted((m for c in convs for m in c["messages"] if me in m["marks"] and m["at"] >= since), key=lambda m: m["at"])
 
 
 def _mark_of(ref, ask_id):
