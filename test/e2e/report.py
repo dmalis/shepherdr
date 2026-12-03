@@ -32,7 +32,7 @@ def write(out, results, notes, slug, source=None):
 
 
 def markdown(results, notes, slug):
-    lines = [f"# The whole task life in five setups ({time.strftime('%Y-%m-%d')})", "",
+    lines = [f"# The whole task life, setup by setup ({time.strftime('%Y-%m-%d')})", "",
              f"Repo: {slug} (private scratch). Throwaway service and core.", "",
              "| Setup | Result | Why |", "|---|---|---|"]
     for o in results:
@@ -52,7 +52,11 @@ def markdown(results, notes, slug):
         if o.questions:
             lines += ["", "Questions:"] + [f"- {mmss(q['at'])} {q['by']} → {q.get('to', 'person')}"
                                            f"{' (asked again)' if q.get('repeated') else ''}: {q['text'][:200]} → "
-                                           f"{q.get('answer') or '(open)'}" for q in o.questions]
+                                           f"{_answer(q)}" for q in o.questions]
+        if o.reach:
+            lines += ["", f"The first answer's effect: {_reach(o.reach)}"]
+        if o.setting:
+            lines += ["", f"Setting: {_setting(o.setting)}"]
         if o.sends:
             lines += ["", "The person's messages:"] + [f"- {s['text'][:80]}… → {json.dumps(s.get('state'))[:160]}"
                                                        for s in o.sends]
@@ -118,9 +122,28 @@ def _kind(w):
 
 
 def _answer(q):
+    """A question's answer as the ask module gave it (a typed ask), whether Needs showed it as the developer's, else open."""
     if q.get("refused"):
         return f"proposed {q.get('proposed')}, refused"
-    return q.get("answer") or "(open)"
+    up = q.get("handed_up")
+    if up and not q.get("answer"):
+        return f"handed up to the developer ({up.get('why', '')[:160]}); the run never answers it"
+    return (q.get("answer") or "(open)") + (" (it had been handed up to the developer)" if up else "")
+
+
+def _reach(r):
+    """U2: whether the first answer reached the worker, read from its task branch: the commit that brought the name in."""
+    if not r.get("commit"):
+        return (f"no commit brought {r.get('want')} into {r.get('file')}"
+                + (f" (its branch {r.get('branch')} is at {r['head']})" if r.get("head") else " (its branch never moved)"))
+    return (f"commit {r['commit']} on {r.get('branch')} brought {r.get('want')} into {r.get('file')} at {r.get('commit_s')} s"
+            + ("" if r.get("has") else f", gone at {r.get('head')}") + (f"; {r.get('other_has')} was added too" if r.get("other") else ""))
+
+
+def _setting(st):
+    """A setting changed by talking (U6): what it was, what the settings say now, and what the page shows."""
+    return (f"{st.get('label')} was {st.get('was')}; the settings say {st.get('now')} (set at {st.get('from') or 'no level read'}), "
+            f"the page shows {st.get('shows') or 'nothing'}" + (f", from {mmss(st['shown_at'])}" if st.get("shown_at") is not None else ""))
 
 
 def _hand_in(ev):
@@ -172,6 +195,10 @@ def _setup(s):
     part.append(_list("Questions", [f"<span class='t'>{mmss(q['at'])}</span> {esc(q['by'])} → {esc(q.get('to', 'person'))}"
                                     f"{' <b>(asked again)</b>' if q.get('repeated') else ''}: {esc(q['text'][:240])} "
                                     f"→ <i>{esc(_answer(q))}</i>" for q in s.get("questions") or []]))
+    if s.get("reach"):
+        part.append(f"<p>The first answer's effect: {esc(_reach(s['reach']))}</p>")
+    if s.get("setting"):
+        part.append(f"<p>Setting: {esc(_setting(s['setting']))}</p>")
     part.append(_list("The hand-in", _hand_in(s.get("evidence"))))
     part.append(_list("The landing, as GitHub has it", _landing(s)))
     part.append(_list("The person's messages and their delivered state",
@@ -280,7 +307,7 @@ def _read(sources):
 
 def combine(out, sources, note=None, diagnostic=(), diagnostic_note=None, source=None):
     """One report.json in <out> from several runs' folders, each setup taken from the last run that has it (a setup
-    re-run after a stopped run replaces the earlier one), in the five setups' order, judged by today's judges. A run
+    re-run after a stopped run replaces the earlier one), in the setups' order, judged by today's judges. A run
     under another setting than the verdicts' (`diagnostic`) never becomes a verdict: its setups are kept whole in
     their own part of the page, after the verdicts, with `diagnostic_note` saying what was different. `source` names
     the Shepherdr the runs tested, when their own reports don't."""

@@ -159,7 +159,9 @@ def answer_of(t, ask_id):
 
 
 def look(ask_id):
-    """The ask now: {"state": queued | delivered | answered | settled | closed, ...}, or None when no list has it."""
+    """The ask now: {"state": queued | delivered | answered | settled | closed, ...}, or None when no list has it. An
+    answered one has its words and `answered_at`, when the answer was saved (ms): the end-to-end run's U2 counts only a
+    commit after it as the answer's effect (test/e2e/README.md)."""
     got = find(ask_id)
     if not got:
         return None
@@ -168,7 +170,9 @@ def look(ask_id):
     at = told_at(ask_id)
     now = {"wait": ask_id, "task": key, **({"told_at": at} if at else {})}
     if out.get("how") == "answered":
-        return {**now, "state": "answered", "answer": answer_of(t, ask_id)}
+        at_ = out.get("at")
+        return {**now, "state": "answered", "answer": answer_of(t, ask_id),
+                **({"answered_at": at_} if isinstance(at_, (int, float)) else {})}
     if out.get("how") == "settled":
         return {**now, "state": "settled"}
     if out:

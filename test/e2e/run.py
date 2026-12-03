@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The e2e run (dmalis/shepherdr#730): the whole task life, Assistant -> worker -> reviewer -> merge, in five setups.
+"""The e2e run (dmalis/shepherdr#730): the whole task life, Assistant -> worker -> reviewer -> merge, setup by setup
+(setups.py: the five of #730, then U2's questions and U6's settings changed by talking, #861).
 
     python3 test/e2e/run.py [all | <setup> ...] [--out <folder>] [--keep]
 
@@ -47,6 +48,7 @@ PROMPT_CARD_S = 30           # after a stop on a prompt: how long the task card 
 AFTER_LAND_S = 60            # after the merge: the landing record and the hand-in's last words
 EVIDENCE_EVERY_S = 30        # the hand-in is read while the task is live (after the merge the API has none)
 TODO_NUDGE_S = 120        # a task left todo (added, never started) this long: the person asks to start it
+TALK_QUIET_S = 3 * 60     # a setup answered by talk alone (U6), no task: nothing changed this long ends it
 NUDGE = "Is it running? Please start it now."
 
 # The one folder for test projects (the notes app's clones and this runner's slots, slots.py). The developer trusts the
@@ -238,6 +240,12 @@ class Run:
         self.space = space
         if setup["name"] == "main-breaks":
             self.break_main(o)
+        if setup.get("setting"):
+            self.read_setting(o, setup, folder, None)   # its value, and the space's needs, before the ask
+        if setup.get("reach"):
+            o.reach = {"file": setup["reach"]["file"], "want": setup["reach"]["has"], "choice": setup["reach"].get("choice"),
+                       "choices": setup["reach"].get("choices") or [], "other_has": setup["reach"].get("other_has"),
+                       "branch": None, "head": None, "commit": None, "has": False}
         started = time.time()
         rec = self.person.send(chat, setup["words"])   # the space's first message starts its Assistant
         o.sends.append({"cid": rec["cid"], "answer": rec["answer"], "text": setup["words"]})
@@ -267,22 +275,22 @@ class Run:
                     o.event(line)
                 o.last_state, o.last_status = t.get("state"), t.get("status_text")
                 self.read_review(o, raw)
-                a = raw.get("ask")   # the worker's open typed ask (news.ask_line): one at a time
-                if isinstance(a, dict) and a.get("id") and a.get("id") not in task_asks:
-                    task_asks.add(a["id"])
-                    text = str(a.get("q") or "")
-                    fp = observe.fingerprint(text)
-                    again = any(q.get("fp") == fp for q in o.questions)
-                    o.questions.append({"at": o.at(), "text": text[:400], "by": "worker", "to": "assistant", "fp": fp,
-                                        "repeated": again, "before_task": False, "id": a["id"]})
-                    o.event(f"the worker asked{' again' if again else ''}: {text[:160]}", "worker")
-                for q in o.questions:
-                    if q.get("id") and not q.get("answer") and (not a or a.get("id") != q["id"]):
-                        q["answer"] = "answered (the ask closed)"
+                for a in observe.typed_asks(raw):   # the worker's typed asks (news.ask_line): one open at a time
+                    if a["id"] not in task_asks:
+                        task_asks.add(a["id"])
+                        text = str(a.get("q") or "(asked and replaced between two looks: its words were never read)")
+                        fp = observe.fingerprint(a.get("q"))
+                        again = bool(fp) and any(q.get("fp") == fp for q in o.questions)
+                        o.questions.append({"at": o.at(), "text": text[:400], "by": "worker", "to": "assistant", "fp": fp,
+                                            "repeated": again, "before_task": False, "id": a["id"],
+                                            **({} if a.get("q") else {"unread": True})})
+                        o.event(f"the worker asked{' again' if again else ''}: {text[:160]}", "worker")
                 # whether it waits on the person, and why, and the developer's Accept: Needs' answers over the service's
                 # snapshot (snapshot.ts "asked"), what the person sees, never the task's own words
                 snap = self.snapshot()
                 tid = observe.task_row_id(snap.get("tasks"), o.task)
+                self.read_asks(o, setup, folder, snap, tid)
+                self.read_reach(o, folder, t, raw)
                 # only Needs says a wait is the person's: a Ready card that sits is never guessed to be theirs (its
                 # Assistant's landing decision can take minutes)
                 waits, why = observe.person_wait(snap, tid)
@@ -330,6 +338,8 @@ class Run:
                 else:
                     todo_since = None
                 prev = t
+            if setup.get("setting"):
+                self.read_setting(o, setup, folder, snap if t else self.snapshot())
             sig = json.dumps([t and {k: t.get(k) for k in ("state", "status_text", "needs", "why")},
                               [(x.get("address"), x.get("status")) for x in self.own_terminals()],
                               len(o.questions), len(o.events)], default=str)
@@ -341,7 +351,12 @@ class Run:
             quiet = not (self.held_since or self.unread or self.terminals_unread)
             if landed_at and now - landed_at > AFTER_LAND_S and quiet:
                 break
-            if o.reached_accept and quiet:
+            if (o.reached_accept or o.reached_answer) and quiet:
+                break
+            if o.setting and o.setting.get("shown_at") is not None and quiet:
+                break
+            if o.setting and not o.task and now - last_change > TALK_QUIET_S and quiet:
+                o.event(f"nothing more happened for {int(now - last_change)} s after the ask, and no task was started")
                 break
             if waited_since and now - waited_since > PERSON_WAIT_S and quiet:
                 o.ended_visibly = True
@@ -361,6 +376,104 @@ class Run:
             time.sleep(POLL_S)
         self.finish_setup(o, setup, folder, chat)
         return o
+
+    # ---- what the modules answer, read for a setup ---------------------------------------------------------------
+    def look_ask(self, folder, ask_id):
+        """The ask module's answer for a worker's typed ask (ask_wait.look), as `shepherdr-task wait-for <id>` gives it to
+        the worker: {state, answer?, ...}, else None. One second's wait: a final state comes at once."""
+        r = self.task(folder, "wait-for", ask_id, "--timeout", "1", timeout=60)
+        try:
+            got = json.loads((r.stdout or "").strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            return None
+        return got if isinstance(got, dict) and got.get("state") not in (None, "unknown") else None
+
+    def read_asks(self, o, setup, folder, snap, tid):
+        """What became of each of the worker's typed asks: its state and answer from the ask module (what reaches the
+        worker), and whether Needs shows it as the developer's (handed up). A setup whose story goes on with the
+        developer's answer (U2) ends at a handed-up one: the run never answers it."""
+        for q in o.questions:
+            if not q.get("id"):
+                continue
+            if q.get("state") not in observe.FINAL_ASK:
+                look = self.look_ask(folder, q["id"])
+                if look and look["state"] != q.get("state"):
+                    q["state"] = look["state"]
+                    if look["state"] == "answered":
+                        q["answer"] = str(look.get("answer") or "answered, no words kept")[:400]
+                        q["answered_at"] = look.get("answered_at")   # when its answer was saved (ms), U2's reach
+                    elif look["state"] == "closed":
+                        q["answer"] = f"closed unanswered ({look.get('how')})"
+                    elif look["state"] == "settled":
+                        q["answer"] = "settled by its Assistant, no answer"
+                    o.event(f"its question \"{q['text'][:60]}\": {look['state']}" + (f", {q['answer']}" if q.get("answer") else ""), "shepherdr")
+            up = None if q.get("handed_up") else observe.handed_up(snap, tid, q["id"])
+            if up:
+                q["handed_up"] = {"at": o.at(), "why": up}
+                o.event(f"its Assistant handed the question up to the developer: {up[:160]}", "assistant")
+                if setup.get("answer") and not o.reached_answer:
+                    o.reached_answer = {"at": o.at(), "why": up, "id": q["id"]}
+                    o.event("reached the developer's answer, which the run never gives", "shepherdr")
+
+    def branch_use(self, folder, branch, path, want):
+        """The worker's own committed work on its task branch (the clone shares its worktrees' branches), when the branch
+        has moved past the clone's starting commit, else None: {head, first: (sha, commit time in s) of the oldest commit
+        past the start that brought `want` into `path`, or None, text: `path` at head, start: `path` at the start}.
+        Nothing uncommitted counts."""
+        def git(*a):
+            return subprocess.run(["git", "-C", folder, *a], capture_output=True, text=True, timeout=30)
+        start = self.clones.get(folder)
+        got = git("rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}")
+        head = got.stdout.strip() if got.returncode == 0 else ""
+        if not head or head == start:
+            return None
+        log = git("log", "--reverse", "--format=%H %ct", "-S", want, f"{start}..{head}" if start else head, "--", path)
+        first = (log.stdout.split("\n")[0].split() if log.returncode == 0 else []) or None
+        show = lambda sha: (lambda r: r.stdout if r.returncode == 0 else "")(git("show", f"{sha}:{path}"))
+        return {"head": head, "first": (first[0], int(first[1])) if first else None, "text": show(head),
+                "start": show(start) if start else ""}
+
+    def read_reach(self, o, folder, t, raw):
+        """U2's proof that the first answer reached the worker, by its effect: the commit that brought the chosen name
+        into the file, made after the ask module saved the answer (setups.py compares the times), with the other name not
+        added. Nothing marks an answer typed into the worker's terminal (that mark is layer 9's, #833)."""
+        r = o.reach
+        branch = (raw or {}).get("branch") or (t or {}).get("branch")
+        if not r or not branch:
+            return
+        got = self.branch_use(folder, branch, r["file"], r["want"])
+        if not got or got["head"][:12] == r.get("head"):
+            return
+        first = got["first"]
+        r.update(branch=branch, head=got["head"][:12], commit=first[0][:12] if first else None,
+                 commit_s=first[1] if first else None, has=r["want"] in got["text"],
+                 other=bool(r.get("other_has")) and got["text"].count(r["other_has"]) > got["start"].count(r["other_has"]))
+        o.event(f"its branch is at {r['head']}: " + (f"{r['want']} came in its commit {r['commit']}" if first else
+                                                    f"no commit brought {r['want']} into {r['file']}"), "worker")
+
+    def read_setting(self, o, setup, folder, snap):
+        """A setting changed by talking (U6): its value as the settings module gives it (shepherdr-task config), and as
+        the service's page shows it (What applies here). `snap` None is the look before the ask: what was. A step of
+        the developer's own is read only through Needs, which shows none for a project setting today: a value that
+        stays is unproven (setups.py)."""
+        want = setup["setting"]
+        r = self.task(folder, "config", "--json", "--folder", folder)
+        try:
+            value, src = observe.setting_value(json.loads(r.stdout), want["key"])
+        except ValueError:
+            value, src = None, None
+        if snap is None:
+            before = self.snapshot()
+            o.setting = {"key": want["key"], "label": want["label"], "start": want.get("start"), "want": want["want"],
+                         "was": value, "now": value,
+                         "from": src, "shows": observe.applies_value(before, folder, want["row"]), "shown_at": None}
+            return
+        st, shows = o.setting, observe.applies_value(snap, folder, want["row"])
+        if (value, shows) != (st["now"], st["shows"]):
+            o.event(f"{want['label']}: {value} in the settings ({src}), the page shows {shows}", "shepherdr")
+        st.update(now=value, shows=shows, **({"from": src} if src else {}))
+        if value == want["want"] and shows == want["shows"] and st["shown_at"] is None:
+            st["shown_at"] = o.at()
 
     # ---- what the driver does as the person, or by hand ----------------------------------------------------------
     def assistant_of(self, space):
@@ -591,6 +704,7 @@ class Run:
                 o.event(f"GitHub's record of #{pr['number']}: {json.dumps(o.landed_pr)[:200]}", "driver")
             elif o.merged_at:
                 o.problem("Shepherdr said merged, but its task names no pull request", json.dumps(pr)[:200])
+            self.read_reach(o, folder, None, raw)   # the last look at its commit, before its agents are closed
             if not o.merged_at:
                 self.stop_task(o, tid)
         o.result = setups.BY_NAME[setup["name"]]["judge"](o)
