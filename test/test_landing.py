@@ -3679,6 +3679,7 @@ class ARedMainAcceptIsItsOwnKind(Base):
     accept, merge = _l.accept, _l.merge
     del _l
     RED = "Waits: main is red since 10:20 (Check failed)."
+    state = "red"   # main's state as main_breaks.look reads it at the merge
 
     def setUp(self):
         super().setUp()
@@ -3698,20 +3699,20 @@ class ARedMainAcceptIsItsOwnKind(Base):
     def red(self, s, t, base=None, head=None, own_green=False):
         """main_breaks.hold while main is red: only the person's own Accept of the commit passes it (its bypass)."""
         from shepherdr_task import main_breaks
-        return None if main_breaks.bypass(t, head) else self.RED
+        return None if main_breaks.bypass(t, head, self.state) else self.RED
 
     def view(self):
         return {"state": "OPEN", "headRefOid": self.a, "baseRefName": "main", "mergeable": "MERGEABLE",
                 "mergeStateStatus": "CLEAN",
                 "statusCheckRollup": [{"name": "Check", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
 
-    def red_accept(self, red_main=None, into="main"):
+    def red_accept(self, red_main=None, into="main", old_card=False):
         """The developer's click on the red base's Accept (service/actions.ts redMain): -> whether GitHub was asked to
         merge it. A refusal (nothing accepted) is kept as self.said: what their card says."""
         self.said = None
         try:
-            return self.accept(self.view(), commit=self.a, into=into, card=True, red_main=red_main or self.a,
-                               base_hold=self.red)
+            return self.accept(self.view(), commit=self.a, into=into, card=True,
+                               red_main=None if old_card else red_main or self.a, base_hold=self.red)
         except Fail as e:
             self.said = str(e)
             return False
@@ -3769,6 +3770,50 @@ class ARedMainAcceptIsItsOwnKind(Base):
         self.assertFalse(self.merge(self.a, v=self.view()), "its On hold holds: the red base's Accept passes only that")
         self.assertIn("on_hold", self.task)
         self.assertFalse(landing.accepted(self.task, self.a), "no Accept of what it holds for")
+
+    def scoped(self):
+        """Its red base's Accept, kept while its checks run again: the scheduler's retry merges it later."""
+        self.task.update(landing_accepted={"head": self.a, "base": "main", "only": landing.RED_MAIN}, merge_by="person")
+
+    def retried(self):
+        """The scheduler's retry of its merge, main as self.state says: -> whether GitHub was asked to merge it."""
+        from shepherdr_task import issue_link, merge_guard, queue_owed, triage_fix
+        calls = []
+        with contextlib.ExitStack() as stack:
+            for obj, name in ((issue_link, "merge_hold"), (queue_owed, "hold"), (triage_fix, "queue_hold"),
+                              (vision_hold, "merge_hold"), (landing, "write")):
+                stack.enter_context(mock.patch.object(obj, name, lambda *x, **k: None))
+            stack.enter_context(mock.patch("shepherdr_task.main_breaks.hold", self.red))
+            merge_guard.pr_merge(self.task, self.a, v=self.view(), s=self.store, call=github_as(self.view, calls))
+        return any(c[:2] == ("pr", "merge") for c in calls)
+
+    def test_its_retry_reads_the_developers_holds_again(self):
+        # review round 1: Merge changed to Ask the developer first after the Accept: its retry merges nothing
+        self.scoped()
+        self.settings({"merge": "ask"})
+        self.assertFalse(self.retried())
+        self.assertTrue(self.task["waits_why"].startswith("Waits for you to merge it"), self.task["waits_why"])
+        self.settings({"merge": "checks"})
+        self.assertTrue(self.retried(), "with only its red base holding it, the retry lands it")
+
+    def test_it_passes_only_a_red_base(self):
+        # review round 1: main's CI running, missing or unreadable since the offer: it waits like any merge
+        self.scoped()
+        for state in ("running", "missing", "unknown"):
+            with self.subTest(state=state):
+                self.state = state
+                self.assertFalse(self.retried())
+        self.state = "red"
+        self.assertTrue(self.retried())
+
+    def test_an_older_cards_accept_never_clears_a_hold_its_red_main_card_didnt_show(self):
+        # review round 1: an app from before this sends only the card's commit and branch, no red kind
+        from shepherdr_task import merge_gate
+        self.task["on_hold"] = {"why": "the refund rules", "head": self.a, "at": 1}
+        with mock.patch.object(merge_gate, "tell", lambda *x, **k: ("w1", False)):
+            self.assertFalse(self.red_accept(old_card=True))
+        self.refused("its On hold was never shown on the red-main card")
+        self.assertIn("on_hold", self.task)
 
 
 if __name__ == "__main__":

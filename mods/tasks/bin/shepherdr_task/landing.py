@@ -1521,6 +1521,10 @@ def merge_hold(s, t, head, accept=False):
         for k in ("landing_held", "on_hold"):
             t.pop(k, None)
         return None
+    if s is not None and accepted(t, head, red=True) and (why := persons(s, t)):
+        # layer 8 review: a red base's Accept passes that red base only: the developer's holds now, read live at every
+        # retry (Merge changed to Ask the developer first since, On hold, Ask me first, proof), still hold
+        return hold_it(t, why.rstrip(".") + ".")
     if t.get("landing_held") or on_hold_line(t):
         return hold_it(t, (t.get("landing_held") or {}).get("why") or on_hold_line(t) + ".")
     checked = t.get("landing_checked")
@@ -1572,10 +1576,15 @@ def red_main_moved(s, t, args):
     only for the commit and branch its offer names now (the card's), and only while nothing else holds it for the
     developer (persons(), read now): a click never clears a hold its card didn't show. -> the words, or None."""
     named = str(getattr(args, "red_main", None) or "")
-    if not named:
-        return None
     w = t.get("base_wait") if isinstance(t.get("base_wait"), dict) else {}
     offer, now = str((w.get("accept") or {}).get("head") or ""), card(t)
+    if not named:
+        # layer 8 review: an app from before the red base's Accept had its kind sends only its card: while that Accept
+        # is offered for the card's commit, a hold its red-main card never showed refuses it too
+        why = getattr(args, "card", False) and not getattr(args, "on_hold", None) and offer and offer == now["head"] \
+            and held_now(t)
+        return (f"Its card offered a merge while its base is red, and it waits for you for another reason now: "
+                f"{why.rstrip('.')}. Nothing accepted. Look at its card again and decide there.") if why else None
     if not (len(named) >= 7 and offer.startswith(named) and offer == now["head"] and w.get("base") == now["into"]):
         shown = f"commit {named[:7]}" + (f" into {w['base']}" if w.get("base") else "")
         return (f"Its card offered a merge while its base is red for {shown}; " +
@@ -1872,12 +1881,17 @@ def ask_again(s, t, head):
 AGENT = "Only the person's own Accept merges it: nothing accepted from an agent's terminal."
 
 
+def held_now(t):
+    """The holds that are the person's as ready and the merge kept them on the task (its card's why, a risk, the vision
+    file, proof, On hold), else None."""
+    return (card_words(t) or review_risk.card_words(t) or (t.get("vision_held") or {}).get("why")
+            or (proof_hold.WHY if t.get("proof_held") else None) or on_hold_line(t))
+
+
 def persons(s, t):
     """Why task t's merge waits for the person now, or None."""
     from .settings import merge_policy
-    why = (card_words(t) or review_risk.card_words(t) or (t.get("vision_held") or {}).get("why")
-           or (__import__(__package__ + ".proof_hold", fromlist=["WHY"]).WHY if t.get("proof_held") else None)
-           or on_hold_line(t))
+    why = held_now(t)
     if why:
         return why
     a = t.get("ask") if isinstance(t.get("ask"), dict) else None
