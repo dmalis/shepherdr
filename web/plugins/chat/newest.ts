@@ -79,3 +79,23 @@ export function toAsk(chat: string) {
   go?.()
   return !!go
 }
+
+/** room kept under a jumped-to card that doesn't fit, so its last line (a card's buttons) never sits on the view's edge */
+export const JUMP_PAD = 16
+
+/** how far to scroll so a jumped-to row shows (a tap on a red count, a link to a message): centred when it fits with
+ *  JUMP_PAD to spare on each side, else its end in view, JUMP_PAD above the view's bottom, its top cut off instead.
+ *  A card's buttons are at its end (Feedback 41a72cfa85: a tall Triage card opened on a phone hid its Yes and No). */
+export function jumpBy(target: { top: number; height: number }, view: { top: number; height: number }): number {
+  if (target.height <= view.height - 2 * JUMP_PAD) return target.top - view.top + (target.height - view.height) / 2
+  return target.top + target.height - (view.top + view.height - JUMP_PAD)
+}
+
+/** which button shows above the box: the questions-below pill, the plain ↓ to the newest, or none. The pill hides while
+ *  a jumped-to row is highlighted: it would sit over that card's own buttons (Feedback 41a72cfa85). past: the chat is
+ *  shown from before the link went (fork #596), so nothing says a question waits. */
+export function pillOf(off: OffEnd | null, past: boolean, jumping: boolean): 'asks' | 'end' | null {
+  if (!off) return null
+  if (off.asks && !past) return jumping ? null : 'asks'
+  return 'end'
+}

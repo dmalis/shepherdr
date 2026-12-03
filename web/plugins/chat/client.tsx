@@ -68,7 +68,7 @@ import { rowTheirs } from './wait-owner.ts'
 import { cardsAfter, cardsFrom, cardsNow, stillLoading, TRIES, wantsEarlier } from './hold.ts'
 import { onPageReturn } from '@client/viewport.ts'
 import { keepAtEnd, movedUp, rowEdges } from './stick.ts'
-import { OFF_PX, asksBelow, isOffEnd, newSince, onAsk, onEnd, questionsBelow, setOffEnd, toAsk, toEnd, useOffEnd } from './newest.ts'
+import { OFF_PX, asksBelow, isOffEnd, jumpBy, newSince, onAsk, onEnd, pillOf, questionsBelow, setOffEnd, toAsk, toEnd, useOffEnd } from './newest.ts'
 import { editedDraft, heldOf, isHeld, queuedWords } from './queued.ts'
 import { AskLine, boxLine, heldLine, startLine } from './asking-box.tsx'
 import { commandMode, commandOf, commandWord, type CommandState } from './command.ts'
@@ -849,7 +849,8 @@ function Messages({ thread }: { thread: Thread }) {
         edge.current = sc.scrollHeight - sc.clientHeight
         const target = el.getBoundingClientRect()
         const viewport = sc.getBoundingClientRect()
-        sc.scrollBy({ top: target.top - viewport.top + (target.height - viewport.height) / 2, behavior: 'instant' })
+        // centred, or a card taller than the view with its end (its buttons) in view (Feedback 41a72cfa85)
+        sc.scrollBy({ top: jumpBy(target, viewport), behavior: 'instant' })
         seenTop.current = sc.scrollTop
         // Only the highlight expires. The position is set in this same layout, before it is drawn.
         clearTimeout(highlight.current)
@@ -1082,10 +1083,13 @@ function ToEnd({ thread }: { thread: Thread }) {
   const off = useOffEnd(thread.chat)
   // fork #596: a question shown from before the link went is history, so nothing says one waits below
   const past = useChatLastKnown(thread.chat)
-  if (!off) return null
+  // a jumped-to card is highlighted: the pill would sit over its buttons (Feedback 41a72cfa85)
+  const jumping = useUI((u) => !!u.jump)
+  const pill = pillOf(off, !!past, jumping)
+  if (!off || !pill) return null
   const n = off.count
   // questions wait below: the pill says so and goes to the first of them
-  if (off.asks && !past)
+  if (pill === 'asks' && off.asks)
     return (
       <button type="button" className="toend asks" onClick={() => {
         if (!toAsk(thread.chat)) toEnd(thread.chat)
