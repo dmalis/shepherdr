@@ -38,7 +38,7 @@ import { visionPairArgs } from "../web/shared/vision-changes.ts";
 import { cardArgs } from "../web/shared/landing.ts";  // dmalis/shepherdr#882
 import { feedback } from "./feedback.ts";
 import { answerTooLong } from "./answer-size.ts";
-import { ASKS, boxWatch, GONE_WORDS, repliedIn } from "./box-watch.ts";
+import { ASKS, boxWatch, GONE_WORDS } from "./box-watch.ts";
 
 const attachDir = () => join(appHome(), "data", "chat-attach");
 /** files in one message at most (the page says so before it sends: web/plugins/chat/client.tsx) */
@@ -82,9 +82,11 @@ export const onOwnMenu = (compat: Compat, addr: string) => {
 /** One page's message to its agent, its files' paths after its words. -> { ok, at } once it is in the agent's terminal
  *  (Claude Code's box clear: core/send.js settleBox), or { waiting } held for the agent's turn or for the answer to
  *  its question; else it throws. */
-/** core/send.js's io for typing into one agent's terminal from the app */
-const typeIo = (hub: Hub, compat: Compat, a: string) =>
-  ({ hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(a) as any)?.status?.state ?? null, card: () => carded(compat, a), asking: () => asking(hub, compat, a) });
+/** core/send.js's io for typing into one agent's terminal from the app (cid: the message going, see BoxWatch.holds) */
+const typeIo = (hub: Hub, compat: Compat, a: string, cid?: string) =>
+  ({ hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(a) as any)?.status?.state ?? null, card: () => carded(compat, a), asking: () => asking(hub, compat, a), boxed: boxedIn(a, cid) });
+/** #965: the screen right before a send types (in its turn) holds another message of the developer's: nothing is typed */
+const boxedIn = (a: string, cid?: string) => (screen: string) => boxWatch.holds(a, screen, cid);
 async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   const a = addr(b.addr);
   const text = str(b.text ?? "").trim();
@@ -94,7 +96,6 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // dmalis/shepherdr#59: asking, checked again right before it goes (it may have waited behind another send): its agent
   // asks something, so nothing is typed; card: a card in its chat shows the question
   const asks = () => asking(hub, compat, a);
-  const io = typeIo(hub, compat, a);
   // files sent with it: their paths after the words (copied first to another machine)
   const sent: string[] = Array.isArray(b.attachments) ? b.attachments : [];
   // never some of them quietly
@@ -153,14 +154,19 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   const at = Date.now();
   // what it was, so the chat knows it again while it waits in the CLI's queue
   if (cid) compat.noteSend?.(a, { cid, text, files: sent, at });
-  const r: any = await sendFromChat(io, a, kindOf(t) ?? "", body, again);
+  // its log's receipt from before it goes: only a newer message of these words is this one (box-watch.ts priorIn)
+  const prior = boxWatch.priorOf(a, text);
+  const r: any = await sendFromChat(typeIo(hub, compat, a, cid), a, kindOf(t) ?? "", body, again);
+  // #965: the developer's earlier words showed in its box right before it was typed: nothing typed, it waits behind them
+  if (r.code !== 0 && r.boxed) return forTurn();
   // it began to ask meanwhile (hc saw its question before its status said so): it waits for the answer too
   if (r.code !== 0 && r.asking) return afterAnswer(r.dialog ? Date.now() : undefined);
   // its agent is still starting: nothing was typed, so it waits its turn as a busy one's does
   if (stillStarting(r)) return forTurn(true);
   // (stuck: it stayed in Claude Code's box; sent again with this id it gets only its Enter: send-once.ts)
+  // (watched too: still in its box, it is found there as any left words are)
+  if (r.code === 0 || r.stuck) watchBox(a, kindOf(t) ?? "", cid, body, text, at, prior);
   if (r.code !== 0) throw Object.assign(new Error(refusal(r).message), { stuck: !!r.stuck });
-  watchBox(a, kindOf(t) ?? "", cid, body, text, at);
   return { ok: true, at };
 }
 
@@ -353,8 +359,9 @@ function drain() {
         if (alive && m.starting) startingIn.add(m.addr);
         if (m.cid) onItsWay.add(m.cid);
         const at = Date.now();
+        const prior = boxWatch.priorOf(m.addr, m.text ?? m.body);
         const r: any = alive
-          ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: () => m.asks() || !!gate(m.hub, m.addr) }, m.addr, m.kind, m.body, !!m.again).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); if (m.starting) startingIn.delete(m.addr); })
+          ? await sendFromChat({ hc: asPerson(m.hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (m.hub.terminals.get(m.addr) as any)?.status?.state ?? null, card: m.card, asking: () => m.asks() || !!gate(m.hub, m.addr), boxed: boxedIn(m.addr, m.cid) }, m.addr, m.kind, m.body, !!m.again).catch((e: Error) => ({ code: 1, stderr: e.message })).finally(() => { if (m.answer) inFlight.delete(m.addr); if (m.starting) startingIn.delete(m.addr); })
           : { code: 1, stderr: "That agent isn't running." };
         // (what follows is noted before anything else runs: back in the held line, failed, or went in)
         if (m.cid) onItsWay.delete(m.cid);
@@ -362,10 +369,11 @@ function drain() {
         // it asks again (a next question right after the answer): back in its place, waiting for that answer too
         // (or its own dialog is open: not delivered, since the first look that saw it)
         if (r.code !== 0 && r.asking) { held.splice(Math.min(i, held.length), 0, { ...m, now: false, answer: m.answer || !!r.dialog, dialog: r.dialog ? m.dialog ?? Date.now() : undefined }); cleared.delete(m.addr); behind.add(m.addr); continue; }
-        // its agent is still starting (dmalis/shepherdr#921): nothing was typed, back in its place until the start settles
-        if (stillStarting(r)) {
+        // its agent is still starting (dmalis/shepherdr#921), or the developer's earlier words showed in its box (#965):
+        // nothing was typed, back in its place until that settles
+        if (stillStarting(r) || (r.code !== 0 && r.boxed)) {
           const j = held.findIndex((h) => h.addr === m.addr && !ahead.has(h));
-          held.splice(j < 0 ? held.length : j, 0, { ...m, starting: true });
+          held.splice(j < 0 ? held.length : j, 0, { ...m, ...(r.boxed ? {} : { starting: true }) });
           behind.add(m.addr);
           continue;
         }
@@ -374,7 +382,7 @@ function drain() {
         if (r.code !== 0 && m.cid && !r.stuck && safeDelivery()) refusedRows.set(m.cid, { ...m, at: Date.now(), failed: refusal(r).message });
         // it went: asked again with its id (a page that lost its answer, or checking on it), it says so, across a restart
         if (r.code === 0 && m.cid) noteWent(m.cid, at);
-        if (r.code === 0) watchBox(m.addr, m.kind, m.cid, m.body, m.text ?? m.body, at);
+        if (r.code === 0 || r.stuck) watchBox(m.addr, m.kind, m.cid, m.body, m.text ?? m.body, at, prior);
       }
     } finally {
       busy = false;
@@ -703,12 +711,14 @@ let boxHub: Hub | null = null;
 export function bindBox(hub: Hub, compat: Compat) {
   if (boxHub === hub) return;
   boxHub = hub;
-  boxWatch.bind({ hc, terminal: (a) => hub.terminals.get(a), replied: (w) => repliedIn(compat.reader?.(w.addr)?.conv?.items, w), now: () => Date.now() });
+  boxWatch.bind({ hc, terminal: (a) => hub.terminals.get(a), items: (a) => compat.reader?.(a)?.conv?.items, now: () => Date.now() });
+  // a Not sent mark found or gone: the chat's open pages are told at once
+  boxWatch.onChange = (a) => { void compat.refreshChat?.(a)?.catch(() => undefined); };
   hub.on?.((e: any) => { if (e?.type === "agent" && typeof e.terminal === "string") boxWatch.poke(e.terminal); });
 }
 /** watch one that went in, from the app, to an agent whose box Shepherdr can read */
-const watchBox = (a: string, kind: string, cid: string | undefined, body: string, text: string, at: number) => {
-  if (cid && (kind === "claude" || kind === "codex")) boxWatch.watch(a, kind, { cid, body, text, at });
+const watchBox = (a: string, kind: string, cid: string | undefined, body: string, text: string, at: number, prior?: string) => {
+  if (cid && (kind === "claude" || kind === "codex")) boxWatch.watch(a, kind, { cid, body, text, at, prior });
 };
 
 export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
@@ -1125,8 +1135,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       if (asking(hub, compat, w.addr)) throw new Error(ASKS);
       if ((await boxWatch.again(w.cid)) === "entered") return { ok: true };
       // its box no longer holds it: typed afresh, the same message, watched again from now
-      const r: any = await sendFromChat(typeIo(hub, compat, w.addr), w.addr, w.kind, w.body);
-      if (r.code !== 0) throw new Error(r.asking ? ASKS : refusal(r).message);
+      const r: any = await sendFromChat(typeIo(hub, compat, w.addr, w.cid), w.addr, w.kind, w.body);
+      if (r.code !== 0) throw new Error(r.asking ? ASKS : r.boxed ? "Another message of yours is still in its box. Send or discard it first." : refusal(r).message);
       watchBox(w.addr, w.kind, w.cid, w.body, w.text, w.at);
       return { ok: true };
     }

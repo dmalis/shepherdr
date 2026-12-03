@@ -369,6 +369,8 @@ export class Compat {
   reader: ((addr: string) => any) | null = null;
   queued: ((addr: string) => QueuedQuestion[]) | null = null;
   refreshQuestions: ((addr: string) => Promise<void>) | null = null;
+  /** read one chat again and tell its open pages when anything they show changed (Chats.refresh) */
+  refreshChat: ((addr: string) => Promise<void>) | null = null;
   questionScreen: ((addr: string) => Promise<string | null>) | null = null;
 
   /** This machine's artifacts (service/artifacts.ts), set by main: notes and answers go through it. */

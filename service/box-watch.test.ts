@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Compat } from "./compat.ts";
 import { act, forgetHeld } from "./actions.ts";
-import { boxWatch, EDITED, judge, repliedIn, STEADY, type Watched } from "./box-watch.ts";
+import { boxWatch, CHANGED, EDITED, judge, priorIn, repliedIn, STEADY, type Watched } from "./box-watch.ts";
 import { forgetAll } from "./send-once.ts";
 import { AgentState } from "../web/shared/protocol-gen.ts";
 
@@ -115,7 +115,7 @@ for (const agent of ["claude", "codex"] as const) {
     expect(boxWatch.get(`b-${agent}`)).toBeUndefined();
   });
 
-  test(`${agent}: words changed in its box show Not sent; Send again presses nothing, Discard clears nothing`, async () => {
+  test(`${agent}: words changed in its box show Not sent; Send again and Discard press nothing, and a later send waits`, async () => {
     const w = world(agent);
     await act(w.hub, { type: "send", chat: "p:sp1", text: WORDS, cid: `e-${agent}` }, w.compat);
     later(10_000);
@@ -124,11 +124,60 @@ for (const agent of ["claude", "codex"] as const) {
     expect(keys()).toEqual([]);
     expect(boxWatch.leftOf("t1").map((x) => x.left?.held)).toEqual(["edited"]);
     await expect(act(w.hub, { type: "unsent", do: "again", chat: "p:sp1", cid: `e-${agent}` }, w.compat)).rejects.toThrow(EDITED);
-    expect(await act(w.hub, { type: "unsent", do: "discard", chat: "p:sp1", cid: `e-${agent}` }, w.compat)).toEqual({ ok: true });
+    // they are the developer's words now: never cleared, and still Not sent (they hold the line)
+    await expect(act(w.hub, { type: "unsent", do: "discard", chat: "p:sp1", cid: `e-${agent}` }, w.compat)).rejects.toThrow(CHANGED);
     expect(keys()).toEqual([]);
     expect(readFileSync(screen, "utf8")).toContain("and check the tests");
-    // discarded: the chat says so, no longer Not sent with actions
-    expect(boxWatch.leftOf("t1").map((x) => [!!x.left, !!x.discarded])).toEqual([[false, true]]);
+    expect(boxWatch.leftOf("t1").map((x) => [x.left?.held, !!x.discarded])).toEqual([["edited", false]]);
+    const r: any = await act(w.hub, { type: "send", chat: "p:sp1", text: "a later delivery", cid: `n-${agent}` }, w.compat);
+    expect(r).toMatchObject({ ok: true, waiting: true });
+    expect(w.sent).toEqual([WORDS]);
+  });
+
+  test(`${agent}: a send right after another, while that one's words still show in its box, is never typed onto them`, async () => {
+    const w = world(agent);
+    await act(w.hub, { type: "send", chat: "p:sp1", text: WORDS, cid: `f-${agent}` }, w.compat);
+    // still in its box (Claude Code reading its pictures, Codex steering it in): no look of the watch has seen it yet
+    w.put(WORDS);
+    const r: any = await act(w.hub, { type: "send", chat: "p:sp1", text: "a later delivery", cid: `g-${agent}` }, w.compat);
+    expect(r).toMatchObject({ ok: true, waiting: true });
+    await Bun.sleep(1_200);
+    expect(w.sent).toEqual([WORDS]);
+    expect(keys()).toEqual([]);
+  });
+
+  test(`${agent}: Send again after the developer sent it from its terminal types nothing (never twice)`, async () => {
+    const w = world(agent);
+    await act(w.hub, { type: "send", chat: "p:sp1", text: WORDS, cid: `s-${agent}` }, w.compat);
+    w.t.status = { state: "working" };
+    w.put(WORDS);
+    await twoLooks();
+    expect(boxWatch.leftOf("t1").length).toBe(1);
+    // the developer pressed Enter in its terminal: its box is clear and its log has it, not yet answered
+    w.put("");
+    w.items.push({ kind: "user", id: "u9", text: WORDS, at: Date.now() });
+    expect(await act(w.hub, { type: "unsent", do: "again", chat: "p:sp1", cid: `s-${agent}` }, w.compat)).toEqual({ ok: true });
+    expect(w.sent).toEqual([WORDS]);
+    expect(keys()).toEqual([]);
+  });
+
+  test(`${agent}: an earlier message of the same words, answered, never counts as this one taken`, async () => {
+    const w = world(agent);
+    w.items.push({ kind: "user", id: "u1", text: "Go ahead", at: Date.now() - 30_000 }, { kind: "agent", id: "a1", text: "Done.", at: Date.now() - 29_000 });
+    await act(w.hub, { type: "send", chat: "p:sp1", text: "Go ahead", cid: `h-${agent}` }, w.compat);
+    await boxWatch.pass(true);
+    expect(boxWatch.get(`h-${agent}`)).toBeDefined();
+    // its log gets it, then an Esc hands it back: found, and its Enter once
+    w.items.push({ kind: "user", id: "u2", text: "Go ahead", at: Date.now() });
+    later(10_000);
+    w.put("Go ahead");
+    await twoLooks();
+    expect(keys()).toEqual(["enter"]);
+    // answered now: taken
+    w.put("");
+    w.items.push({ kind: "agent", id: "a2", text: "On it.", at: Date.now() });
+    await boxWatch.pass(true);
+    expect(boxWatch.get(`h-${agent}`)).toBeUndefined();
   });
 
   test(`${agent}: busy with the words in its box: Not sent, no Enter; Discard clears exactly them`, async () => {
@@ -178,6 +227,25 @@ test("taken only once its agent answered after it: the log's user item alone is 
   expect(repliedIn([{ kind: "user", text: WORDS, at: 1 }, { kind: "agent", text: "ok", at: 2 }].map((x) => ({ ...x, at: x.at - 600_000 })), w)).toBe(false);
 });
 
+test("claude: a send whose Enter didn't take (stuck in its box) is watched as any left words are", async () => {
+  const w = world("claude");
+  w.hub.send = async (_a: string, text: string) => { w.sent.push(text); w.put(text); return { code: 0, stdout: "{}", stderr: "" }; };
+  await act(w.hub, { type: "send", chat: "p:sp1", text: WORDS, cid: "k1" }, w.compat).catch(() => null);
+  expect(boxWatch.get("k1")).toMatchObject({ addr: "t1", body: WORDS });
+  later(10_000);
+  await twoLooks();
+  expect(keys()).toEqual(["enter"]);
+  expect(w.sent).toEqual([WORDS]);
+}, 40_000);
+
+test("the receipt: the log's last message of the same words before it went", () => {
+  const items = [{ kind: "user", id: "u1", text: "Go ahead", at: 1 }, { kind: "agent", id: "a1", text: "Done", at: 2 }];
+  expect(priorIn(items, "Go ahead")).toBe("u1");
+  expect(priorIn(items, "Stop")).toBeUndefined();
+  expect(repliedIn(items, { text: "Go ahead", at: 2, prior: "u1" })).toBe(false);
+  expect(repliedIn([...items, { kind: "user", id: "u2", text: "Go ahead", at: 3 }, { kind: "agent", id: "a2", text: "ok", at: 4 }], { text: "Go ahead", at: 2, prior: "u1" })).toBe(true);
+});
+
 test("a service restart keeps what it watches", async () => {
   const w = world("claude");
   await act(w.hub, { type: "send", chat: "p:sp1", text: WORDS, cid: "r-1" }, w.compat);
@@ -214,7 +282,7 @@ test("the chat marks words left in the box Not sent, on its log's copy or where 
   c.terminalsOf = () => ({ name: "assistant-shop", labels: { "shepherdr.role": "coordinator" } });
   const t = { state: "live", labels: { "shepherdr.role": "coordinator" }, status: { state: "idle", app: "claude-code" } };
   let shown = "";
-  boxWatch.bind({ hc: async (a) => (a[0] === "read" ? { code: 0, stdout: shown, stderr: "" } : { code: 0, stdout: "", stderr: "" }), terminal: () => t, replied: () => false, now: () => clock });
+  boxWatch.bind({ hc: async (a) => { if (a[0] === "keys") shown = claudeBox(""); return { code: 0, stdout: a[0] === "read" ? shown : "", stderr: "" }; }, terminal: () => t, items: () => [], now: () => clock });
   const read = async (lines: unknown[]) => c.chat("p:local:shop", { conv: await conv(lines), start: 0, machine: null, addr: "t2", kind: "claude" }, t).messages.filter((m: any) => m.who === "you").map((m: any) => ({ text: m.text, cid: m.cid, unsent: m.unsent }));
   // sent from the page, then its words back in the box while it works: Not sent, since the first look that saw them
   c.noteSend("t2", { cid: "k1", text: WORDS, files: [], at: clock });

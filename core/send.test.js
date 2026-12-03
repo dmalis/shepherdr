@@ -392,6 +392,11 @@ test("boxText: the whole box of Claude Code and of Codex, its lines as typed; no
   expect(boxText(CLAUDE_EMPTY, "claude")).toBe("");
   expect(boxText(CODEX_FULL, "codex")).toBe("whats the status?");
   expect(boxText(CODEX_LINES, "codex")).toBe("one\ntwo");
+  // a draft of two paragraphs is all of it, up to the footer
+  const two = `• Worked for 2s\n\n› whats the status?\n\n  and the tests too\n\n  GPT-6.2-Sol low · ~/dev/notes\n  ← for agents · ? for shortcuts`;
+  expect(boxText(two, "codex")).toBe("whats the status?\n\nand the tests too");
+  const { inBox } = await import("./send.js");
+  expect(inBox(boxText(two, "codex"), "whats the status?")).toBe("edited");
   // a past message with the agent's words under it is no composer; a dialog shows no box
   expect(boxText(CODEX_PAST, "codex")).toBe(null);
   expect(boxText(" Teach auto mode?\n\n ❯ 1. Yes\n   2. No\n\n Enter to confirm · Esc to cancel", "claude")).toBe(null);
@@ -404,6 +409,11 @@ test("inBox: this very message, only its picture markers, its words changed ther
   // pictures show as Claude Code's markers in place of their paths
   expect(inBox("[Image #1] look at this", "look at this\n\n/var/files/t1/a.png")).toBe("exact");
   expect(inBox("[Pasted text #1 +40 lines]", "a long paste\n".repeat(40))).toBe("marked");
+  // a picture or a paste added there is a change, never this message
+  expect(inBox("[Image #1] [Image #2] look at this", "look at this\n\n/var/files/t1/a.png")).toBe("edited");
+  expect(inBox("[Image #1] [Image #2]", "/var/files/t1/a.png")).toBe(null);
+  expect(inBox("[Pasted text #1 +3 lines] ok", "ok")).toBe("edited");
+  expect(inBox("[Pasted text #1 +3 lines]", "ok")).toBe(null);
   expect(inBox("whats the status? and the tests too", "whats the status?")).toBe("edited");
   expect(inBox("Ask Codex to do anything", "whats the status?")).toBe(null);
   expect(inBox("", "whats the status?")).toBe(null);

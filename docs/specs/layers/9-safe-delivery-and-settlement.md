@@ -436,18 +436,25 @@ and never Codex's composer. A later `hc send` pasted after the words: "whats the
   events and a slow timer), `leftOf(addr)` for the chat view, `blocks(addr)` for later sends, `again(cid)` and
   `discard(cid)` for the page's `unsent` action. The rule is `judge()`; the box is read by core/send.js's `boxText`
   and compared by `inBox` (exact, marked, edited).
-- **Taken** only when the agent's log has something of the agent's after the message (`repliedIn`), never on the
-  user item alone, nor on `hc send`'s `started`.
+- **Taken** only when the agent's log has the message, newer than the receipt taken before it went (`priorIn`: the
+  log's last message of the same words then), and something of the agent's after it (`repliedIn`); never on the user
+  item alone, on an earlier answered "Go ahead", nor on `hc send`'s `started`.
 - **Found:** the words in its box on two looks `STEADY` (4 s) apart (Codex shows a message in its composer while it
   steers it in). Exactly the message, the agent resting, no dialog: its Enter, once per message. Else Not sent.
 - **Never over other words:** Send again presses Enter only on exactly the message (or its markers) and types it
-  afresh only when the box no longer holds it; changed there, it presses nothing and says so. Discard clears only
-  exactly the message (Ctrl+U a line at a time, the Assistant's answer, 2026-12-03). A new send waits behind words
-  left in the box (held for the turn), then goes alone.
+  afresh only when the box no longer holds it and its log doesn't have it (sent from the terminal meanwhile); changed
+  there, it presses nothing and says so. Discard clears only exactly the message (Ctrl+U a line at a time, the
+  Assistant's answer, 2026-12-03) and is refused on words changed there. Exact is all of the box: Codex's composer to
+  its footer, blank lines and all, one marker per picture and none more. A new send waits behind words left in the
+  box (held for the turn), then goes alone: on the watch's word (`blocks`), and in the same per-terminal turn that
+  would type it, on the screen read right before (`holds`, core/send.js `sendTyped`'s `boxed`). A send whose Enter
+  didn't take (`stuck`) is watched too.
+- **Told at once:** the chat's pages hear when a Not sent mark comes or goes (`onChange`; Chats publishes on
+  `markOf`), and the watch runs from the service's start, not from a page's first action.
 - **The word:** "Not sent: your words are still in the Assistant's box since 13:42" (", changed there"), with Send
   again and Discard, under the message (iMessage's "Not Delivered", Slack's "Not sent"); a discarded one "Not sent ·
   Discarded". Never Read. `Message.unsent`.
-- **Kept** in `box-watch.json` a day, across a restart. Turned down: Enter on any words in the box (they may be the
+- **Kept** in `box-watch.json` across a restart: a day, or until settled while its words are left in the box. Turned down: Enter on any words in the box (they may be the
   person's own); clearing a changed box; a separate store for the mark (the chat view reads the watch).
 - **Beside it:** #965's other task marks a space held while unsent words hold its news (`shepherdr.held`, the Held
   card); this one marks the message itself.

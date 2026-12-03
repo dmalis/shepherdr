@@ -10,6 +10,7 @@ import { reportMsg, subagentsOf } from "../core/chat-view.js";
 import { spawn } from "./spawn.ts";
 import { midTurn } from "./agent-state.ts";
 import { CodexQueue, type QueuedQuestion } from "./codex-queue.ts";
+import { boxWatch } from "./box-watch.ts";
 
 /** A page following a chat: told the reader (and the terminal now) each time the conversation changes. */
 export type Watcher = (reader: ChatReader, terminal: any) => void;
@@ -23,6 +24,8 @@ type Followed = { reader: ChatReader; pages: Set<Watcher>; busy: boolean; idleSi
   said?: string;
   /** its terminal's state and its CLI's (working, done, blocked, background work) when last told */
   state?: string;
+  /** #965: what the chat shows as Not sent (BoxWatch.markOf) */
+  unsent?: string;
   /** its subagents as last told (SHEP-54): one starting, changing state or ending is news for its chat */
   kids?: string;
   codex?: CodexQueue;
@@ -198,6 +201,9 @@ export class Chats {
       // it finished (or started) with nothing new in its log and the same words: its pages stop showing "working"
       const state = JSON.stringify([t?.state ?? null, t?.status?.state ?? null, t?.status?.bg ?? null]);
       if (state !== f.state) { f.state = state; changed = true; }
+      // #965: a message of the developer's found left in its box, or gone from it: Not sent shows, or goes
+      const unsent = boxWatch.markOf(addr);
+      if (unsent !== (f.unsent ?? "[]")) { f.unsent = unsent; changed = true; }
       const kids = subagentsOf([...this.hub.terminals.values()], addr).map((k: any) => `${k.address}:${k.status}:${k.ended ?? ""}`).join(" ");
       if (kids !== (f.kids ?? "")) { f.kids = kids; changed = true; }
       if (changed || !f.ready) this.publish(addr, f);

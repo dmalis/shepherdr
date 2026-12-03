@@ -41,7 +41,7 @@ import { buildSnapshot, stagesOf } from "./snapshot.ts";
 import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats, withForeground } from "./chats.ts";
-import { act, findMachines, hc as hcRun, restoreFirsts, resumeHeld, sendState } from "./actions.ts";
+import { act, bindBox, findMachines, hc as hcRun, restoreFirsts, resumeHeld, sendState } from "./actions.ts";
 import * as handUpAnswer from "./hand-up-answer.ts";
 import { feedback } from "./feedback.ts";
 import { answerBatch, answerCard, followLevel, TriageView, triageRun, triageWhy } from "./triage.ts";
@@ -187,8 +187,11 @@ live.compat = compat;
 compat.reader = (a) => live.chats?.reader(a) ?? null;
 compat.queued = (a) => live.chats?.queued(a) ?? [];
 compat.refreshQuestions = async (a) => { await live.chats?.refresh(a); };
+compat.refreshChat = async (a) => { await live.chats?.refresh(a); };
 compat.questionScreen = async (a) => (await live.chats?.screen(a)) ?? null;
 live.chats.onQuestions = () => model.rebuild();
+// #965: the watch of the developer's words left in a box runs from the start, not only after a page's first action
+bindBox(hub, compat);
 // the chat scrolled to its top: the page before
 (compat as any).earlier = (a: string) => live.chats?.earlier(a);
 const push = new Push(() => (me ? webOrigin(me.dns, hp) : "https://herdr.dev"));
