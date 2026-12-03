@@ -233,3 +233,15 @@ test("a held command is a pinned question in its task's tray and its space's, st
   const plain = snapOf([task('SHOP-1')], [], { alerts: [held('a1', { task: 'SHOP-1', prompt: undefined })] })
   expect(ids(plain, { task: 'SHOP-1' })).toEqual([])
 })
+
+// review round 1 of layer 11c: every held command stands as its own question until it is left: two on one task, one
+// under a newer ordinary alert of its task, and one whose task is done meanwhile
+test('every held command stays pinned until it is left, whatever else its task does', () => {
+  const held = (id: string, at: number, x: any = {}) => ({ id, at, title: 'Run it yourself?', what: `Run ${id} yourself?`, body: '', notify: true, prompt: true, command: id, session: 'shepherdr', ...x })
+  const s = snapOf([task('SHOP-1'), task('SHOP-2', { status: 'done', state: 'done' })], [], { alerts: [
+    held('prompt:t1:aa', NOW - 9 * min, { task: 'SHOP-1' }), held('prompt:t1:bb', NOW - 8 * min, { task: 'SHOP-1' }),
+    { id: 'plain', at: NOW - min, title: 'Tests failed', body: 'See the log', notify: true, task: 'SHOP-1' },
+    held('prompt:t2:cc', NOW - 7 * min, { task: 'SHOP-2' })] })
+  expect(ids(s, { task: 'SHOP-1' })).toEqual(['alert:prompt:t1:aa', 'alert:prompt:t1:bb'])
+  expect(ids(s, { place: SHOP })).toEqual(['alert:prompt:t1:aa', 'alert:prompt:t1:bb', 'alert:prompt:t2:cc'])
+})

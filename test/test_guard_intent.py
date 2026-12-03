@@ -297,6 +297,15 @@ class HeldAsk(unittest.TestCase):
         got = {r["command"]: (r.get("session"), r.get("folder"), r.get("cut")) for r in self.rows()}
         self.assertEqual(got, {"hc server restart": ("shepherdr-insiders", "/w/shop", None), "shepherdr update": ("default", "/w/blog", None)})
 
+    def test_the_same_command_held_in_another_session_or_folder_is_another_question(self):
+        """Review round 1 of 11c: a row's id names its session and folder too, so a second hold elsewhere never
+        overwrites the first (each Copy command runs where its own was held); a retry in the same place counts once more."""
+        for session, folder in (("shepherdr", "/w/a"), ("default", "/w/b"), ("shepherdr", "/w/b"), ("shepherdr", "/w/a")):
+            self.assertEqual(_guard(["hc", "server", "restart"], dict(self.env, HC_SESSION=session), storage=self.storage,
+                                    folder=folder)[0], 77)
+        got = sorted((r["session"], r["folder"], r["count"]) for r in self.rows())
+        self.assertEqual(got, [("default", "/w/b", 1), ("shepherdr", "/w/a", 2), ("shepherdr", "/w/b", 1)])
+
     def test_a_command_too_long_to_keep_says_it_was_cut(self):
         """Layer 11c: the row keeps the command whole up to its bound; past it, what is kept says it was cut, so nothing
         offers a part of it to run."""

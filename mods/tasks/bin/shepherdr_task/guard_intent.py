@@ -470,6 +470,9 @@ def ask_developer(v, env, storage=None, who=None, folder=None):
     import hashlib
     from . import need_rows
     cmd, me = v.need["command"], env.get("HC_TERMINAL_ID") or "no-terminal"
+    session = env.get("HC_SESSION") or "default"
+    # 11c: the same command held in another session or folder is another question (each copy runs where it was held)
+    key = "\0".join((cmd, session, folder or ""))
     if who is None:
         try:
             from .caller import caller
@@ -479,13 +482,13 @@ def ask_developer(v, env, storage=None, who=None, folder=None):
     kind, _, of = str(who or "").partition(":")
     try:
         need_rows.raise_need({
-            "source": "prompt", "id": f"prompt:{me}:{hashlib.sha256(cmd.encode()).hexdigest()[:12]}",
+            "source": "prompt", "id": f"prompt:{me}:{hashlib.sha256(key.encode()).hexdigest()[:12]}",
             "why": f"Run `{cmd[:200]}` yourself?",
             "body": ("Only you may stop, restart, update or reconfigure the live Shepherdr. Recommended: run it only "
                      "if you asked for exactly this; otherwise leave it."),
             "terminal": None if me == "no-terminal" else me, "command": cmd[:HELD_COMMAND_MAX],
             **({"cut": True} if len(cmd) > HELD_COMMAND_MAX else {}),
-            "session": env.get("HC_SESSION") or "default", **({"folder": folder} if folder else {}),
+            "session": session, **({"folder": folder} if folder else {}),
             **({"task": of} if kind in ("worker", "reviewer") and of else {}),
             **({"space": of, "role": "coordinator"} if kind == Position.ASSISTANT and of else {})}, storage)
     except Exception as e:

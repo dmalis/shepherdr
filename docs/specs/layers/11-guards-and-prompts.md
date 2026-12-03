@@ -127,7 +127,9 @@ switch-on and its proof need; no new store, no second Needs path.
   command, or a row with no session kept (11b's), offers no copy, and the card says why. The command shows whole,
   folded to five lines with Show all (`PromptBody`), with no copy button of its own (a bare copy would lose its
   session). Turned down: a bare `HC_SESSION=… <command>` prefix (it reaches only a compound command's first part), and
-  copying the shown command (it differs from what runs).
+  copying the shown command (it differs from what runs). The row's id hashes the command with its session and folder
+  (review round 1): the same command held elsewhere is another question, never an overwrite of the first; a retry in
+  the same place counts once more.
 - **#600: a prompt on screen carries a recommendation, never an answer.** `web/shared/prompt-advice.ts`
   `promptAdvice(q)`: one line for a trust prompt (its own folder: trust it if you started this work; another folder:
   say no unless you know it; none read: only if you know it), a permission (allow it once only if you expected it), a
@@ -136,7 +138,8 @@ switch-on and its proof need; no new store, no second Needs path.
   a quiet line. A held command's recommendation is its row's own words (`ask_developer`).
 - **A held command is a pinned question, not a timeline row.** `open-questions.ts` gains the kind `command`, read from
   Needs' own actions (an `alert` action whose alert is a prompt): in its task's tray and its space's, an Assistant's in
-  its space's alone, standing until Leave it. The tray opens it as `web/plugins/chat/held-command.tsx` (why and the
+  its space's alone, standing until Leave it. Each held command is its own action (`attentionOf`, review round 1):
+  not only its task's newest alert, and still its space's once its task is done. The tray opens it as `web/plugins/chat/held-command.tsx` (why and the
   recommendation, the command, where it runs, Leave it and Copy command); the chat's timeline no longer draws it
   (`tasks/client.tsx`'s `AlertCard` is back to an agent's own alert). Patterns: GitHub's and Linear's inline cards
   with Copy, the tray as #592 (Linear's Inbox, Cursor's pinned questions).
@@ -204,3 +207,5 @@ sh function in `guard.py`'s `SCRIPT`, against the table row in `guard_intent.py`
 | 11c: Copy command pins the session and folder; a cut command or a lost session offers none | `web/shared/held-command.test.ts`, `web/plugins/chat/held-command.test.tsx` |
 | 11c: #600's recommendation on trust, permission and sign-in, never an answer | `web/shared/prompt-advice.test.ts` |
 | 11c: a held command is a pinned question in its task's and space's trays | `web/shared/open-questions.test.ts` ("a held command is a pinned question …") |
+| 11c review round 1: every held command stays pinned (two on a task, under a newer alert, its task done) | `web/shared/open-questions.test.ts` ("every held command stays pinned …") |
+| 11c review round 1: the same command held in another session or folder is another question | `test_guard_intent.HeldAsk.test_the_same_command_held_in_another_session_or_folder_is_another_question` |
