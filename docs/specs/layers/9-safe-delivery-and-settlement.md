@@ -7,7 +7,7 @@ will call it), **tdd** (the cases first, through the interface, the same file pl
 **domain-modeling** (the screen's words: delivered, not delivered, not yet confirmed). No separate design round: the
 developer chose speed (2026-12-03).
 
-## Four pull requests
+## The pull requests
 
 Started early, beside layer 6b (the harness adapters) and layer 7b (the outbox), so it is cut where those land (the
 Assistant's answer, 2026-12-03):
@@ -15,9 +15,10 @@ Assistant's answer, 2026-12-03):
 | Part | What | Builds on | State |
 |---|---|---|---|
 | **9a** | The contract and the rules: the three delivery states a sender sees, read from the seven marks; one shape for a many-part question and its answer; Delivery's evidence rule (taken only on evidence, and when a message may be typed again on its own); in both readers, played from one file each | merged layers only | merged (#946) |
-| **9b** | Settlement, built and shadowed: `settle(id, how, words)`, `messagesOf(scope)` with its left-out count, `wait-for` by id returning what arrived while it waited, the hand-up's settlement must-keeps on real locks; all beside today's answer paths, logging every difference | 7b's conversation store (`outbox.py`: `deliver`, `state`, `mark`) | next, once 7b merges |
-| **9c** | The send gate on Agent state's word, behind `safe-delivery` (off): a send to an agent that is starting or asking, or whose word isn't known now, is held, never typed into its prompt; in both languages, played from one file; every place that types into a terminal counted by the guard | layer 6's word (#936, #943) | this pull request |
-| **9d** | The rest of the cutover: every send through 6c's harness adapter's type-in (the guard's LEFT list emptied), marks moved only on `evidence.judge`'s verdict (the guard on every move to `taken` and every resend), the held line once-only across a crash and resumed without a page (#921's must-keeps), `--re` and `--op new`, the delivery mark U2 reads (#861) | 6c's type-in, 7b's outbox and 9b | last |
+| **9b** | Settlement, built and shadowed: `settle(id, how, words)`, `messagesOf(scope)` with its left-out count, `wait-for` by id returning what arrived while it waited, the hand-up's settlement must-keeps on real locks; all beside today's answer paths, logging every difference | 7b's conversation store (`outbox.py`: `deliver`, `state`, `mark`) | merged (#963) |
+| **9c** | The send gate on Agent state's word, behind `safe-delivery` (off): a send to an agent that is starting or asking, or whose word isn't known now, is held, never typed into its prompt; in both languages, played from one file; every place that types into a terminal counted by the guard | layer 6's word (#936, #943) | #956 |
+| **9d** | What the switch needs before it goes on: marks moved only through `typed` and `confirm` on `evidence.judge`'s verdict (the guard on every move to `taken`), the held line once-only across a crash and resumed without a page (#921), a hold of any age kept, the last look before each send, `--re` and `--op new` on `add` and `start`, the delivery mark U2 reads (#861) | 7b's outbox, 9b and 9c | this pull request |
+| **later** | Every send through 6c's harness adapter's type-in (the guard's `LEFT` list emptied, evidence 1 and 2 read there), `--re` on the other commands, the rest of 9d's old list ("Left after 9d") | 6c's type-in | after 6c |
 
 Why the cut there: everything in 9a is decided from data alone and proven by tables, as layer 6's part 1 was. 9b
 needs the store 7b is writing, and 9d the adapter's type-in 6c is writing; building either early would be a second
@@ -299,3 +300,105 @@ inside it (`Hub.send`'s and `plain_send`'s final reads can still type after the 
 type-in); a later message can overtake a gate-held one while its try is on its way and herdr-core refuses it "still
 starting" (reserve the address as #926's path does); the chat shows a gate-held send as Queued without its why
 (`send-state` has it; the page doesn't poll a `turn` hold: layer 12); the guard counts sends by file, not by function.
+
+## Part 9d
+
+What safe-delivery needs before it goes on, and the rest of the marks (the Assistant's brief, 2026-12-03): the marks
+through `judge`, #921's crash and no-page cases, `--re` and `--op new`, U2's delivery mark (#861), and the must-keeps
+from 9c's landing and Codex's audit on #833. Built with **tdd** (each case red first, through the interface, off pinned)
+and **codebase-design** (Delivery's interface grows by `typed`, `confirm` and the operations; no second store).
+
+### The marks through judge (`outbox.py`)
+
+- `typed(id, recipient, *, log, started, to)`: one try went in. The mark turns typed and keeps the try (its log
+  `{session, file, size}`, when, and whether herdr-core's answer said it started a turn) beside the earlier unresolved
+  ones: "every try keeps its place".
+- `confirm(id, recipient, seen) -> (record, verdict)`: Delivery's one check, `seen` being judge's `now` (the log read
+  now, `rested`, `cited`). Taken only on the verdict's evidence, kept with it (`by`); else the mark stays, with the
+  verdict's cause (`why`). `retype` is the only leave to type a message again on its own. The developer's `chat` is
+  judged bare (no id in its text).
+- `mark()` refuses typed and taken: a try is recorded by `typed`, and taken only by `confirm`.
+- **Real evidence wired now:** evidence 3, cited. An Assistant's `shepherdr-task answer --wait <ask id>` confirms the
+  ask's question reached it; a worker's `wait-for <ask id>` that returns confirms the answer reached it. Evidence 1
+  (herdr-core's `started`) and 2 (the log) wait for the adapter's type-in, which reads them.
+- **Turned down:** a `taken` flag on `mark()` checked by the caller (a second path to taken the guard couldn't tell from
+  the first).
+
+### U2's delivery mark (#861)
+
+The held line types `<shepherdr-answer task wait>` into the worker; `ask_outbox.answers_typed(text)` gives each answer
+the store holds (settle's closing message, `answer:question:<ref>:<ask id>`) one try on its worker's mark, tied to the
+ask's id. `ask_wait.look()` returns `answer_typed_at` (the first try's time), the end-to-end runner's read. It needs
+the store's answer, so the `outbox` switch and `safe-delivery` (the settle shadow) on: off, the runner proves it by its
+effect, as today.
+
+### `--re` and `--op new` (`outbox.operation`, `applied_once.py`)
+
+communication.md G3's three rules, on a new table (migration step 2, `operations`): an operation is
+`<message id>:<command>:<n>`, its target the command's natural key normalised (case and spacing).
+1. The same command and target from any pass: that operation, its first result, nothing applied again. One begun
+   whose result was never recorded (a crash between its effect and its record) may have been applied: refused, never
+   redone silently.
+2. A new target while an earlier pass already made this pass's k-th: refused with the list of what the message did.
+3. Else the next number. `--op new` skips 1 and 2.
+- **A pass** is the number of tries of the message typed to the caller (its mark's tries); a message the store doesn't
+  record, or none typed yet, is pass 1, so rule 2 never applies to it yet (the page's chats aren't recorded until 12b).
+- **What a message did is the message's,** whoever runs it again: a second recipient adding the same task gets the
+  first's result.
+- **Wired:** `add` (its title) and `start` (its task), behind `safe-delivery`; `add` records its new task as soon as it
+  is saved, before `add --start`'s start, so a start that fails never makes it twice. A command refused before its
+  effect forgets its operation. **Left:** `close`, `merge`, `accept`, `ask`, `answer` (each has a once-only of its own
+  today: `accept` and `merge` once per head, `answer` by settle).
+- **Turned down:** recording the operation in the task store's own write (one write with its effect): two stores, and
+  the task store is layer 5's; the begun-then-applied record never redoes silently instead.
+
+### The held line, ready for the switch (`service/actions.ts`, `hub.ts`)
+
+Behind `safe-delivery` (`send-gate.ts`'s `safeDelivery()`); off, each path is today's, pinned in
+`service/safe-delivery.test.ts`.
+- **A hold of any age comes back** after a restart (today a row past 24 hours is skipped), and past its limit (five
+  minutes, the stall view's `held`) `send-state` says `stalledSince` when it was held. It goes once it can.
+- **A hold for herdr-core's "still starting"** is kept on disk too, and restored as one waiting for its start.
+- **A restart mid-send never types it again** (#921): a held message leaving the line is kept on disk as going in
+  (`going`) before it is typed; a restart that finds one keeps it as may-have-gone-in: `send-state` says `failed`
+  without `notSent` ("It may have gone in…"), a send under its id is refused, and × takes it off the list.
+- **No page needed** (#921): `resumeHeld(hub, compat)` at the service's start takes the line up once herdr-core's list
+  is read (never failing a row as "not running" before it).
+- **The last look:** `Hub.send(…, gated)` asks the gate again on herdr-core's own record, read just before the send
+  (`send-gate.ts`'s `lastLook`; an unreadable record never clears the way). The page's send and the held line pass
+  `gated`; a new Assistant's first message doesn't (9c turned it down). The engine's `plain_send` does the same on its
+  last `hc get` (`GATED`: held, nothing typed); `news_send` already holds on `NOT_YET` there.
+- **The engine's startup hold** past its limit shows late in the overdue list, since it was held and why, still held
+  (9c kept it from being dropped; pinned here).
+
+### The guards (`test/test_repo.py`)
+
+- `DeliveryEvidenceGuard`: `judge` is asked only by `outbox.py` (and the TypeScript fixture runner); the marks and
+  operations are written by `outbox.py` alone; no `mark()` call names typed or taken; the one move to taken is
+  `confirm()`'s, on judge's verdict.
+- `SendGateGuard`, now the decision itself: each engine function that types decides on its own last read (`news_send`
+  by `NOT_YET`, `person_send` and `plain_send` by the gate, after their last `hc get`); each service `hub.send` takes
+  the last look or is named with why; `Hub.send` looks before `terminal.send`. Its switch is read by the gate's
+  modules and 9b's settle shadow.
+
+### Must-keeps for the switch going on
+
+| Item | Test |
+|---|---|
+| A startup hold past its limit shows as stalled with since when, never dropped | `test_send_gate.SendPaths.test_on_a_startup_hold_past_its_limit_shows_stalled_with_since_when`; "on: a restart brings back a hold of any age…" |
+| The service restores a hold of any age as stalled | "on: a restart brings back a hold of any age: waiting, stalled since it was held, then in once"; off pinned |
+| The last dispatch re-checks the agent's prompt right before it types | "on: the last dispatch reads the agent afresh…"; `test_on_the_last_dispatch_reads_the_agent_again_right_before_it_types`; off pinned in both |
+| A free-text part requires words | 9b's: `test_protocol.ManyPart`, `protocol/fixtures/many-part.json`, `test_settle.Table.test_a_question_with_no_options_takes_words_never_a_pick` |
+| The guard checks the delivery decision itself | `SendGateGuard.test_each_engine_send_decides_on_its_own_last_read`, `test_each_service_send_takes_the_last_look`, `DeliveryEvidenceGuard.test_every_move_to_typed_or_taken_goes_through_delivery` |
+| #921: a restart mid-send never replays | "on: a restart while a held message was going in never types it again…" |
+| #921: held messages resume without a page | "on: after a restart, held messages go once their agent is free with no page and no action" |
+| Edge case 7 (`--op new`), slice 5's `add`/`start` cases | `test_applied_once`, `test_outbox.Table`'s operation cases |
+| U2's delivery mark (#861) | `test_settle.Delivered` |
+| Delivered only from evidence, at the store | `test_outbox.Table`'s confirm cases |
+
+### Left after 9d
+
+Each send through the harness adapter's type-in (the guard's `LEFT` list, with evidence 1 and 2 read there and
+`confirm` asked after each try); `close`, `merge`, `accept`, `ask`, `answer` under `--re`; a note to a held task
+delivered without resuming it; a plain-text question is not a question call; decision 10's lost-message repro; 9b's
+review follow-ups. The page shows `stalledSince` and may-have-gone-in under a held bubble with layer 12.
