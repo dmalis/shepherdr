@@ -322,6 +322,32 @@ test("on another machine: each temp file is synced before its rename; one that c
   expect(readFileSync(f, "utf8")).toBe("new");
 });
 
+test("on another machine: confirm fsyncs the record and its folder and nothing else, never the whole disk", () => {
+  const d = dir(), f = join(d, "settings.json"), bin = join(d, "bin"), log = join(d, "calls");
+  writeFileSync(f, "{}");
+  mkdirSync(bin);
+  // PATH's `sync` may flush the whole disk (uutils' does for a named file, macOS's always): any run of it is logged.
+  // python3 is the real one, each fsync it makes logged as the file it was on (EIO when FSYNC_FAILS).
+  writeFileSync(join(bin, "sync"), `#!/bin/sh\necho "sync $*" >> '${log}'\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "python3"), [`#!${Bun.which("python3")}`, "import os, sys", "real = os.fsync", "def fsync(fd):",
+    "    st = os.fstat(fd)", `    open(${JSON.stringify(log)}, 'a').write('fsync %d:%d\\n' % (st.st_dev, st.st_ino))`,
+    "    if os.environ.get('FSYNC_FAILS'): raise OSError(5, 'EIO')", "    real(fd)", "os.fsync = fsync",
+    "at = sys.argv.index('-c')", "code, sys.argv = sys.argv[at + 1], ['-c', *sys.argv[at + 2:]]", "exec(code, {})", ""].join("\n"), { mode: 0o755 });
+  const run = (paths: string[], env: Record<string, string> = {}) => {
+    rmSync(log, { force: true });
+    const code = Bun.spawnSync(["sh", "-c", `${CONFIRM_SH}confirm "$@"; exit 0`, "sh", ...paths], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env } }).exitCode;
+    return { code, calls: existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [] };
+  };
+  const fsynced = (p: string) => `fsync ${statSync(p).dev}:${statSync(p).ino}`;
+  expect(run([f, d])).toEqual({ code: 0, calls: [fsynced(f), fsynced(d)] });
+  expect(run([f, d], { FSYNC_FAILS: "1" }).code).toBe(5);
+  expect(run([join(d, "gone"), d]).code).toBe(5);
+  if (process.getuid?.() !== 0) {   // root opens anything
+    chmodSync(f, 0o000);
+    expect(run([f, d]).code).toBe(5);
+  }
+});
+
 test("the push there: a machine that keeps its own file had nothing written; one already holding the copy is confirmed again", () => {
   const d = dir(), f = join(d, "settings.json"), body = JSON.stringify({ pushed_from: "herdr-app", n: 1 });
   const run = () => Bun.spawnSync(["sh", "-c", `f="${f}"; ${PUSH.split('f="$SHEP_SETTINGS"; ')[1]}`, "sh", body]).exitCode;
