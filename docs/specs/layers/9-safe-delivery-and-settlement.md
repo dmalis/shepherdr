@@ -282,3 +282,20 @@ starting agent. On after its Insiders proof; 9d's last pull request deletes the 
 | A lost stream never clears the way (promise 1, layer 6b's word) | "on: while the stream is lost, a resting word not known now holds the send" |
 | Its sender told why | `send-state`'s `why`; the overdue row's "starting" |
 | Off keeps today's behaviour | the off cases in both languages |
+
+### The review round (one, under the speed rule)
+
+Fixed after the round, not reviewed again (each test fails on the reviewed commit):
+- **A startup hold dropped by its age** (the engine's held pass, past `NEWS_KEEP_MS` while it still started): kept while
+  the gate holds, its keep counted again from the gate's last hold (`test_on_a_message_held_for_a_start_is_never_dropped_by_its_age`).
+- **A gate hold lost by a service restart:** kept on disk as one waiting for an answer is, restored as gated ("on: a
+  restart while a send waits for the start keeps it…").
+- **A held Retry pasted twice:** the gate's hold keeps `again`, so the held line presses only its Enter ("on: a Retry of
+  one stuck in Claude Code's box…").
+- **The person's reply (`person_send`) reached a starting agent:** it asks the gate too.
+
+Left as follow-ups, below the speed rule's bar (none loses a message): the gate is asked before the last dispatch, not
+inside it (`Hub.send`'s and `plain_send`'s final reads can still type after the word changed: 9d, in the adapter's
+type-in); a later message can overtake a gate-held one while its try is on its way and herdr-core refuses it "still
+starting" (reserve the address as #926's path does); the chat shows a gate-held send as Queued without its why
+(`send-state` has it; the page doesn't poll a `turn` hold: layer 12); the guard counts sends by file, not by function.

@@ -728,7 +728,8 @@ def person_send(address, text):
     f = front(k)
     if f == "shell":
         return NO_AGENT
-    if f == "other" or typing(address, k):
+    from .send_gate import held as gate_holds  # layer 9c: starting or asking, never typed (switch safe-delivery)
+    if f == "other" or typing(address, k) or gate_holds(k):
         hold(address, text)
         return "held"
     if run(["hc", "send", address, text]).returncode != 0:
@@ -1170,8 +1171,15 @@ def held_pass(report, only=None):
             if only is not None and addr not in only:
                 continue
             # dmalis/shepherdr#580: an answer whose save never came, its notices given back (dmalis/shepherdr#591)
-            items[:] = prune([x for x in items if now() - (x.get("at") or 0) < held_keep_ms(x)], tasks)
             k = hc_json("get", addr) if items else None
+            # layer 9c (switch safe-delivery): what waits for an agent that hasn't begun is never dropped by its age (the
+            # overdue row shows it waiting, since when and why), and its keep counts again from the gate's last hold
+            from .send_gate import held as gate_holds
+            if k and gate_holds(k):
+                for x in items:
+                    x["gated"] = now()
+            items[:] = prune([x for x in items if now() - max(x.get("at") or 0, x.get("gated") or 0) < held_keep_ms(x)], tasks)
+            k = k if items else None
             f = front(k)
             if f == "gone":
                 # dmalis/shepherdr#741: a review wake stays too, kept for its task's next agent (take_kept), so its record

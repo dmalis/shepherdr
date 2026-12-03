@@ -114,8 +114,11 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // starting: hc said its agent is still starting (dmalis/shepherdr#921): held the same way, tried again by the held
   // line until the start settles
   // gated: the send gate held it (layer 9c): one sent after it to that agent goes behind it
+  // (again: a Retry of one stuck in Claude Code's box keeps it, so the held line presses only its Enter, never a second
+  // paste; a gated one is kept on disk, as one waiting for an answer is, and restored by a restart)
   const forTurn = (starting = false, gated = false) => {
-    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), ...(starting ? { starting } : {}), ...(gated ? { gated } : {}) });
+    held.push({ addr: a, kind: kindOf(t) ?? "", body, hub, cid, note, asks, card: () => carded(compat, a), ...(starting ? { starting } : {}), ...(gated ? { gated, text, files: sent, at: Date.now() } : {}), ...(again ? { again: true } : {}) });
+    if (gated) saveHeld();
     drain();
     return { ok: true, waiting: true, waitsFor: "turn" };
   };
@@ -183,7 +186,7 @@ const cleared = new Set<string>();
 const HELD_FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "held.json");
 const KEEP_HELD = 24 * 60 * 60_000;
 function saveHeld() {
-  const list = held.filter((h) => h.answer && h.cid).map(({ addr, kind, body, cid, text, files, at, atStart, dialog, again }) => ({ addr, kind, body, cid, text, files, at, ...(atStart ? { atStart } : {}), ...(dialog ? { dialog } : {}), ...(again ? { again } : {}) }));
+  const list = held.filter((h) => (h.answer || h.gated) && h.cid).map(({ addr, kind, body, cid, text, files, at, atStart, dialog, again, gated }) => ({ addr, kind, body, cid, text, files, at, ...(atStart ? { atStart } : {}), ...(dialog ? { dialog } : {}), ...(again ? { again } : {}), ...(gated ? { gated } : {}) }));
   save("held", "Held messages", HELD_FILE(), JSON.stringify(list), 0o600); // dmalis/shepherdr#599
 }
 let restored = false;
@@ -195,7 +198,8 @@ function restoreHeld(hub: Hub, compat: Compat) {
     for (const h of JSON.parse(readFileSync(HELD_FILE(), "utf8")) as Held[]) {
       if (!h.cid || held.some((x) => x.cid === h.cid) || Date.now() - (h.at ?? 0) > KEEP_HELD) continue;
       const { addr: a, cid, text = "", files = [] } = h;
-      held.push({ ...h, hub, answer: true, asks: () => asking(hub, compat, a), card: () => carded(compat, a), note: () => compat.noteSend?.(a, { cid, text, files, at: Date.now() }) });
+      // a gated one (layer 9c) waits for its agent's word again, not for an answer
+      held.push({ ...h, hub, answer: !h.gated, asks: () => asking(hub, compat, a), card: () => carded(compat, a), note: () => compat.noteSend?.(a, { cid, text, files, at: Date.now() }) });
     }
   } catch {}
   if (held.length) drain();
