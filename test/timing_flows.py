@@ -842,7 +842,7 @@ def reconnect(rig, n):
 
 def restart(rig, n):
     """The service restarts (an install's last step): how long until the install's own check passes ("healthy":
-    tools/sync/install.py's web_served, its probe and retries, run against the throwaway), until /api/state answers
+    tools/sync/install.py's web check, its probe and retries, run against the throwaway), until /api/state answers
     ("answers"), and until the web app, reconnecting on its own, shows the list live again ("seen": a frame after its
     new socket's first message, no "Last known" on the page)."""
     t0 = rig.restart_service()
@@ -870,15 +870,16 @@ def restart(rig, n):
 
 
 def web_served(svc):
-    """tools/sync/install.py's web_served against the throwaway: the install's own check of a restarted service, its
-    retries and deadlines. Its probe (the installed shepherdr-task saying where the service's files are) answers the
+    """tools/sync/install.py's web check against the throwaway, run by tools/sync/health.py as the install runs it: its
+    retries and deadline. Its probe (the installed shepherdr-task saying where the service's files are) answers the
     throwaway's folder instead: the real one would name the live service's. -> None, or why not."""
     from unittest import mock
     sys.path.insert(0, ROOT)
-    from tools.sync import install
+    from tools.sync import health, install
     s = type("Install", (), {"live": True, "share": ROOT, "home": None})()   # home: only the probe reads it
     with mock.patch.object(install, "probe", lambda *a: {"dir": svc.data}):
-        return install.web_served(s)
+        got = health.health([install.web_check(s)])
+    return (got.failed or (None, None))[1]
 
 
 def commit_in(rig, w, n):

@@ -37,6 +37,7 @@ import sys
 import tempfile
 
 from . import state
+from .health import Check
 from .state import Refused
 
 RUNNER = os.path.join("mods", "tasks", "bin", "shepherdr-task")
@@ -447,30 +448,28 @@ def held_stopping(s, task, folder, why):
     return why + ("; it is stopped" if stopped else f"; {still}" if still else "")
 
 
-def health_lines(s, sha, update, candidate=True):
-    """[(line, ok, why)]: the runner's outcome (on the candidate), current naming the commit's release marked healthy
-    by its activation, then doctor; it stops at the first that fails."""
+def checks(s, sha, update, candidate=True):
+    """A channel's checks, in order (health.health runs them): the runner's outcome (on the candidate), current naming
+    the commit's release marked healthy by its activation (the runner waited for its service on the channel's port: its
+    own deadline, channel_install.answers), then doctor."""
     out = []
-
-    def line(name, why):
-        out.append((name, why is None, why))
-        return why is None
-
-    if candidate and not line("update", None if (update or {}).get("state") == "ok" else
-                              f"the runner said {(update or {}).get('state') or 'nothing'}"):
-        return out
-    rid, cur = release_of(sha), current_id(s)
-    why = None
-    if cur != rid:
-        why = f"current names {cur or 'no release'}, not {rid}"
-    elif not marked(s, rid, COMPLETE):
-        why = f"the release {rid} isn't whole"
-    elif not marked(s, rid, HEALTHY):
-        why = f"the release {rid} never passed its activation (its service on the channel's port)"
-    if not line("release", why):
-        return out
-    line("doctor", doctor(s))
+    if candidate:
+        out.append(Check("update", lambda: None if (update or {}).get("state") == "ok" else
+                         f"the runner said {(update or {}).get('state') or 'nothing'}"))
+    out += [Check("release", lambda: release_problem(s, sha)), Check("doctor", lambda: doctor(s))]
     return out
+
+
+def release_problem(s, sha):
+    """Why current doesn't name the commit's whole, activated release; None when it does."""
+    rid, cur = release_of(sha), current_id(s)
+    if cur != rid:
+        return f"current names {cur or 'no release'}, not {rid}"
+    if not marked(s, rid, COMPLETE):
+        return f"the release {rid} isn't whole"
+    if not marked(s, rid, HEALTHY):
+        return f"the release {rid} never passed its activation (its service on the channel's port)"
+    return None
 
 
 def doctor(s):
