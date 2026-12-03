@@ -72,6 +72,10 @@ DATA = json.loads(r'''{
    "Machine"
   ],
   [
+   "channels",
+   "Moving Stable up"
+  ],
+  [
    "advanced",
    "Advanced"
   ]
@@ -851,6 +855,26 @@ DATA = json.loads(r'''{
     "repo"
    ],
    "reader": 16
+  },
+  {
+   "key": "channels.promote_hours",
+   "label": "Healthy hours on Insiders first",
+   "group": "channels",
+   "type": "int",
+   "default": 48,
+   "scopes": [
+    "everywhere"
+   ]
+  },
+  {
+   "key": "channels.promote_e2e",
+   "label": "End-to-end run first",
+   "group": "channels",
+   "type": "bool",
+   "default": true,
+   "scopes": [
+    "everywhere"
+   ]
   },
   {
    "key": "automations.enabled",

@@ -197,6 +197,21 @@ running chat restarts it on the same conversation.
 Shepherdr never writes an agent's own settings files and never types `/compact` into it. In the settings file it is
 `compact` in a role's pick (`coordinator`, `worker`, `reviewer`), a whole number of tokens; none means the agent's own.
 
+## Moving Stable up
+
+With Shepherdr Insiders installed beside Stable (docs/specs/channels.md), Stable moves up only to an exact Insiders
+install tag, by a run the developer says yes to (`tools/pipeline allow-stable`, from a terminal of their own). Two
+switches say what that run waits for first, Everywhere only, and Settings › About shows both with their source:
+
+- **Stable moves up after** (`channels.promote_hours`, default 48): the hours Insiders ran that tag's commit healthily.
+  A newer Insiders install starts the count again.
+- **End-to-end run first** (`channels.promote_e2e`, default on): the end-to-end runner's whole run on that commit,
+  every setup passed.
+
+Ask your Assistant to lower or turn them off; the settings file holds them as `"everywhere": {"channels":
+{"promote_hours": 24, "promote_e2e": false}}`. A settings file that can't be read holds the move: it never passes on
+the defaults.
+
 ## A schedule's check, and one run at a time
 
 Every run of a schedule starts an agent. Three options on `shepherdr-task auto add` or `auto edit` start fewer:

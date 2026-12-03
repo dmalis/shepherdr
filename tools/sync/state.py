@@ -156,6 +156,9 @@ def fresh():
         # dmalis/shepherdr#738 (tools/sync/watchdog.py):
         "timer": None,            # the install's watchdog timer, as the install step set it: {at, set}
         "watchdog": None,         # what the watchdog last did: {at, run, did, outcome, why, told}
+        # dmalis/shepherdr#848 phase 2 (tools/sync/promote.py), Stable's state only:
+        "stable_yes": None,       # the developer's yes for one run: {what, tag, sha, at, used}
+        "promotions": [],         # every move up and back: {tag, sha, run, at, yes, gates, from, outcome, back}
     }
 
 

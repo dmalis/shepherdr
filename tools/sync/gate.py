@@ -670,7 +670,8 @@ def held_words(rec):
     return f"Held: {rel} waits on {by}" + (f": {line}" if line else ".")
 
 
-WENT = ("take", "install-main", "install-merged")     # paths whose phase select or settle set: the run acted
+WENT = ("take", "install-main", "install-merged", "promote", "back")   # paths whose phase select, settle, promote
+                                                                         # or back set: the run acted
 SYNCED = ("take", "install-main")                      # a release sync's paths (the issue cursor moves on theirs)
 
 
@@ -785,6 +786,9 @@ def finish(p, run, folder, repo, says=None, cfg_hostname=None, wait_ci=False):
         now = ("held", held_words(rec)) if held_by.get("new") else ("nothing", None)
     elif went and phase == "healthy":
         now = ("installed", None)
+    elif went and phase == "rolled-back" and path == "back":
+        from . import promote
+        now = ("rolled-back", promote.back_words(snap))
     elif went and phase == "rolled-back":
         now = ("rolled-back", rolled_back_words((snap.get("quarantine") or [{}])[-1], snap.get("candidate"),
                                                 snap.get("baseline") or {}, p.channel,

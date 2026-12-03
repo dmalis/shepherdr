@@ -659,6 +659,8 @@ export interface Facts {
   elsewhere?: (p: Place) => string | undefined;
   /** dmalis/shepherdr#848: this Shepherdr's channel, when it isn't Stable */
   channel?: { name: string; label: string };
+  /** dmalis/shepherdr#848 phase 2: Moving Stable up's gates, on Stable with Insiders beside it (service/channel.ts) */
+  stableMoves?: { hours: number; hoursFrom: string; e2e: boolean; e2eFrom: string };
 }
 
 function taskPick(task: any, defaults: AgentPick): AgentPick {
@@ -801,7 +803,7 @@ export function enrich(snap: Snapshot, f: Facts): Snapshot {
   const plans = f.config.plans;
   // a machine is named by its own name, this one too (never "This computer": the app is opened from other devices)
   const machines = snap.machines.map((m) => (m.here && (m.name === "This computer" || !m.name) ? { ...m, name: f.hostName || m.machine } : m));
-  return { ...snap, machines, places, tasks, needs, automations, ...(f.screens && Object.keys(f.screens).length ? { screens: f.screens } : {}), ...(everything ? { everything } : {}), config: f.config, warnings: warningsOf(snap, plans, f.listWarnings), off: offPlugins(), ...(f.channel ? { channel: f.channel } : {}) };
+  return { ...snap, machines, places, tasks, needs, automations, ...(f.screens && Object.keys(f.screens).length ? { screens: f.screens } : {}), ...(everything ? { everything } : {}), config: f.config, warnings: warningsOf(snap, plans, f.listWarnings), off: offPlugins(), ...(f.channel ? { channel: f.channel } : {}), ...(f.stableMoves ? { stableMoves: f.stableMoves } : {}) };
 }
 
 /* ---------- schedules ---------- */

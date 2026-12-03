@@ -1155,17 +1155,19 @@ def adopt_baseline(p, s, run_key, folder, have, seen, sha):
 # --- install ---
 
 OURS = "install-merged"     # Installing our own merges (tools/sync/merged.py)
+PROMOTE = "promote"         # Stable moved up to an Insiders tag (tools/sync/promote.py): installs as ours does
+SETTLED = (OURS, PROMOTE)   # the paths whose candidate settle (or promote) pinned
 
 
 def policy(st, run_key):
     """The install policy this run's state asks for: "ours" (Installing our own merges: settle pinned main's tip,
     phase settled; no trial, no wait on main's checks, since this space's merges go in before CI reports) or
     "release" (a release sync: phase tried or merged, its trial and main's checks on that exact SHA). None: neither,
-    nothing installs."""
+    nothing installs. A promote (Stable moved up to an Insiders tag) installs as ours does: its gates ran at promote."""
     r = st.get("run") or {}
     if r.get("key") != run_key:
         return None
-    if r.get("path") == OURS:
+    if r.get("path") in SETTLED:
         return "ours" if st.get("phase") == "settled" else None
     return "release" if st.get("phase") in ("tried", "merged") else None
 
@@ -1264,6 +1266,9 @@ def install(p, run_key, folder, repo, sha, live=True, hostname=None, env=None, n
         if ins.get("sha") != sha:
             raise Refused(f"the install under way is {str(ins.get('sha'))[:12]}, not {sha[:12]}", outcome="stop")
         if not ins.get("ask"):
+            from . import promote
+            with state.locked(p) as st:            # Stable: the developer's yes is this run's own, or nothing moves
+                promote.install_yes(p, st, run_key, sha)
             # a run died before its ask: whoever had the folder since, the checks that guard it run again
             why = resume_checks(s, ins, repo, run_key, folder, env)
             if why:
@@ -1280,7 +1285,7 @@ def install(p, run_key, folder, repo, sha, live=True, hostname=None, env=None, n
         return outcome(p, s, ins["ask"], now=now, sleep=sleep)
     if phase == "installed":
         raise Refused("the update already ended: run health", outcome="stop")
-    if r.get("key") == run_key and r.get("path") == OURS and phase != "settled":
+    if r.get("key") == run_key and r.get("path") in SETTLED and phase != "settled":
         raise Refused(f"the phase is {phase or 'none'}: our merges install from settle (phase settled)",
                       outcome="stop")
     if how is None:
@@ -1288,6 +1293,9 @@ def install(p, run_key, folder, repo, sha, live=True, hostname=None, env=None, n
                       outcome="stop")
     if cand != sha:
         raise Refused(f"this run's candidate is {str(cand)[:12]}, not {sha[:12]}", outcome="stop")
+    from . import promote
+    with state.locked(p) as st:      # Stable: the developer's yes for this run and commit before any check runs
+        promote.install_yes(p, st, run_key, sha)
     if how == "release":
         waiting = ensure_checks(p, repo, sha, now=now, sleep=sleep)
         if waiting:
@@ -1300,6 +1308,8 @@ def install(p, run_key, folder, repo, sha, live=True, hostname=None, env=None, n
         state.owns_lease(st, run_key, folder)
         if st.get("phase") != phase or st.get("candidate") != sha:
             raise Refused("the state moved meanwhile", outcome="stop")
+        from . import promote
+        promote.install_yes(p, st, run_key, sha)   # Stable: the developer's yes for this run and commit, or held
         hold_sync(s)          # the run's own hold, before the phase says the folder may move: refused, nothing moved
         base = dict(st.get("baseline") or {})
         state.set_phase(st, "installing")
@@ -1606,6 +1616,9 @@ def passed(p, s, run_key, folder, repo, sha, words, want_tag):
         st["installs"] = (st.get("installs") or [])[-(state.KEEP - 1):] + [
             {"sha": sha, "version": rec.get("version"), "at": state.stamp(), "tag": pushed,
              "run": r.get("key"), "path": r.get("path")}]
+        if r.get("path") == PROMOTE:
+            from . import promote
+            promote.promoted(st, sha, "installed", tag_stable=pushed, installed=state.stamp())
         if r.get("path") == OURS:
             merged.track(st, sha, rec.get("version"), pushed, r.get("key"), titles)    # CI on main reports after it
         else:
@@ -1774,6 +1787,9 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
                               **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}))
         quarantine(p, st, cand, step)
         channel.passed(p, st, base_sha)     # its health, doctor too, passed again just now
+        if (st.get("run") or {}).get("path") == PROMOTE:
+            from . import promote
+            promote.promoted(st, cand, "rolled-back", step=step)
         state.set_phase(st, "rolled-back")
     return {"outcome": "rolled-back", "baseline": base_sha, "quarantined": cand, "lines": words,
             **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}),
@@ -1959,12 +1975,17 @@ def broken(p, cand, base_sha, step, health=None, why=None):
 RECOVER_STEP = "its later use (recover)"     # the quarantine's step for the install the person went back from
 
 
-def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.time, sleep=time.sleep):
+def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.time, sleep=time.sleep, point=None,
+            step=None):
     """`recover`: back to the recovery point (the newest install whose CI passed, st["recovery"]), after an install
     that passed health and broke later. Rollback's steps aimed at that SHA: its checks first (a refusal moves
     nothing and leaves the phase as it was), the install folder checked out at it, the update asked from the run's
     own terminal, health on it. Health passing makes it the baseline and quarantines the install it left; anything
-    else is broken, as for rollback. It starts no task: only the run's terminal and update-shepherdr, and health's
+    else is broken, as for rollback.
+
+    `point` ({sha, version, tag}): another target than the recovery point, Stable's back to the install before its
+    last promote (tools/sync/promote.py): its store goes to that tag's layout first by the rollback's fenced down
+    steps, so the records written since are kept; `step` is what the quarantine of the install it left says. It starts no task: only the run's terminal and update-shepherdr, and health's
     tasks line lists a scratch store. Called again (phase rolling-back, a recover under way) it resumes, its checks
     and the sync hold again before anything moves.
 
@@ -1976,7 +1997,8 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
         if st.get("lease"):
             state.owns_lease(st, run_key, folder)
         phase, rb = st.get("phase"), dict(st.get("rollback") or {})
-        point, base = dict(st.get("recovery") or {}), dict(st.get("baseline") or {})
+        back = point is not None
+        point, base = dict(point if back else st.get("recovery") or {}), dict(st.get("baseline") or {})
         bad = state.quarantined(st, point.get("sha"))
     resumed = phase == "rolling-back" and rb.get("recover")
     if resumed:
@@ -2010,7 +2032,8 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
             state.set_phase(st, "rolling-back")
             st["rollback"] = rb = {"sha": target, "from": left, "recover": True, "version": point.get("version"),
                                    "tag": point.get("tag"), "at": state.stamp(), "before": before, "ask": None,
-                                   "update": None, "took_lease": run_key if took else None}
+                                   "update": None, "took_lease": run_key if took else None,
+                                   **({"back": True, "step": step or RECOVER_STEP} if back else {})}
         arm_watchdog(p, os.getcwd(), s.live)
     target, left = rb["sha"], rb.get("from")
     unsent, read = never_sent(s, rb.get("ask"), "recover", now) if resumed else (False, None)
@@ -2034,6 +2057,9 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
             if why:
                 raise Refused(f"the recover stopped before its update was asked for, and now {why}: nothing was "
                               "asked; the person looks", outcome="unknown", gate="resume")
+        if rb.get("back") and not rb.get("down"):
+            # Stable's back (promote.py): the store to the older tag's layout first, the records written since kept
+            rb = dict(rb, down=fenced_down(p, s, left, target))
         if not checkout(s, target):
             recover_broken(p, left, target, "the recover's checkout")
             raise Refused(f"the install folder can't be checked out at the recovery point {target[:12]}",
@@ -2060,8 +2086,12 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
         st["rollback"] = dict(st.get("rollback") or {}, update=seen)
     if got != "ok":
         why = f"the recover's update {no_outcome(got, seen)}"
+        if rb.get("down"):
+            why += "; the store was taken back to that tag's layout and its fence stays up (no owner starts)"
         recover_broken(p, left, target, "the recover's update", why=why)
         raise Refused(why, outcome="broken", update=seen)
+    if rb.get("down") and not s.channel:
+        down.finish(tasks_module)   # the tag changed: the journal gone and the fence lifted, as rollback's
     was = (rb.get("before") or {}).get("hooks") or {}
     now_h = hook_shas(s)
     changed = [f for f in HOOK_FILES if now_h.get(f) != was.get(f)]
@@ -2086,12 +2116,12 @@ def recover(p, run_key, folder, live=True, hostname=None, env=None, now=time.tim
                           "at": rec.get("at"), "whole": rec.get("whole"), "installed": state.stamp(),
                           "tag": rb.get("tag")}
         if left:
-            quarantine(p, st, left, RECOVER_STEP)
+            quarantine(p, st, left, rb.get("step") or RECOVER_STEP)
         channel.passed(p, st, target)
         r = st.get("run") or {}
         st["installs"] = (st.get("installs") or [])[-(state.KEEP - 1):] + [
             {"sha": target, "version": rec.get("version"), "at": state.stamp(), "tag": rb.get("tag"),
-             "run": run_key, "path": "recover"}]
+             "run": run_key, "path": "back" if rb.get("back") else "recover"}]
         state.set_phase(st, "rolled-back")
         if rb.get("took_lease") == run_key and (st.get("lease") or {}).get("run") == run_key:
             state.release_lease(st, run_key, folder)    # it was free when the recover began: free again

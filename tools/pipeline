@@ -14,6 +14,11 @@ when its step passed.
   install <sha> --run <key> --folder <space>   the checks, the install folder moved, the update asked for and read
   health <sha> --run <key> --folder <space>    the health check; a pass makes the candidate the baseline
   rollback --run <key> --folder <space>    back to the baseline, verified by health on it
+  promote <insiders-tag> --run <key> --folder <space> [--e2e <out folder>]   Stable moves up: in place of settle, the
+                                           tag's commit pinned once its gates hold and the developer's yes is taken
+  back --run <key> --folder <space>        Stable back to the install before its last promote, its records kept
+  allow-stable <insiders-tag|main|back>    the developer's only: their yes for one Stable run (refused for an agent);
+                                           main names that run and its exact commit: --run <key> --sha <commit>
   recover --run <key> --folder <space>     on the person's ask: back to the recovery point (the newest install CI
                                            passed) after a healthy install broke, verified by health on it
   public-check <file>                      refuses text with paths, hosts, emails or raw output before GitHub
@@ -49,7 +54,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # tools/
 
-from sync import channel, gate, install, issues, labels, merged, patches, public, release, state, vision, watchdog  # noqa: E402
+from sync import (channel, gate, install, issues, labels, merged, patches, promote, public, release, state,  # noqa: E402
+                  vision, watchdog)
 from sync.state import Refused  # noqa: E402
 
 
@@ -389,6 +395,33 @@ def settle(a, p):
     return out
 
 
+def promote_step(a, p):
+    """Stable moves up to an Insiders tag (tools/sync/promote.py): its gates, the developer's yes, the commit pinned."""
+    return promote.promote(p, a.run, a.folder, os.path.abspath(a.repo), a.tag, e2e=a.e2e)
+
+
+def promote_args(c):
+    c.add_argument("tag", help="the Insiders install tag Stable moves up to (insiders-<version>-<n>)")
+    run_args(c)
+    c.add_argument("--e2e", help="the end-to-end run's out folder (its report.json) on that tag's commit")
+
+
+def back_step(a, p):
+    with one_step(p):
+        return promote.back(p, a.run, a.folder, os.path.abspath(a.repo), live=live(a))
+
+
+def allow_stable(a, p):
+    return promote.allow(p, os.path.abspath(a.repo), a.what, run=a.run, sha=a.sha)
+
+
+def allow_stable_args(c):
+    c.add_argument("what", help="an Insiders install tag (insiders-<version>-<n>), main or back")
+    c.add_argument("--run", help="main: the one held run this yes is for (its hold names it)")
+    c.add_argument("--sha", help="main: the exact commit that run installs (never main's moving tip)")
+    c.add_argument("--repo", default=".", help="a checkout of the fork (default: here)")
+
+
 def ci(a, p):
     return merged.ci_step(p, a.run, a.folder, os.path.abspath(a.repo), cfg_hostname=hostname(p))
 
@@ -530,6 +563,10 @@ COMMANDS = [
     ("rollback", "back to the baseline, verified", run_args, rollback),
     ("recover", "on the person's ask: back to the recovery point after a healthy install broke, verified", run_args,
      recover),
+    ("promote", "Stable moves up to an Insiders tag: its gates and the developer's yes, then the commit pinned",
+     promote_args, promote_step),
+    ("back", "Stable back to the install before its last promote, its records kept", run_args, back_step),
+    ("allow-stable", "the developer's only: their yes for one Stable run", allow_stable_args, allow_stable),
     ("public-check", "refuses text with paths, hosts, emails or raw output", public_check_args, public_check),
     ("finish", "the exact completion command for the run's outcome", finish_args, finish),
     ("ci", "CI's verdict on this run's installs of our merges, then the completion command", run_args, ci),

@@ -6,6 +6,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "./spawn.ts";
+import { declaredDefault, sourceWords } from "../web/shared/settings-schema.ts";
 
 const LABELS: Record<string, string> = { stable: "Stable", insiders: "Insiders" };
 
@@ -57,6 +58,20 @@ export async function elsewhereLabel(mine: string, folder: string, home: string,
   if (real(folder) === real(home)) return undefined;
   const theirs = await projectChannel(folder);
   return theirs === mine ? undefined : LABELS[theirs];
+}
+
+/** dmalis/shepherdr#848 phase 2: Moving Stable up's two gates as the install step reads them (tools/sync/promote.py,
+ *  through the effective-settings module): Everywhere's value when it is a valid one, else the declared default, each
+ *  with its source's words. Settings › About shows them; the developer changes them by asking their Assistant. */
+export type StableMoves = { hours: number; hoursFrom: string; e2e: boolean; e2eFrom: string };
+const SOURCE = (s: "everywhere" | "default") => sourceWords(s, "");
+const declared = declaredDefault;
+export function stableMoves(file: any): StableMoves {
+  const own = file?.everywhere?.channels ?? {};
+  const h = own.promote_hours, e = own.promote_e2e;
+  const hOk = Number.isInteger(h) && h >= 0, eOk = typeof e === "boolean";
+  return { hours: hOk ? h : Number(declared("channels.promote_hours")), hoursFrom: SOURCE(hOk ? "everywhere" : "default"),
+           e2e: eOk ? e : declared("channels.promote_e2e") === true, e2eFrom: SOURCE(eOk ? "everywhere" : "default") };
 }
 
 const TTL = 60_000;
