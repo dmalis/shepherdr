@@ -21,7 +21,6 @@ import { Markdown } from './markdown.tsx'
 import { PromptBody } from './prompt-body.tsx'
 import { PastQuestion, PastSecret } from './last-known.tsx'
 import { isPast } from '@client/past.ts'
-import './only-terminal.css'
 
 /** a quiet line where a card was, once it is settled */
 export function DoneRow({ icon = 'check', children }: { icon?: 'check' | 'warn'; children: React.ReactNode }) {
