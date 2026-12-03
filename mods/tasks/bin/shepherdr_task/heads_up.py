@@ -19,6 +19,7 @@ from .base import git, now
 from .github import collision, collision_words
 from .ghnews import resting
 
+ERROR, HELD = "error", "held"   # _recorded's answers that keep the heads-up on its task (layer 10d part 4)
 OLD_MARK = re.compile(r"^([0-9a-f]{40}):")  # SHEP-320's mark: the base's newest commit, then the files
 
 
@@ -69,6 +70,8 @@ def heads_up(s, t, report):
     from .news import news_send
     text = words(s, t, c)
     rec = _recorded(s, t, c, k, text, report)
+    if rec in (ERROR, HELD):
+        return   # kept on the task: its claim can't be read now, or a hold holds its worker (part 4)
     if rec == "told":
         went = True   # its record says it was tried already: never typed again (its label lost meanwhile)
     elif rec:
@@ -90,10 +93,12 @@ def heads_up(s, t, report):
 def _recorded(s, t, c, k, text, report):
     """The collision as one `heads-up` record to its task's worker, naming its task's conversation (recorded first, if
     it started before the switch) -> (its id, the recipient) when a try is owed, "told" when its record says one was
-    made, or None: switched off, or a store error (it goes as before). Keyed by what collides (mark()), never the
-    base's newest commit, so a move that leaves the same collision is the same record (8j: the newest per fact wins;
-    a newer collision supersedes one never tried)."""
-    from . import durable, fan_send, settlement, task_conversation
+    made, HELD while a hold on its task's conversation holds the worker (the contract's held reach: it waits for the
+    hold's own event), ERROR when the store can't be read or written (kept for the next pass: never the old path, which
+    would type a claimed try again; part 3's review), or None: switched off. Keyed by what collides (mark()), never
+    the base's newest commit, so a move that leaves the same collision is the same record (8j: the newest per fact
+    wins; a newer collision supersedes one never tried)."""
+    from . import durable, fan_send, outbox, settlement, task_conversation
     from .settings import bare
     if not settlement.on():
         return None
@@ -110,12 +115,15 @@ def _recorded(s, t, c, k, text, report):
                             # the task list's own key instead)
                             [{"address": to, "space": space, "task": ref, "terminal": k["address"]}],
                             id=f"heads-up:{ref}:base-moved:{hashlib.sha1(mark(c).encode()).hexdigest()[:12]}")
-    except (Exception, durable.SaveError) as e:  # noqa: BLE001: the store never stops the heads-up: as before
+        held = got["record"] is not None and to in got["owes"] and outbox.holds(task_conversation.id_of(ref))
+    except (Exception, durable.SaveError) as e:  # noqa: BLE001: kept, tried again next pass
         report.setdefault("heads_up_error", str(e)[:200])
-        return None
+        return ERROR
     rec = got["record"]
     if got["refused"] or rec is None or to not in rec["marks"]:
         return None
+    if held:
+        return HELD
     return (rec["id"], to) if to in got["owes"] else "told"
 
 

@@ -687,6 +687,9 @@ class Conversations:
             if conv["state"] not in moves["from"]:
                 return _refused(Refusal.CLOSED)
             moved = State(moves["to"]) if moves["to"] is not None else None
+            if act == Act.DIRECT and sender.position == Position.ASSISTANT and not any(
+                    self._same_task(sender, self.party(a)) for a in opener["to"]):
+                return _refused(Refusal.NOT_ALLOWED)   # another project's Assistant directs none of this one's tasks
             if act == Act.ACCEPT:
                 if m["from"] not in opener["to"]:
                     return _refused(Refusal.NOT_ALLOWED)

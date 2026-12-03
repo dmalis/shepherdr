@@ -3,7 +3,8 @@
 this module is its one live caller: it reads the agents here and the records still owed, asks fan_out, and writes the
 answer to the conversation store (outbox.deliver), so a send path types only what a record owes.
 
-- agents_of(terminals): herdr-core's live terminals as fan_out's agents ({address, space, task?, terminal}).
+- agents_of(terminals): herdr-core's live terminals as fan_out's agents ({address, space, task?, terminal}): a task's
+  agent by its task's key (worker:SHOP-4, caller.role_of), in the space launch labelled it with (10d part 4).
 - open_of(kind): the records of a kind still owed (a mark not final) and not superseded, in fan_out's `open` shape.
 - send(event, agents, id=…): one record under its natural key, a pending mark per recipient; the record of the same
   cause it supersedes gets its untaken marks withdrawn in the same pass; refused (stale, wrong-scope, wrong-sender)
@@ -60,10 +61,13 @@ def agents_of(terminals):
         who = role_of(labels)
         if k.get("state") != "live" or who == UNPLACED or not who:
             continue
-        a = {"address": who, "space": labels.get("shepherdr.coordinator.space") or labels.get("shepherdr.space"),
-             "terminal": k["address"]}
+        # a task's agent: its space from launch's own label (shepherdr.task.space), its task by its key, as its
+        # address names it (caller.task_of: the label carries the list's own key)
+        space = (labels.get("shepherdr.coordinator.space") or labels.get("shepherdr.space")
+                 or labels.get("shepherdr.task.space"))
+        a = {"address": who, "space": space, "terminal": k["address"]}
         if labels.get("shepherdr.task") and not who.startswith("assistant:"):
-            a = {"address": who, "space": a["space"], "task": labels["shepherdr.task"], "terminal": k["address"]}
+            a = {"address": who, "space": space, "task": who.partition(":")[2], "terminal": k["address"]}
         out.append(a)
     return out
 

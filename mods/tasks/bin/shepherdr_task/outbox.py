@@ -910,6 +910,18 @@ def held(cause, kind=None, storage=None):
                            **({"evidence": json.loads(ev)} if ev else {})}) for mid, to, since, ev in db.execute(q, args)]
 
 
+def holds(cid, storage=None):
+    """The holds that still hold conversation cid's recipients, by id, oldest first (layer 10d part 4): each hold
+    direct not yet ended by its resume, while cid is live (a hold ends with its task). The contract's held reach: a
+    wake message to them waits for the hold's own event."""
+    with (storage or DbFile()).reading() as db:
+        if db is None:
+            return []
+        book = _book(db, [cid])[0]
+    conv = book.convs.get(cid)
+    return [h["id"] for h in conv["holds"]] if conv and conv["state"] in contract().live else []
+
+
 def changes(after=0, storage=None):
     """The change log after `after` -> {"rows": [{seq, kind, subject, revision, at}], "seq": the cursor to read from
     next, "reset": the cursor is outside the kept log (older than its oldest row, or past its end, as after a restore):

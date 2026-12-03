@@ -33,6 +33,18 @@
       "expect": {"refused": "wrong-sender"}
     },
     {
+      "note": "Another project's Assistant can't hold a task: only its own project's Assistant, the developer or Shepherdr direct it.",
+      "message": {"v": 1, "id": "hold:SHOP-11:data", "act": "direct", "kind": "hold", "from": "assistant:data", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T15:42:00Z",
+        "payload": {"kind": "landing", "cause": "other", "reason": "Wait for our import"}},
+      "expect": {"refused": "not-allowed"}
+    },
+    {
+      "note": "Nor amend its brief.",
+      "message": {"v": 1, "id": "amend:SHOP-11:data", "act": "direct", "kind": "amend", "from": "assistant:data", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T15:43:00Z",
+        "payload": {"revision": 2, "brief": {"id": "brief:SHOP-11", "rev": "99dd99dd", "title": "Move the cart to the new prices table: brief, revision 2"}, "invalidates": ["Use the new prices table"]}},
+      "expect": {"refused": "not-allowed"}
+    },
+    {
       "note": "A new brief revision, naming what no longer holds. It waits with the rest.",
       "message": {"v": 1, "id": "amend:SHOP-11:2", "act": "direct", "kind": "amend", "from": "assistant:shop", "to": ["worker:SHOP-11"], "re": "task:SHOP-11", "made": "2026-12-01T15:45:00Z",
         "payload": {"revision": 2, "brief": {"id": "brief:SHOP-11", "rev": "22bb22bb", "title": "Move the cart to the new prices table: brief, revision 2"}, "invalidates": ["Keep the old prices as a fallback"]}},
