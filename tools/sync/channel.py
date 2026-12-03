@@ -36,7 +36,7 @@ import shutil
 import sys
 import tempfile
 
-from . import state
+from . import public, state
 from .health import Check
 from .state import Refused
 
@@ -440,8 +440,10 @@ def stop_failed(s, task, folder):
     if current_id(s) != cur or (said and said[0].startswith("nothing started")):
         return current_id(s) == cur, u, None
     who = title(s, seen_release(s, cur, {}).get("sha")) or f"the release {cur}"
-    return False, u, f"{who} failed and may still run: " + ("; ".join(w.replace(cur, who) for w in said)
-                                                           or "its runner didn't say it stopped")
+    told = "; ".join(w.replace(cur, who) for w in said)
+    if told and public.problems(told):      # the runner's own words may carry a path or a name: fixed words then (#846)
+        told = "its runner's words can't be shown here"
+    return False, u, f"{who} failed and may still run: " + (told or "its runner didn't say it stopped")
 
 
 def unresolved(p, why):

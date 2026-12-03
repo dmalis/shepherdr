@@ -2173,7 +2173,8 @@ if "--status" in a:
         back = Root(root, os.path.expanduser("~")).last_healthy(but=cur)
         if back and not cfg.get("still_runs"):
             point(back)
-        u["started"] = ([f"{cur} wasn't started again, but its service still runs"] if cfg.get("still_runs") else
+        words = cfg["still_runs"] if isinstance(cfg.get("still_runs"), str) else f"{cur} wasn't started again, but its service still runs"
+        u["started"] = ([words] if cfg.get("still_runs") else
                         ["its service started"] if back else [f"nothing started: {cur} didn't pass"])
         save(out, u)
         with open(cfg["log"], "a") as f:
@@ -2689,6 +2690,25 @@ class ChannelInstall(unittest.TestCase):
         self.assertIn(["stopped", self.B[:12]], self.calls(), "the failed fallback was stopped, by the pipeline's runner")
         self.assertIn("it is stopped", out[2][1]["refused"])
         self.assertNoHash(out[2][1]["refused"])
+
+    def test_a_holds_words_reach_the_hand_in_public(self):
+        """#846's must-keep 4: the hold's reason comes from the runner's own words, which may carry a path or a name.
+        What the hand-in tells is the text run through the public check: a runner's line that carries a home path is
+        said in fixed words instead, and the hand-in still goes out (finish refuses --told words that aren't public)."""
+        from sync import public
+        self.plan("ok", doctor_fails=True, still_runs="its service at /home/someone/.local/share/x still runs")
+        install.baseline(self.p, self.RUN, self.space, live=False)
+        self.settled(self.B)
+        install.install(self.p, self.RUN, self.space, self.wt, self.B, live=False)
+        self.attempt(install.health, self.p, self.RUN, self.space, self.wt, self.B, live=False, tag=False)
+        back = self.attempt(install.rollback, self.p, self.RUN, self.space, live=False)
+        self.assertEqual((back.get("outcome"), back.get("gate")), ("held", "rollback"), back)
+        self.assertIn("may still run", back["refused"])
+        self.assertEqual(public.problems(back["refused"]), [], back["refused"])
+        self.assertNotIn("/home/", back["refused"])
+        done = gate.finish(self.p, self.RUN, self.space, self.wt)
+        self.assertEqual(public.problems(done["told"]), [], done["told"])
+        self.assertIn("may still run", done["told"])
 
     def test_a_failed_install_with_a_healthy_baseline_tells_what_insiders_still_runs(self):
         self.plan("ok")
