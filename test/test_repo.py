@@ -2815,7 +2815,7 @@ class NeedsReadersGuard(unittest.TestCase):
     service sets Needs' owners once where it builds the snapshot's attention (service/attention.ts attend, through
     needs.ts ownedByNeeds), so the tray and the glance feed (needs-you.ts), the counts and the badge read them there.
     What reaches a device (push.ts), voice (voice-hear.ts) and Radar read whose an action is only through Needs' door
-    (attentionNow, yoursNow), never today's attention or yours directly, which would be a second answer."""
+    (attentionNow), never today's attention or yours directly, which would be a second answer."""
 
     READERS = ("service/push.ts", "service/voice-hear.ts", "web/plugins/radar/row.tsx",
                "web/plugins/radar/page.tsx", "web/plugins/radar/model.ts")
@@ -2825,9 +2825,9 @@ class NeedsReadersGuard(unittest.TestCase):
         files = ClosedSets.code_files()
         self.assertEqual(sorted(set(self.READERS) - set(files)), [])
         bad = sorted(rel for rel in self.READERS if self.BYPASS.search(files[rel]))
-        self.assertEqual(bad, [], "a reader of Needs you reads attentionNow/yoursNow (web/shared/needs.ts), never attentionOf or yours")
+        self.assertEqual(bad, [], "a reader of Needs you reads attentionNow (web/shared/needs.ts), never attentionOf or yours")
         for rel in self.READERS[:4]:
-            self.assertRegex(files[rel], r"\b(attentionNow|yoursNow)\(", rel)
+            self.assertRegex(files[rel], r"\battentionNow\(", rel)
         self.assertRegex(files["service/attention.ts"], r"settlementOn\(snap\) \? ownedByNeeds\(",
                          "the service's attention carries Needs' owners while the switch is on")
 
@@ -2835,7 +2835,7 @@ class NeedsReadersGuard(unittest.TestCase):
         for bypass in ("attentionOf(snap).actions", "yours(snap, undefined, now)", "snap.attention?.actions.filter",
                        "projectAttention(snap, now)"):
             self.assertRegex(bypass, self.BYPASS)
-        for door in ("attentionNow(snap).actions", "yoursNow(snap, undefined, now)"):
+        for door in ("attentionNow(snap).actions", "attentionNow(snap, now).actions.filter"):
             self.assertNotRegex(door, self.BYPASS)
 
 
@@ -2858,6 +2858,19 @@ class LayerSwitches(unittest.TestCase):
         for text in files.values():
             for name, value in re.findall(r"^export const (" + cls.CONSTANT + r")\s*=\s*\"([a-z][a-z0-9_-]*)\"", text, re.M):
                 out.setdefault(name, value)
+        return out
+
+    @classmethod
+    def imported(cls, text, files, folder="mods/tasks/bin/shepherdr_task"):
+        """A Python module's constants imported from a sibling (`from .guard_intent import SWITCH as INTENT`), by the
+        name this module uses, with the literal the sibling sets."""
+        out = {}
+        for mod, names in re.findall(r"^from \.(\w+) import ([^\n(]+)", text, re.M):
+            other = files.get(f"{folder}/{mod}.py", "")
+            for name, alias in re.findall(r"(" + cls.CONSTANT + r")(?:\s+as\s+(" + cls.CONSTANT + r"))?", names):
+                m = re.search(cls.SET.format(name), other, re.M)
+                if m:
+                    out[alias or name] = m.group(1)
         return out
 
     @classmethod
@@ -2902,7 +2915,7 @@ class LayerSwitches(unittest.TestCase):
         for rel, text in sorted(files.items()):
             if rel == "service/next.ts":
                 continue
-            names, consts = self.named(text, shared)
+            names, consts = self.named(text, {**shared, **self.imported(text, files)})
             missing += [f"{rel}: {n}" for n in sorted({alias.get(x, x) for x in names} - declared)]
             unresolved += [f"{rel}: {c}" for c in sorted(consts)]
         self.assertEqual(missing, [], "a switch read from plugins_on is declared in service/next.ts PLUGINS (hidden: true "
@@ -2922,6 +2935,10 @@ class LayerSwitches(unittest.TestCase):
         # a constant with a digit, imported from the file that exports it
         self.assertEqual(self.named('if (pluginOn(LAYER_99)) go();\n', {"LAYER_99": "brand-new"}), ({"brand-new"}, set()))
         self.assertEqual(self.named('if (pluginOn(LAYER_99)) go();\n')[1], {"LAYER_99"})
+        # a Python constant imported from a sibling under another name
+        files = {"mods/tasks/bin/shepherdr_task/brand.py": 'SWITCH = "brand-new"\n'}
+        text = "from .brand import SWITCH as BRAND, other\nplugin_on(BRAND)\n"
+        self.assertEqual(self.named(text, self.imported(text, files)), ({"brand-new"}, set()))
 
 
 class OwnerGuard(unittest.TestCase):

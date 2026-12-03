@@ -366,7 +366,7 @@ reader is as before** (`needs-readers.test.ts`, "switched off").
   owners and still agree (the Assistant's answer, 2026-12-03: the badge must never say 1 while the tray says 0). So
   Needs you lists only what the rule gives the developer (#965's merged rule kept: a wait on an Assistant, another task
   or a process is never theirs). Reading them again moves nothing (proven on every demo day).
-- **One door for the named readers: `attentionNow(snap, now)` and `yoursNow(snap, place, now)`.** Off: today's
+- **One door for the named readers: `attentionNow(snap, now)`.** Off: today's
   attention, the same object. On: `ownedByNeeds`, so a reader is right on a snapshot the service didn't build too (the
   page's own projection, a test).
 - **The readers:** the tray (`needs-you.ts` `needsYou` and `waitsOnPerson`, read by the glance feed and the chat's

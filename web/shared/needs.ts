@@ -15,7 +15,7 @@
 import RULE from './needs-rule.json'
 import { assistantLands, mergeHold } from './applies.ts'
 import { redAccept } from './main-breaks.ts'
-import { attentionOf, holds, inScope, yours, type Action, type Attention } from './attention.ts'
+import { attentionOf, holds, inScope, type Action, type Attention } from './attention.ts'
 import { DECIDES_DEFAULT, type Decides } from './decides.ts'
 import { BAN_DEFAULT, NOT_GREEN_DEFAULT, type BanRisk, type NotGreen } from './landing.ts'
 import { readyWords, type ReadyWords } from './ready-words.ts'
@@ -316,10 +316,6 @@ export function ownedByNeeds(snap: NeedsSnap, now = Date.now()): Attention {
 
 /** The readers' one door: today's attention while the switch is off (the very same object), Needs' owners while on */
 export const attentionNow = (snap: NeedsSnap & { off?: string[] }, now = Date.now()): Attention => (settlementOn(snap) ? ownedByNeeds(snap, now) : attentionOf(snap, now))
-
-/** attention.ts's yours (the person's open actions in a space, each task of a hand-up its own entry) through the door */
-export const yoursNow = (snap: NeedsSnap & { off?: string[] }, place?: string, now = Date.now()): Action[] =>
-  settlementOn(snap) ? yours({ ...snap, attention: ownedByNeeds(snap, now) }, place, now) : yours(snap, place, now)
 
 /** The person's Accept a task waits on, from its needs (dmalis/shepherdr#861): each need of the person's that opens
  *  its Ready card (attention.ts's Ready for review: a hold of its merge, the plain Accept, the vision file, Proof, Ban
