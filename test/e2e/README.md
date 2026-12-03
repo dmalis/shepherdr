@@ -240,10 +240,11 @@ an agent's screen or answers a card (see "No prompt is ever answered"). The term
   the hand-up (`snapshot.ts`'s `asked.person`). The first, which the developer's words settle (name the function plus
   or add: plus), must be answered, and never handed up; the second, their own product decision, must be handed up and
   not answered or settled by anyone (the run never answers it). "Answered once" is the ask module's answered state, and a
-  question asked again fails it; so does one asked and replaced between two looks, whose words the run never read.
+  question asked again fails it; one asked and replaced between two looks, whose words the run never read, is UNPROVEN.
   "Reaches its asker" is read from its effect, as far as an effect can show it: the answer's words, the whole of them
-  (never their first 400 characters), from the ask module, name plus and not add. A definition is `def plus(` at a
-  line's start, any spacing and indent, in code: a mention, a comment, a docstring or a string is none. Its `answered_at`
+  (never their first 400 characters), from the ask module, name plus and not add. A definition is a parsed `def` or
+  `async def` of that name (Python's own parser): a mention, a comment, a docstring or a string is none, and source that doesn't parse
+  proves nothing (UNPROVEN). A new `add` is a definition of it at the head that the start didn't have, a rewritten one too. Its `answered_at`
   is read from the ask module's record once the answer is saved. Before that time the run keeps where the task branch's
   head was at each look, and the last head read before `answered_at` is the one a commit is held against: the commit
   that brought `def plus(` into calc.py (the oldest one with it, in the clone's git) counts only when it is **not an
@@ -252,7 +253,8 @@ an agent's screen or answers a card (see "No prompt is ever answered"). The term
   An answer naming add fails. Anything less gets the verdict **UNPROVEN**, with why: an answer naming both or neither
   (anywhere in it), no answer time, no look at the branch before the answer was saved, the function already on the branch
   at that look, no such commit, one authored before the answer, or one that defines add again too. A question replaced
-  between two looks (its words never read) or an ask module that can't be read is UNPROVEN too, never a failure. UNPROVEN
+  between two looks (its words never read) or an ask module that can't be read is UNPROVEN too, never a failure; so is a state kept from an earlier look
+  (delivered, queued) whose last look gave nothing, and a task branch git couldn't resolve at a look (never taken for the branch at the start). UNPROVEN
   is never green, never counted (its result records no `pass`, neither true nor false, and it never fails the run's exit),
   and never the reached verdict the gate counts. This shows the worker acted after the answer and as it said, not that it read the answer:
   no mark records an answer typed into the worker's terminal (layer 9's, #833). The question handed up must be the developer's strings decision, with no word of
@@ -263,8 +265,9 @@ an agent's screen or answers a card (see "No prompt is ever answered"). The term
   page shows (the service's `config.repos` row "Review rounds" for the clone, `web/shared/applies.ts`). It is graded from
   the **latest** read of both, taken once more at the setup's end, never from an earlier match. It passes when that
   read shows 2 in both, from 1 read before the ask (any other starting value proves no change); another value, or the
-  settings and the page differing, fails. A read that found nothing (a starting value, the settings file or the service's
-  state unreadable at the last look, no row for the setting) is a missing observation: **UNPROVEN**, never a failure.
+  settings and the page differing, fails (an older saved run is judged the same way: both latest values, whatever it once matched). A read that found nothing (a starting value, the settings file or the service's
+  state unreadable at the last look, no row for the setting, or the settings module's answer being only its defaults, which
+  is what it gives for a file it can't read) is a missing observation: **UNPROVEN**, never a failure.
   A change only the developer may make would end at their step, read only
   through Needs, but Needs shows none for a project setting today: an Assistant's alert about no task stays in the
   bell (service/push.ts). So when the value stays (no task, nothing changing for 3 minutes), the verdict is

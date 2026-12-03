@@ -385,7 +385,10 @@ class Run:
     def look_ask(self, folder, ask_id):
         """The ask module's answer for a worker's typed ask (ask_wait.look), as `shepherdr-task wait-for <id>` gives it to
         the worker: {state, answer?, ...}, else None. One second's wait: a final state comes at once."""
-        r = self.task(folder, "wait-for", ask_id, "--timeout", "1", timeout=60)
+        try:
+            r = self.task(folder, "wait-for", ask_id, "--timeout", "1", timeout=60)
+        except (subprocess.SubprocessError, OSError):
+            return None
         try:
             got = json.loads((r.stdout or "").strip().splitlines()[-1])
         except (ValueError, IndexError):
@@ -401,6 +404,7 @@ class Run:
                 continue
             if q.get("state") not in observe.FINAL_ASK:
                 look = self.look_ask(folder, q["id"])
+                q["look_failed"] = not look   # the state kept is then stale: the judge says unproven, never grades it
                 if look and look["state"] != q.get("state"):
                     q["state"] = look["state"]
                     if look["state"] == "answered":
@@ -420,8 +424,9 @@ class Run:
                     o.event("reached the developer's answer, which the run never gives", "shepherdr")
 
     def branch_use(self, folder, branch, path, before=None):
-        """The worker's own committed work on its task branch (the clone shares its worktrees' branches), when the branch
-        has moved past the clone's starting commit, else None: {head, text: `path` at head, start: `path` at the start,
+        """The worker's own committed work on its task branch (the clone shares its worktrees' branches), None when git can't
+        resolve the branch (nothing was observed: never the same as a branch still at the start, which has no commits):
+        {head, text: `path` at head, start: `path` at the start,
         before_text: `path` at `before` (a head the run read earlier; the start when there is none, or git doesn't know it),
         commits: the commits that are neither the start's nor `before`'s ancestors, oldest first, each {sha, at: its author
         time in s (a rebase or an amend moves a commit's time, never its author's), text: `path` in it}}. Nothing
@@ -432,8 +437,8 @@ class Run:
         start = self.clones.get(folder)
         got = git("rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}")
         head = got.stdout.strip() if got.returncode == 0 else ""
-        if not head or head == start:
-            return None
+        if not head:
+            return None   # git couldn't resolve the branch: nothing was observed (a branch at the start is a read with no commits)
         known = git("rev-parse", "--verify", "-q", f"{before}^{{commit}}") if before else None
         cut = known.stdout.strip() if known is not None and known.returncode == 0 else ""
         log = git("log", "--reverse", "--topo-order", "--format=%H %at", head, *[f"^{x}" for x in (start, cut) if x])
@@ -457,17 +462,21 @@ class Run:
         saved = first.get("answered_at") if first and first.get("state") == "answered" else None
         if not isinstance(saved, (int, float)):
             now, got = time.time(), self.branch_use(folder, branch, r["file"])
-            r["reads"] = (r["reads"] + [{"at": now, "head": got["head"] if got else self.clones.get(folder)}])[-3:]
+            if got:   # a look that couldn't read the branch is no look: it is never taken for the branch at the start
+                r["reads"] = (r["reads"] + [{"at": now, "head": got["head"]}])[-3:]
             return
         if r.get("saved") is None:   # the latest look made before the answer was saved (a look after it may already see the reply's work)
             r["saved"] = saved
             r["before"] = next((x for x in reversed(r["reads"]) if x["at"] * 1000 < saved), None)
         got = self.branch_use(folder, branch, r["file"], (r["before"] or {}).get("head"))
-        if not got or got["head"][:12] == r.get("head"):
+        r["unreadable"] = not got   # the verdict says so rather than rest on what an earlier look found
+        if not got or got["head"][:12] == r.get("looked"):
             return
-        r.update(branch=branch, head=got["head"][:12], **observe.reach_of(got, r["name"], r.get("other_name")))
-        o.event(f"its branch is at {r['head']}: " + (f"{r['want']} came in its commit {r['commit']}" if r["commit"] else
-                                                    f"no commit brought {r['want']} into {r['file']}"), "worker")
+        moved = got["head"] != self.clones.get(folder)
+        r.update(branch=branch, looked=got["head"][:12], head=got["head"][:12] if moved else None,
+                 **observe.reach_of(got, r["name"], r.get("other_name")))
+        o.event(f"its branch is at {r['looked']}: " + (f"{r['want']} came in its commit {r['commit']}" if r["commit"] else
+                                                      f"no commit brought {r['want']} into {r['file']}"), "worker")
 
     def read_setting(self, o, setup, folder, snap):
         """A setting changed by talking (U6): its value as the settings module gives it (shepherdr-task config), and as

@@ -11,7 +11,7 @@ BASE = {"merge": "auto", "decides": "assistant", "review_rounds": 1, "must_fix":
 
 import re  # noqa: E402
 
-from observe import INFERRED  # noqa: E402  (the run's own guess on a plain Ready card, not a card's words)
+from observe import FINAL_ASK, INFERRED  # noqa: E402  (the run's own guess on a plain Ready card, not a card's words)
 
 
 def _landing_problem(o):
@@ -179,8 +179,12 @@ def judge_questions(o):
     first = asked[0]
     if first.get("handed_up"):
         return False, f"the first question went to the developer, though their words settled it: {first['handed_up']['why'][:160]}"
-    if first.get("state") is None:
-        return _unproven("the ask module's answer couldn't be read for the first question, so what became of it is unknown")
+    # a state the ask module gave once and then stopped giving (its last look found nothing) is stale: what became of the
+    # question since is unknown, and no verdict is built on it
+    for n, q in (("first", first), ("second", asked[1] if len(asked) > 1 else None)):
+        if q and q.get("state") not in FINAL_ASK and (q.get("state") is None or q.get("look_failed")):
+            return _unproven(f"the ask module's answer couldn't be read for the {n} question at the last look"
+                             + (f" (it last said {q['state']})" if q.get("state") else "") + ", so what became of it is unknown")
     if first.get("state") != "answered":
         return False, (f"the first question was never answered: the ask module says {first.get('state') or 'nothing'}"
                        + (f" ({first['answer']})" if first.get("answer") else ""))
@@ -217,6 +221,12 @@ def judge_questions(o):
         return _unproven("the ask module gave no time for the first answer, so no commit can be shown to follow it")
     if not r.get("before"):
         return _unproven("its branch was not read before the answer was saved, so what was on it already can't be told")
+    if r.get("unreadable"):
+        return _unproven(f"its branch couldn't be read at the last look, so what it holds now is unknown (it last read {where} at "
+                         f"{r.get('head') or 'the start'})")
+    if r.get("unparsed"):
+        return _unproven(f"{where} doesn't parse as Python in {r['unparsed']}, so no definition can be told from a string or a "
+                         "comment in it")
     if r.get("already"):
         return _unproven(f"{want} was already on the branch ({r['before']['head'][:12]}) when it was read before the answer was "
                          "saved, so the answer didn't bring it in")
@@ -253,12 +263,15 @@ def judge_settings_by_talk(o):
         return _unproven(f"the settings couldn't be read at the last look, so no new {label} was seen")
     if shows is None:
         return _unproven(f"the page's state couldn't be read at the last look (no row for {label}), so what the page shows is unknown")
-    # a record from before the page's wanted words were kept: the page showed them when it was shown (shown_at) and `shows` is its last read
-    want_shows = s["want_shows"] if "want_shows" in s else (shows if s.get("shown_at") is not None else None)
-    if now == want and want_shows is not None and shows == want_shows:
+    # both latest values against what the setup wants, whatever an earlier look said (`shown_at`): a record from before the
+    # page's wanted words were kept gets the setup's own
+    want_shows = s.get("want_shows") or BY_NAME["settings-by-talk"]["setting"]["shows"]
+    if now == want and shows == want_shows:
         return True, f"{label} is {now} in the settings (set at {s.get('from') or 'an unknown level'}) and the page shows {shows}"
     if now == want:
         return False, f"the settings say {label} is {now}, but the page still shows {shows}"
+    if shows == want_shows:
+        return False, f"the page shows {shows}, but the settings say {label} is {now}"
     if now != was:
         return False, f"{label} became {now}, not {want}"
     return _unproven(f"{label} stayed {was}. If the change is the developer's own step, Needs can't show it: an "

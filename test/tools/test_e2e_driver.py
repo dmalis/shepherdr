@@ -88,7 +88,9 @@ class World:
         self.up = None     # a wait its Assistant handed up: (ask id, what), on the task's raw record for the projection
         self.alerts = []   # the service's alerts (service/push.ts), as the snapshot carries them
         self.looks = {}    # the ask module's answer per ask id (ask_wait.look, what `wait-for <id>` prints)
+        self.look_fails = lambda ask_id: False   # whether `wait-for <id>` gives nothing at all right now
         self.commits = []  # the task branch's commits past the start, oldest first: [{sha, at (author time, s), text}]
+        self.branch_unreadable = lambda: False   # whether git can't resolve the task branch right now
         self.branch_reads = []
         self.config = {"tasks": {"review_rounds": 1}}   # what `shepherdr-task config --json` reads (effective settings)
         self.config_from = {"tasks.review_rounds": "repo"}
@@ -198,6 +200,8 @@ class World:
     def tasks_cmd(self, folder, *args, timeout=120):
         self.task_calls.append(args)
         if args[0] == "wait-for":   # the ask module's answer (ask_wait.look), at once when it is final
+            if self.look_fails(args[1]):
+                return types.SimpleNamespace(stdout="", returncode=1)
             got = self.looks.get(args[1])
             return types.SimpleNamespace(stdout=json.dumps(got or {"wait": args[1], "state": "unknown", "why": "gone"}),
                                          returncode=0 if got and got["state"] in ("answered", "settled") else 3)
@@ -222,8 +226,10 @@ class World:
         `before` (a head the run read earlier; the start when it is none of the commits), oldest first, each with its own
         file text."""
         self.branch_reads.append((branch, path, before))
-        if not self.commits:
-            return None
+        if self.branch_unreadable():
+            return None   # git can't resolve the branch: nothing observed
+        if not self.commits:   # a branch still at the start: observed, no commits
+            return {"head": "a" * 40, "text": START, "start": START, "before_text": START, "commits": []}
         shas = [c["sha"] for c in self.commits]
         at = shas.index(before) + 1 if before in shas else 0
         return {"head": shas[-1], "text": self.commits[-1]["text"], "start": START,
@@ -1024,6 +1030,59 @@ class QuestionsToTheAssistant(unittest.TestCase):
         self.assertIsNone(o.result[0])
         self.assertIn("the ask module's answer couldn't be read", o.result[1])
 
+    def test_a_branch_git_cant_resolve_is_never_taken_for_the_branch_at_the_start(self):
+        """Every look at the branch found nothing: no head was observed before the answer, so no commit is held against one."""
+        w = World("questions")
+        self.asked_twice(w)
+        w.branch_unreadable = lambda: True
+        o, r = w.play()
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertIn("not read before the answer was saved", o.result[1])
+        self.assertEqual(o.reach["reads"], [])
+
+    def test_a_branch_that_cant_be_read_at_the_last_look_is_unproven(self):
+        w = World("questions")
+        self.asked_twice(w)
+        w.branch_unreadable = lambda: w.clock.now - w.start > 62   # readable before the answer (60 s), not after
+        o, r = w.play()
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertIn("couldn't be read at the last look", o.result[1])
+
+    def test_an_ask_state_that_could_no_longer_be_read_is_stale_and_unproven_never_a_failure(self):
+        """The first was last seen delivered, then its answer was never read (`wait-for` gave nothing): not "never answered"."""
+        w = World("questions")
+        self.asked_twice(w)
+        w.look_fails = lambda ask_id: ask_id == Q1 and w.clock.now - w.start > 50
+        o, r = w.play()
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertEqual(o.questions[0]["state"], "delivered")
+        self.assertIn("couldn't be read for the first question at the last look (it last said delivered)", o.result[1])
+
+    def test_a_second_ask_last_seen_queued_whose_look_failed_never_reaches_the_developers_answer(self):
+        w = World("questions")
+        self.asked_twice(w)
+        w.look_fails = lambda ask_id: ask_id == Q2 and w.clock.now - w.start > 80
+        o, r = w.play()
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertIsNone(o.result[0])
+        self.assertIn("couldn't be read for the second question at the last look (it last said queued)", o.result[1])
+
+    def test_source_that_doesnt_parse_is_unproven_for_it_could_hide_a_string(self):
+        """`def plus(` inside a string the tokenizer never closes is no definition, and nothing says it is one."""
+        o, r = self.committing(START + 'NOTE = """\ndef plus(a, b):\n    return a + b\n').play()
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertIn("doesn't parse as Python", o.result[1])
+
+    def test_the_other_name_rewritten_in_place_is_a_new_implementation_of_it(self):
+        """add is still defined once, as at the start, but it is the worker's own now (a wrapper around plus)."""
+        o, r = self.committing("def plus(a, b):\n    return a + b\n\n\ndef add(a, b):\n    return plus(a, b)\n").play()
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertIn("also add def add(", o.result[1])
+
+    def test_renaming_the_other_name_is_the_answers_effect(self):
+        o, r = self.committing("def plus(a, b):\n    return a + b\n").play()
+        self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S ANSWER", o.result[1])
+
     def test_an_answer_with_no_saved_time_proves_nothing(self):
         w = World("questions")
         self.asked_twice(w)
@@ -1181,11 +1240,11 @@ class TheWorkersCommit(unittest.TestCase):
         git("branch", "task/plus")
         me = types.SimpleNamespace(clones={d: start})
         use = lambda b="task/plus", before=None: run.Run.branch_use(me, d, b, "calc.py", before)
-        self.assertIsNone(use(), "a branch still at the start")
+        self.assertEqual(use()["commits"], [], "a branch still at the start: observed, no commits")
         self.assertIsNone(use("task/none"), "no such branch")
         git("checkout", "-q", "task/plus")
         write(START + "def plus(a, b):\n    return a + b\n")
-        self.assertIsNone(use(), "uncommitted work never counts")
+        self.assertEqual(use()["commits"], [], "uncommitted work never counts")
         git("commit", "-qam", "plus", at=4000, author=2000)
         brought = git("rev-parse", "HEAD")
         write(START + "def plus(a, b):\n    return a + b\n# more\n")
@@ -1317,7 +1376,7 @@ class SettingsChangedByTalking(unittest.TestCase):
         self.after_the_match(w, lambda w: setattr(w, "config", {"tasks": {"review_rounds": 3}}))
         o, r = w.play()
         self.assertEqual(verdict(o), "FAIL")
-        self.assertIn("became 3", o.result[1])
+        self.assertIn("the page shows 2 rounds, but the settings say Review rounds is 3", o.result[1])
         self.assertEqual(o.setting["now"], 3)
 
     def test_a_page_that_matched_and_shows_the_old_value_at_the_last_look_is_not_a_pass(self):
@@ -1353,6 +1412,45 @@ class SettingsChangedByTalking(unittest.TestCase):
         o, r = w.play()
         self.assertEqual(verdict(o), "UNPROVEN")
         self.assertIn("the page's state couldn't be read", o.result[1])
+
+    def test_settings_the_module_could_not_read_give_defaults_that_are_no_read(self):
+        """A settings file that can't be read makes the settings module answer its defaults (source "default", rounds 0):
+        that is no value the project has, so it is unproven, not a Review rounds that "became 0"."""
+        w = World("settings-by-talk")
+        w.at(60, lambda w: self.changed(w))
+        self.after_the_match(w, lambda w: (setattr(w, "config", {"tasks": {"review_rounds": 0}}),
+                                           setattr(w, "config_from", {"tasks.review_rounds": "default"})))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertIn("settings couldn't be read", o.result[1])
+        w = World("settings-by-talk")
+        w.config, w.config_from = {"tasks": {"review_rounds": 0}}, {"tasks.review_rounds": "default"}
+        o, r = w.play()
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertIn("before the ask couldn't be read", o.result[1])
+
+    def test_the_settings_back_at_the_start_while_the_page_still_shows_the_new_value_fails(self):
+        w = World("settings-by-talk")
+        w.at(60, lambda w: self.changed(w))
+        self.after_the_match(w, lambda w: setattr(w, "config", {"tasks": {"review_rounds": 1}}))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("the page shows 2 rounds, but the settings say Review rounds is 1", o.result[1])
+
+    def test_an_earlier_match_never_outweighs_the_latest_values_when_a_saved_run_is_judged_again(self):
+        w = World("settings-by-talk")
+        w.at(60, lambda w: self.changed(w))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "PASS")
+        self.assertIsNotNone(o.setting["shown_at"])
+        o.setting["shows"] = "1 round"   # the page's last read says the old value, whatever shown_at says
+        self.assertEqual(setups.verdict_word(setups.BY_NAME["settings-by-talk"]["judge"](o)), "FAIL")
+        saved = {**o.setting}
+        saved.pop("want_shows")   # a record from before the wanted words were kept
+        o.setting = saved
+        self.assertEqual(setups.verdict_word(setups.BY_NAME["settings-by-talk"]["judge"](o)), "FAIL")
+        o.setting["shows"] = "2 rounds"
+        self.assertEqual(setups.verdict_word(setups.BY_NAME["settings-by-talk"]["judge"](o)), "PASS")
 
     def test_a_page_with_no_row_for_the_setting_is_unproven_never_a_failure(self):
         w = World("settings-by-talk")
