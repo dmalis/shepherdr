@@ -14,6 +14,7 @@ from .base import Fail, now, own_core_check, run, STORE
 from .launch import caller_labels
 from .output import minutes, say, view
 from .store import Busy, open_store, queue_progress, TaskState
+from . import kept_writes
 from .kept_writes import Missed, turn_wait
 
 
@@ -146,10 +147,15 @@ def cmd_alert(args):
         raise Fail("Run it from an agent's own terminal (there's no HC_TERMINAL_ID here).")
     labels = caller_labels()
     ref = None
-    alert_id = secrets.token_hex(4)
+    # layer 5: a kept alert runs again with its id (kept_writes), so it is one alert, never two
+    alert_id = getattr(args, "alert_id", None) or secrets.token_hex(4)
     handed, fresh, named, kept, lead, covered = [], [], [], [], None, []
     if refs:
-        handed, fresh, named, kept, lead, covered = hand_up_mark(args, refs, alert_id, title, body, choices)
+        try:
+            handed, fresh, named, kept, lead, covered = hand_up_mark(args, refs, alert_id, title, body, choices)
+        except Missed as e:
+            e.pins.setdefault("alert_id", alert_id)
+            raise
         ref = named[0]
         if handed and not fresh:
             _record_hand_up(lead, title, body, choices, labels, covered)
@@ -181,9 +187,15 @@ def cmd_alert(args):
     if need_rows.on():
         # layer 7 (docs/specs/layers/7-alerts-then-the-outbox.md): a durable row, its words whole, beside every other
         # alert; never a label two writers share. The switch moves the writer: no label is written beside it.
-        row = need_rows.raise_need({"source": "alert", "why": title, "body": body if refs else alert["body"],
-                                    "terminal": me, "role": labels.get("shepherdr.role"),
-                                    **{k: alert[k] for k in ("task", "about", "tasks", "waits") if k in alert}})
+        try:
+            # a kept alert's row is keyed by its id (kept_writes): raised again after its save, it is the same row
+            row = need_rows.raise_need({"source": "alert", "why": title, "body": body if refs else alert["body"],
+                                        "terminal": me, "role": labels.get("shepherdr.role"),
+                                        **({"id": f"alert:{alert_id}"} if getattr(args, "alert_id", None) else {}),
+                                        **{k: alert[k] for k in ("task", "about", "tasks", "waits") if k in alert}})
+        except Missed as e:
+            e.pins.setdefault("alert_id", alert_id)
+            raise
         alert = {**alert, "id": row["id"], "at": row["at"]}
     else:
         r = run(["hc", "label", me, f"{ALERT}={json.dumps(alert, ensure_ascii=False, separators=(',', ':'))}"])
@@ -360,11 +372,30 @@ def hand_up_mark(args, refs, alert_id, title, body, choices):
                 h["up"]["tasks"], s.dirty = {r: f for r, f in {**had, **where}.items() if r in had or r not in missed}, True
     except Busy:
         missed = list(where)
-    if missed and handed:
+    # layer 5: an agent's is kept (kept_writes.run) with the waits it saw pinned, so done again it is the same question
+    # on the same waits, never a wait that replaced one meanwhile; those handed up already are asked again (a retry)
+    pins = {} if wait else {"wait": sorted(w["id"] for w in seen)}
+    if missed and handed and not kept_writes.keeping():
         print(f"{', '.join(missed)}: its task list was busy, so this question doesn't hold it. Hand it up again for it.", file=sys.stderr)
     elif missed:
-        raise Missed(BUSY)   # layer 5: an agent's is kept (kept_writes.run): asked again, it is the same question
+        raise Missed(BUSY, pins=pins)
     return handed, fresh, list(where), kept, lead, covered
+
+
+def _questions(args, refs):
+    """The question each of refs holds now (its hand-up's lead, else its open wait), read without a lock."""
+    from . import hand_up
+    qs = set()
+    for r in refs:
+        try:
+            with open_store(argparse.Namespace(folder=args.folder, id=r), write=False) as s:
+                t = s.find(r)
+        except Fail:
+            continue
+        q = ((hand_up.up_of(t, None, settled=True) or {}).get("lead")) or (t.get("wait") or {}).get("id")
+        if q:
+            qs.add(q)
+    return qs
 
 
 def hand_up_settle(args, refs):
@@ -402,8 +433,10 @@ def hand_up_settle(args, refs):
                         if hand_up.settle([x for x in o.data["tasks"] if o.ref(x) == r], wait=q):
                             done, asked[q], o.dirty = done + [r], asked[q] + [r], True
     except Busy:
-        # dmalis/shepherdr#599: only this task's change is refused; the ones before it are saved
-        raise Missed(f"Not saved: busy, try again. {at}'s task list is busy right now, so {at} wasn't taken back"
+        # dmalis/shepherdr#599: only this task's change is refused; the ones before it are saved. Layer 5: an agent's is
+        # kept, its questions pinned as they are now, so done again it takes back these, never one asked meanwhile
+        pins = {} if wait else {"wait": sorted(_questions(args, refs))}
+        raise Missed(pins=pins, words=f"Not saved: busy, try again. {at}'s task list is busy right now, so {at} wasn't taken back"
                    + (f"; {', '.join(done)} {'was' if len(done) == 1 else 'were'} taken back already" if done else "")
                    + ". Try again in a moment.")
     say(args, {"settled": done, "questions": asked}, f"Taken back: {', '.join(done)}." if done else

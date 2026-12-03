@@ -6,9 +6,11 @@ list's lock up to TURN_WAIT (turn_wait(); durable.Lock backs off with jitter), w
 busy then, the command raises Missed where it used to refuse ("Not saved: busy, try again"): nothing of it is saved,
 and the same command again is what those words asked for. run() keeps it instead, and says "kept":
 
-- keep(): the command's name and arguments, and the caller's terminal variables, on disk (STORE/.kept/<id>.json,
-  private, synced) before the caller hears it was kept; then start() runs `shepherdr-task _kept <id>` in its own
-  session, which outlives the caller.
+- keep(): the command's name and arguments (its folder resolved), the caller's terminal variables, folder and labels,
+  on disk (STORE/.kept/<id>.json, private, its folders confirmed) before the caller hears it was kept; then start()
+  runs `shepherdr-task _kept <id>` in its own session, which outlives the caller, with those variables and folder (the
+  tick's restart too). A replay whose terminal says other labels now (or can't say) is refused, never run as another
+  caller (the person, for one).
 - replay(): claims the record (a rename to <id>.<pid>.taking: one process at a time), runs the same command with the
   long wait (REPLAY_WAIT, again until REPLAY_FOR) until it lands or is refused for a reason of its own, then lets the
   record go, each outcome in the log (logs.py). A refusal stays on disk as <id>.refused.json, with its words.
@@ -50,6 +52,7 @@ ENV = ("HC_", "SHEPHERDR_", "HERDR_")                    # the caller's variable
 ENV_SECRET = ("TOKEN", "SECRET", "PASSWORD", "KEY")     # ... never one that may hold a secret
 
 _turn = [None]   # the wait of the command running now through run() or replay()
+_keeps = [False]  # the command running now is kept past its turn (an agent's, or a replay)
 LANDED, REFUSED, LEFT = "landed", "refused", "left"   # replay()'s outcomes (LEFT: still busy, for the next tick)
 
 
@@ -68,6 +71,11 @@ def turn_wait():
     return _turn[0] or SHORT_WAIT
 
 
+def keeping():
+    """Whether the command running now is kept past its turn rather than refused (a partly done write raises Missed)."""
+    return _keeps[0]
+
+
 def agent_terminal():
     return bool(os.environ.get("HC_TERMINAL_ID"))
 
@@ -80,7 +88,7 @@ def command(name):
 def run(name, args):
     """The command `name` as an agent runs it: its turn waited, and kept past it (the person's: refused, as before)."""
     agent = agent_terminal()
-    with _turned(TURN_WAIT if agent else APP_WAIT):
+    with _turned(TURN_WAIT if agent else APP_WAIT, agent):
         try:
             return command(name)(args)
         except Missed as e:
@@ -88,21 +96,24 @@ def run(name, args):
                 raise
             missed = e
     from .output import say
-    rid = keep(name, args, missed.pins)
-    words = missed.kept or ("Kept: the task list was busy for over a minute, so this is kept on disk and done as soon as "
+    try:
+        rid = keep(name, args, missed.pins)
+    except OSError as e:
+        raise Fail(f"{missed} It couldn't be kept on disk either ({e.strerror or e}).") from None
+    words = missed.kept or ("Kept: what it writes was busy for over a minute, so this is kept on disk and done as soon as "
                             "it frees, on its own and only once. Nothing to rerun.")
     say(args, {"queued": True, "kept": rid, **missed.view}, words)
     return 0
 
 
 @contextlib.contextmanager
-def _turned(wait):
-    before = _turn[0]
-    _turn[0] = wait
+def _turned(wait, keeps):
+    before = _turn[0], _keeps[0]
+    _turn[0], _keeps[0] = wait, keeps
     try:
         yield
     finally:
-        _turn[0] = before
+        _turn[0], _keeps[0] = before
 
 
 def kept_dir():
@@ -122,27 +133,45 @@ def _plain(v):
         return False
 
 
+def _labels():
+    """The caller's terminal's labels now (asks.caller: refused when herdr-core can't say)."""
+    from .asks import caller
+    return caller()
+
+
 def keep(name, args, pins=None):
-    """The command on disk, synced, then started in its own process -> its record's id."""
+    """The command on disk, its folders confirmed (OSError when they can't be), then started in its own process ->
+    its record's id."""
     rid = secrets.token_hex(8)
     env = {k: v for k, v in os.environ.items() if k.startswith(ENV) and not any(s in k.upper() for s in ENV_SECRET)}
-    rec = {"id": rid, "cmd": name, "args": {k: v for k, v in {**vars(args), **(pins or {})}.items() if _plain(v)},
-           "env": env, "cwd": os.getcwd(), "at": int(time.time() * 1000)}
-    os.makedirs(kept_dir(), exist_ok=True)
+    cwd = os.getcwd()
+    given = {k: v for k, v in {**vars(args), **(pins or {})}.items() if _plain(v)}
+    if "folder" in given and not given["folder"]:
+        given["folder"] = cwd   # the project it was run in, whatever folder its replay starts in
+    rec = {"id": rid, "cmd": name, "args": given, "env": env, "cwd": cwd, "labels": _labels(),
+           "at": int(time.time() * 1000)}
+    d = kept_dir()
+    made = not os.path.isdir(d)
+    os.makedirs(d, exist_ok=True)
     durable.write(_record(rid), json.dumps(rec), sync=True, private=True)
-    start(rid, env)
+    durable.confirm_dir(d)
+    if made:
+        durable.confirm_dir(os.path.dirname(d))   # the new .kept folder's own entry
+    start(rid, env, cwd)
     return rid
 
 
-def start(rid, env=None):
-    """`shepherdr-task _kept <rid>` in its own session (it outlives the caller); what it did goes to the log."""
+def start(rid, env=None, cwd=None):
+    """`shepherdr-task _kept <rid>` in its own session (it outlives the caller), with the caller's variables and folder;
+    what it did goes to the log."""
     from . import logs
     from .base import ENTRY
-    run_env = {k: v for k, v in os.environ.items() if not k.startswith("HC_TERMINAL")}
+    run_env = {k: v for k, v in os.environ.items() if not k.startswith(("HC_TERMINAL", "SHEPHERDR_GUARD"))}
     run_env.update(env or {})
     try:
         subprocess.Popen([sys.executable, ENTRY, "_kept", rid], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True, env=run_env)
+                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True, env=run_env,
+                         cwd=cwd if cwd and os.path.isdir(cwd) else None)
     except OSError as e:   # the record stays: the next tick starts it
         logs.warn("a kept write waits for the next tick", cause=e, kept=rid)
 
@@ -198,8 +227,15 @@ def replay(rid):
     except (OSError, ValueError, KeyError, TypeError) as e:
         _refused(rid, path, {}, f"its record can't be read ({e})")
         return REFUSED
+    try:
+        same = _labels() == (rec.get("labels") or {})
+    except Fail:
+        same = False
+    if not same:
+        _refused(rid, path, rec, "its caller's terminal is gone or says other labels now, so it isn't done as another")
+        return REFUSED
     until = time.monotonic() + REPLAY_FOR
-    with _turned(REPLAY_WAIT):
+    with _turned(REPLAY_WAIT, True):
         while True:
             try:
                 fn(args)
@@ -250,8 +286,18 @@ def sweep_pass(report, folder=None):
         else:
             rid = None
         if rid:
-            start(rid)
+            rec = _read(rid, p)
+            start(rid, rec.get("env"), rec.get("cwd"))
             report.setdefault("kept_writes", []).append(rid)
+
+
+def _read(rid, p):
+    try:
+        with open(p) as f:
+            rec = json.load(f)
+        return rec if isinstance(rec, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def _started_long_ago(p):

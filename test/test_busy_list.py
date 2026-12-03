@@ -72,10 +72,15 @@ class Busy(unittest.TestCase):
     def setUp(self):
         test_answer_first.AnAnswerReachesTheWorkerFirst.setUp(self)
         from shepherdr_task import kept_writes
-        self.kept_writes, self.started = kept_writes, []
+        self.kept_writes, self.started, self.started_with = kept_writes, [], []
+
+        def start(rid, env=None, cwd=None):
+            self.started.append(rid)
+            self.started_with.append((env, cwd))
+
         for p in (mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t1"}),
                   # the kept write's own process, started detached: here it is only recorded, and run by the test
-                  mock.patch.object(kept_writes, "start", lambda rid, env=None: self.started.append(rid))):
+                  mock.patch.object(kept_writes, "start", start)):
             p.start()
             self.addCleanup(p.stop)
 
@@ -233,6 +238,86 @@ class Busy(unittest.TestCase):
             self.assertEqual(self.task(self.ref)["ask"]["id"], said["wait"])
             self.kept_writes.sweep_pass({})
         self.assertEqual(self.started, [rid, rid], "nothing left to start")
+
+    def test_the_ticks_restart_runs_it_as_its_caller_in_its_folder(self):
+        """The review's first blocker: the tick's restart ran the record without the caller's terminal or folder."""
+        self.no_wait()
+        self.worker()
+        with FakeClock(self.hold_list()):
+            self.ask()
+        with mock.patch.object(self.kept_writes, "SWEEP_AFTER", 0):
+            self.kept_writes.sweep_pass({})
+        env, cwd = self.started_with[-1]
+        self.assertEqual(((env or {}).get("HC_TERMINAL_ID"), cwd), ("t1", os.getcwd()))
+        with open(os.path.join(self.kept_writes.kept_dir(), f"{self.started[0]}.json")) as f:
+            self.assertEqual(json.load(f)["args"]["folder"], self.folder)
+
+    def test_a_replay_whose_terminal_says_other_labels_is_refused_never_run_as_another(self):
+        """An answer kept by the Assistant, done where its terminal can't be read (the person's labels, none): never
+        taken for the person's, refused with words and kept on disk."""
+        held = self.hold_list()
+        with FakeClock(held):
+            self.answer("Fix 1 and 2.")
+        [rid] = self.started
+        fcntl.flock(held, fcntl.LOCK_UN)
+        self.me = {}
+        self.assertEqual(self.kept_writes.replay(rid), self.kept_writes.REFUSED)
+        self.turn_ends()
+        self.assertEqual(self.w.got, [], "nothing was answered")
+        self.assertEqual(self.records(), [f"{rid}.refused.json"])
+
+    def test_a_keep_whose_folder_cant_be_confirmed_is_refused_never_said_kept(self):
+        """The review's fifth blocker: a folder sync that failed still said "queued"."""
+        self.no_wait()
+        self.worker()
+        with FakeClock(self.hold_list()), \
+                mock.patch.object(self.kept_writes.durable, "confirm_dir", side_effect=OSError(5, "Input/output error")), \
+                self.assertRaises(self.Fail) as e:
+            self.ask()
+        self.assertIn("couldn't be kept on disk", str(e.exception))
+        self.assertEqual(self.started, [])
+
+    def test_a_kept_alert_done_again_after_its_save_is_one_row(self):
+        """The review's fourth blocker: with Alerts as rows on, a kept alert done twice (a crash before its record was
+        let go) raised two rows."""
+        from shepherdr_task import need_rows
+        self.worker()
+        lock = os.path.join(self.store_mod.STORE, ".need-rows.lock")
+        os.makedirs(self.store_mod.STORE, exist_ok=True)
+        held = open(lock, "a")
+        self.addCleanup(held.close)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        with mock.patch.object(need_rows, "on", lambda: True), mock.patch.object(need_rows, "STORE", self.store_mod.STORE):
+            with FakeClock(held):
+                said = self.say(lambda a: self.kept_writes.run("alert", a), title="Deploy is down", body="since 12:40",
+                                task=None, wait=None, choice=None, settled=False, clear=None, ask=None, setting=None)
+            self.assertIn("Kept", said)
+            [rid] = self.started
+            fcntl.flock(held, fcntl.LOCK_UN)
+            record = self.record_text(rid)
+            self.kept_writes.replay(rid)
+            self.put_back(rid, record)
+            self.kept_writes.replay(rid)
+            rows = [r for r in need_rows.open_needs() if r.get("source") == "alert"]
+        self.assertEqual(len(rows), 1, rows)
+
+    def test_a_kept_hand_up_stays_on_the_wait_it_saw(self):
+        """The review's second blocker: alert --task kept with no --wait, its task's wait replaced meanwhile, was handed
+        up on the new wait. It is pinned to the wait it saw: the new one is left alone (late)."""
+        self.me = {"shepherdr.role": "coordinator", "shepherdr.space": "sp1"}
+        held = self.hold_list()
+        with FakeClock(held), mock.patch.object(self.commands, "_hand_up_refused", lambda lead: None):
+            said = self.say(lambda a: self.kept_writes.run("alert", a), title="Pick one", body=None, task=[self.ref],
+                            wait=None, choice=None, settled=False, clear=None, ask=None, setting=None)
+        self.assertIn("Kept", said)
+        [rid] = self.started
+        with open(os.path.join(self.kept_writes.kept_dir(), f"{rid}.json")) as f:
+            self.assertEqual(json.load(f)["args"]["wait"], [WAIT])
+        fcntl.flock(held, fcntl.LOCK_UN)
+        self.open_review_wait("c" * 16)   # its wait replaced meanwhile
+        with mock.patch.object(self.commands, "_hand_up_refused", lambda lead: None):
+            self.kept_writes.replay(rid)
+        self.assertNotIn("up", self.task(self.ref)["wait"], "never handed up on a wait it didn't see")
 
     def test_a_kept_write_its_process_is_doing_now_is_left_to_it(self):
         self.no_wait()
