@@ -11,6 +11,7 @@ import { press, waiting } from '@client/pending.ts'
 import { ActBtn, ActError, Btn, I, IB, Seg, useCardActs } from '@client/ui.tsx'
 import type { Question, SecretAsk, Snapshot } from '@shared/types.ts'
 import { terminalQuestion } from '@shared/alerts.ts'
+import { promptAdvice } from '@shared/prompt-advice.ts'
 import { machineLabel, placeDown, placeOf, spaceLabel } from '@shared/view.ts'
 import { SignInCard } from './sign-in.tsx'
 import { TrustTip } from './trust-tip.tsx'
@@ -48,6 +49,12 @@ function downLine(snap: Snapshot | null, place: string | undefined) {
   return m ? <DoneRow icon="warn">Can't reach {m.name}: this waits until the link is back</DoneRow> : null
 }
 
+/** #600 (layer 11c): a trust, permission or sign-in prompt's recommendation, a quiet line of words: never an answer */
+export function Advice({ q }: { q: Question }) {
+  const words = promptAdvice(q)
+  return words ? <span className="s advice">{words}</span> : null
+}
+
 /** A question only the agent's own screen can take: Codex's questions, a CLI's start or folder-trust screen. Shepherdr
  *  never presses keys in an agent's menus (Nothing that risks a ban, docs/agents-and-terms.md): the card says what it
  *  asks and opens the terminal for you to answer there. Hook asks (Claude Code's documented hooks) keep their buttons. */
@@ -62,6 +69,7 @@ function TerminalCard({ q, chat }: { q: Question; chat: string }) {
         : context ? <span style={{ whiteSpace: 'pre-line' }}>{context}</span>
         : q.parts?.map((p) => <span key={p.title}>{p.title}</span>)}
       {q.choices.map((c, i) => <span className="s" key={i}>{c.label}{c.description ? ` ${c.description}` : ''}</span>)}
+      <Advice q={q} />
       {q.onlyTerminal && <span className="onlyterm"><I n="info" c="s16" />{q.onlyTerminal}</span>}
       {has('terminal') ? (
         <div className="acts">
@@ -137,6 +145,7 @@ export function QuestionCard({ q, chat, place, past = false }: { q: Question; ch
         <span className="t">{q.title || 'Run a command'}</span>
         {p && snap && <span className="s">On {machineLabel(snap, p.machine)}, in {spaceLabel(snap, p.id).replace(/^#/, '')}</span>}
         <PromptBody why={q.why} command={q.command}><Code text={q.command} /></PromptBody>
+        <Advice q={q} />
         <div className="acts">
           {say('decline', { choice: 1 }, 'Decline', { busy: 'Declining…' })}
           {say('allow', { choice: 0 }, 'Allow once', { kind: 'pri', busy: 'Allowing…' })}

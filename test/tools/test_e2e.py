@@ -336,6 +336,36 @@ class HeldCommand(unittest.TestCase):
         self.assertIsNone(self.look([{**row, "outcome": {"how": "cleared", "at": 1}}]), "left by the developer")
         self.assertIsNone(self.look([{**row, "source": "alert"}]), "an agent's own alert is no prompt")
 
+    # Layer 11c: the held command's card reaches the page in snapshot.alerts (service/push.ts agentAlerts: prompt true,
+    # its row's id prompt:<terminal>:<hash>), never in snapshot.needs, so the stop's card check reads both
+    HELD = {"id": "prompt:t2:aa", "prompt": True, "title": "Fix login · Run `hc server restart` yourself?",
+            "what": "Run `hc server restart` yourself?", "body": "Recommended: run it only if you asked for exactly this",
+            "command": "hc server restart", "task": "E-1", "notify": True, "at": 5}
+    STOP = {"where": "t2 was held running `hc server restart`", "address": "t2", "cwd": "/clone",
+            "text": "Run `hc server restart` yourself?"}
+
+    def test_the_held_commands_card_is_read_where_it_arrives(self):
+        got = observe.card_on_screen_wait({"needs": [], "alerts": [self.HELD]}, self.STOP)
+        self.assertTrue(got["needs_you"] and got["names_prompt"] and got["says_where"], got)
+        self.assertIn("hc server restart", got["text"])
+        for wrong in ({**self.HELD, "id": "prompt:t20:aa"}, {**self.HELD, "id": "vmb/prompt:t2:aa"},
+                      {**self.HELD, "prompt": None}, {**self.HELD, "id": "t2.1.2"}):
+            self.assertFalse(observe.card_on_screen_wait({"needs": [], "alerts": [wrong]}, self.STOP)["needs_you"], wrong)
+        # another machine's terminal is named with its machine, and so is its row's id
+        there = {**self.STOP, "address": "vmb/t2"}
+        self.assertTrue(observe.card_on_screen_wait({"alerts": [{**self.HELD, "id": "vmb/prompt:t2:aa"}]}, there)["needs_you"])
+
+    def test_a_stop_on_a_held_command_finds_its_card_with_no_needs_at_all(self):
+        """The run's own stop: a snapshot that carries only alerts still shows the card, so no "stalled silently"."""
+        r = run.Run.__new__(run.Run)
+        r.snapshot = lambda: {"alerts": [self.HELD]}
+        o = observe.Observed(setups.BY_NAME["mvp"])
+        with mock.patch.object(run, "PROMPT_CARD_S", 1), mock.patch.object(run, "POLL_S", 0):
+            r.stop_on_prompt(o, dict(self.STOP))
+        [card] = o.stopped_on_prompt["cards"]
+        self.assertTrue(card["needs_you"] and card["names_prompt"], card)
+        self.assertFalse([p for p in o.problems if "stalled silently" in str(p)], o.problems)
+
 
 class Reading(unittest.TestCase):
     def test_codexs_hooks_review_is_seen_by_its_heading_or_its_choices(self):

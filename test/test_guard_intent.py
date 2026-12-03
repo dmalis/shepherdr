@@ -234,12 +234,13 @@ class CallerOf(unittest.TestCase):
                 self.assertEqual(g.caller_of({}, procs=procs), want)
 
 
-def _guard(words, env, look=None, storage=None, caller=None, who=""):
-    """`shepherdr-task _guard <words…>` in-process: (exit code, stderr). who: 5b's caller() for the row."""
+def _guard(words, env, look=None, storage=None, caller=None, who="", folder=None):
+    """`shepherdr-task _guard <words…>` in-process: (exit code, stderr). who: 5b's caller() for the row; folder: the
+    agent's own (its cwd, by default)."""
     err = io.StringIO()
     with mock.patch("sys.stderr", err):
         code = g.cmd_guard(words, env=dict(env, HOME=os.environ["HOME"]), look=look, storage=storage, caller=caller,
-                           who=who)
+                           who=who, **({"folder": folder} if folder else {}))
     return code, err.getvalue()
 
 
@@ -285,6 +286,34 @@ class HeldAsk(unittest.TestCase):
                                 who="worker:SD-9")[0], 77)
         got = {r["terminal"]: (r.get("space"), r.get("task"), r.get("role")) for r in self.rows()}
         self.assertEqual(got, {"t-asst": ("sp1", None, "coordinator"), "t-w": (None, "SD-9", None)})
+
+    def test_the_row_keeps_the_session_and_folder_it_was_run_in(self):
+        """Layer 11c: Copy command runs it where the agent meant it, never in the session the developer's own terminal
+        happens to name: the row keeps the caller's session (none: hc's `default`) and its folder."""
+        env = dict(self.env, HC_SESSION="shepherdr-insiders")
+        self.assertEqual(_guard(["hc", "server", "restart"], env, storage=self.storage, folder="/w/shop")[0], 77)
+        self.assertEqual(_guard(["shepherdr", "update"], {k: v for k, v in self.env.items() if k != "HC_SESSION"},
+                                storage=self.storage, folder="/w/blog")[0], 77)
+        got = {r["command"]: (r.get("session"), r.get("folder"), r.get("cut")) for r in self.rows()}
+        self.assertEqual(got, {"hc server restart": ("shepherdr-insiders", "/w/shop", None), "shepherdr update": ("default", "/w/blog", None)})
+
+    def test_the_same_command_held_in_another_session_or_folder_is_another_question(self):
+        """Review round 1 of 11c: a row's id names its session and folder too, so a second hold elsewhere never
+        overwrites the first (each Copy command runs where its own was held); a retry in the same place counts once more."""
+        for session, folder in (("shepherdr", "/w/a"), ("default", "/w/b"), ("shepherdr", "/w/b"), ("shepherdr", "/w/a")):
+            self.assertEqual(_guard(["hc", "server", "restart"], dict(self.env, HC_SESSION=session), storage=self.storage,
+                                    folder=folder)[0], 77)
+        got = sorted((r["session"], r["folder"], r["count"]) for r in self.rows())
+        self.assertEqual(got, [("default", "/w/b", 1), ("shepherdr", "/w/a", 2), ("shepherdr", "/w/b", 1)])
+
+    def test_a_command_too_long_to_keep_says_it_was_cut(self):
+        """Layer 11c: the row keeps the command whole up to its bound; past it, what is kept says it was cut, so nothing
+        offers a part of it to run."""
+        long = "hc server restart " + "x" * (g.HELD_COMMAND_MAX + 50)
+        self.assertEqual(_guard(["sh", "-c", long], self.env, storage=self.storage, folder="/w")[0], 77)
+        [row] = self.rows()
+        self.assertEqual((len(row["command"]), row.get("cut")), (g.HELD_COMMAND_MAX, True))
+        self.assertIn("hc server restart xxx", row["command"])
 
     def test_a_row_that_couldnt_be_saved_is_said_to_the_agent(self):
         """Review round 1: still held, and the agent is told the developer wasn't, so it relays the ask itself."""

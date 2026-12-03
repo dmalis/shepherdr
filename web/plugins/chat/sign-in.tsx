@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { has, openTask } from '@client/kernel.ts'
 import { Btn } from '@client/ui.tsx'
 import type { Question, SignIn } from '@shared/types.ts'
+import { promptAdvice } from '@shared/prompt-advice.ts'
 import { Term } from '../terminal/client.tsx'
 import { switchView } from '../terminal/menu.ts'
 
@@ -13,6 +14,8 @@ export function SignInCard({ question, login }: { question: Question; login: Sig
       <span className="t">{question.title}</span>
       <span>{login.how}</span>
       {question.choices.map((c, i) => <span className="s" key={i}>{c.label}{c.description ? ` ${c.description}` : ''}</span>)}
+      {/* #600 (layer 11c): its recommendation, words only */}
+      <span className="s advice">{promptAdvice({ ...question, login })}</span>
       {has('terminal') && login.terminal && <div className="acts">
         <Btn kind="pri" onClick={() => {
           if (login.terminal!.startsWith('t:')) { setShowTerminal(!showTerminal); return }

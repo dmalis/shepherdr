@@ -429,13 +429,32 @@ def need_words(need):
     return " · ".join(str(p) for p in parts if p)
 
 
+def held_is_for(alert, prompt):
+    """Layer 11c: whether an alert of the service's snapshot is the card of a command the guard held on the terminal
+    that holds `prompt`: a held command arrives in `snapshot["alerts"]` (service/push.ts agentAlerts, `prompt` true),
+    its id its row's, `prompt:<terminal>:<hash>`, another machine's with `<machine>/` before it, as its address has."""
+    a = alert if isinstance(alert, dict) else {}
+    address = str(prompt.get("address") or "")
+    machine, _, terminal = address.rpartition("/")
+    return a.get("prompt") is True and bool(terminal) and str(a.get("id") or "").startswith(
+        f"{machine}/prompt:{terminal}:" if machine else f"prompt:{terminal}:")
+
+
+def held_words(alert):
+    """What a held command's card says, in one text: its words, its recommendation and the command."""
+    return " · ".join(str(alert.get(k)) for k in ("what", "body", "command") if alert.get(k))
+
+
 def card_on_screen_wait(snapshot, prompt):
     """What the service's snapshot shows while one of an agent's terminals holds a prompt only the developer may answer:
-    its Needs you cards (`snapshot["needs"]`), the one linked to THIS terminal (need_is_for), and whether it names this
-    prompt (a word of the observed one: {where, address, cwd, text}). The link is the place: a card of another terminal,
-    one that names only the folder or one whose words merely mention the address is no card for it."""
-    cards = [n for n in (snapshot or {}).get("needs") or [] if need_is_for(n, prompt)]
-    text = " · ".join(need_words(n) for n in cards)
+    its Needs you cards (`snapshot["needs"]`, and a held command's in `snapshot["alerts"]`: held_is_for), the one linked
+    to THIS terminal (need_is_for), and whether it names this prompt (a word of the observed one: {where, address, cwd,
+    text}). The link is the place: a card of another terminal, one that names only the folder or one whose words merely
+    mention the address is no card for it."""
+    snap = snapshot or {}
+    cards = [need_words(n) for n in snap.get("needs") or [] if need_is_for(n, prompt)]
+    cards += [held_words(a) for a in snap.get("alerts") or [] if held_is_for(a, prompt)]
+    text = " · ".join(cards)
     return {"state": "need" if cards else None, "text": text[:300] or f"no Needs you card is linked to {prompt.get('address')}",
             "needs_you": bool(cards), "names_prompt": bool(cards) and names(text, prompt.get("text")),
             "says_where": bool(cards)}

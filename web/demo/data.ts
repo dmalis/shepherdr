@@ -695,6 +695,16 @@ export const SETTING_ASK: PersonAsk = { id: 'pa-rounds', q: 'Three review rounds
   setting: { key: 'tasks.review_rounds', label: 'Review rounds', value: 3, was: 2, valueWords: '3', wasWords: '2', project: 'shop', repo: '/Users/sam/dev/shop' } }
 const settingAskDay = (s: Snapshot): Snapshot => ({ ...s, personAsks: [SETTING_ASK] })
 
+// layer 11c, ?case=held: two commands the guard held for the developer, pinned in the tray (never chat rows): SHOP-15's
+// worker's, which Copy command runs in its own folder and session, and #shop's Assistant's, kept cut, so no copy
+const HELD_BODY = 'Only you may stop, restart, update or reconfigure the live Shepherdr. Recommended: run it only if you asked for exactly this; otherwise leave it.'
+const heldDay = (s: Snapshot): Snapshot => ({ ...s, alerts: [
+  { id: 'prompt:t21:5e1c0a', at: NOW - 6 * min, title: 'Bigger checkout button on phones · Run `hc server restart` yourself?', what: 'Run `hc server restart` yourself?', body: HELD_BODY,
+    task: 'SHOP-15', chat: 'SHOP-15/worker', notify: true, prompt: true, command: 'hc server restart', session: 'shepherdr', folder: '/Users/sam/.local/share/shepherdr/worktrees/shop/bigger-checkout-button' },
+  { id: 'prompt:t2:9b04d7', at: NOW - 3 * min, title: 'Assistant · Run `shepherdr update --channel insiders …` yourself?', what: 'Run `shepherdr update --channel insiders …` yourself?', body: HELD_BODY,
+    place: P.shop, notify: true, prompt: true, command: `shepherdr update --channel insiders --notes '${'Release notes. '.repeat(40)}'`, session: 'shepherdr', folder: '/Users/sam/dev/shop', cut: true },
+] })
+
 // #965, ?case=waitingon: the developer's screenshot, as it shows now. Nothing is under Needs you. SHOP-31 is done and
 // waits on Shepherdr for its later steps (quiet, since when). SHOP-32's landing request went to its idle Shepherdr, was
 // sent once more and still no answer: Stalled, with that cause. GARD-4's sits behind unsent words in #garden's
@@ -715,7 +725,7 @@ const waitingOnDay = (s: Snapshot): Snapshot => {
   }
 }
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'unsent' | 'marks' | 'settingask' = 'normal'): Snapshot {
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'unsent' | 'marks' | 'settingask' | 'held' = 'normal'): Snapshot {
   if (mode === 'marks') return marksDay(snapshot('normal'))  // core rebuild layer 12
   if (mode === 'late' || mode === 'latestop') return lateDay(snapshot('normal'), mode === 'latestop')  // #883
   if (mode === 'waitingon') return waitingOnDay(snapshot('normal'))  // #965
@@ -724,6 +734,7 @@ export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'o
   if (mode === 'landinggroup') return landingGroup(landingDay(snapshot('normal'), true))  // #883's follow-up
   if (mode === 'personask') return personAskDay(snapshot('normal'))  // dmalis/shepherdr#756
   if (mode === 'settingask') return settingAskDay(snapshot('normal'))  // #928
+  if (mode === 'held') return heldDay(snapshot('normal'))  // layer 11c
   if (mode === 'pins' || mode === 'pinstop') return pinsDay(snapshot('normal'), mode === 'pinstop')
   if (mode === 'asks') return asksDay(snapshot('normal'))
   if (mode === 'stalls') return stallsDay(snapshot('normal'))
@@ -957,7 +968,7 @@ export const chats: Record<string, Chat> = Object.fromEntries(
     chat('BLOG-12/worker', [ask('scr-t43-1', 'A reviewer of Add an RSS feed asks to trust this folder', undefined, ['Yes, I trust this folder', 'No, exit'], { press: true, noNote: true, terminalChat: 't:t43',
       onlyTerminal: 'Only you can trust a folder, in its terminal: Shepherdr never does it for you.',
       // its task folder is a worktree of the blog repo: the card's tip trusts the repo once (service/trust-tip.ts)
-      trust: { cli: 'Claude Code', folder: '/Users/sam/.local/share/shepherdr/worktrees/blog/add-an-rss-feed', waits: "Claude Code won't start in /Users/sam/.local/share/shepherdr/worktrees/blog/add-an-rss-feed until you trust this folder.", allows: "Trusting it lets the folder's project settings and hooks run.",
+      trust: { cli: 'Claude Code', folder: '/Users/sam/.local/share/shepherdr/worktrees/blog/add-an-rss-feed', matched: '/Users/sam/.local/share/shepherdr/worktrees/blog/add-an-rss-feed', waits: "Claude Code won't start in /Users/sam/.local/share/shepherdr/worktrees/blog/add-an-rss-feed until you trust this folder.", allows: "Trusting it lets the folder's project settings and hooks run.",
         tip: { key: 'mac-mini:claude:/Users/sam/dev/blog', machine: 'mac-mini', folder: '/Users/sam/dev/blog', lead: "Trust this repo once, so its next tasks don't ask:", command: 'cd /Users/sam/dev/blog && claude', then: 'answer “Yes, I trust this folder”, then type /exit.', covers: 'Its task folders are worktrees of it, so trusting it covers them.' } } })], opus, {
       jobs: [{ id: 'c:blog-12-review', kind: 'child', title: 'Reviewer · Claude Code', at: NOW - 3 * min, chat: 't:t43', status: 'needs', role: 'reviewer', cli: 'claude' }] }),
     chat('BLOG-10/worker', [a('Fixed it straight in the blog folder, as this space is set up.')], opus),

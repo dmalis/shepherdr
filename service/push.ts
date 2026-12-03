@@ -258,7 +258,7 @@ function machineWho(snap: any, address: unknown, said: unknown) {
  * task's agent or an alert about a task always; an Assistant's by its space's Notify). chatOf: a terminal's chat key.
  */
 export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (address: string) => string | null, home: string) {
-  const out: { id: string; at: number; title: string; what?: string; body: string; chat?: string; task?: string; place?: string; notify: boolean; ended?: true; machine?: string | null; memory?: true; restart?: true; ops?: true; stands?: true; waits?: string[]; prompt?: true; command?: string }[] = [];
+  const out: { id: string; at: number; title: string; what?: string; body: string; chat?: string; task?: string; place?: string; notify: boolean; ended?: true; machine?: string | null; memory?: true; restart?: true; ops?: true; stands?: true; waits?: string[]; prompt?: true; command?: string; session?: string; folder?: string; cut?: true }[] = [];
   const all = [...terminals];
   for (const k of all) for (const a of labelledAlerts(k)) {
     const chat = chatOf(k.address) ?? undefined;
@@ -296,7 +296,9 @@ export function agentAlerts(terminals: Iterable<any>, snap: any, chatOf: (addres
       ...(ended ? { ended: true as const } : {}), ...(machine ? { machine } : {}), ...(memory ? { memory: true as const } : {}), ...(restart ? { restart: true as const } : {}),
       // fork Needs you 3/6: a machine's warning (memory, a restart), the bell only
       ...(memory || restart || own ? { ops: true as const } : {}), ...(a.stands === true ? { stands: true as const } : {}),
-      ...(prompt ? { prompt: true as const, ...(a.command ? { command: String(a.command).slice(0, 2000) } : {}) } : {}) });
+      // layer 11c: whole as its row gave it (alert-rows.ts heldOf bounds it), with where it runs
+      ...(prompt ? { prompt: true as const, ...(a.command ? { command: String(a.command) } : {}), ...(a.cut === true ? { cut: true as const } : {}),
+        ...(typeof a.session === "string" ? { session: a.session } : {}), ...(typeof a.folder === "string" ? { folder: a.folder } : {}) } : {}) });
   }
   // Assistants here that their model's provider kept cutting off (shepherdr-task tick's .retries.json), once per cut, as
   // the window's (lib/inbox.js readRetries): "<who> · <why>", "Write to it to carry on, or restart it."

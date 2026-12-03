@@ -4,7 +4,8 @@
 // its pane) those that hold it. A row opens the question in place, as Linear's Inbox opens an item to act on it and
 // Cursor keeps its clarifying questions over the input while the work goes on, and answers it the way its own place
 // does: a card's own answers (its card, as in the chat), a hand-up's card (the same one as in its task), a typed ask
-// in its task's chat (a message of yours there answers it), a hand-in's decision by its own choices (dmalis/shepherdr#898). The tray sends nothing of its own: how an answer is
+// in its task's chat (a message of yours there answers it), a hand-in's decision by its own choices (dmalis/shepherdr#898),
+// a command the guard held by Copy command or Leave it (layer 11c). The tray sends nothing of its own: how an answer is
 // delivered is the card's, the hand-up's and the chat's, as before. The rows come from the snapshot
 // (web/shared/open-questions.ts), never from the messages, so scrolling, older pages, newer messages, another chat or
 // a reload leave them as they are. No motion: a row comes and goes at once.
@@ -15,6 +16,7 @@ import { I } from '@client/ui.tsx'
 import { assistantDown, openQuestions, type OpenQuestion, type TrayScope } from '@shared/open-questions.ts'
 import type { Snapshot } from '@shared/types.ts'
 import { LandingAnswer, landingPlace } from './landing-answer.tsx'
+import { HeldCommandCard } from './held-command.tsx'
 import type { QuestionCard } from './cards.tsx'
 import type { handUpOf, HandUpCard } from '@plugins/alerts/hand-up.tsx'
 import './tray.css'
@@ -184,6 +186,7 @@ export function Answer({ snap, q, thread, parts }: { snap: Snapshot; q: OpenQues
         : q.kind === 'card' && c ? <QuestionCard q={c} chat={q.chat ?? ''} place={q.place} />
         : q.kind === 'handup' ? <HandUpAnswer snap={snap} q={q} parts={parts} />
         : q.kind === 'decision' ? <DecisionAnswer snap={snap} q={q} thread={thread} />
+        : q.kind === 'command' && q.alert ? <HeldCommandCard a={q.alert} />
         : <TypedAnswer snap={snap} q={q} thread={thread} />}
     </div>
   )

@@ -10,14 +10,16 @@
 // ("<machine>/<id>") when it is another's. The service never writes a row: only that machine's shepherdr-task does.
 
 import { Need } from "../web/shared/protocol-gen.ts";
+import { HELD_COMMAND_MAX } from "../web/shared/held-command.ts";
 
 /** a row as need_rows.py keeps it */
 export type NeedRow = {
   id: string; source: string; why: string; body?: string; since?: number; at?: number; count?: number;
   task?: string; tasks?: string[]; terminal?: string; role?: string; about?: boolean; waits?: string[]; restart?: string[];
   ops?: boolean; memory?: boolean; outcome?: { how: string; at: number; note?: string };
-  /** layer 11b: a source prompt row's command, held by the guard for the developer */
-  command?: string;
+  /** layer 11b: a source prompt row's command, held by the guard for the developer; 11c: the session and folder it
+   *  was run in, and whether its row kept it cut */
+  command?: string; session?: string; folder?: string; cut?: boolean;
   space?: string;
 };
 export type Overflow = { count: number; since?: number; why?: string };
@@ -42,10 +44,21 @@ export function rowAlert(machine: string | null, r: NeedRow) {
     // the bell never drops one still open by its 7 days): the bell says Resolved then
     ...(ops ? { ops: true } : {}), stands: true,
     // layer 11b: a command the guard held for the developer (source prompt): row 1, theirs alone, with its command
-    ...(r.source === Need.PROMPT ? { prompt: true, ...(r.command ? { command: String(r.command).slice(0, 2000) } : {}) } : {}),
+    // 11c: whole (its row's bound), with where it runs, so Copy command never pastes a part or into another session
+    ...(r.source === Need.PROMPT ? { prompt: true, ...heldOf(r) } : {}),
     // its Assistant's space, kept on the row (review round 1), so its card stays after a restart
     ...(r.source === Need.PROMPT && r.space ? { place: machine && !String(r.space).includes("/") ? `${machine}/${r.space}` : String(r.space) } : {}),
   };
+}
+
+/** layer 11c: a held command as its card needs it: whole up to its row's bound, else marked cut (never a part
+ *  offered as whole), with the session and folder it was run in (web/shared/held-command.ts heldCopy) */
+function heldOf(r: NeedRow) {
+  const command = r.command ? String(r.command) : "";
+  const cut = r.cut === true || command.length > HELD_COMMAND_MAX;
+  return { ...(command ? { command: command.slice(0, HELD_COMMAND_MAX) } : {}), ...(cut ? { cut: true } : {}),
+    ...(typeof r.session === "string" && r.session ? { session: r.session } : {}),
+    ...(typeof r.folder === "string" && r.folder ? { folder: r.folder } : {}) };
 }
 
 /** the stand-in terminals the open rows show as, beside the hub's own (terminals: address -> terminal) */
