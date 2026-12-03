@@ -460,21 +460,24 @@ class Contract:
             _, node = follow(self.schema_docs, "acts/resolve.schema.json", node["$ref"])
         return node["enum"]
 
-    def conversations(self, roles=(), may_settle=None):
-        return Conversations(self, roles, may_settle)
+    def conversations(self, roles=(), may_settle=None, launch_live=None):
+        return Conversations(self, roles, may_settle, launch_live)
 
 
 class Conversations:
     """One machine's book of messages and conversations, in memory: what Delivery will keep on disk.
     may_settle(conversation id, sender) -> bool is Needs' answer to "may this sender settle it now" (Who decides);
-    every sender may, without it."""
+    every sender may, without it. launch_live(conversation id) -> bool is the Review ledger's answer to "is a
+    reviewer launch live under this work" (review_ledger.launch_live, layer 8): the schema can't see a launch, so a
+    finished end waits for it as for anything open under it (open-under). None: no launch is ever live."""
 
-    def __init__(self, contract, roles=(), may_settle=None):
+    def __init__(self, contract, roles=(), may_settle=None, launch_live=None):
         self.c = contract
         self.profiles = dict(contract.builtin)
         for p in roles:
             self.profiles[p["role"]] = p
         self.may_settle = may_settle or (lambda _conversation, _sender: True)
+        self.launch_live = launch_live or (lambda _conversation: False)
         self.messages = {}    # id -> {"print", "message", "answer"}
         self.convs = {}       # opener id -> {"kind", "message", "state", "holds", "revision"}
         self.states = {}      # id -> state: conversations, and superseded facts (kinds.json's re-on-inform)
@@ -645,8 +648,8 @@ class Conversations:
                 if kind == Kind.ANSWER and "head" in op and "base" in op and (
                         p.get("head") != op["head"] or p.get("base") != op["base"]):
                     return _refused(Refusal.STALE)
-                if p["outcome"] in _ENDS and any(
-                        self.convs[u]["state"] in c.live for u in self._under(re_id)):
+                if p["outcome"] in _ENDS and (any(
+                        self.convs[u]["state"] in c.live for u in self._under(re_id)) or self.launch_live(re_id)):
                     return _refused(Refusal.OPEN_UNDER)
                 changes[re_id] = moved
                 for cid in op.get("covers", []):

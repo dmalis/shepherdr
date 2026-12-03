@@ -101,3 +101,18 @@ test("AsyncAPI: every fixture envelope matches exactly one act's message", async
     expect(seen).toBeGreaterThan(80);
   }
 });
+
+test("a task's end waits while the Review ledger holds a live reviewer launch (layer 8)", () => {
+  // the schema can't see a launch: the contract asks (protocol.py's twin: test_task_review_ledger.AnEndWaitsForALiveReviewer)
+  const steps = JSON.parse(readFileSync(join(DIR, "review.json"), "utf8")).steps as Record<string, any>[];
+  const end = steps.findIndex((x) => x.message.id === "result:task:SHOP-8");
+  const live: Record<string, boolean> = { "task:SHOP-8": true };
+  const book = contract.conversations([], undefined, (cid) => live[cid] ?? false);
+  for (const x of steps.slice(0, end)) book.take(structuredClone(x.message), x.caller ?? x.message.from);
+  const msg = steps[end].message;
+  expect(book.take(structuredClone(msg), msg.from).expect).toEqual({ refused: "open-under" });
+  expect(book.state("task:SHOP-8")).toBe("open");
+  live["task:SHOP-8"] = false;
+  expect(book.take(structuredClone(msg), msg.from).expect).toBe("accepted");
+  expect(book.state("task:SHOP-8")).toBe("closed");
+});

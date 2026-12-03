@@ -835,7 +835,7 @@ def cmd_reviewed(args):
                 rec, why, k = collect(s, t, row, getattr(args, "report", None))
             if rec:
                 rec["round"] = used + 1
-                t.setdefault("reviews", []).append(rec)
+                review_ledger.record(t, rec, s)
                 skipped = review_slots.skipped(t) if rnd else []
                 if rnd:
                     t.pop("review_without", None)   # #730: a round recorded since: the hand-in says what it found now
