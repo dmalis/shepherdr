@@ -109,7 +109,12 @@ test('restart needed shows in the header and on its row', () => {
 
 test('seams in settings.tsx: Machines draws each machine with MachineCard, start limits as before', () => {
   const src = readFileSync(new URL('./settings.tsx', import.meta.url), 'utf8')
-  expect(src).toContain("import { MachineCard } from './machine-card.tsx'")
+  // the card comes when Settings › Machines first draws it (later.tsx), never on the first screen
+  expect(src).toContain("import { MachineCard } from './machine-card-later.tsx'")
+  const later = readFileSync(new URL('./machine-card-later.tsx', import.meta.url), 'utf8')
+  expect(later).toContain("laterView(() => import('./machine-card.tsx').then((m) => m.MachineCard))")
+  expect(later).not.toMatch(/from '\.\/machine-card\.tsx'/)
+  expect(src).not.toMatch(/from '\.\/machine-card\.tsx'/)
   expect(src).toMatch(/<MachineCard key=\{m\.id\} m=\{m\} serving=\{serving\}/)
   expect(src).toContain('limitsDialog(m.id)')
   expect(src).toContain('foldable={!!ph}')
