@@ -116,6 +116,12 @@ aside, over both adapters); the store's own words are in `store.py`'s section co
   inode on Linux (ext4 gives a deleted folder's to the next folder made: `test_a_new_folder_where_one_was_deleted…`)
   and a marker file in the folder (the developer's files are theirs). A file system without user attributes keeps a
   plain folder by its path, as before.
+- **A list that names its folder's id is that folder's only** (`store.at_its_path`, the review's seventh blocker,
+  fixed on the Assistant's call): a fresh folder made at a renamed folder's old path gets a list of its own, the
+  renamed folder keeps its list even with its old path back, and the fresh folder's saves never write over the stored
+  id (an id is written only into a list without one). The cost, turned down as rarer: a folder whose id is lost (a
+  copy without its extended attributes, a restore from backup; on macOS a folder made again) gets a new, empty list,
+  and the old one stays in the store unread. A repo's list keeps its rule (`other_repo_words`).
 - **Ids kept on a re-add** (layer 2): a folder moved away and back keeps its list, key and ids. A list file that was
   deleted is not a re-add: its numbers are gone with it (a lost save, not this part's).
 - **A list from before stored prefixes** reads by its folder's own key in `task_store` (`prefix_of`), as the Store
@@ -147,7 +153,7 @@ their modules' rebuilds (the outcome is the generated `ResultOutcome`, used wher
 | #599's confirmed save, its revision | `Files.test_a_change_is_on_disk_with_its_confirmed_revision`, `test_task_records.TaskListSaveSeams` (kept) |
 | Hundreds of done tasks end small and every reader finds each; #821 | `Archive.test_hundreds_of_done_tasks_end_small_and_every_reader_finds_each` (300 set aside: the list under 1/20 of its size; find, `Store.find`, `archived_tasks`, the count, `ext_state`, feedback ties); the service: `core/tasklists.test.js` "puts a list's archive back with it" |
 | #826's review's failure cases | a failed write erasing a record: `test_a_failed_archive_write_keeps_the_task_in_the_list`, `test_a_list_save_that_fails_after_the_archive_write_loses_nothing`; a repo move deleting the only copy: `test_a_moved_folder_keeps_its_archive` (the archive is never moved); a task waiting on an unmerged archived one: `test_a_task_something_still_waits_on_stays_in_the_list`, `ext_state` above; saved answers and notices untold: `test_a_task_archived_lately_stays_until_its_news_is_told`; an older store: `test_the_down_step_folds_the_archive_back_for_the_previous_reader` |
-| The review's blockers fixed (round 1, not reviewed again) | `test_a_write_whose_sync_failed_is_written_again_before_the_task_leaves`, `test_a_refused_save_of_a_task_set_aside_keeps_its_last_saved_record`, `test_an_exact_title_set_aside_wins_over_part_of_a_live_one`, `test_a_task_with_news_still_to_tell_stays_in_the_list`, `test_a_task_held_across_a_release_keeps_what_is_changed_after`, `test_the_switch_does_nothing_before_the_rollback_runs_the_down_step` |
+| The review's blockers fixed (round 1, not reviewed again) | `test_a_write_whose_sync_failed_is_written_again_before_the_task_leaves`, `test_a_refused_save_of_a_task_set_aside_keeps_its_last_saved_record`, `test_an_exact_title_set_aside_wins_over_part_of_a_live_one`, `test_a_task_with_news_still_to_tell_stays_in_the_list`, `test_a_task_held_across_a_release_keeps_what_is_changed_after`, `test_the_switch_does_nothing_before_the_rollback_runs_the_down_step`, `test_a_fresh_folder_at_a_renamed_ones_old_path_never_takes_its_list` |
 | A zero-byte copy never a save (#599) | `test_a_zero_byte_write_is_never_taken_for_a_save`; a torn line: `test_a_torn_last_line_is_left_out_and_the_next_write_starts_clean` |
 | The down step; the rollback after writes | `test_the_down_step_folds_…`, `test_a_down_step_cut_short_loses_nothing`; wired into the install step's rollback: its own task, before the switch goes on |
 | The key allocated under one lock across lists (#933's follow-up) | `Keys.test_two_new_lists_opened_at_once_never_get_one_key` |

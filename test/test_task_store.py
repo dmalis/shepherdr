@@ -555,6 +555,33 @@ class Keys(Scratch):
         self.assertEqual([t["ref"] for t in task_store.tasks(renamed, archived=True)], ["SHOP-1", "SHOP-2", "SHOP-3", "SHOP-4"])
         self.assertEqual(len(store.store_files()), 1, "one list, moved: never a second, empty one")
 
+    def test_a_fresh_folder_at_a_renamed_ones_old_path_never_takes_its_list(self):
+        """The review's blocker: the renamed folder keeps SHOP-1 even though its old path exists again; the fresh folder
+        there starts empty, and its saves leave the list's stored id alone. Both orders of opening."""
+        for fresh_first in (True, False):
+            with self.subTest(fresh_first=fresh_first):
+                root = tempfile.mkdtemp()
+                with mock.patch.object(store, "STORE", os.path.join(root, "tasks")):
+                    shop = seed(root, "shop", SHOP)
+                    stored = store.read_list(store.store_files()[0])["folder_id"]
+                    renamed = os.path.join(root, "store-front")
+                    os.rename(shop, renamed)
+                    os.makedirs(shop)
+                    opens = [shop, renamed] if fresh_first else [renamed, shop]
+                    for folder in opens:
+                        with store.Store(store.locate(folder)) as s:
+                            if folder == shop:
+                                self.assertEqual(s.data["tasks"], [], "the fresh folder starts empty")
+                                s.new("The fresh folder's own")
+                            else:
+                                self.assertEqual([s.ref(t) for t in s.data["tasks"]], ["SHOP-1", "SHOP-2", "SHOP-3"])
+                    self.assertEqual([t["title"] for t in task_store.tasks(renamed, archived=True)],
+                                     ["Fix login", "Old work", "Next"])
+                    self.assertEqual([t["title"] for t in task_store.tasks(shop, archived=True)], ["The fresh folder's own"])
+                    self.assertNotEqual(task_store.find("SHOP-1")["folder"], shop)
+                    kept = [d for d in map(store.read_list, store.store_files()) if d["folder"] == renamed]
+                    self.assertEqual([d["folder_id"] for d in kept], [stored], "its stored id left alone")
+
     def test_a_folder_moved_away_and_back_keeps_its_ids(self):
         shop = seed(self.root, "shop", SHOP)
         away = os.path.join(self.root, "elsewhere", "shop")

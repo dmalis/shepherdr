@@ -136,18 +136,33 @@ def identity(folder):
 
 
 def moved_here(d, ident):
-    """List d is this folder's own, moved with it: the same id, and its old folder gone."""
+    """List d is this folder's own, moved with it: the same id, and its old folder gone (a plain folder's: or another
+    folder made at its old path since, with an id of its own)."""
     key, value = ident
-    return bool(value) and d.get(key) == value and not os.path.isdir(d["folder"])
+    if not value or d.get(key) != value:
+        return False
+    old = d["folder"]
+    return not os.path.isdir(old) or key == "folder_id" and folder_id(old) != value
+
+
+def at_its_path(d, folder, ident):
+    """List d, kept for this path, is this folder's: a plain folder's list that names its folder's id names that folder
+    only, so a fresh folder made at a renamed one's old path never takes its list (it gets one of its own, and the
+    renamed folder still finds its list by its id). A repo's keeps today's rule (other_repo_words)."""
+    if d.get("folder") != folder:
+        return False
+    theirs = d.get("folder_id")
+    return not theirs or os.path.exists(os.path.join(folder, ".git")) or ident == ("folder_id", theirs)
 
 
 def folder_store_path(folder, root, ident=(None, None)):
-    """The filename for a folder, disambiguated when two paths produce the same slug."""
+    """The filename for a folder, disambiguated when two paths (or two folders at one path) produce the same slug."""
     slug = slug_of(folder)
     p = os.path.join(root, slug + ".json")
     data = read_list(p)
-    if isinstance(data, dict) and data.get("folder") not in (None, folder):
-        if not (is_task_list(data) and moved_here(data, ident)):
+    if isinstance(data, dict) and data.get("folder") is not None:
+        theirs = at_its_path(data, folder, ident) if is_task_list(data) else data.get("folder") == folder
+        if not theirs and not (is_task_list(data) and moved_here(data, ident)):
             slug = f"{slug}-{hashlib.sha1(folder.encode()).hexdigest()[:6]}"
             p = os.path.join(root, slug + ".json")
     return slug, p
@@ -159,13 +174,12 @@ def resolve_store(folder):
     ident = identity(folder)
     slug, path = folder_store_path(folder, STORE, ident)
     data = read_list(path)
-    if is_task_list(data) and data["folder"] == folder:
+    if is_task_list(data) and at_its_path(data, folder, ident):
         return slug, path, None
     if ident[1]:
         for p in store_files():
             d = read_list(p)
-            if is_task_list(d) and d.get(ident[0]) == ident[1] and (
-                    d["folder"] == folder or not os.path.isdir(d["folder"])):
+            if is_task_list(d) and d.get(ident[0]) == ident[1] and (d["folder"] == folder or moved_here(d, ident)):
                 return slug, path, p
     return slug, path, None
 
@@ -608,7 +622,7 @@ class Store:
                 self.dirty = self.dirty or os.path.exists(self.path)
         if self.write and self.loc["kind"] == "folder":
             fid = folder_id(self.loc["folder"], make=True)   # rename-safe: the list follows the folder (folder_id())
-            if fid and d.get("folder_id") != fid:
+            if fid and not d.get("folder_id"):   # a list that names an id is only ever opened by that folder
                 d["folder_id"] = fid
                 self.dirty = self.dirty or os.path.exists(self.path)
         if self.write:
@@ -655,7 +669,7 @@ class Store:
         if not isinstance(folder, str):
             return True
         ident = identity(self.loc["folder"])
-        if folder == self.loc["folder"]:
+        if at_its_path(d, self.loc["folder"], ident):
             why = other_repo_words(self.path, d, ident[1] if ident[0] == "project_id" else None)
             if why:
                 self.let_go()
