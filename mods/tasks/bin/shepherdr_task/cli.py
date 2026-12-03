@@ -317,6 +317,10 @@ def main():
         if m:
             print(m["id"])
         return 0 if m else 1
+    if argv[:1] == ["_guard"] and len(argv) >= 2:
+        # layer 11: the guard's one decision for a stand-in's call (guard_intent.py): 0 run, 77 refused or held, 3 none
+        from .guard_intent import cmd_guard
+        return cmd_guard(argv[1:])
     if argv[:1] == ["_may-wait"] and len(argv) == 2:
         # dmalis/shepherdr#584: whether the caller may wait on terminal argv[1] with wait-for (its own checks): exit 0
         # when it may, 1 when not. The guard's refusals name wait-for only then.

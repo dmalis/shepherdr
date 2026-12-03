@@ -314,6 +314,117 @@ class TwoGuards(Stand):
         self.assertEqual(r.returncode, 77)
 
 
+class IntentSwitch(Stand):
+    """Layer 11 (docs/specs/layers/11-guards-and-prompts.md): the stand-in asks the one decision (guard_intent.py,
+    through this checkout's `shepherdr-task _guard`) only with the switch guard-intent on, and only for a call whose
+    words could match a rule. Off, nothing changes; an answer it can't use leaves the sh rules to decide."""
+
+    def switch(self, on):
+        path = os.path.join(self.tmp, "settings.json")
+        with open(path, "w") as f:
+            json.dump({"everywhere": {"plugins_on": ["guard-intent"] if on else []}}, f)
+        p = mock.patch.dict(os.environ, {"SHEPHERDR_TASK_SETTINGS": path})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def task_cli(self, body=None):
+        """shepherdr-task on the agent's PATH: this checkout's (body None), or a stand-in with this sh body; each call
+        logged."""
+        self.asked = os.path.join(self.tmp, "asked")
+        run = body or f'exec "{sys.executable}" "{os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr-task")}" "$@"'
+        with open(os.path.join(self.fake, "shepherdr-task"), "w") as f:
+            f.write(f'#!/bin/sh\necho "$*" >> "{self.asked}"\n{run}\n')
+        os.chmod(os.path.join(self.fake, "shepherdr-task"), 0o755)
+
+    def asks(self):
+        try:
+            with open(self.asked) as f:
+                return f.read().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def test_off_nothing_asks_it(self):
+        self.switch(False)
+        self.task_cli()
+        self.assertEqual(self.call("hc --on vm server stop").returncode, 0)   # the sh rules let this one through
+        self.assertEqual(self.call("SHEPHERDR_GUARD_ASKED=1 hc server restart", start=guard.assistant_argv).returncode, 0)
+        self.assertEqual(self.asks(), [])
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "intent")))
+
+    def test_on_the_decision_stops_what_it_holds(self):
+        self.switch(True)
+        self.task_cli()
+        r = self.call("hc --on vm server stop")
+        self.assertEqual(r.returncode, 77, r.stderr)
+        self.assertIn('would stop the live session "shepherdr"', r.stderr)
+        r = self.call("SHEPHERDR_GUARD_ASKED=1 hc server restart", start=guard.assistant_argv)
+        self.assertEqual(r.returncode, 77, r.stderr)
+        self.assertIn("Shepherdr held:", r.stderr)
+        self.assertIn("from their own terminal", r.stderr)
+        self.assertEqual(self.ran(), [])
+        # a throwaway session goes through, past both
+        self.assertEqual(self.call("HC_SESSION=try11 hc server stop").returncode, 0)
+        self.assertEqual(self.ran(), ["hc HC_SESSION=try11 server stop"])
+
+    def test_on_a_prompt_on_any_agents_screen_is_held(self):
+        """A worker's trust screen (layer 6's recorded case), read through hc get and hc read as the stand-in's own
+        shepherdr-task does: a send or keys into it is held for the developer, from a task or an Assistant."""
+        with open(os.path.join(ROOT, "test", "agent-state-cases.json")) as f:
+            case = next(c for c in json.load(f)["cases"] if c.get("asks") == "trust")
+        screen = case.get("screen")
+        screen = "\n".join(screen) if isinstance(screen, list) else (screen or "")
+        with open(os.path.join(self.fake, "hc"), "w") as f:
+            f.write(FAKE + 'case "$1 $2" in\n'
+                    f"  'get t5') printf '%s\\n' '{json.dumps(case['record'])}' ;;\n"
+                    f"  'read t5') printf '%s\\n' '{json.dumps({'text': screen})}' ;;\n"
+                    "  'get '*|'read '*) exit 1 ;;\nesac\n")
+        self.switch(True)
+        self.task_cli()
+        # shepherdr-task runs hc only on the real home, or a throwaway session with a runtime folder of its own
+        run = os.path.join(self.tmp, "run")
+        os.makedirs(run, mode=0o700)
+        own = {"SHEPHERDR_TASK_THROWAWAY": "1", "SHEPHERDR_SESSION": "try11", "XDG_RUNTIME_DIR": run}
+        for line, start in (("hc send t5 'go on'", None), ("hc keys t5 enter", guard.assistant_argv)):
+            with self.subTest(line):
+                r = self.call(line, session="try11", start=start, **own)
+                self.assertEqual(r.returncode, 77, r.stderr)
+                self.assertIn("a trust prompt on that agent's screen", r.stderr)
+                self.assertIn("only the developer answers, in that agent's own terminal", r.stderr)
+        self.assertFalse([x for x in self.ran() if " send " in x or " keys " in x])
+        self.assertEqual(self.call("hc send t6 hi", session="try11", **own).returncode, 0)
+
+    def test_on_a_run_that_read_nothing_still_meets_the_menu_check(self):
+        """Review round 1: the decision says run when it can't read the terminal's record; the stand-in's own menu read
+        (`_on-menu`) still runs after it, so a send can't reach a menu the old guard protected."""
+        self.switch(True)
+        self.task_cli('case "$1 $2" in "_guard hc") exit 0 ;; "_on-menu t5") exit 0 ;; esac; exit 1')
+        r = self.call("hc send t5 hi")
+        self.assertEqual(r.returncode, 77, r.stderr)
+        self.assertIn("would answer the agent's own menu", r.stderr)
+        self.assertEqual(self.asks()[:2], ["_guard hc send t5 hi", "_on-menu t5"])
+        self.assertFalse([x for x in self.ran() if " send " in x])
+
+    def test_on_a_call_with_no_rule_word_asks_nothing(self):
+        self.switch(True)
+        self.task_cli()
+        for line in ("hc ls", "hc read t5 --lines 40", "systemctl --user status shepherdr.service", "cp a b"):
+            with self.subTest(line):
+                self.assertEqual(self.call(line).returncode, 0)
+        self.assertEqual(self.asks(), [])
+        self.assertEqual(self.call("pkill -f vite").returncode, 0)
+        self.assertEqual(self.asks(), ["_guard pkill -f vite"])
+
+    def test_on_an_answer_it_cant_use_leaves_the_sh_rules(self):
+        self.switch(True)
+        for body in ("exit 3", "exit 1", "kill -9 $$"):
+            with self.subTest(body):
+                self.task_cli(body)
+                self.assertEqual(self.call("hc server stop").returncode, 77)      # the sh rule still refuses
+                self.assertEqual(self.call("SHEPHERDR_GUARD_ASKED=1 hc server restart",
+                                           start=guard.assistant_argv).returncode, 0)   # and lets this through, as today
+        self.assertEqual(self.ran(), ["hc HC_SESSION=shepherdr server restart"] * 3)
+
+
 class Launch(unittest.TestCase):
     def test_every_task_agent_starts_guarded(self):
         with open(os.path.join(ROOT, "mods", "tasks", "bin", "shepherdr_task", "launch.py")) as f:
