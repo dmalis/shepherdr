@@ -227,9 +227,14 @@ reader (rebuild.md): typing into an agent stays today's path until layer 9's sen
 
 - **Unconfirmed until the bell is durable:** the ledger (`alert-ledger.ts`) keeps each new alert `owed` from the
   moment it is made, every new bell row too (a muted one included); the bell's row is saved first, then the push goes.
-  An alert is paid one by one: a pushed one once its push settled, the rest once the bell's save is confirmed. One
-  owed but not shown (its machine away, a restart's first read) stays owed and is told when it shows again, for a
-  week (`OWED_KEEP_MS`). An alert still owed after a restart is made again once: its push goes once more, and the
+  An alert is paid one by one, and only once the bell's save is confirmed: a pushed one once its push settled too (a
+  push that settles before the row is confirmed leaves it owed, marked `pushed`, never pushed again,
+  `AlertLedger.pushed`/`unpushed`). One owed but not shown (its machine away, a restart's first read) stays owed,
+  however long its machine is away, and is told when it shows again; it is let go only when its source, reachable,
+  has gone without it 10 minutes (the ledger keeps each owed alert's space and task, `from`, for main.ts's `away`).
+  One kept by an older version, with no source noted, keeps the old week (`OWED_KEEP_MS`). Codex's audit of the
+  rebuild (2026-12-03) found both: the week dropped a machine away for longer, and a settled push paid an unconfirmed
+  row. An alert still owed after a restart is made again once: its push goes once more, and the
   bell, which has its row already (`Inbox.record`'s `owed`), adds no second. A push under way isn't sent again by the
   next tick (`main.ts`'s `alertsSending`).
 - **The rows within the read budget:** the task-list read sends the rows file within its own budget (`NEEDS_BUDGET`,

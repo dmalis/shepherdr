@@ -193,18 +193,22 @@ test("nothing goes while what was sent can't be kept; it goes once it can", () =
 
 // Layer 7, part 2 (docs/specs/layers/7-alerts-then-the-outbox.md): an alert is owed from the moment it is kept until its
 // bell row is saved and its push has gone (main.ts alertNew). A restart in between tells it again, once.
-function tellTick(l: AlertLedger, snap: any, box: Inbox, crash = false) {
+function tellTick(l: AlertLedger, snap: any, box: Inbox, crash = false, away: (r: { task?: string; place?: string }) => boolean = () => false) {
   const now = alertsOf(snap);
   const before = l.prior(now);
-  let out = before ? pushChanges(before as any, now, 1) : [];
-  l.track(snap.attention);
-  l.keep(now);
-  l.owe([...out.map((a) => a.key), ...(before ? [...now.keys()].filter((k) => !before.has(k)) : [])]);
+  // one whose push went already (its bell row not yet confirmed) isn't pushed again
+  let out = before ? l.unpushed(pushChanges(before as any, now, 1)) : [];
+  l.track(snap.attention, away);
+  l.keep(now, away);
+  l.owe([...out.map((a) => a.key), ...(before ? [...now.keys()].filter((k) => !before.has(k)) : [])], now);
   if (!l.save()) { l.unsend(out.map((a) => a.key)); out = []; }
   if (crash) return out.map((a) => a.key);   // stopped here: kept and owed, its bell row and push never made
   box.record(before as any, now, () => false, l.owing());
   if (!box.saved) return [];
-  if (box.confirmed) l.paid([...l.owing().keys()].filter((k) => now.has(k)));
+  const going = new Set(out.map((a) => a.key));
+  if (box.confirmed) l.paid([...l.owing().keys()].filter((k) => now.has(k) && !going.has(k)));
+  // each push settles: paid only once its bell row is confirmed on disk too
+  for (const k of going) l.pushed(k, box.confirmed);
   l.save();
   return out.map((a) => a.key);
 }
@@ -269,12 +273,66 @@ test("an owed alert its machine can't show after a restart stays owed, and goes 
   expect(tellTick(l2, snapOf({ ask: "q1" }), box)).toEqual(["need:SHOP-1/worker:q1"]);
   expect(tellTick(l2, snapOf({ ask: "q1" }), box)).toEqual([]);
   expect(box.list().filter((x) => x.key === "need:SHOP-1/worker:q1")).toHaveLength(1);
-  // one that never comes back is owed no more after a week
+  // one its source cleared (its machine reachable, the question gone for 10 minutes) is owed no more
   at += 1000;
   tellTick(l2, snapOf({ ask: "q2" }), box, true);
-  at += OWED_KEEP_MS + 1;
+  tellTick(l2, snapOf(), box);
+  at += GONE_GRACE_MS - 1000;
+  tellTick(l2, snapOf(), box);
+  expect(l2.owing().has("need:SHOP-1/worker:q2")).toBe(true);
+  at += 2000;
   tellTick(l2, snapOf(), box);
   expect(l2.owing().has("need:SHOP-1/worker:q2")).toBe(false);
+});
+
+// Codex's audit of the rebuild (2026-12-03): an owed alert was let go after a week whatever its source said, a machine
+// that couldn't be reached included. Its debt stays until it is told or its source, reachable, cleared it.
+test("an owed alert from a machine away for over a week is still owed when it returns, and goes once", () => {
+  const file = fileIn();
+  const bell = join(mkdtempSync(join(tmpdir(), "ledger-")), "inbox.json");
+  let at = T0;
+  const l1 = new AlertLedger(file, () => at);
+  tellTick(l1, snapOf(), new Inbox(bell, () => at));
+  at += 1000;
+  tellTick(l1, snapOf({ ask: "q1" }), new Inbox(bell, () => at), true);
+  // started again while its machine is away, and it stays away for over a week
+  const away = () => true;
+  at += 1000;
+  const l2 = new AlertLedger(file, () => at);
+  const box = new Inbox(bell, () => at);
+  for (let i = 0; i < 8; i++) { at += 86_400_000; expect(tellTick(l2, snapOf(), box, false, away)).toEqual([]); }
+  expect(at - T0).toBeGreaterThan(OWED_KEEP_MS);
+  expect(new AlertLedger(file, () => at).owing().has("need:SHOP-1/worker:q1")).toBe(true);
+  // back, the question still waiting: told once, one bell row, then paid
+  at += 1000;
+  expect(tellTick(l2, snapOf({ ask: "q1" }), box)).toEqual(["need:SHOP-1/worker:q1"]);
+  expect(tellTick(l2, snapOf({ ask: "q1" }), box)).toEqual([]);
+  expect(box.list().filter((x) => x.key === "need:SHOP-1/worker:q1")).toHaveLength(1);
+  expect(new AlertLedger(file, () => at).owing().size).toBe(0);
+});
+
+// Codex's audit: a push that settled paid its alert while its bell row's save was still unconfirmed, so a crash then
+// lost the row with nothing owed. It stays owed (never pushed again) until the row is confirmed.
+test("a push whose bell write isn't confirmed stays owed across a restart, and isn't pushed again", () => {
+  const file = fileIn();
+  const bell = join(mkdtempSync(join(tmpdir(), "ledger-")), "inbox.json");
+  let at = T0;
+  const l = new AlertLedger(file, () => at);
+  const box = new Inbox(bell, () => at);
+  tellTick(l, snapOf(), box);
+  at += 1000;
+  const real = (box as any).save.bind(box);
+  (box as any).save = () => { real(); box.confirmed = false; };
+  expect(tellTick(l, snapOf({ ask: "q1" }), box)).toEqual(["need:SHOP-1/worker:q1"]);
+  // restarted: still owed; the bell's row is confirmed now, and nothing is pushed a second time
+  (box as any).save = real;
+  at += 1000;
+  const l2 = new AlertLedger(file, () => at);
+  expect(l2.owing().has("need:SHOP-1/worker:q1")).toBe(true);
+  const box2 = new Inbox(bell, () => at);
+  expect(tellTick(l2, snapOf({ ask: "q1" }), box2)).toEqual([]);
+  expect(box2.list().filter((x) => x.key === "need:SHOP-1/worker:q1")).toHaveLength(1);
+  expect(new AlertLedger(file, () => at).owing().size).toBe(0);
 });
 
 test("a bell row whose save isn't confirmed stays owed (told again after a restart); confirmed, it's paid", () => {

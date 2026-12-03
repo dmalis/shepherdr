@@ -296,14 +296,16 @@ function alertNew(snap: any) {
   // fork Needs you 4/6: each alert once per action, kept on disk before it goes anywhere (the glance feed, the app on
   // screen, a push); how each closed action ended. One whose machine can't be read isn't closed (nor sent again later).
   const alerted = ledger.prior(now);
-  // an owed alert whose push is under way here isn't sent again by the next tick (after a restart it is, once)
-  let out = alerted ? pushChanges(alerted, now, waitingNow.count, waitingNow.tags).filter((a) => !alertsSending.has(a.key)) : [];
+  // an owed alert whose push is under way here isn't sent again by the next tick (after a restart it is, once), nor one
+  // whose push went while its bell row wasn't confirmed (owed for that row only)
+  let out = alerted ? ledger.unpushed(pushChanges(alerted, now, waitingNow.count, waitingNow.tags).filter((a) => !alertsSending.has(a.key))) : [];
   if (snap.attention) ledger.track(snap.attention, away);
-  ledger.keep(now);
+  // one owed from a machine away stays owed however long it is away; only its source, reachable, clears it
+  ledger.keep(now, away);
   // layer 7: owed from here until its bell row is saved and its push has gone; a restart between tells it again, once
   // (each new bell row too, muted or not pushed: the bell's row is told again after a restart until it is confirmed)
   const rows = alerted ? [...now.keys()].filter((k) => !alerted.has(k) && !alertsSending.has(k)) : [];
-  ledger.owe([...out.map((a) => a.key), ...rows]);
+  ledger.owe([...out.map((a) => a.key), ...rows], now);
   if (!ledger.save()) { ledger.unsend(out.map((a) => a.key)); out = []; }
   push.made = new Set([...now.values()].map((a) => a.tag).filter(Boolean) as string[]);
   // the phone's and watch's glance, with these same words (service/glance.ts)
@@ -322,8 +324,9 @@ function alertNew(snap: any) {
     alertsSending.add(key);
     void push.send(a).catch(() => 0).finally(() => {
       alertsSending.delete(key);
-      // its bell row is in place (an unconfirmed one too: paying only once confirmed would push it again each tick)
-      ledger.paid([key]); ledger.save();
+      // paid once its bell row is confirmed on disk; else owed still, never pushed again (ledger.unpushed), paid by a
+      // later look that confirms the row, told again after a restart that lost it
+      ledger.pushed(key, inbox.confirmed); ledger.save();
     });
   }
 }
