@@ -541,12 +541,7 @@ def _intent(flag):
     """The switch guard-intent (Settings › Plugins, off) as the stand-in reads it: its `intent` file here, written or
     removed at each agent's start on this machine. One that can't be changed leaves the folder as it was."""
     try:
-        if plugin_on(INTENT):
-            if not os.path.exists(flag):
-                with open(flag, "w") as f:
-                    f.write("on\n")
-        elif os.path.exists(flag):
-            os.remove(flag)
+        open(flag, "a").close() if plugin_on(INTENT) else os.remove(flag) if os.path.exists(flag) else None
     except OSError:
         pass
 

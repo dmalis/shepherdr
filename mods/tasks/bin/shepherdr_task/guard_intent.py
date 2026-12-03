@@ -173,24 +173,11 @@ def _hc(args, env, look):
     target = env.get("HC_SESSION") or "default"
     own = env.get("SHEPHERDR_GUARD_SESSION") or env.get("SHEPHERDR_GUARD_LIVE") or "shepherdr"
     live = target == own or target in LIVE_SESSIONS
-    cmd = sub = None
-    on = helping = False
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a == "--":
-            break
-        if a in ("-h", "--help"):
-            helping = True
-        elif a == "--on" or a.startswith("--on="):
-            on = True
-            i += a == "--on"
-        elif not a.startswith("-"):
-            if cmd is None:
-                cmd, at = a, i
-            elif sub is None:
-                sub = a
-        i += 1
+    head = args[:args.index("--")] if "--" in args else args
+    helping = bool({"-h", "--help"} & set(head))
+    on = any(a == "--on" or a.startswith("--on=") for a in head)
+    pos = [i for i, a in enumerate(head) if not a.startswith("-") and head[i - 1:i] != ["--on"]] + [None, None]
+    at, cmd, sub = pos[0], *(head[i] if i is not None else None for i in pos[:2])
     if cmd in ("send", "keys"):
         held = None if on or not live else _typed_into(cmd, args[at + 1:], look)
         if held:
@@ -207,30 +194,12 @@ def _hc(args, env, look):
 
 
 def _talked_to(rest):
-    """The terminal(s) `hc send|keys` types into: the first word that is neither an option nor an option's value (send:
-    --if and --timeout take one), after `--` every word; past an option hc doesn't know, the next word too
-    (dmalis/shepherdr#495)."""
-    out, odd, end, i = [], False, False, 0
-    while i < len(rest):
-        a = rest[i]
-        if not end:
-            if a == "--":
-                end = True
-                i += 1
-                continue
-            if a in ("--if", "--timeout"):
-                i += 2
-                continue
-            if a.startswith("-"):
-                odd = odd or (a.split("=")[0] not in ("--if", "--timeout", "--force", "--json", "--wait", "-h", "--help")
-                              and not out)
-                i += 1
-                continue
-        out.append(a)
-        if not odd or len(out) == 2:
-            return out
-        i += 1
-    return out
+    """The terminal `hc send|keys` types into: the first two words that are neither an option nor the value of send's
+    --if or --timeout (after `--`, any word), each checked: past an option hc doesn't know, the second may be it
+    (dmalis/shepherdr#495); otherwise it is the message's text, and no terminal has that name."""
+    end = rest.index("--") if "--" in rest else len(rest)
+    return [a for i, a in enumerate(rest) if i > end or (i < end and not a.startswith("-")
+                                                          and rest[i - 1:i] not in (["--if"], ["--timeout"]))][:2]
 
 
 def _typed_into(cmd, rest, look):
@@ -245,9 +214,8 @@ def _typed_into(cmd, rest, look):
         asks = str(word.asks) if word.asks is not None else None
         if word.state is AgentState.ASKING and asks in PROMPTS:
             what = "an agent's own menu" if asks == PromptKind.MENU.value else f"a {asks} prompt"
-            return HOLD, (f"Shepherdr held: `hc {cmd} {t}` would answer {what} on that agent's screen. A trust, permission or "
-                          "sign-in prompt, or an agent's own menu, is one only the developer answers, in that agent's own "
-                          "terminal (it shows under Needs you); no agent answers it for them. Leave it until they have."), \
+            return HOLD, (f"Shepherdr held: `hc {cmd} {t}` would answer {what} on that agent's screen. It is one only the "
+                          "developer answers, in that agent's own terminal (under Needs you): leave it until they have."), \
                 {"source": "prompt", "asks": asks, "terminal": t}
         labels = record.get("labels") or {}
         role = labels.get("shepherdr.role") or labels.get("herdr.role")   # old name on purpose (rename.py relabels)
@@ -367,17 +335,10 @@ def cmd_guard(words):
         v = guard(list(words), caller_of(), look=live_look)
     except Exception:
         return 3
-    if v.kind == RUN:
-        return 0
-    sys.stderr.write(v.words.rstrip("\n") + "\n")
-    return 77
+    return 0 if v.kind == RUN else sys.stderr.write(v.words.rstrip("\n") + "\n") and 77
 
 
 def risky_sh():
     """RISKY as the stand-in's sh `risky` function: 0 when this call's words could match a rule."""
-    lines = ["risky() {", '  case "$me" in']
-    for name, words in RISKY.items():
-        lines.append(f"    {name}) " + ("return 0 ;;" if words is None else f'w=" {" ".join(words)} " ;;'))
-    lines += ["    *) return 1 ;;", "  esac", '  for a in "$@"; do case "$w" in *" $a "*) return 0 ;; esac; done',
-              "  return 1", "}"]
-    return "\n".join(lines)
+    cases = "".join(f"  {n}) " + ("return 0 ;;\n" if w is None else f'w=" {" ".join(w)} " ;;\n') for n, w in RISKY.items())
+    return f'risky() {{\ncase "$me" in\n{cases}  *) return 1 ;;\nesac\nfor a in "$@"; do case "$w" in *" $a "*) return 0 ;; esac; done\nreturn 1\n}}'
