@@ -38,7 +38,7 @@ import { watchOldNames } from "./old-names.ts";
 import { keepBefore } from "./settings-before.ts";
 import type { Snapshot } from "../web/shared/types.ts";
 import { buildSnapshot, stagesOf } from "./snapshot.ts";
-import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
+import { catalogOf, configOf, enrich, LAYER_12, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats, withForeground } from "./chats.ts";
 import { act, bindBox, findMachines, hc as hcRun, restoreFirsts, resumeHeld, sendState } from "./actions.ts";
@@ -178,7 +178,8 @@ let saidPeer = "";
 let hp = httpsPort();
 g.httpsPort = hp;
 const ownLink = () => (me ? webLink(me.dns, hp) : null);
-const live = new Live(hub, store, () => me, VERSION, ownLink);
+// layer 12 (docs/specs/layers/12-the-page.md): revisioned patches and resume behind the Conversations and marks switch
+const live = new Live(hub, store, () => me, VERSION, ownLink, () => pluginOn(LAYER_12));
 live.web = webBuild(WEB);
 const compat = new Compat();
 const model = new Model(hub, live);
@@ -1309,7 +1310,9 @@ const server = Bun.serve<{ who: string }>({
     if (socket) {
       // the device a page is on (a wake word reaches only its own device's pages, SHEP-240)
       const from = await deviceFrom(req, pass.via);
-      return srv.upgrade(req, { data: { who: pass.who, from } as any }) ? undefined : new Response("upgrade failed", { status: 400 });
+      // layer 12: a page coming back names the revision it has, and resumes from it (live.ts sendFeed)
+      const rev = path === "/api/ws" ? (url.searchParams.get("rev") ?? "").slice(0, 80) || null : null;
+      return srv.upgrade(req, { data: { who: pass.who, from, ...(rev ? { rev } : {}) } as any }) ? undefined : new Response("upgrade failed", { status: 400 });
     }
     if (path === "/api/me") return json({ login: pass.who, via: pass.via, machine: me?.host ?? null, link: ownLink(), version: VERSION, off: offPlugins() });
     if (path === "/api/state" && req.method === "GET") return json(store.doc.version ? store.doc : await store.load());
@@ -1577,6 +1580,8 @@ const server = Bun.serve<{ who: string }>({
       else live.join(ws);
     },
     message(ws, msg) { const d: any = ws.data; if (d.voice || d.desktop) d.bridge?.message(msg); else if (d.bridge) d.bridge.message(String(msg)); else live.message(ws, String(msg)); },
+    // layer 12: a page skipped while its buffer was full catches up as it drains (live.ts drain)
+    drain(ws) { const d: any = ws.data; if (!d.voice && !d.desktop && !d.bridge) live.drain(ws); },
     // a call's page that went without ending it holds the call for it to come back (SHEP-102)
     close(ws) { const d: any = ws.data; if (d.voice) d.bridge?.detach(d.page); else if (d.bridge) d.bridge.end(); else live.leave(ws); },
     // SHEP-173: a muted call sends nothing for minutes (Bun's default closes a quiet socket after 120 s); pages ping too

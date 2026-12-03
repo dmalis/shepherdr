@@ -1,7 +1,7 @@
 // The view model every source (live herdr, demo) fills and the screen draws.
 // Plain JSON both ways: the server sends a Snapshot and chat contents; the client sends Actions.
 import type { BrowserNote } from './browser.ts'
-import type { ChatPatch, SnapPatch } from './patch.ts'
+import type { ChatPatch, SnapPatch, FeedStep } from './patch.ts'
 import type { Stamp } from './build-stamp.ts'
 import type { Attention, TaskAction } from './attention.ts'
 import type { PlainAsk } from './plain-ask.ts'
@@ -1897,7 +1897,10 @@ export interface TermScreen {
 }
 
 export type ServerEvent =
-  | { type: 'snapshot'; snapshot: Snapshot }
+  /** rev: layer 12 (behind its switch), the snapshot's revision; the page comes back with it (?rev=) */
+  | { type: 'snapshot'; snapshot: Snapshot; rev?: string }
+  /** layer 12: the steps since the page's revision, each naming the one it builds on (none: it is current) */
+  | { type: 'patches'; rev: string; steps: FeedStep[] }
   | { type: 'chat'; chat: Chat }
   /** what changed since the snapshot and the chat the page has (web/shared/patch.ts, #1468) */
   | { type: 'patch'; patch: SnapPatch }
