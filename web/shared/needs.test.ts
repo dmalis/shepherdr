@@ -504,3 +504,44 @@ describe("the person's Accept a task waits on (acceptOf, dmalis/shepherdr#861): 
     expect(acceptOf(snapOf({ tasks: [task('A', { status: 'ready', needsAt: T0, repo: 'folder' })] }), 'A', NOW)?.does).toBe('done')
   })
 })
+
+describe('dmalis/shepherdr#934: a fix for a red main shows its Accept under Needs you', () => {
+  // the hold's record as shepherdr-task keeps it (main_breaks.hold): only its red base holds it, its own checks pass,
+  // so the record names the person's Accept of the commit it would land
+  const WORDS = 'Merges while main is red, on your Accept: its own checks pass'
+  const held = (o: Partial<Task> = {}, accept: object | null = { head: 'abc1234def', words: WORDS }) => task('A', {
+    status: 'work', branch: 'task/a', repo: 'branch', pr: { number: 931 } as Task['pr'],
+    baseWait: { line: 'Waits: main is red since 08:17 (check)', base: 'main', state: 'red', check: 'check', url: 'https://github.com/o/r/actions/runs/9', since: T0, ...(accept ? { accept } : {}) } as Task['baseWait'],
+    ...o,
+  })
+
+  test("its Accept is the person's: one need, its card's words, the red main still a quiet need of its own", () => {
+    const s = snapOf({ tasks: [held()] })
+    expect(needsYou(s, {}, NOW).map((n) => [n.task, n.source, n.hold, n.level, n.owner, n.why, n.card])).toEqual([
+      ['A', 'hold', 'merge-accept', 2, 'person', WORDS, 'review:A'],
+    ])
+    expect(needsOf(s, {}, NOW).filter((n) => n.hold === 'main-red').map((n) => [n.level, n.why])).toEqual([[1, 'Waits: main is red since 08:17 (check)']])
+    // the same in every count and list: its task under Needs you, one red dot, and no difference with today's
+    const listed = withActions(s, attentionOf(s, NOW))
+    expect(nowGroups(listed.tasks, taskAlerts(s, NOW)).find((g) => g.name === 'Needs you')!.tasks.map((t) => t.id)).toEqual(['A'])
+    expect(needsCount(listed)).toBe(1)
+    expect(compareWithToday(s, {}, NOW).differences).toEqual([])
+    // the Accept it waits on merges its branch
+    expect(acceptOf(s, 'A', NOW)?.needs.map((n) => [n.hold, n.owner])).toEqual([['merge-accept', 'person']])
+    // and its chat pins the decision in the record's words
+    expect(openQuestions(s, { task: 'A' }, NOW).map((q) => [q.kind, q.what])).toEqual([['decision', WORDS]])
+  })
+
+  test('a red main that names no Accept stays quiet, as does one already accepted, done or archived', () => {
+    for (const t of [held({}, null), held({ accepting: true }), held({ status: 'merging' }), held({ status: 'done' }), held({ archived: NOW })]) {
+      const s = snapOf({ tasks: [t] })
+      expect(needsYou(s, {}, NOW)).toEqual([])
+      expect(needsCount(withActions(s, attentionOf(s, NOW)))).toBe(0)
+    }
+  })
+
+  test('a new head is a new need the person has not seen', () => {
+    const one = (head: string) => needsYou(snapOf({ tasks: [held({}, { head, words: WORDS })] }), {}, NOW)[0].id
+    expect(one('abc1234def')).not.toBe(one('fed4321cba'))
+  })
+})

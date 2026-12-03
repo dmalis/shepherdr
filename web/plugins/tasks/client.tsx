@@ -21,6 +21,7 @@ import { SpaceIcon } from '@client/space-icon.tsx'
 import type { MergeEvidence, Message, Snapshot, Task } from '@shared/types.ts'
 import { visionPairWords } from '@shared/vision-changes.ts'
 import { acceptCard } from '@shared/landing.ts'  // dmalis/shepherdr#882: what every Accept sends
+import { redAccept } from '@shared/main-breaks.ts'
 import { askedWords, isEverything, machineLabel, nowGroups, onBranch, placeDown, reposOf, spaceLabel, spaceOnFolder, spacesOf, etaOf, headLine, leftWords, statusWord, taskChat, taskGroup, taskLine, taskWhen, tasksIn, tstate, workKey, workName, type Repo } from '@shared/view.ts'
 import { KindName } from '@plugins/chat/kind.tsx'
 import { Markdown } from '@plugins/chat/markdown.tsx'
@@ -463,7 +464,8 @@ export function ReviewCard({ t, ctx }: { t: Task; ctx: 'thread' | 'pin' }) {
 export function DecisionCard({ task: t, here }: { task: Task; here: boolean }) {
   return (
     <>
-      <ReviewCard t={t} ctx="pin" />
+      {/* #934: a fix for a red main asks on its red-main card, not as a hand-in */}
+      {redAccept(t) ? <BaseWaitCard t={t} /> : <ReviewCard t={t} ctx="pin" />}
       {!here && <button type="button" className="lk chlink" onClick={() => open(t)}>See its hand-in in Tasks</button>}
     </>
   )

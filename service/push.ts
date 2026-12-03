@@ -17,6 +17,7 @@ import { attentionOf } from "../web/shared/attention.ts";
 import { actionUrl } from "../web/shared/action-link.ts";
 import { DEFAULT_LEVEL, levelOf, OFF, PUSH_TTL_S, REACH, type Reach } from "../web/shared/reach.ts";
 import { acceptCard } from "../web/shared/landing.ts";  // dmalis/shepherdr#616, #882: the held pair and the record its Accept sends
+import { redAccept } from "../web/shared/main-breaks.ts";
 import { askAlerts } from "./person-asks.ts"; // dmalis/shepherdr#756
 
 /** a push alert; its buttons (SHEP-243) and what each does: answer a card, accept a task, reply in its chat */
@@ -123,7 +124,8 @@ export function alertsOf(snap: any, said: (chat: string) => string | undefined =
   for (const t of snap.tasks ?? []) if (reviews.has(t.id) || (t.status === "ready" && !t.archived && t.accepting)) {
     // dmalis/shepherdr#756: one On hold says why it is held (its Assistant couldn't decide its landing), not Finished,
     // and only opens its card: the card's Merge accepts the commit it was held at (onHoldHead), a button here couldn't
-    const hold = t.status !== "ready" && t.settings?.onHold;
+    // #934: a fix for a red main says what its Accept does, and opens its card (its Merge sends the commit it shows)
+    const hold = t.status !== "ready" && (t.settings?.onHold || redAccept(t)?.words);
     now.set(`ready:${t.id}`, { title: T.toastTitle(taskWho(snap, t.id), hold ? T.NEEDS_YOU : T.FINISHED), body: hold || t.summary || "Tap to look at it.", tag: t.id, topic: "ready", place: t.place, waits: true,
       ...((r) => (r ? { url: actionUrl(snap, r), action: r.id } : { url: alertUrl({ place: t.place, task: t.id }) }))(review.get(t.id)),
       // the card's own button, saying what it does (web/shared/ready-words.ts, dmalis/shepherdr#29): Close, Merge into main

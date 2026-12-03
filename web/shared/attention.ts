@@ -21,6 +21,7 @@ import { asksYou } from './plain-ask.ts'
 import { askKey, askingPlaces, asksShown } from './person-asks.ts'
 import { askWords } from './overrides.ts'
 import { NOT_RUNNING } from './needs-words.ts'
+import { redAccept } from './main-breaks.ts'
 
 export type Alert = NonNullable<Snapshot['alerts']>[number]
 
@@ -266,6 +267,13 @@ export function projectAttention(snap: AttentionSnap, now = Date.now()): Attenti
     if (hold && t.status !== 'ready' && t.status !== 'merging' && !t.accepting) {
       const since = t.settings?.onHoldAt ?? t.needsAt ?? t.at ?? 0
       add({ id: `review:${t.id}:${since}`, owner: 'you', kind: 'review', what: hold, since, place: t.place, task: t.id, chat, card: `review:${t.id}`, ...(stale ? { stale } : {}) })
+      theirs.add(t.id)
+    }
+    // - #934: only its red base holds it and its own checks pass: the hold names the person's Accept, which lands it
+    //   whatever Merge says (a new head is a new one)
+    const red = redAccept(t)
+    if (red) {
+      add({ id: `review:${t.id}:${red.head}`, owner: 'you', kind: 'review', what: red.words, since: t.baseWait?.since ?? t.needsAt ?? t.at ?? 0, place: t.place, task: t.id, chat, card: `review:${t.id}`, ...(stale ? { stale } : {}) })
       theirs.add(t.id)
     }
     // - a change to its own settings an agent asked for (#617): only the person's yes applies it; its task works on

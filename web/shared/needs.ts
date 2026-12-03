@@ -13,6 +13,7 @@
 // red counts in a step that must change none but its named fixes.
 import RULE from './needs-rule.json'
 import { assistantLands, mergeHold } from './applies.ts'
+import { redAccept } from './main-breaks.ts'
 import { attentionOf, holds, inScope, type Action } from './attention.ts'
 import { DECIDES_DEFAULT, type Decides } from './decides.ts'
 import { BAN_DEFAULT, NOT_GREEN_DEFAULT, type BanRisk, type NotGreen } from './landing.ts'
@@ -135,7 +136,8 @@ const HOLD_CLOSES: Partial<Record<Hold, string>> = {
 /** the holds a Ready task (or one On hold) waits on the person's Accept for, each its own need, in its card's order.
  *  None named: Ready waiting for their Accept */
 function holdsOf(t: Task | undefined): Hold[] {
-  if (!t) return ['merge-accept']
+  // #934: its red base's hold names the person's Accept: a merge held for it, and nothing else
+  if (!t || redAccept(t)) return ['merge-accept']
   const h = t.settings?.holds
   const vision: Hold[] = t.visionHeld || h?.vision ? ['vision'] : [], proof: Hold[] = h?.proof ? ['proof'] : []
   // On hold: its Assistant held its landing (a ban-risk flag); the proof and vision holds landing.py keeps beside it
@@ -154,6 +156,8 @@ const PROOF_SAVED = 'Waits for you to merge it: Proof is on and it has none yet.
  *  hold's with no words of its own, else the plain Accept's. A hold with no saved words takes the row's generic ones
  *  (web/shared/applies.ts mergeHold) */
 function holdWhy(hold: Hold, t: Task | undefined, today: string, all: Hold[]): string {
+  const red = t && redAccept(t)
+  if (red) return red.words
   const h = t?.settings?.holds, saved = t?.waitsWhy
   const free = saved && saved !== PROOF_SAVED && saved !== h?.vision ? saved : undefined
   const owner: Hold | undefined = !free ? undefined : all.includes('ban-risk') ? 'ban-risk' : all.includes('vision') && !h?.vision ? 'vision' : all.includes('merge-accept') ? 'merge-accept' : undefined
@@ -169,7 +173,7 @@ function holdWhy(hold: Hold, t: Task | undefined, today: string, all: Hold[]): s
  *  hasn't seen; deep-modules.md "The record"); every other Accept hold is its hand-in. Either way it stays when a
  *  sibling hold on the same head clears */
 const holdId = (hold: Hold, a: Action, t: Task | undefined) =>
-  `hold:${hold}:${a.task}:${hold === 'vision' && t?.visionHeld?.head ? `${t.visionHeld.head}..${t.visionHeld.base}` : a.since}`
+  `hold:${hold}:${a.task}:${hold === 'vision' && t?.visionHeld?.head ? `${t.visionHeld.head}..${t.visionHeld.base}` : (t && redAccept(t)?.head) || a.since}`
 
 /** the facts today's action gives the rule, or null when it is no need (a chat's ask read off its words). A review
  *  action is read in needsOf, one record per hold */

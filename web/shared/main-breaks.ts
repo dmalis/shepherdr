@@ -26,10 +26,22 @@ export const mainBreaksAbout = (v: MainBreaks) =>
     ? 'Tasks merge whatever state their base branch is in on GitHub.'
     : 'While a task’s base branch has a failed check, or none yet, on its newest commit, Shepherdr merges nothing into it without your own Accept and takes its tasks out of GitHub’s merge queue, where one can still land first. Waiting tasks merge by themselves once it’s green.'
 
+/** dmalis/shepherdr#934: what the hold offers the person while only its red base holds a task whose own checks pass:
+ *  their Accept of `head`, the commit it would land, which passes the hold (main_breaks.hold: base_wait.accept), and
+ *  the words its card and Needs you show */
+export type BaseWaitAccept = { head: string; words: string }
+
 /** what shepherdr-task keeps on a task while its merge waits for its base (main_breaks.hold: base_wait) */
-export type BaseWait = { line: string; base: string; state: 'red' | 'running' | 'missing' | 'unknown'; check?: string; url?: string; since?: number }
+export type BaseWait = { line: string; base: string; state: 'red' | 'running' | 'missing' | 'unknown'; check?: string; url?: string; since?: number; accept?: BaseWaitAccept }
 
 const STATES = new Set(['red', 'running', 'missing', 'unknown'])
+
+/** an accept as shepherdr-task keeps it, or null: a commit and its words */
+function acceptOf(v: unknown): BaseWaitAccept | null {
+  const a = v as Record<string, unknown> | null
+  return a && typeof a === 'object' && typeof a.head === 'string' && /^[0-9a-f]{7,64}$/.test(a.head) && typeof a.words === 'string' && a.words.trim()
+    ? { head: a.head, words: a.words.trim() } : null
+}
 
 /** a base_wait as shepherdr-task keeps it, or null; a link only to GitHub */
 export function baseWaitOf(v: unknown): BaseWait | null {
@@ -41,12 +53,21 @@ export function baseWaitOf(v: unknown): BaseWait | null {
     ...(typeof b.check === 'string' && b.check ? { check: b.check } : {}),
     ...(url ? { url } : {}),
     ...(typeof b.since === 'number' ? { since: b.since } : {}),
+    ...((a) => (a ? { accept: a } : {}))(acceptOf(b.accept)),
   }
+}
+
+/** dmalis/shepherdr#934: the Accept a task's red-main hold offers the person, while it waits for it: not accepted yet,
+ *  not merging, not Ready (its Ready card's own Accept is that one), done or archived. The one reading of it: Needs
+ *  (web/shared/attention.ts, needs.ts), its card and its pinned decision all ask here */
+export function redAccept(t: { status?: string; accepting?: unknown; archived?: unknown; baseWait?: BaseWait }): BaseWaitAccept | null {
+  const a = t.baseWait?.accept
+  return a && !t.accepting && !t.archived && !['ready', 'merging', 'done'].includes(t.status ?? '') ? a : null
 }
 
 /** a merge the hold let through (main_breaks.bypass, GitHub's admin bypass): only the person's own Accept of that
  *  commit; kept on the task as red_merge, the base's state at the merge */
-export type RedMerge = Omit<BaseWait, 'line'> & { by: 'person' }
+export type RedMerge = Omit<BaseWait, 'line' | 'accept'> & { by: 'person' }
 
 /** a red_merge as shepherdr-task keeps it, or null; a link only to GitHub */
 export function redMergeOf(v: unknown): RedMerge | null {
@@ -54,7 +75,7 @@ export function redMergeOf(v: unknown): RedMerge | null {
   if (!r || typeof r !== 'object' || r.by !== 'person') return null
   const b = baseWaitOf({ ...r, line: '-' })
   if (!b) return null
-  const { line: _, ...rest } = b
+  const { line: _, accept: __, ...rest } = b
   return { ...rest, by: 'person' }
 }
 
