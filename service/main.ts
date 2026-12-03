@@ -681,7 +681,7 @@ const withConversations = (snap: Snapshot, b: { machines: string[] }): Snapshot 
 };
 // what each module adds to the snapshot, in this order: Triage's cards and the open questions reach Needs you before alertNewAnd
 // counts the alerts; the stall view goes on after them so it never counts or pushes; Feedback last (service/snapshot.ts)
-const STAGES = stagesOf<Parameters<NonNullable<typeof model.onBuild>>[0]>({ next: (snap, b) => withConversations(withNext(snap, b), b), triage: withTriage, alerts: alertNewAnd, stalls, feedback: withFeedback });
+const STAGES = stagesOf<Parameters<NonNullable<typeof model.onBuild>>[0]>({ next: withNext, conversations: withConversations, triage: withTriage, alerts: alertNewAnd, stalls, feedback: withFeedback });
 const snapshotOf = (b: Parameters<NonNullable<typeof model.onBuild>>[0]) => live.setSnapshot(buildSnapshot(compat.snapshot({
   host: me?.host ?? "this machine", user: me?.name ?? "You", spaces: b.spaces, sections: b.sections, rows: b.rows, artifacts: artifacts.list, automations: b.automations,
   settings: [...settings.sections(webNow ?? ownLink(), b.spaces.map((s: any) => ({ id: s.id, name: s.name, machine: s.machine ?? null, repo: spaceRepo(s) })), b.machines, me?.host ?? "this machine"),

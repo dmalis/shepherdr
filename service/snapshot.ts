@@ -8,5 +8,7 @@ export const buildSnapshot = <B>(base: Snapshot, stages: readonly Stage<B>[], b:
 export const withAsks = (snap: Snapshot, b: { personAsks?: Snapshot["personAsks"] }): Snapshot => (b.personAsks?.length ? { ...snap, personAsks: b.personAsks } : snap);
 /** The stages in the order that keeps the rules: Triage's cards and the open questions reach Needs you before the alerts
  *  are counted; the stall view goes on after them so it never counts or pushes; Feedback last. main.ts hands in its own. */
-type Parts<B> = { next: Stage<B>; triage: Stage<B>; alerts: Stage<B>; stalls: { apply: (snap: Snapshot, rows: any[]) => Snapshot }; feedback: Stage<B> };
-export const stagesOf = <B extends { rows: any[]; personAsks?: Snapshot["personAsks"] }>(p: Parts<B>): Stage<B>[] => [p.next, p.triage, withAsks, p.alerts, (snap, b) => p.stalls.apply(snap, b.rows), p.feedback];
+type Parts<B> = { next: Stage<B>; conversations?: Stage<B>; triage: Stage<B>; alerts: Stage<B>; stalls: { apply: (snap: Snapshot, rows: any[]) => Snapshot }; feedback: Stage<B> };
+/** layer 12b: the conversations (service/conversations.ts) right after withNext; they count nowhere */
+export const stagesOf = <B extends { rows: any[]; personAsks?: Snapshot["personAsks"] }>(p: Parts<B>): Stage<B>[] =>
+  [p.next, ...(p.conversations ? [p.conversations] : []), p.triage, withAsks, p.alerts, (snap, b) => p.stalls.apply(snap, b.rows), p.feedback];
