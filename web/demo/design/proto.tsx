@@ -34,7 +34,7 @@ function Tabs({ on }: { on: 'Chat' | 'Tasks' | 'Today' | 'Work' }) {
   const lit = on === 'Work' ? 'Projects' : on
   return (
     <nav className="dz-tabs" aria-label="Views">
-      {all.map((t) => <span key={t} className={cx(t === lit && 'on')}><I n={icon[t]!} />{t}{t === 'Tasks' || t === 'Today' ? <b className="cnt needs">4</b> : null}</span>)}
+      {all.map((t) => <span key={t} className={cx(t === lit && 'on')}><I n={icon[t]!} />{t}{t === 'Tasks' || t === 'Today' ? <b className="cnt needs">{NEEDS.length}</b> : null}</span>)}
     </nav>
   )
 }
@@ -51,7 +51,7 @@ function SpaceHead({ extra }: { extra?: ReactNode }) {
       {phone && <span className="ib"><I n="burger" /></span>}
       <div className="grow"><div className="t"># shop</div><div className="s">2 working · 2 next</div></div>
       {extra}
-      {!phone && <><span className="ib"><I n="doc" /></span><span className="ib"><I n="folder" /></span><span className="ib"><I n="tasks" /><span className="cnt needs">4</span></span></>}
+      {!phone && <><span className="ib"><I n="doc" /></span><span className="ib"><I n="folder" /></span><span className="ib"><I n="tasks" /><span className="cnt needs">{NEEDS.length}</span></span></>}
     </header>
   )
 }
@@ -138,7 +138,7 @@ function ChatA({ open }: { open?: boolean }) {
     <div className="dz-stack">
       <div className="in">
         <div className="top">
-          <span className="cnt needs">3</span>
+          <span className="cnt needs">{PINNED.length}</span>
           <div className="grow">
             <div className="q">{open ? 'For you' : Q.q}</div>
             {!open && <div className="who">{Q.task} · and 2 more</div>}
@@ -165,15 +165,16 @@ function ChatA({ open }: { open?: boolean }) {
 const PINNED = [
   { i: 'ask' as IconName, c: 'c-red', n: Q.q, s: `${Q.task} · recommends Stripe`, v: '2h' },
   { i: 'term' as IconName, c: 'c-red', n: 'Allow a command in its terminal', s: 'Bigger checkout button on phones · only you can answer it', v: '5m' },
+  { i: 'ask' as IconName, c: 'c-red', n: 'Enter the sign-in code', s: 'Download last month’s invoices · in its browser', v: '4m' },
   { i: 'ready' as IconName, c: 'c-ready', n: 'Merge Faster product search into main?', s: 'Checks passed · 2 review rounds · proof', v: '8h' },
 ]
 
 function PinBar({ expanded }: { expanded?: boolean }) {
   return (
-    <button type="button" className="dz-pin" aria-expanded={expanded} aria-label={`3 things for you. First: ${Q.q}`}><div className="in">
-      <span className="ticks" aria-hidden="true"><i className="on" /><i /><i /></span>
+    <button type="button" className="dz-pin" aria-expanded={expanded} aria-label={`${PINNED.length} things for you. First: ${Q.q}`}><div className="in">
+      <span className="ticks" aria-hidden="true">{PINNED.map((p, k) => <i key={p.n} className={cx(k === 0 && 'on')} />)}</span>
       <div className="grow">
-        <div className="l1"><span className="kind">For you · 3</span> · {Q.q}</div>
+        <div className="l1"><span className="kind">For you · {PINNED.length}</span> · {Q.q}</div>
         <div className="l2">{Q.task}</div>
       </div>
       <span className="ib"><I n={expanded ? 'x' : 'down'} /></span>
@@ -192,7 +193,7 @@ function ChatB({ open }: { open?: boolean }) {
     </>
   )
   const sheet = phone ? (
-    <><div className="dz-scrim" /><div className="dz-sheet" role="dialog" aria-label="For you"><span className="grab" /><DecisionCard flat /><div className="lab" style={{ padding: '4px 0 0' }}>2 more for you</div><div style={{ display: 'grid', margin: '0 -8px' }}>{PINNED.slice(1).map((p) => (
+    <><div className="dz-scrim" /><div className="dz-sheet" role="dialog" aria-label="For you"><span className="grab" /><DecisionCard flat /><div className="lab" style={{ padding: '4px 0 0' }}>{PINNED.length - 1} more for you</div><div style={{ display: 'grid', margin: '0 -8px' }}>{PINNED.slice(1).map((p) => (
       <button type="button" key={p.n} className="dz-nrow"><I n={p.i} c={p.c} /><span className="n">{p.n}</span><span className="v">{p.v}</span><span className="s">{p.s}</span></button>
     ))}</div></div></>
   ) : (
@@ -219,7 +220,7 @@ function ChatC() {
   return (
     <Frame main={
       <main className="dz-main">
-        <SpaceHead extra={<span className="btn s" style={{ gap: 6 }}><span className="cnt needs">3</span>For you</span>} />
+        <SpaceHead extra={<span className="btn s" style={{ gap: 6 }}><span className="cnt needs">{PINNED.length}</span>For you</span>} />
         <div className="dz-rel" style={{ gridTemplateRows: 'minmax(0,1fr)' }}>
           <div className="dz-scroll"><div className="dz-col">
             <Talk under={false} />

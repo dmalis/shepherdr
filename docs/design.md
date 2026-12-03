@@ -326,7 +326,8 @@ Use these before making anything new; each has its states in `ds.css`.
   in a narrow card (a task's pane), the review card's two buttons share its width, the primary last, as a sheet's do:
   side by side when both fit, else each the card's whole width (`web/plugins/tasks/review-card.css`). Target: every
   card's buttons do. Target (ui-rebuild.md, slices 1 and 6): one decision card for whatever is the person's (a
-  question, a hand-up, a landing, a proposal, a prompt only they may answer), drawn from the need's record: who and
+  question, a hand-up, a landing, a proposal, a held command, a prompt only they may answer; each keeps its own
+  actions and answer route), drawn from its open item: who and
   since when, the question, one sentence why it waits and for whom, each choice as a row with what it changes
   (the contract's `changes`) and the recommendation marked, then room for their own words; its folded form is a row.
   The Start card is one too.

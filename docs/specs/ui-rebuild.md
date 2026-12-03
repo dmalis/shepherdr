@@ -90,9 +90,15 @@ and critiqued with the rest ([below](#the-codex-sketch-critiqued)).
 
 **Why B:** it keeps the letter of promise 6 (pinned at the top of the chat however much talk comes after) in one line,
 and frees the room by the box, the audit's worst crowding, for the box and its suggested replies alone. Every kind of
-open item joins the one bar: a question, a hand-up, a landing decision, and a prompt only the developer may answer
-(the banner goes; its row says "only you can answer it" and opens its terminal). Answering is near the thumb, in a
-sheet. The bar is the chat's one red.
+open item joins the one bar: a question, a hand-up, a landing decision, a command the guard held, and a prompt only
+the developer may answer (the banner goes; its row says "only you can answer it" and opens its terminal). Answering
+is near the thumb, in a sheet. The bar is the chat's one red. It holds exactly today's tray's items and answers each
+the way the tray does now ([section 3](#3-what-each-reads-from-the-foundations-records)): a new look over the same
+model and routes, never a second list.
+
+**One count.** The bar's number, the Tasks badge and Needs you's count are one number: open items in that scope, from
+one read. A task with two open items counts two everywhere, and its row says "2 for you" with the first item's title;
+the prototype draws the bar, its ticks and the badges from one list for that reason.
 
 **The rest of the chat, in every direction** (already decided by #898 and #837, drawn here as they would read):
 - **A task is one quiet line per change that matters** (#898): its mark, its name, what changed and what to do,
@@ -128,8 +134,11 @@ moves after the name, quiet, and only where it tells two apart (it is the same s
 **Why C:** promise 7 puts what is proven and what isn't first, and the developer came to the page to decide. The
 hand-in is the top of the page and the pinned decision at once, so it is said once (the audit's four "Merge its
 changes into main?" become one). Below it, in one scroll as B has it: the Start card it was built and reviewed
-against, folded to its first line, then the timeline. A pinned bar shows the decision only once the outcome has
-scrolled out of view, as GitHub's sticky header keeps a pull request's state.
+against, folded to its first line, then the timeline. The task's pinned bar holds every open item of the task, as in
+a chat, whether or not it has handed in (a working task with a question shows the bar and no outcome). The one item
+it leaves out is the landing decision while the outcome is on screen, since the outcome is that decision; once the
+outcome scrolls out of view the landing decision joins the bar again, as GitHub's sticky header keeps a pull
+request's state. A question that comes beside a hand-in stays on the bar.
 
 **The Start card** is a card before the task starts (Cards A's `cards-a`, first): the question "Start <title>?", what
 will be built, what you'll notice, what is left out, the choices made for you each with Turn back (promise 4), and the
@@ -148,7 +157,7 @@ Start. Once started it is kept, folded, on the task page.
 `need`, options each with a `label` and the `changes` it makes (required), a `recommended` option and `blocking`;
 a `prompt` names its agent, kind and what, with a recommendation never typed into the agent; a `landing` carries
 its review rounds and last verdict. Promise 5 asks for exactly this: "a recommendation, what each choice changes and
-room to answer in their own words". One card shape serves a question, a hand-up, a landing, a proposal and a prompt;
+room to answer in their own words". One card shape serves a question, a hand-up, a landing, a proposal, a held command and a prompt, each with its own actions;
 its folded form is a row (C's), used in the pinned bar's list and in Needs you.
 
 ### The Codex sketch, critiqued
@@ -176,15 +185,21 @@ interface; nothing here adds a second reader.
 
 | Part | Reads | Interface (layer) |
 |---|---|---|
-| The pinned bar, its sheet and Needs you | Every open need whose owner is the developer: kind, title, need, options with `changes`, `recommended`, `blocking`, since, the task or chat it belongs to; marked "Assistant not running" when it is down (promise 6) | `needsOf(scope)` and `may_settle` (3a, 9, 10); `needs-open.ts`'s items on the page |
-| An answer from the card | Settles the need by id; the answered card says "Answered: <pick> · waiting for <asker>" until the asker has it | `settle(id, how, words)` (9, 10); `lineOf` (12a) |
+| The pinned bar, its sheet | The chat's open items, each with its kind, one line, since, the tasks it holds, and the question, hand-up, typed ask, task or held command behind it; "Assistant not running" when it is down (promise 6) | `openQuestions(snap, scope)` and `assistantDown` (`web/shared/open-questions.ts`): today's tray's one model, read as it is. Needs' `needsOf` gives the counts and owners (3a, 10) |
+| An answer from the card, kind by kind | **card** (an agent's question): its choices and answer go to the chat it names, as the tray's card sends them today, straight to the asking agent when the Assistant is down. **handup** and **typed**: as the tray answers them today (`shepherdr-task` reply through the Assistant, or to the worker when none runs). **decision**: the hand-in's own actions (Merge into main, Not now). **command**: Leave it (`need-clear`, the developer's alone) and Copy command only where its folder and session were kept (`heldCopy`). **prompt**: Open its terminal | The routes `tray.tsx` and its cards use now. Each kind moves to `settle(id, how, words)` (9, 10) only when its typed form is in the conversation store: hook questions aren't yet (12d, "Question-card answers through deliver … next part") |
+| An answered item | Stays on the bar, "Answered: <pick> · waiting for <asker>", until its delivery is confirmed (two checks) or its source closes it; Not delivered puts Send again on its row | `lineOf` and `ticksOf` (12a); the tray's answered state today |
 | A message's marks | One check, two, a clock, Not delivered with its cause; why it waits | `ticksOf`, `whyWaits`, `lateOf` (`web/shared/marks.ts`, 12a to 12d) |
 | A conversation's quiet line | Who asked whom what, the answer, its marks | `lineOf` (12a) |
 | A task's quiet line in a chat | Only a change that matters to the developer | `web/shared/chat-lines.ts` (#898) |
 | A task row's mark and group | Agent state (starting, working, asking, resting, gone) with since and cause; Needs' owner (you, With Shepherdr); the start intent (now, at, after) for Up next; the landing decision for Done today | Agent state's `Word` (6); `needsOf` (10); `start_intent` (3d); the Merge gate's decision (8b) |
 | A row's second line | What it needs (the need's title) or just did (its last change that matters) | `needsOf`; `chat-lines.ts` |
 | The header's work line | Counts of working, next and with Shepherdr in this space | the task store's list (5) and Agent state (6) |
-| The outcome (hand-in) | Its result, proof, what is not proven, checks run and not run, review rounds and the last verdict, choices made for you, the vision line, the landing decision with its options | The Review ledger's `ledger(t, head)` (8); the landing `ask` (8b, 15); the hand-in's evidence (the proof artifact, layer 14 for checks run for the reviewer) |
+| The outcome: its result and what is proven | Summary, details, proof, what is not proven, its files and commits | The hand-in's `evidence(t)` (`proof.py`): `summary`, `details`, `proof`, `unproven`, `commits`, `diff` |
+| The outcome: checks | The checks GitHub ran and their state | `evidence(t)`'s `checks` (`checks_of`). **Checks that did not run have no record:** a prerequisite of slice 5 (layer 14's checks run for the reviewer is the nearest), until then not shown |
+| The outcome: review | Rounds used of allowed, the last verdict, must fix, whether it covers the head | The Review ledger's `ledger(t, head)` (8) |
+| The outcome: choices made for you | One row each, with Turn back | **No typed record:** today they are prose in the ready `details` under "Decided without you". A typed list on the hand-in is a prerequisite of slice 5; until then the outcome shows `details` as written and draws no rows |
+| The outcome: the vision line | The three answers, checked or not | `t.vision_answers` (`vision.py`, written by ready) |
+| The outcome: the decision | Its options with their actions, the recommendation, what it waits for | The landing `ask` and the Merge gate's decision and holds (8b, 15) |
 | The Start card | What will be built, what you'll notice, left out, choices made for you, the switches with their source | **No record yet** (3d: "the Start card writing the intent … has no record yet"); the switches from 3c's `effective()` with its source |
 | Anything shown while the page can't reach Shepherdr | Last known, with since when | the feed's revision and `last-known` (12a, #596) |
 
@@ -197,23 +212,28 @@ passing (or replaces each with one that checks the same). Behind the layers' swi
 
 1. **The decision card.** One component for a question, a hand-up, a landing, a proposal and a prompt (Cards A),
    drawn from the need's record: the question, why it waits and for whom (`whyWaits`, 11b), each option with what it
-   changes, the recommendation marked, "Or answer in your own words" (the box, replying to it); a prompt's card opens
-   its terminal and nothing else. Replaces today's question card, prompt card and the review card's decision; choice
-   chips go. Its folded form, the row, is part of it. After: layer 12's remaining parts that touch the same files
-   (the one-at-a-time rule in rebuild.md).
+   changes, the recommendation marked, "Or answer in your own words" (the box, replying to it). Each kind keeps its
+   own actions and answer route (section 3): a prompt waiting on an agent's screen opens its terminal; a command the
+   guard held keeps Leave it and, only where its folder and session were kept, Copy command; a hand-in keeps its own.
+   Replaces how today's question card, held-command card, prompt card and the review card's decision look, not what
+   they do; choice chips go. Its folded form, the row, is part of it. After: layer 12's remaining parts that touch
+   the same files (the one-at-a-time rule in rebuild.md).
 2. **The pinned bar.** In a space's chat and a task's: one line under the header, a sheet on a phone, a panel on a
-   desktop; every open need of the chat's scope in it, ordered blockers first. Deletes the tray over the box, the
-   prompt banners (`Stuck`), and the "1 question below" pill. "Assistant not running" said on the bar when it is.
-   After: 1.
+   desktop; `openQuestions`' items of the chat's scope, ordered blockers first, one count with the Tasks badge and
+   Needs you. Deletes the tray's place over the box (its model stays), the prompt banners (`Stuck`), and the "1
+   question below" pill. "Assistant not running" said on the bar when it is, and a card's answer then goes straight
+   to the asking agent, as today. An answered item stays until its delivery is confirmed. After: 1.
 3. **The chat's lines and marks.** Marks inside the bubble, words only under the last bubble they concern; the
    header's work line in place of the model; a live browser card folded to one line with its Take over. After: 2.
 4. **The task list.** The groups (Needs you, Working with With Shepherdr, Up next, Done today), one line a row on a
    desktop and two on a phone, its second line what it needs or just did, the project after the name. Keeps Views
    for the day, the filter sheet, the one shortcut per row and the swipe. After: 1 (its rows link to the card).
 5. **The task page, outcome first.** The outcome on top as the hand-in and its decision; checks, review and the pull
-   request in one line; the Start card, the timeline and the chat folded after, in one scroll; the pinned bar only
-   once the outcome scrolls away. Deletes the folded "Hand-in and status" and the second status heading. After: 1, 2,
-   and layer 15's landing decision for what the hand-in reads.
+   request in one line; the Start card, the timeline and the chat folded after, in one scroll; the task's pinned bar
+   with every open item, leaving out only the landing decision while the outcome is on screen. Deletes the folded
+   "Hand-in and status" and the second status heading. After: 1, 2, and layer 15's landing decision. Needs first:
+   a typed list of the choices made for the developer on the hand-in, and a record of checks that did not run
+   (section 3); until each lands, the outcome leaves its part out rather than parse prose.
 6. **The Start card.** The card before work starts, and its folded copy on the task page. Waits for a Start card
    record, which no layer builds yet (3d left it out: "it has no record yet"): an issue of its own, filed from this
    note, writes the card with the task and its start intent in one write. The card's look is settled here; it isn't
