@@ -38,6 +38,7 @@ import { visionPairArgs } from "../web/shared/vision-changes.ts";
 import { cardArgs } from "../web/shared/landing.ts";  // dmalis/shepherdr#882
 import { feedback } from "./feedback.ts";
 import { answerTooLong } from "./answer-size.ts";
+import { ASKS, boxWatch, GONE_WORDS, repliedIn } from "./box-watch.ts";
 
 const attachDir = () => join(appHome(), "data", "chat-attach");
 /** files in one message at most (the page says so before it sends: web/plugins/chat/client.tsx) */
@@ -126,6 +127,9 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
     return { ok: true, waiting: true, waitsFor: "turn" };
   };
   if (b.hold && midTurn(hub.terminals.get(a))) return forTurn();
+  // #965: an earlier message of the developer's sits unsent in its box: this one waits behind it (typed now, it would
+  // be glued onto those words), and goes by itself once they are sent, discarded or cleared
+  if (boxWatch.blocks(a)) return forTurn();
   // dmalis/shepherdr#59: its agent asks something (a card in its chat, or its own menu): nothing is typed and no key
   // closes it, so the message waits until it is answered and then goes by itself, never refused. One sent after
   // another that waits so goes after it, never before
@@ -154,6 +158,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   if (stillStarting(r)) return forTurn(true);
   // (stuck: it stayed in Claude Code's box; sent again with this id it gets only its Enter: send-once.ts)
   if (r.code !== 0) throw Object.assign(new Error(refusal(r).message), { stuck: !!r.stuck });
+  watchBox(a, kindOf(t) ?? "", cid, body, text, at);
   return { ok: true, at };
 }
 
@@ -261,6 +266,7 @@ export function resumeHeld(hub: Hub, compat: Compat, every = 1000) {
 /** tests: a service restart (what waits is read from disk again); wipe: and nothing on disk either */
 export function forgetHeld(wipe = false) {
   held.length = 0;
+  boxWatch.forget(wipe);
   cleared.clear();
   onItsWay.clear();
   going.clear();
@@ -325,6 +331,8 @@ function drain() {
         // its question just went: one more look first, so the hook has read its answer before anything is typed
         if (alive && m.answer && !cleared.has(m.addr)) { cleared.add(m.addr); behind.add(m.addr); continue; }
         if (alive && !m.answer && !m.now && midTurn(m.hub.terminals.get(m.addr))) continue;
+        // #965: the developer's earlier words still in its box: this one waits until they are gone
+        if (alive && boxWatch.blocks(m.addr)) { behind.add(m.addr); continue; }
         const i = held.indexOf(m);
         if (i < 0) continue;
         // the ones ahead of it as it leaves: put back, it goes after those of its agent and before any sent since, wherever
@@ -364,6 +372,7 @@ function drain() {
         if (r.code !== 0 && m.cid && !r.stuck && safeDelivery()) refusedRows.set(m.cid, { ...m, at: Date.now(), failed: refusal(r).message });
         // it went: asked again with its id (a page that lost its answer, or checking on it), it says so, across a restart
         if (r.code === 0 && m.cid) noteWent(m.cid, at);
+        if (r.code === 0) watchBox(m.addr, m.kind, m.cid, m.body, m.text ?? m.body, at);
       }
     } finally {
       busy = false;
@@ -686,7 +695,22 @@ async function sendToEnded(hub: Hub, b: any, compat: Compat, old: string): Promi
   return sendNow(hub, { ...b, addr: got.addr, quote, tags, quoteTask, hold: true }, compat);
 }
 
+/** #965: the watch of the developer's words left in a box reads this service's terminals, screens and logs; it looks
+ *  again whenever an agent's word changes (the Hub's events) */
+let boxHub: Hub | null = null;
+export function bindBox(hub: Hub, compat: Compat) {
+  if (boxHub === hub) return;
+  boxHub = hub;
+  boxWatch.bind({ hc, terminal: (a) => hub.terminals.get(a), replied: (w) => repliedIn(compat.reader?.(w.addr)?.conv?.items, w), now: () => Date.now() });
+  hub.on?.((e: any) => { if (e?.type === "agent" && typeof e.terminal === "string") boxWatch.poke(e.terminal); });
+}
+/** watch one that went in, from the app, to an agent whose box Shepherdr can read */
+const watchBox = (a: string, kind: string, cid: string | undefined, body: string, text: string, at: number) => {
+  if (cid && (kind === "claude" || kind === "codex")) boxWatch.watch(a, kind, { cid, body, text, at });
+};
+
 export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
+  bindBox(hub, compat);
   // what waited for an answer before a restart goes on waiting (dmalis/shepherdr#59), and a first message held
   restoreHeld(hub, compat);
   restoreFirsts(hub);
@@ -1089,6 +1113,21 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       // dmalis/shepherdr#731: out of the held line and going in right now (a Retry meanwhile): that one, never a second
       if (onItsWay.has(cid)) return { ok: true, waiting: true, waitsFor: "turn" };
       return await once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || said(await sendNow(hub, b, compat, again)));
+    }
+    case "unsent": {
+      // #965: Send again or Discard on the developer's words left in an agent's box (box-watch.ts)
+      const w = boxWatch.get(str(b.cid ?? "", 80));
+      if (!w || (typeof b.chat === "string" && compat.addrOf(b.chat) !== w.addr)) throw new Error(GONE_WORDS);
+      if (b.do === "discard") { await boxWatch.discard(w.cid); return { ok: true }; }
+      if (b.do !== "again") throw new Error("Send again or Discard.");
+      if (asking(hub, compat, w.addr)) throw new Error(ASKS);
+      if ((await boxWatch.again(w.cid)) === "entered") return { ok: true };
+      // its box no longer holds it: typed afresh, the same message, watched again from now
+      const io = { hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(w.addr) as any)?.status?.state ?? null, card: () => carded(compat, w.addr), asking: () => asking(hub, compat, w.addr) };
+      const r: any = await sendFromChat(io, w.addr, w.kind, w.body);
+      if (r.code !== 0) throw new Error(r.asking ? ASKS : refusal(r).message);
+      watchBox(w.addr, w.kind, w.cid, w.body, w.text, w.at);
+      return { ok: true };
     }
     case "stop": {
       const r = await hc(["interrupt", addr(b.addr)]);

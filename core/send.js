@@ -173,6 +173,48 @@ export function holds(box, body, exact = false) {
   return /\[(Image|Pasted text) #\d+/.test(rest);
 }
 
+// #965 (layer 9): the whole of an agent CLI's message box on this screen, its lines as typed (null: no box shows, a
+// dialog, or a past message is the last prompt line). Claude Code's: from its prompt mark right under the box's top rule
+// to its bottom rule. Codex's composer: its last › line and the lines under it up to a blank line, with only its footer
+// (the model line, a hint) below. A CLI's own placeholder reads as words too: callers only compare it with a message
+// (inBox), never take it for the person's.
+const RULE_LINE = /^\s*─/;
+export function boxText(screen, kind) {
+  const lines = String(screen ?? "").split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (kind === "codex") {
+      if (!/^›(\s|$)/.test(lines[i])) continue;
+      const out = [lines[i].replace(/^›\s?/, "")];
+      let j = i + 1;
+      for (; j < lines.length && lines[j].trim(); j++) out.push(lines[j].replace(/^ {2}/, ""));
+      if (lines.slice(j).filter((l) => l.trim()).length > 4) return null;
+      return out.join("\n").trim();
+    }
+    if (!lines[i].startsWith("❯")) continue;
+    if (!RULE_LINE.test(lines[i - 1] ?? "")) return null;
+    const out = [lines[i].replace(/^❯\s?/, "")];
+    for (let j = i + 1; j < lines.length && !RULE_LINE.test(lines[j]); j++) out.push(lines[j].replace(/^ {2}/, ""));
+    return out.join("\n").trim();
+  }
+  return null;
+}
+
+// Whether a box (boxText's) holds this message: "exact" (its words and nothing else; its pictures as Claude Code's
+// markers or as their paths), "marked" (only the markers of its pictures or a long paste, which Claude Code shows in
+// place of the words), "edited" (its first words and something else: changed there), else null.
+export function inBox(box, body) {
+  const rest = String(box ?? "").trim();
+  if (!rest) return null;
+  const flat = (s) => String(s ?? "").replace(MARKS, " ").replace(/\s+/g, " ").trim();
+  const got = flat(rest);
+  const all = String(body ?? "");
+  const unpictured = all.split("\n").filter((l) => !PICTURE_LINE.test(l.trim())).join("\n");
+  if (got && (got === flat(all) || got === flat(unpictured))) return "exact";
+  if (!got && /\[(Image|Pasted text) #\d+/.test(rest)) return "marked";
+  const words = wordsLine(body);
+  return words && rest.includes(words.slice(0, 24)) ? "edited" : null;
+}
+
 // Claude Code's box: its line (null: no box on screen, a dialog), or undefined when the screen couldn't be read
 async function boxOf(io, addr) {
   const r = await io.hc(["read", addr, "--lines", "0"]).catch(() => null);
