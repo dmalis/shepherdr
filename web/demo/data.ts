@@ -363,6 +363,8 @@ const LONG_NAMES: Record<string, string> = {
   'SHOP-15': 'Bigger checkout button on phones, and the same for the cart page and the one-page checkout',
   'SHOP-12': 'Faster product search: results as you type, with typo tolerance and the top sellers first',
   'BLOG-9': 'Dark mode for code blocks, matching the theme the reader picked in their system settings',
+  // no break point in it (an identifier or a path pasted as a name): its line still wraps inside the chat (#898, fit-check.ts)
+  'BLOG-10': 'AboutPageHeadingTypoFixAndTheTwoMoreFoundOnTheSamePageInsideTheFooterAndTheSidebarCopy',
 }
 // Settings › Secrets with fifteen made-up ones, in no order, long and short, every level (fork: Secrets: no overlap)
 const v = (name: string, scope: 'everywhere' | 'machine' | 'space', at: string | null = null) => ({ name, at: NOW - 3 * day, scope, machine: scope === 'machine' ? at : null, space: scope === 'space' ? at : null, where: '' })

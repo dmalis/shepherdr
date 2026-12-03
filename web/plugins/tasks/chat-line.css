@@ -1,7 +1,9 @@
 /* dmalis/shepherdr#898: a task's one line in a chat (TaskLine): its mark, then its name, what changed and what to do,
    all wrapping as words do, its name too (as Slack's and GitHub's notifications do): on a phone at Larger text the
    kind, name and state can't share one cut line (web/demo/fit-check.ts). The mark stays on the first line. */
-.chl{align-items:flex-start;max-width:100%;text-align:start}
+/* a name with no break point in it (an identifier, a path) breaks anywhere rather than reaching past the column and
+   clipping what follows it; `anywhere`, not `break-word`, so its min-content is small and the line can shrink to fit */
+.chl{align-items:flex-start;max-width:100%;text-align:start;overflow-wrap:anywhere}
 .chl>.kline{min-width:0}
 .chl>.kline>.knd{display:inline;white-space:normal}
 .chl>.tring{margin-top:calc((var(--chat2l) - 16px) / 2)}
