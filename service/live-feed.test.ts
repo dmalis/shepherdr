@@ -126,3 +126,39 @@ test("switched off: a page with a revision still gets today's snapshot and patch
   expect(fed(p.got).map((m) => m.type)).toEqual(["snapshot", "patch"]);
   expect(fed(p.got).every((m) => m.rev === undefined)).toBe(true);
 });
+
+test("the review's blocker: a slow tab catches up when its buffer drains, with no new change to carry it", () => {
+  const l = live();
+  let full = false;
+  const p = page(undefined, () => (full ? 2 << 20 : 0));
+  l.setSnapshot(snap(0));
+  l.join(p.ws);
+  full = true;
+  l.setSnapshot(snap(1));
+  expect(fed(p.got).length).toBe(1);
+  // the same snapshot again (nothing new) and a heartbeat: still nothing could go
+  l.setSnapshot(snap(1));
+  l.message(p.ws, JSON.stringify({ type: "ping" }));
+  expect(fed(p.got).length).toBe(1);
+  // the socket drains: what it missed goes now, from its own revision
+  full = false;
+  l.drain(p.ws);
+  expect(fed(p.got).map((m) => m.type)).toEqual(["snapshot", "patches"]);
+  expect(build(p.got).snap).toEqual(snap(1));
+});
+
+test("the review's blocker: a send the socket dropped doesn't move the page's revision; the next goes from the one it has", () => {
+  const l = live();
+  let drop = false;
+  const got: any[] = [];
+  const ws = { readyState: 1, data: { who: "x" }, getBufferedAmount: () => 0, send: (t: string) => (drop ? 0 : (got.push(JSON.parse(t)), t.length)) } as any;
+  l.setSnapshot(snap(0));
+  l.join(ws);
+  drop = true;
+  l.setSnapshot(snap(1));
+  drop = false;
+  l.setSnapshot(snap(2));
+  expect(fed(got).map((m) => m.type)).toEqual(["snapshot", "patches"]);
+  expect(fed(got)[1].steps.length).toBe(2);
+  expect(build(got).snap).toEqual(snap(2));
+});

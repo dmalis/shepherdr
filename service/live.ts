@@ -123,10 +123,18 @@ export class Live {
     if (ws.getBufferedAmount() >= 1 << 20) return;
     const f = this.feed.subscribe(ws.data.rev);
     if (!f || (f.type === "patches" && !f.steps.length && ws.data.fed)) return;
-    ws.send(feedText(f));
+    // Bun: 0 is a send the socket dropped (-1 is queued behind the buffer, and goes): the page's revision stays where it
+    // was, and its next send goes from there
+    if ((ws.send(feedText(f)) as unknown) === 0) return;
     ws.data.rev = f.rev;
     ws.data.fed = true;
     ws.data.base = this.snap;
+  }
+
+  /** The page's socket drained (Bun's drain): a page skipped while its buffer was full gets what it missed now, not only
+   *  at the next change (the review's blocker: a slow tab could miss a question until something else changed). */
+  drain(ws: WS) {
+    if (this.pages.has(ws) && ws.data.visible !== false) this.sendSnap(ws);
   }
 
   /** A page off screen: only what its title and icon count, when that changed. */

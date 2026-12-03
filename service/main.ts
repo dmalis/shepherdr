@@ -1569,6 +1569,8 @@ const server = Bun.serve<{ who: string }>({
       else live.join(ws);
     },
     message(ws, msg) { const d: any = ws.data; if (d.voice || d.desktop) d.bridge?.message(msg); else if (d.bridge) d.bridge.message(String(msg)); else live.message(ws, String(msg)); },
+    // layer 12: a page skipped while its buffer was full catches up as it drains (live.ts drain)
+    drain(ws) { const d: any = ws.data; if (!d.voice && !d.desktop && !d.bridge) live.drain(ws); },
     // a call's page that went without ending it holds the call for it to come back (SHEP-102)
     close(ws) { const d: any = ws.data; if (d.voice) d.bridge?.detach(d.page); else if (d.bridge) d.bridge.end(); else live.leave(ws); },
     // SHEP-173: a muted call sends nothing for minutes (Bun's default closes a quiet socket after 120 s); pages ping too

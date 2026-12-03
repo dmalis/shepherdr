@@ -65,7 +65,7 @@ export const PLUGINS: { id: string; name: string; always?: boolean; offByDefault
   // core rebuild layer 12 (docs/specs/layers/12-the-page.md): the page over revisioned patches (a page back after a drop
   // resumes from its revision), and the conversations' quiet lines, pinned answered cards and message marks, read from
   // Delivery's record. Off until its Insiders proof; its last pull request deletes the off path and the switch.
-  { id: LAYER_12, name: "Conversations and marks", offByDefault: true, about: "Shows each message’s delivery marks (one check sent, two once it reached everyone), one quiet line per conversation between agents, and keeps an answered question pinned until its asker has it. A page that lost its link catches up from where it was. Off, the page loads everything again after a drop, as before." },
+  { id: LAYER_12, name: "Conversations and marks", offByDefault: true, about: "A page that lost its link catches up from where it was instead of loading everything again. It also draws each message’s delivery marks, one quiet line per conversation between agents and your answered question pinned until its asker has it, once Shepherdr sends them: that comes in a later update. Off, a page loads everything again after a drop, as before." },
   { id: "outbox", name: "Messages kept as records", offByDefault: true, about: "Keeps each question a task asks its Assistant as a record with its delivery state, so its worker sees whether it reached the Assistant, or why not yet. Off, questions are told as before; ones kept while it was on still show their state." },
 ];
 
