@@ -3367,11 +3367,12 @@ class ADecisionSurvivesARebase(Base):
         self.write(main, self.LINES[:5] + ["line F"] + self.LINES[6:])
         self.git(main, "commit", "-q", "-am", "another task's change next to it")
 
-    def rebase(self, mine="mine"):
-        """The worker rebases onto main and fixes the conflict keeping both sides (its own line as `mine`). -> HEAD."""
+    def rebase(self, mine="mine", lines=None):
+        """The worker rebases onto main and fixes the conflict keeping both sides (its own line as `mine`; or the file
+        as `lines`). -> HEAD."""
         r = subprocess.run(["git", "-C", self.wt, "rebase", "main"], capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0, "the rebase conflicts: the worker fixes it")
-        self.write(self.wt, self.LINES[:5] + [mine, "line F"] + self.LINES[6:])
+        self.write(self.wt, lines or self.LINES[:5] + [mine, "line F"] + self.LINES[6:])
         self.git(self.wt, "add", "app.txt")
         subprocess.run(["git", "-C", self.wt, "-c", "core.editor=true", "rebase", "--continue"], capture_output=True,
                        check=True)
@@ -3449,6 +3450,27 @@ class ADecisionSurvivesARebase(Base):
         self.assertIsNone(landing.decision(self.store, self.task, b))
         self.assertEqual(self.task["landing_decision"]["head"], a, "the old decision stays on the commit it was made on")
         self.assertFalse(self.merged(b), "nothing merges it before its Assistant decides again")
+
+    def test_its_approved_line_moved_while_fixing_the_conflict_asks_again(self):
+        # review round 1: the same added line elsewhere in the file is another change, though its lines are the same
+        self.decided()
+        self.main_moves()
+        b = self.rebase(lines=self.LINES[:5] + ["line F"] + self.LINES[6:8] + ["mine"] + self.LINES[8:])
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        self.assertEqual(self.task["ask"]["landing"], b)
+        self.assertFalse(self.merged(b))
+
+    def test_a_line_changed_while_rebasing_then_put_back_by_a_commit_asks_again(self):
+        # review round 1: the same end result through a commit more is no rebase only
+        self.decided()
+        self.main_moves()
+        self.rebase(mine="mine, changed while rebasing")
+        self.write(self.wt, self.LINES[:5] + ["mine", "line F"] + self.LINES[6:])
+        self.git(self.wt, "commit", "-q", "-am", "put it back")   # only that line: its whole change as decided again
+        c = self.git(self.wt, "rev-parse", "HEAD")
+        self.assertIn("so Shepherdr decides before ready takes it", self.ready_cmd())
+        self.assertEqual(self.task["ask"]["landing"], c)
+        self.assertFalse(self.merged(c))
 
     def test_a_new_commit_of_its_own_after_a_rebase_asks_again(self):
         self.decided()

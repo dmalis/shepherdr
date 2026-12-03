@@ -470,19 +470,74 @@ def decision(s, t, head, carried=None):
 
 
 def carry_rebase(s, t, d, head, carried=None):
-    """dmalis/shepherdr#832: the task's head now (head) is its decided commit rebased (or the base merged in) with its
-    own changes as they were: review_ledger.carried_over, the one rule a review carries over by (lines it didn't write,
-    a conflict fixed against the base, may differ). The decision moves to head, bound to the base head now parts from
-    and naming the commit it was made on; its checks are head's own, unseen yet. Any changed or new line of its own asks
-    again; the person's own answer binds only its commit (#923). -> the decision, moved or as it was."""
+    """dmalis/shepherdr#832: the task's head now (head) is its decided commit only rebased (replayed): the decision moves
+    to head, bound to the base head now parts from and naming the commit it was made on; its checks are head's own,
+    unseen yet. Any edit of its own changed, moved or added, or a commit more, asks again; the person's own answer binds
+    only its commit (#923). Stricter than a review's carry-over (review_ledger.carried_over: the same lines, anywhere):
+    a decision lands code. -> the decision, moved or as it was."""
     wt, was = t.get("worktree"), d.get("head")
     if head and was and head != was and head == t.get("head") and d.get("by") != "person" and s is not None and wt \
-            and os.path.isdir(wt) and (carried or review_ledger.carried_over)(s, t, wt, {was}, head) \
-            and (at := point(s, t, head)):
+            and os.path.isdir(wt) and d.get("point") and (at := point(s, t, head)) \
+            and replayed(wt, d["point"], was, at, head):
         d = t["landing_decision"] = {**d, "head": head, "point": at, "base_at": at, "product": product_blobs(t, head),
                                      "checks_seen": False, "rebased_from": d.get("rebased_from") or was}
         s.dirty = True
     return d
+
+
+def replayed(wt, base, was, at, head):
+    """head is base..was's commits replayed onto at, and nothing else: as many commits, no merges, and its tree is git's
+    own merge of that change onto at, where each conflict git left holds only what both sides made of it (kept_both)."""
+    ranges = ((base, was), (at, head))
+    counts = [git(wt, "rev-list", "--count", f"{a}..{b}") for a, b in ranges]
+    if not all(c[0] for c in counts) or counts[0][1] != counts[1][1] \
+            or any(git(wt, "rev-list", "--merges", f"{a}..{b}")[1] for a, b in ranges):
+        return False
+    out = git(wt, "-c", "merge.conflictStyle=diff3", "merge-tree", "--write-tree", "--name-only", "--merge-base", base, at,
+              was)[1].split("\n")   # exit 1 on a conflict: its tree is still the first line
+    conflicted = set(out[1:out.index("")] if "" in out else out[1:])
+
+    def files(c):
+        ok, rows, _ = git(wt, "ls-tree", "-r", "--full-tree", c)
+        return dict(r.split("\t", 1)[::-1] for r in rows.split("\n") if "\t" in r) if ok else None
+    want, got = (files(out[0]) if re.fullmatch(r"[0-9a-f]{40,64}", out[0]) else None), files(head)
+    blob = lambda row: git(wt, "cat-file", "blob", row.split()[2])[1]   # noqa: E731
+    return bool(want and got) and want.keys() == got.keys() and all(
+        got[p] == want[p] or (p in conflicted and got[p][:6] == want[p][:6] and kept_both(blob(want[p]), blob(got[p])))
+        for p in want)
+
+
+def kept_both(merged, resolved):
+    """A conflicted file (git's diff3 markers: ours, base, theirs) resolved keeping both sides: the same outside its
+    conflicts, and each conflict the lines both sides kept or added, nothing else, each side's in its order."""
+    from collections import Counter
+    marks = {"<<<<<<<": 0, "|||||||": 1, "=======": 2}   # ours (the base branch now), base, theirs (the decided change)
+    got, i, block, side = resolved.split("\n"), 0, None, 0
+    for line in merged.split("\n"):
+        mark = line[:7] if line[:8].rstrip() == line[:7] else None
+        if mark in marks and (block is None) == (mark == "<<<<<<<"):
+            block, side = block or ([], [], []), marks[mark]
+        elif block is not None and mark == ">>>>>>>":
+            ours, base, theirs = (Counter(x) for x in block)
+            keep = base + (ours - base) + (theirs - base) - (base - ours) - (base - theirs)
+            n = sum(keep.values())
+            part = got[i:i + n]
+            if Counter(part) != keep or not all(in_order([x for x in s if x in keep], part) for s in (block[0], block[2])):
+                return False
+            i, block = i + n, None
+        elif block is not None:
+            block[side].append(line)
+        elif i >= len(got) or got[i] != line:
+            return False
+        else:
+            i += 1
+    return block is None and i == len(got)
+
+
+def in_order(xs, ys):
+    """xs is a subsequence of ys."""
+    it = iter(ys)
+    return all(x in it for x in xs)
 
 
 def base_at(s, t):
