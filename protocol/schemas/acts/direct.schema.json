@@ -23,6 +23,8 @@
         "whose": {"description": "For waiting-on: whose step it is.", "$ref": "../common.schema.json#/definitions/whose"},
         "cause": {"$ref": "../common.schema.json#/definitions/hold_cause"},
         "reason": {"description": "The cause in words, for the screen.", "type": "string", "minLength": 1},
+        "scope": {"description": "How wide the hold it came from is: project (every task of one space) or everything. Absent: its one task, re. A wider hold is one hold per task in its scope, all of one group (layer 10's fan-out).", "type": "string", "enum": ["project", "everything"]},
+        "group": {"description": "The one fan-out this hold was sent under: every task's hold of one wider hold names it, so it reached each once and its release reaches the same tasks.", "$ref": "../common.schema.json#/definitions/id"},
         "until": {
           "description": "What ends it on its own: an event about a subject (a task merged, a question answered) or a time. Without it, only a resume.",
           "type": "object",

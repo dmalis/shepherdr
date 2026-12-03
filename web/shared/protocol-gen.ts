@@ -1596,12 +1596,24 @@ export const DATA: ProtocolData = {
       "cause": {
        "$ref": "../common.schema.json#/definitions/hold_cause"
       },
+      "group": {
+       "$ref": "../common.schema.json#/definitions/id",
+       "description": "The one fan-out this hold was sent under: every task's hold of one wider hold names it, so it reached each once and its release reaches the same tasks."
+      },
       "kind": {
        "$ref": "../common.schema.json#/definitions/hold_kind"
       },
       "reason": {
        "description": "The cause in words, for the screen.",
        "minLength": 1,
+       "type": "string"
+      },
+      "scope": {
+       "description": "How wide the hold it came from is: project (every task of one space) or everything. Absent: its one task, re. A wider hold is one hold per task in its scope, all of one group (layer 10's fan-out).",
+       "enum": [
+        "project",
+        "everything"
+       ],
        "type": "string"
       },
       "until": {

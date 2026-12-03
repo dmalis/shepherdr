@@ -97,7 +97,7 @@ jobs:
         run: python3 bin/sync-shared --check
       - name: the protocol's generated modules match protocol/ (bin/protocol-gen; docs/specs/communication.md, Closed sets)
         run: python3 bin/protocol-gen --check
-      - name: the settings declaration's Python copy matches web/shared/settings-schema.json (bin/settings-gen; layer 3c)
+      - name: the shared tables' Python copies match web/shared (bin/settings-gen; layers 3c and 10)
         run: python3 bin/settings-gen --check
       - name: JavaScript parses (the shared core, the Herdr button)
         run: |
