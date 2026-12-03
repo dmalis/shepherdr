@@ -149,8 +149,8 @@ def healthy_now(s, cand):
 def title(s, sha):
     """A commit's merged task title (its subject without the pull request's number), for the person's words; None
     when the checkout doesn't have it, or when it isn't public (the words name the commit then, as they always did)."""
-    from .merged import subject
-    said = subject(s.folder, sha) if sha and os.path.isdir(s.folder) else None
+    from .merged import name, subject
+    said = name(subject(s.folder, sha)) if sha and os.path.isdir(s.folder) else None
     return None if said and public.problems(said) else said
 
 

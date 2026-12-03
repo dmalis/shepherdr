@@ -85,6 +85,21 @@ class Reach(unittest.TestCase):
         with open(self.log) as f:
             return [line.split(" ", 1)[1].strip() for line in f if line.split(" ", 1)[0] == prog]
 
+    def test_a_background_check_that_fails_logs_why(self):
+        """Layer 4b's follow-up (feedback fb918bdd40): the scheduler's detached `machines reach --refresh --quiet` has
+        no one reading its output, so a reach check that fails says why in the log before the command ends."""
+        import argparse
+        from shepherdr_task import logs
+        logs_dir = os.path.join(self.tmp, "logs")
+        with mock.patch.object(machines, "reach", side_effect=base.Fail("the reach check failed: no answer")), \
+                mock.patch.object(logs, "folder", return_value=logs_dir):
+            with self.assertRaises(base.Fail):
+                machines.cmd_reach(argparse.Namespace(refresh=True, quiet=True, json=False))
+        with open(os.path.join(logs_dir, logs.NAME)) as f:
+            lines = [json.loads(x) for x in f.read().splitlines()]
+        self.assertEqual([(x["level"], x["msg"], x["cause"]) for x in lines],
+                         [("warn", "reach map not refreshed", "the reach check failed: no answer")])
+
     def test_the_background_map_contacts_only_added_machines(self):
         d = machines.probe(depth=machines.REACH_DEPTH, timeout=20)
         self.assertEqual(self.calls("ssh"), [], "the map tried ssh to hosts nobody added")

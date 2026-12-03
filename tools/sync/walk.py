@@ -5,9 +5,11 @@ It calls the same `tools/pipeline` steps the skill names, in its order, and read
 says to: preflight --pending, baseline, settle, install, health, rollback, issues, `tools/found installed`,
 `tools/found`, finish, and settle again when finish says `again`. Every gate stays in those steps: the script
 decides nothing they don't already say. It writes the told summary itself (`finish --says`), from the merged tasks'
-own ready summaries (plain words written for the person) and, where a task has none, its title. A fix only a device
-can confirm is never told from its summary: "“<title>” is in, not seen on a device yet: please check …". The words
-fit `shepherdr-task ready --told`'s limit, with room for finish's own: what doesn't fit is said as a count.
+own ready summaries (plain words written for the person), each after its task's name, and where a task has none, its
+name: a title without its pull request number or work label ("Layer 7: …", merged.name), never a commit. A "#n" in a
+summary gets its issue's title. A fix only a device can confirm is never told from its summary: "“<title>” is in, not
+seen on a device yet: please check …". The words fit `shepherdr-task ready --told`'s limit, with room for finish's
+own: what doesn't fit is told by name only, then as a count.
 
 It ends in one of three ways, each one JSON line:
 - **done:** `before` and `command`, finish's own: the agent runs them exactly. A call after it gives the same line.
@@ -39,7 +41,7 @@ FOUND = os.path.join(TOOLS, "found")
 SELF_CMD = "tools/install-merged"
 PROGRESS = "install-merged.json"
 BUDGET_S = 7 * 60          # a call ends after this, so a step's own wait (up to 9 min) still fits in a shell call
-NAMED = 3                  # summaries said in full; the rest by title
+FULL_LEAST = 3              # merges told in full when the words can't name every merge
 SAYS_MAX = 2400            # --says: shepherdr-task ready --told takes 4000, and finish adds holds, rollbacks and CI words
 SKILL = "the upstream-sync skill"
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -62,6 +64,15 @@ CODE = re.compile(r"`"                                          # backticks
                   r"|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b")       # a commit's hash
 
 
+ISSUE = re.compile(r"(?<![\w/“(])#(\d+)\b")     # a bare issue number, not one already after its title
+
+
+def restates(summary, title):
+    """Whether a summary already says its name: most of the name's words are in it (no "“Radar”: Radar …")."""
+    words = set(re.findall(r"\w+", title.lower()))
+    return bool(words) and len(words & set(re.findall(r"\w+", summary.lower()))) >= 0.6 * len(words)
+
+
 def plain(text):
     """Whether words can go to the person as they are: no code in them (CODE)."""
     return bool(text) and not CODE.search(str(text))
@@ -69,13 +80,14 @@ def plain(text):
 
 class Walk:
     def __init__(self, run, folder, repo, root=None, env=None, tasks=None, now=time.time, title=None, channel=None,
-                 promote=None, e2e=None, back=False):
+                 promote=None, e2e=None, back=False, issue_titles=None):
         self.run, self.folder, self.repo, self.root = run, folder, os.path.abspath(repo), root
         self.channel = channel      # the channel it installs (insiders), or None: Stable (#848)
         # Stable's moves (#848 phase 2, tools/sync/promote.py): up to an Insiders tag, with its end-to-end run, or back
         self.promote, self.e2e, self.back = promote, e2e, back
         self.env, self.now, self.began, self.title = env, now, now(), title
-        self.tasks = tasks          # {pr number: the merged task's ready summary}, or None: read from shepherdr-task
+        self.tasks = tasks          # {pr number: the merged task's ready summary, or {summary, title}}, or None: read
+        self.issue_titles = issue_titles    # {issue number: its title} for a "#n" in a summary, or None: asked of gh
         self.steps = []             # (step, ok, outcome) of this call, for the line
         self.progress = self.load()
 
@@ -411,14 +423,14 @@ class Walk:
         return [t for t in data.get("tasks") or [] if isinstance(t, dict)]
 
     def summaries(self):
-        """{pull request number: the merged task's ready summary}, from this space's task list (read only)."""
+        """{pull request number: {summary, title}} of the merged tasks, from this space's task list (read only)."""
         if self.tasks is not None:
             return self.tasks
         out = {}
         for t in self.space_tasks():
             n = (t.get("pr") or {}).get("number") if isinstance(t.get("pr"), dict) else None
             if isinstance(n, int) and t.get("merged") and t.get("summary"):
-                out[n] = " ".join(str(t["summary"]).split())
+                out[n] = {"summary": " ".join(str(t["summary"]).split()), "title": t.get("title")}
         self.tasks = out
         return out
 
@@ -443,14 +455,44 @@ class Walk:
             ok, subj, _ = release.git(self.repo, "log", "-1", "--format=%s", sha)
             m = re.search(r"\(#(\d+)\)\s*$", subj.strip()) if ok else None
             pr = int(m.group(1)) if m else None
-            title = merged.subject(self.repo, sha)
-            if title or pr in sums:
-                items.append({"pr": pr, "title": title, "summary": sums.get(pr)})
+            title = merged.name(merged.subject(self.repo, sha))
+            got = sums.get(pr)
+            got = got if isinstance(got, dict) else {"summary": got}
+            if title or got.get("summary"):
+                items.append({"pr": pr, "title": merged.name(got.get("title")) if plain(got.get("title")) else title,
+                              "summary": got.get("summary")})
         return items
 
+    def issue_title(self, n):
+        """An issue's title, for a "#n" in a summary (rows 0b1d5e6107): from gh, asked once a run; None when it can't
+        be read, and the number stays as it is."""
+        known = self.progress.setdefault("issues", {})
+        if str(n) not in known:
+            if self.issue_titles is not None:
+                known[str(n)] = self.issue_titles.get(n)
+            else:
+                try:
+                    r = subprocess.run(["gh", "issue", "view", str(n), "-R", state.REPO, "--json", "title", "-q",
+                                        ".title"], capture_output=True, text=True, timeout=20)
+                    known[str(n)] = r.stdout.strip() or None if r.returncode == 0 else None
+                except (OSError, subprocess.TimeoutExpired):
+                    known[str(n)] = None
+        return known[str(n)]
+
+    def linked(self, text):
+        """A summary with each bare "#n" given its issue's title ("“Install health” (#846)"): AGENTS.md names issues
+        by what they are. A title that can't be read, or that carries code, leaves the number as it was."""
+        if not text:
+            return text
+
+        def one(m):
+            t = self.issue_title(int(m[1]))
+            return f"“{t}” (#{m[1]})" if t and plain(t) else m[0]
+        return ISSUE.sub(one, text)
+
     def words(self):
-        """--says: each merge in its task's own words (NAMED in full, the rest by title, then a count), every device
-        check, and SAYS_MAX at most: what doesn't fit goes from the end of the list, said as a count."""
+        """--says: each merge by its name, then its task's own words, every device check, and SAYS_MAX at most: what
+        doesn't fit goes from the end of the list, told by name only, then as a count."""
         items, device = self.progress.get("items") or [], self.progress.get("device") or []
         if not items and not device:
             return None
@@ -464,8 +506,12 @@ class Walk:
             if it.get("pr") in checks:      # never called fixed before a device shows it
                 what = f"“{title}” is" if plain(title) else "A fix is"
                 return f"{what} in, not seen on a device yet: please check {'; '.join(checks[it['pr']])}."
-            # its task's own summary, its title when that carries code, and plain words when both do
-            return sentence(next((t for t in (it.get("summary"), it.get("title")) if plain(t)), "One more fix is in"))
+            # its name, then its task's own summary; its name alone when the summary carries code, plain words when
+            # both do
+            said = self.linked(it.get("summary"))
+            if plain(said):
+                return sentence(f"“{title}”: {said}" if plain(title) and not restates(said, title) else said)
+            return sentence(title if plain(title) else "One more fix is in")
 
         def compose(full, named):
             said = items[:full]
@@ -485,7 +531,13 @@ class Walk:
                 out.append("The Feedback page wasn't told.")
             return " ".join(out)
 
-        full, named = min(NAMED, len(items)), len(items)
+        # every merge in full, then the last ones by name only, while all of them are named
+        for full in range(len(items), -1, -1):
+            text = compose(full, len(items) - full)
+            if len(text) <= SAYS_MAX:
+                return text
+        # too many to name them all: the first few in full, the rest named while they fit, then counted
+        full, named = min(FULL_LEAST, len(items)), len(items)
         text = compose(full, named)
         while len(text) > SAYS_MAX and (named or full):
             if named:
