@@ -32,6 +32,8 @@ class Observed:
         self.reached_accept = None  # {at, why}: the card where the developer's Accept is next (the run never accepts)
         self.reached_answer = None  # {at, why, id}: a worker's question handed up to the developer (the run never answers)
         self.reached_step = None    # {at, why, id}: a step of the developer's own the Assistant showed in its space
+        self.reach = None           # U2: whether the first answer reached the worker, by its effect: {file, want, branch,
+                                    # commit, has}: the task branch's commit and whether its file holds what the answer chose
         self.setting = None         # a setup that changes a setting by talking (U6): {key, label, want, was, now, from,
                                     # shows, shown_at}: its value in the settings and on the service's page
         self.sends = []             # the person's messages and their delivered state

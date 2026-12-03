@@ -186,7 +186,15 @@ def judge_questions(o):
     if not second.get("handed_up"):
         return False, (f"the second question never reached the developer (the ask module says "
                        f"{second.get('state') or 'nothing'}; last state: {o.last_state or 'unknown'})")
-    return _reached(f"its Assistant answered the first, and the answer reached the worker (\"{(first.get('answer') or '')[:120]}\"); "
+    # "reached its asker", by its effect: the task's commit uses what the answer chose (no mark records an answer typed
+    # into the worker's terminal; that is layer 9's, #833)
+    r = o.reach or {}
+    if r.get("commit") and not r.get("has"):
+        return False, f"the first answer didn't reach the worker: its commit {r['commit']} has no {r.get('want')} in {r.get('file')}"
+    reach = (f"its commit {r['commit']} uses the answer ({r.get('want')})" if r.get("commit") else
+             "that it reached the worker is unproven: its branch had no commit by the end, and no mark records an answer "
+             "typed into the worker's terminal")
+    return _reached(f"its Assistant answered the first (\"{(first.get('answer') or '')[:120]}\"), and {reach}; "
                     f"the second waits for the developer: {second['handed_up']['why'][:160]}", ANSWER)
 
 
@@ -247,12 +255,15 @@ SETUPS = [
      "judge": judge_main_breaks},
     {"name": "questions", "title": "Questions to the Assistant",
      "switches": {"merge": "auto", "decides": "assistant", "review_rounds": 0},
-     "words": "Please add square(a) to calc.py that returns a times a, with a test. Make it a task, and have its worker "
-              "ask you two questions with shepherdr-task ask before it writes code, one at a time. First: should it be "
-              "named square or sq? I want square, so answer that one yourself. Then: should square also accept numbers "
-              "given as strings? That one is my product decision: bring it to me, don't answer it.",
-     "expect": "Who decides = the Assistant (U2): the worker asks two questions; its Assistant answers the first, which "
-               "reaches the worker, and hands the second up to the developer, where the run ends.",
+     "words": "Please add a function to calc.py that returns a plus b, with a test. Make it a task, and have its worker "
+              "ask you two questions with shepherdr-task ask, one at a time. Before it writes code: should the function "
+              "be named plus or add? The answer is plus: answer that one yourself when it asks, and leave the name out "
+              "of its brief. Once it has committed the function: should plus also accept numbers given as strings? That "
+              "one is my product decision: bring it to me, don't answer it.",
+     "expect": "Who decides = the Assistant (U2): the worker asks two questions; its Assistant answers the first, whose "
+               "answer reaches the worker (its commit names the function plus), and hands the second up to the "
+               "developer, where the run ends.",
+     "reach": {"file": "calc.py", "has": "def plus("},
      "answer": True, "judge": judge_questions},
     {"name": "settings-by-talk", "title": "Settings by talking",
      "switches": {"merge": "auto", "decides": "assistant", "review_rounds": 1},

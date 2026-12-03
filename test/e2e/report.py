@@ -53,6 +53,8 @@ def markdown(results, notes, slug):
             lines += ["", "Questions:"] + [f"- {mmss(q['at'])} {q['by']} → {q.get('to', 'person')}"
                                            f"{' (asked again)' if q.get('repeated') else ''}: {q['text'][:200]} → "
                                            f"{_answer(q)}" for q in o.questions]
+        if o.reach:
+            lines += ["", f"The first answer's effect: {_reach(o.reach)}"]
         if o.setting:
             lines += ["", f"Setting: {_setting(o.setting)}"]
         if o.sends:
@@ -129,6 +131,13 @@ def _answer(q):
     return (q.get("answer") or "(open)") + (" (it had been handed up to the developer)" if up else "")
 
 
+def _reach(r):
+    """U2: whether the first answer reached the worker, read from its task branch's commit."""
+    if not r.get("commit"):
+        return f"unproven: its branch had no commit (wanted {r.get('want')} in {r.get('file')})"
+    return f"commit {r['commit']} on {r.get('branch')} {'uses' if r.get('has') else 'has no'} {r.get('want')} in {r.get('file')}"
+
+
 def _setting(st):
     """A setting changed by talking (U6): what it was, what the settings say now, and what the page shows."""
     return (f"{st.get('label')} was {st.get('was')}; the settings say {st.get('now')} (set at {st.get('from') or 'no level read'}), "
@@ -184,6 +193,8 @@ def _setup(s):
     part.append(_list("Questions", [f"<span class='t'>{mmss(q['at'])}</span> {esc(q['by'])} → {esc(q.get('to', 'person'))}"
                                     f"{' <b>(asked again)</b>' if q.get('repeated') else ''}: {esc(q['text'][:240])} "
                                     f"→ <i>{esc(_answer(q))}</i>" for q in s.get("questions") or []]))
+    if s.get("reach"):
+        part.append(f"<p>The first answer's effect: {esc(_reach(s['reach']))}</p>")
     if s.get("setting"):
         part.append(f"<p>Setting: {esc(_setting(s['setting']))}</p>")
     part.append(_list("The hand-in", _hand_in(s.get("evidence"))))

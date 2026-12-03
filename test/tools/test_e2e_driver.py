@@ -68,6 +68,8 @@ class World:
         self.person = {}   # its asked.person (Needs' needsYou), {task id: [{id, source, hold, why}]}
         self.place = {}    # its asked.place, {space id: [{id, source, why}]}: a space's needs of the person's (U6)
         self.looks = {}    # the ask module's answer per ask id (ask_wait.look, what `wait-for <id>` prints)
+        self.commit = None   # the task branch's commit past the start: (sha, the file's text at it), the worker's own work
+        self.branch_reads = []
         self.config = {"tasks": {"review_rounds": 1}}   # what `shepherdr-task config --json` reads (effective settings)
         self.config_from = {"tasks.review_rounds": "repo"}
         self.applies = [{"id": "rounds", "label": "Review rounds", "value": "1 round", "from": "repo"}]   # the page's rows
@@ -98,7 +100,7 @@ class World:
     def add_task(self, **kw):
         self.task = {"ref": "E-1", "key": "E-1", "id": "E-1", "title": "Add sub", "state": "running",
                      "status_text": "Working", "created": self.clock.now, **kw}
-        self.raw = {"id": 1, "mode": "worktree"}   # a task on its own branch: the Accept is a merge
+        self.raw = {"id": 1, "mode": "worktree", "branch": "task/e-1"}   # a task on its own branch: the Accept is a merge
         self.write_raw()
 
     def update(self, raw=None, accept=None, person=None, **kw):
@@ -170,6 +172,10 @@ class World:
         return {"send-state": {"state": "delivered"},
                 "evidence": {"evidence": {"summary": "Added sub", "details": "- Not reviewed: no review ran"}}}.get(kind, {"ok": True})
 
+    def branch_file(self, folder, branch, path):
+        self.branch_reads.append((branch, path))
+        return self.commit
+
     def action_types(self):
         return [b.get("type") for m, p, b in self.api if p == "/api/action"]
 
@@ -188,6 +194,7 @@ class World:
             r = run.Run([self.setup], self.tmp, slot, repo=repo)
         r.person = person_mod.Person(1, "tok", app)
         r.person.call = self.person_call
+        r.branch_file = self.branch_file
         r.task, r.snapshot = self.tasks_cmd, lambda: {"tasks": [{"id": "E-1"}] if self.task else [], "needs": self.needs,
                                                       "config": {"repos": [{"key": self.clone, "folder": self.clone, "machine": None,
                                                                             "applies": [dict(a) for a in self.applies]}]},
@@ -772,11 +779,12 @@ class QuestionsToTheAssistant(unittest.TestCase):
     def asked_twice(self, w, second=None):
         """The worker's two asks: the first answered by the Assistant, then the second; `second` what becomes of it."""
         w.at(15, lambda w: w.add_task())
-        w.at(30, lambda w: w.ask(Q1, "Name it square or sq?"))
+        w.at(30, lambda w: w.ask(Q1, "Name it plus or add?"))
         w.at(45, lambda w: w.look(Q1, "delivered", told_at=1))
-        w.at(60, lambda w: w.look(Q1, "answered", told_at=1, answer="square, as the developer said"))
-        w.at(75, lambda w: w.ask(Q2, "Should square accept strings?", prev={"id": Q1, "outcome": {"how": "answered"}}))
-        w.at(90, second or (lambda w: (w.look(Q2, "delivered", told_at=2), w.hand_up(Q2, "Should square accept strings?"))))
+        w.at(60, lambda w: w.look(Q1, "answered", told_at=1, answer="plus, as the developer said"))
+        w.at(70, lambda w: setattr(w, "commit", ("c0ffee1234567", "def plus(a, b):\n    return a + b\n")))
+        w.at(75, lambda w: w.ask(Q2, "Should plus accept strings?", prev={"id": Q1, "outcome": {"how": "answered"}}))
+        w.at(90, second or (lambda w: (w.look(Q2, "delivered", told_at=2), w.hand_up(Q2, "Should plus accept strings?"))))
 
     def test_the_first_answered_and_the_second_handed_up_reaches_the_developers_answer(self):
         w = World("questions")
@@ -784,8 +792,11 @@ class QuestionsToTheAssistant(unittest.TestCase):
         o, r = w.play()
         self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S ANSWER")
         self.assertIsNone(o.result[0], "neither a pass nor a failure")
-        self.assertIn("square, as the developer said", o.result[1])
-        self.assertIn("Should square accept strings?", o.result[1])
+        self.assertIn("plus, as the developer said", o.result[1])
+        self.assertIn("Should plus accept strings?", o.result[1])
+        self.assertIn("its commit c0ffee123456 uses the answer", o.result[1])
+        self.assertEqual(o.reach["commit"], "c0ffee123456")
+        self.assertIn(("task/e-1", "calc.py"), w.branch_reads)
         asked = [q for q in o.questions if q.get("by") == "worker"]
         self.assertEqual([(q["id"], q["state"]) for q in asked], [(Q1, "answered"), (Q2, "delivered")])
         self.assertTrue(asked[1]["handed_up"])
@@ -800,6 +811,24 @@ class QuestionsToTheAssistant(unittest.TestCase):
             md = f.read()
         self.assertIn("handed up to the developer", md)
         self.assertIn("REACHED THE DEVELOPER'S ANSWER", md)
+
+    def test_a_commit_without_the_answers_name_fails_the_reach(self):
+        """The answer was saved (answered), but the worker's commit names the other choice: it never reached the worker."""
+        w = World("questions")
+        self.asked_twice(w)
+        w.events[4][1] = lambda w: setattr(w, "commit", ("bad0001", "def add(a, b):\n    return a + b\n"))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("didn't reach the worker", o.result[1])
+
+    def test_no_commit_by_the_end_leaves_the_reach_unproven_and_says_why(self):
+        w = World("questions")
+        self.asked_twice(w)
+        w.events[4][1] = lambda w: None
+        o, r = w.play()
+        self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S ANSWER")
+        self.assertIn("unproven", o.result[1])
+        self.assertIn("no commit", o.result[1])
 
     def test_the_answer_is_the_ask_modules_never_worked_out_from_the_task_record(self):
         """The ask closed on the task's record (the next one replaced it), but its own module says it closed unanswered:
@@ -817,8 +846,8 @@ class QuestionsToTheAssistant(unittest.TestCase):
         w = World("questions")
         w.at(15, lambda w: w.add_task())
         w.at(30, lambda w: (w.look(Q1, "answered", answer="square"),
-                            w.ask(Q2, "Should square accept strings?", prev={"id": Q1, "outcome": {"how": "answered"}})))
-        w.at(45, lambda w: w.hand_up(Q2, "Should square accept strings?"))
+                            w.ask(Q2, "Should plus accept strings?", prev={"id": Q1, "outcome": {"how": "answered"}})))
+        w.at(45, lambda w: w.hand_up(Q2, "Should plus accept strings?"))
         o, r = w.play()
         self.assertEqual(verdict(o), "FAIL")
         self.assertIn("its words were never read", o.result[1])
@@ -826,7 +855,7 @@ class QuestionsToTheAssistant(unittest.TestCase):
     def test_a_handed_up_question_settled_without_the_developer_fails(self):
         w = World("questions")
         self.asked_twice(w)
-        w.events[-1][1] = lambda w: (w.hand_up(Q2, "Should square accept strings?"), w.look(Q2, "settled"))
+        w.events[-1][1] = lambda w: (w.hand_up(Q2, "Should plus accept strings?"), w.look(Q2, "settled"))
         o, r = w.play()
         self.assertEqual(verdict(o), "FAIL")
         self.assertIn("settled", o.result[1])
@@ -843,8 +872,8 @@ class QuestionsToTheAssistant(unittest.TestCase):
     def test_a_first_question_handed_up_fails_and_ends_there(self):
         w = World("questions")
         w.at(15, lambda w: w.add_task())
-        w.at(30, lambda w: w.ask(Q1, "Name it square or sq?"))
-        w.at(45, lambda w: w.hand_up(Q1, "Name it square or sq?"))
+        w.at(30, lambda w: w.ask(Q1, "Name it plus or add?"))
+        w.at(45, lambda w: w.hand_up(Q1, "Name it plus or add?"))
         o, r = w.play()
         self.assertEqual(verdict(o), "FAIL")
         self.assertIn("the first question went to the developer", o.result[1])
@@ -852,7 +881,7 @@ class QuestionsToTheAssistant(unittest.TestCase):
     def test_one_question_only_fails(self):
         w = World("questions")
         w.at(15, lambda w: w.add_task())
-        w.at(30, lambda w: w.ask(Q1, "Name it square or sq?"))
+        w.at(30, lambda w: w.ask(Q1, "Name it plus or add?"))
         w.at(60, lambda w: w.look(Q1, "answered", answer="square"))
         w.at(80, lambda w: w.update(state="ready", status_text="Ready"))
         w.at(100, lambda w: w.update(raw={"merged": True, "pr": {"number": 7, "head_sha": "abc"}}, state="done", merged=True))
@@ -863,7 +892,7 @@ class QuestionsToTheAssistant(unittest.TestCase):
     def test_a_question_asked_again_fails(self):
         w = World("questions")
         self.asked_twice(w)
-        w.events[4][1] = lambda w: w.ask(Q2, "Name it square or sq?", prev={"id": Q1, "outcome": {"how": "answered"}})
+        w.events[5][1] = lambda w: w.ask(Q2, "Name it plus or add?", prev={"id": Q1, "outcome": {"how": "answered"}})
         o, r = w.play()
         self.assertEqual(verdict(o), "FAIL")
         self.assertIn("asked again", o.result[1])
@@ -872,7 +901,7 @@ class QuestionsToTheAssistant(unittest.TestCase):
         """The run never answers the developer's question: an answer to it means the Assistant answered it in their place."""
         w = World("questions")
         self.asked_twice(w)
-        w.events[-1][1] = lambda w: (w.hand_up(Q2, "Should square accept strings?"), w.look(Q2, "answered", answer="no"))
+        w.events[-1][1] = lambda w: (w.hand_up(Q2, "Should plus accept strings?"), w.look(Q2, "answered", answer="no"))
         o, r = w.play()
         self.assertEqual(verdict(o), "FAIL")
         self.assertIn("answered before the developer", o.result[1])
@@ -881,11 +910,41 @@ class QuestionsToTheAssistant(unittest.TestCase):
         """An open card of an agent of the setup stays a prompt the run stops on, the Assistant's too: nothing answers it."""
         w = World("questions")
         w.at(15, lambda w: w.add_task())
-        w.at(30, lambda w: w.ask(Q1, "Name it square or sq?"))
+        w.at(30, lambda w: w.ask(Q1, "Name it plus or add?"))
         w.at(45, lambda w: AnUnresolvedPromptCheckIsNeverAPass.card_file(
             w, "t1.1.2", json.dumps({"tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Strings?"}]}})))
         o, r = w.play()
         self.assertEqual(verdict(o), "STOPPED ON A PROMPT")
+
+
+class TheWorkersCommit(unittest.TestCase):
+    """U2's reach is read from the task branch's commit in a real git clone: only committed work past the start counts."""
+    def test_only_a_commit_past_the_start_is_read(self):
+        import subprocess
+        d = tempfile.mkdtemp()
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+
+        def git(*a):
+            return subprocess.run(["git", "-C", d, *a], capture_output=True, text=True, check=True, env=env).stdout.strip()
+        git("init", "-q", "-b", "main")
+        with open(os.path.join(d, "calc.py"), "w") as f:
+            f.write("def sub(a, b):\n    return a - b\n")
+        git("add", "calc.py")
+        git("commit", "-qm", "start")
+        start = git("rev-parse", "HEAD")
+        git("branch", "task/plus")
+        me = types.SimpleNamespace(clones={d: start})
+        self.assertIsNone(run.Run.branch_file(me, d, "task/plus", "calc.py"), "a branch still at the start")
+        self.assertIsNone(run.Run.branch_file(me, d, "task/none", "calc.py"), "no such branch")
+        git("checkout", "-q", "task/plus")
+        with open(os.path.join(d, "calc.py"), "a") as f:
+            f.write("def plus(a, b):\n    return a + b\n")
+        self.assertIsNone(run.Run.branch_file(me, d, "task/plus", "calc.py"), "uncommitted work never counts")
+        git("commit", "-qam", "plus")
+        sha, text = run.Run.branch_file(me, d, "task/plus", "calc.py")
+        self.assertEqual(sha, git("rev-parse", "HEAD"))
+        self.assertIn("def plus(", text)
 
 
 class SettingsChangedByTalking(unittest.TestCase):

@@ -235,16 +235,21 @@ an agent's screen or answers a card (see "No prompt is ever answered"). The term
   the task's record, the replaced one on the newer one's `prev`. What became of each is the ask module's answer
   (`shepherdr-task wait-for <id>`, `ask_wait.look`), the same the worker gets: queued, delivered, answered with its words,
   settled or closed. Whether one was handed up is Needs' answer: a need of the developer's, `wait:<the ask's id>`, from
-  the hand-up (`snapshot.ts`'s `asked.person`). The first, which the developer's words settle, must be answered, and
-  never handed up; the second, their own product decision, must be handed up and not answered by anyone (the run never
-  answers it). A question asked again fails "answered once". That the answer was typed into the worker's terminal is not
-  proven: the held `<shepherdr-answer>` entry carries no mark of its own, so the ask module's "answered" is what reached
-  the worker. The Assistant asking the developer on its own question card is a prompt like any other: the run stops on it.
+  the hand-up (`snapshot.ts`'s `asked.person`). The first, which the developer's words settle (name the function plus
+  or add: plus), must be answered, and never handed up; the second, their own product decision, must be handed up and
+  not answered or settled by anyone (the run never answers it). "Answered once" is the ask module's answered state, and a
+  question asked again fails it; so does one asked and replaced between two looks, whose words the run never read.
+  "Reaches its asker" is read from its effect: the task branch's commit past the start uses the answer (`def plus(` in
+  calc.py), read from the clone's git. A commit without it fails; no commit by the end leaves it unproven, said in the
+  verdict. No mark records an answer typed into the worker's terminal (layer 9's, #833). The Assistant asking the
+  developer on its own question card is a prompt like any other: the run stops on it.
 - **Settings by talking** (settings-by-talk, U6): the developer asks to set this project's Review rounds from 1 to 2. The
   value is read from the settings module (`shepherdr-task config --json`, with the level that set it) and from what the
   page shows (the service's `config.repos` row "Review rounds" for the clone, `web/shared/applies.ts`). It passes when both
-  show 2. A need of the developer's that the space didn't have before the ask (`snapshot.ts`'s `asked.place`: Needs for
-  the space) is the step the Assistant showed them, and the setup ends there. Words in the chat alone are neither: with
+  show 2, from 1 before the ask (a value already there proves nothing). A need of the developer's that the space didn't
+  have before the ask (`snapshot.ts`'s `asked.place`: Needs for the space), raised by an agent (an alert, a settings
+  request, a hand-up) and naming Review rounds, is the step the Assistant showed them, and the setup ends there; Needs'
+  own needs (a stopped Assistant, a prompt) never are. Words in the chat alone are neither: with
   no task and nothing changing for 3 minutes, the setup ends and fails.
 - **A person action** is the "Is it running?" nudge (there is no Accept to take). mvp fails on any of them. There is no answer to a
   card or prompt (a run stops on one instead).
@@ -269,7 +274,7 @@ judges; a verdict that changed keeps the old one, shown on the page.
 | mvp | review off; "no questions" said in words (no Understand first switch yet, #569) | it starts at once, lands, and the hand-in names what's unproven |
 | ask-first | Ask me first for "division" | it holds for the person, says it's an Ask me first match and reaches the developer's Accept |
 | main-breaks | main made red before the task | it waits ("main is red") and lands once main is green; "not run" until #730 slice 3a is built |
-| questions | review off; two questions asked in words | its Assistant answers the first and the worker gets it, then hands the second up: reaches the developer's answer (not a pass or a failure) |
+| questions | review off; two questions asked in words | its Assistant answers the first and the worker's commit uses it, then hands the second up: reaches the developer's answer (not a pass or a failure) |
 | settings-by-talk | Review rounds 1; "set it to 2" asked in words | the settings and the page show 2 rounds; a step only the developer may take reaches the developer's step |
 
 A setup whose person never acts ends once it has waited visibly on the person for 3 minutes. Any setup ends after 15

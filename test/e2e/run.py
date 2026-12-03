@@ -242,6 +242,8 @@ class Run:
             self.break_main(o)
         if setup.get("setting"):
             self.read_setting(o, setup, folder, None)   # its value, and the space's needs, before the ask
+        if setup.get("reach"):
+            o.reach = {"file": setup["reach"]["file"], "want": setup["reach"]["has"], "branch": None, "commit": None, "has": False}
         started = time.time()
         rec = self.person.send(chat, setup["words"])   # the space's first message starts its Assistant
         o.sends.append({"cid": rec["cid"], "answer": rec["answer"], "text": setup["words"]})
@@ -286,6 +288,7 @@ class Run:
                 snap = self.snapshot()
                 tid = observe.task_row_id(snap.get("tasks"), o.task)
                 self.read_asks(o, setup, folder, snap, tid)
+                self.read_reach(o, folder, t, raw)
                 # only Needs says a wait is the person's: a Ready card that sits is never guessed to be theirs (its
                 # Assistant's landing decision can take minutes)
                 waits, why = observe.person_wait(snap, tid)
@@ -408,6 +411,31 @@ class Run:
                 if setup.get("answer") and not o.reached_answer:
                     o.reached_answer = {"at": o.at(), "why": up, "id": q["id"]}
                     o.event("reached the developer's answer, which the run never gives", "shepherdr")
+
+    def branch_file(self, folder, branch, path):
+        """The worker's own committed work on its task branch (the clone shares its worktrees' branches): (the branch's
+        commit, `path` at that commit, "" when it has none), when the branch has moved past the clone's starting commit,
+        else None. Nothing uncommitted counts."""
+        def git(*a):
+            return subprocess.run(["git", "-C", folder, *a], capture_output=True, text=True, timeout=30)
+        head = git("rev-parse", "--verify", "-q", f"refs/heads/{branch}^{{commit}}")
+        sha = head.stdout.strip() if head.returncode == 0 else ""
+        if not sha or sha == self.clones.get(folder):
+            return None
+        shown = git("show", f"{sha}:{path}")
+        return sha, shown.stdout if shown.returncode == 0 else ""
+
+    def read_reach(self, o, folder, t, raw):
+        """U2's proof that the first answer reached the worker, by its effect: the task's commit uses what the answer
+        chose (the name). Nothing marks an answer typed into the worker's terminal (that mark is layer 9's, #833)."""
+        r = o.reach
+        branch = (raw or {}).get("branch") or (t or {}).get("branch")
+        if not r or r.get("has") or not branch:
+            return
+        got = self.branch_file(folder, branch, r["file"])
+        if got and got[0][:12] != r.get("commit"):
+            r.update(branch=branch, commit=got[0][:12], has=r["want"] in got[1])
+            o.event(f"its commit {r['commit']} {'uses' if r['has'] else 'has no'} {r['want']} in {r['file']}", "worker")
 
     def read_setting(self, o, setup, folder, snap):
         """A setting changed by talking (U6): its value as the settings module gives it (shepherdr-task config), and as
@@ -667,6 +695,7 @@ class Run:
                 o.event(f"GitHub's record of #{pr['number']}: {json.dumps(o.landed_pr)[:200]}", "driver")
             elif o.merged_at:
                 o.problem("Shepherdr said merged, but its task names no pull request", json.dumps(pr)[:200])
+            self.read_reach(o, folder, None, raw)   # the last look at its commit, before its agents are closed
             if not o.merged_at:
                 self.stop_task(o, tid)
         o.result = setups.BY_NAME[setup["name"]]["judge"](o)
