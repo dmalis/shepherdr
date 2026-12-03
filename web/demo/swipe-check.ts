@@ -97,6 +97,31 @@ const stateOf = (page: Page, id: string) =>
     }
   }, id)
 
+/** how long a row may take to come to rest, and how many frames it must then hold still */
+const REST_MS = 5000
+const STILL_FRAMES = 5
+
+/** The row's state once it has come to rest at `x`: there, with no spring of the row or its actions still running (and
+ *  at 0, its actions gone), for a few frames on end. A runner under load springs late and slowly, so no fixed wait is
+ *  long enough. A row that never gets there is read as it is after REST_MS, and its check fails on that. */
+async function atRest(page: Page, id: string, x: number) {
+  await page.evaluate(([id, x, frames, ms]) => new Promise<void>((done) => {
+    const end = performance.now() + ms
+    let still = 0
+    const frame = () => {
+      const r = document.querySelector(`[data-task-row="${CSS.escape(id)}"]`)
+      const row = r?.querySelector('.row')
+      const resting = !!row && new DOMMatrix(getComputedStyle(row).transform).m41 === x && (x !== 0 || !r!.querySelector('.sla')) &&
+        !r!.getAnimations({ subtree: true }).some((a) => a instanceof CSSTransition && a.transitionProperty === 'transform' && a.playState !== 'finished')
+      still = resting ? still + 1 : 0
+      if (still >= frames || performance.now() > end) done()
+      else requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  }), [id, x, STILL_FRAMES, REST_MS] as const)
+  return stateOf(page, id)
+}
+
 /** a fresh load of the page, on the Tasks list */
 async function tasks(page: Page, path = '/') {
   await page.goto(base + path, { waitUntil: 'networkidle' })
@@ -131,14 +156,12 @@ try {
 
     // short of half its actions: back
     await swipeLeft(page, cdp, PR, 40, { ms: 60 })
-    await page.waitForTimeout(450)
-    let s = await stateOf(page, PR)
+    let s = await atRest(page, PR, 0)
     check('a slide short of half the actions springs back', !s.tray && s.x === 0, s)
 
     // past half, slowly: it stays open, its actions there and named with the task
     await swipeLeft(page, cdp, PR, 130)
-    await page.waitForTimeout(450)
-    s = await stateOf(page, PR)
+    s = await atRest(page, PR, -152)
     check('past half, let go: it stays open with Open PR and Archive', s.open && JSON.stringify(s.tiles) === JSON.stringify(['Open PR', 'Archive']), s)
     check('each action is named with its task', s.names.every((n) => !!n && n.includes('Faster product search')), s.names)
     check('it rests at its actions’ width (2 × 76 px)', s.x === -152, s.x)
@@ -148,37 +171,33 @@ try {
     const b = await rowBox(page, PR)
     await touch(cdp, 'touchStart', { x: 120, y: b.y + b.height / 2 })
     await touch(cdp, 'touchEnd')
-    await page.waitForTimeout(450)
-    s = await stateOf(page, PR)
+    s = await atRest(page, PR, 0)
     const opened = await page.evaluate(() => !!document.querySelector('.pane .thread, .tthread, [data-thread]') || location.search.includes('task='))
     check('a tap on an open row closes it without opening the task', !s.tray && s.x === 0 && (await page.locator(`[data-task-row="${PR}"]`).isVisible()), { s, opened })
 
     // one row open: opening a second puts the first away
     await swipeLeft(page, cdp, PR, 130)
-    await page.waitForTimeout(400)
+    await atRest(page, PR, -152)
     await swipeLeft(page, cdp, ROW, 130)
-    await page.waitForTimeout(450)
-    const a1 = await stateOf(page, PR)
-    const a2 = await stateOf(page, ROW)
+    const a1 = await atRest(page, PR, 0)
+    const a2 = await atRest(page, ROW, -152)
     check('a second row opening puts the first away', !a1.tray && a2.open, { first: a1.open, second: a2.open })
     check('a review without a pull request shows Changes and Archive', JSON.stringify(a2.tiles) === JSON.stringify(['Changes', 'Archive']), a2.tiles)
 
     // Escape puts it away too
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(450)
-    check('Escape puts an open row away', !(await stateOf(page, ROW)).tray)
+    check('Escape puts an open row away', !(await atRest(page, ROW, 0)).tray)
 
     // a finger that starts on the row's ⋯ button slides it too (the browser would take it as its own pan)
     const db = await page.locator(`[data-task-row="${ROW}"] > .ib`).boundingBox()
     await drag(cdp, { x: db!.x + db!.width / 2, y: db!.y + db!.height / 2 }, { x: db!.x + db!.width / 2 - 130, y: db!.y + db!.height / 2 }, { steps: 20, ms: 40 })
-    await page.waitForTimeout(450)
-    check('a slide that starts on the ⋯ button opens the row too', (await stateOf(page, ROW)).open)
+    check('a slide that starts on the ⋯ button opens the row too', (await atRest(page, ROW, -152)).open)
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(450)
+    await atRest(page, ROW, 0)
 
     // a tap on an action acts, and the row closes: Changes opens the task's changes
     await swipeLeft(page, cdp, ROW, 130)
-    await page.waitForTimeout(450)
+    await atRest(page, ROW, -152)
     await tapTile(page, cdp, ROW, 'Changes')
     await page.waitForTimeout(500)
     const diffOpen = await page.evaluate(() => /changes/i.test(document.querySelector('.pane .hd, .pane h1, .pane h2')?.textContent ?? '') || !!document.querySelector('.diff, .dfile, [data-diff]'))
@@ -218,11 +237,10 @@ try {
     // a task that asks you: its Reply first (a working one, not in a phone's Needs you view, is swipe.test.tsx's)
     await page.locator(`[data-task-row="${ASK}"]`).scrollIntoViewIfNeeded()
     await swipeLeft(page, cdp, ASK, 130)
-    await page.waitForTimeout(450)
-    s = await stateOf(page, ASK)
+    s = await atRest(page, ASK, -152)
     check('a task that asks you shows Reply, then Archive', s.open && JSON.stringify(s.tiles) === JSON.stringify(['Reply', 'Archive']), s)
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(400)
+    await atRest(page, ASK, 0)
 
     // a long press opens the row's menu
     const pb = await rowBox(page, PR)
@@ -284,8 +302,7 @@ try {
     const { ctx, page, cdp } = await phone({ fail: true })
     const W = (await rowBox(page, ROW)).width
     await swipeLeft(page, cdp, ROW, W * 0.75)
-    await page.waitForTimeout(1200)
-    const s = await stateOf(page, ROW)
+    const s = await atRest(page, ROW, 0)
     const toast = await page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent?.trim()))
     check('a failed full slide springs back, its error in a toast and no Undo', s.there && !s.tray && s.x === 0 && toast.length > 0 && !toast.some((t) => t?.includes('Undo')), { s, toast })
     await ctx.close()
@@ -302,7 +319,7 @@ try {
     }, PR)
     check('Motion › Reduced: the row and its actions land at once', t.every((d) => d.split(',').every((x) => parseFloat(x) === 0)), t)
     await page.keyboard.press('Escape')
-    await page.waitForTimeout(100)
+    await atRest(page, PR, 0)
     const W = (await rowBox(page, ROW)).width
     await swipeLeft(page, cdp, ROW, W * 0.75)
     await page.waitForTimeout(600)
@@ -315,8 +332,7 @@ try {
     // Zoom 150%: each action widens as every px of the CSS does, and the row rests exactly at their edge
     const { ctx, page, cdp } = await phone({ zoom: 150 })
     await swipeLeft(page, cdp, PR, 200)
-    await page.waitForTimeout(450)
-    const s = await stateOf(page, PR)
+    const s = await atRest(page, PR, -228)
     const label = await page.evaluate((id) => document.querySelector(`[data-task-row="${CSS.escape(id)}"] .slt .sli`)?.getBoundingClientRect().width ?? 0, PR)
     check('Zoom 150%: the row rests at its actions’ zoomed width, each 114 px', s.open && s.x === -228 && Math.abs(label - 114) < 1, { x: s.x, label })
     await ctx.close()
