@@ -201,9 +201,40 @@ wait; status and `stopped_pass` read herdr-core with the list let go).
 | The size bound | `SizeBound.test_a_list_past_its_bound_says_so` |
 | The state enum (layer 2) | `States`, `TaskStoreGuard.test_the_stores_own_files_compare_a_tasks_state_through_its_enum`; the outcome is the generated `ResultOutcome`; the other files' compares move with their modules |
 | #820's 8 MiB case | kept: `core/tasklists.test.js` and `memory_ports.MemoryCore`'s cut; `SizeBound.test_a_200_task_8_mib_list_reads_fast` |
-| 3d's launch claim saved before a worker starts; a retried start reconciles it | not this part's: it changes no start's save. The review found the code here can still start a worker before its claim is saved (`start_gate.py`, `launch.py`): checked against 3d's change when it lands, a follow-up |
+| 3d's launch claim saved before a worker starts; a retried start reconciles it | the open problems' part ([below](#the-open-problems-from-the-feedback-page)): `test_task_launch_claim` |
 | "Task list busy" counts, `list` and a thin client's start against layer 1 | 5b, where the owner changes them |
 | `caller()`, the owner's starts and the fence, backups | 5b |
+
+## The open problems from the Feedback page
+
+The triage of 2026-12-03 (`docs/specs/feedback-triage-2026-12-03.md`, problems 35 to 37; 34, the busy refusal, is its
+own task) and #844's "Must-keeps from the Feedback page". Checked against main first; each row is tied to the task
+that fixed it (`shepherdr-task feedback --fixed-by`).
+
+| Row | What | Where |
+|---|---|---|
+| a85f87e2ee | `list` left archived tasks out without a word in its JSON and with `--all` | `task_records.left_out`: every list it reads carries `not_shown` ("24 archived tasks not shown: list --archived shows them"), said in the text too, `--all`'s included. `test_task_schedules.Next32.test_list_says_how_many_archived_tasks_it_leaves_out` |
+| bf62be784f | Tasks › Now filtered to one project, or with no task at all, looked empty while a list couldn't be read (#820's warning showed only on Everything's line) | the service marks a list's warning (`list: true`, `service/model.ts`); Tasks › Now names each above the list in every filter and view, and above "No tasks yet" (`UnreadLists`, `web/plugins/tasks/client.tsx`). It can't be closed: the tasks are still missing. `views.test.tsx`, `list-reads.test.ts` |
+| 52e6cbc1bd | 3d's must-keep: a worker started before its task, worktree and claim were saved | `launch_claim.py` (below) |
+| 5ba7474f33 | a worker's address read as a slot | fixed on main by layer 10d part 4 (#990: `caller.task_of`, `fan_send.agents_of` reads `shepherdr.task.space`) |
+| d34559d655 | two first saves got one key | fixed by part 2 (`store.pick_prefix`, #941). Its second item, the guard's write bypass, is left (below) |
+| b50ae619c1 | the fence's folder sync, starts refused across the swap, one list discovery | fixed in 5b (#945: `Fence.test_a_mark_that_cant_be_confirmed_on_disk_raises`, `test_starts_stay_refused_across_the_stores_swap`; #961: `store.list_paths`) |
+
+**The launch claim** (`launch_claim.py`, one module): `begin()` saves and confirms the task as it starts (Working, its
+worktree, branch and start) with `launching: {id, at}` before the worker's `hc run`; a save that fails raises and
+nothing starts. The worker's terminal is labelled `shepherdr.launch=<id>`, and the save after the launch drops the
+claim. A launch that fails with nothing started puts the task back (`queue_stall.put_back`: its new worktree kept, its
+setup owed) and saves it. A retried `start` records the live worker its claim launched (never a second one), or drops
+the claim and goes on in the saved worktree, so a first worker's commit stays in the hand-in. Turned down: 3d's
+first plan, the claim saved with the task still queued and reconciled by a scheduler pass (a "launching" state would be
+one more reader of every running task, and `begin()` already marks it Working before the launch). With the owner on
+(`task-owner`, off), the claim's save moves into the owner's named start.
+
+**Left, named on #844** (the archive switch stays held shut, `ARCHIVE_READY = False`, until they land): part 2's
+review majors (c44e9539ee: a new list claiming an older list's effective key, the service showing an old archived
+record after an edit, a removed archived task still findable, a scoped read missing a renamed folder before its first
+write, the Herdr panel's and the no-python3 read's archived tasks) and the one-writer guard's write bypass (a list
+written with `durable.write` or `open()` around the Store is not caught: the guard checks `durable.replace` only).
 
 ## Numbers and the ratchet
 
