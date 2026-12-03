@@ -184,3 +184,50 @@ test("a service restart keeps what it watches", async () => {
   forgetHeld(false);
   expect(boxWatch.get("r-1")?.text).toBe(WORDS);
 });
+
+// The chat: Claude Code's real log of a message it handed back to its box (taken from its queue, then the Esc cut its
+// turn before any answer). Its user item is there, so the chat showed it as yours and Read; now it says Not sent.
+import * as CL from "../core/chat-log.js";
+const { LOG, Conversation, records } = CL as any;
+async function conv(lines: unknown[]) {
+  const d = mkdtempSync(join(tmpdir(), "box-chat-"));
+  const f = join(d, "log.jsonl");
+  writeFileSync(f, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const out = await new Response(Bun.spawn(["sh", "-c", LOG, "log", "tail", f, "0"], { stdout: "pipe", stderr: "ignore" }).stdout).text();
+  rmSync(d, { recursive: true });
+  const c = new Conversation("claude");
+  c.feed(records(out).records);
+  return c;
+}
+test("the chat marks words left in the box Not sent, on its log's copy or where it was sent, and a discarded one quietly", async () => {
+  const at = new Date(clock).toISOString();
+  const user = (id: string, content: unknown) => ({ parentUuid: null, isSidechain: false, type: "user", message: { role: "user", content }, uuid: id, timestamp: at });
+  const handedBack = [
+    user("u0", "Run the loop"),
+    { type: "queue-operation", operation: "enqueue", timestamp: at, sessionId: "s", content: WORDS },
+    { type: "queue-operation", operation: "dequeue", timestamp: at, sessionId: "s" },
+    user("x", [{ type: "text", text: "[Request interrupted by user for tool use]" }]),
+    user("u1", WORDS),
+  ];
+  const c = new Compat() as any;
+  c.chats.set("p:local:shop", "t2");
+  c.terminalsOf = () => ({ name: "assistant-shop", labels: { "shepherdr.role": "coordinator" } });
+  const t = { state: "live", labels: { "shepherdr.role": "coordinator" }, status: { state: "idle", app: "claude-code" } };
+  let shown = "";
+  boxWatch.bind({ hc: async (a) => (a[0] === "read" ? { code: 0, stdout: shown, stderr: "" } : { code: 0, stdout: "", stderr: "" }), terminal: () => t, replied: () => false, now: () => clock });
+  const read = async (lines: unknown[]) => c.chat("p:local:shop", { conv: await conv(lines), start: 0, machine: null, addr: "t2", kind: "claude" }, t).messages.filter((m: any) => m.who === "you").map((m: any) => ({ text: m.text, cid: m.cid, unsent: m.unsent }));
+  // sent from the page, then its words back in the box while it works: Not sent, since the first look that saw them
+  c.noteSend("t2", { cid: "k1", text: WORDS, files: [], at: clock });
+  boxWatch.watch("t2", "claude", { cid: "k1", body: WORDS, text: WORDS, at: clock });
+  t.status.state = "working";
+  shown = claudeBox(WORDS);
+  const since = clock;
+  await twoLooks();
+  expect(await read(handedBack)).toEqual([{ text: "Run the loop", cid: undefined, unsent: undefined }, { text: WORDS, cid: "k1", unsent: { since, busy: true } }]);
+  // its log never had it: shown where it was sent, with the same mark
+  expect((await read(handedBack.slice(0, 1))).at(-1)).toEqual({ text: WORDS, cid: "k1", unsent: { since, busy: true } });
+  // discarded: the log's copy stays, a quiet Not sent; nothing where the log never had it
+  await boxWatch.discard("k1");
+  expect((await read(handedBack)).at(-1)).toEqual({ text: WORDS, cid: "k1", unsent: { since: clock, discarded: true } });
+  expect((await read(handedBack.slice(0, 1))).map((m: any) => m.text)).toEqual(["Run the loop"]);
+});

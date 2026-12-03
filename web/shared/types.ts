@@ -872,6 +872,9 @@ export interface Message {
   file?: { name: string; path: string; alt?: string }
   /** the id the screen gave what you sent: it showed it at once, and this message takes its place */
   cid?: string
+  /** #965 (layer 9): your words are still in the agent's message box, not sent, since then (service/box-watch.ts):
+   *  edited there, or its agent busy; discarded: you took it back (its actions gone) */
+  unsent?: { since: number; edited?: boolean; busy?: boolean; discarded?: boolean }
   /** what it answers: a short quote of that message, and its id while the chat still has it (a tap jumps to it) */
   reply?: ReplyQuote
   /** a thin "New session" divider before this message */
