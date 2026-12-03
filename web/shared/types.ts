@@ -1225,24 +1225,6 @@ export interface RestartHint {
   want: string
 }
 
-/** a CLI the restart sheet offers; models and efforts where Shepherdr passes them (none: it runs on its own) */
-export interface RestartCli {
-  kind: string
-  name: string
-  models?: { id: string; label: string; efforts: string[]; defaultEffort?: string }[]
-  /** the levels its own default model takes */
-  efforts?: string[]
-  defaultModel?: string
-  defaultEffort?: string
-  /** the speeds it can start on: normal, fast, ultrafast (Codex, SHEP-258) */
-  speeds?: string[]
-  /** its permission modes (Settings › Agents), and the one a new agent gets unless picked */
-  perms?: { id: string; label: string }[]
-  permDefault?: string
-}
-
-/** what the restart sheet shows: what its agent runs on now and what Settings say for its role (what it restarts with
- *  unless changed), each a CLI kind with a model id and level (none: the CLI's own) */
 /** CLI-reported state, kept separate from the selected next-launch policy. */
 export interface AgentRuntime {
   model?: string
@@ -1255,20 +1237,6 @@ export interface AgentRuntime {
   speed?: string
   source: 'session' | 'hook'
   at: number
-}
-
-export interface RestartInfo {
-  role: 'task' | 'coordinator'
-  /** its space, whose Settings a save changes */
-  space?: string
-  on: { kind: string; model?: string; effort?: string; speed?: string }
-  /** False if no launch record exists; on is then only a proposed starting configuration. */
-  onKnown?: boolean
-  onWords: string
-  want: { kind: string; model?: string; effort?: string }
-  clis: RestartCli[]
-  /** its agent is mid-turn: a restart interrupts it first */
-  working: boolean
 }
 
 export interface ChatControls {
@@ -1414,33 +1382,6 @@ export interface Alert {
   task?: true
   /** nothing new: what this chat waited on is over, and its alert goes without a sound */
   clear?: true
-}
-
-/** A folder on a machine, for adding a space from the sidebar (home only) */
-export interface FolderEntry {
-  name: string
-  /** as the human writes it: ~/dev/shepherdr */
-  path: string
-  /** has its own .git */
-  repo: boolean
-  /** a space already */
-  added?: boolean
-}
-
-/** What a typed path is on that machine, and the folders in it */
-export interface Folders {
-  path: string
-  exists: boolean
-  /** a folder (not a file) */
-  dir: boolean
-  /** the repo it is in (its top folder), if any */
-  repo: string | null
-  added?: boolean
-  entries: FolderEntry[]
-  /** more folders than listed */
-  more?: boolean
-  /** at home: repos it likely is, the latest worked in first */
-  likely?: FolderEntry[]
 }
 
 /* ---------- a task's worktree, read only, for its side panel ---------- */
@@ -1879,7 +1820,7 @@ export type Action =
   | { type: 'stop'; chat: string }
   /** Stop on a background shell or watcher over the box (Job.id) */
   | { type: 'stop-job'; chat: string; job: string }
-  /** what the restart sheet shows for a coordinator (chat: its place id) or a task's agent (ID/Agent): RestartInfo */
+  /** what the restart sheet shows for a coordinator (chat: its place id) or a task's agent (ID/Agent) */
   | { type: 'restart-info'; chat: string }
   /** Update <agent>: its CLI's own update, then the chat reopens on the same conversation */
   | { type: 'agent-update'; chat: string }

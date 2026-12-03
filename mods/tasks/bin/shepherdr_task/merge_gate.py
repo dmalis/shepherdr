@@ -333,12 +333,15 @@ def _merge_now(s, t, accept=False):
         from . import vision_hold  # dmalis/shepherdr#616: the person's Accept of the very push its card showed held
         vpin = vision_hold.pin(t, v, accept)
         said = None if vpin else head_waits(t, v)  # dmalis/shepherdr#74: nothing read, nor merged, at another commit than the one pushed
+        from . import landing  # dmalis/shepherdr#923: the person's Accept binds this head (once GitHub shows the one
+        # pushed) into this branch (always), before any wait
+        if held := landing.unbound_hold(t, v.get("headRefOid"), v.get("baseRefName"), accept, s, said):
+            return held
         if said:
             if said != GITHUB_CATCHING_UP and not accept:
                 # dmalis/shepherdr#266: a commit its risk line wasn't read for parks for the person, never its worker
                 # dmalis/shepherdr#616: a commit pushed after ready that changes the vision file parks for the person
                 # too; #730: landing.py's, which an older task's risk line goes through as before
-                from . import landing
                 held = landing.merge_hold(s, t, v.get("headRefOid")) or vision_hold.merge_hold(s, t, v.get("headRefOid"))
                 if held:
                     return held   # parked for the person, or GitHub didn't say its base: tried again, never its worker
@@ -427,11 +430,12 @@ def _merge_now(s, t, accept=False):
 
 def archived_pr(s, t):
     """dmalis/shepherdr#385: a task in an archived GitHub repo merges here only when GitHub (still readable) says no pull
-    request of its is open there: one is refused, with why (merging here would leave it open), and so is no answer."""
+    request of its is open there: one is refused, with why (merging here would leave it open), and so is no answer.
+    #923: into any branch (anywhere), as own_open_pr finds one: an Accept never merges here behind one into another."""
     frozen = repo_archived(s)
     if not frozen:
         return
-    number = (t.get("pr") or t.get("pr_seen") or {}).get("number") or (pr_for_branch(t, frozen, strict=True) or {}).get("number")
+    number = (t.get("pr") or t.get("pr_seen") or {}).get("number") or (pr_for_branch(t, frozen, strict=True, anywhere=True) or {}).get("number")
     if number:
         raise Fail(f"{s.name(t)} has pull request #{number} on {frozen}, which is archived (read-only): it can't take a "
                    "push or merge there, and merging here would leave it open; nothing merged. The person unarchives the "
@@ -487,10 +491,20 @@ def merge_rebased(args):
         if held:
             raise Fail(f"{held} Stop and tell the person; never merge it by hand.")
         main, br, base = s.loc["folder"], t["branch"], t.get("base") or "main"
-        if not git(main, "merge-base", "--is-ancestor", base, br)[0]:
+        from . import landing  # dmalis/shepherdr#923: only the accepted commit's own change, rebased, lands: the tip
+        # checked here is the commit the base moves to (a commit added since lands nothing of it), against its base
+        # branch's commit read once (refs/heads: a tag of its name is never what it is compared with)
+        tip, at = branch_tip(s, t), git(main, "rev-parse", "--verify", "-q", f"refs/heads/{base}^{{commit}}")[1]
+        if unbound := landing.unbound_here(s, t, lambda a, b: landing.same_change(main, a, b, at), tip):
+            from .overrides import Stale
+            raise Stale(f"{unbound} Stop and tell the person; never merge it by hand.")
+        if not (tip and at) or not git(main, "merge-base", "--is-ancestor", at, tip)[0]:
             raise Fail(f"{s.name(t)} isn't merged: {br} doesn't hold {base} yet. Rebase it onto {base} first (step 1).")
         ok, cur, _ = git(main, "symbolic-ref", "--short", "HEAD")
-        done, _, err = git(main, "merge", "--ff-only", br) if ok and cur == base else git(main, "fetch", ".", f"{br}:{base}")
+        # its reflog names the branch as a merge of it by name would (landing.merged_in reads it)
+        ff = ok and cur == base
+        done, _, err = git(main, *(["merge", "--ff-only", tip] if ff else ["fetch", ".", f"{tip}:refs/heads/{base}"]),
+                           env={"GIT_REFLOG_ACTION": f"merge {br}" if ff else f"fetch . {br}:{base}"})
         if not done:
             raise Fail(f"{s.name(t)} isn't merged: git refused to fast-forward {base} ({' '.join(err.split())[:300]}). "
                        "Stop and tell the person; don't stash or reset their work.")
@@ -654,7 +668,8 @@ def cmd_accept(args):
         t["merge_by"] = "person" if vision_hold.by_person(args) else "agent"
         # #882: the one approval record its card shows (landing.card: its commit, and the branch it merges into), the
         # one its Accept sent when it named one (landing.card_moved: never another)
-        if t["merge_by"] == "person" and (head := getattr(args, "head", None) or t.get("head")):
+        # (#923: a vision pair's --head is that commit too, never another)
+        if t["merge_by"] == "person" and (head := landing.card(t)["head"]):
             t["landing_accepted"] = {"head": head, "base": landing.card(t)["into"]}
         if not wt:
             # Worked in the folder itself: nothing to merge.
@@ -697,6 +712,10 @@ def cmd_accept(args):
         elif merge_guard.local(t, s, accept=t["merge_by"] == "person"):
             # dmalis/shepherdr#411: the one guard for a merge here (#235: never a Triage fix; SD-576: the person's holds)
             raise Fail(merge_guard.local(t, s, accept=t["merge_by"] == "person"))
+        elif unbound := landing.unbound_here(s, t):
+            # dmalis/shepherdr#923: its branch moved since the commit the person accepted: nothing merged, asked again
+            from .overrides import Stale
+            raise Stale(unbound)
         elif merged_here(s, t) or in_base(s, t):
             # Its own work already in the base branch, or none of its own: nothing to merge.
             t["merged"] = merged_here(s, t)

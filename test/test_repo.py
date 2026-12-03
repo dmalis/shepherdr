@@ -362,6 +362,53 @@ console.log(JSON.stringify(out));"""
                 bad.append(f"{f}: queue_hold (merge_guard.hold asks it)")
         self.assertEqual(bad, [])
 
+    def test_every_merge_path_checks_the_accept_in_one_place(self):
+        """dmalis/shepherdr#923: the person's Accept binds one head and one destination, and six merge paths once each
+        compared them their own way, or not at all. Only landing.py reads what the Accept was for (landing_accepted's
+        head and base); each merge path asks its one check (landing.unbound, through unbound_hold or unbound_here)."""
+        folder = J("mods", "tasks", "bin", "shepherdr_task")
+        read = re.compile(r"""landing_accepted["']\]?\)?\s*(?:\.get\(\s*|\[\s*)["'](?:head|base)|:=\s*t\.get\(["']landing_accepted""")
+        bad = []
+        for f in sorted(os.listdir(folder)):
+            if f.endswith(".py") and f != "landing.py":
+                with open(os.path.join(folder, f), encoding="utf-8") as fh:
+                    if read.search(fh.read()):
+                        bad.append(f"{f}: reads the Accept's head or base (landing.unbound compares them)")
+        import ast
+        calls, merges = {}, set()   # (file, function): the names it calls (review round 3: a call, never a comment's
+        # words); the functions that move a branch here themselves
+
+        def moves(fn):   # review round 2: a git call's own words (a list, a tuple or the call's arguments), in order
+            for node in ast.walk(fn):
+                words = node.args if isinstance(node, ast.Call) else node.elts if isinstance(node, (ast.List, ast.Tuple)) \
+                    else []
+                words = [w.value for w in words if isinstance(w, ast.Constant) and isinstance(w.value, str)]
+                if "--ff-only" in words or any(a == "fetch" and b == "." for a, b in zip(words, words[1:])) or \
+                        isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) == "ff_merge":
+                    return True
+            return False
+        for f in sorted(os.listdir(folder)):
+            if f.endswith(".py"):
+                with open(os.path.join(folder, f), encoding="utf-8") as fh:
+                    src = fh.read()
+                for node in ast.walk(ast.parse(src)):
+                    if isinstance(node, ast.FunctionDef):
+                        calls[(f, node.name)] = {getattr(c.func, "id", getattr(c.func, "attr", None))
+                                                 for c in ast.walk(node) if isinstance(c, ast.Call)}
+                        merges.add((f, node.name)) if moves(node) else None
+        # review round 1: each merge entry point, by name, asks the check itself: GitHub's merge and its retry, the one
+        # merge call (merge_guard.pr_merge through view_hold; every other caller of GitHub's merge goes through it),
+        # ready's hand-in; and every function that moves a base to a task's branch here asks unbound_here
+        for (f, name), check in (("merge_gate.py", "_merge_now"), "unbound_hold"), (("landing.py", "view_hold"), "unbound_hold"), \
+                (("merge_guard.py", "pr_merge"), "view_hold"), (("hand_in.py", "finalize"), "unbound"):
+            if check not in calls.get((f, name), ()):
+                bad.append(f"{f}: {name} asks landing.{check} (#923)")
+        # ff_merge: its callers ask; update_main: its base catching up with the remote's, no task's branch
+        for f, name in sorted(merges - {("merge_gate.py", "ff_merge"), ("github.py", "update_main")}):
+            if "unbound_here" not in calls[(f, name)]:
+                bad.append(f"{f}: {name} merges a task here without landing.unbound_here (#923)")
+        self.assertEqual(bad, [])
+
     def test_service_spawns_in_its_session(self):
         """Every program the service starts lands in Shepherdr's own herdr-core session (SHEP-294): Bun.spawn and
         Bun.spawnSync only in service/spawn.ts (its helpers give each child an explicit env with HC_SESSION), and node's

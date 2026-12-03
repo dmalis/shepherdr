@@ -65,8 +65,9 @@ export const itemsWords = (items: string[]) => items.join(', ')
  *  every Accept (the card, the E shortcut, voice, the phone's alert) sends both back: shepherdr-task accepts nothing
  *  when they aren't the record's now, and the card shows the current one again. */
 export type LandingCard = { head: string; into: string }
-// a commit, and a branch git allows (check-ref-format: any letters, no spaces, controls or ~^:?*[\), never read as a flag
-const SHA = /^[0-9a-f]{7,40}$/, BRANCH = /^(?!-)[^\s\x00-\x1f\x7f~^:?*[\\]{1,255}$/u
+// a commit (SHA-1 or SHA-256), and a branch git allows (check-ref-format: any letters, no ASCII space, controls or
+// ~^:?*[\; #923: a non-breaking space is a name git takes, so `\s` is never the test), never read as a flag
+const SHA = /^[0-9a-f]{7,64}$/, BRANCH = /^(?!-)[^ \x00-\x1f\x7f~^:?*[\\]+$/u
 
 /** a record as shepherdr-task keeps it, or null */
 export const cardOf = (c: { head?: unknown; into?: unknown } | null | undefined): LandingCard | null =>

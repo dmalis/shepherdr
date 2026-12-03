@@ -38,7 +38,7 @@ import re
 import secrets
 
 from .base import Fail, git, now
-from .settings import review_limits
+from .settings import merge_policy, review_limits
 from . import review_ledger, review_records, wait_record, proof_hold, vision_hold, review_risk
 
 V = 2
@@ -1525,8 +1525,9 @@ def card(t):
     """dmalis/shepherdr#882, the one approval record: the commit and the branch a Ready card shows its merge for. Its
     words say them, its Accept sends them back (merge_gate.cmd_accept: refused when they aren't the record's now, kept
     as landing_accepted when they are), and the merge checks GitHub against them right before its call (view_hold,
-    github_port.GhCli.merge). -> {head, into}."""
-    return {"head": t.get("head") or "", "into": shown(t)}
+    github_port.GhCli.merge). -> {head, into}. #923: a vision hold's head when one holds (the pair its card shows:
+    a push GitHub showed after ready), so the card and the pair's --head are one commit."""
+    return {"head": (t.get("vision_held") or {}).get("head") or t.get("head") or "", "into": shown(t)}
 
 
 def carded(t):
@@ -1545,28 +1546,105 @@ def keep_cards(tasks):
 
 
 def expire(t):
-    """#882: the person's Accept (its record) and the merge it asked for (merge_asked; dequeued: back in GitHub's queue)
-    end together, never one without the other: whatever comes next asks for its own Accept."""
-    for k in ("landing_accepted", "merge_asked", "dequeued"):
+    """#882, #923: the person's Accept (its record) and every merge it asked for (merge_asked; dequeued: back in
+    GitHub's queue; auto_merge: a retry once its checks pass; merge_requested: its agent's merge here) end together,
+    never one without the other: whatever comes next asks for its own Accept."""
+    for k in ("landing_accepted", "merge_asked", "dequeued", "auto_merge", "merge_requested"):
         t.pop(k, None)
+
+
+def unbound(t, head, into, same=None, s=None):
+    """dmalis/shepherdr#923, the one check every merge path makes right before it acts: GitHub's merge, its scheduled
+    retries and the queue's (merge_gate._merge_now, before any wait; merge_guard.pr_merge through view_hold), Accept's
+    merge here and `merge --rebased` (unbound_here), and ready's hand-in (hand_in.finalize). The person's Accept
+    (landing_accepted) binds one head and one destination: head, into are the commit this merge would land and the
+    branch it lands in (None: not read, that one not compared). same(a, b): commit b counts as the accepted a (`merge
+    --rebased`: a, rebased). Either another: the Accept and every merge it asked for end together (expire), and what
+    comes next is that commit's own Merge policy (#882; s: a Merge on its own keeps its own retry), or the developer's
+    Accept again. -> the Accept it ended, or None."""
+    if not isinstance(a := t.get("landing_accepted"), dict) or (
+            not head or a.get("head") == head or same and same(a.get("head"), head)) and (
+            into is None or a.get("base", "") == into):
+        return None
+    expire(t)
+    t.pop("merge_by", None) if t.get("merge_by") == "person" else None   # whatever lands next isn't their Accept's
+    t.update(auto_merge=own) if s is not None and (own := merge_policy(s, t)) in ("auto", "checks") else None
+    return a
+
+
+def unbound_words(was, head, into):
+    """A card's words once unbound() ended the Accept `was`: what it was for, and what it would land now."""
+    return (f"Waits for you to merge it: your Accept was for commit {str(was.get('head') or '')[:7]} into "
+            f"{was.get('base')}, and it is commit {(head or '')[:7]} into {into} now.")
+
+
+def unbound_hold(t, head, into, accept=False, s=None, said=None):
+    """#923, at GitHub's merge (_merge_now, view_hold): unbound(). Another branch, or the person's own Accept (accept:
+    it named this card's pair just now), holds (#730's: merge_gate.merge_waits' HELD, never a failure for its worker),
+    its card showing the branch GitHub merges into now; another commit alone is that commit's own landing policy's to
+    decide, read next at this same merge (#882: merge_hold), and an older task's, which has none, holds. said: GitHub
+    isn't at the commit Herdr pushed (merge_wait.head_waits): its head is compared only once GitHub has shown the
+    accepted commit (seen), since a read before that may be the commit before the push. -> HELD, or None."""
+    a.update(seen=True) if (a := t.get("landing_accepted")) and head and not said and head == a.get("head") else None
+    was = unbound(t, (head := None if said and not (a or {}).get("seen") else head), into, s=s)
+    if not was or not accept and new(t) and was.get("base", "") == (into or was.get("base", "")):
+        return None
+    into, old, at = into or was.get("base") or base_of(t), was.get("base"), str(was.get("head"))
+    pair = head and head != at and f": your Accept was for {at[:7]}, and it is at {head[:7]} now" or ""
+    again = " Its agent hands it in again at that commit (ready) before it can merge." * bool(pair and head != card(t)["head"])
+    return base_held(t, into, old, (f"{BASE_MOVED} ({old}, now {into})" if old != into else MOVED) + pair + "." + again)
+
+
+def unbound_here(s, t, same=None, tip=None):
+    """#923, at a merge here (Accept's fast-forward or its agent asked to merge it, `merge --rebased`): unbound() for its
+    branch's tip now (tip: the one its caller read, and lands) into its base, its card saying so. -> the refusal's
+    words (nothing merged), or None."""
+    from .merge_gate import branch_tip
+    if not (was := unbound(t, tip := tip or branch_tip(s, t), into := base_of(t), same)):
+        return None
+    t["waits_why"] = unbound_words(was, tip, into)
+    return f"{s.name(t)} isn't merged: nothing merged here. {t['waits_why']}"
+
+
+def same_change(folder, a, b, base):
+    """#923, `merge --rebased`: commit b is exactly commit a's own commits on branch base, rebased: as many, in order,
+    each one's own change replayed onto the one before it (git merge-tree, clean) its rebased copy's tree, every byte
+    (binary files too). A commit added on the way (an edit and its revert too), a merge, or a conflict resolved, is
+    another change, and asks again; so does a git that can't replay it (before 2.40: merge-tree --merge-base). base: a
+    commit (merge_rebased reads its branch once)."""
+    from .after_merge import _put
+    if not (a and b) or a == b:
+        return bool(a and b)
+    # (commit, parent) of each tip's commits its base hasn't, oldest first (a merge's row has two parents)
+    ours, theirs = ([r.split() for r in git(folder, "rev-list", "--reverse", "--parents", f"{base}..{x}")[1].splitlines()]
+                    for x in (a, b))
+    return bool(ours) and len(ours) == len(theirs) and all(len(r) == 2 for r in ours + theirs) and all(
+        (put := _put(folder, cp, dp, c))[1] and put[0] == git(folder, "rev-parse", f"{d}^{{tree}}")[1]
+        for (c, cp), (d, dp) in zip(ours, theirs))
 
 
 def card_moved(t, args):
     """merge_gate.cmd_accept, under each lock it holds: an Accept sent from a card (--commit, --into; --card: from the
     app, which always names one while its pull request can merge) that isn't the record now (a newer hand-in, or GitHub
     retargeted it since): nothing accepted, the card shown again. None when it is, or when the Accept names no card
-    (the person's own shell: the record now). -> the words, or None."""
+    (the person's own shell: the record now). #923: a vision pair's --head is that same commit, never another one the
+    Accept would bind instead. -> the words, or None."""
     now, commit, into = card(t), str(getattr(args, "commit", None) or ""), getattr(args, "into", None)
-    if not (commit or into or getattr(args, "card", False) and carded(t)) or (
-            len(commit) >= 7 and now["head"].startswith(commit) and into == now["into"]):
+    other = (head := str(getattr(args, "head", None) or "")) and not (len(head) >= 7 and now["head"].startswith(head))
+    if not other and (not (commit or into or getattr(args, "card", False) and carded(t)) or (
+            len(commit) >= 7 and now["head"].startswith(commit) and into == now["into"])):
         return None
-    return (f"Its card showed {f'commit {commit[:7]} into {into}' if commit and into else 'no commit and branch'}; it is "
-            f"commit {now['head'][:7]} into {now['into']} now: nothing accepted. Look at its card again and decide there.")
+    shown = (f"commit {commit[:7]} into {into}" if commit and into else "no commit and branch") + (
+        f", and its Accept named commit {head[:7]}" if other else "")
+    return (f"Its card showed {shown}; it is commit {now['head'][:7]} into {now['into']} now: nothing accepted. Look at "
+            "its card again and decide there.")
 
 
 def base_held(t, into, was=None, why=None):
     """#730: a merge into branch `into`, not the one its landing was decided (was: the person's Accept given) for,
-    waits for the developer's Accept, its card showing that branch (SHOWN). why: other words (view_hold: its head)."""
+    waits for the developer's Accept, its card showing that branch (SHOWN). why: other words (view_hold: its head).
+    #923: an Accept for another branch ends here too, with every merge it asked for (the tick's retarget: checks_done)."""
+    unbound(t, None, into)
     t.pop("auto_merge", None)
     t[SHOWN], t["waits_why"] = into, why or f"{BASE_MOVED} ({was or base_of(t) or 'main'}, now {into})."
     return HELD
@@ -1580,18 +1658,10 @@ def view_hold(t, v, accept=False, s=None):
         return None
     a = t.get("landing_accepted") if isinstance(t.get("landing_accepted"), dict) else {}   # #882: an older task's too
     into, to, at = retarget(t, v), v.get("baseRefName"), v.get("headRefOid")
-    if a and not accept and at and a.get("head") != at:
-        # dmalis/shepherdr#882: an Accept binds only its own head. One of another commit (a merge that failed, an
-        # earlier hand-in) is no yes for this one, nor a hold on it: dropped, and this commit's own policy decides
-        a = {}
-        expire(t)
-        t.pop("merge_by", None) if t.get("merge_by") == "person" else None
-    # the person's Accept is for the head and the branch its card showed: both compared with GitHub's now, every time
-    # (its base again too); any difference holds, and its card shows what GitHub shows
-    moved = bool(a and at and a.get("head") != at and a.get("base", to) == to)
-    if to and a.get("base", to) != to or moved or new(t) and into and not accepted(t, at or t.get("head"), into):
-        expire(t) if a else None
-        return base_held(t, to, a.get("base"), MOVED + "." if moved else None)
+    if a and (held := unbound_hold(t, at or t.get("head"), to, accept, s)):
+        return held   # dmalis/shepherdr#923: the person's Accept binds its head and branch, both compared with GitHub's now
+    if new(t) and into and not accepted(t, at or t.get("head"), into):
+        return base_held(t, to)
     if not new(t):
         return None
     t.pop(SHOWN, None) if not into else None   # GitHub shows its own base: no #730 card
@@ -1964,9 +2034,8 @@ def _put(rec, pr, run=None):
 def local_record(s, t, accept=False, exact=False):
     """A merge here, with no pull request (Accept's fast-forward, or its agent asked to merge it): the record on the
     task only, for the branch's tip now (what merges), before the merge. accept: the person's own Accept or ask.
-    exact: Accept's fast-forward, which merges only the commit it was handed in at (or Herdr's restack of it)."""
-    if not new(t):
-        return
+    exact: Accept's fast-forward, which merges only the commit it was handed in at (or Herdr's restack of it), an older
+    task's too (#923)."""
     from .merge_gate import branch_tip
     from .review_ledger import moved_reviewed
     tip = branch_tip(s, t)
@@ -1974,6 +2043,8 @@ def local_record(s, t, accept=False, exact=False):
     if exact and head and tip and tip != head and tip not in moved_reviewed(t, {head}):
         raise Fail(f"{s.name(t)} isn't merged: its branch is at {tip[:7]}, not {head[:7]}, the commit it was handed in "
                    "at. Its worker's next ready hands it in again.")
+    if not new(t):
+        return
     rec = record(s, t, tip, accept=accept)
     t["landing_local"] = tip
     ok, at, _ = git(s.loc["folder"], "rev-parse", "--verify", "--quiet", f"refs/heads/{base_of(t) or 'main'}")

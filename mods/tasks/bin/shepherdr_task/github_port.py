@@ -6,6 +6,8 @@ main_breaks.read): one reading of each answer, not a second one, and every call 
 door, so its request-limit budget, its "gh isn't installed here" and its no-network answer hold. The merge is still one
 door (#411): merge_guard.pr_merge asks GhCli.merge, and test_repo's guard allows no other caller."""
 
+import json
+
 from . import ghbudget, github
 
 MOVED = "Its pull request on GitHub merges into another branch now: "   # GhCli.merge's refusal, the branch after it
@@ -14,6 +16,14 @@ MOVED = "Its pull request on GitHub merges into another branch now: "   # GhCli.
 def moved(err):
     """The branch a merge's refusal (GhCli.merge, base) says its pull request merges into now, else None."""
     return err[len(MOVED):] if isinstance(err, str) and err.startswith(MOVED) else None
+
+
+def _name(out):
+    """A `gh pr view --json baseRefName` answer's branch, exactly (#923), or "" when it isn't one."""
+    try:
+        return name if isinstance(name := json.loads(out or "null").get("baseRefName"), str) else ""
+    except (ValueError, AttributeError):
+        return ""
 
 
 class GhCli:
@@ -41,9 +51,9 @@ class GhCli:
         it merges into another branch now is never merged: err is moved()'s. GitHub's merge pins only the head (`sha`):
         nothing pins the base, so a retarget between this read and GitHub's merge can't be refused here."""
         call = self.call or github.gh
-        ok, into, err = call("pr", "view", str(number), "--repo", repo, "--json", "baseRefName", "-q", ".baseRefName") \
-            if base else (True, base, "")
-        if (into := (into or "").strip() if ok else "") != (base or ""):
+        # #923: as JSON, its name exactly as GitHub has it (gh's output is stripped, and so would a name's own spaces be)
+        ok, out, err = call("pr", "view", str(number), "--repo", repo, "--json", "baseRefName") if base else (True, "", "")
+        if (into := _name(out) if ok and base else "") != (base or ""):
             return False, f"{MOVED}{into}" if into else err if ghbudget.limited(err) else (
                 f"Couldn't reach pull request #{number} on GitHub to read the branch it merges into.")
         ok, _, err = call("pr", "merge", str(number), "--repo", repo, method, "--match-head-commit", head or "",
