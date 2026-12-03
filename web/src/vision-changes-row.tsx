@@ -9,7 +9,8 @@
 import type { LevelConfig } from '@shared/types.ts'
 import { VISION_CHANGES, VISION_CHANGES_DEFAULT, VISION_CHANGES_KEY, VISION_CHANGES_LABEL, visionChangesAbout } from '@shared/vision-changes.ts'
 import { tryAct } from './kernel.ts'
-import { Own, SRow } from './settings-rows.tsx'
+import { SRow } from './settings-rows.tsx'
+import { Own } from './settings-source.tsx'
 import { Choice as Seg } from './choice.tsx'
 
 const reset = () => void tryAct({ type: 'config', place: 'all', key: VISION_CHANGES_KEY, value: null })

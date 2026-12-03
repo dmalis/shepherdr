@@ -35,8 +35,6 @@
 /* the controls keep to the right, on the label's line or under it; an auto margin, so one too wide for the row never
    runs past its left edge */
 .win .pg .srow>.n+:not(.chp),.win .pg .srow>.n+.chp+*{margin-left:auto}
-/* a choice's menu on a phone is a sheet the screen's width, at any zoom */
-.layer .pop.sheet[role="menu"]{min-width:0}.layer .pop.sheet[role="menu"] .row .n{white-space:normal}
 .win .pg .srow>:not(.n){flex:none}.win .pg .srow>.val{flex:0 1 auto}
 /* a long value (About's build) wraps on the right before it squeezes its label */
 .win .pg .srow>.n+.val:last-child{max-width:60%}

@@ -5,7 +5,7 @@
 // its version. Under the rows, a plugin's views.about: What's new (fork patch #70) lists what changed in each version.
 import { aheadWords, commitUrl, exact, short, stampOf, type Stamp } from '@shared/build-stamp.ts'
 import { newerServed, registry, updateNow, useStore } from './kernel.ts'
-import { SRow } from './settings.tsx'
+import { SRow } from './settings-rows.tsx'
 import { Btn } from './ui.tsx'
 import { OWN_VERSION } from './update.ts'
 import './about.css'

@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { brotliCompressSync } from 'node:zlib'
 import { build, type Plugin } from 'vite'
 import { brotliOpts } from './compress.ts'
-import { BUDGET, firstScreen, stray } from './first-screen.ts'
+import { BUDGET, firstScreen, readMap, shares, stray } from './first-screen.ts'
 import { buildId } from './shared/build.ts'
 
 const at = (p: string) => new URL(p, import.meta.url).pathname
@@ -84,6 +84,17 @@ test('two builds whose later files have new hashes send the same first screen, b
   // so an open page still learns of the new build (web/shared/build.ts) though its first screen's file is the same,
   // and reloads before it asks for a later file the service no longer has
   expect(buildId(page)).not.toBe(buildId(readFileSync(join(a, 'index.html'), 'utf8')))
+}, LIMIT)
+
+// dmalis/shepherdr#850: one import of a row from settings.tsx once brought the whole window into the first screen
+test("Settings' window, its rows' source line and the settings schema come after the first screen", async () => {
+  const d = await once('one')
+  const map = readMap(d)!
+  const here = new Set(Object.keys(shares(firstScreen(d), map)))
+  const later = ['web/src/settings.tsx', 'web/src/settings-source.tsx', 'web/shared/settings-schema.json', 'web/plugins/alerts/space-row.tsx', 'web/src/vision-row.tsx', 'web/plugins/inbox/device-check.tsx']
+  // each is in the build (a renamed file would pass for the wrong reason), and none in the first screen
+  expect(later.filter((m) => !map.modules[m]?.chunk)).toEqual([])
+  expect(later.filter((m) => here.has(m))).toEqual([])
 }, LIMIT)
 
 test('a real build whose first screen grew past the budget fails the check', async () => {

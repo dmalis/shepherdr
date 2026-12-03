@@ -9,7 +9,8 @@ import type { Snapshot } from '@shared/types.ts'
 import { notifyOf } from '@shared/alerts.ts'
 import { WORDS } from '@shared/reach.ts'
 
-const { spaceAlertsRow, SpaceAlertsRow, unmuted } = await import('./space.tsx')
+const { spaceAlertsRow, unmuted } = await import('./space.tsx')
+const { SpaceAlertsRow } = await import('./space-row.tsx')
 
 const all = { alerts: 'On' as const }
 const snapOf = (spaces: Record<string, unknown>) => ({ settings: [], config: { all, spaces } }) as unknown as Snapshot

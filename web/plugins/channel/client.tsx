@@ -6,7 +6,7 @@
 // whose project runs on another channel says so in its message box's place. The tab's name is the alerts plugin's
 // (appName); the installed app's is the service's (static.ts).
 import { definePlugin, useSnap } from '@client/kernel.ts'
-import { SRow } from '@client/settings.tsx'
+import { SRow } from '@client/settings-rows.tsx'
 import type { Thread } from '@client/kernel.ts'
 import type { Snapshot } from '@shared/types.ts'
 import { placeOf } from '@shared/view.ts'

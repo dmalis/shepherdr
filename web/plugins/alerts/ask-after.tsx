@@ -5,7 +5,7 @@
 // after" pattern: one choice of a few fixed times, the value now on the row.
 import { tryAct } from '@client/kernel.ts'
 import { Choice } from '@client/choice.tsx'
-import { Own } from '@client/settings-rows.tsx'
+import { Own } from '@client/settings-source.tsx'
 import { ASK_AFTER, ASK_AFTER_DEFAULT, ASK_AFTER_LABEL, askAfterAbout, askAfterWords } from '@shared/ask-after.ts'
 import type { Snapshot } from '@shared/types.ts'
 

@@ -4,7 +4,7 @@
 import { expect, test } from 'bun:test'
 import type { Config } from '@shared/types.ts'
 
-const { sourceLine } = await import('./settings-rows.tsx')
+const { sourceLine } = await import('./settings-source.tsx')
 
 const cfg = (allFrom?: Record<string, string>, repoFrom?: Record<string, string>) =>
   ({ all: { from: allFrom }, spaces: {}, repos: [{ key: '/r/shop', from: repoFrom }] }) as unknown as Config
