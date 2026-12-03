@@ -31,7 +31,7 @@ import subprocess
 import sys
 import time
 
-from . import channel, merged, names, release, state
+from . import channel, merged, names, promote, release, state
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 SYNC = os.path.join(TOOLS, "pipeline")
@@ -68,9 +68,12 @@ def plain(text):
 
 
 class Walk:
-    def __init__(self, run, folder, repo, root=None, env=None, tasks=None, now=time.time, title=None, channel=None):
+    def __init__(self, run, folder, repo, root=None, env=None, tasks=None, now=time.time, title=None, channel=None,
+                 promote=None, e2e=None, back=False):
         self.run, self.folder, self.repo, self.root = run, folder, os.path.abspath(repo), root
         self.channel = channel      # the channel it installs (insiders), or None: Stable (#848)
+        # Stable's moves (#848 phase 2, tools/sync/promote.py): up to an Insiders tag, with its end-to-end run, or back
+        self.promote, self.e2e, self.back = promote, e2e, back
         self.env, self.now, self.began, self.title = env, now, now(), title
         self.tasks = tasks          # {pr number: the merged task's ready summary}, or None: read from shepherdr-task
         self.steps = []             # (step, ok, outcome) of this call, for the line
@@ -142,14 +145,21 @@ class Walk:
     def line(self, **fields):
         return {"steps": self.steps, **fields}
 
+    def moves(self):
+        """The flags of a Stable move, carried into every command the walk prints."""
+        return ([*(["--promote", self.promote] if self.promote else []), *(["--e2e", self.e2e] if self.e2e else []),
+                 *(["--back"] if self.back else [])])
+
     def again(self, step, why, candidate=None):
         self.mark(step, candidate)
-        cmd = [SELF_CMD, "--run", self.run, "--folder", self.folder, *(["--channel", self.channel] if self.channel else [])]
+        cmd = [SELF_CMD, "--run", self.run, "--folder", self.folder, *(["--channel", self.channel] if self.channel else []),
+               *self.moves()]
         return self.line(outcome="again", why=why, command=shlex.join(cmd))
 
     def call_again(self, extra=""):
         ch = f" --channel {self.channel}" if self.channel else ""
-        return f"`{SELF_CMD} --run {self.run} --folder {shlex.quote(self.folder)}{ch}{extra}`"
+        mv = (" " + shlex.join(self.moves())) if self.moves() else ""
+        return f"`{SELF_CMD} --run {self.run} --folder {shlex.quote(self.folder)}{ch}{mv}{extra}`"
 
     def agent(self, at, line, do, then=None, step=None, candidate=None):
         """The agent's turn. `step`: where the next call carries on (else from what the state says)."""
@@ -175,6 +185,8 @@ class Walk:
             return self.finish()
         if step == "settle":
             return self.settle()
+        if step == "back":
+            return self.back_step()
         if step == "feedback":
             return self.feedback(cand)
         if step in ("install", "health", "rollback", "issues"):
@@ -182,14 +194,19 @@ class Walk:
         return self.begin()
 
     def begin(self):
-        pre = self.sync("preflight", "--pending", self.pending_title())
+        moving = self.promote or self.back      # a Stable move installs no merge: nothing waits in pending
+        pre = self.sync("preflight", *([] if moving else ["--pending", self.pending_title()]))
         if not pre.get("ok"):
             if pre.get("outcome") in ("nothing", "broken"):
                 return self.finish()        # the merge waits for the lease's owner (or the person): ends --nothing
             return self.agent("1. Preflight", pre, f"{SKILL}'s Calling tools/pipeline table, for its outcome")
         resume, resuming = pre.get("resume"), pre.get("resuming") or {}
         if resume:
-            if resuming.get("path") != merged.PATH:
+            if resuming.get("path") == promote.BACK and resume == "rolling-back" and self.back:
+                return self.back_step()
+            if resuming.get("path") == promote.PATH and resume == "settled" and self.promote:
+                return self.from_step("install", resuming.get("candidate"))
+            if resuming.get("path") not in (merged.PATH, promote.PATH):
                 return self.agent("1. Preflight", pre, f"resume the {resuming.get('path') or 'earlier'} run as "
                                   f"{SKILL}'s step 1 table says (a release sync's own run)")
             cand = resuming.get("candidate")
@@ -208,7 +225,20 @@ class Walk:
                 return self.agent("2. Decide (baseline)", base, f"{SKILL}'s Held, \"Before a release is selected\"",
                                   **self.to_finish())
             return self.agent("2. Decide (baseline)", base, f"{SKILL}'s Calling tools/pipeline table")
+        if self.back:
+            return self.back_step()
         return self.settle()
+
+    def back_step(self):
+        """Stable back to the install before its last promote (tools/pipeline back), then finish."""
+        out = self.sync("back")
+        if out.get("outcome") == "wait":
+            return self.again("back", out.get("why"))
+        if out.get("ok") or out.get("outcome") in ("unknown", "broken"):
+            return self.finish()
+        held = out.get("outcome") == "held"
+        return self.agent("Moving Stable (back)", out, f"{SKILL}'s Moving Stable, and Calling tools/pipeline table",
+                          **(self.to_finish() if held else {}))
 
     def healthy_untold(self):
         """This run's install that health passed but the walk never told (a call cut off after health), or None."""
@@ -217,18 +247,23 @@ class Walk:
                 cand, phase, run = st.get("candidate"), st.get("phase"), (st.get("run") or {})
         except Exception:  # noqa: BLE001  (unreadable: preflight would have refused)
             return None
-        if (phase == "healthy" and run.get("key") == self.run and run.get("path") == merged.PATH
+        if (phase == "healthy" and run.get("key") == self.run and run.get("path") in (merged.PATH, promote.PATH)
                 and cand and cand not in self.progress.get("told_for", [])):
             return cand
         return None
 
     def settle(self):
-        out = self.sync("settle")
+        if self.promote:
+            out = self.sync("promote", self.promote, *(["--e2e", self.e2e] if self.e2e else []))
+        else:
+            out = self.sync("settle")
         if not out.get("ok"):
             held = out.get("outcome") == "held"
-            return self.agent("Install merged, step 3 (settle)", out, f"{SKILL}'s Calling tools/pipeline table",
+            at = "Moving Stable (promote)" if self.promote else "Install merged, step 3 (settle)"
+            return self.agent(at, out, f"{SKILL}'s Calling tools/pipeline table" +
+                              (" and Moving Stable" if self.promote or out.get("gate") == "developer-yes" else ""),
                               **(self.to_finish() if held else {}))
-        if out.get("path") != merged.PATH:
+        if out.get("path") not in (merged.PATH, promote.PATH):
             return self.finish()            # nothing, or skip: step 7
         cand = out["candidate"]
         self.progress["base_before"] = out.get("baseline")
@@ -470,9 +505,17 @@ def main(argv=None):
     ap.add_argument("--repo", default=".", help="the run's worktree (default: here)")
     ap.add_argument("--from", dest="start", choices=("finish",), help="carry on at finish (after the agent's part)")
     ap.add_argument("--channel", choices=state.CHANNELS, help="install that channel (insiders) instead of Stable")
+    ap.add_argument("--promote", metavar="INSIDERS_TAG", help="Stable moves up to that Insiders install tag (#848)")
+    ap.add_argument("--e2e", help="--promote's end-to-end run: its out folder (report.json) on the tag's commit")
+    ap.add_argument("--back", action="store_true", help="Stable back to the install before its last promote")
     ap.add_argument("--root", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
-    w = Walk(a.run, a.folder, a.repo, root=a.root, title=a.title, channel=a.channel)
+    if (a.promote or a.back) and a.channel:
+        ap.error("--promote and --back move Stable: no --channel")
+    if a.promote and a.back:
+        ap.error("--promote or --back, not both")
+    w = Walk(a.run, a.folder, a.repo, root=a.root, title=a.title, channel=a.channel, promote=a.promote, e2e=a.e2e,
+             back=a.back)
     try:
         out = w.go({"step": a.start} if a.start else None)
     except Exception as e:  # noqa: BLE001  (an error is the agent's to look at, never a silent end)

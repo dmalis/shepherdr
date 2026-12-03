@@ -130,6 +130,12 @@ def settle(p, run, folder, repo, now=time.time):
             raise Refused("there is no baseline yet: run baseline first", outcome="stop")
     pinned = now_ms(now())
     tip = release.fetch_main(repo)
+    from . import promote
+    with state.locked(p) as st:
+        # once Insiders is installed here, Stable takes main only with the developer's yes naming it, for this one
+        # run: the commit their yes names is what installs, never a newer tip (docs/specs/channels.md, Phase 2)
+        said = promote.main_yes(p, st, run, tip, repo)
+    tip = said or tip
     in_main = release.release_in(repo, tip)     # the last sync's record at the tip: no read of upstream
     if not in_main:
         raise Refused("no upstream release is an ancestor of origin/main", outcome="held", kind="pipeline")
@@ -172,6 +178,8 @@ def settle(p, run, folder, repo, now=time.time):
         st["main"], st["in_main"] = tip, in_main
         came = (r or {}).get("settled_from") if phase == "settled" else phase
         if path == PATH:
+            if said and not promote.take_yes(st, "main", said, run):
+                raise promote.no_yes("main", "Installing main on Stable")
             state.set_phase(st, "settled")
             st["run"]["settled_from"] = came
             st["release"], st["candidate"], st["sync"] = dict(in_main), tip, None
