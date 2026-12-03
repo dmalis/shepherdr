@@ -4236,7 +4236,8 @@ class ParallelCollisions(unittest.TestCase):
         b["pr"] = {"number": 12, "repo": "o/r", "checked": 5, "url": "https://github.example/o/r/pull/12"}
         b["head"] = collided = self.git(b["worktree"], "rev-parse", "HEAD").strip()
         self.merge_first(a)
-        conflict = {"state": "OPEN", "mergeable": "CONFLICTING", "statusCheckRollup": [], "headRefOid": "abc"}
+        # GitHub at the commit the person accepts (#923: at another, their Accept holds and asks again)
+        conflict = {"state": "OPEN", "mergeable": "CONFLICTING", "statusCheckRollup": [], "headRefOid": collided}
         self.patch(self.commands, "pr_view", lambda t: conflict)
         self.patch(self.commands, "merge_checks", lambda t, v, **k: v)
         self.patch(self.commands, "note_checks", lambda *x: None)
