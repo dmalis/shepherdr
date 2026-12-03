@@ -74,3 +74,14 @@ describe("an agent's own menu, read off its screen", () => {
     for (const w of [MENU.says(RATE), MENU.yours, MENU.titleFor(null, RATE)]) expect(w).not.toMatch(/\d+\s*%/);
   });
 });
+
+// layer 6b: Claude Code's usage-limit menu is its own menu, the person's, and its card says when the limit resets
+test("Claude Code's usage-limit menu: who, and when its limit resets", () => {
+  const shot = screens.find((s) => s.menu === "usage-limit");
+  const menu = agentMenuOf(shot.text.join("\n"));
+  expect(menu).toEqual({ id: "usage-limit", cli: "Claude Code", what: "its usage-limit menu", reset: "4pm (Europe/Ljubljana)" });
+  expect(MENU.name(menu)).toBe("Claude Code's usage-limit menu");
+  expect(MENU.says(menu)).toBe("Claude Code stopped at its usage limit, which resets 4pm (Europe/Ljubljana), and asks what to do.");
+  // as a dialog card (the dialog alone, its footer left out) it is the same menu
+  expect(agentMenuOf({ dialog: true, all: shot.text.slice(2, -1).join("\n") })).toEqual(menu);
+});

@@ -7,12 +7,13 @@ its signals", "G7" and "G9"; [deep-modules.md](../deep-modules.md), candidate 2.
 interface; the old predicates' answers pinned before they call it), **domain-modeling** (the five words are the
 contract's own, `AgentState`).
 
-## Two pull requests, as the plan's two tasks
+## Three pull requests
 
 | Part | The plan's task | What it builds |
 |---|---|---|
 | **6** (this one) | B's state classifier, slice 2's table | Agent state: one word per agent from herdr-core's record, in both languages; one list of a task's agents; the predicates become one-word compares |
-| **6b** | B's rest, C, and slice 2's real-agent half | The one subscription's word per terminal (B's per-machine subscription and its observations: the Hub's, below); the harness port (start, type in, taken, prompts, wait limit, ended or could not work, limit menu); the prompts table filled from real Claude Code and Codex on throwaway cores; the screen reads, the reviewer timers and the turn-0 workaround deleted where that table proves herdr-core reports the prompt |
+| **6b** | B's rest, C's prompts, and slice 2's real-agent half | The one subscription's word per terminal (B's per-machine subscription and its observations: the Hub's, below); the harness port's prompts and limit menu; the prompts table filled from real Claude Code and Codex on a throwaway core; deletions only where that table proves herdr-core reports the prompt ("Part 6b, as built", below) |
+| **6c** | C's rest | The harness port's start, type in, taken, wait limit, ended or could not work; the stall rule, a turn's result, Codex's log endings, and the rest of the must-adds "Part 6b, as built" leaves to it |
 
 Why the cut there: everything in part 6 is decided from herdr-core's record alone and is proven by tables; everything
 in 6b needs a real agent's signals recorded first (rebuild.md's proof: "on Claude Code, Codex, pi and opencode, each
@@ -120,14 +121,90 @@ thinking block read from the session file; weekly limit data on Codex token coun
 OSC 7577 weighed against `carry_over.py`; #925's Auto mode screen tests kept through the port (they pass unchanged
 in part 6: no screen read moves).
 
+## Part 6b, as built
+
+### The prompts table, recorded
+
+Recorded on 2026-12-03 on a throwaway herdr-core (0.1.23, its own session, `env -i`): each agent started by `hc run`
+with a one-line first message, its record (`hc get`) and screen read on every change, and `hc wait` asked at once.
+Nothing was answered: a trust screen that appeared was read, then the terminal ended. The records are cases in
+`test/agent-state-cases.json` (marked "recorded").
+
+| Agent | What it showed | herdr-core reported | Its word now | Its screen read |
+|---|---|---|---|---|
+| Claude Code 2.1.335 | its trust screen (a folder it doesn't trust) | `blocked`, kind `permission`, msg `trust this folder`, at turn 0, within half a second | asking, trust (was: permission) | not needed on herdr-core 0.1.23: kept until every machine runs it (follow-up) |
+| Claude Code 2.1.335 | its own dialog after a turn (a notice with choices) | `blocked`, no kind, msg `dialog open` | asking, menu (was: no kind) | kept: it names which dialog (the usage-limit menu, below) |
+| Claude Code 2.1.335 | a first turn | working at turn 0, then done at turn 1; `hc wait` returned at the turn's end (2 s) | working, then resting | none |
+| Codex 0.172 | its trust screen | nothing: no status, turn 0 | asking, trust, from its screen | kept: herdr-core can't see it |
+| Codex 0.172 | a first turn | no status, then working at turn 0, then done; **`hc wait` returned after 1 s on `idle` at turn 0** | starting, working, resting | none |
+
+So: **the turn-0 workaround stays** (`helper_wait.py`'s startup idle: herdr-core 0.1.23 still ends a wait on Codex's
+idle at turn 0), and so do the reviewer timers that count on it. **Not recorded** (no way to reach the state without
+answering or spending a limit): the sign-in screens, Codex's hooks review, a mid-turn permission prompt, either
+agent's limit menu, and pi and opencode (not installed here). Their screen reads stay as they are.
+
+### The harness port, its prompts
+
+`shepherdr_task/harness.py`: one entry per coding agent (`HARNESSES`): its name, the version its signals were recorded
+on (`proven`, None while held), its **reports** (herdr-core's blocked status, kind and msg, to what it asks: the
+table above) and whether it has start screens its program doesn't report. `harness.asks(h, status)` and
+`harness.shown(h, screen, reported)` are what `agent_state()` asks; `agent_state()` no longer reads a start screen or
+a menu itself. Claude Code and Codex are proven; **pi and opencode are named and held**: herdr-core's own status alone
+speaks for them, and no screen of theirs is read for a start screen. Adding a harness is one entry. The service's twin
+keeps the same reports (`service/agent-state.ts`, `REPORTED`); both read the cases.
+
+The port's other parts (start, type in, taken and its evidence, wait limit, ended or could not work) are 6c's.
+
+### The limit menu
+
+Claude Code's usage-limit menu ("You've hit your session limit · resets 4pm" over "Stop and wait for limit to reset",
+"Wait here, then continue automatically at …", "Upgrade your plan"; footer "Enter to confirm · Esc to cancel") joins
+the one table of an agent's own menus (`agent_menu.py`, `core/screens.js`, `test/agent-menu-screens.json`), with when
+its limit resets read off its heading. Its words are Claude Code 2.1.335's own program text, **not yet seen live**. So
+it is what every own menu is: the person's to answer in its terminal (U7: Shepherdr chooses nothing in it); nothing is
+typed or pressed into it (the guard and the service's send refuse it); its card under Needs you says "Claude Code
+stopped at its usage limit, which resets 4pm …"; the word is asking, menu, its cause "its usage-limit menu, resets …".
+Work going on by itself after the reset or an account switch, and #830's one "continue", are 6c's.
+
+### The Hub's word
+
+`service/hub.ts`, the one subscription: `word(address) -> HubWord` (the word, and `known`), `known()`, `sweep()`
+every 15 s; listeners hear `{type: "agent", terminal, data: HubWord}` once per change of a terminal's word (its state,
+what it asks, its cause, or whether it is known), from an event or a missed event's snapshot (a terminal gone from it
+is told as gone). No heartbeat or event for 45 s: every word is told once as `known: false`, "not known since
+<time>", and told again when the stream speaks. `newsOf` leaves the word out, so the task list and the jobs don't
+rebuild twice. Nothing reads the word yet: the page's Working and stall lines move onto it in layer 12, the sends in
+layer 9.
+
+### The guard, widened
+
+`test_repo.OneAgentWord` now also counts a record's own dict reads of the status word
+(`(k.get("status") or {}).get("state")`, `k.get("status", {}).get("state")`), through the repository scan: four were
+found (`ask_wait.py`, `output.py`, `rename.py`, `start_gate.py`) and pinned.
+
+### Must-adds left to 6c, by name
+
+The stall rule (no signal and no running child or log growth, the worker's stated wait shown); "ended" told from
+"could not work", a provider refusal ending a turn, Codex's log endings without a result (an error with no message, a
+log that stops mid-turn, an interrupted turn, `request_user_input`, a failed sub-agent start); only a finished turn's
+last message is the result; a final message that is only a thinking block read from the session file; weekly limit
+data on Codex token counts; wait by terminal id across a handoff; a question in a Codex-specific tool; a dialog
+highlight told from typing; a blocked role says why (#605); the resume command through OSC 7577 weighed against
+`carry_over.py`; work going on by itself after a limit resets; a provider hold never strands a saved start (3d's
+must-keep: unchanged here, `launch_gate`'s tests pass); the four raw reads above moved behind the word.
+
 ## The switch
 
-None. Part 6 changes no answer a person sees: every predicate gives the same answer on the same record (pinned
-before the change), and the page reads no new word. 6b changes how agents are reached (the screen
-reads go where herdr-core reports the prompt), and lands behind its switch, off.
+None, in parts 6 and 6b. Part 6 changes no answer a person sees. 6b changes three things, none of them how an agent is
+reached: a Claude Code trust screen reported by herdr-core is asked as trust (it was "permission"); its "dialog open"
+is asked as a menu (it had no kind); and its usage-limit menu is one of its own menus, so nothing is typed into it and
+its card names it. Each holds more, never less (a word can only become asking), and the screen reads are all kept, so
+there is no old path to switch back to. The deletions that would change how agents are reached wait for the table to
+prove them (above).
 
 ## Numbers
 
 The cheap end-to-end run isn't changed by part 6 (nothing it runs changes). The ratchet: part 6 adds the word in two
-languages (about 80 code lines) and deletes only the predicates' own compares; 6b's deletions (the screen reads, the
-reviewer timers, the turn-0 workaround) pay it back.
+languages (about 80 code lines) and deletes only the predicates' own compares. 6b adds the harness port, the menu and
+the Hub's word (about 90), within the rebuild's open entry: the table proved no deletion yet (the turn-0 workaround
+and the reviewer timers stay); layer 18 retires the old paths.

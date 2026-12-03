@@ -8,22 +8,36 @@ import type { CoreNotification, CoreTerminal } from "./hc/protocol.ts";
 import { inFront, NOT_TYPED, restRecord, atRest } from "../core/send.js";
 import { agentMenuOf, dialogOpen } from "../core/screens.js";
 import { DIALOG_FIRST } from "../core/asking.js";
+import { agentState, type Word } from "./agent-state.ts";
 
 const MENU_OPEN = "It waits on its own menu: answer that in its terminal first.";
+// herdr-core sends a heartbeat every 15 s: three missed and the stream is lost, every word "not known since"
+export const HEARTBEAT_LOST_MS = 45_000;
+
+/** A terminal's word as the one subscription knows it (docs/specs/layers/6-agent-state.md, "The Hub's word"): known
+ *  false while the stream is lost, its cause then saying since when. */
+export type HubWord = Word & { known: boolean };
 
 type Listener = (e: { type: string; terminal?: string; data?: any } | { type: "reset" }) => void;
 
 /** dmalis/shepherdr#292: a terminal's title is all an agent's spinner moves (some 20 events a second across a fleet,
  *  every linked machine's too): nothing Shepherdr builds reads it, so a title alone is no news for the task list, the
- *  task tick or the secrets scan. Every other change of a terminal is. */
-export const newsOf = (e: { type: string; terminal?: string }) => !!(e as any).terminal && e.type !== "title";
+ *  task tick or the secrets scan. Every other change of a terminal is, but its word: that follows a change already told. */
+export const newsOf = (e: { type: string; terminal?: string }) => !!(e as any).terminal && e.type !== "title" && e.type !== "agent";
 
 export class Hub {
   private client: CoreClient | null = null;
   private waiting: Promise<CoreClient> | null = null;
+  private sweeping: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<Listener>();
   terminals = new Map<string, CoreTerminal>();
   up = false;
+  clock = () => Date.now();
+  // when the stream last said anything (an event, a heartbeat, a snapshot); whether its loss was told
+  private heard = Date.now();
+  private lost = false;
+  // each terminal's word as last told to the listeners
+  private told = new Map<string, string>();
 
   // Every record as it really is (core/send.js atRest): a Claude Code whose turn ended but whose background shell still
   // runs says "working" ("1 shell still running"); here it is at rest, so no chat, task list, count, glance or alert
@@ -34,6 +48,45 @@ export class Hub {
   constructor(private binary = process.env.SHEPHERDR_HC || "hc") {}
 
   on(fn: Listener) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+
+  /** Whether the stream is live: something heard from it within HEARTBEAT_LOST_MS. */
+  known() { return this.clock() - this.heard < HEARTBEAT_LOST_MS; }
+
+  /** The word of the agent in a terminal (agent-state.ts) from the subscription's record of it; while the stream is
+   *  lost, the last word marked not known, never as if it were live (promise 1). */
+  word(address: string): HubWord {
+    const w = agentState(this.terminals.get(address) ?? null);
+    return this.known() ? { ...w, known: true } : { ...w, known: false, cause: `not known since ${new Date(this.heard).toISOString()}` };
+  }
+
+  /** Every 15 s: a stream that went silent is told, once, as every word not known. */
+  sweep() {
+    if (this.known() || this.lost) return;
+    this.lost = true;
+    this.tell(this.told.keys());
+  }
+
+  // tells the listeners each of these terminals' word that changed: {type: "agent", terminal, data: HubWord}
+  private tell(addresses: Iterable<string>) {
+    for (const a of [...addresses]) {
+      const w = this.word(a), key = JSON.stringify([w.state, w.asks, w.cause, w.known]);
+      if (this.told.get(a) === key) continue;
+      if (this.terminals.has(a)) this.told.set(a, key); else this.told.delete(a);
+      this.emit({ type: "agent", terminal: a, data: w });
+    }
+  }
+
+  // the stream said something: it is live (told so if it was lost)
+  private hear() {
+    this.heard = this.clock();
+    if (this.lost) { this.lost = false; this.tell(this.told.keys()); }
+  }
+
+  // a whole list from herdr-core (a snapshot): every word that changed, those gone from it too
+  private snapshot(list: CoreTerminal[]) {
+    this.terminals = this.all(list);
+    this.tell(new Set([...this.told.keys(), ...this.terminals.keys()]));
+  }
 
   private emit(e: Parameters<Listener>[0]) { for (const fn of this.listeners) try { fn(e); } catch (err) { console.error(err); } }
 
@@ -100,7 +153,9 @@ export class Hub {
         if (wrong) throw new Error(`${wrong}: not connecting`);
         const c = await CoreClient.endpoint({ binary: this.binary, ...(SESSION ? { session: SESSION } : {}) });
         const snap = await c.subscribe((n) => this.event(n));
-        this.terminals = this.all(snap.terminals);
+        this.heard = this.clock();
+        this.snapshot(snap.terminals);
+        if (!this.sweeping) this.sweeping = setInterval(() => this.sweep(), 15_000);
         c.onDisconnect(() => { if (this.client === c) { this.client = null; this.up = false; this.emit({ type: "reset" }); void this.core(); } });
         this.client = c;
         this.up = true;
@@ -117,8 +172,9 @@ export class Hub {
   // As 2.1's session.ts: one combined sequence, and a missed notification carries the whole list again.
   private event(n: CoreNotification) {
     const p = n.params;
+    this.hear();
     if (n.method === "missed") {
-      if (Array.isArray(p.terminals)) this.terminals = this.all(p.terminals);
+      if (Array.isArray(p.terminals)) this.snapshot(p.terminals);
       this.emit({ type: "reset" });
       return;
     }
@@ -141,5 +197,6 @@ export class Hub {
       case "foreground": if (old) this.put(t, { ...old, foreground: p.data ?? null }); break;
     }
     this.emit({ type: p.type, terminal: t, data });
+    if (t && p.type !== "title") this.tell([t]);
   }
 }
