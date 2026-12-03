@@ -7,7 +7,8 @@
 import { tryAct, useSnap } from '@client/kernel.ts'
 import { AppliesTo, useAppliesTo } from '@client/applies-to.tsx'
 import { Choice as Seg } from '@client/choice.tsx'
-import { Own, SRow } from '@client/settings-rows.tsx'
+import { SRow } from '@client/settings-rows.tsx'
+import { Own } from '@client/settings-source.tsx'
 import { Btn, I, Tgl } from '@client/ui.tsx'
 import type { Automation, Snapshot, TriageKeys } from '@shared/types.ts'
 

@@ -9,7 +9,8 @@
 import type { LevelConfig } from '@shared/types.ts'
 import { MAIN_BREAKS, MAIN_BREAKS_DEFAULT, MAIN_BREAKS_KEY, MAIN_BREAKS_LABEL, mainBreaksAbout } from '@shared/main-breaks.ts'
 import { tryAct } from './kernel.ts'
-import { Own, SRow } from './settings-rows.tsx'
+import { SRow } from './settings-rows.tsx'
+import { Own } from './settings-source.tsx'
 import { Choice as Seg } from './choice.tsx'
 
 /** Everything's source: Shepherdr's default, or set here with Reset; a repo's: Own. Ban risk's and Merge's rows share it. */

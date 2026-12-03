@@ -35,6 +35,10 @@
 .sheet[data-kind="menu"] .row.danger,.sheet[data-kind="menu"] .row.danger .i{color:var(--red)}
 .sheet>hr,.sheet>div>hr{margin:6px 12px}
 .sheet>.cap{padding:0 12px 6px}
+/* a menu's sheet is the screen's width at any zoom, and its long words and title wrap. Here, not with Settings'
+   styles that first needed them: they hold for every menu, and Settings' styles come only when it does */
+.layer .pop.sheet[role="menu"]{min-width:0}.layer .pop.sheet[role="menu"] .row .n{white-space:normal}
+.layer .pop.sheet[role="menu"]>.cap{overflow-wrap:anywhere}
 /* iOS: Cancel on its own, last, as an action sheet's */
 .sheet>.scancel{justify-content:center;min-height:52px;margin-top:8px;border-radius:12px;background:var(--control);color:var(--fg);font-weight:600}
 /* a dialog as a sheet: its buttons share the width and are a thumb's height */

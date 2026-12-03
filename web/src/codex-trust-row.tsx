@@ -5,7 +5,8 @@
 import { useId } from 'react'
 import type { Snapshot } from '@shared/types.ts'
 import { tryAct } from './kernel.ts'
-import { Own, SRow } from './settings-rows.tsx'
+import { SRow } from './settings-rows.tsx'
+import { Own } from './settings-source.tsx'
 import { Tgl } from './ui.tsx'
 
 export const CODEX_TRUST_KEY = 'agents.codex_trust_tasks'

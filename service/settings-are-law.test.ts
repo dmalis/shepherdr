@@ -90,7 +90,7 @@ test("#640: a repo that inherits Project vision Off from the older machine layer
   expect([r.vision, byId(r.applies!).vision.value, byId(r.applies!).vision.from]).toEqual(["VISION.md", "VISION.md", "project"]);
   const row = readFileSync(join(import.meta.dir, "../web/src/vision-row.tsx"), "utf8");
   expect(row).toContain("value: !on ? false : own(VISION_KEY) && !repo.older?.includes(VISION_KEY) ? null : path");
-  const own = readFileSync(join(import.meta.dir, "../web/src/settings-rows.tsx"), "utf8");
+  const own = readFileSync(join(import.meta.dir, "../web/src/settings-source.tsx"), "utf8");
   expect(own).toContain("?.older?.includes(k === 'review_rounds' || k === 'reviewers' ? 'review' : k)");
   expect(own).toContain("'From this machine’s older setting'");
 });

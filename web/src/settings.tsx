@@ -4,7 +4,7 @@
 // Everything", or "Set here" with a Reset button beside it. A row is a label and a control: no hint lines under one.
 import { useState } from 'react'
 import { NotificationsPage } from '@plugins/alerts/page.tsx'
-import { SpaceAlertsRow } from '@plugins/alerts/space.tsx'
+import { SpaceAlertsRow } from '@plugins/alerts/space-row.tsx'
 import { AskAfterRow } from '@plugins/alerts/ask-after.tsx'
 import type { Config, LevelConfig, RepoConfig, Snapshot } from '@shared/types.ts'
 import { everything, isEverything, machineLabel, machineWarn, placeOf, spaceLabel, unreachable } from '@shared/view.ts'
@@ -32,7 +32,8 @@ import { attention, attentionWords, servingOf } from '@shared/machine-facts.ts'
 import { MachineCard } from './machine-card-later.tsx'
 import { IconButton } from './space-icon.tsx'
 import { Btn, I, IB, Meter, Row, Tgl } from './ui.tsx'
-import { ALL, Own, SRow } from './settings-rows.tsx'
+import { ALL, SRow } from './settings-rows.tsx'
+import { Own } from './settings-source.tsx'
 import { AppliesTo, repoMachine, tilde } from './applies-to.tsx'
 import { AgentRow } from './agent-rows.tsx'
 import { CodexTrustRow } from './codex-trust-row.tsx'
@@ -42,8 +43,6 @@ import { CodexTrustRow } from './codex-trust-row.tsx'
 const VisionRow = laterView(() => import('./vision-row.tsx').then((m) => m.VisionRow))
 const VisionChangesHere = laterView(() => import('./vision-row.tsx').then((m) => m.VisionChangesHere))
 
-// fork #163: the rows other parts use live in settings-rows.tsx, so this window can come when first opened
-export { ALL, Own, SRow }
 const SPACE: [string, IconName][] = [['Space', 'hash'], ['Agents', 'agent'], ['Tasks', 'tasks'], ['Secrets', 'key']]
 
 const set = (place: string, key: string, value: unknown) => tryAct({ type: 'config', place, key, value })

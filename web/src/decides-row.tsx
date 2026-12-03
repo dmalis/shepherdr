@@ -4,7 +4,8 @@
 import { DECIDES, DECIDES_DEFAULT, DECIDES_LABEL, decidesAbout } from '@shared/decides.ts'
 import type { LevelConfig } from '@shared/types.ts'
 import { tryAct } from './kernel.ts'
-import { Own, SRow } from './settings.tsx'
+import { SRow } from './settings-rows.tsx'
+import { Own } from './settings-source.tsx'
 import { Choice as Seg } from './choice.tsx'
 
 const KEY = 'decides'
