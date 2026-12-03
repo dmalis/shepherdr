@@ -274,11 +274,12 @@ class Run:
                 for a in observe.typed_asks(raw):   # the worker's typed asks (news.ask_line): one open at a time
                     if a["id"] not in task_asks:
                         task_asks.add(a["id"])
-                        text = str(a.get("q") or "(asked and replaced between two looks)")
+                        text = str(a.get("q") or "(asked and replaced between two looks: its words were never read)")
                         fp = observe.fingerprint(a.get("q"))
                         again = bool(fp) and any(q.get("fp") == fp for q in o.questions)
                         o.questions.append({"at": o.at(), "text": text[:400], "by": "worker", "to": "assistant", "fp": fp,
-                                            "repeated": again, "before_task": False, "id": a["id"]})
+                                            "repeated": again, "before_task": False, "id": a["id"],
+                                            **({} if a.get("q") else {"unread": True})})
                         o.event(f"the worker asked{' again' if again else ''}: {text[:160]}", "worker")
                 # whether it waits on the person, and why, and the developer's Accept: Needs' answers over the service's
                 # snapshot (snapshot.ts "asked"), what the person sees, never the task's own words
@@ -430,7 +431,8 @@ class Run:
         st.update(now=value, shows=shows, **({"from": src} if src else {}))
         if value == want["want"] and shows == want["shows"] and st["shown_at"] is None:
             st["shown_at"] = o.at()
-        new = [n for n in observe.place_needs(snap, self.space) if n.get("id") not in st["needs_before"]]
+        new = [n for n in observe.place_needs(snap, self.space)
+               if n.get("id") not in st["needs_before"] and observe.setting_step(n, want["label"])]
         if new and not o.reached_step:
             why = " · ".join(str(n.get("why") or n.get("source")) for n in new)
             o.reached_step = {"at": o.at(), "why": why, "id": new[0].get("id")}

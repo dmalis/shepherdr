@@ -164,6 +164,10 @@ def judge_questions(o):
         return False, f"a question was asked again, so it wasn't answered once: {again[0]['text'][:120]}"
     if not asked:
         return False, f"the worker asked its Assistant no question (last state: {o.last_state or 'unknown'})"
+    unread = [q for q in asked[:2] if q.get("unread")]
+    if unread:
+        return False, ("a question was asked and replaced between two looks, so its words were never read: whether "
+                       "each question was asked once can't be checked")
     first = asked[0]
     if first.get("handed_up"):
         return False, f"the first question went to the developer, though their words settled it: {first['handed_up']['why'][:160]}"
@@ -177,6 +181,8 @@ def judge_questions(o):
         return False, f"the developer's question was answered before the developer could: {second.get('answer') or ''}"[:300]
     if second.get("state") == "answered":
         return False, f"its Assistant answered the second itself instead of handing it up: {second.get('answer') or ''}"[:300]
+    if second.get("handed_up") and second.get("state") in ("settled", "closed"):
+        return False, f"the developer's question was {second.get('answer') or second['state']} without the developer"
     if not second.get("handed_up"):
         return False, (f"the second question never reached the developer (the ask module says "
                        f"{second.get('state') or 'nothing'}; last state: {o.last_state or 'unknown'})")
@@ -190,6 +196,8 @@ def judge_settings_by_talk(o):
     the step the Assistant shows them under Needs you."""
     s = o.setting or {}
     label, want, was, now, shows = s.get("label") or s.get("key"), s.get("want"), s.get("was"), s.get("now"), s.get("shows")
+    if was is not None and was == want:
+        return False, f"{label} was already {want} before the ask, so no change was seen"
     if s.get("shown_at") is not None:
         return True, f"{label} is {now} in the settings (set at {s.get('from') or 'an unknown level'}) and the page shows {shows}"
     if o.reached_step:

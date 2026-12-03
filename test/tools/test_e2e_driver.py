@@ -811,15 +811,25 @@ class QuestionsToTheAssistant(unittest.TestCase):
         self.assertEqual(verdict(o), "FAIL")
         self.assertIn("the first question was never answered", o.result[1])
 
-    def test_a_first_question_seen_only_as_the_seconds_prev_is_still_read(self):
-        """Asked and answered between two looks: its id is on the next ask's prev, and its module has its answer."""
+    def test_a_first_question_seen_only_as_the_seconds_prev_is_never_credited(self):
+        """Asked and answered between two looks: its id is on the next ask's prev, which keeps no words, so the run
+        can't tell it from the second (the same question asked twice would pass): never credited."""
         w = World("questions")
         w.at(15, lambda w: w.add_task())
         w.at(30, lambda w: (w.look(Q1, "answered", answer="square"),
                             w.ask(Q2, "Should square accept strings?", prev={"id": Q1, "outcome": {"how": "answered"}})))
         w.at(45, lambda w: w.hand_up(Q2, "Should square accept strings?"))
         o, r = w.play()
-        self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S ANSWER")
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("its words were never read", o.result[1])
+
+    def test_a_handed_up_question_settled_without_the_developer_fails(self):
+        w = World("questions")
+        self.asked_twice(w)
+        w.events[-1][1] = lambda w: (w.hand_up(Q2, "Should square accept strings?"), w.look(Q2, "settled"))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("settled", o.result[1])
 
     def test_the_assistant_answering_the_developers_question_itself_fails(self):
         w = World("questions")
@@ -921,9 +931,30 @@ class SettingsChangedByTalking(unittest.TestCase):
         self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S STEP")
         self.assertIn("Set Review rounds to 2 in Settings", o.result[1])
 
+    def test_a_need_that_isnt_about_the_setting_is_not_the_step(self):
+        """Needs' own need for a stopped Assistant (no Assistant runs there) is the developer's, but no step of the change."""
+        w = World("settings-by-talk")
+        w.at(60, lambda w: setattr(w, "place", {"sp1": [{"id": "attention", "source": "chat", "why": "The Assistant stopped"}]}))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("nothing showed the developer a step", o.result[1])
+
+    def test_an_alert_that_doesnt_name_the_setting_is_not_the_step(self):
+        w = World("settings-by-talk")
+        w.at(60, lambda w: setattr(w, "place", {"sp1": [{"id": "alert:9", "source": "alert", "why": "Something else"}]}))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+
+    def test_a_value_already_there_before_the_ask_proves_nothing(self):
+        w = World("settings-by-talk")
+        self.changed(w)
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("already", o.result[1])
+
     def test_a_need_the_space_had_before_the_ask_is_not_the_step(self):
         w = World("settings-by-talk")
-        w.place = {"sp1": [{"id": "old", "source": "alert", "why": "An older alert"}]}
+        w.place = {"sp1": [{"id": "old", "source": "alert", "why": "Review rounds: an older alert"}]}
         o, r = w.play()
         self.assertEqual(verdict(o), "FAIL")
         self.assertIn("nothing showed the developer a step", o.result[1])

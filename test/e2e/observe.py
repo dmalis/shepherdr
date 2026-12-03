@@ -251,6 +251,19 @@ def handed_up(snapshot, task_id, ask_id):
 
 # ---- a setting changed by talking (U6) --------------------------------------------------------------------------
 
+STEP_SOURCES = ("alert", "override", "hand-up")   # the needs an agent raises for the developer (Needs' SOURCES)
+
+
+def setting_step(need, label):
+    """Whether a need of the developer's is a step of a setting's change: one an agent raised for them (an alert, a
+    settings request only they may confirm, a hand-up), whose words name the setting (each word of its label, "Review
+    rounds" or "review round"). Needs' own needs (a stopped Assistant, a prompt, a stall) are never it."""
+    if not isinstance(need, dict) or need.get("source") not in STEP_SOURCES:
+        return False
+    said = str(need.get("why") or "").lower()
+    return all(w.rstrip("s") in said for w in str(label).lower().split())
+
+
 def place_needs(snapshot, space):
     """The needs of space `space` that are the developer's (snapshot.ts "asked": Needs' needsYou for the space), [{id,
     source, why}]."""
