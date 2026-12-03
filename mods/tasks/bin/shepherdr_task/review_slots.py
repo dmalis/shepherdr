@@ -876,7 +876,9 @@ def none_judged(t):
 # words around the verdict; turned down: any pass word beside the reviewer's name, which refused honest hand-ins.
 NAMED = re.compile(r"\b(?:claude(?: code)?|codex)\b", re.I)
 HANDED = r"(?!(?: (?:it|them|this|that))? (?:along|on to|over to|back to|to)\b)"   # "passed along two findings"
-VERDICT = (rf"(?<![-\w])(?:pass(?:ed|es)?{HANDED}|approve[ds]|found nothing|nothing to fix|no (?:must-fix )?findings"
+# a bare "pass" right after a singular review word is a noun ("the review pass", "the reviewer pass found one more")
+NOUN = r"(?<!\breview pass)(?<!\breviewer pass)(?<!\bverdict pass)"
+VERDICT = (rf"(?<![-\w])(?:pass(?:ed|es|{NOUN}){HANDED}|approve[ds]|found nothing|nothing to fix|no (?:must-fix )?findings"
            r"|clean(?= ?(?:[.,;:!?)]|$)))(?![-\w])")
 WHO = r"(?:@|\b(?:reviews?|reviewers?|reviewed|verdicts?|findings)\b)(?:['’]s)?"
 # the only words that may stand between that subject and its verdict, a "(…)" aside too
@@ -893,8 +895,8 @@ CLAIM = re.compile(rf"{WHO}{LINK}{VERDICT}|\blgtm\b"
     # "Codex read the diff and approved it for merge": the sentence's reviewer is still its subject
     r"|^[ (\"“]*(?:the )?(?:@|review\w*)[^;]*?(?:,| (?:and|but|then)\b) (?:it )?(?:\w+ly )?(?:(?:passed|approved)"
     rf"(?:(?: (?:it|this|the (?:change|fix|work))\b){HANDED}| ?(?=$|[.,;]|with\b))|found nothing\b|gave it a pass\b)", re.I)
-# "didn't pass", "never passed", "not approved": no claim
-NEG = re.compile(r"\b(not|never|didn't|did not|doesn't|isn't|wasn't|hasn't|cannot|can't|won't|without|before)\W+(\w+\W+)?$",
+# "didn't pass", "never passed", "not approved", "no review has approved": no claim
+NEG = re.compile(r"\b(not|no|never|didn't|did not|doesn't|isn't|wasn't|hasn't|cannot|can't|won't|without|before)\W+(\w+\W+)?$",
                  re.I)
 REVIEW = re.compile(r"\b(review|reviews|reviewer|reviewers|reviewed|verdict|verdicts|findings)\b", re.I)
 LAND = re.compile(r"\b(merge|merged|merging|land|lands|landing|ship|hand it in|accept)\b", re.I)
