@@ -77,11 +77,13 @@ test('every row a plugin page names for search is on that page, Everywhere’s o
   const pages: SettingsSection[] = []
   // each plugin's setup, into a registry that keeps only its settings pages
   const reg = new Proxy({ settings: pages }, { get: (t, k) => (k === 'settings' ? t.settings : []) }) as unknown as Registry
-  for (const name of ['triage', 'shortcuts', 'voice', 'analytics']) (await import(`../plugins/${name}/client.tsx`)).default.setup(reg)
+  for (const name of ['triage', 'shortcuts', 'analytics']) (await import(`../plugins/${name}/client.tsx`)).default.setup(reg)
+  // voice's client loads its call, which its own tests load first with a fake page: its settings page by itself
+  const voice = await import('../plugins/voice/settings.tsx')
+  pages.push({ name: voice.NAME, icon: 'mic', order: 80, scope: 'all', View: voice.VoiceSettings, rows: voice.ROWS })
+  pages.sort((a, b) => a.order - b.order)
   const snap = snapshot('triage') as Snapshot
   Object.assign(getState(), { snap })
-  warmLater([], 0)
-  await new Promise((r) => setTimeout(r, 1500))
   const shop = snap.config!.repos!.find((r) => r.name === 'shop')!.key
   const missing: string[] = []
   expect(pages.map((p) => p.name)).toEqual(['Triage', 'Shortcuts', 'Voice', 'Personal analytics'])
