@@ -875,19 +875,24 @@ def none_judged(t):
 # never "pass" about something else in the sentence ("an agent could pass as you", "test_repo passes"). Chosen: read the
 # words around the verdict; turned down: any pass word beside the reviewer's name, which refused honest hand-ins.
 NAMED = re.compile(r"\b(?:claude(?: code)?|codex)\b", re.I)
-VERDICT = r"(?<![-\w])(?:pass(?:ed|es)?|approve[ds]|found nothing|nothing to fix|clean(?= ?(?:[.,;:!?)]|$)))(?![-\w])"
+HANDED = r"(?!(?: (?:it|them|this|that))? (?:along|on to|over to|back to|to)\b)"   # "passed along two findings"
+VERDICT = (rf"(?<![-\w])(?:pass(?:ed|es)?{HANDED}|approve[ds]|found nothing|nothing to fix|no (?:must-fix )?findings"
+           r"|clean(?= ?(?:[.,;:!?)]|$)))(?![-\w])")
 WHO = r"(?:@|\b(?:reviews?|reviewers?|reviewed|verdicts?|findings)\b)(?:['’]s)?"
 # the only words that may stand between that subject and its verdict, a "(…)" aside too
 LINK = (r"(?:[ :,(]|\([^()]*\)|(?:(?:\d+|\w+ly|a|an|the|its|it|this|that|one|two|both|all|round|rounds|look|result|report"
         r"|has|have|had|is|was|are|were|did|also|then|just|came|back|ended|finished|returned|reported|said|says|gave|got"
         r"|found|with|as|recorded|and|final|last|own|change|work|diff|branch|commit)\b)|(?<=review )of the (?:\w+ )?\w+)*")
-CLAIM = re.compile(rf"{WHO}{LINK}{VERDICT}|\bno (?:must-fix )?findings\b|\blgtm\b"
+CLAIM = re.compile(rf"{WHO}{LINK}{VERDICT}|\blgtm\b"
+    # "no findings" with no other subject: it opens the sentence, or says how it landed
+    r"|(?:^[ (\"“]*(?:(?:result|outcome|round \d+): |there (?:are|were) |it (?:had|has|found) )?|\b(?:merged|landed"
+    r"|handed in) with )no (?:must-fix )?findings|no (?:must-fix )?findings in (?:the )?review"
     # "passed review", "passed Codex's review", "approved by Codex" (not "would pass review")
     rf"|(?<!would )(?<!could )(?<!can )(?<!to ){VERDICT}(?: (?:it|this|the change))?(?:,? (?:by|from|per|says) (?:the )?{WHO}"
     r"| (?:the |its )?(?:@(?:['’]s)? )?(?:review\b|@)(?= ?(?:$|[.,;:!?)]|round|with|and)))"
-    # "Codex read the diff and passed it", "Codex, after a look, passed it": the sentence's reviewer is still its subject
-    r"|^[ (\"“]*(?:the )?(?:@|review\w*)(?:,[^,]*,| .*\b(?:and|but|then)) (?:\w+ly )?(?:passed|approved|found nothing)"
-    r"(?: it)?(?= ?(?:$|[.,;]))", re.I)
+    # "Codex read the diff and approved it for merge": the sentence's reviewer is still its subject
+    r"|^[ (\"“]*(?:the )?(?:@|review\w*)[^;]*?(?:,| (?:and|but|then)\b) (?:it )?(?:\w+ly )?(?:(?:passed|approved)"
+    rf"(?:(?: (?:it|this|the (?:change|fix|work))\b){HANDED}| ?(?=$|[.,;]|with\b))|found nothing\b|gave it a pass\b)", re.I)
 # "didn't pass", "never passed", "not approved": no claim
 NEG = re.compile(r"\b(not|never|didn't|did not|doesn't|isn't|wasn't|hasn't|cannot|can't|won't|without|before)\W+(\w+\W+)?$",
                  re.I)

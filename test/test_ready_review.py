@@ -262,6 +262,10 @@ class ReadyReadsOnlyAVerdictAsAClaim(unittest.TestCase):
         "- Review: Codex's one round found must-fix (two blockers).",
     )
 
+    # the review round's two: a hand-over, and another tool's findings
+    OTHER = ({"details": "- The reviewer passed along two findings"},
+             {"pr_body": "## Checks\n\nThe security scan reported no findings"})
+
     def must_fix(self):
         """A task whose one reviewer, Codex, found what must be fixed on its HEAD."""
         import shepherdr_task.store as store
@@ -295,11 +299,17 @@ class ReadyReadsOnlyAVerdictAsAClaim(unittest.TestCase):
         for details in self.HONEST:
             self.hand_in(details=details)
             self.assertEqual(self.stored(self.loc, self.ref)["state"], "ready", details)
+        for words in self.OTHER:
+            self.hand_in(**words)
+            self.assertEqual(self.stored(self.loc, self.ref)["state"], "ready", words)
 
     def test_a_claim_is_refused_quoting_its_sentence_and_field(self):
         self.must_fix()
         for words, field, sentence in (
                 ({"summary": "Codex passed it."}, "summary", "Codex passed it."),
+                # the review round's: a claim with more words after it
+                ({"details": "Codex reviewed the patch and approved it for merge."}, "details",
+                 "Codex reviewed the patch and approved it for merge."),
                 ({"details": "- New: a button\n- the review found nothing"}, "details", "the review found nothing"),
                 ({"pr_body": "## What\n\nA button.\n\nReview: no findings"}, "PR body", "Review: no findings")):
             with self.assertRaises(self.commands.Fail) as e:
@@ -321,7 +331,11 @@ class ReadyReadsOnlyAVerdictAsAClaim(unittest.TestCase):
                 "Codex (gpt-6.2-sol, high) passed it.", "Review: one round (Codex), passed.", "The reviewer found nothing.",
                 "The review of the fix found nothing.", "The review came back clean.", "Review: clean.",
                 "Verdict: nothing to fix.", "Nothing to fix, says Codex.", "No findings.", "Both reviewers passed.",
-                "Review: the change passed.", "The review\nfound nothing.", "**Codex** finally passed it."):
+                "Review: the change passed.", "The review\nfound nothing.", "**Codex** finally passed it.",
+                "Codex read it, approved it for merge.", "Codex checked everything, and it passed.",
+                "Codex went through the diff and passed it as it is.", "Codex looked and found nothing in the diff.",
+                "Codex had no findings.", "No findings in the review.", "No must-fix findings from the review.",
+                "Round 1: no findings.", "Merged with no findings.", "There were no findings."):
             self.assertEqual(review_slots.false_claims(t, said), ["codex"], said)
         for said in (
                 "Codex found what must be fixed, and the tests passed.", "After the review the tests pass.",
@@ -329,7 +343,9 @@ class ReadyReadsOnlyAVerdictAsAClaim(unittest.TestCase):
                 "A forked pass in the review code is tested.", "The reviewer's token is passed to curl.",
                 "Review: Codex found a must-fix; the full suite passed on main.", "Codex didn't pass it.",
                 "Fixed what Codex found: the flag is now passed through.", "The review would pass a stale card.",
-                "The tests passed\nReview: Codex found a must-fix."):
+                "The tests passed\nReview: Codex found a must-fix.", "The reviewer passed along two findings.",
+                "The reviewer passed it on to me.", "Codex read the key and passed it to the test.",
+                "The security scan reported no findings.", "The linter finished with no findings."):
             self.assertEqual(review_slots.false_claims(t, said), [], said)
 
 
