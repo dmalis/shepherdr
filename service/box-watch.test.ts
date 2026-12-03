@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Compat } from "./compat.ts";
 import { act, forgetHeld } from "./actions.ts";
-import { boxWatch, CHANGED, EDITED, judge, priorIn, repliedIn, STEADY, type Watched } from "./box-watch.ts";
+import { boxWatch, CHANGED, EDITED, GONE_WORDS, judge, priorIn, repliedIn, STEADY, type Watched } from "./box-watch.ts";
 import { forgetAll } from "./send-once.ts";
 import { AgentState } from "../web/shared/protocol-gen.ts";
 
@@ -299,3 +299,21 @@ test("the chat marks words left in the box Not sent, on its log's copy or where 
   expect((await read(handedBack)).at(-1)).toEqual({ text: WORDS, cid: "k1", unsent: { since: clock, discarded: true } });
   expect((await read(handedBack.slice(0, 1))).map((m: any) => m.text)).toEqual(["Run the loop"]);
 });
+
+// 12e's final check: a send watched in its log only (a restored unknown one, a started agent's first message) may find
+// the developer's own new draft of the same words in its box: Send again and Discard never press a key there
+for (const agent of ["claude", "codex"] as const) {
+  test(`${agent}: Send again and Discard never touch a box whose message is watched in its log only`, async () => {
+    const w = world(agent);
+    await act(w.hub, { type: "send-state", cid: "none" }, w.compat);
+    boxWatch.watch("t1", agent, { cid: `lo-${agent}`, body: WORDS, text: WORDS, at: Date.now(), logOnly: true });
+    w.put(WORDS);
+    await expect(act(w.hub, { type: "unsent", do: "again", chat: "p:sp1", cid: `lo-${agent}` }, w.compat)).rejects.toThrow(GONE_WORDS);
+    await expect(act(w.hub, { type: "unsent", do: "discard", chat: "p:sp1", cid: `lo-${agent}` }, w.compat)).rejects.toThrow(GONE_WORDS);
+    expect(keys()).toEqual([]);
+    expect(w.sent).toEqual([]);
+    expect(readFileSync(screen, "utf8")).toContain(WORDS);
+    // still watched for its receipt
+    expect(boxWatch.get(`lo-${agent}`)).toBeDefined();
+  });
+}

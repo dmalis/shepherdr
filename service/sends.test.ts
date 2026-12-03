@@ -12,7 +12,7 @@ import { act, firstWhenIdle, forgetFirsts, forgetHeld, MAY_HAVE_GONE } from "./a
 import { forgetAll } from "./send-once.ts";
 import { boxWatch, judge, wholeIn } from "./box-watch.ts";
 import { AgentState } from "../web/shared/protocol-gen.ts";
-import { recipientOf, Sends, sends } from "./sends.ts";
+import { maybeGoneOf, MAY_HAVE_STARTED, recipientOf, Sends, sends } from "./sends.ts";
 import { appHome } from "./paths.ts";
 import { spawnSync } from "./spawn.ts";
 
@@ -632,4 +632,106 @@ test("12e, review: a new Assistant on another machine whose start failed may hav
     sends.there = null;
     rmSync(join(dir, "machines.json"), { force: true });
   }
+});
+
+// ---- 12e's final check (Codex read 12e's last fix alone): each a doubled or lost message, or a wrong mark ----------
+
+/** another machine's shepherdr-task over its link, here on this test's store; up(argv): whether the link holds for it */
+const link = (up: (argv: string[]) => boolean) => async (_m: string, argv: string[], stdin?: string) => {
+  if (!up(argv)) throw new Error("Lost the link to mini.");
+  const r = spawnSync(["python3", TASK, ...argv], { env: process.env, stdin: stdin === undefined ? "ignore" : Buffer.from(stdin) });
+  return { code: r.exitCode ?? 1, stdout: r.stdout.toString() };
+};
+const nowhere = async () => ({ code: 1, stdout: "" });
+
+test("12e final check: a remote start whose link dropped before its record said unknown never starts again under its id", async () => {
+  let up = true, started = 0;
+  const s = new Sends(nowhere, () => true);
+  s.there = link(() => up);
+  const lost = maybeGoneOf(new Error("Lost the link to mini as the action started: it may have run there."));
+  await expect(s.starting("p:mini:sp2", "fc-1", "Plan the garden", async () => { started++; up = false; throw lost; })).rejects.toThrow("may have run");
+  await s.idle();
+  up = true;
+  // its unknown never reached the store there: it still says Waiting (starting)
+  expect(store()).toMatchObject([{ id: "chat:fc-1", state: "held", cause: "starting" }]);
+  await expect(s.starting("p:mini:sp2", "fc-1", "Plan the garden", async () => (started++, { ok: true }))).rejects.toThrow(MAY_HAVE_STARTED);
+  // (that answer is from the store alone, no memory of this run's) and it moved the record on: unknown, Not yet confirmed
+  await s.idle();
+  expect(store()).toMatchObject([{ id: "chat:fc-1", state: "unknown", seen: "not-yet-confirmed" }]);
+  // after a restart too
+  const after = new Sends(nowhere, () => true);
+  after.there = link(() => true);
+  await expect(after.starting("p:mini:sp2", "fc-1", "Plan the garden", async () => (started++, { ok: true }))).rejects.toThrow(MAY_HAVE_GONE);
+  expect(started).toBe(1);
+});
+
+test("12e final check: a start whose Waiting (starting) never reached its store starts nothing: Not delivered, with Send again", async () => {
+  let started = 0;
+  const s = new Sends(nowhere, () => true);
+  s.there = link((argv) => argv[1] !== "held");
+  await expect(s.starting("p:mini:sp2", "fc-2", "Plan the garden", async () => (started++, { ok: true }))).rejects.toMatchObject({ notSent: true });
+  expect(started).toBe(0);
+  expect(store()).toMatchObject([{ id: "chat:fc-2", state: "pending" }]);
+  // the link whole again: Send again starts it, once
+  s.there = link(() => true);
+  expect(await s.starting("p:mini:sp2", "fc-2", "Plan the garden", async () => (started++, { ok: true }))).toEqual({ ok: true });
+  expect(started).toBe(1);
+});
+
+test("12e final check: a new Assistant's first message isn't Delivered by a bare message of the developer's words", async () => {
+  const w = fresh();
+  await act(w.hub, { type: "send", chat: "p:sp2", text: "continue", cid: "fc-3" }, w.compat);
+  await sends.idle();
+  answered(w, "continue");
+  await boxWatch.pass(true);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:fc-3", state: "typed", seen: "not-yet-confirmed" }]);
+  // its own receipt, the template's words then the developer's: Delivered
+  answered(w, FIRST("continue"));
+  await boxWatch.pass(true);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:fc-3", state: "taken", seen: "delivered" }]);
+});
+
+test("12e final check: an answer to another message that holds its words never ends the watch for its receipt", async () => {
+  const w = space();
+  const items: any[] = [];
+  w.compat.reader = (a: string) => (a === "t1" ? { conv: { items } } : null);
+  await send(w, "continue", "fc-4");
+  await sends.idle();
+  const now = Date.now();
+  items.push({ kind: "user", id: "u1", text: "Do not continue", at: now }, { kind: "agent", id: "a1", text: "Stopped.", at: now + 1 });
+  await boxWatch.pass(true);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:fc-4", state: "typed" }]);
+  // its own words reach the log later: Delivered
+  items.push({ kind: "user", id: "u2", text: "continue", at: now + 2 }, { kind: "agent", id: "a2", text: "On it.", at: now + 3 });
+  await boxWatch.pass(true);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:fc-4", state: "taken", seen: "delivered" }]);
+});
+
+test("12e final check: a send restored as unknown isn't Delivered by an older message of its words its log showed late", async () => {
+  const w = space();
+  working(w);
+  await act(w.hub, { type: "send", chat: "p:sp1", text: "Fix the login page", cid: "fc-5", hold: true }, w.compat);
+  restart();
+  const atTyping = join(dir, "held-at-typing-fc5.json");
+  const after = space({ typing: () => copyFileSync(HELD(), atTyping) });
+  // its log as read when it went: a snapshot from before the developer's own earlier message of the same words
+  after.compat.reader = (a: string) => (a === "t1" ? { conv: { items: [] } } : null);
+  await act(after.hub, { type: "send-state", cid: "fc-5" }, after.compat);
+  await until(() => after.sent.length > 0);
+  await sends.idle();
+  restart();
+  boxWatch.forget(true);
+  copyFileSync(atTyping, HELD());
+  const again = space();
+  const went = Date.now();
+  // the earlier one, typed 30 s before this went and answered: not this one
+  again.compat.reader = (a: string) => (a === "t1" ? { conv: { items: [{ kind: "user", id: "u0", text: "Fix the login page", at: went - 30_000 }, { kind: "agent", id: "a0", text: "On it", at: went - 29_000 }] } } : null);
+  await act(again.hub, { type: "send-state", cid: "fc-5" }, again.compat);
+  await boxWatch.pass(true);
+  await sends.idle();
+  expect(store()).toMatchObject([{ id: "chat:fc-5", state: "unknown" }]);
 });

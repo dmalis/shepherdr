@@ -683,7 +683,8 @@ async function startNew(hub: Hub, b: any, compat: Compat, sp: any, bare: string,
   if (holding) firstWhenIdle(hub, addr, `${tpl.words}\n\n${task}`, 2000, cid);
   // 12e: handed in at its start, its log is watched for its receipt (Delivered): what its start typed, its template's
   // words before the developer's; a template whose words aren't known here (herdr-core's own) leaves it Not yet confirmed
-  else if (tpl.words) watchFirst(addr, cid, `${tpl.words}\n\n${task}`, task, at);
+  // (12e's final check: found in its log by all of it too, never by the developer's words alone)
+  else if (tpl.words) watchFirst(addr, cid, `${tpl.words}\n\n${task}`, `${tpl.words}\n\n${task}`, at);
   try { mkdirSync(first, { recursive: true }); writeFileSync(writable(join(first, `${String(addr).replace(/[^\w.-]/g, "_")}.txt`)), text); } catch {}
   // it started on the choice made in its chat (assistantPick): that choice is spent, the next start is Settings' again
   if (compat.shared && choiceOf(compat.shared.value(CHOICE_KEY), sp.id)) void compat.shared.set(CHOICE_KEY, withChoice(compat.shared.value(CHOICE_KEY), sp.id, null)).catch(() => null);
@@ -1164,7 +1165,8 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
         if (r.code !== 0 || out?.error) {
           const e = new Error(out?.error || r.stderr.trim().split("\n").pop() || "Its agent didn't start.");
           // 12e: here, shepherdr-task said no; on another machine a lost link may have started it there (link.py)
-          throw t.machine ? maybeGoneOf(e) : notSentOf(e);
+          // (12e's final check: and here, one that reached its agent before its task list's save failed: went)
+          throw t.machine || out?.went ? maybeGoneOf(e) : notSentOf(e);
         }
         return { ok: true, started: true, at: Date.now() };
       });

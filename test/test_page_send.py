@@ -13,6 +13,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
 from shepherdr_task import outbox, page_send  # noqa: E402
 from memory_ports import MemoryConversations  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "test"))
+import test_answer_first  # noqa: E402  (its class reused below, never imported by name: it would run here too)
 
 TO = "assistant:sp1"
 
@@ -148,6 +150,42 @@ class Command(unittest.TestCase):
         code, out = self.run_cmd("record", "c9", "--to", TO, stdin="Other words")
         self.assertEqual((code, out["refused"]), (1, "same-id-other-print"))
         self.assertIn("Not sent", out["error"])
+
+
+
+class AReplyThatWentIn(unittest.TestCase):
+    """12e's final check: a task's reply that reached its agent before its task list couldn't be saved says it went, so
+    the service marks it unknown, never Not delivered with Send again (that would send it twice). On
+    test_answer_first's harness (a real task list on disk, a fake worker), its setUp reused, never subclassed."""
+    _a = test_answer_first.AnAnswerReachesTheWorkerFirst
+    run_cmd, add, task, edit, open_review_wait = _a.run_cmd, _a.add, _a.task, _a.edit, _a.open_review_wait
+
+    def setUp(self, _setup=_a.setUp):
+        _setup(self)
+    del _a
+
+    def reply(self):
+        """`reply`, its task list's save failing at its first step; -> the save's error"""
+        import errno
+        from unittest import mock
+        from shepherdr_task import durable
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            path = s.path
+
+        def step(name, p):
+            if name == "temp-write" and p.startswith(path):
+                raise OSError(errno.EIO, os.strerror(errno.EIO), p)
+        with mock.patch.object(self.news, "person_send", self.w.plain), mock.patch.object(durable, "step", step):
+            with self.assertRaises(durable.SaveError) as e:
+                self.run_cmd(self.commands.cmd_reply, id=self.ref, text="Carry on with the tests")
+        return e.exception
+
+    def test_a_reply_that_reached_its_agent_before_the_save_failed_says_it_went(self):
+        e = self.reply()
+        self.assertEqual(len(self.w.got), 1)
+        self.assertIn("Carry on with the tests", self.w.got[0])
+        # what the command's JSON refusal carries beside its error (cli._refused)
+        self.assertEqual(e.details().get("went"), True)
 
 
 if __name__ == "__main__":

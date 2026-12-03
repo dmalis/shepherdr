@@ -1,11 +1,12 @@
 """Delivery: what is said to a task's agent (reply, fix, stop), and the one way a message reaches it (tell)."""
 
+import contextlib
 import json
 import shlex
 import subprocess
 import sys
 
-from . import after_merge, triage_fix
+from . import after_merge, durable, triage_fix
 from .agent_state import back_to_work, held_at_start, workers
 from .agents import BY_YOU, clear_stopped, detail, live_agents, NOT_TRUSTED, ready_turns, STATUSES
 from .archive import unarchive
@@ -134,6 +135,17 @@ def _merge_stopped(args, s, t, withdrawn):
     say(args, {**v, "stopped": [], "withdrawn": t.get("merge_withdrawn")}, f"{s.name(t)} stopped. {withdrawn}")
 
 
+@contextlib.contextmanager
+def _says_went(went):
+    """12e's final check: a task list's save that failed after its message reached its agent (went) says so, so the page
+    marks it Not yet confirmed, never Not delivered with Send again, which would send it twice."""
+    try:
+        yield
+    except durable.SaveError as e:
+        e.went = bool(went)
+        raise
+
+
 def cmd_reply(args):
     """The person's message to a task (3.2: its reply box). To its agent when one runs. A stopped task carries on.
     With no agent left (it ended, crashed, or the task is Done) its agent starts again on its own session with the
@@ -141,7 +153,8 @@ def cmd_reply(args):
     text = args.text if args.text is not None else sys.stdin.read()
     if not str(text).strip():
         raise Fail("Say what to tell it: shepherdr-task reply <id> \"<the message>\" (or pipe it in).")
-    with open_store(args) as s:
+    went = []
+    with _says_went(went), open_store(args) as s:
         t = s.find(args.id)
         if t["state"] in NOT_STARTED:
             raise Fail(f"{s.name(t)} hasn't started: change what it will do (shepherdr-task edit {s.ref(t)} --prompt \"…\") or start it.")
@@ -160,6 +173,7 @@ def cmd_reply(args):
             t["state"], t["reopened_at"] = "running", now()
             s.dirty = True
         sent, started = tell(s, t, str(text), args, person=True)
+        went.append(sent)
         from .whole_words import keep   # dmalis/shepherdr#598: the task keeps the person's words whole
         if keep(t, "reply", text, "person"):
             s.dirty = True
