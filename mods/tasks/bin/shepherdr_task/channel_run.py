@@ -283,8 +283,8 @@ def stop_both(root, timeout=None, confirm=False):
         try:
             ks = json.loads(r.stdout).get("terminals") if r.returncode == 0 else None
             # a list of named rows, or no answer: anything else says nothing about the scheduler (#846's must-keep 1)
-            ok = isinstance(ks, list) and all(isinstance(k, dict) and isinstance(k.get("name"), str) for k in ks)
-            rows = [k for k in ks if k["name"] == SCHEDULER] if ok else None
+            rows = ([k for k in ks if k["name"] == SCHEDULER]
+                    if isinstance(ks, list) and all(isinstance(k, dict) and isinstance(k.get("name"), str) for k in ks) else None)
         except (ValueError, AttributeError, TypeError):
             rows = None
         if rows:
@@ -394,10 +394,7 @@ def cmd_child(args):
     code, tail = None, ""
     started = []
     try:
-        try:
-            still = stop_both(root, confirm=True)
-        except (layout.RootRefused, subprocess.TimeoutExpired, OSError) as e:
-            still = f"it can't be seen stopped ({type(e).__name__})"
+        still = stop_both(root, confirm=True)
         if still:       # current moves only after a confirmed stop (#846): nothing is installed, and the way back stays
             code, tail = 1, f"{still}: nothing was installed"
         else:

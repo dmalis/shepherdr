@@ -94,10 +94,14 @@ class Root:
             json.dump(rec, f, indent=1, sort_keys=True)
             f.write("\n")
         os.replace(tmp, self.record_path)
-        bad = rec.get("failed") or []
-        for rid in [bad] if isinstance(bad, str) else bad:      # a failed release is marked where the unit can see it
+        for rid in self.failed(rec):        # a failed release is marked where the unit can see it
             if os.path.isdir(self.release(rid)):
                 open(os.path.join(self.release(rid), FAILED), "w").close()
+
+    def failed(self, rec=None):
+        """The record's `failed` ids (a list; #901 wrote one id)."""
+        bad = (self.record() if rec is None else rec).get("failed") or []
+        return [bad] if isinstance(bad, str) else bad
 
     def complete(self, rid):
         return os.path.isfile(os.path.join(self.release(rid), COMPLETE))
@@ -381,7 +385,7 @@ def recover(r):
         if not r.complete(rid) and rid != cur:
             shutil.rmtree(r.release(rid), ignore_errors=True)
             notes.append(f"removed the incomplete release {rid}")
-    gone = cur in (r.record().get("failed") or [])     # a list of ids (#901 wrote one id, which `in` matches too)
+    gone = cur in r.failed()
     if cur and r.complete(cur) and not r.healthy(cur) and not gone:
         ok, why = activate(r, cur)
         notes.append(f"finished the release {cur}" if ok else f"the release {cur} didn't pass ({why})")
@@ -441,8 +445,7 @@ def install(inst, a, home):
     inst.build_web(run, src, r.real, a)
     files = files_of(inst, src)
     rid = release_id(inst, src, files)
-    bad = r.record().get("failed") or []
-    if rid in ([bad] if isinstance(bad, str) else bad):     # never started again, whatever asks (#846's must-keep 2)
+    if rid in r.failed():       # never started again, whatever asks (#846's must-keep 2)
         raise Refused(f"release {rid} failed on this channel and is never started again: nothing was installed")
     new = template_files(r, src)
     no = templates_problem(r, new)
