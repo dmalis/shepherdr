@@ -242,6 +242,24 @@ artifact and browser notes, through Delivery; the receipt (Delivered) for a star
 record's mark said on the page when the chat has no row for it; deleting the old send paths and per-feature marks
 (the switch-over); 11d to 11i, Base UI behind `overlay.tsx`, Playwright Test in CI.
 
+## 12e: a started agent's first message, and 12d's follow-ups
+
+Behind the same switch, one review round (the developer's speed rule).
+
+- **A new Assistant's first message reaches Delivered:** handed in at its start (`startNew`) or held past its own
+  screen (`holdFirst`), it is watched in its log as any send that went in (`watchFirst`, box-watch's `first`), and its
+  agent's answer after it is the receipt (taken). Its log message may carry its template's words before the
+  developer's (`wholeIn`: it ends with exactly them); its kind is read once its terminal is up. Off: nothing watched.
+- **A start that failed is Not delivered, with Send again** (12d's follow-up): `sends.starting` and `sendToEnded` throw
+  a failed start marked `notSentOf`, so act answers `{ok: false, notSent}` under the same id; one stuck in its box keeps
+  its error (its Retry presses only its Enter).
+- **A send restored as unknown still settles** (12d's follow-up): the held line keeps its log position (`prior`) with
+  the going row on disk, and a restart that finds it unknown watches it from then: taken once its agent's log shows it.
+- **Cut, named on #837** (the Assistant's answer, 2026-12-03): question-card answers through Delivery (the hook asks
+  behind the cards go into the store first); artifact and browser notes (a page id for each, and their agent picked by
+  Delivery, not inside shepherdr-artifact); Delivered for a stopped task's reply (nothing watches its restarted agent's
+  log yet); a held send drawn from the store in a browser that didn't send it; the held line's records in the store.
+
 ## Follow-ups from the review round
 
 The round's one blocker (a slow tab could miss a change until the next one, and a send the socket dropped moved its
@@ -273,6 +291,7 @@ other findings, below the blocker bar, wait for 12b:
 | 12c: the page says how many conversations it left out (#634) | `conversations.test.tsx` |
 | 12d: turn holds kept across a restart, a durable taken, unknown after a restart mid-typing, sends that start an agent, another machine's chat | `service/sends.test.ts` (through `act` and `Sends`, the real shepherdr-task on a throwaway store), `test/test_page_send.py` |
 | 12d: Not yet confirmed while the read catches up, marks on held rows and file messages, the left-out count per chat | `marks.test.ts`, `queued.test.ts`, `sent-images.test.tsx`, `conversations.test.tsx`, `service/conversations.test.ts`, `test_page_send.py` (`LeftOut`) |
+| 12e: a new Assistant's first message Delivered on its log's receipt; a failed start Not delivered with Send again; an unknown send still taken | `service/sends.test.ts` (through `act`, the real shepherdr-task on a throwaway store) |
 | 11h (last confirmed save), 11i (no key presses rebuilt; the standalone Ajv code; an enum for the page's own words), 11g (the 250 ms tests independent of file order), a Needs you row opening its message, Base UI behind `overlay.tsx`, Playwright Test in CI | a later 12 pull request |
 
 ## Not proven here
