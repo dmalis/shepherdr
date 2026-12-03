@@ -255,6 +255,8 @@ budget. The allowance is the layer's: CI (`--not-above BASE --pr BRANCH --title 
 duplicate. Opening a layer is such a pull request too. The run after a merge has no branch and holds only the ceiling and the budget. Its last pull
 request brings both numbers to or below them, runs `--write` (which removes the entry and takes the new numbers), and
 without the entry the check is strict again.
+While the rebuild's layers run at once, the entry is `--open rebuild`: any branch starting `layer-` or title
+"Layer <number>:" (3d, 5, 12) is its own, and CI lets only layer 18's pull request close it.
 
 ### The pre-ready checks
 
