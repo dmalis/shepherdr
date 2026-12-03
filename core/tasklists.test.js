@@ -196,7 +196,7 @@ test("the service's read: a list of any size comes whole over several reads, eac
   expect(again.lists).toEqual(first.lists);
   expect(sizes).toHaveLength(1);
   expect(sizes[0]).toBeLessThan(100);
-});
+}, 30_000);   // slow by design (over 16 MB, read in parts): about 1.5 s on its own, past bun's 5 s on a busy runner
 
 test("a list that can't be read whole is named with why; one read before keeps its tasks; shepherdr-task's own files stay quiet", async () => {
   const { h, dir } = home();
