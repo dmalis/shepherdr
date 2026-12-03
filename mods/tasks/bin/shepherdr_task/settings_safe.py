@@ -18,7 +18,7 @@ import shutil
 from . import durable
 
 BACKUPS = 5
-MARKS = {"version", "pushed_from", "here"}
+MARKS = {"version", "pushed_from", "here", "revision"}   # revision: authority.py's counter
 
 
 class SettingsEmptied(Exception):
@@ -147,10 +147,22 @@ def back_up(path):
     shutil.copy2(path, f"{path}.1")
 
 
-def write(path, d, reset=False, allow=(), tmp="triage-tmp"):
+def write(path, d, reset=False, allow=(), tmp="triage-tmp", storage=None):
     """Writes the settings file whole and atomically, as the service does, the one before kept as .1, its checksum
     beside it. Refuses the real file from a throwaway shepherdr-task, a write over a file that can't be read now, and a wiped
-    file (`allow` as wiped's), unless `reset` (the person's own action)."""
+    file (`allow` as wiped's), unless `reset` (the person's own action). With the authority boundary's switch on, it is
+    the boundary's save with no base (authority.py, layer 10b): no authority key moves, and the revision is raised.
+    storage: the conversation store's (tests)."""
+    from . import authority
+    if authority.on(path):
+        authority.save(d, None, path=path, reset=reset, allow=allow, writer=tmp, storage=storage)
+        return
+    write_whole(path, d, reset=reset, allow=allow, tmp=tmp)
+
+
+def write_whole(path, d, reset=False, allow=(), tmp="triage-tmp"):
+    """write()'s own save, the file whole: called by write() with the switch off, and by authority.save under its locks
+    (test_repo.AuthorityGuard: by nothing else)."""
     if throwaway() and os.path.realpath(path) in real_files():
         raise SettingsEmptied("a throwaway shepherdr-task may not write the real settings file")
     if not reset and os.path.exists(path):

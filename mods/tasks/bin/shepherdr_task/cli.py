@@ -945,6 +945,8 @@ def main():
     c.add_argument("address")
     c.add_argument("text")
     c.set_defaults(fn=lambda a: __import__("shepherdr_task.held_there", fromlist=["cmd_receive"]).cmd_receive(a), json=False)
+    c = sub.add_parser("_settings-save")  # the service's settings save through the authority boundary (authority.py, layer 10b)
+    c.set_defaults(fn=lambda a: __import__("shepherdr_task.authority", fromlist=["cmd_save"]).cmd_save(a), json=False)
     c = sub.add_parser("_session-note")  # the chat's SessionStart hook (mods/chat/session-note.sh): an Assistant's extra words
     c.add_argument("terminal")
     c.add_argument("--source")  # the hook's: startup, resume, clear, compact or fork
