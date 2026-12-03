@@ -343,7 +343,7 @@ def main():
         return 0
     if argv[:1] == ["_kept"] and len(argv) == 2:
         # layer 5: an ask, answer or alert kept while its task list was busy, done now (kept_writes.replay)
-        return 0 if kept_writes.replay(argv[1]) in ("done", None) else 1
+        return 1 if kept_writes.replay(argv[1]) in (kept_writes.REFUSED, kept_writes.LEFT) else 0
     if argv[:1] == ["_job"]:
         # an action here that was still running (link.PENDING, machine ""): its result, waiting again
         r = link.local_follow(argv[1] if len(argv) > 1 else "", argv, time.monotonic() + link.wait_s(), started=False)

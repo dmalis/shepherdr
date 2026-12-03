@@ -11,7 +11,7 @@ and the same command again is what those words asked for. run() keeps it instead
   session, which outlives the caller.
 - replay(): claims the record (a rename to <id>.<pid>.taking: one process at a time), runs the same command with the
   long wait (REPLAY_WAIT, again until REPLAY_FOR) until it lands or is refused for a reason of its own, then lets the
-  record go. A refusal stays on disk as <id>.refused.json, with its words.
+  record go, each outcome in the log (logs.py). A refusal stays on disk as <id>.refused.json, with its words.
 - sweep_pass(): the scheduler's tick starts again each record whose process is gone (never started, a crash, a
   reboot): kept, never lost.
 - Done once: a claim is one live process's; a command run again after its save (a crash before its record was let go)
@@ -50,6 +50,7 @@ ENV = ("HC_", "SHEPHERDR_", "HERDR_")                    # the caller's variable
 ENV_SECRET = ("TOKEN", "SECRET", "PASSWORD", "KEY")     # ... never one that may hold a secret
 
 _turn = [None]   # the wait of the command running now through run() or replay()
+LANDED, REFUSED, LEFT = "landed", "refused", "left"   # replay()'s outcomes (LEFT: still busy, for the next tick)
 
 
 class Missed(Fail):
@@ -134,16 +135,16 @@ def keep(name, args, pins=None):
 
 
 def start(rid, env=None):
-    """`shepherdr-task _kept <rid>` in its own session (it outlives the caller), its words in a log beside the record."""
+    """`shepherdr-task _kept <rid>` in its own session (it outlives the caller); what it did goes to the log."""
+    from . import logs
     from .base import ENTRY
     run_env = {k: v for k, v in os.environ.items() if not k.startswith("HC_TERMINAL")}
     run_env.update(env or {})
     try:
-        with open(os.path.join(kept_dir(), f"{rid}.log"), "a") as log:
-            subprocess.Popen([sys.executable, ENTRY, "_kept", rid], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                             start_new_session=True, close_fds=True, env=run_env)
+        subprocess.Popen([sys.executable, ENTRY, "_kept", rid], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True, env=run_env)
     except OSError as e:   # the record stays: the next tick starts it
-        print(f"The kept write {rid} waits for the scheduler's next tick ({e.strerror or e}).", file=sys.stderr)
+        logs.warn("a kept write waits for the next tick", cause=e, kept=rid)
 
 
 def _alive(pid):
@@ -185,7 +186,8 @@ def claim(rid):
 
 def replay(rid):
     """The kept write done: claimed, run again with the long wait until it lands or is refused for its own reason,
-    then let go -> "done", "refused", "busy" (left for the next tick) or None (not this process's to do)."""
+    then let go -> LANDED, REFUSED, LEFT (still busy: for the next tick) or None (not this process's to do)."""
+    from . import logs
     path = claim(rid)
     if not path:
         return None
@@ -195,7 +197,7 @@ def replay(rid):
         fn, args = command(rec["cmd"]), argparse.Namespace(**rec["args"])
     except (OSError, ValueError, KeyError, TypeError) as e:
         _refused(rid, path, {}, f"its record can't be read ({e})")
-        return "refused"
+        return REFUSED
     until = time.monotonic() + REPLAY_FOR
     with _turned(REPLAY_WAIT):
         while True:
@@ -207,17 +209,20 @@ def replay(rid):
                     time.sleep(1)   # each try waited its turn already; this only keeps a quick refusal from spinning
                     continue
                 durable.move(path, _record(rid))   # given back whole: the next tick starts it again
-                return "busy"
+                logs.warn("a kept write's list is still busy: the next tick tries again", kept=rid, cmd=rec["cmd"])
+                return LEFT
             except (Fail, durable.SaveError) as e:
                 _refused(rid, path, rec, str(e))
-                return "refused"
+                return REFUSED
     os.remove(path)
-    return "done"
+    logs.info("a kept write landed", kept=rid, cmd=rec["cmd"], task=rec["args"].get("id"))
+    return LANDED
 
 
 def _refused(rid, path, rec, why):
-    """Kept on disk with its words, never dropped unseen; said in its log."""
-    print(f"The kept write {rid} was refused: {why}", file=sys.stderr)
+    """Kept on disk with its words, never dropped unseen; said in the log."""
+    from . import logs
+    logs.error("a kept write was refused", cause=why, kept=rid, cmd=rec.get("cmd"), task=(rec.get("args") or {}).get("id"))
     try:
         durable.write(os.path.join(kept_dir(), f"{rid}.refused.json"), json.dumps({**rec, "refused": why}), private=True)
         os.remove(path)

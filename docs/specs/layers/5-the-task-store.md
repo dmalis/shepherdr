@@ -132,6 +132,38 @@ The store's own files (`store.py`, `task_store.py`, `archive.py`, `task_records.
 `TaskStoreGuard`; `test/closed-sets-raw.json` loses their raw compares. The other files' compares move to it with
 their modules' rebuilds (the outcome is the generated `ResultOutcome`, used where a module reads a result).
 
+## Waiting its turn (`shepherdr_task/kept_writes.py`)
+
+Feedback 773e63ec31 and 264a7a4466 (2026-12-03): `ask`, `answer` and `alert` said "Not saved: busy, try again" dozens
+of times a day, up to six times in a row, while `status` in the same moment was kept; every agent wrapped them in retry
+loops by hand.
+
+- **Who held the list** (sampled live from `/proc/locks` on the 14 MB shepherdr-dev list, 7 minutes): every `status`
+  held it ~6.2 s, reading its agents from herdr-core (`hc ls`, ~3 s each on a busy core, twice) inside the lock, past
+  ask's 5 s wait; the scheduler's round held it up to a minute, ~13 s of each 25 s waiting on `hc ls` per Working task
+  (`stopped_pass`) and ~8 s in Python over the list. Fixed here: `status` and `stopped_pass` read herdr-core before the
+  lock or after it. **Not yet:** `tick_turn`'s per-task reads (merges, GitHub, `hc ls` for Ready and Working tasks)
+  under the folder's lock, and `list`'s, are the next to move out.
+- **The wait:** `durable.Lock` backs off with jitter (SQLite's busy handler, PostgreSQL's `lock_timeout`): 50 ms first,
+  half again each try, up to 1 s apart, each jittered down to half. An agent's `ask`, `answer` and `alert` (as the CLI
+  runs them, `kept_writes.run`) wait their turn `TURN_WAIT`, 60 s; the person's and the app's `APP_WAIT`, 20 s (the
+  app stops a command at 30 s); the same commands run in-process by another (the landing's take-back) keep 5 s, so no
+  caller holds its own list for a minute while it waits on another.
+- **Kept past it:** the command raises `kept_writes.Missed` where it refused, nothing of it saved; `run` writes the
+  command and its arguments to `STORE/.kept/<id>.json` (private, synced) and starts `shepherdr-task _kept <id>` in its
+  own session before it says "kept" (`queued` in its JSON, as status's). That process claims the record by a rename,
+  runs the same command with a long wait until it lands or is refused for its own reason (kept as `<id>.refused.json`,
+  logged), then lets it go. The scheduler's round and the tick start again a record whose process is gone.
+- **Done once:** one live process's claim; a command run again after its save (a crash before the record went) is one
+  each already takes twice: ask runs with the wait id it was told and finds itself asked; an answer or a hand-up finds
+  its wait answered or handed up; a person card is one per question.
+- **One writer:** the kept write is the same command through the same `Store`; turned down: the next holder applying
+  it, as a kept status line is (`Store.take_progress`), which would copy an ask's or an answer's checks and sends.
+
+Tests: `test/test_busy_list.py` (a long holder waited out; the backoff; kept past the wait and done once; two kept
+writes at once; a dead process's record restarted by the tick, a live one's left; the person refused after a shorter
+wait; status and `stopped_pass` read herdr-core with the list let go).
+
 ## The guard (`test/test_repo.py`, `TaskStoreGuard`)
 
 - No file of `shepherdr_task` but `durable.py` calls `fcntl` or `os.replace`, beyond the counts it lists.
