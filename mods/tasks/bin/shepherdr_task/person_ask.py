@@ -501,7 +501,7 @@ def accept_answer(args, ask_id):
     rev, at = getattr(args, "rev", None), now()
     claim = secrets.token_hex(6)
     try:
-        with open_store(args, wait=LOCK_WAIT) as s:
+        with open_store(args, wait=turn_wait()) as s:
             x = next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
             if not x:
                 raise Fail("That question isn't here any more: nothing was accepted.")
@@ -548,7 +548,7 @@ def accept_answer(args, ask_id):
 def _unclaim(args, ask_id, claim):
     """An Accept refused: its claim and intent off the card, so it can be answered, asked again or withdrawn."""
     try:
-        with open_store(args, wait=LOCK_WAIT) as s:
+        with open_store(args, wait=turn_wait()) as s:
             x = next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
             if x and (x.get("claim") or {}).get("id") == claim:
                 x.pop("claim", None)
