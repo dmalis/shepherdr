@@ -87,8 +87,9 @@ def plain(text):
 
 class Walk:
     def __init__(self, run, folder, repo, root=None, env=None, tasks=None, now=time.time, title=None, channel=None,
-                 promote=None, e2e=None, back=False, issue_titles=None):
+                 promote=None, e2e=None, back=False, issue_titles=None, sha=None):
         self.run, self.folder, self.repo, self.root = run, folder, os.path.abspath(repo), root
+        self.sha = sha              # the exact commit on main this run installs (its brief's pin), or None: main's tip
         self.channel = channel      # the channel it installs (insiders), or None: Stable (#848)
         # Stable's moves (#848 phase 2, tools/sync/promote.py): up to an Insiders tag, with its end-to-end run, or back
         self.promote, self.e2e, self.back = promote, e2e, back
@@ -167,7 +168,7 @@ class Walk:
     def moves(self):
         """The flags of a Stable move, carried into every command the walk prints."""
         return ([*(["--promote", self.promote] if self.promote else []), *(["--e2e", self.e2e] if self.e2e else []),
-                 *(["--back"] if self.back else [])])
+                 *(["--back"] if self.back else []), *(["--sha", self.sha] if self.sha else [])])
 
     def again(self, step, why, candidate=None):
         self.mark(step, candidate)
@@ -275,7 +276,7 @@ class Walk:
         if self.promote:
             out = self.sync("promote", self.promote, *(["--e2e", self.e2e] if self.e2e else []))
         else:
-            out = self.sync("settle")
+            out = self.sync("settle", *(["--sha", self.sha] if self.sha else []))
         if not out.get("ok"):
             held = out.get("outcome") == "held"
             at = "Moving Stable (promote)" if self.promote else "Install merged, step 3 (settle)"
@@ -567,14 +568,18 @@ def main(argv=None):
     ap.add_argument("--promote", metavar="INSIDERS_TAG", help="Stable moves up to that Insiders install tag (#848)")
     ap.add_argument("--e2e", help="--promote's end-to-end run: its out folder (report.json) on the tag's commit")
     ap.add_argument("--back", action="store_true", help="Stable back to the install before its last promote")
+    ap.add_argument("--sha", help="the exact commit on main this run installs, not main's tip (the one-time \"Move "
+                                  "Stable up to main\", whose brief names it; the developer's yes names the same)")
     ap.add_argument("--root", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if (a.promote or a.back) and a.channel:
         ap.error("--promote and --back move Stable: no --channel")
     if a.promote and a.back:
         ap.error("--promote or --back, not both")
+    if a.sha and (a.promote or a.back):
+        ap.error("--sha pins an install of main: not with --promote or --back")
     w = Walk(a.run, a.folder, a.repo, root=a.root, title=a.title, channel=a.channel, promote=a.promote, e2e=a.e2e,
-             back=a.back)
+             back=a.back, sha=a.sha)
     try:
         out = w.go({"step": a.start} if a.start else None)
     except Exception as e:  # noqa: BLE001  (an error is the agent's to look at, never a silent end)

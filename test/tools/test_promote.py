@@ -9,6 +9,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, "test"))
 import home_guard  # noqa: E402,F401  (first: a throwaway HOME, the agent's own terminal dropped)
 
+import contextlib  # noqa: E402
+import importlib.machinery  # noqa: E402
+import importlib.util  # noqa: E402
+import io  # noqa: E402
 import json  # noqa: E402
 import time  # noqa: E402
 import unittest  # noqa: E402
@@ -28,6 +32,31 @@ SETUPS = ["hands-off", "careful", "mvp", "ask-first", "main-breaks", "questions"
 
 def ago(hours):
     return state.stamp(time.time() - hours * 3600)
+
+
+class InProcessWalk(walk.Walk):
+    """tools/install-merged's walk with tools/pipeline run in-process: the world's origin URL is rewritten by
+    insteadOf and its machine is the config's, so the repo and machine checks are stood in (test_merged's
+    preflight); baseline answers ok (Stable's baseline is the world's), and the Feedback page's steps too."""
+
+    def call(self, argv, run_args=True):
+        if os.path.basename(argv[0]) != "pipeline":
+            return {"ok": True}
+        if argv[1] == "baseline":
+            return {"ok": True, "baseline": {}}
+        if run_args:
+            argv = argv + ["--run", self.run, "--folder", self.folder]
+        argv = argv + ["--root", self.root, "--repo", self.repo]
+        loader = importlib.machinery.SourceFileLoader("fork_sync_cli", argv[0])
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        cli = importlib.util.module_from_spec(spec)
+        loader.exec_module(cli)
+        out = io.StringIO()
+        with mock.patch.object(cli, "check_repo", lambda folder: None), \
+                mock.patch.object(state, "check_machine", lambda *a, **k: None), \
+                mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(out):
+            cli.main(argv[1:])
+        return json.loads(out.getvalue())
 
 
 class Promote(syncworld.World):
@@ -346,6 +375,111 @@ class Promote(syncworld.World):
         self.assertEqual(promote.last_promote(self.st())["tag"], TAG)
         self.edit(baseline={"sha": self.v21})
         self.assertIsNone(promote.last_promote(self.st()))
+
+    # --- the held run of main, through tools/install-merged (feedback 903fe7bdef) ---
+    def walk(self, start=None, **kw):
+        """tools/install-merged as the run calls it: the real pipeline steps, in-process (its repo and machine checks
+        stood in, as test_merged's preflight), baseline and the Feedback page's steps answered ok."""
+        w = InProcessWalk(self.RUN, self.space, self.wt, root=self.root, env=self.env(), title="Move Stable up to main",
+                          **kw)
+        out = w.go({"step": start} if start else None)
+        return w, out
+
+    def hold_for_the_yes(self, sha):
+        """The agent's part of a held run, as the upgrade skill says: hold it (--blocker main-permission)."""
+        code, out = self.sync("hold", "--run", self.RUN, "--folder", self.space, "--blocker", "main-permission",
+                              "--tag", "v3.2.21", "--sha", sha, "--kind", "permission",
+                              "--line", "waits for the developer's yes")
+        self.assertEqual(code, 0, out)
+
+    def test_a_held_move_of_main_names_the_commit_its_brief_pins_never_an_earlier_candidate(self):
+        """The one-time "Move Stable up to main" run, pinned by its brief (--sha) while main moved on, with an
+        earlier run's candidate still in Stable's state: its hold names the pinned commit, on its first settle and
+        after it went again."""
+        old = self.main0                                    # what an earlier run installed: Stable's last candidate
+        self.edit(candidate=old)
+        pinned = self.our_merge("a.txt", "one, ours, pinned\n")
+        tip = self.our_merge("a.txt", "one, ours, newer\n")
+        w, out = self.walk(sha=pinned)
+        self.assertEqual((out["outcome"], out["line"]["gate"]), ("agent", "developer-yes"), out)
+        self.assertIn(f"allow-stable main --run {self.RUN} --sha {pinned[:12]}", out["line"]["why"])
+        for other in (old, tip):
+            self.assertNotIn(other[:12], out["line"]["why"])
+        self.assertIn(f"--sha {pinned}", out["then"], "the run is called again pinned the same")
+        # its run key is now Stable's run, as a hold leaves it: settle again still names the pinned commit
+        self.edit(run={"key": self.RUN, "folder": self.space, "held": {"blocker": "main-permission", "new": True}})
+        e = self.held(merged.settle, self.p, self.RUN, self.space, self.wt, pin=pinned)
+        self.assertIn(f"--sha {pinned[:12]}", e.why)
+        self.assertNotIn(old[:12], e.why)
+
+    def test_a_held_move_of_main_without_a_pin_names_the_commit_it_read_never_an_earlier_candidate(self):
+        old = self.main0
+        tip = self.our_merge("a.txt", "one, ours, newer\n")
+        self.edit(candidate=old, run={"key": self.RUN, "folder": self.space,
+                                      "held": {"blocker": "main-permission", "new": True}})
+        e = self.held(merged.settle, self.p, self.RUN, self.space, self.wt)
+        self.assertIn(f"allow-stable main --run {self.RUN} --sha {tip[:12]}", e.why)
+        self.assertNotIn(old[:12], e.why)
+
+    def test_a_held_move_of_main_finishes_once_and_ends(self):
+        """Preflight keeps the run's own title pending; its settle is held for the developer's yes. After the
+        agent's hold, finish ends the run held, once: it never says `again` for the run's own merge."""
+        pinned = self.our_merge("a.txt", "one, ours, pinned\n")
+        w, out = self.walk(sha=pinned)
+        self.assertEqual(out["outcome"], "agent", out)
+        self.assertIn("--from finish", out["then"])
+        self.assertIsNone(self.st()["pending"], "the held settle took the run's own merge with it")
+        self.hold_for_the_yes(pinned)
+        w, out = self.walk(start="finish", sha=pinned)
+        self.assertEqual(out["outcome"], "done", out)
+        self.assertEqual([s[0] for s in out["steps"] if not s[0].startswith("found")], ["finish"], "finish once")
+        self.assertEqual(out["steps"][-1][2], "held")
+        self.assertIsNone(self.st()["lease"], "the run let go of the lease")
+        w, again = self.walk(start="finish", sha=pinned)
+        self.assertEqual(again, out, "a call after it gives the same line")
+
+    def test_a_merge_that_came_while_the_run_was_held_still_sends_it_round_once(self):
+        """A merge recorded after the held settle's pin is a new one: finish sends the run to settle again, which
+        holds again and takes it; the next finish ends."""
+        pinned = self.our_merge("a.txt", "one, ours, pinned\n")
+        self.walk(sha=pinned)
+        self.hold_for_the_yes(pinned)
+        with state.locked(self.p) as st:
+            merged.record_pending(st, "Another merge", now=time.time() + 5)
+        w, out = self.walk(start="finish", sha=pinned)
+        self.assertEqual(out["outcome"], "agent", out)
+        self.assertEqual([s[0] for s in out["steps"] if not s[0].startswith("found")], ["finish", "settle"])
+        with mock.patch.object(merged, "now_ms", lambda now=None: int((time.time() + 10) * 1000)):
+            e = self.held(merged.settle, self.p, self.RUN, self.space, self.wt, pin=pinned)
+        self.assertEqual(e.fields["gate"], "developer-yes")
+        self.assertIsNone(self.st()["pending"])
+        w, out = self.walk(start="finish", sha=pinned)
+        self.assertEqual(out["outcome"], "done", out)
+
+    def test_the_yes_for_the_pinned_commit_installs_it_and_another_commits_yes_is_held(self):
+        pinned = self.our_merge("a.txt", "one, ours, pinned\n")
+        tip = self.our_merge("a.txt", "one, ours, newer\n")
+        self.allow_main(tip)
+        e = self.held(merged.settle, self.p, self.RUN, self.space, self.wt, pin=pinned)
+        self.assertEqual(e.fields["gate"], "developer-yes")
+        self.assertIn(f"--sha {pinned[:12]}", e.why)
+        self.assertIsNone(self.st()["stable_yes"]["used"], "a yes for another commit is not taken")
+        self.allow_main(pinned)
+        out = merged.settle(self.p, self.RUN, self.space, self.wt, pin=pinned)
+        self.assertEqual((out["path"], out["candidate"]), ("install-merged", pinned))
+
+    def test_a_pin_that_isnt_on_main_stops_with_nothing_written(self):
+        stray = self.commit(self.ours, "never pushed")
+        e = self.held(merged.settle, self.p, self.RUN, self.space, self.wt, pin=stray)
+        self.assertEqual(e.fields["outcome"], "stop")
+        self.assertIsNone(self.st()["phase"])
+
+    def test_without_insiders_a_pinned_settle_installs_the_pinned_commit(self):
+        os.remove(os.path.join(self.iroot, "channel.json"))
+        pinned = self.our_merge("a.txt", "one, ours, pinned\n")
+        self.our_merge("a.txt", "one, ours, newer\n")
+        out = merged.settle(self.p, self.RUN, self.space, self.wt, pin=pinned)
+        self.assertEqual((out["path"], out["candidate"]), ("install-merged", pinned))
 
     # --- the walk carries the move into every command it prints ---
     def test_the_walk_carries_promote_and_its_run_in_its_commands(self):
