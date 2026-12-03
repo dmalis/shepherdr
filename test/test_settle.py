@@ -470,6 +470,10 @@ class Wait(Flow):
         self.assertEqual(got["why"], "timeout")
         self.assertEqual([(a["from"], a["kind"], a["payload"].get("words")) for a in got["arrived"]],
                          [(ASSISTANT, "answer", "Yes, both")])
+        # Feedback 57: its words and sender in wait-for's last line, not only in the JSON
+        from shepherdr_task.helper_wait import came_in
+        # (review round 1: still pending for the worker, it says so, never that it arrived)
+        self.assertIn(f"From {ASSISTANT}, not typed into your terminal yet (pending): “Yes, both”.", came_in(got))
 
     def test_a_helper_wait_returns_what_arrived(self):
         from shepherdr_task import helper_wait

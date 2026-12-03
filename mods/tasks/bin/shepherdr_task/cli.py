@@ -570,7 +570,8 @@ def main():
     c.formatter_class = argparse.RawDescriptionHelpFormatter
     c.epilog = ("It prints hc's last answer as JSON (its \"why\" says why), and on stderr a line as it starts and one plain\n"
                 "line saying why it returned. Run it in the foreground, and again on each exit 3 until it says done.\n"
-                "A message to you never ends it: it arrives once the wait returns. A prompt or its own menu (a\n"
+                "A message to you never ends it: its last line gives the words Shepherdr recorded, with their sender,\n"
+                "and for one only herdr-core saw, where to read it (#833). A prompt or its own menu (a\n"
                 "rate-limit switch) doesn't end it either: it goes on once the person answers. Its screen is read\n"
                 "once as it returns, at most 10 s past the time. Before a reviewer's first turn ends, the line says what\n"
                 "its agent word says: working since a time (wait again), on its start screen (the person's to answer),\n"
@@ -669,8 +670,14 @@ def main():
     # Stalls 2d (docs/specs/typed-asks.md): a worker's typed question and its Assistant's typed answer
     c = cmd("ask", cmd_ask, "worker: ask your Assistant, typed: ask <task> \"Rename the flag or keep it?\" [--choice Rename "
             "--choice Keep], then end your turn; the answer comes as a <shepherdr-answer> line with the same wait id")
-    c.add_argument("question", nargs="?", default="", help="the question, one line")
-    c.add_argument("--choice", action="append", help="an answer to offer (up to 4, 40 characters each)")
+    # #833 (Feedback 60): its limits up front, never found only by a refusal; the detail goes in --context
+    from .asks import ASK_MAX, CONTEXT_MAX
+    from .hand_up import CHOICE_MAX, MAX_CHOICES
+    c.add_argument("question", nargs="?", default="", help=f"the question, one line, at most {ASK_MAX} characters")
+    c.add_argument("--choice", action="append",
+                   help=f"an answer to offer (up to {MAX_CHOICES}, at most {CHOICE_MAX} characters each)")
+    c.add_argument("--context", help=f"what your Assistant needs to decide (the numbers, each option's cost), at most "
+                                     f"{CONTEXT_MAX} characters: it reads it under the question")
     c = cmd("answer", cmd_answer, "Assistant: answer a task's reply wait by its id (its waiting news line's wait=\"…\"): "
             "answer <task> --wait <id> \"<the answer>\", or --settled when nothing more is needed")
     c.add_argument("text", nargs="?", default="", help="the answer, sent to its worker as typed news")

@@ -86,7 +86,9 @@ def question_of(ref, a, space):
     if 2 <= len(choices) <= 8:
         taken = set()
         payload["options"] = [{"id": _slug(c, taken), "label": c[:40], "changes": "not said by the asker"} for c in choices]
-    return {"id": message_id(ref, a["id"]), "kind": Kind.QUESTION.value, "to": [f"assistant:{space}"], "body": q,
+    # #833 (Feedback 60): its context under the question; a body is never limited (protocol's `invalid`)
+    body = f"{q}\n\n{a['context']}" if a.get("context") else q
+    return {"id": message_id(ref, a["id"]), "kind": Kind.QUESTION.value, "to": [f"assistant:{space}"], "body": body,
             "re": f"task:{ref}", "sender": f"worker:{ref}", "payload": payload, "made": outbox.iso(int(a.get("at") or 0))}
 
 
@@ -268,7 +270,9 @@ def arrived(ref, since):
         convs = outbox.messages_of(f"task:{ref}", since=since, limit=1000)["conversations"]
     except Exception:  # noqa: BLE001 - never stops the wait
         return []
-    return sorted((m for c in convs for m in c["messages"] if me in m["marks"] and m["at"] >= since), key=lambda m: m["at"])
+    # each with its mark's state for the worker (#833: a row still held for it never reads as arrived)
+    return sorted(({**m, "state": m["marks"][me].get("state")} for c in convs for m in c["messages"]
+                   if me in m["marks"] and m["at"] >= since), key=lambda m: m["at"])
 
 
 def _mark_of(ref, ask_id):

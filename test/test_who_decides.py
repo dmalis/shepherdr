@@ -43,6 +43,9 @@ class WhoDecides(unittest.TestCase):
         self.assertNotIn("Your Assistant decides", closing)
         self.assertIn("A decision only the person can make keeps your question tool.", closing)
         self.assertEqual(who_decides.decides(self.store, self.task), ("person", None))
+        # #833 (Feedback 60): the ask line names its limits up front, and where a decision's context goes
+        self.assertIn("the question one line of at most 300 characters, each choice at most 40", closing)
+        self.assertIn("`--context \"<the numbers, each option's cost>\"` (at most 1500 characters)", closing)
 
     def test_the_assistant_deciding_says_ask_every_decision_and_what_stays_the_persons(self):
         self.use({"everywhere": {"tasks": {"decides": "assistant"}}})

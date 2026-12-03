@@ -823,8 +823,29 @@ def _logged_ms(d):
         return None
 
 
-def written_since(task, at, address=None, wait=None):
-    """Stalls 2d: whether someone wrote to its agent after at (ms): the person, its Assistant, another terminal. Herdr's
+def written_since(task, at, address=None, wait=None, who=False):
+    """Whether someone wrote to its agent after at (ms): writer_since's answer as a yes or no, or (who) itself."""
+    got = writer_since(task, at, address, wait)
+    return got if who else bool(got)
+
+
+HC_FROM = re.compile(r'^<hc from="([^"\n]*)"[^>\n]*>([\s\S]*)</hc>$')  # (review round 1: and its other attributes, reach=…)  # hc send's wrapper round a message from a terminal
+
+
+def writer_of(words):
+    """{"from": the sending terminal's address (hc send's wrapper, its first word), "words": inside it}; a message
+    with no wrapper, or more than one message joined, has "from" None (the person, or can't be told)."""
+    text = PASTED.sub("", str(words or "")).strip()
+    m = HC_FROM.match(text)
+    if m and "<hc from=" not in m.group(2):
+        return {"from": (m.group(1).split() or [None])[0], "words": m.group(2).strip()}
+    return {"from": None, "words": text}
+
+
+def writer_since(task, at, address=None, wait=None):
+    """Stalls 2d: who wrote to its agent last after at (ms), else None: {"from", "words"} (writer_of) of the newest
+    message that is someone writing (#833: the asked Assistant's own reply answers its ask). The person, its Assistant,
+    another terminal. Herdr's
     own lines and background job notices are no one writing (a typed ask outlives them); an answer counts only for
     `wait` (someone_wrote()); a log that can't be read says no. dmalis/shepherdr#653: a notice of Herdr's is its own
     only in its delivery: in the session log of the agent it was sent to (ask_closed.sent_to()), the first line that
@@ -846,12 +867,12 @@ def written_since(task, at, address=None, wait=None):
             continue
         when = _logged_ms(d)
         if when is None:
-            return False
+            return None
         if when <= at:
-            return False
+            return None
         if someone_wrote(words, wait, before[i], (log, when, agents)):
-            return True
-    return False
+            return {**writer_of(words), "at": when}
+    return None
 
 
 def own_line(task, address=None):

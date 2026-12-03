@@ -144,6 +144,9 @@ def typed_words(s, t, text):
     q = " ".join(str((t.get("ask") or {}).get("q") or "").split())
     if q:
         text = f"{s.name(t)} is waiting: {q}"
+    # #833 (Feedback 60): the worker's --context, its lines joined (one tag)
+    context = " / ".join(ln for ln in str((t.get("ask") or {}).get("context") or "").splitlines() if ln.strip())
+    text = text + (f" · Context: {context}" if context else "")
     picks = [str(c) for c in ((t.get("ask") or {}).get("choices") or []) if str(c).strip()]
     text = text + (f" · Choices: {' / '.join(picks)}" if picks else "")
     if not (t.get("ask") or {}).get("landing"):
@@ -389,7 +392,7 @@ def news_pass(report, folder=None):
                 if s.write:
                     changed, _ = wait_record.track(t, v, live, settings=lambda: settings_for(s, t.get("space")),
                                                    began=lambda: turn_began(t),
-                                                   wrote=lambda at: written_since(t, at, wait=(t.get("ask") or {}).get("id")),
+                                                   wrote=lambda at: written_since(t, at, wait=(t.get("ask") or {}).get("id"), who=True),
                                                    asked=lambda: bool(last_question(t)))
                     s.dirty = s.dirty or changed
                     w1 = wait_record.open_wait(t) or {}

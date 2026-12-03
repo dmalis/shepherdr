@@ -350,8 +350,10 @@ def _track(t, v, live, settings, began, wrote, asked):
                 # Stalls 2d: its prompt answered, or the wait in between over, and its worker works on: someone who
                 # wrote since the ask ended it; else the ask's wait is back under its id, first and deadline. Words
                 # written while another wait hid it were about that wait (feedback 5e26511521): it comes back.
-                if not a.get("hidden") and not standing(a, t) and wrote(shown_since(a)):
-                    ask_closed.closed(t, a, "moved-on", at)  # dmalis/shepherdr#639: told, never silent
+                who = None if a.get("hidden") or standing(a, t) else wrote(shown_since(a))
+                if who:
+                    # dmalis/shepherdr#639: told, never silent; #833: its own Assistant's reply answers it
+                    ask_closed.written(t, a, who, at)
                 elif w and w.get("id") == a["id"]:
                     w.pop("outcome", None)
                     unhide(a, at)
@@ -376,7 +378,9 @@ def _track(t, v, live, settings, began, wrote, asked):
             # Stalls 2d: its wait is over (ready, a message to its agent, the task ended): its ask too. A prompt of the
             # agent's own or the person's Stop only pauses it: the same wait comes back under its id.
             if how == "moved-on" and t.get("state") == "running":
-                ask_closed.closed(t, a, "moved-on", at)  # dmalis/shepherdr#639: a message closed it (holds_typed): told, never silent
+                # dmalis/shepherdr#639: a message closed it (holds_typed): told, never silent; #833: its own Assistant's
+                # reply answers it
+                ask_closed.written(t, a, wrote(shown_since(a)), at)
             else:
                 a["outcome"] = {"how": how, "at": at}
         elif a and (gone or t.get("state") != "running" and not standing(a, t)):
@@ -386,11 +390,12 @@ def _track(t, v, live, settings, began, wrote, asked):
         return True, None
     a = open_ask(t)
     closed = False
-    if kind == "reply" and a and not a.get("hidden") and not standing(a, t) and wrote(shown_since(a)):
+    who = wrote(shown_since(a)) if kind == "reply" and a and not a.get("hidden") and not standing(a, t) else None
+    if who:
         # Stalls 2d: someone wrote to its agent after it asked (a plain answer, the person), and it rests again before
         # this pass: its ask is over as a message closes any wait; what it waits on now is a new wait, inferred. Not
         # while another wait hides it: what was written then was about that wait (feedback 5e26511521)
-        ask_closed.closed(t, a, "moved-on", at)  # dmalis/shepherdr#639: told, never silent
+        ask_closed.written(t, a, who, at)  # dmalis/shepherdr#639: told, never silent; #833: or answered by chat
         if open_wait(t) and w["id"] == a["id"]:
             w["outcome"] = {"how": "moved-on", "at": at}
             closed = True

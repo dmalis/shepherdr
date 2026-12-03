@@ -4089,16 +4089,16 @@ class TypedAsks(unittest.TestCase):
             return {"shepherdr.task": self.store_key(), "shepherdr.role": "worker"}
         return self.me
 
-    def ask(self, q="Rename the flag or keep it?", choice=None, me=None):
+    def ask(self, q="Rename the flag or keep it?", choice=None, me=None, context=None):
         self.asking = True
         try:
             if me is not None:
                 was, self.me = self.me, me
                 try:
-                    return self.run_cmd(self.asks.cmd_ask, id=self.ref, question=q, choice=choice)
+                    return self.run_cmd(self.asks.cmd_ask, id=self.ref, question=q, choice=choice, context=context)
                 finally:
                     self.me = was
-            return self.run_cmd(self.asks.cmd_ask, id=self.ref, question=q, choice=choice)
+            return self.run_cmd(self.asks.cmd_ask, id=self.ref, question=q, choice=choice, context=context)
         finally:
             self.asking = False
 
@@ -4177,6 +4177,41 @@ class TypedAsks(unittest.TestCase):
         third = self.ask("Or drop it?")
         self.assertEqual(third["replaced"], t["ask"]["id"])
         self.assertEqual([n["id"] for n in self.task(self.ref)["ask_closed"]], [first, t["ask"]["id"]], "each one kept")
+
+    def test_an_ask_says_its_limits_up_front_and_carries_its_context(self):
+        """#833, layer 9 (Feedback 60: ce5f18fd52, b4bd07d918, 55dbdb788a, 356a24ff47, 30b68d0424, 925a04684b,
+        5fc6a40d4c, 8f84a5f7fc, d6b9574f4c, b490c0ea43, 2b3109a8e7): ask's limits were found only by hitting them, and a
+        decision's context had no room. Its help names them, a refusal says the length it got and how much to cut, and
+        --context carries the detail its Assistant reads under the question."""
+        r = subprocess.run([sys.executable, os.path.join(BIN, "shepherdr-task"), "ask", "--help"], capture_output=True,
+                           text=True)
+        helped = " ".join(r.stdout.split())
+        for words in ("one line, at most 300 characters", "up to 4, at most 40 characters each", "--context",
+                      "at most 1500 characters"):
+            self.assertIn(words, helped)
+        long = "Keep the flag? " + "x" * 330
+        self.refused(self.ask, f"Your question has {len(long)} characters", "at most 300", f"cut {len(long) - 300}",
+                     "--context", "Nothing was asked.", q=long)
+        self.refused(self.ask, "at most 1500", "has 1600", "Nothing was asked.", q="Keep the flag?", context="y" * 1600)
+        self.assertNotIn("ask", self.task(self.ref))
+        context = "Budget: 4,120 lines now, 4,000 allowed.\nOption A drops the old reader; B keeps it a week."
+        out = self.ask("Drop the old reader now or keep it a week?", choice=["Drop it", "Keep a week"], context=context)
+        t = self.task(self.ref)
+        self.assertEqual(t["ask"]["context"], context)
+        with self.store_mod.Store(self.store_mod.locate(self.folder)) as s:
+            told = self.news_mod().ask_line(s, s.find(self.ref))
+        self.assertIn("Drop the old reader now or keep it a week?", told)
+        self.assertIn("Context: Budget: 4,120 lines now, 4,000 allowed. / Option A drops the old reader; B keeps it a week.",
+                      told)
+        from shepherdr_task.ask_outbox import question_of
+        sent = question_of(self.ref, t["ask"], "sp1")
+        self.assertEqual(sent["payload"]["title"], "Drop the old reader now or keep it a week?")
+        self.assertIn("Budget: 4,120 lines now", sent["body"])
+        self.assertEqual(out["wait"], t["ask"]["id"])
+
+    def news_mod(self):
+        import shepherdr_task.news as news
+        return news
 
     def test_an_ask_is_the_worker_s_own(self):
         self.refused(self.ask, "Say the question", q="  ")

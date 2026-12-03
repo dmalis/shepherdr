@@ -320,5 +320,8 @@ def cmd_wait_for_ask(args, timeout):
     say(f"wait-for: waiting for the answer to your question (wait {args.name}), at most {timeout} s.")
     got = wait(args.name, timeout, mine)
     print(json.dumps(got), flush=True)
-    say(line(got, timeout))
+    said = line(got, timeout)
+    from .helper_wait import came_in  # #833 (Feedback 57): what came in meanwhile, its words and sender
+    more = came_in(got)
+    say(f"{said} {more}" if more else said)
     return WHY[got["why"]]

@@ -869,10 +869,15 @@ def closing_line(s, task, parent=None, argv=None):
              "the task Working, so make no extra calls just to refresh it; say status again as soon as it ends or what you do "
              "changes.")
     text += issue_link.brief_words(s, task)  # dmalis/shepherdr#298: a repo whose pull requests must name their issue
+    from .asks import ASK_MAX, CONTEXT_MAX  # #833 (Feedback 60): ask's limits named up front
+    from .hand_up import CHOICE_MAX
     text += (f" Only for what truly can't wait, `{ht} alert \"<what, a few words>\" --body \"<why>\"` reaches the person at once "
              f"(a toast and a sound). A question for your Assistant (a choice you can't settle from the code, a go-ahead) is typed: "
              f"`{ht} ask {s.ref(task)} --folder {shlex.quote(s.loc['folder'])} \"<the question, one line>\" --choice \"<an answer>\"` "
-             f"(one `--choice` per answer you offer, up to four, or none), then end your turn; its answer comes as a "
+             f"(one `--choice` per answer you offer, up to four, or none; the question one line of at most {ASK_MAX} "
+             f"characters, each choice at most {CHOICE_MAX}; a decision's detail goes in `--context \"<the numbers, each "
+             f"option's cost>\"` (at most {CONTEXT_MAX} characters), read under the question), then end your turn; its "
+             f"answer comes as a "
              f"`<shepherdr-answer wait=\"…\">` message. A decision only the person can make "
              f"keeps your question tool.")
     from .who_decides import brief_words as decides_words  # dmalis/shepherdr#551: the Assistant decides, when set
