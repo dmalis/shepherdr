@@ -2845,19 +2845,32 @@ class LayerSwitches(unittest.TestCase):
     READERS = r"(?:plugin_on|plugin_opted_in|plugin_off|addon_off|pluginOn)"
     # a switch's id handed to a reader by its literal or by a module constant, or a constant a direct reader of
     # plugins_on names (authority.py's SWITCH, settings-safe.ts's BOUNDARY)
-    CONSTANT = r"[A-Z][A-Z_]*"
+    CONSTANT = r"[A-Z][A-Z0-9_]*"
+    SET = r"^(?:export\s+)?(?:const\s+)?{}(?:\s*,\s*\w+)*\s*(?::\s*\w+\s*)?=\s*[\"']([a-z][a-z0-9_-]*)[\"']"
 
-    @staticmethod
-    def declared():
+    @classmethod
+    def exported(cls, files):
+        """Every TypeScript constant exported as a string literal, by name (a reader may import its switch's id)."""
+        out = {}
+        for text in files.values():
+            for name, value in re.findall(r"^export const (" + cls.CONSTANT + r")\s*=\s*\"([a-z][a-z0-9_-]*)\"", text, re.M):
+                out.setdefault(name, value)
+        return out
+
+    @classmethod
+    def declared(cls):
         with open(J("service/next.ts"), encoding="utf-8") as f:
             text = f.read()
         block = text[text.index("export const PLUGINS"):]
         block = block[:block.index("\n];")]
-        return set(re.findall(r'\{\s*id:\s*"([a-z][a-z0-9-]*)"', block))
+        out = set(re.findall(r'\{\s*id:\s*"([a-z][a-z0-9-]*)"', block))
+        for c in re.findall(r"\{\s*id:\s*(" + cls.CONSTANT + r")\b", block):
+            out.add(re.search(cls.SET.format(c), text, re.M).group(1))
+        return out
 
     @classmethod
-    def named(cls, text):
-        """The switch ids this file reads -> (ids, constants it names but never sets to a literal)."""
+    def named(cls, text, shared=None):
+        """The switch ids this file reads -> (ids, constants it names but sets nowhere: here, or exported elsewhere)."""
         if not re.search(r"plugins_on|plugins_off|" + cls.READERS + r"\(", text):
             return set(), set()
         names = set(re.findall(cls.READERS + r"""\(\s*["']([a-z][a-z0-9-]*)["']""", text))
@@ -2866,15 +2879,18 @@ class LayerSwitches(unittest.TestCase):
             consts |= set(re.findall(r"\b((?:[A-Z_]*_)?SWITCH|BOUNDARY)\s*(?::\s*\w+\s*)?=\s*[\"']", text))
         unresolved = set()
         for c in consts:
-            m = re.search(r"^(?:export\s+)?(?:const\s+)?" + c + r"(?:\s*,\s*\w+)*\s*(?::\s*\w+\s*)?=\s*[\"']([a-z][a-z0-9_-]*)[\"']", text, re.M)
+            m = re.search(cls.SET.format(c), text, re.M)
             if m:
                 names.add(m.group(1))
+            elif c in (shared or {}):
+                names.add(shared[c])
             else:
                 unresolved.add(c)
         return names, unresolved
 
     def test_every_switch_read_is_declared_in_plugins(self):
         declared, files = self.declared(), ClosedSets.code_files()
+        shared = self.exported(files)
         # base.py's aliases (an older name read as its plugin's: "browser" is Screens)
         alias = dict(re.findall(r'"([a-z-]+)":\s*"([a-z-]+)"', re.search(r"_PLUGIN_OF\s*=\s*\{[^}]*\}",
                                 files["mods/tasks/bin/shepherdr_task/base.py"]).group(0)))
@@ -2883,13 +2899,13 @@ class LayerSwitches(unittest.TestCase):
         for rel, text in sorted(files.items()):
             if rel == "service/next.ts":
                 continue
-            names, consts = self.named(text)
+            names, consts = self.named(text, shared)
             missing += [f"{rel}: {n}" for n in sorted({alias.get(x, x) for x in names} - declared)]
             unresolved += [f"{rel}: {c}" for c in sorted(consts)]
         self.assertEqual(missing, [], "a switch read from plugins_on is declared in service/next.ts PLUGINS (hidden: true "
                                       "for one Settings › Plugins doesn't list)")
         self.assertEqual(unresolved, [], "a switch handed to a plugin reader by a constant set in the same file")
-        self.assertGreaterEqual(declared, {"settlement", "task-archive", "task-owner", "outbox", "safe-delivery"})
+        self.assertGreaterEqual(declared, {"settlement", "task-archive", "task-owner", "outbox", "safe-delivery", "conversations"})
 
     def test_the_guard_sees_a_switch_missing_from_the_list(self):
         declared = self.declared()
@@ -2900,6 +2916,9 @@ class LayerSwitches(unittest.TestCase):
             names, _ = self.named(text)
             self.assertIn(want, names - declared, text)
         self.assertEqual(self.named('x = plugin_on(NAME)\n')[1], {"NAME"})
+        # a constant with a digit, imported from the file that exports it
+        self.assertEqual(self.named('if (pluginOn(LAYER_99)) go();\n', {"LAYER_99": "brand-new"}), ({"brand-new"}, set()))
+        self.assertEqual(self.named('if (pluginOn(LAYER_99)) go();\n')[1], {"LAYER_99"})
 
 
 class OwnerGuard(unittest.TestCase):
