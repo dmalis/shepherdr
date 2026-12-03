@@ -23,48 +23,33 @@ export const baseWaitNext = (base: string) => `It merges by itself once ${base} 
 
 export const UNQUEUE_FAILED_LINE = 'It’s still in GitHub’s merge queue: GitHub refused to take it out. Shepherdr tries again on its next pass.'
 
-/** #934: the Merge button's words, and while it goes */
-export const redAcceptGo = (base: string) => `Merge into ${base}`
-export const baseWaitOr = (base: string) => `Or it merges by itself once ${base} is green.`
-
-/** pin: in its chat's pinned decision, whose row already says the decision (as the Ready card's pin) */
+/** pin: in its chat's pinned decision, whose row already says the decision (as the Ready card's pin). #934: a card
+ *  that asks puts the decision first, then why it waits for you, then its one button (docs/design.md, Information
+ *  order), with no live region: it holds a button, and its row under Needs you tells the person */
 export function BaseWaitCard({ t, pin }: { t: Task; pin?: boolean }) {
-  const w = t.baseWait
-  const a = redAccept(t)
+  const w = t.baseWait, a = redAccept(t)
   // its button answers at once and waits until the task moves on (accepted, merging, or a new head to accept)
   const acts = useCardActs(`base-wait:${t.id}`, `${a?.head ?? ''}|${t.status ?? ''}|${t.accepting ? 'a' : ''}`)
   if (!w) return null
-  const dot = <svg className={cx('i bwdot', w.state === 'red' && 'c-red')} viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="4.5" /></svg>
-  const run = w.url && (
-    <a className="gh lk" href={w.url} target="_blank" rel="noreferrer">
-      See the failing run{w.check ? ` (${w.check})` : ''}<I n="ext" />
-    </a>
-  )
-  if (a)
-    // a card that asks: the decision first, then why it waits for you, then its button (docs/design.md, Information
-    // order). No live region: it holds a button, and its row under Needs you is what tells the person
-    return (
-      <div className="card bwcard" data-card={`base-wait:${t.id}`}>
-        {!pin && <span className="t bwhead">{dot}{a.words}</span>}
-        <span className="s">{baseWaitHead(w.line)}. {baseWaitOr(w.base)}</span>
-        {t.unqueueFailed && <span className="s">{UNQUEUE_FAILED_LINE}</span>}
-        {run}
-        <div className="acts">
-          {/* the person's own Accept of the commit this card shows, into the branch it names: refused, nothing merged,
-              when the task has moved on since (service/actions.ts accept, landing.card_moved) */}
-          <ActBtn acts={acts} id="accept" kind="pri" busy="Merging…" run={() => attempt({ type: 'accept', task: t.id, commit: a.head, into: w.base })}>
-            {redAcceptGo(w.base)}
-          </ActBtn>
-        </div>
-        <ActError acts={acts} />
-      </div>
-    )
   return (
-    <div className="card bwcard" data-card={`base-wait:${t.id}`} role="status">
-      <span className="t bwhead">{dot}{baseWaitHead(w.line)}</span>
-      <span className="s">{baseWaitNext(w.base)}</span>
+    <div className="card bwcard" data-card={`base-wait:${t.id}`} role={a ? undefined : 'status'}>
+      {!(a && pin) && (
+        <span className="t bwhead">
+          <svg className={cx('i bwdot', w.state === 'red' && 'c-red')} viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="4.5" /></svg>
+          {a ? a.words : baseWaitHead(w.line)}
+        </span>
+      )}
+      <span className="s">{a ? `${baseWaitHead(w.line)}. Or it merges by itself once ${w.base} is green.` : baseWaitNext(w.base)}</span>
       {t.unqueueFailed && <span className="s">{UNQUEUE_FAILED_LINE}</span>}
-      {run}
+      {w.url && (
+        <a className="gh lk" href={w.url} target="_blank" rel="noreferrer">
+          See the failing run{w.check ? ` (${w.check})` : ''}<I n="ext" />
+        </a>
+      )}
+      {/* the person's own Accept of the commit this card shows, into the branch it names: refused, nothing merged, when
+          the task has moved on since (service/actions.ts accept, landing.card_moved) */}
+      {a && <div className="acts"><ActBtn acts={acts} id="accept" kind="pri" busy="Merging…" run={() => attempt({ type: 'accept', task: t.id, commit: a.head, into: w.base })}>Merge into {w.base}</ActBtn></div>}
+      {a && <ActError acts={acts} />}
     </div>
   )
 }
