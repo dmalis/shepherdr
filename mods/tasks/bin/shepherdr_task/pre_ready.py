@@ -1,14 +1,15 @@
 """The repo's own pre-ready checks (dmalis/shepherdr#897): the checks its pull request must pass on GitHub anyway, run by
 ready first, so a failure is told to the agent while its task is still Working, never after the hand-in.
 
-A repo that has them keeps one executable, `tools/pre-ready`, which is the one list of those checks. Ready checks exactly what
-GitHub's run will: it fetches the base branch and pins that commit (a failed fetch stops a branch that has the list, never
-falling back to a local or stale copy; one without it has nothing to look for), then hands the list, as the branch has it or else as the base has it, to python on stdin in the task's worktree
-(`--merged --base <that commit>`); the list makes the prospective merge in a clean copy and runs the merged tree's own copy
-of itself there, with the title and head branch the pull request will carry (`--pr`: an open pull request's own, as GitHub has
-them; else the task's). A non-zero exit refuses the hand-in with the end of what it printed. The repo's own workflow runs the
-same executable (an `--only <check>` for the part it runs in each job), so each command is written once. A repo without it, or
-without a remote, is as it was.
+A repo that has them keeps one executable, `tools/pre-ready`, which is the one list of those checks, and its workflow runs
+the same file. Ready gives it what GitHub's run will read: the base branch, head branch and title of the open pull request
+(its own, or the one this branch's push goes to, asked through the GitHub port), else the task's, which ready opens one
+with; the base's newest commit, fetched from where ready pushes; and the branch merged with it in a clean scratch tree,
+where the list runs by its own path (`tools/pre-ready --base <commit> --branch <head> --title <title>`). Only then does a
+non-zero exit refuse the hand-in, with the end of what it printed. Where ready can't tell what GitHub's run would say
+(GitHub or the base unreadable, a title this hand-in changes only after its push, the merged tree not made, the list not
+runnable, DEADLINE passed, any error of its own) it goes on and says why in one line: GitHub's run is the gate, and a
+hand-in it would pass is never refused here. A repo without the list, or without a remote, is as it was.
 
 **At the merge too** (dmalis/shepherdr#934, layer 8): two pull requests that each passed against their own base can go
 over together (main went red on the code-size ceiling). Each run is kept on the task (KEY: the commit it checked and the
@@ -16,59 +17,157 @@ base commit it was merged with), and the Merge gate's hold (hold()) lets a merge
 being merged on the base commit GitHub shows now. Else the merge waits (AGAIN) and the scheduler runs the list again on
 the base's newest commit, the task list's lock let go (run_owed()); a failure there goes to its worker as any failed
 check, with what the list printed."""
+import os
+import shutil
+import signal
 import subprocess
 import sys
+import tempfile
+import time
 
 FILE = "tools/pre-ready"
 KEY = "pre_ready"          # the last run: {head, base, failed?: the end of what it printed}
 OWED = "pre_ready_owed"    # a merge waits for a run on {head, base}: run_owed() runs it
+UNRUN = "pre_ready_unrun"  # why this hand-in's ready didn't run them, one line (unproven.py names it)
 AGAIN = "Waits: its pre-ready checks run again on its base's newest commit"
+DEADLINE = 600             # seconds for the whole check: the fetch, the merged tree and the list
 
 
-def _run(s, t, wt):
-    """One run, the lock already let go: None (no list, no remote), else (base commit, the commit checked, the list's
-    answer: a CompletedProcess, its stderr in its stdout), or (None, None, the fetch's refusal words)."""
-    from .github import GH, git, pr_title, remote_of
+class Unrun(Exception):
+    """Ready can't tell what GitHub's run would say: why, in a few words."""
+
+
+def _step(argv, cwd, until):
+    """(exit code, the end of its words) of one command of the check, in a process group of its own, writing to a file (a
+    child it leaves behind never holds ready on a pipe). Past `until` the group is stopped: asked first, so the list stops
+    its own commands, then killed."""
+    left = until - time.monotonic()
+    with tempfile.TemporaryFile() as out:
+        try:
+            p = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        except OSError as e:
+            raise Unrun(f"couldn't run {os.path.basename(argv[0])}: {e.strerror}")
+        try:
+            code = p.wait(timeout=max(left, 0))
+        except subprocess.TimeoutExpired:
+            raise Unrun(f"it didn't finish within {DEADLINE} seconds and was stopped")
+        finally:
+            if p.poll() is None:
+                for sig in (signal.SIGTERM, signal.SIGKILL):
+                    try:
+                        os.killpg(p.pid, sig)
+                        p.wait(timeout=5)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+        out.seek(max(out.seek(0, os.SEEK_END) - 20000, 0))
+        return code, out.read().decode("utf-8", "replace").strip()
+
+
+def _inputs(s, t, repo, forge, pushing):
+    """(base branch, head branch, title) as GitHub's run for this pull request reads them: an open one's own, as GitHub
+    has them; else the task's, which ready opens one with. pushing: ready's, whose own new title is edited in after the
+    push, so the run that push starts still reads the old one."""
+    from .github import commit_base, fit_title, pr_title
+    pr, base, branch = t.get("pr") or {}, t.get("base") or "main", t.get("branch") or ""
+    got = forge.pr_for_push(repo, branch, pr.get("number"), None if commit_base(t) else base) if repo else {}
+    if got is None:
+        raise Unrun("GitHub couldn't be asked about its pull request")
+    if not got:
+        return base, branch, pr_title(s, t)
+    if pushing and t.get("pr_title_new") and t.get("pr_title") and fit_title(t["pr_title"]) != got["title"]:
+        raise Unrun("this hand-in changes the pull request's title only after its push, and GitHub's run reads the old one")
+    return got["baseRefName"], got["headRefName"], got["title"]
+
+
+def _run(s, t, wt, repo, forge, pushing, until):
+    """None (no list, no remote), else (base commit, the commit checked, the list's exit code, its words)."""
+    from .github import git, remote_of
     if not (wt and git(wt, "remote")[1]):
         return None
-    pr, base = t.get("pr") or {}, t.get("base") or "main"
-    ok, _, err = git(wt, "fetch", "-q", remote_of(s.loc["folder"]), base)
-    found, script, _ = git(wt, "show", f"HEAD:{FILE}")
-    if not ok:   # with no list of its own and no base to look for one in, the repo has nothing to check here
-        return None if not found else (None, None, f"Couldn't fetch {base} from GitHub ({err}), which the code-size check compares with.")
-    sha = git(wt, "rev-parse", "FETCH_HEAD")[1]
-    found, script, _ = (found, script, _) if found else git(wt, "show", f"{sha}:{FILE}")
-    if not found:
-        return None
-    look = ["--pr", str(pr["number"]), "--repo", pr["repo"], "--gh", GH] if pr.get("number") and not t.get("pr_title_new") else []
+    remote = remote_of(s.loc["folder"])
+    # where ready pushes is where its pull request and its base are: a push URL of its own is fetched from
+    url, push = (git(wt, "remote", "get-url", *how, remote)[1] for how in ((), ("--push",)))
+    source = push if push and push != url else remote
     head = git(wt, "rev-parse", "HEAD")[1]   # the commit checked, pinned before the run (layer 8 review)
-    return sha, head, subprocess.run([sys.executable, "-", "--merged", "--base", sha, "--branch", t.get("branch") or "", "--title",
-                                pr_title(s, t), *look], input=script, cwd=wt, stdout=subprocess.PIPE,
-                                      stderr=subprocess.STDOUT, universal_newlines=True)
+    listed = lambda ref: git(wt, "cat-file", "-e", f"{ref}:{FILE}")[0]
+
+    def fetch(branch):
+        code, out = _step(["git", "fetch", "-q", source, branch], wt, until)
+        return (None, " ".join(out.split())[:200]) if code else (git(wt, "rev-parse", "FETCH_HEAD")[1], "")
+    base = t.get("base") or "main"
+    sha, err = fetch(base)
+    # with no list of its own and none on its base (or no base to look for one in), the repo has nothing to check here
+    if not listed(head) and not (sha and listed(sha)):
+        return None
+    into, branch, title = _inputs(s, t, repo, forge, pushing)
+    if into != base:
+        sha, err = fetch(into)
+    if not sha:
+        raise Unrun(f"couldn't fetch {into} from GitHub ({err})")
+    tree = tempfile.mkdtemp(prefix="pre-ready-")
+    try:
+        merge = [] if git(wt, "merge-base", "--is-ancestor", sha, head)[0] else [(["merge", "-q", "--no-edit", sha], tree)]
+        for args, cwd in [(["worktree", "add", "-q", "--detach", tree, head], wt), *merge]:
+            code, out = _step(["git", "-c", "user.name=pre-ready", "-c", "user.email=pre-ready@localhost",
+                               "-c", "commit.gpgsign=false", *args], cwd, until)
+            if code:
+                raise Unrun(f"couldn't make the merged tree GitHub checks ({' '.join(out.split())[:200]})")
+        script = os.path.join(tree, FILE)
+        if not os.path.exists(script):
+            return None
+        code, out = _step([script, "--base", sha, "--branch", branch, "--title", title], tree, until)
+        if code and merge:
+            out += f"\n(checked on this branch merged with {into}, in a clean copy, as GitHub does)"
+        return sha, head, code, out
+    finally:
+        git(wt, "worktree", "remove", "--force", tree)
+        shutil.rmtree(tree, ignore_errors=True)
+
+
+def _try(s, t, wt, repo, forge, pushing):
+    """_run()'s answer, or the one line why it couldn't be had: no error of the check's own stops ready."""
+    try:
+        return _run(s, t, wt, repo, forge, pushing, time.monotonic() + DEADLINE)
+    except Unrun as e:
+        why = str(e)
+    except Exception as e:   # decoding, a full disk, a broken pipe
+        why = f"the check hit an error ({e})"
+    return " ".join(why.split())
 
 
 def _keep(t, wt, got):
-    """The run's record on the task: the commit checked (pinned before it ran: a commit made meanwhile is never given its
-    answer), the base commit, and a failure's words (a failure with nothing printed still fails)."""
+    """The run's record on the task: the commit checked (a commit made meanwhile is never given its answer), the base
+    commit, and a failure's words (a failure with nothing printed still fails)."""
     from .github import git
-    sha, head, r = got
+    sha, head, code, out = got
     if sha and head and git(wt, "rev-parse", "HEAD")[1] == head:
         t[KEY] = {"head": head, "base": sha,
-                  **({"failed": r.stdout.strip()[-6000:] or f"(it exited {r.returncode}, printing nothing)"} if r.returncode else {})}
+                  **({"failed": out[-6000:] or f"(it exited {code}, printing nothing)"} if code else {})}
 
 
-def refusal(s, t, wt):
-    """The words that refuse ready, or None: no list, or it passed. The task list's lock is let go while it runs."""
-    from .github import released
+def refusal(s, t, wt, forge=None):
+    """The words that refuse ready, or None: no list, it passed, or it couldn't be run as GitHub will (said on stderr).
+    The task list's lock is let go while it runs."""
+    from .github import github, git, released
+    from .github_port import GhCli
+    repo = (t.get("pr") or {}).get("repo") or github(s)
+    unreachable = not repo and getattr(s, "github_error", None)
     with released(s):
-        got = _run(s, t, wt)
+        got = _try(s, t, wt, repo, forge or GhCli(), True)
+    if unreachable and got is not None:
+        got = "GitHub couldn't be asked about this repo"
+    t.pop(UNRUN, None)
     if got is None:
         return None
-    if isinstance(got[2], str):
-        return f"{got[2]} Run ready again. Nothing was handed in."
+    if isinstance(got, str):
+        t[UNRUN] = got
+        if t.get(KEY):   # an earlier run's answer isn't this hand-in's: the merge waits for one of its own
+            t[KEY] = {"head": git(wt, "rev-parse", "HEAD")[1], "base": ""}
+        print(f"{s.ref(t)}: ready didn't run the repo's checks ({FILE}): {got}. GitHub's run checks it.", file=sys.stderr, flush=True)
+        return None
     _keep(t, wt, got)
-    r = got[2]
-    return f"The repo's pre-ready checks ({FILE}), which GitHub runs too, failed:\n\n{r.stdout.strip()[-6000:]}\n\nFix what they say, commit, and run ready again. Nothing was handed in." if r.returncode else None
+    _, _, code, out = got
+    return f"The repo's pre-ready checks ({FILE}), which GitHub runs too, failed:\n\n{out[-6000:]}\n\nFix what they say, commit, and run ready again. Nothing was handed in." if code else None
 
 
 def hold(t, head, v):
@@ -95,7 +194,7 @@ def waits(err):
     return str(err or "").startswith(AGAIN)
 
 
-def run_owed(s, most=2):
+def run_owed(s, most=2, forge=None):
     """The scheduler, before its turn (tick.tick_store): each run a merge waits for (OWED) whose task is still Ready to
     merge at that commit, at most `most` a pass, the lock let go (never inside a loop over the tasks: only the tasks
     gathered first). Its record is what the next merge's hold() reads."""
@@ -114,10 +213,16 @@ def run_owed(s, most=2):
             s.dirty = True
     if not owed:
         return
+    from .github_port import GhCli
+    forge = forge or GhCli()
     with released(s):
-        got = [(t, _run(s, t, t["worktree"])) for t in owed]
+        got = [(t, _try(s, t, t["worktree"], t["pr"].get("repo"), forge, False)) for t in owed]
     for t, r in got:
-        if r and not isinstance(r[2], str):
+        if isinstance(r, str):
+            continue   # not now: still owed, tried again next pass
+        if r:
             _keep(t, t["worktree"], r)
-            t.pop(OWED, None)
-            s.dirty = True
+        else:
+            t.pop(KEY, None)   # no list any more: nothing to wait for
+        t.pop(OWED, None)
+        s.dirty = True

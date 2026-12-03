@@ -273,17 +273,22 @@ once, from 3000/150 to 6000/250: CI passes exactly that step (`REBUILD_RAISE`), 
 ### The pre-ready checks
 
 A repo that has them keeps one executable, `tools/pre-ready`: the list of the checks its pull request must pass on
-GitHub anyway. `shepherdr-task ready` checks exactly what GitHub's run will: it fetches the base branch and pins that
-commit (a failed fetch stops a branch that has the list and says so, never falling back to a local main or a stale tracking ref; one without the list has nothing to look for, so ready goes on as before), then gives
-the list, as the branch has it or else as the base has it, to python in the task's worktree with `--merged --base <that
-commit> --branch --title`. The list makes the prospective merge in a clean scratch checkout (committed work only) and
-runs the merged tree's own copy of itself there. With `--pr` it reads an existing pull request from GitHub: while it
-stays open its own head branch and title are the ones checked (a failed read stops it); a closed or merged one is
-replaced by a new one carrying the task's, and a title edit of this hand-in is the task's. A non-zero exit refuses the
-hand-in with the end of what the list printed (each failed check's own words come last): nothing is pushed. It runs
-after ready's earlier refusals (a review round still due, a conflict) and before the vision and review ones, so no
-review round is spent on code that must change. A check skipped for want of a base is said on stderr. A repo without
-the list, or without a remote, is as it was. (`mods/tasks/bin/shepherdr_task/pre_ready.py` is the whole of ready's side.)
+GitHub anyway. `shepherdr-task ready` gives it what GitHub's run will read: the base branch, head branch and title of the
+open pull request (the task's, or one the push goes to that ready would adopt, asked through the GitHub port), else the
+task's; and the base's newest commit, fetched from where ready pushes. It merges the branch with that commit in a scratch
+tree (committed work only) and runs the merged tree's list there by its own path, as CI does:
+`tools/pre-ready --base <commit> --branch <head> --title <title>`. A non-zero exit refuses the hand-in with the end of
+what the list printed (each failed check's own words come last): nothing is pushed.
+
+**Ready refuses only what it knows GitHub would refuse.** When it can't tell, it goes on, says why in one line on stderr,
+and names it on the hand-in as not checked before ready: GitHub or the base can't be read; this hand-in changes an open
+pull request's title (ready edits it after the push, so that run reads the old one); the merged tree can't be made; the
+list can't be run; the whole check passes 600 seconds (its process group is then stopped); or the check itself hits an
+error. A task whose earlier run was kept then waits at its merge for a run of its own. It runs after ready's earlier
+refusals (a review round still due, a conflict) and before the vision and review ones, so no review round is spent on
+code that must change. A repo without the list, or without a remote, is as it was.
+(`mods/tasks/bin/shepherdr_task/pre_ready.py` is the whole of ready's side. The list's own `--merged` and `--pr` are for an
+installed Shepherdr from before: drop them once every install here runs the new ready.)
 
 This repo's list is the code-size ceiling not raised, the counts not above it (`python3 test/ratchet.py`) and the first
 screen's script under its budget (`bun web/first-screen.ts`, after a build the list makes itself). `check.yml` runs the same

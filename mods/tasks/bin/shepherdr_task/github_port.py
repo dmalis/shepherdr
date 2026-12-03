@@ -37,6 +37,23 @@ class GhCli:
         checks_unknown set when they can't be read), or None when GitHub couldn't be asked."""
         return github.pr_view({"pr": {"repo": repo, "number": number}})
 
+    def pr_for_push(self, repo, head, number=None, base=None):
+        """The pull request a push of branch `head` runs GitHub's checks for: pull request `number` while it is open, else
+        this repo's own open one from `head` into `base` (any base when None): its {title, headRefName, baseRefName}; {}
+        when there is none (ready opens one); None when GitHub couldn't be asked."""
+        call, fields = self.call or github.gh, "title,headRefName,baseRefName"
+        try:
+            if number:
+                ok, out, _ = call("pr", "view", str(number), "--repo", repo, "--json", f"state,{fields}")
+                got = json.loads(out) if ok else None
+                if got is None or got["state"] == "OPEN":
+                    return got and {k: got[k] for k in fields.split(",")}
+            ok, out, _ = call("pr", "list", "--repo", repo, "--head", head, "--state", "open", "--json", f"isCrossRepository,{fields}")
+            found = [p for p in json.loads(out) if not p.get("isCrossRepository") and (not base or p["baseRefName"] == base)] if ok else None
+            return found if found is None else {k: found[0][k] for k in fields.split(",")} if found else {}
+        except (ValueError, TypeError, KeyError):
+            return None
+
     def checks(self, repo, sha):
         """A commit's checks: {rows (statusCheckRollup's), whole (both reads worked: a partial one leaves some out),
         limited (GitHub's request limit is out: rows then say nothing)}. No rows and not whole: unavailable."""

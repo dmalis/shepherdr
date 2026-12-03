@@ -5,7 +5,7 @@ its pull request's checks are known (checks). Its card, the chat's merged line, 
 
 import os
 
-from . import proof_hold, review_without
+from . import pre_ready, proof_hold, review_without
 from .merge_gate import in_base
 from .review_ledger import artifact_rounds, COUNTED, outcome_of, rounds_this_run, speaks
 from .settings import review_limits
@@ -29,7 +29,9 @@ def review(s, t):
 
 def keep(s, t):
     proof = None if t.get("proof") else f"No proof: {'none attached' if proof_hold.asked(s, t) else 'none was asked for'}"
-    t["unproven"] = [x for x in (review(s, t), proof) if x]
+    why = t.get(pre_ready.UNRUN)
+    sized = f"Not checked before ready, only by GitHub: {why}" if why else None
+    t["unproven"] = [x for x in (review(s, t), proof, sized) if x]
 
 
 def checks(t, done=False):

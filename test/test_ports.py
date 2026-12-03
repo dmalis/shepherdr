@@ -209,6 +209,13 @@ class ForgeCases:
         self.assertTrue(self.forge.merge(REPO, self.number, self.head, AUTHOR, base="main")[0])
         self.assertEqual(self.forge.pr_view(REPO, self.number)["state"], "MERGED")
 
+    def test_the_pull_request_a_push_runs_githubs_checks_for(self):
+        got = self.forge.pr_for_push(REPO, "feature", self.number)
+        self.assertEqual(got, {"title": "t", "headRefName": "feature", "baseRefName": "main"})
+        self.assertEqual(self.forge.pr_for_push(REPO, "feature", base="main"), got, "the branch's own, none named")
+        self.assertEqual(self.forge.pr_for_push(REPO, "feature", base="release"), {}, "none into that base")
+        self.assertEqual(self.forge.pr_for_push(REPO, "other"), {})
+
     def test_a_commits_checks_say_whether_they_were_all_read(self):
         got = self.forge.checks(REPO, self.head)
         self.assertEqual(set(got), {"rows", "whole", "limited"})
@@ -244,7 +251,7 @@ class MemoryForgeCases(ForgeCases, unittest.TestCase):
     def setUp(self):
         self.number, self.head = 7, "a" * 40
         row = {"name": "check", "status": "COMPLETED", "conclusion": "SUCCESS"}
-        self.forge = MemoryForge(prs=[{"repo": REPO, "number": 7, "state": "OPEN", "headRefName": "feature", "headRefOid": self.head,
+        self.forge = MemoryForge(prs=[{"repo": REPO, "number": 7, "state": "OPEN", "title": "t", "headRefName": "feature", "headRefOid": self.head,
                                        "baseRefName": "main", "statusCheckRollup": [row]}],
                                  checks={(REPO, self.head): ([row], True), (REPO, "b" * 40): ([row], False)},
                                  bases={(REPO, "main"): {"commits": [{"oid": "c" * 40}], "required": {"check"}, "seen_ci": True}})
@@ -261,6 +268,7 @@ class MemoryForgeCases(ForgeCases, unittest.TestCase):
     def test_when_githubs_request_limit_is_out_nothing_answers_and_it_says_so(self):
         self.forge.limited = True
         self.assertIsNone(self.forge.pr_view(REPO, 7))
+        self.assertIsNone(self.forge.pr_for_push(REPO, "feature", 7))
         self.assertIsNone(self.forge.base(REPO, "main"))
         self.assertTrue(self.forge.checks(REPO, self.head)["limited"])
         ok, err = self.forge.merge(REPO, 7, self.head, AUTHOR)
