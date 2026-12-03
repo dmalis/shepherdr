@@ -21,5 +21,34 @@
    "code": 99186,
    "duplicated": 560
   }
+ },
+ "open": {
+  "layer": "rebuild",
+  "started": {
+   "mods/tasks": {
+    "code": 43022,
+    "duplicated": 318
+   },
+   "service": {
+    "code": 17522,
+    "duplicated": 66
+   },
+   "core": {
+    "code": 5859,
+    "duplicated": 32
+   },
+   "web": {
+    "code": 32760,
+    "duplicated": 144
+   },
+   "total": {
+    "code": 99186,
+    "duplicated": 560
+   }
+  },
+  "budget": {
+   "code": 3000,
+   "duplicated": 150
+  }
  }
 }
