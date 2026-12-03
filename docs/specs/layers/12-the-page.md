@@ -160,11 +160,27 @@ speed rule): the page's ordinary sends to this machine's Assistants and workers;
 - **Apps followed:** WhatsApp and iMessage (a clock while it goes, one check, two; a failed send says so under the
   bubble with Send again), Slack (Not sent with its actions, quiet words).
 
-**Left for 12c's next part** (on #837): another machine's chat (its record in that machine's store), a send that
-starts an Assistant or a stopped task's agent (`startFresh`, `sendToEnded`, `reply`), artifact and browser notes,
-`unknown` for one the service stopped while typing (#921's may-have-gone-in), the held line's own records moved into
-the store (one record, not two), deleting the old send paths and per-feature marks, 11d to 11i, Base UI behind
-`overlay.tsx`, Playwright Test in CI.
+**The review round** found three blockers, fixed after it (not reviewed again) or judged older than this part:
+- Box-watch's receipt matched a longer message that starts with the same words. Delivery records taken only when the
+  log's message holds exactly these words (`box-watch.ts` `wholeIn`).
+- A send its record refused showed "Not yet confirmed" with only Remove. act now answers `{ok: false, notSent}` for a
+  refusal before anything was typed, and the page shows Not delivered with Send again under the same id.
+- A turn hold (Ctrl+Enter, a working agent) lives in memory only, so after a restart its record stays held. This is
+  older than this part (the hold was lost the same way before; the page keeps the message, not yet confirmed, #598),
+  and is named below.
+
+**Left for 12c's next part** (on #837):
+- another machine's chat (its record in that machine's store);
+- a send that starts an Assistant or a stopped task's agent (`startFresh`, `sendToEnded`, `reply`);
+- question-card answers (`answer`), and artifact and browser notes;
+- turn holds kept across a restart, and the record's mark said when the chat has no row for it;
+- a durable `taken` stopping a replay under the same id from typing again;
+- marks on held rows and file messages in the chat renderer, and no "Sent" while the read catches up;
+- the left-out count scoped to its chat;
+- `unknown` for one the service stopped while typing (#921's may-have-gone-in);
+- the held line's own records moved into the store (one record, not two);
+- deleting the old send paths and per-feature marks;
+- 11d to 11i, Base UI behind `overlay.tsx`, Playwright Test in CI.
 
 ## Follow-ups from the review round
 
