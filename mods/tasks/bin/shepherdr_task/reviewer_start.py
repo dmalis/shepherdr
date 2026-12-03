@@ -14,6 +14,7 @@ Nothing here presses a key or answers a screen (AGENTS.md "Nothing that risks a 
 """
 
 import datetime
+import re
 
 from .agent_word import ASKING, START_ASKS, STARTING, WORKING, agent_state
 from .ask_closed import notice
@@ -76,6 +77,33 @@ def first_turn(k, text):
         seen = f"its screen {'asks' if asks(text) else 'ends'} \"{line[:80]}\"" if line else "it reports no status"
         return said("start-screen", f"is on its start screen{since}: {seen}")
     return said("stopped", f"has stopped before its first turn{since}: {word.cause or 'idle, with no turn yet'}")
+
+
+# A step its CLI shows as done or under way: Codex's "• Ran …", Claude Code's "⏺ Bash(…)"; never its own "Working (…)"
+# footer or a bare bullet.
+STEP = re.compile(r"^\s*[•⏺●]\s+(?!Working\b|Thinking\b)(\S.*?)\s*$")
+
+
+def activity(k, text):
+    """Feedback a3272533e0: what reviewer k does in a later turn that is still going, for wait-for's timeout: {since:
+    when its working began (ms, herdr-core's status change), step: its screen's last step or None}. None unless it is
+    live and working past its first turn (first_turn() says the rest)."""
+    if not k or k.get("state", "live") != "live" or not k.get("turn"):
+        return None
+    word = agent_state(k, text)
+    if word.state is not WORKING:
+        return None
+    steps = [m.group(1) for m in map(STEP.match, str(text or "").splitlines()) if m]
+    return {"since": word.since, "step": steps[-1][:120] if steps else None}
+
+
+def activity_words(act, turn):
+    """"since 14:02 (turn 2), its last step “Ran pytest”", or "" when nothing is known."""
+    if not act:
+        return ""
+    since = f" since {datetime.datetime.fromtimestamp(act['since'] / 1000):%H:%M}" if act.get("since") else ""
+    step = f", its last step \u201c{act['step']}\u201d" if act.get("step") else ""
+    return f"{since} (turn {turn}){step}"
 
 
 def next_step(state, name):

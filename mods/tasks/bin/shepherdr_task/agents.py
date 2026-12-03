@@ -56,6 +56,12 @@ def live_helpers(key):
     return [k for k, helper in _live(key) if helper]
 
 
+def running_helpers(key):
+    """Feedback 8f54e1fcf7: its worker's helpers (its reviewer) whose agent runs, each as hc get gives it: what
+    task_status() takes beside its workers, so a check given only live_agents() still sees its reviewer."""
+    return [k for k in (detail(k) for k in live_helpers(key)) if agent_running(k)]
+
+
 def task_agents(key):
     """dmalis/shepherdr#560: all of a task's live agents, each as hc get gives it: (workers, helpers). The one way for
     a check that must see its reviewers too (task_status(task, workers, helpers)): live_agents() leaves out its

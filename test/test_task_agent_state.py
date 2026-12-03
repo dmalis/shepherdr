@@ -4334,8 +4334,26 @@ class WaitSaysWhatItsFirstTurnDoes(unittest.TestCase):
         self.assertIn("sd-1-review waits mid-turn on a prompt", said)
         self.reviewer(status={"state": "working"}, status_ms=self.AT, turn=2)
         out, said = self.after_the_whole_wait({**self.check_in(), "turn": 2})
-        self.assertIn("sd-1-review is still working.", said)
+        self.assertIn("sd-1-review is still working since 14:02 (turn 2).", said)
         self.assertNotIn("first turn", said)
+
+    def test_a_later_turn_says_since_when_and_its_last_step(self):
+        """Feedback a3272533e0: four wait-for rounds on a reviewer said only "still working", so its worker couldn't tell
+        a slow reviewer from a stuck one. A later turn's timeout says since when it works and its screen's last step."""
+        self.reviewer(status={"state": "working"}, status_ms=self.AT, turn=1)
+        screen = ("• Ran git diff main...HEAD\n  └ 120 lines\n\n• Ran python3 -m unittest test_task_agent_state\n"
+                  "  └ Ran 281 tests in 18s\n\n• Working (4m 12s • esc to interrupt)\n\n› Ask Codex to do anything\n")
+        out, said = self.after_the_whole_wait({**self.check_in(), "turn": 1}, screen)
+        self.assertEqual(said, "wait-for: timeout: the 10 s ran out and sd-1-review is still working since 14:02 (turn 1), "
+                               "its last step \u201cRan python3 -m unittest test_task_agent_state\u201d. Nothing ended: "
+                               "wait for it again.")
+        self.assertEqual(out["activity"], {"since": self.AT, "step": "Ran python3 -m unittest test_task_agent_state"})
+        self.assertIn("sd-1-review is still working since 14:02 (turn 1)", out["note"])
+        # Claude Code's steps, and a screen with none: since when alone
+        out, said = self.after_the_whole_wait({**self.check_in(), "turn": 1}, "⏺ Bash(npm test)\n  ⎿  Running…\n\n> ")
+        self.assertIn("its last step \u201cBash(npm test)\u201d", said)
+        out, said = self.after_the_whole_wait({**self.check_in(), "turn": 1}, "")
+        self.assertIn("sd-1-review is still working since 14:02 (turn 1). Nothing ended", said)
 
 
 class AgentOnItsMenu(unittest.TestCase):
