@@ -259,7 +259,9 @@ class ShepherdrDecides(Base):
         self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD)
         self.assertNotIn("auto_merge", self.task)
         self.assertEqual(landing.queued_out(self.store, self.task), "On hold: the fix changes what the login page promises")
-        # the person's own Accept still merges it
+        # the person's own Accept still merges it, from the card that showed its hold (layer 8, changed on purpose)
+        self.assertEqual(landing.merge_hold(self.store, self.task, a, accept=True), landing.HELD)
+        self.task["landing_accepted"] = {"head": a, "base": "main", "held": landing.hold_mark(self.task)}
         self.assertIsNone(landing.merge_hold(self.store, self.task, a, accept=True))
 
     def test_a_new_push_or_a_new_base_asks_again(self):
@@ -445,6 +447,9 @@ class BanRiskSwitch(Base):
         self.assertEqual(landing.merge_hold(self.store, self.task, a), landing.HELD)
         self.assertIn("On hold", landing.refused(self.store, self.task, argparse.Namespace(by_agent=True)))
         self.assertEqual(landing.ban_words(self.store, self.task), "", "nothing landed on its decision")
+        # layer 8 (changed on purpose): the person's own Accept merges it from the card that showed its hold only
+        self.assertEqual(landing.merge_hold(self.store, self.task, a, accept=True), landing.HELD)
+        self.task["landing_accepted"] = {"head": a, "base": "main", "held": landing.hold_mark(self.task)}
         self.assertIsNone(landing.merge_hold(self.store, self.task, a, accept=True), "the person's own Accept merges it")
 
     def test_the_hand_in_record_and_daily_note_list_the_decision(self):
@@ -1493,20 +1498,20 @@ class LandingDecisionStaysAnswerable(Base):
         self.assertEqual(self.task["waits_why"], f"{landing.BASE_MOVED} (main, now release).", "the developer's, said so")
 
     def accept(self, v, commit=None, into=None, merge=(True, "", ""), now=None, card=False, opened=None, head=None,
-               red_main=None, base_hold=None):
+               red_main=None, base_hold=None, on_hold=None):
         """The developer's own Accept on the task's card (merge_gate.cmd_accept from their own shell), its pull request
         read as v; the seams that aren't landing's, the merge's or the checks' quiet. commit, into: the head and the
         branch the card showed (its Accept sends them); merge: GitHub's answer to the merge call; now: the pull request
         as GitHub shows it right before that call (else v); card: sent from the app's card (service/actions.ts);
         opened: called at each open of the task list; head: a vision hold's pair's head (--head); red_main: the commit a
-        red base's Accept offered (--red-main); base_hold: main_breaks.hold as it answers (else nothing holds). -> whether
-        GitHub was asked to merge it."""
+        red base's Accept offered (--red-main); base_hold: main_breaks.hold as it answers (else nothing holds); on_hold:
+        the commit an On hold card showed held (--on-hold). -> whether GitHub was asked to merge it."""
         from shepherdr_task import (cutoff, feedback_page, issue_link, launch, merge_gate, merge_guard, queue_owed,
                                     triage_fix)
         calls = []
 
         gh = github_as(lambda: now or v, calls, merge)
-        args = argparse.Namespace(id="SHEP-1", folder=None, json=False, head=head, base=None, on_hold=None,
+        args = argparse.Namespace(id="SHEP-1", folder=None, json=False, head=head, base=None, on_hold=on_hold,
                                   by_agent=False, commit=commit, into=into, card=card, red_main=red_main)
         quiet = [(issue_link, "merge_hold", None), (queue_owed, "hold", None), (triage_fix, "queue_hold", None),
                  (triage_fix, "merge_hold", None), (vision_hold, "merge_hold", None), (vision_hold, "refused", None),

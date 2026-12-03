@@ -770,7 +770,9 @@ def cmd_accept(args):
         # layer 8: a red base's Accept (--red-main) passes that red base only; every other hold reads as for Herdr's own
         red = bool(getattr(args, "red_main", None))
         if t["merge_by"] == "person" and (head := landing.card(t)["head"]):
-            t["landing_accepted"] = {"head": head, "base": landing.card(t)["into"], **({"only": landing.RED_MAIN} if red else {})}
+            t["landing_accepted"] = {"head": head, "base": landing.card(t)["into"], **({"only": landing.RED_MAIN} if red else {}),
+                                     # layer 8: from the card that showed its On hold (refused/held_moved checked it)
+                                     **({"held": landing.hold_mark(t)} if getattr(args, "on_hold", None) and landing.hold_mark(t) else {})}
         if not wt:
             # Worked in the folder itself: nothing to merge.
             finish(s, t)

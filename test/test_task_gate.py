@@ -231,6 +231,59 @@ class AnAcceptBindsTheCheckedCommit(_Gate):
                 self.assertEqual(calls, [], "no retry of the queue's merge on an Accept that ended")
 
 
+class AHoldBlocksMarkAsDone(_Gate):
+    """A must-keep from other spaces' Assistants (Stable's code, 2026-12-03): a go-live change its Assistant held merged
+    on a Mark as done. The developer's Mark as done passes its Assistant's hold only from a card that showed that hold
+    at the commit it acts on (--on-hold, bound like #923's Accept); any other is refused with the hold's words, an agent
+    never passes it, and an Accept given before the hold never lands a later merge (your Assistant's answer)."""
+    GO_LIVE = "waits for the go-live on Monday"
+
+    def on_hold(self):
+        """Ready under Merge on its own once checks pass, its Assistant's hold (answer --land hold) at its commit."""
+        self.settings({"merge": "checks"})
+        self.round(NONE)
+        a = self.handed_in("checks")
+        self.task["on_hold"] = {"why": self.GO_LIVE, "head": a, "at": 1, "next": landing.ON_HOLD_NEXT}
+        return a
+
+    def not_accepted(self, **k):
+        """The developer's Accept with k: refused with the hold's words, nothing merged, still On hold."""
+        a = self.task["head"]
+        with self.assertRaises(Fail) as e:
+            self.assertFalse(self.accept(self.view(a), **k))
+        self.assertIn(self.GO_LIVE, str(e.exception))
+        self.assertIn("on_hold", self.task)
+        self.assertNotEqual(self.task["state"], "done")
+        self.assertNotIn("landing_accepted", self.task)
+
+    def test_a_mark_as_done_from_a_view_that_didnt_show_the_hold_is_refused(self):
+        a = self.on_hold()
+        self.not_accepted(commit=a, into="main", card=True)   # an older tab, voice, a watch: the record, not the hold
+        self.not_accepted()   # the developer's own shell, naming nothing
+
+    def test_the_card_that_showed_the_hold_merges_it(self):
+        a = self.on_hold()
+        self.assertTrue(self.accept(self.view(a), commit=a, into="main", card=True, on_hold=a[:7]))
+
+    def test_an_agent_never_passes_it(self):
+        from shepherdr_task import vision_hold
+        a = self.on_hold()
+        with mock.patch.object(vision_hold, "by_person", lambda args=None: False):
+            self.not_accepted(commit=a, into="main", card=True, on_hold=a)
+
+    def test_an_accept_given_before_the_hold_never_lands_a_later_merge(self):
+        """Accepted while its checks run (the scheduler's retry merges it later); its Assistant holds it meanwhile: the
+        retry merges nothing, and the card that shows the hold is the one that can still merge it."""
+        self.settings({"merge": "ask"})
+        self.round(NONE)
+        a = self.handed_in("ask")
+        self.assertFalse(self.accept(self.pending(a), commit=a, into="main", card=True), "checks still run")
+        self.task["on_hold"] = {"why": self.GO_LIVE, "head": a, "at": 2, "next": landing.ON_HOLD_NEXT}
+        self.assertEqual(self.scheduler(self.DONE, auto=None), (False, []), "the go-live hold holds its retry")
+        self.assertIn("on_hold", self.task)
+        self.assertTrue(self.accept(self.view(a), commit=a, into="main", card=True, on_hold=a[:7]))
+
+
 class AFixForARedMain(unittest.TestCase):
     """dmalis/shepherdr#934: main red, and the task that fixes it waits for a green main only it can bring. The
     developer's own Accept of the head being merged passes the red-main hold whatever the Merge setting.

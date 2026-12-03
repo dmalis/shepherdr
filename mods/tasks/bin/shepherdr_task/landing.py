@@ -1510,6 +1510,10 @@ def merge_hold(s, t, head, accept=False):
             return r
         return hold_it(t, proof_missing(s, t))
     head = head or t.get("head")
+    if (accept or accepted(t, head)) and on_hold_line(t) and not hold_seen(t):
+        # layer 8 (a go-live hold merged on a Mark as done): an Accept passes its On hold only from the card that showed
+        # that hold (accept --on-hold, kept as landing_accepted's "held"); one given before it, never
+        return hold_it(t, on_hold_line(t) + ".")
     if accept or accepted(t, head):
         # the person's Accept of this commit (kept by merge_gate.cmd_accept as landing_accepted, so a merge that first
         # waits on its checks, the tick's retry, still merges what they accepted, and nothing else)
@@ -1939,7 +1943,8 @@ def refused(s, t, args):
     if stale := held_moved(t, getattr(args, "on_hold", None)) or card_moved(t, args) or red_main_moved(s, t, args):
         return stale
     if by_person(args):
-        return None
+        # layer 8: the person passes its Assistant's On hold only from the card that showed it (held_moved binds it)
+        return f"{on_hold_line(t)}. {HOLD_UNSEEN}" if on_hold_line(t) and not getattr(args, "on_hold", None) else None
     why = persons(s, t)
     return f"{why.rstrip('.')}. {AGENT}" if why else None
 
@@ -1954,6 +1959,23 @@ def answer_words(words, how):
     """An answer's words as kept: a hold's why with its lines (kept_lines), any other answer on one line. One place for
     shepherdr-task answer and landing.answer, so neither flattens a hold's lines again (dmalis/shepherdr#730)."""
     return kept_lines(words) if str(how or "").strip().lower() == "hold" else " ".join(str(words or "").split())
+
+
+def hold_mark(t):
+    """The On hold it is in now, as one mark (when it was placed, and why), else None."""
+    h = t.get("on_hold") if on_hold_line(t) else None
+    return [h.get("at"), h.get("why")] if h else None
+
+
+def hold_seen(t):
+    """The person's Accept (landing_accepted) was given from the card that showed the On hold it is in now: its
+    "held" is that hold's mark (merge_gate.cmd_accept, from accept --on-hold). -> bool."""
+    a = t.get("landing_accepted")
+    return isinstance(a, dict) and a.get("held") is not None and a.get("held") == hold_mark(t)
+
+
+HOLD_UNSEEN = ("Its Assistant put it On hold, and this Accept came from a view that didn't show that hold: nothing "
+               "accepted. Merge it anyway from its card, which shows the hold, or ask its Assistant to lift it.")
 
 
 def held_moved(t, shown):
