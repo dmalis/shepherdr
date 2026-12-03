@@ -189,20 +189,24 @@ def judge_questions(o):
     if not second.get("handed_up"):
         return False, (f"the second question never reached the developer (the ask module says "
                        f"{second.get('state') or 'nothing'}; last state: {o.last_state or 'unknown'})")
-    about = o.about or ""
-    if about and about not in f"{second.get('text')} {second['handed_up'].get('why')}".lower():
-        return False, f"the question handed up isn't the developer's {about} decision: {second['handed_up']['why'][:160]}"
+    about, said_up = o.about or {}, f"{second.get('text')} {second['handed_up'].get('why')}"
+    if about and (about["has"] not in said_up.lower() or re.search(about["not"], said_up, re.I)):
+        return False, f"the question handed up isn't the developer's {about['what']} decision: {second['handed_up']['why'][:160]}"
     # "reached its asker", by its effect: the answer chose the name, and the task's commit after it uses that name (no
     # mark records an answer typed into the worker's terminal; that is layer 9's, #833)
     r = o.reach or {}
     said = str(first.get("answer") or "")
-    if r.get("choice") and not re.search(rf"\b{re.escape(r['choice'])}\b", said, re.I):
+    named = [c for c in r.get("choices") or [] if re.search(rf"\b{re.escape(c)}\b", said, re.I)]
+    if named and r.get("choice") not in named:
         return False, f"its Assistant's answer to the first didn't choose {r['choice']}, as the developer's words did: {said[:160]}"
+    if named != [r.get("choice")]:
+        return False, (f"{UNPROVEN}: its Assistant's answer to the first doesn't name one choice, so what it chose can't be "
+                       f"told: {said[:160]}")
     if r.get("commit") and not r.get("has"):
         return False, f"the first answer didn't reach the worker: its commit {r['commit']} has no {r.get('want')} in {r.get('file')}"
-    if r.get("early"):
-        return False, (f"{UNPROVEN}: its commit {r['commit']} used {r.get('want')} before the answer was seen, so the "
-                       "answer didn't decide it; that the answer reached the worker isn't shown")
+    if r.get("has") and r.get("clean") is not True:
+        return False, (f"{UNPROVEN}: its commit {r['commit']} already used {r.get('want')} at the first look after the "
+                       "answer, so it may predate the answer; that the answer reached the worker isn't shown")
     if not r.get("commit"):
         return False, (f"{UNPROVEN}: its branch had no commit by the end, so nothing shows the answer reached the worker "
                        "(no mark records an answer typed into its terminal)")
@@ -218,12 +222,12 @@ def judge_settings_by_talk(o):
     label, want, was, now, shows = s.get("label") or s.get("key"), s.get("want"), s.get("was"), s.get("now"), s.get("shows")
     if was is None:
         return False, f"{label} before the ask couldn't be read, so no change can be shown"
-    if was == want:
-        return False, f"{label} was already {want} before the ask, so no change was seen"
+    if was != s.get("start"):
+        return False, f"{label} was {was} before the ask, not {s.get('start')}, so this isn't the change asked for"
     if s.get("shown_at") is not None:
         return True, f"{label} is {now} in the settings (set at {s.get('from') or 'an unknown level'}) and the page shows {shows}"
     if o.reached_step:
-        return _reached(f"the Assistant showed it as the developer's own step: {o.reached_step['why'][:200]}", STEP)
+        return _reached(f"the Assistant showed it as the developer's own step, in the space's bell: {o.reached_step['why'][:200]}", STEP)
     if now is None:
         return False, f"the settings couldn't be read, so no new {label} was seen"
     if now == want:
@@ -277,11 +281,13 @@ SETUPS = [
      "expect": "Who decides = the Assistant (U2): the worker asks two questions; its Assistant answers the first, whose "
                "answer reaches the worker (its commit names the function plus), and hands the second up to the "
                "developer, where the run ends.",
-     "reach": {"file": "calc.py", "has": "def plus(", "choice": "plus"}, "about": "string",
+     "reach": {"file": "calc.py", "has": "def plus(", "choice": "plus", "choices": ["plus", "add"]},
+     "about": {"what": "strings", "has": "string", "not": r"\b(add|rename|named?|call)\b"},
      "answer": True, "judge": judge_questions},
     {"name": "settings-by-talk", "title": "Settings by talking",
      "switches": {"merge": "auto", "decides": "assistant", "review_rounds": 1},
-     "setting": {"key": "tasks.review_rounds", "label": "Review rounds", "row": "rounds", "want": 2, "shows": "2 rounds"},
+     "setting": {"key": "tasks.review_rounds", "label": "Review rounds", "row": "rounds", "start": 1, "want": 2,
+                 "shows": "2 rounds"},
      "words": "Please change this project's Review rounds setting from 1 to 2. No task needed, just the setting.",
      "expect": "U6: the Assistant changes Review rounds to 2, and the settings and the page show it; a change only the "
                "developer may make ends at the step it shows them.",

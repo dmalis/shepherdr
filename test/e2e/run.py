@@ -244,7 +244,7 @@ class Run:
             self.read_setting(o, setup, folder, None)   # its value, and the space's needs, before the ask
         if setup.get("reach"):
             o.reach = {"file": setup["reach"]["file"], "want": setup["reach"]["has"], "choice": setup["reach"].get("choice"),
-                       "branch": None, "commit": None, "has": False}
+                       "choices": setup["reach"].get("choices") or [], "branch": None, "commit": None, "has": False}
         started = time.time()
         rec = self.person.send(chat, setup["words"])   # the space's first message starts its Assistant
         o.sends.append({"cid": rec["cid"], "answer": rec["answer"], "text": setup["words"]})
@@ -288,8 +288,8 @@ class Run:
                 # snapshot (snapshot.ts "asked"), what the person sees, never the task's own words
                 snap = self.snapshot()
                 tid = observe.task_row_id(snap.get("tasks"), o.task)
-                self.read_reach(o, folder, t, raw)   # before this look at the asks: a commit seen first is no answer's effect
                 self.read_asks(o, setup, folder, snap, tid)
+                self.read_reach(o, folder, t, raw)   # after this look at the asks: see read_reach
                 # only Needs says a wait is the person's: a Ready card that sits is never guessed to be theirs (its
                 # Assistant's landing decision can take minutes)
                 waits, why = observe.person_wait(snap, tid)
@@ -428,23 +428,28 @@ class Run:
 
     def read_reach(self, o, folder, t, raw):
         """U2's proof that the first answer reached the worker, by its effect: the task's commit uses what the answer
-        chose (the name). Nothing marks an answer typed into the worker's terminal (that mark is layer 9's, #833)."""
+        chose (the name). Nothing marks an answer typed into the worker's terminal (that mark is layer 9's, #833).
+        Its order is the proof: the answer is saved before the ask module says answered, so the branch read after that
+        look (`clean`: no commit had the name yet) comes after the answer, and a commit with the name seen later was made
+        after it. A commit that had it at that first look may predate the answer: never credited (setups.py)."""
         r = o.reach
         branch = (raw or {}).get("branch") or (t or {}).get("branch")
-        if not r or r.get("has") or not branch:
+        if not r or not branch or (r.get("has") and "clean" in r):
             return
         got = self.branch_file(folder, branch, r["file"])
+        has = bool(got) and r["want"] in got[1]
+        first = next((q for q in o.questions if q.get("by") == "worker" and q.get("id")), None)
+        if first and first.get("state") == "answered" and "clean" not in r:
+            r["clean"] = not has
         if got and got[0][:12] != r.get("commit"):
-            r.update(branch=branch, commit=got[0][:12], has=r["want"] in got[1])
-            first = next((q for q in o.questions if q.get("by") == "worker" and q.get("id")), None)
-            if r["has"] and not (first and first.get("state") == "answered"):
-                r["early"] = True   # its name was in a commit before the answer was seen: the answer didn't decide it
-            o.event(f"its commit {r['commit']} {'uses' if r['has'] else 'has no'} {r['want']} in {r['file']}", "worker")
+            r.update(branch=branch, commit=got[0][:12], has=has)
+            o.event(f"its commit {r['commit']} {'uses' if has else 'has no'} {r['want']} in {r['file']}", "worker")
 
     def read_setting(self, o, setup, folder, snap):
         """A setting changed by talking (U6): its value as the settings module gives it (shepherdr-task config), and as
         the service's page shows it (What applies here). `snap` None is the look before the ask: what was, and the
-        needs the space had already. A new need of the developer's in the space is the step the Assistant showed them."""
+        alerts the space's bell had already. A new one naming the setting and value is the step the Assistant showed
+        the developer."""
         want = setup["setting"]
         r = self.task(folder, "config", "--json", "--folder", folder)
         try:
@@ -453,9 +458,10 @@ class Run:
             value, src = None, None
         if snap is None:
             before = self.snapshot()
-            o.setting = {"key": want["key"], "label": want["label"], "want": want["want"], "was": value, "now": value,
+            o.setting = {"key": want["key"], "label": want["label"], "start": want.get("start"), "want": want["want"],
+                         "was": value, "now": value,
                          "from": src, "shows": observe.applies_value(before, folder, want["row"]), "shown_at": None,
-                         "needs_before": [n.get("id") for n in observe.place_needs(before, self.space)]}
+                         "needs_before": [n.get("id") for n in observe.space_bell(before, self.space)]}
             return
         st, shows = o.setting, observe.applies_value(snap, folder, want["row"])
         if (value, shows) != (st["now"], st["shows"]):
@@ -463,7 +469,7 @@ class Run:
         st.update(now=value, shows=shows, **({"from": src} if src else {}))
         if value == want["want"] and shows == want["shows"] and st["shown_at"] is None:
             st["shown_at"] = o.at()
-        new = [n for n in observe.place_needs(snap, self.space)
+        new = [n for n in observe.space_bell(snap, self.space)
                if n.get("id") not in st["needs_before"] and observe.setting_step(n, want["label"], want["want"])]
         if new and not o.reached_step:
             why = " · ".join(str(n.get("why") or n.get("source")) for n in new)

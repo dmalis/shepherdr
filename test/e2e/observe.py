@@ -18,7 +18,7 @@ class Observed:
     def __init__(self, setup):
         self.setup = setup["name"]
         self.phrase = setup.get("phrase") or ""
-        self.about = setup.get("about") or ""   # U2: what the developer's own question is about (its hand-up must be it)
+        self.about = setup.get("about") or {}   # U2: what the developer's own question is about (its hand-up must be it)
         self.t0 = time.time()
         self.events = []            # [{at, what, who}]: the timeline
         self.waits = []             # [{from, to, on, why, kind}]: each wait, who it waited on, and card|screen|inferred
@@ -255,9 +255,9 @@ def handed_up(snapshot, task_id, ask_id):
 # ---- a setting changed by talking (U6) --------------------------------------------------------------------------
 
 def setting_step(need, label, value):
-    """Whether a need of the developer's is the step of a project setting's change to `value`: an alert the space's
-    Assistant raised for them (`shepherdr-task alert`, no task: a task's own settings request is its task's, never the
-    project's), whose words name the setting (each word of its label: "Review rounds" or "review round") and the value.
+    """Whether an alert in the space's bell is the step of a project setting's change to `value`: one the space's
+    Assistant raised for the developer (`shepherdr-task alert`, no task: a task's own settings request is its task's, never
+    the project's), whose words name the setting (each word of its label: "Review rounds" or "review round") and the value.
     Needs' own needs (a stopped Assistant, a prompt, a stall) are never it."""
     if not isinstance(need, dict) or need.get("source") != "alert" or need.get("task"):
         return False
@@ -265,10 +265,10 @@ def setting_step(need, label, value):
     return all(w.rstrip("s") in said for w in str(label).lower().split()) and bool(re.search(rf"\b{re.escape(str(value))}\b", said))
 
 
-def place_needs(snapshot, space):
-    """The needs of space `space` that are the developer's (snapshot.ts "asked": Needs' needsYou for the space), [{id,
-    source, why}]."""
-    got = ((((snapshot or {}).get("asked") or {}).get("place") or {}).get(space)) if space else None
+def space_bell(snapshot, space):
+    """Space `space`'s own alerts as its bell shows them (snapshot.ts "asked": the service's alert projection, no task's,
+    still standing), [{id, source, why}]. An Assistant's alert about no task stays in the bell, never under Needs you."""
+    got = ((((snapshot or {}).get("asked") or {}).get("bell") or {}).get(space)) if space else None
     return [n for n in got if isinstance(n, dict)] if isinstance(got, list) else []
 
 

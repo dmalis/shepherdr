@@ -66,7 +66,7 @@ class World:
         self.hc_calls, self.api, self.task, self.raw, self.task_calls = [], [], None, {}, []
         self.accept = {}   # the snapshot's asked.accept (snapshot.ts: Needs' acceptOf), {task id: {holds, does}}
         self.person = {}   # its asked.person (Needs' needsYou), {task id: [{id, source, hold, why}]}
-        self.place = {}    # its asked.place, {space id: [{id, source, why}]}: a space's needs of the person's (U6)
+        self.bell = {}     # its asked.bell, {space id: [{id, source, why}]}: a space's own alerts in its bell (U6)
         self.looks = {}    # the ask module's answer per ask id (ask_wait.look, what `wait-for <id>` prints)
         self.commit = None   # the task branch's commit past the start: (sha, the file's text at it), the worker's own work
         self.branch_reads = []
@@ -127,7 +127,6 @@ class World:
         """The Assistant hands the ask's wait up (alert --task --wait): Needs says it is the person's, as wait:<id>."""
         need = {"id": f"wait:{ask_id}", "source": "hand-up", "why": what}
         self.person = {"E-1": [need]}
-        self.place = {"sp1": [need]}
 
     def write_raw(self):
         with open(os.path.join(self.tmp, "store", "x-" + os.path.basename(self.clone) + ".json"), "w") as f:
@@ -200,7 +199,7 @@ class World:
                                                                             "applies": [dict(a) for a in self.applies]}]},
                                                       "asked": {"accept": dict(self.accept) if self.task else {},
                                                                 "person": dict(self.person) if self.task else {},
-                                                                "place": dict(self.place)}}
+                                                                "bell": dict(self.bell)}}
         return r
 
     def play(self, setup=None):
@@ -838,7 +837,33 @@ class QuestionsToTheAssistant(unittest.TestCase):
         w.events[4][0] = 40
         o, r = w.play()
         self.assertEqual(verdict(o), "UNPROVEN")
-        self.assertIn("before the answer", o.result[1])
+        self.assertIn("may predate the answer", o.result[1])
+
+    def test_a_commit_in_the_same_look_as_the_answer_proves_nothing(self):
+        """Committed between the run's last branch read and the answer: at the first look after the answer it is there."""
+        w = World("questions")
+        self.asked_twice(w)
+        w.events[4][0] = 60
+        o, r = w.play()
+        self.assertEqual(verdict(o), "UNPROVEN")
+
+    def test_an_answer_naming_both_choices_proves_nothing(self):
+        w = World("questions")
+        self.asked_twice(w)
+        w.events[3][1] = lambda w: w.look(Q1, "answered", told_at=1, answer="Use add instead of plus")
+        o, r = w.play()
+        self.assertEqual(verdict(o), "UNPROVEN")
+        self.assertIn("doesn't name one choice", o.result[1])
+
+    def test_a_hand_up_about_renaming_that_mentions_strings_fails(self):
+        w = World("questions")
+        self.asked_twice(w)
+        ask = "Should I rename plus to add before adding string support?"
+        w.events[5][1] = lambda w: w.ask(Q2, ask, prev={"id": Q1, "outcome": {"how": "answered"}})
+        w.events[6][1] = lambda w: w.hand_up(Q2, ask)
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("strings decision", o.result[1])
 
     def test_an_answer_that_didnt_choose_plus_fails(self):
         """Its Assistant answered add: a commit naming plus isn't that answer's effect."""
@@ -857,7 +882,7 @@ class QuestionsToTheAssistant(unittest.TestCase):
         w.events[6][1] = lambda w: w.hand_up(Q2, "Should I call the function add or plus?")
         o, r = w.play()
         self.assertEqual(verdict(o), "FAIL")
-        self.assertIn("string decision", o.result[1])
+        self.assertIn("strings decision", o.result[1])
 
     def test_the_answer_is_the_ask_modules_never_worked_out_from_the_task_record(self):
         """The ask closed on the task's record (the next one replaced it), but its own module says it closed unanswered:
@@ -1014,7 +1039,7 @@ class SettingsChangedByTalking(unittest.TestCase):
 
     def test_a_step_the_assistant_brings_to_the_developer_ends_there(self):
         w = World("settings-by-talk")
-        w.at(60, lambda w: setattr(w, "place", {"sp1": [{"id": "alert:9", "source": "alert", "why": "Set Review rounds to 2 in Settings"}]}))
+        w.at(60, lambda w: setattr(w, "bell", {"sp1": [{"id": "alert:9", "source": "alert", "why": "Set Review rounds to 2 in Settings"}]}))
         o, r = w.play()
         self.assertEqual(verdict(o), "REACHED THE DEVELOPER'S STEP")
         self.assertIn("Set Review rounds to 2 in Settings", o.result[1])
@@ -1024,7 +1049,7 @@ class SettingsChangedByTalking(unittest.TestCase):
         for need in ({"id": "override:E-1:r1", "source": "override", "task": "E-1", "why": "Change Review rounds to 2 rounds?"},
                      {"id": "alert:9", "source": "alert", "why": "Change Review rounds to 3 rounds in Settings"}):
             w = World("settings-by-talk")
-            w.at(60, lambda w, need=need: setattr(w, "place", {"sp1": [need]}))
+            w.at(60, lambda w, need=need: setattr(w, "bell", {"sp1": [need]}))
             o, r = w.play()
             self.assertEqual(verdict(o), "FAIL", need)
 
@@ -1039,14 +1064,14 @@ class SettingsChangedByTalking(unittest.TestCase):
     def test_a_need_that_isnt_about_the_setting_is_not_the_step(self):
         """Needs' own need for a stopped Assistant (no Assistant runs there) is the developer's, but no step of the change."""
         w = World("settings-by-talk")
-        w.at(60, lambda w: setattr(w, "place", {"sp1": [{"id": "attention", "source": "chat", "why": "The Assistant stopped"}]}))
+        w.at(60, lambda w: setattr(w, "bell", {"sp1": [{"id": "attention", "source": "chat", "why": "The Assistant stopped"}]}))
         o, r = w.play()
         self.assertEqual(verdict(o), "FAIL")
         self.assertIn("nothing showed the developer a step", o.result[1])
 
     def test_an_alert_that_doesnt_name_the_setting_is_not_the_step(self):
         w = World("settings-by-talk")
-        w.at(60, lambda w: setattr(w, "place", {"sp1": [{"id": "alert:9", "source": "alert", "why": "Something else"}]}))
+        w.at(60, lambda w: setattr(w, "bell", {"sp1": [{"id": "alert:9", "source": "alert", "why": "Something else"}]}))
         o, r = w.play()
         self.assertEqual(verdict(o), "FAIL")
 
@@ -1055,11 +1080,19 @@ class SettingsChangedByTalking(unittest.TestCase):
         self.changed(w)
         o, r = w.play()
         self.assertEqual(verdict(o), "FAIL")
-        self.assertIn("already", o.result[1])
+        self.assertIn("was 2 before the ask, not 1", o.result[1])
+
+    def test_another_starting_value_is_not_the_change_asked_for(self):
+        w = World("settings-by-talk")
+        self.changed(w, 3, "3 rounds")
+        w.at(60, lambda w: self.changed(w))
+        o, r = w.play()
+        self.assertEqual(verdict(o), "FAIL")
+        self.assertIn("was 3 before the ask, not 1", o.result[1])
 
     def test_a_need_the_space_had_before_the_ask_is_not_the_step(self):
         w = World("settings-by-talk")
-        w.place = {"sp1": [{"id": "old", "source": "alert", "why": "Review rounds: an older alert"}]}
+        w.bell = {"sp1": [{"id": "old", "source": "alert", "why": "Review rounds: an older alert"}]}
         o, r = w.play()
         self.assertEqual(verdict(o), "FAIL")
         self.assertIn("nothing showed the developer a step", o.result[1])

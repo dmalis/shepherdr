@@ -239,20 +239,24 @@ an agent's screen or answers a card (see "No prompt is ever answered"). The term
   or add: plus), must be answered, and never handed up; the second, their own product decision, must be handed up and
   not answered or settled by anyone (the run never answers it). "Answered once" is the ask module's answered state, and a
   question asked again fails it; so does one asked and replaced between two looks, whose words the run never read.
-  "Reaches its asker" is read from its effect: the answer's words choose plus, and the task branch's commit past the
-  start, first seen after the answer, uses it (`def plus(` in calc.py), read from the clone's git. An answer that chose
-  otherwise, or a commit without it, fails. A commit that had it before the answer was seen, or no commit by the end,
-  gets the verdict **UNPROVEN**: never green, and never the reached verdict the gate counts. No mark records an answer
-  typed into the worker's terminal (layer 9's, #833). The question handed up must be the developer's own, about strings. The Assistant asking the
+  "Reaches its asker" is read from its effect, as far as an effect can show it: the answer's words name plus and not
+  add, and a commit on the task branch with `def plus(` in calc.py (read from the clone's git) is seen only after a
+  branch read that came after the ask module said answered, and found no such commit. The answer is saved before that
+  state shows, so such a commit was made after the answer. An answer naming add, or a commit without plus, fails. An
+  answer naming both or neither, a commit that already had plus at the first read after the answer, or no commit by the
+  end gets the verdict **UNPROVEN**: never green, and never the reached verdict the gate counts. This shows the worker
+  acted after the answer and as it said, not that it read the answer: no mark records an answer typed into the
+  worker's terminal (layer 9's, #833). The question handed up must be the developer's strings decision, with no word of
+  naming in it (add, rename, name, call). The Assistant asking the
   developer on its own question card is a prompt like any other: the run stops on it.
 - **Settings by talking** (settings-by-talk, U6): the developer asks to set this project's Review rounds from 1 to 2. The
   value is read from the settings module (`shepherdr-task config --json`, with the level that set it) and from what the
   page shows (the service's `config.repos` row "Review rounds" for the clone, `web/shared/applies.ts`). It passes when both
-  show 2, from 1 before the ask (a value already there proves nothing). A need of the developer's that the space didn't
-  have before the ask (`snapshot.ts`'s `asked.place`: Needs for the space), an alert of the space's own (no task: a
-  task's settings request is its task's) naming Review rounds and 2, is the step the Assistant showed them, and the
-  setup ends there; Needs' own needs (a stopped Assistant, a prompt) never are. A starting value that couldn't be read
-  proves no change. Words in the chat alone are neither: with
+  show 2, from 1 read before the ask (any other or unread starting value proves no change). An Assistant's alert about no
+  task stays in the space's bell, never under Needs you (service/push.ts), so the developer's step is read there:
+  `snapshot.ts`'s `asked.bell`, the service's alerts of the space with no task, still standing. A new one that names
+  Review rounds and 2 is the step the Assistant showed them, and the setup ends there; a task's own settings request,
+  another value or Needs' own needs (a stopped Assistant) never are. Words in the chat alone are neither: with
   no task and nothing changing for 3 minutes, the setup ends and fails.
 - **A person action** is the "Is it running?" nudge (there is no Accept to take). mvp fails on any of them. There is no answer to a
   card or prompt (a run stops on one instead).

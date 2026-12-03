@@ -7,8 +7,9 @@
 //   person: {<task id>: [{id, source, hold, task, why}]} for each task with a need that is the person's (Needs' needsYou):
 //           whose a wait is, and why, is the Needs module's answer. Its id names the need: a handed-up question is
 //           wait:<its wait's id>, which for a worker's typed ask is the ask's own id (U2)
-//   place:  {<space id>: [{id, source, hold, task, why}]} the same for each space, its tasks' needs (with their task) and
-//           its own (U6: a step the Assistant brings to the developer with no task)
+//   bell:   {<space id>: [{id, source: "alert", why}]} the space's own alerts as the service shows them in the bell
+//           (service/push.ts: an Assistant's alert about no task stays there, never under Needs you), still standing:
+//           U6's step the Assistant brings to the developer for a project setting
 //   accept: {<task id>: {holds, does}} for each task whose Ready card waits on the developer's Accept (Needs' acceptOf):
 //           the holds that are theirs, and what the Accept does (merge, close or done: ready-words.ts)
 import { readFileSync } from "node:fs";
@@ -21,17 +22,17 @@ const mineOf = (needs: ReturnType<typeof needsYou>): Mine[] =>
 export function asked(snapshot: any, now = Date.now()) {
   const accept: Record<string, { holds: string[]; does: string }> = {};
   const person: Record<string, Mine[]> = {};
-  const place: Record<string, Mine[]> = {};
+  const bell: Record<string, { id: string; source: "alert"; why: string }[]> = {};
   for (const t of snapshot?.tasks ?? []) {
     const a = acceptOf(snapshot, t.id, now), mine = needsYou(snapshot, { task: t.id }, now);
     if (a) accept[t.id] = { holds: a.needs.map((n) => n.hold ?? n.source), does: a.does };
     if (mine.length) person[t.id] = mineOf(mine);
   }
-  for (const p of snapshot?.places ?? []) {
-    const mine = needsYou(snapshot, { place: p.id }, now);
-    if (mine.length) place[p.id] = mineOf(mine);
+  for (const a of snapshot?.alerts ?? []) {
+    if (!a?.place || a.task || a.ended || a.waits?.length) continue;
+    (bell[a.place] ??= []).push({ id: `alert:${a.id}`, source: "alert", why: [a.what ?? a.title, a.body].filter(Boolean).join(" · ") });
   }
-  return { person, accept, place };
+  return { person, accept, bell };
 }
 
 if (import.meta.main) {

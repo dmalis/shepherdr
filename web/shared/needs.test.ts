@@ -470,21 +470,24 @@ describe("the person's Accept a task waits on (acceptOf, dmalis/shepherdr#861): 
 
   test("the end-to-end runner's projection (test/e2e/snapshot.ts asked) carries these answers, never its own", () => {
     const held = snapOf({ tasks: [onBranch({ waitsWhy: "Waits for its Assistant's landing decision: Merge is Your Assistant decides, and no decision of its speaks for this commit and its base." })] })
-    expect(asked(held, NOW)).toEqual({ person: {}, accept: {}, place: {} })
+    expect(asked(held, NOW)).toEqual({ person: {}, accept: {}, bell: {} })
     const mine = asked(snapOf({ tasks: [onBranch({ waitsWhy: 'Waits for you to merge it: tasks here merge only when you say so.' })] }), NOW)
     const merge = { id: `hold:merge-accept:A:${T0}`, source: 'hold', hold: 'merge-accept', task: 'A', why: 'Waits for you to merge it: tasks here merge only when you say so.' }
-    expect(mine).toEqual({ person: { A: [merge] }, accept: { A: { holds: ['merge-accept'], does: 'merge' } }, place: { shop: [merge] } })
+    expect(mine).toEqual({ person: { A: [merge] }, accept: { A: { holds: ['merge-accept'], does: 'merge' } }, bell: {} })
   })
 
-  test("the runner's projection names a handed-up question by its wait, the worker's own ask (U2), and a space's needs (U6)", () => {
+  test("the runner's projection names a handed-up question by its wait, the worker's own ask (U2), and a space's bell (U6)", () => {
     // a worker's typed ask its Assistant handed up: one need of the person's, wait:<the ask's id>
     // the Assistant runs and handles the wait first (its inferred need), as in a run
     const of = (up: Record<string, unknown>) => asked(snapOf({ tasks: [task('A', { status: 'need', wait: wait('a1b2', { up: { at: T0, what: 'Accept strings?', lead: 'a1b2', ...up } }) })], needs: [inferred('A')] }), NOW)
     const up = of({})
     expect(up.person).toEqual({ A: [{ id: 'wait:a1b2', source: 'hand-up', task: 'A', why: 'Accept strings?' }] })
-    expect(up.place).toEqual({ shop: up.person.A })
     // taken back (the answer came): the Assistant's again, the person's no more
-    expect(of({ settled: T0 + 5 })).toEqual({ person: {}, accept: {}, place: {} })
+    expect(of({ settled: T0 + 5 })).toEqual({ person: {}, accept: {}, bell: {} })
+    // the space's own alert stands in its bell: one about a task, one that ended, or a hand-up's (its waits) is not it
+    const alert = (id: string, o: Record<string, unknown> = {}) => ({ id, at: T0, title: 'Assistant: Set Review rounds to 2', what: 'Set Review rounds to 2', body: 'In Settings', place: 'shop', notify: false, ...o })
+    const bell = asked(snapOf({ tasks: [task('A')], alerts: [alert('a1'), alert('a2', { task: 'A' }), alert('a3', { ended: true }), alert('a4', { waits: ['w'] })] } as Partial<Snapshot>), NOW).bell
+    expect(bell).toEqual({ shop: [{ id: 'alert:a1', source: 'alert', why: 'Set Review rounds to 2 · In Settings' }] })
   })
 
   test('On hold, a red base and a Ready card nothing holds for the developer are no Accept', () => {
