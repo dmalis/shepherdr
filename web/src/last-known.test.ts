@@ -443,3 +443,76 @@ test('an update says so as the link goes, and Shepherdr is back once it gives it
   b.say({ type: 'snapshot', snapshot: snap() })
   expect(said().length).toBe(2)
 })
+
+/* ---------- layer 12: resume from the page's revision (docs/specs/layers/12-the-page.md) ---------- */
+
+test('layer 12: a link back after a drop names its revision, and the steps since make it live again with the new data', async () => {
+  const { Feed, feedText } = await import('@shared/patch.ts')
+  const f = new Feed({ epoch: 'e1' })
+  f.publish(snap())
+  k.connect()
+  const a = last()
+  a.open()
+  a.onmessage?.({ data: feedText(f.subscribe(null)!) })
+  expect(k.getState().ui.offline).toBe(null)
+  const had = f.rev!
+  const b = loseIt(a)
+  expect(new URL(String(b.url)).searchParams.get('rev')).toBe(had)
+  const since = k.getState().ui.offline
+  expect(since).not.toBe(null)
+  const fresh = { ...snap(), host: 'new-host' }
+  f.publish(fresh)
+  b.open()
+  expect(k.getState().ui.offline).toBe(since)
+  const seen: [Snapshot | null, number | null][] = []
+  const off = k.subscribe(() => seen.push([k.getState().snap, k.getState().ui.offline]))
+  b.onmessage?.({ data: feedText(f.subscribe(had)!) })
+  off()
+  expect(seen).toEqual([[fresh, null]])
+  expect(b.sent.some((m) => m.type === 'resync')).toBe(false)
+  expect(said()).toEqual([LINK_LOST, LINK_BACK])
+})
+
+test('layer 12: a link back whose revision is current hears "nothing changed" and is live again', async () => {
+  const { Feed, feedText } = await import('@shared/patch.ts')
+  const f = new Feed({ epoch: 'e1' })
+  f.publish(snap())
+  k.connect()
+  const a = last()
+  a.open()
+  a.onmessage?.({ data: feedText(f.subscribe(null)!) })
+  const b = loseIt(a)
+  b.open()
+  b.onmessage?.({ data: feedText(f.subscribe(f.rev)!) })
+  expect(k.getState().ui.offline).toBe(null)
+  expect(k.getState().snap).toEqual(snap())
+})
+
+test('layer 12: a step that builds on another revision (a lost one) is not applied: what shows stays, and it asks again', async () => {
+  const { Feed, feedText } = await import('@shared/patch.ts')
+  const f = new Feed({ epoch: 'e1' })
+  f.publish(snap())
+  k.connect()
+  const a = last()
+  a.open()
+  a.onmessage?.({ data: feedText(f.subscribe(null)!) })
+  const r0 = f.rev!
+  f.publish({ ...snap(), host: 'one' })
+  const r1 = f.rev!
+  f.publish({ ...snap(), host: 'two' })
+  // step 1 was lost: step 2 alone
+  const only2 = f.subscribe(r1)!
+  a.onmessage?.({ data: feedText(only2) })
+  expect(a.sent.at(-1)).toEqual({ type: 'resync' })
+  expect(k.getState().snap).toEqual(snap())
+  // asked again, the whole snapshot builds it
+  a.onmessage?.({ data: feedText(f.subscribe(null)!) })
+  expect(k.getState().snap!.host).toBe('two')
+  expect(r0).not.toBe(r1)
+})
+
+test('layer 12, switched off: a snapshot with no revision, and the next link names none', () => {
+  const a = live()
+  const b = loseIt(a)
+  expect(new URL(String(b.url)).searchParams.get('rev')).toBe(null)
+})
