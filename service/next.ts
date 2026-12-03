@@ -31,7 +31,7 @@ import { layersFor, repoOwnAt, repoOwnSpace, spaceApplies, spacesOn, spreadChang
 import { repoApplies, type Layers } from "../web/shared/applies.ts";
 import * as SC from "../core/settings.js";
 import { sourcesOf, type Read as EffectiveRead } from "./effective.ts";  // layer 3c, behind rebuild.effective_settings
-import { PRESET_DEFAULT, presetLayer, presetOf, presetValues } from "../web/shared/settings-schema.ts";  // layer 17a
+import { PRESET_DEFAULT, PRESET_GATES, presetLayer, presetOf, presetValues } from "../web/shared/settings-schema.ts";  // layer 17a
 const PRESET_KEY = "preset";
 
 /** core rebuild layer 12's switch (docs/specs/layers/12-the-page.md): the page plugin web/plugins/conversations and the
@@ -151,7 +151,7 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
   // with_presets): its values go on first, and byPreset says which rows it filled, for their source line
   const preset = presetOf(layer);
   if (preset) {
-    const filled = levelOf(presetLayer(preset), base, fieldwise);
+    const filled = levelOf(presetLayer(preset, false), base, fieldwise);   // its gates: withGates, below every level
     base = { ...filled.lv, byPreset: { ...base.byPreset, ...Object.fromEntries(filled.own.map((id) => [id, preset])) } };
   }
   const own: string[] = [];
@@ -246,6 +246,19 @@ function levelOf(layer: any, base: LevelConfig, fieldwise = false): { lv: LevelC
   };
 }
 
+/** layer 17a, review round 1: the approval gates of the most specific preset (`preset`) fill each gate no level in
+ *  `explicit` sets, below every explicit value (effective_settings.with_presets) */
+function withGates(lv: LevelConfig, preset: string | null, explicit: any[]): LevelConfig {
+  if (!preset) return lv;
+  const set = (k: string) => explicit.some((l) => l?.tasks?.[k.slice(6)] !== undefined && l?.tasks?.[k.slice(6)] !== null);
+  const open = PRESET_GATES.filter((k) => !set(k) && k in presetValues(preset));
+  if (!open.length) return lv;
+  const t = Object.fromEntries(open.map((k) => [k.slice(6), presetValues(preset)[k]]));
+  const { lv: out, own } = levelOf({ tasks: t }, lv);
+  for (const f of ["mergeSet", "banRiskSet", "visionChangesSet", "mainBreaksSet"] as const) if (!(lv as any)[f]) delete (out as any)[f];
+  return { ...out, byPreset: { ...lv.byPreset, ...Object.fromEntries(own.map((id) => [id, preset])) } };
+}
+
 /** SHEP-335: a repo (or plain folder) tasks work in, on its machine: its key in settings.json "repos" (core/host.js
  *  repoKey), the spaces sitting on it and how many tasks work there. */
 export type RepoInfo = { key: string; folder: string; machine: string | null; name: string; spaces: string[]; tasks: number; plain?: boolean };
@@ -293,7 +306,9 @@ export function reposOf(spaces: { id: string; folder?: string; machine?: string 
  *  own: only what the repo itself sets (its Reset). */
 export function repoLevel(l: Layers, all: LevelConfig): LevelConfig & { own: string[]; older?: string[] } {
   const older = levelOf(only(l.legacy, (k) => REPO_SECTIONS.includes(k)), all, true);
-  const { lv, own } = levelOf(l.project, older.lv, true);
+  const mine = levelOf(l.project, older.lv, true);
+  const own = mine.own;
+  const lv = withGates(mine.lv, presetOf(l.project), [l.everywhere, l.legacy, l.project]);
   // what the older layer sets: an editor row the repo doesn't set itself says so instead of Same as Everything, and a
   // Reset there goes back to it, not to Everything's
   return { ...lv, own, ...(older.own.length ? { older: older.own } : {}) };
@@ -313,7 +328,7 @@ export function guardTaken(on: boolean, machines: { name: string; guard?: { want
 export function configOf(input: { defaults: Defaults; spaces: string[]; secrets: { name: string; space: string | null }[]; plans: Config["plans"]; addMachine?: string; desktops?: string[]; repos?: RepoInfo[]; effective?: EffectiveRead; guards?: Parameters<typeof guardTaken>[1] }): Config {
   const f = file();
   const start: LevelConfig = { agents: input.defaults, review: false, reviewBoth: false, merge: "checks", proof: false, rounds: 0, mustFix: "major" };   // #603: Prototype's, Shepherdr's defaults
-  const all = levelOf(f.everywhere, start).lv;
+  const all = withGates(levelOf(f.everywhere, start).lv, presetOf(f.everywhere), [f.everywhere]);
   const spaces: Config["spaces"] = {};
   // a space keeps only what is about itself (its Assistant: Chats); its tasks' settings are its repo's
   for (const id of input.spaces) {
@@ -529,19 +544,28 @@ export function setConfig(place: string, key: string, value: unknown, scope?: { 
     // ({undo}) puts back what Apply cleared; null: Reset, back to the level below's
     const v = value as { id?: unknown; apply?: unknown; undo?: unknown } | null;
     if (v !== null && (typeof v !== "object" || Array.isArray(v))) throw new Error("Not one of its choices.");
+    // review round 1: an older file whose spaces on this repo keep different task settings is written space by space
+    // (spreadChange): a preset's Apply there couldn't be undone as one, so it waits for the repo's own settings
+    if (split) throw new Error("The spaces on this repo keep different task settings, so a preset can't be applied to it as one. Set one of its task settings here first.");
     if (v?.undo && typeof v.undo === "object") {
-      // only the keys a preset names, and the preset itself: an Undo can put back nothing else
-      const was = v.undo as Record<string, unknown>;
-      const may = new Set(["preset", ...Object.keys(presetValues(presetOf(layer))).map((k) => k.slice(6))]);
+      // only the keys a preset names, and the preset itself: an Undo can put back nothing else; and only while the
+      // scope is still as Apply left it (its preset, each cleared key unset), so it never overwrites a newer change
+      const { applied, ...was } = v.undo as Record<string, unknown>;
+      const may = new Set(["preset", ...Object.keys(presetValues(presetOf(layer))).filter((k) => !PRESET_GATES.includes(k)).map((k) => k.slice(6))]);
       if (Object.keys(was).some((f) => !may.has(f))) throw new Error("Not one of its choices.");
+      const t = layer.tasks ?? {};
+      if (presetOf(layer) !== applied || Object.keys(was).some((f) => f !== "preset" && t[f] !== undefined && t[f] !== null)) {
+        throw new Error("These settings changed after the preset was applied, so nothing was put back.");
+      }
       for (const f of Object.keys(was)) task(f, was[f] ?? null);
     } else if (v === null) task("preset", null);
     else {
       const id = typeof v.id === "string" && presetOf({ tasks: { preset: v.id } });
       if (!id) throw new Error("Not one of its choices.");
       const t = layer.tasks ?? {};
-      const undo: Record<string, unknown> = { preset: t.preset ?? null };
-      for (const k of Object.keys(presetValues(id))) {
+      const undo: Record<string, unknown> = { applied: id, preset: t.preset ?? null };
+      // an approval gate set here stays: any explicit value wins over a preset (review round 1)
+      for (const k of Object.keys(presetValues(id)).filter((k) => !PRESET_GATES.includes(k))) {
         const f = k.slice(6);
         if (t[f] !== undefined) { undo[f] = t[f]; task(f, null); }
       }

@@ -25,8 +25,11 @@ export function layersFor(f: any, machine: string | null, own: any): Layers {
   const machines = obj(f?.machines);
   const everywhere = obj(f?.everywhere), project = obj(own);
   // layer 17a: each scope's preset as a layer of its values (What applies here reads it just below that scope's own)
-  const pre = (layer: any) => { const p = presetOf(layer); return p ? [p, presetLayer(p)] as [any, any] : undefined };
-  const presets = { ...(pre(everywhere) ? { everywhere: pre(everywhere) } : {}), ...(pre(project) ? { project: pre(project) } : {}) };
+  // each scope's without its approval gates; the gates of the most specific one below every explicit value
+  const pre = (layer: any) => { const p = presetOf(layer); return p ? [p, presetLayer(p, false)] as [any, any] : undefined };
+  const gate = presetOf(project) ?? presetOf(everywhere);
+  const presets = { ...(pre(everywhere) ? { everywhere: pre(everywhere) } : {}), ...(pre(project) ? { project: pre(project) } : {}),
+    ...(gate ? { gates: [gate, presetLayer(gate, true)] as [any, any] } : {}) };
   return { everywhere, legacy: obj(machines[machine ?? (word(f?.here) ?? "local")]), project, ...(Object.keys(presets).length ? { presets } : {}) };
 }
 

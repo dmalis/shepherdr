@@ -91,6 +91,12 @@ DATA = json.loads(r'''{
  "presets": {
   "about": "Named sets of task settings (docs/specs/layers/17a-presets.md): a scope's preset fills each of these keys that scope doesn't set itself. Shepherdr's own defaults are Prototype's values, so a value nobody set is Prototype's.",
   "default": "prototype",
+  "gates": [
+   "tasks.merge",
+   "tasks.vision_changes",
+   "tasks.ban_risk"
+  ],
+  "gates_about": "Approval gates: an explicit value at any scope wins over any preset, so a preset never loosens a gate someone set (layer 17a review; the Assistant decided).",
   "sets": [
    {
     "id": "prototype",

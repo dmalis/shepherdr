@@ -126,7 +126,7 @@ def repo_lines(d):
 
 ADVICE = (("understand_first", "Understand first"), ("review_final_check", "Final check"), ("autopilot", "Autopilot"),
           ("deploy", "Deploy"))   # layer 17a: declared with enforced false, so told as advice, never as switches
-MOVE_UP = "suggest Live product once, saying why (real users, payments, a launch); never apply one or move down"
+MOVE_UP = "suggest Live product once, saying why (real users, payments); never apply one or move down"
 
 
 def preset_row(cfg):

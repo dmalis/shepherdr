@@ -4,7 +4,7 @@
 // Linear's. The layout, sections and search are SD-825's (#995).
 import { useState } from 'react'
 import type { LevelConfig } from '@shared/types.ts'
-import { declaredDefault, declaredRow, isAdvice, presets, presetValues, valueWords } from '@shared/settings-schema.ts'
+import { declaredDefault, declaredRow, isAdvice, PRESET_GATES, presets, presetValues, valueWords } from '@shared/settings-schema.ts'
 import { tryAct } from './kernel.ts'
 import { SRow } from './settings-rows.tsx'
 import { Own } from './settings-source.tsx'
@@ -38,6 +38,8 @@ export function preview(lv: LevelConfig, own: (k: string) => boolean, id: string
     if (!at) continue
     const now = at[0](lv) ?? declaredDefault(key)
     const mine = own(at[1])
+    // an approval gate set here keeps its value: any explicit value wins over a preset
+    if (PRESET_GATES.includes(key) && mine) continue
     if (now !== v || mine) changes.push(`${label}: ${now === v ? words(key, v) : `${words(key, now)} → ${words(key, v)}`}${mine ? ' (your value here gives way)' : ''}`)
   }
   return { changes, advice }

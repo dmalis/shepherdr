@@ -28,6 +28,8 @@
   "presets": {
     "about": "Named sets of task settings (docs/specs/layers/17a-presets.md): a scope's preset fills each of these keys that scope doesn't set itself. Shepherdr's own defaults are Prototype's values, so a value nobody set is Prototype's.",
     "default": "prototype",
+    "gates": ["tasks.merge", "tasks.vision_changes", "tasks.ban_risk"],
+    "gates_about": "Approval gates: an explicit value at any scope wins over any preset, so a preset never loosens a gate someone set (layer 17a review; the Assistant decided).",
     "sets": [
       {"id": "prototype", "label": "Prototype", "about": "Move fast: no review or proof, and work merges on its own when checks pass.",
        "values": {"tasks.review_rounds": 0, "tasks.must_fix": "major", "tasks.review_not_green": "decides", "tasks.proof": false, "tasks.merge": "checks", "tasks.main_breaks": "hold", "tasks.ban_risk": "decides", "tasks.vision_changes": "merge",

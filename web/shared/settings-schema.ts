@@ -58,11 +58,17 @@ export function presetOf(layer: unknown): string | null {
   return typeof v === 'string' && PRESETS.some((p) => p.id === v) ? v : null
 }
 
+/** the approval gates (Merge, Changes to the vision file, Ban risk): an explicit value at any scope wins over any
+ *  preset (effective_settings.GATES) */
+export const PRESET_GATES: readonly string[] = (SCHEMA as unknown as { presets: { gates: string[] } }).presets.gates
+
 /** a preset's values as a settings layer ({tasks: {...}}), as effective_settings.preset_layer: the page's older merge
- *  (service/next.ts levelOf) puts it just below the scope that sets it, as with_presets does */
-export function presetLayer(id: string): Record<string, Record<string, unknown>> {
+ *  (service/next.ts levelOf) puts it just below the scope that sets it, as with_presets does; gates: true only its
+ *  approval gates, false all but them */
+export function presetLayer(id: string, gates?: boolean): Record<string, Record<string, unknown>> {
   const out: Record<string, Record<string, unknown>> = {}
   for (const [k, v] of Object.entries(presetValues(id))) {
+    if (gates !== undefined && PRESET_GATES.includes(k) !== gates) continue
     const [section, field] = k.split('.') as [string, string]
     ;(out[section] ??= {})[field] = v
   }

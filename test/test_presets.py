@@ -99,6 +99,38 @@ class TheBrief(Files):
         self.assertEqual(settings_mod.by_layer(s, None, "tasks", "proof", False, True), "all")
 
 
+class TheGates(Files):
+    """Review round 1's blocker, its exact case: Everywhere's explicit Wait for my Accept, then Prototype on the repo.
+    The vision hold and Merge still read the developer's values, not the preset's."""
+
+    def test_a_repo_preset_never_loosens_everywhere_s_explicit_gates(self):
+        from shepherdr_task import vision_hold
+        s = mock.Mock(loc={"folder": F})
+        self.save({"everywhere": {"tasks": {"vision_changes": "accept", "merge": "ask"}}})
+        self.assertEqual(vision_hold.mode(s, {})[0], "accept")
+        self.save({"everywhere": {"tasks": {"vision_changes": "accept", "merge": "ask"}}, "repos": {F: {"tasks": {"preset": "prototype"}}}})
+        self.assertEqual(vision_hold.mode(s, {}), ("accept", "all"))
+        self.assertEqual(settings_mod.merge_setting(s, {}), "ask")
+        self.assertEqual(settings_mod.by_layer(s, None, "tasks", "merge", "ask", "checks"), "all")
+        # a gate nobody set takes the repo's preset's (Live product: Wait for my Accept)
+        self.save({"repos": {F: {"tasks": {"preset": "live_product"}}}})
+        self.assertEqual(vision_hold.mode(s, {}), ("accept", "live_product"))
+
+
+class AnUnreadableFile(Files):
+    """Review round 1: a settings file that can't be read never lets a task merge on Shepherdr's default."""
+
+    def test_merge_waits_for_the_developer(self):
+        s = mock.Mock(loc={"folder": F})
+        with open(self.path, "w") as f:
+            f.write("{not json")
+        self.assertEqual(settings_mod.merge_setting(s, {}), "ask")
+        self.assertEqual(settings_mod.merge_setting(s, {"set": {"merge": "checks"}}), "checks")   # its own --set still
+        self.save({})
+        self.assertFalse(settings_mod.settings_unreadable())
+        self.assertEqual(settings_mod.merge_setting(s, {}), "checks")
+
+
 class Approvals(Files):
     """Approvals (tasks.decides): Auto by default, an explicit value kept; a task started before the setting keeps the
     person's question tool, as its brief said."""

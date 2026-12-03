@@ -74,6 +74,19 @@ def read_settings():
     return json_dict(SETTINGS)
 
 
+def settings_unreadable():
+    """Whether the settings file is there but can't be read as settings (review round 1 of layer 17a): read_settings
+    gives {} for it, and Shepherdr's defaults (Prototype's) would then let a task merge on its own, so Merge waits for
+    the developer instead (merge_setting) until it can be read again."""
+    try:
+        with open(SETTINGS) as f:
+            return not isinstance(json.load(f), dict)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+
+
 def pass_due(settings, state, every_ms=60000):
     """Whether a pass that tells agents what a settings change means (assistant_settings.settings_pass, reactions.
     reactions_pass) runs now: when the `settings` file changed since its last run, else every `every_ms`. Running marks
@@ -767,14 +780,16 @@ def by_layer(s, space, section, key, value, default):
     if value == default:
         return None
     everywhere, machine, mine = settings_layers(s, space)
-    for by, layer in (("repo" if section in REPO_SECTIONS else "space", mine), ("machine", machine), ("all", everywhere)):
-        if key in ((layer.get(section) or {}) if key else {}) or (not key and layer.get(section)):
-            return by
-    # layer 17a: else the preset that gave it ("prototype", "live_product"), the most specific one that names it
-    from .effective_settings import PRESETS, with_presets
-    named = [src for src, layer in with_presets(read_settings(), [("everywhere", everywhere), ("legacy", machine), ("project", mine)])
-             if src in PRESETS and key and key in (layer.get(section) or {})]
-    return named[-1] if named else None
+    # layer 17a: the layer that wins, read from the same layering settings_for resolves (a repo's preset beats
+    # Everywhere's own value; an approval gate's preset lies below every explicit value): "prototype" or
+    # "live_product" for a preset's
+    from .effective_settings import with_presets
+    by = {"everywhere": "all", "legacy": "machine", "project": "repo" if section in REPO_SECTIONS else "space"}
+    for src, layer in reversed(with_presets(read_settings(), [("everywhere", everywhere), ("legacy", machine), ("project", mine)])):
+        part = layer.get(section) if isinstance(layer, dict) else None
+        if (key and isinstance(part, dict) and part.get(key) is not None) or (not key and part):
+            return by.get(src, src)
+    return None
 
 
 def cli_here(kind):
@@ -1325,7 +1340,10 @@ def merge_value(s, t):
 
 def merge_setting(s, t):
     """Task t's Merge value as set (its own --set merge, else Settings'), before merge_of reads it for t."""
-    p = (t.get("set") or {}).get("merge") or settings_for(s, t.get("space"))["tasks"].get("merge")
+    own = (t.get("set") or {}).get("merge")
+    if not own and settings_unreadable():
+        return "ask"   # the developer's own Merge can't be read: never a merge on Shepherdr's default
+    p = own or settings_for(s, t.get("space"))["tasks"].get("merge")
     return p if p in MERGE_WORDS else MERGE_DEFAULT
 
 

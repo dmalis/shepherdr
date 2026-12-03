@@ -157,6 +157,10 @@ def _obj(v):
 PRESETS = {p["id"]: p for p in DATA["presets"]["sets"]}
 DEFAULT_PRESET = DATA["presets"]["default"]
 PROJECT_SOURCES = ("project", "repo")   # the repo's own layer, by the names its callers give it
+# Approval gates (Merge, Changes to the vision file, Ban risk): an explicit value at any scope wins over any preset, so
+# a preset never loosens a gate someone set (review round 1; the Assistant decided). Turned down: a preset's gate at its
+# scope's place, which let a repo's Prototype override Everywhere's explicit Wait for my Accept.
+GATES = tuple(DATA["presets"]["gates"])
 
 
 def preset_of(layer):
@@ -169,10 +173,13 @@ def everywhere_preset(d):
     return preset_of(_obj(d).get("everywhere"))
 
 
-def preset_layer(name):
-    """A preset's values as a settings layer ({"tasks": {...}})."""
+def preset_layer(name, gates=None):
+    """A preset's values as a settings layer ({"tasks": {...}}); gates: True only its approval gates, False all but
+    them, None all."""
     out = {}
     for key, v in PRESETS[name]["values"].items():
+        if gates is not None and (key in GATES) != gates:
+            continue
         section, _, field = key.partition(".")
         out.setdefault(section, {})[field] = v
     return out
@@ -180,14 +187,16 @@ def preset_layer(name):
 
 def with_presets(d, layers):
     """`layers` ((source, layer), least specific first) with the presets that apply put in: Everywhere's just below
-    Everywhere's own, a repo's just below the repo's own; each named by its preset ("prototype", "live_product")."""
-    out = []
+    Everywhere's own, a repo's just below the repo's own; each named by its preset ("prototype", "live_product"). The
+    approval gates (GATES) of the most specific preset go below every layer: any explicit value wins over them."""
+    out, gate = [], None
     for src, layer in layers:
         name = everywhere_preset(d) if src == "everywhere" else preset_of(layer) if src in PROJECT_SOURCES else None
         if name:
-            out.append((name, preset_layer(name)))
+            out.append((name, preset_layer(name, gates=False)))
+            gate = name
         out.append((src, layer))
-    return out
+    return [(gate, preset_layer(gate, gates=True))] + out if gate else out
 
 
 def _layers(d, subject, section):

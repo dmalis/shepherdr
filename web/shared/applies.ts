@@ -23,7 +23,7 @@ export interface Layers {
   everywhere: any; legacy: any; project: any
   /** layer 17a: the preset a scope sets, as a layer of its values, just below that scope's own (effective_settings
    *  with_presets); the service fills them from the declaration (service/applies.ts layersFor) */
-  presets?: { everywhere?: [Preset, any]; project?: [Preset, any] }
+  presets?: { everywhere?: [Preset, any]; project?: [Preset, any]; gates?: [Preset, any] }
 }
 type Preset = 'prototype' | 'live_product'
 
@@ -55,10 +55,11 @@ export function fromBy(by: unknown): AppliesFrom {
 
 const has = (v: unknown) => v !== undefined && v !== null
 const part = (layer: any, section: string) => (layer && typeof layer === 'object' && layer[section] && typeof layer[section] === 'object' ? layer[section] : {})
-/** the layers, most specific first, each scope's preset just below its own values (layer 17a) */
+/** the layers, most specific first, each scope's preset just below its own values, and the approval gates of the most
+ *  specific preset below them all (layer 17a, effective_settings.with_presets) */
 function ordered(l: Layers): [any, AppliesFrom][] {
-  const pre = (k: 'everywhere' | 'project'): [any, AppliesFrom][] => { const p = l.presets?.[k]; return p ? [[p[1], p[0]]] : [] }
-  return [[l.project, 'project'], ...pre('project'), [l.legacy, 'legacy'], [l.everywhere, 'everywhere'], ...pre('everywhere')]
+  const pre = (k: 'everywhere' | 'project' | 'gates'): [any, AppliesFrom][] => { const p = l.presets?.[k]; return p ? [[p[1], p[0]]] : [] }
+  return [[l.project, 'project'], ...pre('project'), [l.legacy, 'legacy'], [l.everywhere, 'everywhere'], ...pre('everywhere'), ...pre('gates')]
 }
 /** a CLI, model or effort as words: a short name, never anything longer a setting or a command may hold */
 const name = (v: unknown, n = 80) => (typeof v === 'string' && /^[\w.:@/[\]-]+$/.test(v.trim()) ? v.trim().slice(0, n) : undefined)

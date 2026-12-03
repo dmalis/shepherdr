@@ -45,19 +45,37 @@ for (const c of CASES.cases) {
 }
 
 test("17a: Apply sets the scope's preset and clears its own values for the preset's keys; Undo puts them back", () => {
-  writeFileSync(file, JSON.stringify({ everywhere: { tasks: { proof: true, merge: "ask", ask_after: 9 } } }));
+  writeFileSync(file, JSON.stringify({ everywhere: { tasks: { proof: false, review_rounds: 1, merge: "ask", ask_after: 9 } } }));
   setConfig("all", "preset", { id: "live_product", apply: true });
-  // its own Proof and Merge gave way to the preset's; what the preset doesn't name stays
-  expect(read().everywhere.tasks).toEqual({ preset: "live_product", ask_after: 9 });
-  expect(config().all).toMatchObject({ preset: "live_product", proof: true, rounds: 2, merge: "checks", byPreset: { proof: "live_product", review: "live_product" } });
-  // Undo: the values it cleared, as they were, and no preset
-  setConfig("all", "preset", { undo: { preset: null, proof: true, merge: "ask" } });
-  expect(read().everywhere.tasks).toEqual({ proof: true, merge: "ask", ask_after: 9 });
+  // its own Proof and Review rounds gave way to the preset's; an approval gate set here (Merge) and what the preset
+  // doesn't name stay
+  expect(read().everywhere.tasks).toEqual({ preset: "live_product", merge: "ask", ask_after: 9 });
+  expect(config().all).toMatchObject({ preset: "live_product", proof: true, rounds: 2, merge: "done", byPreset: { proof: "live_product", review: "live_product" } });
+  // Undo: the values it cleared, as they were, and no preset (what Apply answered)
+  const undo = { applied: "live_product", preset: null, proof: false, review_rounds: 1 };
+  setConfig("all", "preset", { undo });
+  expect(read().everywhere.tasks).toEqual({ proof: false, review_rounds: 1, merge: "ask", ask_after: 9 });
   // a repo's: only that repo
   setConfig(`repo:${CASES.repo}`, "preset", { id: "live_product", apply: true });
   expect(read().repos[CASES.repo].tasks).toEqual({ preset: "live_product" });
-  expect(read().everywhere.tasks).toEqual({ proof: true, merge: "ask", ask_after: 9 });
+  expect(read().everywhere.tasks).toEqual({ proof: false, review_rounds: 1, merge: "ask", ask_after: 9 });
   expect(() => setConfig("all", "preset", { id: "fast", apply: true })).toThrow("Not one of its choices.");
+});
+
+test("17a review: an Undo never overwrites a change made after Apply", () => {
+  writeFileSync(file, JSON.stringify({ everywhere: { tasks: { proof: true } } }));
+  const back = setConfig("all", "preset", { id: "live_product", apply: true }) as { undo: Record<string, unknown> };
+  expect(back.undo).toEqual({ applied: "live_product", preset: null, proof: true });
+  setConfig("all", "proof", false);   // the developer's newer change
+  expect(() => setConfig("all", "preset", { undo: back.undo })).toThrow("changed after the preset was applied");
+  expect(read().everywhere.tasks).toEqual({ preset: "live_product", proof: false });
+});
+
+test("17a review: a repo whose older spaces keep different task settings can't take a preset as one", () => {
+  writeFileSync(file, JSON.stringify({ spaces: { a: { folder: "/r/two", tasks: { merge: "ask" } }, b: { folder: "/r/two", tasks: { merge: "decides" } } } }));
+  expect(() => setConfig("repo:/r/two", "preset", { id: "live_product", apply: true })).toThrow("keep different task settings");
+  expect(read().spaces.a.tasks).toEqual({ merge: "ask" });
+  expect(read().spaces.b.tasks).toEqual({ merge: "decides" });
 });
 
 test("17a: Approvals (tasks.decides) is Auto unless set, and no preset sets it", () => {

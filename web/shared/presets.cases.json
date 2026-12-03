@@ -1,5 +1,5 @@
 {
- "about": "Presets (docs/specs/layers/17a-presets.md), written by hand: which preset applies at Everywhere's and at the repo's place, and a key's value and source for the repo /work/shop. Shepherdr's own defaults are Prototype's values; a preset applies only where a scope sets one. Played by test/test_presets.py (effective_settings) and service/presets.test.ts (next.ts levelOf's layers).",
+ "about": "Presets (docs/specs/layers/17a-presets.md), written by hand: which preset applies at Everywhere's and at the repo's place, and a key's value and source for the repo /work/shop. Shepherdr's own defaults are Prototype's values; a preset applies only where a scope sets one. Played by test/test_presets.py (effective_settings) and service/presets.test.ts (next.ts levelOf's layers). Approval gates (Merge, Changes to the vision file, Ban risk): an explicit value at any scope wins over any preset.",
  "repo": "/work/shop",
  "cases": [
   {
@@ -255,12 +255,12 @@
    ]
   },
   {
-   "name": "and a repo's preset beats the older machine layer",
+   "name": "and a repo's preset beats the older machine layer (a setting that isn't a gate)",
    "file": {
     "machines": {
      "local": {
       "tasks": {
-       "merge": "ask"
+       "review_rounds": 2
       }
      }
     },
@@ -278,8 +278,8 @@
    ],
    "want": [
     [
-     "tasks.merge",
-     "checks",
+     "tasks.review_rounds",
+     0,
      "prototype"
     ]
    ]
@@ -361,6 +361,109 @@
      "tasks.decides",
      "assistant",
      "default"
+    ]
+   ]
+  },
+  {
+   "name": "review round 1: a repo's Prototype never loosens Everywhere's explicit gates",
+   "file": {
+    "everywhere": {
+     "tasks": {
+      "vision_changes": "accept",
+      "merge": "ask",
+      "review_rounds": 2
+     }
+    },
+    "repos": {
+     "/work/shop": {
+      "tasks": {
+       "preset": "prototype"
+      }
+     }
+    }
+   },
+   "presets": [
+    null,
+    "prototype"
+   ],
+   "want": [
+    [
+     "tasks.vision_changes",
+     "accept",
+     "everywhere"
+    ],
+    [
+     "tasks.merge",
+     "ask",
+     "everywhere"
+    ],
+    [
+     "tasks.review_rounds",
+     0,
+     "prototype"
+    ]
+   ]
+  },
+  {
+   "name": "a gate nobody set takes the most specific preset's",
+   "file": {
+    "everywhere": {
+     "tasks": {
+      "preset": "prototype"
+     }
+    },
+    "repos": {
+     "/work/shop": {
+      "tasks": {
+       "preset": "live_product"
+      }
+     }
+    }
+   },
+   "presets": [
+    "prototype",
+    "live_product"
+   ],
+   "want": [
+    [
+     "tasks.vision_changes",
+     "accept",
+     "live_product"
+    ],
+    [
+     "tasks.proof",
+     true,
+     "live_product"
+    ]
+   ]
+  },
+  {
+   "name": "an older machine layer's gate beats a repo's preset too",
+   "file": {
+    "machines": {
+     "local": {
+      "tasks": {
+       "vision_changes": "accept"
+      }
+     }
+    },
+    "repos": {
+     "/work/shop": {
+      "tasks": {
+       "preset": "prototype"
+      }
+     }
+    }
+   },
+   "presets": [
+    null,
+    "prototype"
+   ],
+   "want": [
+    [
+     "tasks.vision_changes",
+     "accept",
+     "legacy"
     ]
    ]
   }
