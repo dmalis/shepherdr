@@ -2372,9 +2372,9 @@ class AuthorityGuard(unittest.TestCase):
 class SendGateGuard(unittest.TestCase):
     """Layer 9, part 9c (docs/specs/layers/9-safe-delivery-and-settlement.md): the send gate. Whether text may be typed
     into an agent now (starting, asking, its word not known) is one rule per language (shepherdr_task/send_gate.py,
-    service/send-gate.ts), and its switch is read only there. Every place that types into a terminal (herdr-core's
-    send) is counted by file: GATED ones ask the gate; LEFT ones don't yet, each with why, and move to Delivery's one
-    send path in 9d. A new place fails here: send through a gated path, or ask the gate and add it to GATED."""
+    service/send-gate.ts), and the layer's switch is read only there and by settlement's shadow (9b). Every place that
+    types into a terminal (herdr-core's send) is counted by file: GATED ones ask the gate; LEFT ones don't yet, each with
+    why, and move to Delivery's one send path in 9d. A new place fails here: send through a gated path, or ask the gate and add it to GATED."""
 
     HOMES = {"mods/tasks/bin/shepherdr_task/send_gate.py", "service/send-gate.ts"}
     SWITCH = re.compile(r"""["']safe-delivery["']""")
@@ -2396,8 +2396,9 @@ class SendGateGuard(unittest.TestCase):
     def test_the_switch_is_read_only_by_the_gate(self):
         files = ClosedSets.code_files()
         bad = sorted(rel for rel, text in files.items()
-                     if self.SWITCH.search(text) and rel not in self.HOMES | {"service/next.ts"})
-        self.assertEqual(bad, [], "the send gate's switch is read by send_gate.held and send-gate.ts gate() alone")
+                     if self.SWITCH.search(text)
+                     and rel not in self.HOMES | {"service/next.ts", "mods/tasks/bin/shepherdr_task/settle_shadow.py"})
+        self.assertEqual(bad, [], "layer 9's switch is read by the send gate (send_gate.held, send-gate.ts gate()) and settlement's shadow alone")
         self.assertEqual(sorted(self.HOMES - set(files)), [])
 
     def test_every_place_that_types_into_a_terminal_is_counted(self):
