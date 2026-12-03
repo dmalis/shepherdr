@@ -611,6 +611,8 @@ class Conversations:
                     return _refused(Refusal.UNKNOWN_CONVERSATION)
                 if self.convs[cid]["kind"] != Kind.QUESTION:
                     return _refused(Refusal.WRONG_TARGET)
+                if "parts" in self.convs[cid]["message"]["payload"]:  # one pick can't answer each part
+                    return _refused(Refusal.WRONG_TARGET)
             changes[mid] = State(moves["to"])
         elif act == Act.INFORM:
             if re_id is not None and re_id not in self.messages:

@@ -56,6 +56,9 @@ typed the parts. Now:
   both), each pick one of that part's own choices; words for the whole may sit beside them. A pick for the whole, a
   part left out, named twice or never asked, or a pick outside the part's choices is `wrong-target`. `no-answer-needed`
   carries no parts; a question with no parts takes none.
+- **A hand-up may not cover a many-part question** (`wrong-target`): its one pick can't answer each part, and closing
+  the covered question with it would settle parts nobody answered (the review round's blocker). The Assistant asks the
+  developer such a question as its own question instead.
 - Fixture: `protocol/fixtures/many-part.json`, played by both readers (`test_protocol.BothLanguages`).
 
 ### Delivered only from evidence (`evidence.py`, `evidence.ts`)
@@ -81,6 +84,19 @@ communication.md's "The marks" and G3, as one pure rule per language, played fro
 - **The words:** `turn-started`, `in-log` and `bare-text` rather than `started`, `log` and `bare`: everyday words
   today's code already compares in other meanings (a deferred finding's state, a log entry's key, a bare worktree),
   which the closed-set rule would have counted as this set's.
+
+### Follow-ups from the review round
+
+The round's one blocker (a hand-up's single pick closed a covered many-part question) is fixed above, after the round:
+not reviewed again. Its other findings, below the blocker bar, wait for the parts named:
+- **A part with no choices takes a pick** (any words as its id), as a question with no options does today. Decide in
+  9b whether a pick there is refused, for both shapes at once.
+- **`rested` and the log read are separate inputs:** a log read before the turn ended, joined with a rest seen after
+  it, could allow a retype of a message the agent took in that turn. 9c reads the log after the rest it judges by, and
+  pins that case before the gate calls `judge` (the input becomes one observation: the log read through a turn that
+  ended after the last try, as communication.md says).
+- **The guard names the rule, not the mark writes:** a second path that writes `taken` without `judge` would pass it.
+  9c's guard covers the mark and retry paths (every move to `taken`, every resend, through `judge`).
 
 ### No switch in 9a
 

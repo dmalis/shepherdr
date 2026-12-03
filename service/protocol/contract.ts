@@ -384,6 +384,7 @@ export class Conversations {
         const q = this.convs.get(cid);
         if (!q) return refused(Refusal.UNKNOWN_CONVERSATION);
         if (q.kind !== Kind.QUESTION) return refused(Refusal.WRONG_TARGET);
+        if ("parts" in q.message.payload) return refused(Refusal.WRONG_TARGET); // one pick can't answer each part
       }
       changes[mid] = moves.to;
     } else if (act === Act.INFORM) {
