@@ -103,7 +103,7 @@ def cmd_add(args):
     said = "; ".join(f"{x['label']} {x['text'].split(':')[0]} ({SET_BY[x['by']]})" for x in got)
     v["ref"] = s.ref(t)
     say(args, v, f"{s.name(t)} added (its key, for commands only: {s.ref(t)})" + (f": {v['why']}" if at else "")
-        + ("" if at or t["state"] == "queued" else "\nNot started: nothing starts it until a start (add --start starts it now).")
+        + ("" if at or t["state"] == "queued" or not launch_gate.on() else "\nNot started: nothing starts it until a start (add --start starts it now).")
         + (f"\nIt is queued ({waits}) and starts by itself when it can: no start needed." if waits else
            "\nIt is queued and starts by itself in a moment: no start needed." if t["state"] == "queued" else "")
         + (f"\nIts settings: {said}." if said else "")

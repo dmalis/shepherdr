@@ -52,11 +52,15 @@ def intend(t, when, by=None, args=None):
     t["start_intent"] = {"when": when, "by": "triage" if by == "person" and t.get("triage_fix") else by, "at": now()}
 
 
+def on():
+    """Its switch, start-intent, is on (Settings › Plugins: off by default)."""
+    return plugin_off(ON, "plugins_on") and not plugin_off(ON)
+
+
 def may_start(t):
     """The Start gate's list, asked before a first worker (begin, switch): None, or why not. Today one entry: a task
     never started with no start intent (a queued or scheduled one counts as one: an older install's write sets none)."""
-    if not t.get("started") and not t.get("start_intent") and t.get("state") not in ("queued", "scheduled") and \
-            plugin_off(ON, "plugins_on") and not plugin_off(ON):
+    if not t.get("started") and not t.get("start_intent") and t.get("state") not in ("queued", "scheduled") and on():
         return "Nothing started it: it was added for later. Start it with shepherdr-task start."
     return None
 

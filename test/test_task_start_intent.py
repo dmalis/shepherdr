@@ -121,6 +121,8 @@ class StartIntent(unittest.TestCase):
         t = self.task(v["ref"])
         self.assertEqual((t["state"], t.get("start_intent"), t["added_by"], self.started), ("todo", None, "person", []))
         self.assertIn("Not started: nothing starts it until a start", self.add("Also later", json=False))
+        self.switch(False)   # off, add says what it says today
+        self.assertNotIn("Not started", self.add("Off", json=False))
 
     def test_who_added_it(self):
         self.assertEqual(self.task(self.add("Mine")["ref"])["added_by"], "person")
