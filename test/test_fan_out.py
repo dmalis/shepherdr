@@ -50,6 +50,25 @@ class Cases(unittest.TestCase):
             got = c.take({"v": 1, "id": f"hold:{task}:g1", "act": "direct", "kind": "hold", "from": "developer", "to": [one],
                           "re": f"task:{task}", "made": "2026-12-03T10:01:00Z", "payload": first["event"]["payload"]}, "developer")
             self.assertEqual(got.as_dict()["expect"], "accepted", got.as_dict())
+            got = c.take({"v": 1, "id": f"heads-up:{task}:before", "act": "request", "kind": "heads-up", "from": "shepherdr", "to": [one],
+                          "re": f"task:{task}", "made": "2026-12-03T10:01:30Z", "payload": {"fact": "base-moved", "base": "bbb2222", "files": []}},
+                         "shepherdr")
+            self.assertEqual(got.as_dict()["reaches"], {one: "held"}, "the pause holds it")
+        # the release, from the holds just taken: each task's own hold ends, once, and nothing holds them after
+        open_holds = [{"id": f"hold:{one.split(':', 1)[1]}:g1", "kind": "hold", "scope": {"task": one.split(":", 1)[1]},
+                       "payload": first["event"]["payload"], "to": [one]} for one in to]
+        release = fan_out.fan_out({"kind": "resume", "from": "developer", "scope": {"space": "sp1"},
+                                   "payload": {"hold": first["event"]["payload"]["group"]}}, b["agents"], open_holds)
+        self.assertEqual(release["to"], ["worker:SHOP-1", "worker:SHOP-2"])
+        for one, hold in release["ends"].items():
+            task = one.split(":", 1)[1]
+            got = c.take({"v": 1, "id": f"resume:{task}:g1", "act": "direct", "kind": "resume", "from": "developer", "to": [one],
+                          "re": f"task:{task}", "made": "2026-12-03T10:03:00Z", "payload": {"reason": "Go on", "hold": hold}}, "developer")
+            self.assertEqual(got.as_dict()["expect"], "accepted", got.as_dict())
+            got = c.take({"v": 1, "id": f"heads-up:{task}:after", "act": "request", "kind": "heads-up", "from": "shepherdr", "to": [one],
+                          "re": f"task:{task}", "made": "2026-12-03T10:04:00Z", "payload": {"fact": "base-moved", "base": "ccc3333", "files": []}},
+                         "shepherdr")
+            self.assertEqual(got.as_dict()["reaches"], {one: "wake"}, "released: nothing holds it any more")
         bad = dict(first["event"]["payload"], scope="space")  # only project or everything: its one task needs none
         got = c.take({"v": 1, "id": "hold:SHOP-1:g2", "act": "direct", "kind": "hold", "from": "developer", "to": ["worker:SHOP-1"],
                       "re": "task:SHOP-1", "made": "2026-12-03T10:02:00Z", "payload": bad}, "developer")

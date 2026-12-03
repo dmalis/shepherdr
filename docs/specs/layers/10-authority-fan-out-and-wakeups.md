@@ -69,24 +69,31 @@ either rule yet (as 9a). The layer's switch, `settlement` (off), comes with 10c,
 
 ### `fan_out(event, agents, open)` (`fan_out.py`)
 
-- **Interface:** `fan_out(event, agents, open=()) -> {to, same, supersedes, refused}`. `event` is the message to
-  make: its `kind`, `from` (the caller), `scope` and `payload`, and optionally `concerns` (the roles it is about).
-  `agents` is every agent here, each with its address, its space's id and its task. `open` is the open records of
-  that kind (id, scope, payload). Pure.
+- **Interface:** `fan_out(event, agents, open=()) -> {to, same, supersedes, refused, ends}`. `event` is the message
+  to make: its `kind`, `from` (the caller), `scope`, `payload` and `body`, and optionally `concerns` (the roles it is
+  about). `agents` is every agent here, each with its address, its space's id and its task. `open` is the open
+  records (id, kind, scope, payload, body, and `to`: who each still owes). Pure.
 - **Recipients from the registry:** an agent is reached when its position is in the kind's `to` (kinds.json), its
   role's profile receives the kind, and it is in scope. A `direct` (hold, resume, amend) reaches only each task's
   writer (`writes: code`): it changes running work, and a reviewer is read-only. `concerns` narrows to those roles
-  (8d: setting news reaches only who it concerns). Each address once, in a stable order (8b).
+  (8d: setting news reaches only who it concerns). Each address once, in a stable order, never the sender itself (8b).
 - **Scope by space id, never folder** (8g): a space-wide event never reaches another space, nor one sharing its
   folder.
 - **Who may fan out how wide:** the developer and Shepherdr to any scope; an Assistant only within its own space, so
   `everything` or another space is `refused: wrong-scope` (communication.md's Authority: a hold beyond one task is
   the developer's or its own space's Assistant's); staff never fans out (`wrong-sender`).
-- **Once per cause** (8c, 8e, 8j): an open record of the same kind and scope whose coalesce keys (kinds.json's
-  `coalesce`) hold the same values is the same cause. The same payload again is `same`: no new record, nobody woken
-  (a worker's "paused for X" renewal, a second usage-limit notice for one provider). A changed payload under the same
-  keys `supersedes` the open one: the contract moves it to superseded and Delivery withdraws its untaken marks, so the
-  newer one is delivered once (8f). A kind with no coalesce keys is the same only as an identical resend.
+- **Once per cause** (8c, 8e, 8j): only coalesce keys make a cause: kinds.json's `coalesce`, or a hold's `group`
+  (the one fan-out it came from). An open record of the same kind and scope whose keys hold the same values is the
+  same cause. The same payload and words again are `same`: no new record, nobody woken (a worker's "paused for X"
+  renewal, a second usage-limit notice for one provider, the same pause sent twice). Changed words under the same keys
+  `supersede` the open record only when the newer reaches everyone the open one still owes: the contract moves it to
+  superseded and Delivery withdraws its untaken marks, so the newer one is delivered once (8f), and nobody loses an
+  update; a narrower one is a record of its own. A kind with no keys (a note) is never the same as another message:
+  two notes are two, and a retry is the contract's duplicate, by its id (the review round's first blocker).
+- **A release ends each hold it names, once** (8b): a `resume` names a hold, or a wider hold's group. Its recipients
+  are the writers its open holds hold, found from those holds, never from the scope, so a task that moved space while
+  held is released too; `ends` gives each recipient its own hold, as the contract wants one resume per task naming
+  it (`test_fan_out`: a project pause and its release, taken by the contract end to end).
 - **What it does not decide:** how each recipient is reached (wake, next-turn, screen, held) is the contract's
   `reaches`, from the kind's delivery class and the holds; a wake typed only to a resting agent (8k) is 9c's send
   gate. `fan_out` decides only who and whether.
@@ -98,6 +105,21 @@ either rule yet (as 9a). The layer's switch, `settlement` (off), comes with 10c,
 one fan-out it came from: a project hold is one `hold` message per task in scope (each `re` its own task, as the
 contract checks a direct), all with one `group`, so it was fanned out once and a release reaches the same tasks
 once. `protocol/fixtures/control.json` adds a project hold over two tasks.
+
+### Follow-ups from the review round
+
+The round's three blockers (two notes taken for one, a setting update lost for the recipients a narrower one left
+out, a project release that ended no hold) are fixed above, after the round: not reviewed again. Its other findings,
+below the blocker bar, wait for the parts named:
+- **A hand-up's own card is the developer's:** with Who decides the Assistant, a need whose source is the hand-up
+  itself reads row 4 and lets the Assistant settle it, where kinds.json's hand-up resolves only by the developer. 10c
+  tells the card apart from the questions it covers (each keeps its own right) before any answer path asks it, with
+  both in `may-settle.cases.json`.
+- **The guard checks spellings:** `AuthorityGuard` matches `["receives"]` and `.receives`; a reader through
+  `.get("receives")` would pass. 10b widens it with a test that a bypass fails it.
+- **An older update replayed:** `fan_out` takes the event as the newest; a replay of an older setting change is the
+  contract's duplicate by its id. 10d's sends pass each setting's revision (10b's counter) so an older value never
+  supersedes a newer one.
 
 ### The guard (`test/test_repo.py`, `AuthorityGuard`)
 
