@@ -569,7 +569,8 @@ def main():
     c.formatter_class = argparse.RawDescriptionHelpFormatter
     c.epilog = ("It prints hc's last answer as JSON (its \"why\" says why), and on stderr a line as it starts and one plain\n"
                 "line saying why it returned. Run it in the foreground, and again on each exit 3 until it says done.\n"
-                "A message to you never ends it: it arrives once the wait returns. A prompt or its own menu (a\n"
+                "A message to you never ends it: its last line gives the words Shepherdr recorded, with their sender,\n"
+                "and for one only herdr-core saw, where to read it (#833). A prompt or its own menu (a\n"
                 "rate-limit switch) doesn't end it either: it goes on once the person answers. Its screen is read\n"
                 "once as it returns, at most 10 s past the time. Before a reviewer's first turn ends, the line says what\n"
                 "its agent word says: working since a time (wait again), on its start screen (the person's to answer),\n"

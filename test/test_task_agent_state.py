@@ -3887,7 +3887,7 @@ class WorkersNeverStallWait(unittest.TestCase):
         self.assertEqual(len([c for c in self.calls if c[0] == "wait"]), 4)
         self.assertEqual(out["messages"], [{"from": "t9", "name": "shepherdr-assistant"}, {"from": None}])
         self.assertIn("2 messages for you came in while you waited", out["note"])
-        self.assertIn("your next input", out["note"])
+        self.assertIn("`hc read t9 --lines 60` shows what it sent", out["note"])  # #833: never "your next input"
         # a message while it is still at its startup idle is the same: no return before its first turn ends
         self.calls, self.answers = [], [self.message(status="idle"), self.idle0(), dict(done)]
         out = self.wait()
@@ -3896,6 +3896,37 @@ class WorkersNeverStallWait(unittest.TestCase):
         # no message, no note
         self.calls, self.answers = [], [dict(done)]
         self.assertNotIn("messages", self.wait())
+
+    def test_a_message_that_came_in_is_shown_or_said_where_to_read_it(self):
+        """#833, layer 9 (Feedback 57: b6d0009aef, 04a23bf77c, ee4c73911b): wait-for said a message 'arrives as your
+        next input; read it first', and none ever came. Its words, when the store has them, are in its last line with
+        their sender; a message only hc saw is said as that: wait-for can't see its words, and where to read them."""
+        done = {"ended": True, "status": "idle", "turn": 1, "terminal": "t2", "exit_code": None, "reason": "status"}
+        stored = [{"from": "assistant:sp1", "kind": "answer", "body": "Keep the old name, and say so in the PR.",
+                   "payload": {"words": "Keep the old name, and say so in the PR."}, "at": 5}]
+        with unittest.mock.patch.object(self.hw, "arrived", lambda name, since: list(stored)):
+            self.answers = [self.message(), dict(done)]
+            out = self.wait()
+        said = self.hw.line("sd-1-review", out, 600, 30)
+        self.assertIn("From assistant:sp1: “Keep the old name, and say so in the PR.”", said)
+        self.assertNotIn("next input", said + out["note"])
+        # only hc saw it (a plain hc send): no promise it arrives, its sender's screen named to read it
+        with unittest.mock.patch.object(self.hw, "arrived", lambda name, since: []):
+            self.calls, self.answers = [], [self.message(), dict(done)]
+            out = self.wait()
+        said = self.hw.line("sd-1-review", out, 600, 30)
+        for text in (said, out["note"]):
+            self.assertNotIn("next input", text)
+            self.assertNotIn("read it first", text)
+            self.assertIn("wait-for can't see its words", text)
+            self.assertIn("`hc read t9 --lines 60`", text)
+        # a person's own message (from null) has no screen to read: it says so
+        with unittest.mock.patch.object(self.hw, "arrived", lambda name, since: []):
+            self.calls, self.answers = [], [self.message(sender=None), dict(done)]
+            out = self.wait()
+        said = self.hw.line("sd-1-review", out, 600, 30)
+        self.assertIn("from the person", said)
+        self.assertNotIn("hc read None", said)
 
     def test_a_message_when_the_time_runs_out(self):
         self.answers = [self.message() for _ in range(20)]
@@ -4058,7 +4089,7 @@ class WaitForSaysWhy(unittest.TestCase):
         self.assertTrue(out["messages"])
         said = self.hw.line("sd-1-review", out, 10, 10)
         self.assertIn("waits mid-turn on a prompt", said)
-        self.assertIn("for you came in meanwhile", said)
+        self.assertIn("for you came in while you waited", said)
 
     def test_its_senders_keep_to_the_deadline(self):
         # round 2: each sender's name is an hc get after the wait; four slow ones made a 90 s wait 124 s long. Past

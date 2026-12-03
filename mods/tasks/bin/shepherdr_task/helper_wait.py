@@ -215,9 +215,37 @@ def line(name, got, timeout, secs):
                 "shows why.")
     if got.get("menu") and w != "blocked":
         said += " Now it waits on its own menu, the person's to answer: read the note."
-    k = len(got.get("messages") or [])
-    more = f" {k} message{'s' if k > 1 else ''} for you came in meanwhile: read {'them' if k > 1 else 'it'} next." if k else ""
-    return f"wait-for: {said}{more}"
+    more = came_in(got)
+    return f"wait-for: {said}{f' {more}' if more else ''}"
+
+
+SHOWN_WORDS = 400  # a message's words in the line; all of them are in the JSON's "arrived"
+
+
+def came_in(got):
+    """#833 (Feedback 57): what came in for the caller while it waited, in words, or None. The words the store recorded
+    (got["arrived"]), each with its sender; the rest hc only named (got["messages"], hc wait's `from`): hc says it typed
+    them into the caller's input, which some agents never showed (b6d0009aef, 04a23bf77c, ee4c73911b), so no promise
+    they arrive: where to read them instead, its sender's screen (a person's own message has none)."""
+    stored = [m for m in got.get("arrived") or [] if isinstance(m, dict)]
+    out = []
+    for m in stored:
+        words = " ".join(str(m.get("body") or (m.get("payload") or {}).get("words") or "").split())
+        cut = f"{words[:SHOWN_WORDS]}… (all of it in the JSON's \"arrived\")" if len(words) > SHOWN_WORDS else words
+        out.append(f"From {m.get('from') or 'someone'}: “{cut}”.")
+    unseen = (got.get("messages") or [])[len(stored):]
+    if unseen:
+        n = len(unseen)
+        whom = []
+        for m in unseen:
+            addr = m.get("from")
+            whom.append(f"from the person (typed into your terminal: no screen of theirs to read)" if not addr else
+                        f"from {m.get('name') or addr} (`hc read {addr} --lines 60` shows what it sent)")
+        out.append(f"{n} message{'s' if n > 1 else ''} for you came in while you waited, and wait-for can't see "
+                   f"{'their' if n > 1 else 'its'} words: {'; '.join(whom)}. herdr-core typed {'them' if n > 1 else 'it'} into your input; if "
+                   f"{'they don' if n > 1 else 'it doesn'}'t show as your next message, read {'them' if n > 1 else 'it'} "
+                   "there, or ask the sender to send again.")
+    return " ".join(out) or None
 
 
 class Ended(Exception):
@@ -297,11 +325,9 @@ def note(name, out, menu=None):
     if out.get("still_working") and not menu and not first:
         said.append(f"{name} is still working{activity_words(out.get('activity'), out.get('turn') or 0)} after the whole "
                     "wait: wait for it again.")
-    if out.get("messages"):
-        n = len(out["messages"])
-        who = ", ".join(sorted({m.get("name") or m.get("from") or "outside a terminal" for m in out["messages"]}))
-        said.append(f"{n} message{'s' if n > 1 else ''} for you came in while you waited (from {who}): "
-                    f"{'they arrive' if n > 1 else 'it arrives'} as your next input; read {'them' if n > 1 else 'it'} first.")
+    more = came_in(out)  # #833 (Feedback 57): their words, or where to read them; never "arrives as your next input"
+    if more:
+        said.append(more)
     return " ".join(said) or None
 
 
