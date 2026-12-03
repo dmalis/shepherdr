@@ -176,7 +176,7 @@ them. Each through the module that owns it; a test of what the caller sees for e
 Nine Feedback rows workers met in one night's run. Main was checked first; four were already fixed and are only tied
 to the work that fixed them: ready's bare push refusal tried again (fdd9bea6f8, above), wait-for's first turn said as
 working (d1cef44901, layer 6), ask's refusal naming the question's length (6e473d1569, layer 9) and ask waiting for a
-busy list (5e44aba211, its own task, which keeps asks.py's lock code). The other five, each a test of what the caller
+busy list (5e44aba211, layer 5, #1005; asks.py's lock code is untouched here). The other five, each a test of what the caller
 gets:
 
 - **A merged pull request names its task** (`feedback_tie.target`, 70f62a5fba): `--fixed-by #n`, `owner/name#n` or a
