@@ -808,9 +808,12 @@ def cmd_reviewed(args):
                        f"request description (--pr-body), so --vision isn't needed: run {again}.")
         where, branch = work_tree(s, t, getattr(args, "folder", None))
         wt = t.get("worktree")
-        from .research_review import round_on
-        if not running(t) and round_on(s, t, wt, args, where) is not None:
-            return False   # dmalis/shepherdr#423, #464: no commit of its own (a research task): its artifact's round, as before
+        from .research_review import no_commit_of_its_own
+        if not running(t) and no_commit_of_its_own(s, t, wt, where):
+            # layer 8 (#832): no commit of its own and no artifact named (--proof keeps #423's artifact round): Review
+            # skips it, never a round no reviewer ran
+            raise Fail(f"{s.name(t)} has no commit of its own, so there is nothing to review: Review skips it and "
+                       f"nothing was recorded. Run ready: with nothing to merge it closes as its Merge setting says.")
         head = git(where, "rev-parse", branch)[1] if where else None
         if not where or not head or not wt or not os.path.isdir(wt):
             raise Fail(f"{s.name(t)}'s worktree isn't here, so there is no commit to review.")
