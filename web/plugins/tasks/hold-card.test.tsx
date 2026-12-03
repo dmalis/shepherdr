@@ -177,12 +177,13 @@ test('review blocker 2: Close it asks first, as its menu’s Mark as done does, 
 test('review blocker 4: Merge anyway sends the commit its card showed held, so a newer hand-in is refused', async () => {
   const head = 'e4e59f4a1b2c3d4e5f60718293a4b5c6d7e8f901'
   given.length = sent.length = 0
-  renderToStaticMarkup(<ReviewCard t={held(WHY, { onHoldHead: head })} ctx="thread" />)
+  renderToStaticMarkup(<ReviewCard t={held(WHY, { onHoldHead: head, onHoldAt: 1000 })} ctx="thread" />)
   const merge = given.find((g) => g.kind === 'act' && g.props.id === 'accept')
   expect(merge).toBeDefined()
   await merge!.props.run()
   expect(sent).toHaveLength(1)
-  expect(sent[0]!.a).toMatchObject({ type: 'accept', task: 'SHOP-26', onHold: head })
+  // layer 8: and the hold it showed, so a hold replaced since at the same commit is refused
+  expect(sent[0]!.a).toMatchObject({ type: 'accept', task: 'SHOP-26', onHold: head, onHoldAt: 1000 })
 })
 
 test('review blocker 5: Merge anyway names the hold’s own risk: its sentence about merging, else what holds it', () => {

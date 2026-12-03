@@ -491,7 +491,7 @@ def replayed(wt, base, was, at, head):
     ranges = ((base, was), (at, head))
     counts = [git(wt, "rev-list", "--count", f"{a}..{b}") for a, b in ranges]
     if not all(c[0] for c in counts) or counts[0][1] != counts[1][1] \
-            or any(git(wt, "rev-list", "--merges", f"{a}..{b}")[1] for a, b in ranges):
+            or any(git(wt, "rev-list", "--merges", f"{a}..{b}")[1] for a, b in ranges) or driven(wt, base, was):
         return False
     out = git(wt, "-c", "merge.conflictStyle=diff3", "merge-tree", "--write-tree", "--name-only", "--merge-base", base, at,
               was)[1].split("\n")   # exit 1 on a conflict: its tree is still the first line
@@ -505,6 +505,19 @@ def replayed(wt, base, was, at, head):
     return bool(want and got) and want.keys() == got.keys() and all(
         got[p] == want[p] or (p in conflicted and got[p][:6] == want[p][:6] and kept_both(blob(want[p]), blob(got[p])))
         for p in want)
+
+
+def driven(wt, base, was):
+    """A file base..was changes has a merge driver of its own (.gitattributes `merge`: union, binary, a custom one),
+    as its worktree reads them: git's merge of it isn't the change replayed, so nothing carries over it (#832; layer 8
+    review: union kept both sides of one replaced line), and can't be read: the same. -> bool."""
+    ok, names, _ = git(wt, "diff", "--name-only", "-z", base, was)
+    paths = [p for p in names.split("\0") if p] if ok else None
+    if not paths:
+        return paths is None
+    ok, out, _ = git(wt, "check-attr", "-z", "merge", "--", *paths)
+    rows = out.split("\0") if ok else []
+    return not ok or any(v not in ("unspecified", "") for v in rows[2::3])
 
 
 def kept_both(merged, resolved):
@@ -1355,6 +1368,20 @@ def keep_decision(s, t, head, base, at_point, how, words, by, wid, checks_seen, 
     s.dirty = True
 
 
+def rebased_only(s, t, a, head, by):
+    """answer(), a request asked at head whose base moved since: its worker has rebased it onto that base, and its
+    worktree's commit now replays exactly head's own change (replayed: carry_rebase's rule). Then the answer is for head,
+    and the worker's next ready carries it to the rebased commit, as a decision made before the rebase would be; never
+    refused again and again while the worker waits for it (other spaces' Assistants, 2026-12-03). The person's own
+    answer binds only its commit (#923). -> bool."""
+    wt, was = t.get("worktree"), a.get("landing_point")
+    if by == "person" or not (wt and os.path.isdir(wt) and was and head) or a.get("landing_base", base_of(t)) != base_of(t):
+        return False
+    ok, now_head, _ = git(wt, "rev-parse", "HEAD")
+    at = point(s, t, now_head) if ok and now_head and now_head != head else None
+    return bool(at) and not base_moved(s, t, at, now_head) and replayed(wt, was, head, at, now_head)
+
+
 def answered_again(args, t, name):
     """#883's follow-up: `answer --wait <wid> --land <how>` on a wait answered already, judged by the decision saved on
     it. The same choice: said as a success that sends and decides nothing again (the person's card retries what came
@@ -1393,8 +1420,8 @@ def answer(s, t, wid, how, words, by):
         raise Fail(f"{s.name(t)}'s worktree isn't here, so Herdr can't say which commit the decision is for. Nothing was "
                    "answered.")
     base, at_point = a.get("landing_base", base_of(t)), a.get("landing_point")
-    if base != base_of(t) or (at_point and a.get("landing") and point(s, t, head) not in (None, at_point)) or \
-            base_moved(s, t, a.get("landing_base_at"), head):
+    if (base != base_of(t) or (at_point and a.get("landing") and point(s, t, head) not in (None, at_point)) or
+            base_moved(s, t, a.get("landing_base_at"), head)) and not rebased_only(s, t, a, head, by):
         raise Fail(f"Wait {wid} on {s.name(t)} was asked for another base than its pull request's now: its worker's "
                    "next ready asks again, with the change as it merges now. Nothing was answered.")
     if a.get("red") and how in LANDS:
@@ -1510,6 +1537,10 @@ def merge_hold(s, t, head, accept=False):
             return r
         return hold_it(t, proof_missing(s, t))
     head = head or t.get("head")
+    if (accept or accepted(t, head)) and on_hold_line(t) and not hold_seen(t):
+        # layer 8 (a go-live hold merged on a Mark as done): an Accept passes its On hold only from the card that showed
+        # that hold (accept --on-hold, kept as landing_accepted's "held"); one given before it, never
+        return hold_it(t, on_hold_line(t) + ".")
     if accept or accepted(t, head):
         # the person's Accept of this commit (kept by merge_gate.cmd_accept as landing_accepted, so a merge that first
         # waits on its checks, the tick's retry, still merges what they accepted, and nothing else)
@@ -1735,16 +1766,32 @@ def base_held(t, into, was=None, why=None):
     return HELD
 
 
+def accept_hold(s, t, v, accept=False):
+    """merge_gate.decide, the first thing it does with GitHub's view at the one merge call, before any wait of its
+    checks (layer 8, #923: any later read): the person's Accept binds its head and branch (unbound_hold, its commit
+    once GitHub has shown the one pushed). One this read ends is over with every merge it asked for, and the commit
+    GitHub shows now is its own landing policy's to decide here (merge_hold), its card saying what the Accept was for
+    and what it is now (unbound_words). -> the wait's words, or None."""
+    a = t.get("landing_accepted")
+    if not isinstance(v, dict) or not isinstance(a, dict):
+        return None   # #882: an older task's Accept too
+    from .merge_wait import head_waits
+    at, to = v.get("headRefOid") or t.get("head"), v.get("baseRefName")
+    if (held := unbound_hold(t, at, to, accept, s, head_waits(t, v))) or "landing_accepted" in t:
+        return held
+    if held := merge_hold(s, t, at):
+        t["waits_why"] = unbound_words(a, at, to or base_of(t))
+    return held
+
+
 def view_hold(t, v, accept=False, s=None):
     """merge_guard.pr_merge, with the view it merges on (read now): a pull request GitHub shows into another base
     than the one its landing was decided (or the person's Accept given) for is held, and (SD-576) one whose base
-    commit on GitHub (baseRefOid) moved under its decision in what it touches. -> the wait's words, or None."""
+    commit on GitHub (baseRefOid) moved under its decision in what it touches. The person's Accept was bound to this
+    view first (accept_hold). -> the wait's words, or None."""
     if not isinstance(v, dict):
         return None
-    a = t.get("landing_accepted") if isinstance(t.get("landing_accepted"), dict) else {}   # #882: an older task's too
     into, to, at = retarget(t, v), v.get("baseRefName"), v.get("headRefOid")
-    if a and (held := unbound_hold(t, at or t.get("head"), to, accept, s)):
-        return held   # dmalis/shepherdr#923: the person's Accept binds its head and branch, both compared with GitHub's now
     if new(t) and into and not accepted(t, at or t.get("head"), into):
         return base_held(t, to)
     if not new(t):
@@ -1920,10 +1967,11 @@ def refused(s, t, args):
     """merge_gate.cmd_accept, before anything is accepted: an agent's Accept of a task that waits for the person (any of
     the holds above, On hold, Merge = Ask me first) is refused. -> the words, or None."""
     from .vision_hold import by_person
-    if stale := held_moved(t, getattr(args, "on_hold", None)) or card_moved(t, args) or red_main_moved(s, t, args):
+    if stale := hold_moved(t, args) or card_moved(t, args) or red_main_moved(s, t, args):
         return stale
     if by_person(args):
-        return None
+        # layer 8: the person passes its Assistant's On hold only from the card that showed it (held_moved binds it)
+        return f"{on_hold_line(t)}. {HOLD_UNSEEN}" if on_hold_line(t) and not getattr(args, "on_hold", None) else None
     why = persons(s, t)
     return f"{why.rstrip('.')}. {AGENT}" if why else None
 
@@ -1940,13 +1988,41 @@ def answer_words(words, how):
     return kept_lines(words) if str(how or "").strip().lower() == "hold" else " ".join(str(words or "").split())
 
 
-def held_moved(t, shown):
+def hold_mark(t):
+    """The On hold it is in now, as one mark (when it was placed, and why), else None."""
+    h = t.get("on_hold") if on_hold_line(t) else None
+    return [h.get("at"), h.get("why")] if h else None
+
+
+def hold_seen(t):
+    """The person's Accept (landing_accepted) was given from the card that showed the On hold it is in now: its
+    "held" is that hold's mark (merge_gate.cmd_accept, from accept --on-hold). -> bool."""
+    a = t.get("landing_accepted")
+    return isinstance(a, dict) and a.get("held") is not None and a.get("held") == hold_mark(t)
+
+
+HOLD_UNSEEN = ("Its Assistant put it On hold, and this Accept came from a view that didn't show that hold: nothing "
+               "accepted. Merge it anyway from its card, which shows the hold, or ask its Assistant to lift it.")
+
+
+def hold_moved(t, args):
+    """held_moved() for an Accept's arguments (--on-hold, --on-hold-at, --card): merge_gate.cmd_accept asks it under
+    each lock it holds, the one its Accept is saved under too. -> the words, or None."""
+    return held_moved(t, getattr(args, "on_hold", None), getattr(args, "on_hold_at", None), getattr(args, "card", False))
+
+
+def held_moved(t, shown, placed=None, card=False):
     """dmalis/shepherdr#730: an On hold card's Merge anyway (accept --on-hold <commit>) accepts only the commit its card
-    showed held: a newer hand-in, or a hold taken off since, is a new decision. -> the words, or None."""
+    showed held: a newer hand-in, or a hold taken off since, is a new decision. Layer 8 (review): and only the hold it
+    showed (--on-hold-at, when it was placed): one replaced since at the same commit is another hold, and the app's
+    card (card) always names it. -> the words, or None."""
     if not shown:
         return None
     h = t.get("on_hold") if isinstance(t.get("on_hold"), dict) else {}
     at = str(h.get("head") or "")
+    if (placed is not None or card) and str(placed) != str(h.get("at")):
+        return (f"{on_hold_line(t) or 'It is not On hold now'}. Its card showed another hold than this one: nothing "
+                "accepted. Look at its card again and decide there.")
     if on_hold_line(t) and at and (at.startswith(shown) or shown.startswith(at)) and len(shown) >= 7:
         return None
     return (f"Its card showed it On hold at commit {shown[:7]}, and that has changed since"
@@ -1975,8 +2051,8 @@ def queued_out(s, t, v=None):
     if t.get("state") not in ("running", "ready"):
         return None
     head = (v or {}).get("headRefOid") or t.get("head")
-    if not head or accepted(t, head):
-        return None
+    if not head or accepted(t, head) and not (on_hold_line(t) and not hold_seen(t)):
+        return None   # layer 8 (review): an Accept given before its On hold (or from a card that didn't show it) passes nothing
     if not new(t):
         return proof_missing(s, t)
     from .settings import merge_policy

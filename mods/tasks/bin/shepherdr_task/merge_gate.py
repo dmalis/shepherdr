@@ -223,7 +223,8 @@ def _vision(s, t, head, v, accept, call):
 
 def _checks(s, t, head, v, accept, call):
     from . import landing
-    return merge_guard.hold(t, head, v) or landing.view_hold(t, v, accept, s)
+    # #923 (layer 8): the person's Accept is bound to this read before the checks' own wait (a read of another head)
+    return landing.accept_hold(s, t, v, accept) or merge_guard.hold(t, head, v) or landing.view_hold(t, v, accept, s)
 
 
 def _main_red(s, t, head, v, accept, call):
@@ -754,7 +755,7 @@ def cmd_accept(args):
         # dmalis/shepherdr#882: the record checked again under the lock it is saved under, with a pull request found
         # since on record first (as above)
         wt and not t.get("pr") and own_open_pr(s, t, anywhere=True)
-        if stale := landing.card_moved(t, args) or landing.red_main_moved(s, t, args):
+        if stale := landing.card_moved(t, args) or landing.red_main_moved(s, t, args) or landing.hold_moved(t, args):
             from .overrides import Stale
             raise Stale(f"{s.name(t)} isn't accepted. {stale}")
         t.pop("attention", None)
@@ -769,7 +770,9 @@ def cmd_accept(args):
         # layer 8: a red base's Accept (--red-main) passes that red base only; every other hold reads as for Herdr's own
         red = bool(getattr(args, "red_main", None))
         if t["merge_by"] == "person" and (head := landing.card(t)["head"]):
-            t["landing_accepted"] = {"head": head, "base": landing.card(t)["into"], **({"only": landing.RED_MAIN} if red else {})}
+            t["landing_accepted"] = {"head": head, "base": landing.card(t)["into"], **({"only": landing.RED_MAIN} if red else {}),
+                                     # layer 8: from the card that showed its On hold (refused/held_moved checked it)
+                                     **({"held": landing.hold_mark(t)} if getattr(args, "on_hold", None) and landing.hold_mark(t) else {})}
         if not wt:
             # Worked in the folder itself: nothing to merge.
             finish(s, t)

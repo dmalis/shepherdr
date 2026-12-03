@@ -84,6 +84,19 @@ test("review blocker 4: Merge anyway accepts only the commit its card showed (ac
   }
 });
 
+test("layer 8: Merge anyway names the hold its card showed (accept --on-hold-at), so a hold replaced since is refused", async () => {
+  const head = "e4e59f4a1b2c3d4e5f60718293a4b5c6d7e8f901";
+  for (const [onHoldAt, want] of [[1000, ["--on-hold-at", "1000"]], [undefined, []], ["1000; rm", []], [-1, []]] as const) {
+    const { ran, spy } = spawned("{}");
+    try {
+      await act({ terminals: new Map() } as any, { type: "accept", task: "SHOP-26", onHold: head, onHoldAt }, compat());
+    } finally { spy.mockRestore(); }
+    const r = ran.find((a) => a[0] === "shepherdr-task")!;
+    const i = r.indexOf("--on-hold-at");
+    expect(i < 0 ? [] : r.slice(i, i + 2)).toEqual([...want]);
+  }
+});
+
 test("review blocker 3: a hold's lines reach its facts whole; its row's line is one line", () => {
   const f = taskFacts(held());
   expect(f.onHoldWhy!.split("\n")).toHaveLength(2);

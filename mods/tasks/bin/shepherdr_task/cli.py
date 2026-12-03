@@ -743,6 +743,7 @@ def main():
     c.add_argument("--base", help="the base commit its card showed held (with --head)")
     # dmalis/shepherdr#730: an On hold card's Merge anyway: accepted only while it is On hold at the commit the card showed
     c.add_argument("--on-hold", metavar="COMMIT", help="the commit its On hold card showed: accepted only while it is On hold at that commit")
+    c.add_argument("--on-hold-at", metavar="MS", type=int, help="when the hold its On hold card showed was placed: accepted only while it is that hold (the app's card always sends it)")
     # dmalis/shepherdr#882: the approval record its card showed (landing.card): accepted only while it is the task's now
     c.add_argument("--commit", metavar="COMMIT", help="the commit its card showed: accepted only while it is the task's now")
     c.add_argument("--into", metavar="BRANCH", help="the branch its card showed it merging into: accepted only while it is that one now")

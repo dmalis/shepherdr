@@ -482,7 +482,7 @@ export function HoldChoices({ t, hw, acts, merging, past }: { t: Task; hw: HoldW
   const run: Record<Exclude<HoldChoice, 'close'>, () => Promise<string | null>> = {
     review: () => attempt({ type: 'task-review-more', chat: taskChat(t) }),
     // only the commit this card showed held: a newer hand-in, or the hold taken off since, is refused (a new decision)
-    merge: () => attempt({ type: 'accept', task: t.id, ...acceptCard(t), ...(t.settings?.onHoldHead ? { onHold: t.settings.onHoldHead } : {}) }),
+    merge: () => attempt({ type: 'accept', task: t.id, ...acceptCard(t), ...(t.settings?.onHoldHead ? { onHold: t.settings.onHoldHead, onHoldAt: t.settings.onHoldAt } : {}) }),
   }
   const added = !!t.settings?.onHoldRound
   const closeLine = hw.choices.find((c) => c.id === 'close')!.line

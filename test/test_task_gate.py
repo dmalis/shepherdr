@@ -29,6 +29,7 @@ class _Gate(test_landing.Base):
     _o = test_landing.OneHeadOneDestination
     view, handed_in, accept, scheduler, pending, local, ended = _o.view, _o.handed_in, _o.accept, _o.scheduler, \
         _o.pending, _o.local, _o.ended
+    rebased_merge, extra_tree = _o.rebased_merge, _o.extra_tree
     DONE = _o.DONE
     del _o
 
@@ -146,6 +147,67 @@ class AnAcceptBindsTheCheckedCommit(_Gate):
         self.gone()
         self.assertNotIn("dropped", self.task["base_hold"])
 
+    def test_the_merge_guards_own_read_of_another_head_ends_the_accept(self):
+        """2, any later read: a red base set the Accept's queue retry aside, and GitHub showed a; b is pushed outside
+        Shepherdr before the scheduler read it. The base turns green and the retry's merge (systemic.let_go: the one
+        merge call, reading GitHub itself) reads b: the Accept ends there too, before the checks' wait, so no retry of
+        it is kept, GitHub is never asked to merge, and its card says what the Accept was for and what it is now."""
+        from shepherdr_task import github, merge_guard, cutoff, issue_link, queue_owed, systemic, triage_fix
+        for older in (False, True):
+            with self.subTest(older=older):
+                self.setUp()
+                self.settings({"merge": "ask"})
+                self.round(NONE)
+                a = self.handed_in("ask")
+                self.task.pop("landing_v") if older else None
+                self.assertFalse(self.accept(self.pending(a), commit=a, into="main", card=True), "checks still run")
+                self.assertEqual(self.task["landing_accepted"].get("seen"), True, "GitHub showed a")
+                self.task["base_hold"] = {"since": 1, "dropped": a}
+                self.task.pop("auto_merge", None)
+                b, calls = "b" * 40, []
+                gh = test_landing.github_as(lambda: self.view(b), calls)
+                with mock.patch.object(github, "pr_view", lambda t: self.view(b)), \
+                        mock.patch.object(github, "gh", gh), mock.patch.object(merge_guard.github, "gh", gh), \
+                        mock.patch.object(systemic, "queue_entry", lambda t: None), \
+                        mock.patch.object(merge_guard, "read", lambda s, t, v: v), \
+                        mock.patch.object(cutoff, "read", lambda s, t, v, **k: v), \
+                        mock.patch.object(issue_link, "merge_hold", lambda *x: None), \
+                        mock.patch.object(queue_owed, "hold", lambda *x: None), \
+                        mock.patch.object(triage_fix, "queue_hold", lambda *x: None), \
+                        mock.patch("shepherdr_task.main_breaks.hold", lambda *x, **k: None):
+                    systemic.let_go(self.store, "main", {"tasks": {}, "told": []}, [self.task], True, {})
+                self.assertFalse(any(c[:2] == ("pr", "merge") for c in calls), "b never merges on a's Accept")
+                self.gone()
+                self.assertRegex(self.task.get("waits_why") or "", f"your Accept was for (commit )?{a[:7]}",
+                              "its card says the Accept is over, and why")
+
+    def test_a_clean_rebase_replays_on_a_git_before_2_40(self):
+        """#923's must-keep 5 (layer 8): a git whose merge-tree has no --merge-base (2.38, 2.39) still replays a clean
+        rebase, so `merge --rebased` lands the accepted commit rebased; an edit and its revert added after the Accept
+        still asks again there."""
+        from shepherdr_task import after_merge
+        real = after_merge.git
+
+        def old_git(cwd, *args, **k):   # git 2.38/2.39: merge-tree --write-tree, without --merge-base
+            if args[:1] == ("merge-tree",) and any(str(a).startswith("--merge-base") for a in args):
+                return False, "", "error: unknown option `merge-base=x'\nusage: git merge-tree [--write-tree] [<options>] <branch1> <branch2>"
+            return real(cwd, *args, **k)
+        for extra in (False, "revert"):
+            with self.subTest(extra=extra), contextlib.ExitStack() as stack:
+                self.setUp()
+                self.local(stack)
+                stack.enter_context(mock.patch.object(after_merge, "git", old_git))
+                self.settings({"merge": "ask"})
+                self.round(NONE)
+                main = self.store.loc["folder"]
+                if extra:
+                    with self.assertRaises(Fail):
+                        self.rebased_merge(extra=extra)
+                    self.assertNotEqual(self.task["state"], "done", "asks again")
+                    continue
+                self.rebased_merge(extra=False)
+                self.assertEqual(self.git(main, "rev-parse", "main"), self.git(self.wt, "rev-parse", "HEAD"), "landed")
+
     def test_an_expired_accepts_queued_merge_expires_with_it(self):
         """3. The Accept put it in GitHub's merge queue; b is pushed, GitHub drops it from the queue: the Accept ends and
         its queue entry with it, so no retry reaches the merge call without a fresh Accept."""
@@ -167,6 +229,88 @@ class AnAcceptBindsTheCheckedCommit(_Gate):
                     self.read(self.view(b))
                 self.gone()
                 self.assertEqual(calls, [], "no retry of the queue's merge on an Accept that ended")
+
+
+class AHoldBlocksMarkAsDone(_Gate):
+    """A must-keep from other spaces' Assistants (Stable's code, 2026-12-03): a go-live change its Assistant held merged
+    on a Mark as done. The developer's Mark as done passes its Assistant's hold only from a card that showed that hold
+    at the commit it acts on (--on-hold, bound like #923's Accept); any other is refused with the hold's words, an agent
+    never passes it, and an Accept given before the hold never lands a later merge (your Assistant's answer)."""
+    GO_LIVE = "waits for the go-live on Monday"
+
+    def on_hold(self):
+        """Ready under Merge on its own once checks pass, its Assistant's hold (answer --land hold) at its commit."""
+        self.settings({"merge": "checks"})
+        self.round(NONE)
+        a = self.handed_in("checks")
+        self.task["on_hold"] = {"why": self.GO_LIVE, "head": a, "at": 1, "next": landing.ON_HOLD_NEXT}
+        return a
+
+    def not_accepted(self, **k):
+        """The developer's Accept with k: refused with the hold's words, nothing merged, still On hold."""
+        a = self.task["head"]
+        with self.assertRaises(Fail) as e:
+            self.assertFalse(self.accept(self.view(a), **k))
+        self.assertIn(self.GO_LIVE, str(e.exception))
+        self.assertIn("on_hold", self.task)
+        self.assertNotEqual(self.task["state"], "done")
+        self.assertNotIn("landing_accepted", self.task)
+
+    def test_a_mark_as_done_from_a_view_that_didnt_show_the_hold_is_refused(self):
+        a = self.on_hold()
+        self.not_accepted(commit=a, into="main", card=True)   # an older tab, voice, a watch: the record, not the hold
+        self.not_accepted()   # the developer's own shell, naming nothing
+
+    def test_the_card_that_showed_the_hold_merges_it(self):
+        a = self.on_hold()
+        self.assertTrue(self.accept(self.view(a), commit=a, into="main", card=True, on_hold=a[:7],
+                                    on_hold_at=self.task["on_hold"]["at"]))
+
+    def test_an_old_cards_accept_never_passes_a_newer_hold_at_the_same_commit(self):
+        """Review round 1 (blocker): the card showed the Monday hold; its Assistant replaced it with a Tuesday cutover hold
+        at the same commit. That card's Merge anyway accepts nothing; the card showing the Tuesday hold merges it."""
+        a = self.on_hold()
+        monday = self.task["on_hold"]["at"]
+        self.GO_LIVE = "waits for the Tuesday cutover"
+        self.task["on_hold"] = {"why": self.GO_LIVE, "head": a, "at": monday + 1, "next": landing.ON_HOLD_NEXT}
+        self.not_accepted(commit=a, into="main", card=True, on_hold=a[:7], on_hold_at=monday)
+        self.not_accepted(commit=a, into="main", card=True, on_hold=a[:7])   # an older page: no hold named
+        self.assertTrue(self.accept(self.view(a), commit=a, into="main", card=True, on_hold=a[:7], on_hold_at=monday + 1))
+
+    def test_a_pull_request_already_in_githubs_queue_comes_out_when_its_assistant_holds_it(self):
+        """Review round 1 (blocker): accepted and queued in GitHub's merge queue; its Assistant then holds it at the same
+        commit. The scheduler takes it out of the queue, so GitHub never lands it on the earlier Accept."""
+        from shepherdr_task import tick
+        self.settings({"merge": "ask"})
+        self.round(NONE)
+        a = self.handed_in("ask")
+        self.assertTrue(self.accept(self.view(a), commit=a, into="main", card=True), "GitHub's merge: its queue")
+        self.task["on_hold"] = {"why": self.GO_LIVE, "head": a, "at": 2, "next": landing.ON_HOLD_NEXT}
+        out = []
+        with mock.patch.object(tick, "queue_entry", lambda t: {"in": True, "auto": False}), \
+                mock.patch.object(tick, "unqueue", lambda q: out.append(q) or (True, "")):
+            self.assertTrue(tick.refuse_queue(self.store, self.task, self.view(a), {}))
+        self.assertEqual(len(out), 1, "taken out of GitHub's merge queue")
+        self.assertIn(self.GO_LIVE, self.task["queue_refused"]["why"])
+
+    def test_an_agent_never_passes_it(self):
+        from shepherdr_task import vision_hold
+        a = self.on_hold()
+        with mock.patch.object(vision_hold, "by_person", lambda args=None: False):
+            self.not_accepted(commit=a, into="main", card=True, on_hold=a)
+
+    def test_an_accept_given_before_the_hold_never_lands_a_later_merge(self):
+        """Accepted while its checks run (the scheduler's retry merges it later); its Assistant holds it meanwhile: the
+        retry merges nothing, and the card that shows the hold is the one that can still merge it."""
+        self.settings({"merge": "ask"})
+        self.round(NONE)
+        a = self.handed_in("ask")
+        self.assertFalse(self.accept(self.pending(a), commit=a, into="main", card=True), "checks still run")
+        self.task["on_hold"] = {"why": self.GO_LIVE, "head": a, "at": 2, "next": landing.ON_HOLD_NEXT}
+        self.assertEqual(self.scheduler(self.DONE, auto=None), (False, []), "the go-live hold holds its retry")
+        self.assertIn("on_hold", self.task)
+        self.assertTrue(self.accept(self.view(a), commit=a, into="main", card=True, on_hold=a[:7],
+                                    on_hold_at=self.task["on_hold"]["at"]))
 
 
 class AFixForARedMain(unittest.TestCase):

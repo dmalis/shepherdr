@@ -20,6 +20,62 @@ J = lambda *p: os.path.join(ROOT, *p)
 SHIPPED = ("mods", "bin", "hooks", "herdr", "templates", "service", "core", "web/src", "web/plugins", "web/shared")
 
 
+def accept_check_misses(sources):
+    """#923, the Accept's one check (landing.unbound) on every merge path: sources {file name: its Python}. -> what
+    misses it. Each function is read on its own (#923's must-keep 4, layer 8): its calls and its moves are the ones in
+    its own body, never a nested function's or a lambda's (one never called guards nothing), and a nested function is
+    named by its path (outer.inner)."""
+    import ast
+    calls, merges = {}, set()   # (file, function): the names it calls (review round 3: a call, never a comment's
+    # words); the functions that move a branch here themselves
+
+    def own(fn):   # the nodes of fn's own body: a nested def or lambda is its own function
+        todo = list(ast.iter_child_nodes(fn))
+        while todo:
+            node = todo.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                continue
+            yield node
+            todo.extend(ast.iter_child_nodes(node))
+
+    def moves(fn):   # review round 2: a git call's own words (a list, a tuple or the call's arguments), in order
+        for node in own(fn):
+            words = node.args if isinstance(node, ast.Call) else node.elts if isinstance(node, (ast.List, ast.Tuple)) \
+                else []
+            words = [w.value for w in words if isinstance(w, ast.Constant) and isinstance(w.value, str)]
+            if "--ff-only" in words or any(a == "fetch" and b == "." for a, b in zip(words, words[1:])) or \
+                    isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) == "ff_merge":
+                return True
+        return False
+
+    def visit(f, node, path):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                name = f"{path}.{child.name}" if path else child.name
+                calls[(f, name)] = {getattr(c.func, "id", getattr(c.func, "attr", None))
+                                    for c in own(child) if isinstance(c, ast.Call)}
+                merges.add((f, name)) if moves(child) else None
+                visit(f, child, name)
+            elif not isinstance(child, ast.Lambda):
+                visit(f, child, path if not isinstance(child, ast.ClassDef) else f"{path}.{child.name}".lstrip("."))
+    for f, src in sources.items():
+        visit(f, ast.parse(src), "")
+    bad = []
+    # review round 1: each merge entry point, by name, asks the check itself: GitHub's merge and its retry, the one
+    # merge call (merge_guard.pr_merge through the Merge gate's checks hold), ready's hand-in; and every function that
+    # moves a base to a task's branch here asks unbound_here
+    for (f, name), check in (("merge_gate.py", "_merge_now"), "unbound_hold"), (("landing.py", "accept_hold"), "unbound_hold"), \
+            (("merge_guard.py", "pr_merge"), "decide"), (("merge_gate.py", "_checks"), "accept_hold"), \
+            (("hand_in.py", "finalize"), "unbound"):   # layer 8: pr_merge's holds are merge_gate.HOLDS (decide)
+        if f in sources and check not in calls.get((f, name), ()):
+            bad.append(f"{f}: {name} asks landing.{check} (#923)")
+    # ff_merge: its callers ask; update_main: its base catching up with the remote's, no task's branch
+    for f, name in sorted(merges - {("merge_gate.py", "ff_merge"), ("github.py", "update_main")}):
+        if "unbound_here" not in calls[(f, name)]:
+            bad.append(f"{f}: {name} merges a task here without landing.unbound_here (#923)")
+    return bad
+
+
 def text_files():
     for top in SHIPPED:
         for d, dirs, files in os.walk(J(top)):
@@ -376,41 +432,28 @@ console.log(JSON.stringify(out));"""
                 with open(os.path.join(folder, f), encoding="utf-8") as fh:
                     if read.search(fh.read()):
                         bad.append(f"{f}: reads the Accept's head or base (landing.unbound compares them)")
-        import ast
-        calls, merges = {}, set()   # (file, function): the names it calls (review round 3: a call, never a comment's
-        # words); the functions that move a branch here themselves
-
-        def moves(fn):   # review round 2: a git call's own words (a list, a tuple or the call's arguments), in order
-            for node in ast.walk(fn):
-                words = node.args if isinstance(node, ast.Call) else node.elts if isinstance(node, (ast.List, ast.Tuple)) \
-                    else []
-                words = [w.value for w in words if isinstance(w, ast.Constant) and isinstance(w.value, str)]
-                if "--ff-only" in words or any(a == "fetch" and b == "." for a, b in zip(words, words[1:])) or \
-                        isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) == "ff_merge":
-                    return True
-            return False
+        sources = {}
         for f in sorted(os.listdir(folder)):
             if f.endswith(".py"):
                 with open(os.path.join(folder, f), encoding="utf-8") as fh:
-                    src = fh.read()
-                for node in ast.walk(ast.parse(src)):
-                    if isinstance(node, ast.FunctionDef):
-                        calls[(f, node.name)] = {getattr(c.func, "id", getattr(c.func, "attr", None))
-                                                 for c in ast.walk(node) if isinstance(c, ast.Call)}
-                        merges.add((f, node.name)) if moves(node) else None
-        # review round 1: each merge entry point, by name, asks the check itself: GitHub's merge and its retry, the one
-        # merge call (merge_guard.pr_merge through view_hold; every other caller of GitHub's merge goes through it),
-        # ready's hand-in; and every function that moves a base to a task's branch here asks unbound_here
-        for (f, name), check in (("merge_gate.py", "_merge_now"), "unbound_hold"), (("landing.py", "view_hold"), "unbound_hold"), \
-                (("merge_guard.py", "pr_merge"), "decide"), (("merge_gate.py", "_checks"), "view_hold"), \
-                (("hand_in.py", "finalize"), "unbound"):   # layer 8: pr_merge's holds are merge_gate.HOLDS (decide)
-            if check not in calls.get((f, name), ()):
-                bad.append(f"{f}: {name} asks landing.{check} (#923)")
-        # ff_merge: its callers ask; update_main: its base catching up with the remote's, no task's branch
-        for f, name in sorted(merges - {("merge_gate.py", "ff_merge"), ("github.py", "update_main")}):
-            if "unbound_here" not in calls[(f, name)]:
-                bad.append(f"{f}: {name} merges a task here without landing.unbound_here (#923)")
+                    sources[f] = fh.read()
+        bad += accept_check_misses(sources)
         self.assertEqual(bad, [])
+
+    def test_the_accept_guard_reads_each_function_on_its_own(self):
+        """#923's must-keep 4 (layer 8): a check inside a nested function that is never called guards nothing. Each
+        function's calls and moves are its own, never a nested function's, so a merge here beside an uncalled nested
+        check, and a nested function that merges without the check, both fail the guard; a function that asks the
+        check itself before it merges passes."""
+        ok = "def ff(s, t):\n    if unbound_here(s, t):\n        return\n    git(f, 'merge', '--ff-only', t['branch'])\n"
+        outer = ("def ff(s, t):\n    def never():\n        return unbound_here(s, t)\n"
+                 "    git(f, 'merge', '--ff-only', t['branch'])\n")
+        inner = ("def ff(s, t):\n    unbound_here(s, t)\n    def later():\n"
+                 "        git(f, 'merge', '--ff-only', t['branch'])\n    return later\n")
+        self.assertEqual([m for m in accept_check_misses({"x.py": ok}) if m.startswith("x.py")], [])
+        self.assertIn("x.py: ff merges a task here without landing.unbound_here (#923)", accept_check_misses({"x.py": outer}))
+        self.assertIn("x.py: ff.later merges a task here without landing.unbound_here (#923)",
+                      accept_check_misses({"x.py": inner}))
 
     def test_every_install_health_check_goes_through_the_one_runner(self):
         """Layer 4a (#846): the install step's health is one ordered list of named checks run by tools/sync/health.py,
