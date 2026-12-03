@@ -2284,6 +2284,34 @@ class TaskStoreGuard(unittest.TestCase):
         self.assertEqual(bad, [], "a list's archive is written by store.Store only")
 
 
+class OwnerGuard(unittest.TestCase):
+    """Layer 5b (docs/specs/layers/5b-the-owner.md): the owner's API has one server, one client and one start rule.
+    Only owner.py serves a Unix socket or reads a peer's credentials, names the owner's socket or the rollback's mark,
+    and only the scheduler's round keeps it served (owner.keep); task_store's reads ask it through owner.ask."""
+
+    FOLDER = TaskStoreGuard.FOLDER
+
+    def files(self):
+        for f in sorted(os.listdir(self.FOLDER)):
+            if f.endswith(".py") and f != "owner.py":
+                with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                    yield f, fh.read()
+
+    def test_only_the_owner_serves_its_socket_and_reads_who_calls(self):
+        bad = [f for f, text in self.files()
+               if re.search(r"start_unix_server|SO_PEERCRED|LOCAL_PEER|\bsock\.(?:bind|listen)\(|['\"]\.owner\.sock['\"]|['\"]\.rollback['\"]",
+                            text)]
+        self.assertEqual(bad, [], "a Unix socket served, a peer read or the owner's socket or fence named outside owner.py")
+
+    def test_only_the_schedulers_round_keeps_the_owner_served(self):
+        keepers = [f for f, text in self.files() if re.search(r"\bowner\.(keep|serve)\(", text)]
+        self.assertEqual(keepers, ["automations.py"], "the owner is served by the scheduler's round (cmd_scheduler) only")
+
+    def test_reads_ask_the_owner_only_through_owner_ask(self):
+        callers = [f for f, text in self.files() if re.search(r"\bowner\.(call|ask)\(", text)]
+        self.assertEqual(callers, ["task_store.py"], "the store's reads ask the owner through task_store (owner.ask)")
+
+
 class EffectiveSettingsOneDeclaration(unittest.TestCase):
     """Layer 3c (docs/specs/layers/3c-effective-settings.md): the settings declaration is read through the one module.
     Only settings.py (its DEFAULTS' cap) and effective_settings.py import its generated copy, and the service and the

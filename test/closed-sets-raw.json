@@ -594,9 +594,6 @@
  "mods/tasks/bin/shepherdr_task/schedule_gate.py": {
   "settle: kind == \"failed\"": 4
  },
- "mods/tasks/bin/shepherdr_task/scheduler.py": {
-  "ensure_scheduler: t.get(\"state\") in (\"scheduled\", \"queued\", \"running\", \"ready\")": 1
- },
  "mods/tasks/bin/shepherdr_task/self_update.py": {
   "cmd_update_shepherdr: t.get(\"state\") == \"done\"": 1,
   "outcome_words: \"code\" in u": 1

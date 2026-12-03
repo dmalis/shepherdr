@@ -1191,9 +1191,13 @@ def cmd_scheduler(args):
         json.dump({"pid": os.getpid(), "hash": started, "at": now(), "terminal": os.environ.get("HC_TERMINAL_ID"),
                    "started": process_start(os.getpid())}, f)     # when this process began: what a reused pid isn't
     print(f"shepherdr-automations: watching {STORE} every 15 s.", flush=True)
+    from . import owner
+    served = None   # layer 5b: the owner's API, while its switch is on (owner.keep)
     while True:
         report = {"started": [], "done": [], "attention": [], "fired": []}
         began = time.time()
+        if not args.once:
+            served = owner.keep(served, say=lambda line: print(f"{time.strftime('%H:%M:%S')} {line}", flush=True))
         try:
             if not test and not layout.is_root():   # a channel's root has no old data (#848)
                 layout.heal_back(WHERE)       # rolled back: what was written at the new paths just after, taken back

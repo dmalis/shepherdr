@@ -9,7 +9,9 @@ import time
 import zipfile
 
 from .base import bundle, ENTRY, hc_json, HOME, LIVE_ENTRY, run
-from .store import read_list, store_files
+from .store import read_list, store_files, TaskState
+
+AT_WORK = (TaskState.SCHEDULED, TaskState.QUEUED, TaskState.RUNNING, TaskState.READY)   # a list that wants the scheduler
 
 
 def script_hash(path=None):
@@ -203,8 +205,19 @@ def ensure_scheduler(quiet=False, want=False):
     """Keeps one scheduler on this machine while any folder has automations or tasks at work (it
     runs the queue and tells Assistants their tasks' news), and always on the machine that serves the web app
     (its home round tells Everything every machine's news: home.main_here): herdr-core runs it (hc run --keep) as
-    shepherdr-automations, in Shepherdr's own herdr-core session (base.SESSION) like everything it starts."""
-    need = any((d := read_list(p) or {}).get("automations") or any(t.get("state") in ("scheduled", "queued", "running", "ready") for t in d.get("tasks") or [])
+    shepherdr-automations, in Shepherdr's own herdr-core session (base.SESSION) like everything it starts.
+    With the owner's switch on (layer 5b, owner.py), always: the owner holds state whether or not work runs. Never
+    while the rollback's fence is up, and one look-and-start at a time with it (owner.admitted)."""
+    from . import owner
+    try:
+        with owner.admitted() as fenced:
+            return _ensure(fenced, want, owner.on())
+    except owner.StartBusy as e:
+        return {"running": False, "started": False, "needed": True, "note": str(e)}
+
+
+def _ensure(fenced, want, owner_on):
+    need = owner_on or any((d := read_list(p) or {}).get("automations") or any(t.get("state") in AT_WORK for t in d.get("tasks") or [])
                for p in store_files())
     if not need:
         from .home import main_here
@@ -218,6 +231,9 @@ def ensure_scheduler(quiet=False, want=False):
     if (ok and not moved) or not need:
         return {"running": ok, "started": False, "needed": bool(need),
                 "note": "The scheduler is running." if ok else "Nothing at work here: no scheduler needed."}
+    if fenced:
+        return {"running": ok, "started": False, "needed": True, "fenced": fenced,
+                "note": f"A rollback is under way ({fenced}): the scheduler isn't started until it ends."}
     if k:
         # Its program was lost (a restart left a shell), or it runs a channel's release by its own path: replace it.
         run(["hc", "kill", SCHEDULER])
