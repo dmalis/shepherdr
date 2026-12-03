@@ -131,7 +131,7 @@ test("#883's follow-up: answered on its card but its question not taken back, th
     const html = opened(snap(t, shepherdr))
     expect(html).toContain('data-card="handup:bd11aa"')
     // the pick saved, marked; never the generic answers again (a second answer, or words to Shepherdr's chat)
-    expect(html).toMatch(/<button type="button" class="dc-opt on" disabled="" aria-pressed="true">(?:(?!<\/button>).)*?<span class="dc-l">Put it on hold</)
+    expect(html).toMatch(/<button type="button" class="dc-opt on" disabled=""[^>]*aria-pressed="true"[^>]*>(?:(?!<\/button>).)*?<span class="dc-l">Put it on hold</)
     expect(html).toContain('“Put it on hold” is saved, but its question wasn’t taken back.')
     expect(html).toMatch(/>Retry<\/button>/)
     expect(html).not.toContain('Or answer in your own words')

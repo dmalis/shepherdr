@@ -227,6 +227,8 @@ export function Options({ options, several, acts, readOnly, focusFirst }: { opti
             aria-disabled={mine || o.going || undefined}
             aria-busy={shown || undefined}
             aria-pressed={several || o.on !== undefined ? !!o.on : undefined}
+            // its name is its words (and Recommended); what it changes, or what it is doing, its description
+            aria-label={o.recommended ? `${o.label}, Recommended` : o.label}
             aria-describedby={o.changes || shown ? cid : undefined}
             onClick={() => {
               if (o.going || waiting(p)) return

@@ -105,7 +105,8 @@ async function check(browser: Browser, url: string, kase: (typeof CASES)[number]
   if (!(await row.count())) bad.push('Escape folded the tray row')
   const focused = await page.evaluate(() => {
     const a = document.activeElement as HTMLElement | null
-    return { text: a?.textContent ?? '', inRow: !!a?.closest('.qtray li.on') }
+    // its name, as a screen reader says it (a choice's row also holds what it changes, under its words)
+    return { text: a?.getAttribute('aria-label') ?? a?.textContent ?? '', inRow: !!a?.closest('.qtray li.on') }
   })
   if (focused.text !== 'One targeted fix' || !focused.inRow) bad.push(`after Escape, focus is on "${focused.text}"${focused.inRow ? '' : ' outside the row'}`)
 
@@ -129,7 +130,7 @@ async function recover(browser: Browser, url: string, kase: (typeof CASES)[numbe
   // the next read: its typed ask answered, Merge saved on its wait, its hand-up still up
   await reread(url, { typedAsk: null, landed: { wait: WAIT, how: 'merge' } })
   await row.getByText('“Merge” is saved, but its question wasn’t taken back.').waitFor({ timeout: 5000 })
-  const marked = await row.locator('button.chip[aria-pressed="true"]').allTextContents()
+  const marked = await row.locator('button.dc-opt[aria-pressed="true"] .dc-l').allTextContents()
   if (JSON.stringify(marked) !== '["Merge"]') bad.push(`marked ${JSON.stringify(marked)}, not Merge`)
   if (!(await row.getByText(BUSY).count())) bad.push('the error that brought it here is gone')
   for (const no of ['Answer in chat', 'Fix the comment first', 'One targeted fix'])
@@ -244,7 +245,7 @@ async function stale(browser: Browser, url: string, kase: (typeof CASES)[number]
   await row.getByText(STALE).waitFor({ timeout: 5000 })
   await sentN(page, sent, 1)
   if (JSON.stringify(sent) !== JSON.stringify([MERGE])) bad.push(`it sent ${JSON.stringify(sent)}`)
-  if (await row.locator('button.chip[aria-pressed="true"]').count()) bad.push('Merge shows as picked')
+  if (await row.locator('button.dc-opt[aria-pressed="true"]').count()) bad.push('Merge shows as picked')
   if (kase.up) {
     // the next read: Hold saved on its wait, the hand-up still up: the row shows Hold, never Merge
     await reread(url, { typedAsk: null, landed: { wait: WAIT, how: 'hold' } })
