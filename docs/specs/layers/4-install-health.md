@@ -59,6 +59,8 @@ def health(checks, sleep=time.sleep, clock=...) -> Result
   missing token, a hash that is not the candidate's) fails at once: a real failure still rolls back, and fast.
 - **The deadlines keep the numbers in `sync-pipeline.md`**: `FORK_SYNC_HEALTH_WAIT_S` (30 s) for the web line, the
   Assistants and `tasks`; `doctor` is one try; the scheduler's own 30 s / 5 min stay with its state machine (section 5).
+  The first ask of a check always gets at least 5 s (`health.FIRST_ASK_S`), however short the wait; later asks only
+  what is left. A wait of 0, as the test world sets, once gave 0.1 s and failed on GitHub's slower machine.
 - **Words are fixed words from the state**: no path, no output of a program, no pinned socket (#846's must-keep 4):
   a test asks every failing check's words for none of them.
 - The two lists: `install.checks(s, repo, sha, ins, update, candidate)` (Stable, a root's own home: hooks on the

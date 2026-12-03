@@ -11,6 +11,7 @@ import time
 from typing import Callable, NamedTuple, Optional
 
 STEP_S = 2.0                      # between two asks of a not-yet check (the old `until`'s step, capped by its wait / 15)
+FIRST_ASK_S = 5.0                 # the least the first ask of a check gets, however short its wait: a program must start
 
 
 class Pending(str):
@@ -60,7 +61,7 @@ def settle(check, sleep, clock):
     wait = check.wait() if check.wait else None
     start, tries = clock(), 0
     while True:
-        left = None if wait is None else max(0.1, start + wait - clock())
+        left = None if wait is None else max(0.1 if tries else FIRST_ASK_S, start + wait - clock())
         tries += 1
         try:
             got = check.probe(left) if check.takes_left else check.probe()

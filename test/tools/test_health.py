@@ -150,6 +150,22 @@ class Deadline(unittest.TestCase):
         self.assertLessEqual(max(naps), 2.0)
 
 
+    def test_the_one_ask_of_a_short_wait_still_has_time_to_run(self):
+        """GitHub's run of #938: with a wait of 0 the one ask was cut to 0.1 s, too little to start a program, so a
+        slower machine read an Assistant as not listed. The first ask always gets a few seconds; later asks only what is
+        left of the wait."""
+        for wait in (0, 1):
+            with self.subTest(wait=wait):
+                t, given = Time(), []
+                health.health([Check("assistants", lambda left: given.append(left), lambda: wait, takes_left=True)],
+                              sleep=t.sleep, clock=t.clock)
+                self.assertEqual(given, [health.FIRST_ASK_S])
+        t, given = Time(), []
+        health.health([Check("web", lambda left: given.append(left) or Pending("x"), lambda: 30, takes_left=True)],
+                      sleep=t.sleep, clock=t.clock)
+        self.assertEqual(given[:2], [30, 28])
+
+
 class Words(unittest.TestCase):
     """#846's must-keep 4, for the install's own words: no home path, no socket path, no host."""
     PRIVATE = re.compile(r"/home/|/Users/|\.sock|/run/user")
