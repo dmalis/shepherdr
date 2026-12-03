@@ -233,6 +233,16 @@ class TheAnswerCommand(unittest.TestCase):
         self.assertIsNone(self.task(self.ref)["wait"].get("answer"), "today's record is untouched")
         self.assertEqual(self.stored()["state"], "open")
 
+    def test_the_landing_cards_answer_goes_through_settle_with_its_choice(self):
+        import test_whole_words
+        test_whole_words.WordsReachTheWorkerWhole.landing_wait(self)
+        self.me = {**SHOP}
+        self.answer("Wait for the release notes", land="hold")
+        self.assertEqual(self.stored()["closed"]["answer"]["words"], "Land: hold Wait for the release notes")
+        self.me = {**OTHER}   # a stale card from another space's Assistant: what was saved stands
+        with self.assertRaises(Fail):
+            self.answer("Merge it", land="merge")
+
     def test_switched_off_nothing_goes_through_the_store(self):
         authority.save({"everywhere": {"tasks": {"decides": "assistant"}}}, path=self.path)
         self.me = {**OTHER}
