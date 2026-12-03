@@ -13,7 +13,7 @@ import { attempt, definePlugin } from '@client/kernel.ts'
 import { ActBtn, ActError, Btn, useCardActs } from '@client/ui.tsx'
 import { press, waiting } from '@client/pending.ts'
 import { tierLabel } from '@shared/needs-words.ts'
-import { askKey, askRev, asksSent, asksShown, settingAct, settingAnswer } from '@shared/person-asks.ts'
+import { askKey, askRev, asksSent, asksShown, settingAnswer } from '@shared/person-asks.ts'
 import type { PersonAsk, SettingAsk, Snapshot } from '@shared/types.ts'
 import './open-asks.css'
 
@@ -22,11 +22,11 @@ import './open-asks.css'
 export const answerOf = (a: Pick<PersonAsk, 'id' | 'at' | 'again'>, answer: { text: string }): { type: 'person-ask'; ask: string; rev: number; text: string } =>
   ({ type: 'person-ask', ask: a.id, rev: askRev(a), text: answer.text })
 
-/** #928: a setting request's Set: the developer's own write through Settings (the same action Settings › Tasks sends),
- *  then their answer to its Assistant. A write refused says why and answers nothing; an answer lost after the write is
- *  settled anyway by the setting's move (shepherdr-task's news pass) */
-export const setIt = (a: PersonAsk & { setting: SettingAsk }) => async (): Promise<string | null> =>
-  (await attempt(settingAct(a.setting))) ?? attempt(answerOf(a, { text: settingAnswer(a.setting, true) }))
+/** #928: a setting request's Set: one action, bound to the card's revision. The service checks the saved request is
+ *  still open as it showed and the setting still at its value now, then writes it through Settings' own write and
+ *  answers (service/person-asks.ts setAsk): a withdrawn, re-asked or overtaken card changes nothing */
+export const setIt = (a: PersonAsk & { setting: SettingAsk }) => (): Promise<string | null> =>
+  attempt({ type: 'setting-ask', ask: a.id, rev: askRev(a) })
 
 /** #928: the setting a request names, its value now and the one its Assistant recommends, in its Settings row's words */
 function SettingLine({ s, id }: { s: SettingAsk; id: string }) {

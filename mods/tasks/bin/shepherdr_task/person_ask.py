@@ -387,6 +387,38 @@ def withdraw(args, ask_id, space):
     say(args, {"ask": ask_id, "withdrawn": True}, f"Ask {ask_id} withdrawn: its card is gone from Needs you.")
 
 
+def check_answer(args, ask_id):
+    """ask-answer --check (#928): before a setting request's Set writes the setting (the service's setting-ask, through
+    Settings' own write), the saved request as it stands: still open, at the revision the card showed, and its setting
+    still at the value it was asked over. Read under the list's lock; nothing is answered or written."""
+    rev = getattr(args, "rev", None)
+    try:
+        with open_store(args, wait=LOCK_WAIT) as s:
+            x = next((y for y in asks_of(s) if isinstance(y, dict) and y.get("id") == ask_id), None)
+            if not x:
+                raise Fail("That question isn't here any more: nothing was set.")
+            if not is_open(x):
+                raise Fail("That question was " + ("answered" if x.get("answered") else "withdrawn") + " already: "
+                           "nothing was set.")
+            if rev is None or rev != rev_of(x):
+                raise Fail("That card changed since you saw it: it was asked again. Read it again. Nothing was set.")
+            st = x.get("setting")
+            if isinstance(st, dict):
+                from . import effective_settings as E
+                try:
+                    v = setting_now(E.read(), s.loc["folder"], x.get("space"), st.get("key"))
+                except (KeyError, ValueError):
+                    raise Fail("The settings file couldn't be read, so the setting's value now isn't known: try again "
+                               "in a moment. Nothing was set.")
+                if v != st.get("was") or type(v) is not type(st.get("was")):
+                    key = st.get("key")
+                    raise Fail(f"{label_of(key)} is {setting_words(key, v)} now: it changed since this card asked. "
+                               "Nothing was set.")
+    except Busy:
+        raise Fail("Not saved: busy, try again. The task list was busy, so nothing was set. Run the same command again.")
+    say(args, {"ask": ask_id, "ok": True}, "It can still be answered as it showed.")
+
+
 def cmd_ask_answer(args):
     """The person answers one of the Assistant's asks, in words. A Ready task's Accept is never here: it stays on the
     task's own card, so a card read before a change can never merge another task."""
@@ -394,6 +426,8 @@ def cmd_ask_answer(args):
     if in_agent_terminal():   # cli.main refuses one first, before --detach or --on: this is the command's own check
         raise Fail(AGENT_REFUSED)
     ask_id = words(args.ask_id)
+    if getattr(args, "check", False):
+        return check_answer(args, ask_id)
     given = getattr(args, "text_opt", None)
     text = words(given if given is not None else getattr(args, "text", None))
     if not text:

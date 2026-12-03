@@ -9,13 +9,14 @@ import * as T from "../core/toasts.js";
 import { notifies } from "../web/shared/alerts.ts";
 import { actionUrl } from "../web/shared/action-link.ts";
 import type { Action } from "../web/shared/attention.ts";
+import { settingAct, settingAnswer } from "../web/shared/person-asks.ts";
 
 const MAX_CHOICES = 4;
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const ms = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
 
-/** where an ask's answer is sent: its list's folder and machine, and its own id there */
-export interface AskWhere { folder: string; machine: string | null; ask: string }
+/** where an ask's answer is sent: its list's folder and machine, and its own id there; a setting request's setting (#928) */
+export interface AskWhere { folder: string; machine: string | null; ask: string; setting?: SettingAsk }
 
 /** each list's open asks, as the snapshot's (another machine's id and place carry its name), and where each one's
  *  answer goes, by its id */
@@ -42,7 +43,8 @@ export function personAsksOf(lists: any[]): { asks: PersonAsk[]; where: Map<stri
         ...(untold ? { sent: { at: ms(x.answered.at) || at, text: str(x.answered.text).slice(0, 2000),
           ...(x.answered.queued && typeof x.answered.queued === "object" ? { waiting: true as const } : {}),
           ...(ms(x.answered.retrying) ? { retrying: true as const } : {}) } } : {}) });
-      where.set(id, { folder, machine, ask: own });
+      const setting = asks[asks.length - 1]!.setting;
+      where.set(id, { folder, machine, ask: own, ...(setting ? { setting } : {}) });
     }
   }
   return { asks: asks.sort((a, b) => a.at - b.at), where };
@@ -117,4 +119,29 @@ export async function answerAsk(b: any, run: Run): Promise<{ ok: true } | { ok: 
   try { out = JSON.parse(r.stdout.trim().split("\n").pop() || ""); } catch {}
   if (r.code !== 0 || out?.error) return { ok: false, error: String(out?.error || r.stderr.trim().split("\n").pop() || "It wasn't sent.") };
   return { ok: true };
+}
+
+type Write = (a: ReturnType<typeof settingAct>) => Promise<{ ok: true } | { ok: false; error: string }>;
+const outOf = (r: { code: number; stdout: string; stderr: string }) => {
+  let out: any = null;
+  try { out = JSON.parse(r.stdout.trim().split("\n").pop() || ""); } catch {}
+  return r.code !== 0 || out?.error ? String(out?.error || r.stderr.trim().split("\n").pop() || "It wasn't sent.") : null;
+};
+
+/** #928: a setting request's Set, the developer's own. Nothing is written unless its saved request, read where its list
+ *  lives, is still open at the revision the card showed and the setting is still at the value it was asked over
+ *  (shepherdr-task ask-answer --check): a withdrawn, re-asked or overtaken card changes no setting. Then Settings' own
+ *  write (the config action Settings › Tasks sends), then the answer; a write refused answers nothing. */
+export async function setAsk(b: any, run: Run, write: Write): Promise<{ ok: true } | { ok: false; error: string }> {
+  const id = typeof b?.ask === "string" ? b.ask.slice(0, 200) : "";
+  const w = id ? askWhere(id) : null;
+  if (!w) return { ok: false, error: "That question isn't open any more." };
+  if (!w.setting) return { ok: false, error: "That question doesn't ask for a setting: answer it in words." };
+  if (!(typeof b.rev === "number" && Number.isSafeInteger(b.rev) && b.rev > 0)) return { ok: false, error: NO_REV };
+  const refused = outOf(await run(["ask-answer", w.ask, "--rev", String(b.rev), "--check"], w.folder, w.machine));
+  if (refused) return { ok: false, error: refused };
+  const wrote = await write(settingAct(w.setting));
+  if (!wrote.ok) return wrote;
+  // the setting is set: an answer lost here is settled all the same by the setting's move (person_ask.moved_pass)
+  return answerAsk({ ask: id, rev: b.rev, text: settingAnswer(w.setting, true) }, run);
 }

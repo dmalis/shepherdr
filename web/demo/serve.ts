@@ -430,7 +430,7 @@ function action(a: Record<string, any>): unknown {
     return { ok: true }
   }
   // dmalis/shepherdr#756: an Assistant's own question answered: its card goes
-  if (a.type === 'person-ask') {
+  if (a.type === 'person-ask' || a.type === 'setting-ask') {  // #928: a setting request's Set too
     const ask = Object.values(state).flatMap((s) => s.personAsks ?? []).find((x) => x.id === a.ask)
     if (!ask) return { ok: false, error: "That question isn't open any more." }
     each((snap) => { snap.personAsks = snap.personAsks?.filter((x) => x.id !== a.ask) })

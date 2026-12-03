@@ -632,6 +632,34 @@ class SettingRequest(unittest.TestCase):
         self.passed_news()
         self.assertEqual(self.asks()[0]["answered"]["text"], "Keep Review rounds at 1.")
 
+    def checked(self, a, rev):
+        return self.answered(a, check=True, rev=rev)
+
+    def test_set_is_checked_against_the_saved_request_first(self):
+        """The review of #928: a withdrawn or re-asked card, or a setting changed since, must change no setting: the
+        service's Set asks this first, and writes nothing on a refusal."""
+        self.rounds(1)
+        a = self.asked()["ask"]
+        rev = self.asks()[0]["at"]
+        self.assertEqual(self.checked(a, rev), {"ask": a, "ok": True})
+        self.assertTrue(self.pa.is_open(self.asks()[0]))   # a check answers nothing
+        self.assertEqual(self.held, [])
+        self.refused(self.checked, "asked again", "Nothing was set.", a=a, rev=None)
+        self.refused(self.checked, "asked again", a=a, rev=rev - 1)
+        # asked again with another value: the card that showed the old one is refused
+        self.asked("Three rounds, then?", setting="review_rounds=3")
+        self.refused(self.checked, "asked again", "Nothing was set.", a=a, rev=rev)
+        rev = self.asks()[0]["asked_again"]
+        self.assertTrue(self.checked(a, rev)["ok"])
+        # the setting changed in Settings since it asked
+        self.rounds(2)
+        self.refused(self.checked, "Review rounds is 2 now: it changed since this card asked", "Nothing was set.", a=a, rev=rev)
+        self.rounds(1)
+        # withdrawn
+        self.asked(q="", ask=a, settled=True, setting=None)
+        self.refused(self.checked, "withdrawn already: nothing was set.", a=a, rev=rev)
+        self.refused(self.checked, "isn't here any more", a="0" * 12, rev=rev)
+
     def test_the_news_pass_reads_a_list_with_an_open_request_to_write(self):
         import inspect
         import shepherdr_task.news as news

@@ -387,14 +387,17 @@ switch: it is a kind of the Assistant's own question card (`person-asks`, #756),
   it already has asks nothing; an open request for the same key in the space is the same card, asked again.
 - **Show:** one need, source `override` (the rule's row 1: the developer's, and `may_settle` gives it only to the
   developer), in that space's chat and under Needs you: the question, the setting with its value now and the
-  recommended value, the project, why. Its actions: **Set to <value>** (Settings' own `config` write for that repo,
-  then the answer), **Keep <was>**, or the developer's own words.
+  recommended value, the project, why. Its actions: **Set to <value>**, **Keep <was>**, or the developer's own words.
+  Set is one service action (`setting-ask`, `service/person-asks.ts` `setAsk`): the saved request is checked where its
+  list lives (`ask-answer --check`: still open, at the revision the card showed, the setting still at `was`), and only
+  then Settings' own write for that repo (`configWrite`, the page's one write of a setting) and the answer. A
+  withdrawn, re-asked or overtaken card changes no setting (the review's blocker).
 - **Clear:** answered on the card (as any ask, by `ask-answer`, never from an agent's terminal), withdrawn by its
   Assistant (`--settled`), or **the setting changed**: the news pass finds the project's value no longer `was` and
-  closes it with what it is now, told to the Assistant as an answer. The service hides one whose value already moved,
-  so the card goes as soon as the page knows, before that pass.
+  closes it with what it is now, told to the Assistant as an answer. Until that pass the card still shows (seconds).
 - Turned down: a setting request on its own list or a second card type (two paths to the developer for an Assistant's
   question); an Assistant writing the setting itself on a yes in chat (the settings are the developer's, promise 8).
-- Proof: `test/test_person_ask.py` (`SettingRequest`), `web/shared/needs.test.ts` (the need, its row and owner, cleared
-  when the value moves), `service/person-asks.test.ts`, the card's test, and the end-to-end runner's U6, which now reads
-  the request through Needs (`test/e2e/snapshot.ts`'s `asked.settings`).
+- Proof: `test/test_person_ask.py` (`SettingRequest`: raise, refusals, the close on a moved setting, Set's check),
+  `web/shared/needs.test.ts` (the need, its row and owner, `may_settle`), `service/person-asks.test.ts` (the setting's
+  words, `setAsk`'s order and refusals), the card's test, and the end-to-end runner's U6, which now reads the request
+  through Needs (`test/e2e/snapshot.ts`'s `asked.settings`).

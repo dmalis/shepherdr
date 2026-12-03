@@ -59,14 +59,9 @@ test('#928: a setting request shows its setting, project, value now and the one 
   const buttons = [...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]+>/g, ''))
   expect(buttons).toEqual(['Set to 2', 'Keep 1', 'Other…'])
   expect(html).toContain('data-setting="tasks.review_rounds"')
-  // Set: Settings' own write first, then the answer to its Assistant; a write refused says why and answers nothing
+  // Set: one action bound to the card's revision; the service checks, writes and answers (service/person-asks.ts setAsk)
   sent.length = 0
   expect(await setIt({ ...req, setting })()).toBeNull()
-  expect(sent).toEqual([{ type: 'config', place: 'repo:/w/shop', key: 'review_rounds', value: 2 },
-    { type: 'person-ask', ask: 'r1', rev: 1000, text: 'Set Review rounds to 2.' }])
-  sent.length = 0
-  refuse = true
-  expect(await setIt({ ...req, setting })()).toBe('That setting can’t be changed here.')
-  expect(sent.map((a) => a.type)).toEqual(['config'])
-  refuse = false
+  expect(sent).toEqual([{ type: 'setting-ask', ask: 'r1', rev: 1000 }])
+  void refuse
 })

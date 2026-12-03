@@ -5,7 +5,7 @@ import { expect, test } from "bun:test";
 import { attend } from "./attention.ts";
 import { alertsOf } from "./push.ts";
 import { glanceOf } from "./glance.ts";
-import { answerAsk, askWhere, NO_REV, personAsksOf, readAsks, SETTABLE } from "./person-asks.ts";
+import { answerAsk, askWhere, NO_REV, personAsksOf, readAsks, setAsk, SETTABLE } from "./person-asks.ts";
 import { PLUGINS, pluginOn } from "./next.ts";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -221,4 +221,33 @@ test("#928: the keys a card may ask for are the ones shepherdr-task asks for", (
   const py = readFileSync(join(import.meta.dir, "../mods/tasks/bin/shepherdr_task/person_ask.py"), "utf8");
   const keys = [...(py.match(/SETTABLE = \(([^)]*)\)/s)?.[1] ?? "").matchAll(/"([\w.]+)"/g)].map((m) => m[1]);
   expect(keys).toEqual([...SETTABLE]);
+});
+
+test("#928, its review: Set writes nothing unless the saved request is still open as it showed and the setting unmoved", async () => {
+  readAsks([listOf([ask({ id: "r1", asked_again: NOW, setting: { key: "tasks.merge", value: "checks", was: "ask" } }), ask({ id: "plain" })])]);
+  const calls: string[][] = [], wrote: unknown[] = [];
+  let refuse: string | null = null, writeFails = false;
+  const run = async (args: string[]) => {
+    calls.push(args);
+    return args.includes("--check") && refuse ? { code: 1, stdout: JSON.stringify({ error: refuse }), stderr: "" } : { code: 0, stdout: "{}", stderr: "" };
+  };
+  const write = async (a: any) => { wrote.push(a); return writeFails ? { ok: false as const, error: "That setting can't be changed here." } : { ok: true as const }; };
+  // checked, then Settings' own write (the page's Merge value), then the answer
+  expect(await setAsk({ ask: "a1b2c3", rev: NOW }, run, write)).toEqual({ ok: false, error: "That question isn't open any more." });
+  expect(await setAsk({ ask: "r1", rev: NOW }, run, write)).toEqual({ ok: true });
+  expect(calls).toEqual([["ask-answer", "r1", "--rev", String(NOW), "--check"], ["ask-answer", "r1", "--rev", String(NOW), "--text=Set Merge to On its own when checks pass."]]);
+  expect(wrote).toEqual([{ type: "config", place: "repo:/w/shop", key: "merge", value: "checks" }]);
+  // withdrawn, asked again or the setting moved since (the check refuses): nothing written, nothing answered
+  calls.length = 0; wrote.length = 0; refuse = "That question was withdrawn already: nothing was set.";
+  expect(await setAsk({ ask: "r1", rev: NOW }, run, write)).toEqual({ ok: false, error: refuse });
+  expect([calls.length, wrote.length]).toEqual([1, 0]);
+  // the write refused: no answer
+  calls.length = 0; refuse = null; writeFails = true;
+  expect(await setAsk({ ask: "r1", rev: NOW }, run, write)).toEqual({ ok: false, error: "That setting can't be changed here." });
+  expect(calls.map((c) => c.at(-1))).toEqual(["--check"]);
+  // no revision, or a plain question: nothing at all
+  calls.length = 0;
+  expect((await setAsk({ ask: "r1" }, run, write)).ok).toBe(false);
+  expect((await setAsk({ ask: "plain", rev: NOW }, run, write)).ok).toBe(false);
+  expect(calls).toEqual([]);
 });

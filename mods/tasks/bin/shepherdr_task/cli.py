@@ -635,6 +635,10 @@ def main():
                    help="the answer as one option (--text=<words>: words that start with - are never read as a flag)")
     c.add_argument("--rev", type=int, help="the card's revision as it showed (asked again at, else asked at): a "
                                           "question asked again since is refused, to be read again")
+    # #928: a setting request's Set, before the service writes the setting through Settings: nothing answered or written
+    c.add_argument("--check", action="store_true",
+                   help="only check the card can still be answered as it showed (open, --rev) and, for a setting request, "
+                        "that the setting is still at the value it was asked over; answers nothing")
     # Stalls 2d (docs/specs/typed-asks.md): a worker's typed question and its Assistant's typed answer
     c = cmd("ask", cmd_ask, "worker: ask your Assistant, typed: ask <task> \"Rename the flag or keep it?\" [--choice Rename "
             "--choice Keep], then end your turn; the answer comes as a <shepherdr-answer> line with the same wait id")
