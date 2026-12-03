@@ -22,6 +22,23 @@ from .store import is_task_list, locate, open_store, OtherRepo, quoted, read_lis
 from .task_store import set_archived
 
 
+def read_here():
+    """How list and show open a list: a read that saves what it learns where it can ("try"); with the task owner on
+    (layer 5b), a plain read here, and what it learned goes to the owner (learned)."""
+    from . import owner
+    return False if owner.client() else "try"
+
+
+def learned(s, t, name, **kw):
+    """What a read learned about a task (a session, back at work: kw, when any), saved by the owner as a named change,
+    where it can: as the "try" read, a busy list or an owner down leaves it for the next read, and the read goes on;
+    it never waits on a busy list, and a save not confirmed is said."""
+    from . import durable, owner, task_changes, task_store
+    if owner.client() and all(kw.values()):
+        with contextlib.suppress(Fail, durable.NotSaved):
+            task_store.change(s.ref(t), task_changes.Change(name, **kw), wait=0)
+
+
 def cmd_where(args):
     loc = locate(args.folder)
     with Store(loc, write="try") as st:  # makes ~/.herdr/tasks and moves old lists in, where it can (#900)
@@ -48,7 +65,7 @@ def cmd_list(args):
             continue
         with contextlib.ExitStack() as held:
             try:
-                s = held.enter_context(Store(locate(folder), write="try"))
+                s = held.enter_context(Store(locate(folder), write=read_here()))
             except OtherRepo as e:  # dmalis/shepherdr#599: that one left out, the rest still listed
                 if not args.all:
                     raise
@@ -64,7 +81,7 @@ def cmd_list(args):
                 # dmalis/shepherdr#560: its reviewers too (task_agents), as news reads it
                 mine, helpers = task_agents(s.key(t)) if t["state"] in (TaskState.RUNNING, TaskState.READY) else ([], [])
                 if mine:
-                    refresh_sessions(s, t, mine)
+                    learned(s, t, "sessions", seen=refresh_sessions(s, t, mine))
                 v = assistant_wait.word(t, view(s, t, mine, helpers), on)
                 if t["state"] == TaskState.QUEUED:
                     v["reason"] = queue_reason(s, t)
@@ -95,15 +112,16 @@ def cmd_list(args):
 def cmd_show(args):
     from .review_ledger import REVIEWED, rounds_used  # a later module's: imported when called
     show_moved(args)  # dmalis/shepherdr#54: by an old key, the task where it moved to
-    with open_store(args, write="try") as s:
+    with open_store(args, write=read_here()) as s:
         t = s.find(args.id)
         live = [detail(k) for k in live_agents(s.key(t))]
-        refresh_sessions(s, t, live)
+        learned(s, t, "sessions", seen=refresh_sessions(s, t, live))
         # Back at work since it said ready: saved at once, so the Accept card (which reads this)
         # says it's Working, not Ready.
         if busy_again(t, live):
             # #1489: its agent's own turn, as tick's back_pass() says it: Ready again once that turn changes nothing
             back_to_work(s, t, "its agent is at work again", auto=True)
+            learned(s, t, "back_to_work", why="its agent is at work again", auto=True)
         from . import assistant_wait  # dmalis/shepherdr#799: a wait that is its Assistant's, worded so
         v = assistant_wait.word(t, view(s, t, live), assistant_wait.assistants())
         if t["state"] == TaskState.QUEUED:
@@ -304,3 +322,20 @@ def cmd_rm(args):
         s.dirty = True
     note = f" {kept}" if kept else ""
     say(args, {"id": t["id"], "removed": True, "ended": ended}, f"{s.name(t)} removed.{note}")
+
+
+def cmd_restore(args):
+    """Every task list put back as a backup kept it; with no name, the backups kept, newest first (the task owner
+    takes one a day). The store as it is now is kept as a backup first, so a restore can be undone."""
+    from .backups import listing, person_only
+    from .task_store import restore
+    if not args.name:
+        kept = listing()
+        return say(args, {"backups": kept}, "\n".join(f"{b['name']}  {b['lists']} lists" for b in kept)
+                   or "No backups yet: the task owner takes one a day while it runs.")
+    no = person_only()
+    if no:
+        raise Fail(no)
+    got = restore(args.name)
+    say(args, got, f"Restored {len(got['restored'])} task lists from {args.name}. The lists as they were just before "
+                   f"are kept as backup {got['kept']} (shepherdr-task restore {got['kept']} puts them back).")

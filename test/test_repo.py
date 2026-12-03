@@ -2419,7 +2419,7 @@ class OwnerGuard(unittest.TestCase):
 
     def test_only_the_owner_serves_its_socket_and_reads_who_calls(self):
         bad = [f for f, text in self.files()
-               if re.search(r"start_unix_server|SO_PEERCRED|LOCAL_PEER|\bsock\.(?:bind|listen)\(|['\"]\.owner\.sock['\"]|['\"]rollback['\"]",
+               if re.search(r"start_unix_server|SO_PEERCRED|LOCAL_PEER|\bsock\.(?:bind|listen)\(|['\"]\.owner\.sock['\"]|(?<!execute\()['\"]rollback['\"]",
                             text)]
         self.assertEqual(bad, [], "a Unix socket served, a peer read or the owner's socket or fence named outside owner.py")
 
@@ -2428,8 +2428,19 @@ class OwnerGuard(unittest.TestCase):
         self.assertEqual(keepers, ["automations.py"], "the owner is served by the scheduler's round (cmd_scheduler) only")
 
     def test_reads_ask_the_owner_only_through_owner_ask(self):
-        callers = [f for f, text in self.files() if re.search(r"\bowner\.(call|ask)\(", text)]
-        self.assertEqual(callers, ["task_store.py"], "the store's reads ask the owner through task_store (owner.ask)")
+        callers = [f for f, text in self.files() if re.search(r"\bowner\.(call|ask|write)\(", text)]
+        self.assertEqual(callers, ["task_store.py"], "the store's calls reach the owner through task_store (owner.ask, "
+                                                    "owner.write)")
+
+    def test_the_owners_changes_are_named_in_one_module(self):
+        """Part 2: a write crosses to the owner as a named change, and every one is in task_changes.py."""
+        bad = [f for f, text in self.files() if f != "task_changes.py" and re.search(r"^@named\b|\bCHANGES\[", text, re.M)]
+        self.assertEqual(bad, [], "a change the owner makes is named in task_changes.py")
+
+    def test_only_the_backups_put_the_store_back(self):
+        bad = [f for f, text in self.files() if f not in ("backups.py", "store.py")
+               and re.search(r"\brestore_lists\(|\bbackup_files\(", text)]
+        self.assertEqual(bad, [], "the store is backed up and put back only by backups.py")
 
 
 class EffectiveSettingsOneDeclaration(unittest.TestCase):

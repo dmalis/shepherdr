@@ -94,7 +94,8 @@ class Seams(unittest.TestCase):
         # dmalis/shepherdr#326 (A4): a Done task's cleanup now counts new files too and keeps them; left_files still
         # says on the card which ones a nothing-to-merge task has
         self.assertIn('"--untracked-files=normal"', inspect.getsource(github.remove_worktree))
-        self.assertIn('"waits_why"', inspect.getsource(commands.back_to_work))
+        from shepherdr_task import agent_state  # layer 5b: its task part, also the owner's named change
+        self.assertIn('"waits_why"', inspect.getsource(agent_state.back_to_work_task))
         self.assertIn("waits_now(s, t)", inspect.getsource(tick.tick_turn))
         model = read("service", "model.ts")  # the service reads the stored task: each field reaches the app
         for k in ("nothing_to_merge", "left_files", "closed_alone", "waits_why"):

@@ -1,7 +1,7 @@
 """The owner (layer 5b, docs/specs/layers/5b-the-owner.md): the one long-running process per machine that answers
 the task store's calls over a local API, JSON over HTTP on a Unix socket in the store's folder. It is the scheduler
-(shepherdr-automations), behind the switch `task-owner` (off). Part 1 serves the reads, tasks and find, from memory;
-the store's writer (store.Store) moves in with part 2, and caller() with part 3.
+(shepherdr-automations), behind the switch `task-owner` (off). It serves the reads, tasks and find, from memory (part
+1), and the writes a change names (task_changes), archive and restore (part 2); caller() comes with part 3.
 
 - serve() / keep(): the API on its socket, mode 0600; each connection's peer is read from the kernel, and another
   Unix user, or a peer the kernel can't name, is refused.
@@ -9,6 +9,8 @@ the store's writer (store.Store) moves in with part 2, and caller() with part 3.
   each list parsed once, again only when its file changed.
 - call(): the client. Down when nobody answers (task_store then reads the files, read-only); Refused, or Fail with
   the owner's words, for an answer that refuses.
+- write(): a write's client. Refused with words when the owner is down (WriteDown), never saved around it;
+  NotConfirmed when its answer was lost after the change went.
 - fence() / unfence() / admitted(): the rollback's mark, and the one lock that admits a start of the owner
   (scheduler.ensure_scheduler) one at a time with it."""
 
@@ -106,14 +108,14 @@ class Memory:
             hit = [stamp, d if store.is_task_list(d) else None, None]
             with self._lock:
                 self.parsed += 1
-                self._lists[path] = hit
+                if d is not None:   # a read that failed (a moment's error) is tried again on the next request
+                    self._lists[path] = hit
         return hit
 
     def lists(self, archived=False):
         """Every task list (no lock), as JsonFiles.lists. What it returns is memory's own: task_store copies each
         task it hands out."""
-        names = sorted(f for f in os.listdir(store.STORE) if f.endswith(".json")) if os.path.isdir(store.STORE) else []
-        paths = [os.path.join(store.STORE, f) for f in names]
+        paths = store.list_paths()
         with self._lock:
             for gone in set(self._lists) - set(paths):
                 del self._lists[gone]
@@ -129,10 +131,6 @@ class Memory:
                 d = dict(d, tasks=d["tasks"] + hit[2])
             out.append(d)
         return out
-
-    def edit(self, prefix, fn, wait=None, bring=None):
-        from .task_store import CHANGE_WAIT, JsonFiles
-        return JsonFiles().edit(prefix, fn, wait=CHANGE_WAIT if wait is None else wait, bring=bring)
 
 
 # ---- the server -----------------------------------------------------------------------------
@@ -151,28 +149,48 @@ def peer(sock):
     return None
 
 
-REASONS = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 500: "Internal Server Error"}
+REASONS = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found", 409: "Conflict",
+           413: "Content Too Large", 500: "Internal Server Error"}
+BODY_MAX = 1 << 20      # bytes: a change's arguments (a status line, a session) are small
 
 
-def answer(memory, method, target):
-    """(status, body) for one request: the API's routes, read from memory."""
-    from . import task_store
-    from .scheduler import script_hash
+def answer(srv, method, target, body=None, who=None):
+    """(status, body) for one request: the API's routes, read from memory; a write saved through the store (part 2).
+    A refusal is 400 with its words; a busy list 409; a save that failed or wasn't confirmed 500 with "saved"."""
+    from . import durable, task_store
+    from .task_changes import Change
+    memory = srv.memory
     url = urllib.parse.urlsplit(target)
     q = dict(urllib.parse.parse_qsl(url.query))
-    if method != "GET":
-        return 404, {"error": f"No route {method} {url.path}."}
+    body = body if isinstance(body, dict) else {}
     try:
-        if url.path == "/v1/health":
-            return 200, {"api": API, "pid": os.getpid(), "hash": script_hash()}
-        if url.path == "/v1/tasks":
+        if method == "GET" and url.path == "/v1/health":
+            return 200, {"api": API, "pid": os.getpid(), "hash": srv.hash}
+        if method == "GET" and url.path == "/v1/tasks":
             return 200, {"tasks": task_store.tasks(q.get("scope") or None, storage=memory,
                                                    archived=q.get("archived") == "1")}
-        if url.path == "/v1/find":
+        if method == "GET" and url.path == "/v1/find":
             return 200, {"task": task_store.find(q.get("id") or "", storage=memory)}
+        if method == "POST" and url.path == "/v1/change":
+            fn = Change(str(body.get("change") or ""), **(body.get("args") or {}))
+            wait = body.get("wait")
+            return 200, {"task": task_store.change(str(body.get("id") or ""), fn, storage=task_store.JsonFiles(),
+                                                   wait=task_store.CHANGE_WAIT if wait is None else float(wait))}
+        if method == "POST" and url.path == "/v1/restore":
+            from . import backups
+            no = backups.person_only(who[0] if who else -1)
+            if no:
+                return 403, {"error": no}
+            return 200, backups.restore(str(body.get("name") or ""))
+    except store.Busy as e:
+        return 409, {"error": str(e)}
     except Fail as e:
         return 400, {"error": str(e)}
-    return 404, {"error": f"No route {url.path}."}
+    except TypeError as e:      # a change's arguments that don't fit it
+        return 400, {"error": f"Refused: {e}"}
+    except durable.SaveError as e:
+        return 500, {"error": str(e), "saved": e.saved}
+    return 404, {"error": f"No route {method} {url.path}."}
 
 
 class Server:
@@ -181,6 +199,7 @@ class Server:
     def __init__(self, path, memory, peer):
         self.path, self.memory, self.peer = path, memory, peer
         self.served = 0
+        self.hash = None    # the code it runs, taken once when it starts (serve)
         self.loop = self._server = None
         self._ready = threading.Event()
         self._error = None
@@ -210,14 +229,20 @@ class Server:
         try:
             who = self.peer(writer.get_extra_info("socket"))
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
-            method, target = head.split(b"\r\n", 1)[0].decode("latin-1").split(" ")[:2]
+            lines = head.decode("latin-1").split("\r\n")
+            method, target = lines[0].split(" ")[:2]
+            size = next((int(v.strip()) for k, _, v in (x.partition(":") for x in lines[1:])
+                         if k.strip().lower() == "content-length"), 0)
             if who is None:
                 status, body = 403, {"error": "Refused: the owner can't tell who is calling."}
             elif who[1] != os.getuid():
                 status, body = 403, {"error": f"Refused: process {who[0]} runs as another user."}
+            elif size > BODY_MAX:
+                status, body = 413, {"error": f"Refused: a request over {BODY_MAX} bytes."}
             else:
+                body = json.loads(await asyncio.wait_for(reader.readexactly(size), 10)) if size else None
                 try:
-                    status, body = await self.loop.run_in_executor(None, answer, self.memory, method, target)
+                    status, body = await self.loop.run_in_executor(None, answer, self, method, target, body, who)
                 except Exception as e:  # the owner goes on
                     status, body = 500, {"error": f"{type(e).__name__}: {e}"}
             self.served += 1
@@ -271,7 +296,9 @@ def _bind(path):
 
 def serve(path=None, memory=None, peer=peer):
     """The API served at path (the store's socket) from memory -> its Server, already answering."""
+    from .scheduler import script_hash
     srv = Server(path or socket_path(), memory or Memory(), peer)
+    srv.hash = script_hash()
     srv.start()
     srv._inode = os.stat(srv.path).st_ino
     return srv
@@ -287,6 +314,7 @@ def keep(srv, say=print):
         SERVING = None
         return None
     if srv:
+        _backup(say)
         return srv
     try:
         srv = serve()
@@ -295,7 +323,21 @@ def keep(srv, say=print):
         return None
     SERVING = srv.memory
     say(f"owner: serving {srv.path}")
+    _backup(say)
     return srv
+
+
+def _backup(say):
+    """The store's daily backup (backups.daily), from the owner's round: one that fails is said, and the round goes
+    on."""
+    from . import backups
+    try:
+        name = backups.daily()
+    except (Exception, durable.SaveError) as e:
+        say(f"owner: the daily backup failed: {e}")
+        return
+    if name:
+        say(f"owner: backed up the task store ({name})")
 
 
 # ---- the client -----------------------------------------------------------------------------
@@ -312,30 +354,86 @@ class _Conn(http.client.HTTPConnection):
         self.sock.settimeout(ANSWER_S)
 
 
-def call(route, params=None):
-    """The owner's answer to GET route?params -> its JSON. Down when it doesn't answer; Refused when it refuses this
-    caller; Fail with its words for a call it refuses."""
+class WriteDown(Fail):
+    """A write with the owner down: refused, nothing changed, never saved around it."""
+
+
+class Lost(Down):
+    """The owner took the request, but its answer never came whole: a read then comes from the files; a write may
+    have been saved (not confirmed)."""
+
+
+def client():
+    """Whether this process's task store calls go to the owner: its switch on, and this isn't the owner."""
+    return SERVING is None and on()
+
+
+def _exchange(route, params, body):
+    """(status, its JSON) for GET route?params, or a POST of body. Down when nobody took it; Lost after it went."""
     q = urllib.parse.urlencode({k: v for k, v in (params or {}).items() if v is not None})
     conn = _Conn(socket_path())
     try:
-        conn.request("GET", route + (f"?{q}" if q else ""))
-        r = conn.getresponse()
-        status, raw = r.status, r.read()
-    except (OSError, http.client.HTTPException) as e:
-        raise Down(str(e))
+        try:
+            conn.connect()
+        except OSError as e:
+            raise Down(str(e))
+        try:
+            conn.request("GET" if body is None else "POST", route + (f"?{q}" if q else ""),
+                         body=None if body is None else json.dumps(body).encode())
+            r = conn.getresponse()
+            status, raw = r.status, r.read()
+            return status, json.loads(raw)
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            raise Lost(str(e))
     finally:
         conn.close()
-    try:
-        body = json.loads(raw)
-    except ValueError:
-        raise Down(f"the owner's answer isn't JSON ({status})")
+
+
+def call(route, params=None, body=None):
+    """The owner's answer to GET route?params (or a POST of body) -> its JSON. Down when it doesn't answer; Refused
+    when it refuses this caller; Fail with its words for a call it refuses."""
+    status, got = _exchange(route, params, body)
+    words = got.get("error") or f"Refused by the owner ({status})."
     if status == 200:
-        return body
+        return got
     if status == 403:
-        raise Refused(body.get("error") or "Refused by the owner.")
-    if status == 400:
-        raise Fail(body.get("error") or "Refused by the owner.")
-    raise Down(body.get("error") or str(status))
+        raise Refused(words)
+    if status in (400, 413):
+        raise Fail(words)
+    raise Down(words)
+
+
+DOWN_WORDS = ("Not saved: the task owner isn't running on this machine, so nothing was changed. It is being started "
+              "now: run this again in a moment.")
+
+
+def write(route, body):
+    """A change for the owner to save -> its answer. Never done here around it: with the owner down it is refused
+    (WriteDown, and the owner woken); an answer lost after the change was sent may have been saved (NotConfirmed);
+    a busy list is store.Busy, a failed save durable.NotSaved or NotConfirmed, each with the owner's words."""
+    from . import durable
+    look = f"look with shepherdr-task show {body.get('id') or ''}".rstrip() + " before running it again"
+    try:
+        status, got = _exchange(route, None, body)
+    except Lost as e:
+        raise durable.NotConfirmed(f"Not confirmed: the task owner took this change but its answer was lost ({e}). It "
+                                   f"may have been saved: {look}.")
+    except Down:
+        wake()
+        raise WriteDown(DOWN_WORDS)
+    words = got.get("error") or f"The task owner refused it ({status})."
+    if status == 200:
+        return got
+    if status == 409:
+        raise store.Busy(words)
+    if status == 404:   # an older owner, without this route: nothing was changed
+        raise WriteDown(f"Not saved: the running task owner is older and can't take this change ({words}). It "
+                        "restarts on its own when its code changes: run this again in a minute.")
+    if status == 500:
+        if "saved" not in got:
+            raise durable.NotConfirmed(f"Not confirmed: the task owner failed on this change ({words}): {look}.")
+        raise (durable.NotSaved if got["saved"] is False else durable.NotConfirmed)(words)
+    raise (Refused if status == 403 else Fail)(words)
 
 
 def wake():
@@ -354,7 +452,7 @@ def wake():
 def ask(route, params=None):
     """For task_store's reads: the owner's answer when the switch is on and this process isn't the owner; None when
     the read is this process's own (off, in the owner, or the owner down: then it is woken)."""
-    if SERVING is not None or not on():
+    if not client():
         return None
     try:
         return call(route, params)
