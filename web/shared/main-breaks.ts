@@ -57,13 +57,15 @@ export function baseWaitOf(v: unknown): BaseWait | null {
   }
 }
 
-/** dmalis/shepherdr#934: the Accept a task's red-main hold offers the person, while it waits for it: not accepted yet,
- *  not merging, not Ready (its Ready card's own Accept is that one), done or archived. The one reading of it: Needs
- *  (web/shared/attention.ts, needs.ts), its card and its pinned decision all ask here */
+/** dmalis/shepherdr#934: the Accept a task's red-main hold offers the person, while it waits for it: its task Working
+ *  (merging by itself) or under Needs you for something else too, never accepted yet or archived. A Ready task's own
+ *  card's Accept is that one; a merging or done one waits for nothing. The one reading of it: Needs
+ *  (web/shared/attention.ts, needs.ts), its row, its card and its pinned decision all ask here */
 export function redAccept(t: { status?: string; accepting?: unknown; archived?: unknown; baseWait?: BaseWait }): BaseWaitAccept | null {
   const a = t.baseWait?.accept
-  return a && !t.accepting && !t.archived && !['ready', 'merging', 'done'].includes(t.status ?? '') ? a : null
+  return a && !t.accepting && !t.archived && WAITING.has(t.status ?? '') ? a : null
 }
+const WAITING = new Set(['work', 'need'])
 
 /** a merge the hold let through (main_breaks.bypass, GitHub's admin bypass): only the person's own Accept of that
  *  commit; kept on the task as red_merge, the base's state at the merge */
