@@ -13,7 +13,7 @@ chose speed (2026-12-03, #850).
 | Part | What | Builds on | State |
 |---|---|---|---|
 | **12a** (this one) | The page's side: `subscribe(rev) -> patches \| snapshot` and resume, wired live; the message marks, the quiet lines and the pinned answered card as readers of Delivery's record shape, fed by the demo | merged layers only (7's outbox record, 9a's `seen`) | this pull request |
-| **12b** | The service's sends through the owner's `deliver` and `state` (slice 11), and the service reading the conversation store into the page's snapshot and chats (`messagesOf`), through `service/protocol/page-record.ts`; deletes the old send paths and per-feature marks | 9b's `messagesOf`, 9c's send gate, layer 10 | after 9 and 10 land |
+| **12b** | The service's sends through the owner's `deliver` and `state` (slice 11), and the service reading the conversation store into the page's snapshot and chats (`messagesOf`), through the demo's `web/demo/page-record.ts`, moved into the service then; deletes the old send paths and per-feature marks | 9b's `messagesOf`, 9c's send gate, layer 10 | after 9 and 10 land |
 
 The cut (the Assistant's answer, 2026-12-03): nothing gives the page outbox rows until 9b's `messagesOf`, so 12a builds
 the readers and the components over the record's shape and proves them on the demo; the service's read is 12b's.
@@ -65,7 +65,7 @@ measure end to end; these are the page's and the service's share.
 
 The page draws what Delivery says and works nothing out (communication.md, G2: "The page draws what it returns and
 decides nothing"). Each mark reaches the page with what its sender sees of it, `seen`, from the contract's `seen(mark)`
-(layer 9a), added by `service/protocol/page-record.ts`'s `pageMessage(record, sender)`: the demo feeds the page
+(layer 9a), added by `web/demo/page-record.ts`'s `pageMessage(record, sender)`: the demo feeds the page
 through it now, and 12b calls it on the store's rows.
 
 - **`ticksOf(message)`, the marks** (the developer's direction on #837; WhatsApp's and iMessage's ticks): **one check**

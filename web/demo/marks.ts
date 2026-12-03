@@ -1,12 +1,12 @@
 // `?case=marks` (core rebuild layer 12, docs/specs/layers/12-the-page.md): #shop's conversations as Delivery would give
-// them, each made from a store record through the service's own reader (service/protocol/page-record.ts), so every mark
+// them, each made from a store record through the reader 12b moves into the service (page-record.ts), so every mark
 // carries what the contract says its sender sees. One quiet line between agents delivered, one waiting on a working
 // Assistant, an answer one recipient hasn't got (amber, naming which), a note that couldn't be delivered (amber, its
 // cause), your answer pinned until its asker has it, your answer its asker has (folded into its line), and two of your
 // own messages: one check and two.
 import type { Message, Snapshot } from '../shared/types.ts'
 import type { PageConversation } from '../shared/marks.ts'
-import { pageMessage, type DeliveryRecord } from '../../service/protocol/page-record.ts'
+import { pageMessage, type DeliveryRecord } from './page-record.ts'
 
 const SHOP = 'p:mac-mini:shop'
 const AS = 'assistant:shop'

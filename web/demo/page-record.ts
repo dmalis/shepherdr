@@ -1,12 +1,13 @@
 // Delivery's record as the page gets it (core rebuild layer 12, docs/specs/layers/12-the-page.md): one message of the
 // conversation store (outbox.py's state(): its envelope, when it was recorded, each recipient's mark) with what its
 // sender sees of each mark added, from the contract's seen(mark). So the page reads a delivery state and never works
-// one out (web/shared/marks.ts). The demo feeds the page through it now; layer 12b calls it on the store's own rows.
+// one out (web/shared/marks.ts). The demo feeds the page through it; layer 12b moves it into the service, beside its read of the
+// store's rows (kept here until then: nothing in the service calls it yet).
 //
 // Interface: pageMessage(record, sender, contract?) -> PageMessage.
-import { Contract } from "./contract.ts";
-import type { Kind, Mark } from "../../web/shared/protocol-gen.ts";
-import type { PageMessage } from "../../web/shared/marks.ts";
+import { Contract } from "../../service/protocol/contract.ts";
+import type { Kind, Mark } from "../shared/protocol-gen.ts";
+import type { PageMessage } from "../shared/marks.ts";
 
 /** outbox.py's record: the envelope as checked, when it was recorded (ms), each recipient's mark */
 export interface DeliveryRecord {
