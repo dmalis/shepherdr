@@ -318,7 +318,12 @@ class KillAndCopy(unittest.TestCase):
         p = mock.patch.object(g, "ps", lambda pid: self.PS.get(pid, (None, None)), create=True)
         p.start()
         self.addCleanup(p.stop)
-        h = os.environ["HOME"]
+        # a home of its own: the run's shared HOME must not get a stand-in `hc` on its PATH (a later test would run it)
+        h = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, h, True)
+        home = mock.patch.dict(os.environ, {"HOME": h})
+        home.start()
+        self.addCleanup(home.stop)
         self.bin, self.share = os.path.join(h, ".local", "bin"), os.path.join(h, ".local", "share", "shepherdr")
         os.makedirs(self.bin, exist_ok=True)
         for part in ("service", "web"):

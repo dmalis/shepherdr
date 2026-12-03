@@ -411,6 +411,8 @@ class IntentSwitch(Stand):
         live = os.path.join(os.environ["HOME"], ".local", "bin")
         os.makedirs(live, exist_ok=True)
         open(os.path.join(live, "hc"), "a").close()
+        # the run's shared HOME keeps no stand-in `hc` on its PATH: a later test would try to run it
+        self.addCleanup(os.remove, os.path.join(live, "hc"))
         line = f"SHEPHERDR_GUARD_ASKED=1 cp /tmp/x {live}/hc"
         self.task_cli()
         self.switch(False)
