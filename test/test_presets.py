@@ -116,6 +116,24 @@ class TheGates(Files):
         self.save({"repos": {F: {"tasks": {"preset": "live_product"}}}})
         self.assertEqual(vision_hold.mode(s, {}), ("accept", "live_product"))
 
+    def test_a_tasks_own_value_never_loosens_the_vision_gate(self):
+        """Layer 17 (the gates hold on every path): a task's own --set vision_changes=merge never beats Wait for my
+        Accept from its settings, explicit at any scope or a preset's gate; its own accept still asks more."""
+        from shepherdr_task import vision_hold
+        s = mock.Mock(loc={"folder": F})
+        loose = {"set": {"vision_changes": "merge"}}
+        for d, by in (({"repos": {F: {"tasks": {"vision_changes": "accept"}}}}, "repo"),
+                      ({"everywhere": {"tasks": {"vision_changes": "accept"}}}, "all"),
+                      ({"repos": {F: {"tasks": {"preset": "live_product"}}}}, "live_product")):
+            with self.subTest(by):
+                self.save(d)
+                self.assertEqual(vision_hold.mode(s, loose), ("accept", by))
+        self.save({})
+        self.assertEqual(vision_hold.mode(s, {"set": {"vision_changes": "accept"}}), ("accept", "task"))
+        self.assertEqual(vision_hold.mode(s, loose), ("merge", "task"))
+        self.save({"repos": {F: {"tasks": {"vision_changes": "merge"}}}})
+        self.assertEqual(vision_hold.mode(s, {"set": {"vision_changes": "accept"}}), ("accept", "task"))
+
 
 class AnUnreadableFile(Files):
     """Review round 1: a settings file that can't be read never lets a task merge on Shepherdr's default."""

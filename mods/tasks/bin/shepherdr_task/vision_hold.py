@@ -55,19 +55,21 @@ def value_of(v, loose=False):
 
 
 def mode(s, t=None, space=None):
-    """(value, by): the task's own --set vision_changes, else tasks.vision_changes in its settings (its repo's, then
-    Everywhere's), else DEFAULT. by: "task", "repo", "machine", "all", or None for Herdr's default."""
+    """(value, by): tasks.vision_changes in its settings (its repo's, then Everywhere's, a preset's gate below them),
+    else DEFAULT; the task's own --set vision_changes only asks more: its accept holds, its merge never loosens the
+    settings' accept (layer 17, the gates hold on every path: a change to the vision file waits for the developer's
+    own Accept whatever the task's settings say). by: "task", "repo", "machine", "all", a preset's id, or None for
+    Herdr's default."""
     own = value_of(((t or {}).get("set") or {}).get(KEY))
-    if own:
-        return own, "task"
     try:
         from .settings import by_layer, settings_for
         space = space or (t or {}).get("space")
         set_here = value_of((settings_for(s, space).get("tasks") or {}).get(KEY))
         # the layer that set it, a value set by hand that equals the default too (Settings keeps its source as well)
-        return set_here or DEFAULT, by_layer(s, space, "tasks", KEY, set_here, object()) if set_here else None
+        got = (set_here or DEFAULT, by_layer(s, space, "tasks", KEY, set_here, object()) if set_here else None)
     except Exception:  # noqa: BLE001: a settings file that can't be read keeps the default
-        return DEFAULT, None
+        got = (DEFAULT, None)
+    return got if got[0] == "accept" or not own else (own, "task")
 
 
 def watched(s, t):

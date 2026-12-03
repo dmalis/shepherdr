@@ -269,10 +269,9 @@ class AssistantSets(unittest.TestCase):
         t = self.stored()
         self.assertEqual((t["set"]["review"], t["set"]["review_rounds"]), ("off", 2))
         self.assertEqual({f: t["overrides"][f]["by"] for f in ("review", "review_rounds")}, {"review": "assistant", "review_rounds": "assistant"})
-        self.edit_cmd(set=["proof=on"])                 # Proof isn't guarded with the switch off
+        self.edit_cmd(set=["proof=on"])                 # layer 17: Proof goes through the same rule
         t = self.stored()
-        self.assertEqual(t["set"]["proof"], "on")
-        self.assertNotIn("proof", t.get("overrides") or {})
+        self.assertEqual((t["set"]["proof"], t["overrides"]["proof"]["how"]), ("on", "own"))
         # Merge stays the developer's, and another project's Assistant or a worker still asks
         self.asked(set=["merge=auto"])
         self.who = OTHER
@@ -284,6 +283,32 @@ class AssistantSets(unittest.TestCase):
         self.write_settings(decides="person", switch=False)
         self.asked(set=["review=off"])                  # the Assistant's own: a card, as on main
         self.asked(set=["review_rounds=2"])
+        self.asked(set=["proof=on"])                    # layer 17: Proof too
+
+    def test_proof_goes_through_the_one_rule_on_both_callers_switch_on_or_off(self):
+        """Layer 17 (the gates hold on every path; #603): a worker's Proof change is a card for the developer, at add
+        and at edit, the settlement switch on or off; never applied with no card and no record."""
+        for switch in (True, False):
+            with self.subTest(switch=switch):
+                self.write_settings(switch=switch)
+                self.who = WORKER
+                said = self.run_text(self.commands.cmd_add, title="Labels", here=True, space="sp1", set=["proof=off"])
+                self.assertIn("Proof", said)
+                ref = said.split("for commands only: ")[1].split(")")[0]
+                t = self.stored(ref)
+                self.assertNotIn("proof", t.get("set") or {}, "not applied")
+                self.assertEqual([r["field"] for r in t["override_asks"]], ["proof"])
+                self.asked(set=["proof=on"])
+                t = self.stored()
+                self.assertNotIn("proof", t.get("set") or {}, "not applied")
+                self.assertIn("proof", [r["field"] for r in t["override_asks"]])
+                # the person, from their own shell: theirs, and recorded
+                self.who, self.terminal = DEVELOPER, False
+                self.edit_cmd(set=["proof=on"])
+                t = self.stored()
+                self.assertEqual((t["set"]["proof"], t["overrides"]["proof"]["by"]), ("on", "person"))
+                self.edit_cmd(set=["proof="])
+                self.terminal = True
 
     # ---- a move checks again; the hand-in lists it -----------------------------------------------------------------
 
