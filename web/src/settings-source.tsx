@@ -18,6 +18,24 @@ export function sourceLine(c: Config | null | undefined, place: string, k: strin
   return { words: sourceWords(from, mine), reset: from === mine && place !== 'all' }
 }
 
+/** dmalis/shepherdr#995, Changed only: whether a row's value at `place` is set there (or a project's older machine
+ *  setting), read from the same sources its small print shows: the Python read's when it is on, else the level's own
+ *  list. Everywhere's can't be told without the sources: null. */
+export function changedAt(c: Config | null | undefined, place: string, k: string): boolean | null {
+  if (!c) return null
+  if (c.all?.from) {
+    const lv = place === 'all' ? c.all : place.startsWith('repo:') ? c.repos?.find((r) => r.key === place.slice(5)) : c.spaces?.[place]
+    const from = lv?.from?.[k] ?? c.all.from[k] ?? 'default'
+    const mine = place === 'all' ? 'everywhere' : place.startsWith('repo:') ? 'project' : 'space'
+    return from === mine || from === 'legacy'
+  }
+  if (place === 'all') return null
+  const lv = place.startsWith('repo:') ? c.repos?.find((r) => r.key === place.slice(5)) : c.spaces?.[place]
+  // Review's rounds and reviewers are its switch's own entry (next.ts levelOf)
+  const own = k === 'review_rounds' || k === 'reviewers' ? 'review' : k
+  return !!lv?.own.includes(own) || (place.startsWith('repo:') && !!(lv as { older?: string[] } | undefined)?.older?.includes(own))
+}
+
 /** the small print under a space's value: "Same as Everything", or "Set here" with Reset beside it; a repo's value
  *  from the older machine layer says so (dmalis/shepherdr#640: What applies here's This machine, older setting) */
 export function Own({ place, own, k }: { place: string; own: boolean; k: string }) {

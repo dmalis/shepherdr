@@ -1,6 +1,7 @@
 // A fictional day for the demo (bun web/demo/serve.ts): Sam, the machines mac-mini, vm, studio and pi, the spaces
 // shop, blog, notes and garden-app. Nothing here is real; it fills the same shapes the service sends, so every screen can be
 // looked at, and compared with the design, without a single agent running.
+import { settingsDay } from './settings-day.ts'
 import type { Automation, Catalog, Chat, Config, MachineLimits, Message, PersonAsk, Place, Question, SettingRow, Snapshot, StallWait, Task, InboxItem, FeedbackList, TriageBatchItem, TriageView } from '../shared/types.ts'
 import { demoFacts, outOfFileSlots } from './machine-facts.ts'
 import { RADAR_SHEPHERDR, radarDay, radarTriage } from './radar.ts'
@@ -725,7 +726,8 @@ const waitingOnDay = (s: Snapshot): Snapshot => {
   }
 }
 
-export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'unsent' | 'marks' | 'settingask' | 'held' | 'stablemoves' = 'normal'): Snapshot {
+export function snapshot(mode:'normal' | 'empty' | 'down' | 'more' | 'long' | 'one' | 'five' | 'post' | 'ship' | 'machines' | 'handup' | 'triage' | 'drafts' | 'cards' | 'radar' | 'asks' | 'stalls' | 'gate' | 'law' | 'pins' | 'pinstop' | 'saves' | 'personask' | 'handupsent' | 'mainred' | 'mainfix' | 'landing' | 'landingup' | 'landinggroup' | 'insiders' | 'late' | 'latestop' | 'waitingon' | 'unsent' | 'marks' | 'settingask' | 'held' | 'stablemoves' | 'settings' = 'normal'): Snapshot {
+  if (mode === 'settings') return settingsDay(snapshot('normal'))  // dmalis/shepherdr#995
   if (mode === 'marks') return marksDay(snapshot('normal'))  // core rebuild layer 12
   if (mode === 'late' || mode === 'latestop') return lateDay(snapshot('normal'), mode === 'latestop')  // #883
   if (mode === 'waitingon') return waitingOnDay(snapshot('normal'))  // #965

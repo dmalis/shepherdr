@@ -43,8 +43,6 @@ import { CodexTrustRow } from './codex-trust-row.tsx'
 const VisionRow = laterView(() => import('./vision-row.tsx').then((m) => m.VisionRow))
 const VisionChangesHere = laterView(() => import('./vision-row.tsx').then((m) => m.VisionChangesHere))
 
-const SPACE: [string, IconName][] = [['Space', 'hash'], ['Agents', 'agent'], ['Tasks', 'tasks'], ['Secrets', 'key']]
-
 const set = (place: string, key: string, value: unknown) => tryAct({ type: 'config', place, key, value })
 
 function levelOf(c: Config, place: string): { lv: LevelConfig; own: (k: string) => boolean } {
@@ -151,17 +149,21 @@ export const nothingWords = (merge: LevelConfig['merge']) =>
 // fork #576: built in, never a setting: a failed hand-in's old merge queue entry comes out before the next queue or merge
 export const QUEUE_OUT_WORDS = "If a failed hand-in couldn't take its pull request out of GitHub's merge queue, it comes out before it's queued again."
 
-function Tasks({ snap, place }: { snap: Snapshot; place: string }) {
-  // a space's page: the repos its tasks work in (SHEP-335); Everywhere's: Everywhere or one repo
+/** dmalis/shepherdr#995: the three pages that set how work goes, each a part of a task's life (TaskRows) */
+export type Part = 'tasks' | 'review' | 'landing'
+export const PARTS: Record<string, Part> = { Tasks: 'tasks', Review: 'review', 'Merge and landing': 'landing' }
+
+/** Tasks, Review or Merge and landing: Everywhere's or one project's (ui.settings.repo, the scope the window shows at
+ *  their top). A space's own window lists the repos its tasks work in instead (SHEP-335). */
+function ProjectPage({ snap, place, part }: { snap: Snapshot; place: string; part: Part }) {
   const ui = useUI((u) => u.settings)
   if (place !== 'all') return <SpaceRepos snap={snap} place={place} />
   const repo = ui?.repo ? snap.config?.repos?.find((r) => r.key === ui.repo) : undefined
   return (
     <>
-      <AppliesTo snap={snap} repo={repo} />
       {/* dmalis/shepherdr#602: each value its tasks get, its source and timing, read only */}
-      {repo && <AppliesRowButton repo={repo} />}
-      <TaskRows snap={snap} place={repo ? `repo:${repo.key}` : 'all'} />
+      {repo && part === 'tasks' && <AppliesRowButton repo={repo} />}
+      <TaskRows snap={snap} place={repo ? `repo:${repo.key}` : 'all'} part={part} />
     </>
   )
 }
@@ -169,7 +171,7 @@ function Tasks({ snap, place }: { snap: Snapshot; place: string }) {
 /** dmalis/shepherdr#730 slice 4: a task's settings in the order of its life (web/shared/task-groups.ts GROUPS), each group
  *  one titled list as iOS Settings and GitHub's repository settings group theirs, and each row's source under its label
  *  (Own: Set here, Same as Everything, or this machine's older setting) */
-function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
+function TaskRows({ snap, place, part }: { snap: Snapshot; place: string; part: Part }) {
   const { lv, own } = levelOf(snap.config!, place)
   const repo = place.startsWith('repo:')
   const rv = reviewersOf(lv)
@@ -185,6 +187,7 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
           {read.stale.since ? `Settings last read at ${new Date(read.stale.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${read.stale.why}` : `Settings couldn’t be read: ${read.stale.why}`}
         </p>
       )}
+      {part === 'tasks' && <>
       {title('starting')}
       <Agents snap={snap} place={place} only={['Tasks']} />
       <StartRows place={place} lv={lv} own={own} />
@@ -199,14 +202,18 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
       <SRow label={<>{BUILD_TO_LAST_LABEL}<Own place={place} own={own(BUILD_TO_LAST_KEY)} k={BUILD_TO_LAST_KEY} /><small>{BUILD_TO_LAST_HINT} {BUILD_TO_LAST_ADVICE}</small></>}>
         <Tgl label={BUILD_TO_LAST_LABEL} on={lv.buildToLast !== false} onChange={(v) => void set(place, BUILD_TO_LAST_KEY, v)} />
       </SRow>
+      </>}
 
+      {part === 'review' && <>
       {title('review')}
       <SRow label={<>{REVIEWERS_LABEL}<Own place={place} own={own('review') || own('reviewBoth')} k={REVIEWERS_KEY} /><small>{REVIEWERS_HINT[rv]}</small></>} wrap>
         <Seg label={REVIEWERS_LABEL} values={REVIEWERS.map((r) => r[1])} value={reviewersWords(rv)} onChange={(v) => void set(place, REVIEWERS_KEY, REVIEWERS.find((r) => r[1] === v)![0])} />
       </SRow>
       {lv.review && <Agents snap={snap} place={place} only={['Reviews']} />}
       <ReviewRows place={place} lv={lv} own={own} />
+      </>}
 
+      {part === 'landing' && <>
       {title('landing')}
       <SRow label={<>Merge<Source place={place} own={own('merge')} other={!!lv.mergeSet} k="merge" /><small>{lv.merge === 'now' ? MERGE_OLD_NOW : MERGE_HINT[merge]} {nothingWords(lv.merge)} {QUEUE_OUT_WORDS}</small></>} wrap>
         <Seg label="Merge" values={MERGE_CHOICES.map((m) => m[1])} value={MERGE_CHOICES.find((m) => m[0] === merge)![1]}
@@ -218,13 +225,16 @@ function TaskRows({ snap, place }: { snap: Snapshot; place: string }) {
       {/* fork #730: a reviewer's ban-risk flag waits for the person's Accept, or the Assistant decides its landing */}
       <BanRiskRow place={place} lv={lv} own={own} />
       <VisionChangesHere snap={snap} place={place} lv={lv} own={own} />
+      </>}
 
+      {part === 'tasks' && <>
       {title('telling')}
       <SRow label={<>{DAILY_NOTE_LABEL}<Own place={place} own={own(DAILY_NOTE_KEY)} k={DAILY_NOTE_KEY} /><small>{DAILY_NOTE_HINT}</small></>}>
         <Tgl label={DAILY_NOTE_LABEL} on={lv.dailyNote !== false} onChange={(v) => void set(place, DAILY_NOTE_KEY, v)} />
       </SRow>
       {/* fork Needs you 6b: a repo's own Late after (Everything's is on Settings › Notifications) */}
       {place.startsWith('repo:') && <AskAfterRow snap={snap} place={place} />}
+      </>}
     </>
   )
 }
@@ -518,7 +528,7 @@ function IconRow({ snap, id }: { snap: Snapshot; id: string }) {
   )
 }
 
-function Section({ snap, place, sec }: { snap: Snapshot; place: string; sec: string }) {
+export function Section({ snap, place, sec }: { snap: Snapshot; place: string; sec: string }) {
   const extra = registry.settings.find((s) => s.name === sec)
   if (extra) return <extra.View place={place} />
   if (sec === 'About') return <About />
@@ -528,62 +538,11 @@ function Section({ snap, place, sec }: { snap: Snapshot; place: string; sec: str
   // fork Needs you 3/6: Space alerts under the icon
   if (sec === 'Space') return <><IconRow snap={snap} id={place} /><SpaceAlertsRow snap={snap} place={place} /></>
   // a space's Agents: its own Assistant only (its tasks' agents are its repos', SHEP-335)
-  if (sec === 'Agents') return <Agents snap={snap} place={place} only={place === 'all' ? undefined : ['Chats']} />
-  if (sec === 'Tasks') return <Tasks snap={snap} place={place} />
+  if (sec === 'Agents' || sec === 'Agents and models') return <Agents snap={snap} place={place} only={place === 'all' ? undefined : ['Chats']} />
+  if (PARTS[sec]) return <ProjectPage snap={snap} place={place} part={PARTS[sec]!} />
   if (sec === 'Secrets') return <Secrets snap={snap} place={place} />
   if (sec === 'Machines') return <Machines snap={snap} />
   if (sec === 'Usage') return <Usage snap={snap} />
   if (sec === 'Plugins') return <Plugins snap={snap} />
   return null
-}
-
-export function SettingsWindow({ snap }: { snap: Snapshot }) {
-  const s = useUI((u) => u.settings)!
-  const ph = useUI((u) => u.phone)
-  const space = s.scope !== 'all' && !isEverything(snap, s.scope) ? placeOf(snap, s.scope) : undefined
-  const place = space ? space.id : 'all'
-  const own = registry.settings.filter((x) => (space ? x.scope !== 'all' : x.scope !== 'space')).map((x) => [x.name, x.icon] as [string, IconName])
-  // a plugin's own sections go before About
-  const L = space ? [...SPACE, ...own] : [...ALL.slice(0, -1), ...own, ...ALL.slice(-1)]
-  const title = space ? `Settings for ${spaceLabel(snap, space.id)}` : 'Settings'
-  const cur = s.sec ?? (ph ? null : L[0]![0])
-  const close = () => setUI({ settings: null })
-  const X = <IB icon="x" label="Close settings" onClick={close} />
-  const nav = L.map(([n, ic]) => <Row key={n} icon={ic} label={n} current={!ph && n === cur} end={ph ? <I n="right" c="s16" /> : undefined} onClick={() => setUI({ settings: { ...s, sec: n } })} />)
-  if (ph)
-    return (
-      <div className="win in" role="dialog" aria-modal="true" aria-label={title}>
-        {cur ? (
-          <>
-            <div className="hd">
-              <IB icon="back" label="Back" onClick={() => setUI({ settings: { ...s, sec: null } })} />
-              <div className="ttl"><span className="t1">{cur}</span></div>
-              {X}
-            </div>
-            <div className="pg"><Section snap={snap} place={place} sec={cur} /></div>
-          </>
-        ) : (
-          <>
-            <div className="hd">
-              <div className="ttl" style={{ paddingLeft: 12 }}><span className="t1">{title}</span></div>
-              {X}
-            </div>
-            <div className="nav">{nav}</div>
-          </>
-        )}
-      </div>
-    )
-  return (
-    <div className="win in" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="nav">
-        <div className="lab" style={{ paddingTop: 0 }}>{title}</div>
-        {nav}
-      </div>
-      <div className="pg">
-        <span className="x">{X}</span>
-        <h2 className="ptl">{cur}</h2>
-        {cur && <Section snap={snap} place={place} sec={cur} />}
-      </div>
-    </div>
-  )
 }

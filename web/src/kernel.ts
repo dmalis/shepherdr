@@ -93,6 +93,8 @@ export interface SettingsSection {
   scope: 'all' | 'space' | 'both'
   /** `place`: the space whose settings these are, or 'all' */
   View: FC<{ place: string }>
+  /** dmalis/shepherdr#995: its rows' labels, as they show, for Settings' search */
+  rows?: string[]
 }
 
 export interface Registry {
