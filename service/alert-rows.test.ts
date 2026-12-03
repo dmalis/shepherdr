@@ -127,3 +127,17 @@ test("a held command's row stays in its space or task after its terminal is gone
   const acts = attentionOf({ ...s, alerts: out } as any, 10).actions.filter((a) => a.kind === "alert");
   expect(acts.map((a) => [a.id, a.place])).toEqual([["alert:prompt:t9:bb", "sp1"], ["alert:vmb/prompt:t3:cc", "vmb/sp2"], ["alert:vmb/prompt:t4:dd", "vmb/sp2"]]);
 });
+
+// Layer 11c: Copy command needs the command whole, its session and its folder, and whether its row cut it; the
+// service no longer cuts it at 2,000 characters (a part pasted as if whole)
+test("a held command reaches the page whole, with its session, folder and whether it was cut", () => {
+  const long = "hc server restart " + "x".repeat(5000);
+  const held: MachineRows[] = [{ machine: null, needs: [
+    { id: "prompt:t1:aa", source: "prompt", why: "Run it yourself?", at: 5, terminal: "t1", command: long, session: "try-9", folder: "/w/shop" } as any,
+    { id: "prompt:t1:bb", source: "prompt", why: "Run it yourself?", at: 6, terminal: "t1", command: "y".repeat(16000), session: "shepherdr", cut: true } as any,
+  ] }];
+  const out = agentAlerts(terms([worker], held), { ...snap, tasks: [] }, () => null, "/nonexistent");
+  expect(out.find((a) => a.id === "prompt:t1:aa")).toMatchObject({ prompt: true, command: long, session: "try-9", folder: "/w/shop" });
+  expect(out.find((a) => a.id === "prompt:t1:aa")?.cut).toBeUndefined();
+  expect(out.find((a) => a.id === "prompt:t1:bb")).toMatchObject({ cut: true, session: "shepherdr" });
+});

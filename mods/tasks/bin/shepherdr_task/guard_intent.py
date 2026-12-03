@@ -453,12 +453,20 @@ def live_look(t, session):
         return None, None
 
 
-def ask_developer(v, env, storage=None, who=None):
+# 11c: the most of a held command its row keeps (16k characters, far past any command typed by hand); a longer one is
+# kept cut and says so (`cut`), so the page never offers part of a command to run. Turned down: no bound (a heredoc of
+# megabytes in every snapshot), and 11b's 2,000 cut by the service, which pasted a part as if it were whole.
+HELD_COMMAND_MAX = 16000
+
+
+def ask_developer(v, env, storage=None, who=None, folder=None):
     """11b: a held command as the developer's durable need (layer 7's rows, source prompt: the Needs rule's row 1,
     which may_settle gives the developer alone), raised again under the same id while it is open. #600's relay: the
     row names the terminal that asks (the service names its agent), why, and a recommendation. It keeps whose it is
     (who: 5b's caller(); a task's agent its task, an Assistant its space), so its card stays when that terminal is
-    gone. -> None when saved, else why not: the verdict never changes, the agent is told to relay it."""
+    gone. 11c: and where it was meant to run, the caller's session (none set: hc's `default`) and folder, so the
+    developer's Copy command runs it there, never in whatever session their own terminal names. -> None when saved,
+    else why not: the verdict never changes, the agent is told to relay it."""
     import hashlib
     from . import need_rows
     cmd, me = v.need["command"], env.get("HC_TERMINAL_ID") or "no-terminal"
@@ -476,7 +484,9 @@ def ask_developer(v, env, storage=None, who=None):
             "body": ("Shepherdr held it: only you may run a command that stops, restarts, updates or reconfigures the "
                      "live Shepherdr. Recommended: run it only if you asked for exactly this, from your own terminal; "
                      "otherwise leave it."),
-            "terminal": None if me == "no-terminal" else me, "command": cmd,
+            "terminal": None if me == "no-terminal" else me, "command": cmd[:HELD_COMMAND_MAX],
+            **({"cut": True} if len(cmd) > HELD_COMMAND_MAX else {}),
+            "session": env.get("HC_SESSION") or "default", **({"folder": folder} if folder else {}),
             **({"task": of} if kind in ("worker", "reviewer") and of else {}),
             **({"space": of, "role": "coordinator"} if kind == Position.ASSISTANT and of else {})}, storage)
     except Exception as e:
@@ -484,10 +494,18 @@ def ask_developer(v, env, storage=None, who=None):
     return None
 
 
-def cmd_guard(words, env=None, look=live_look, storage=None, caller=None, who=None):
+def _here():
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
+
+
+def cmd_guard(words, env=None, look=live_look, storage=None, caller=None, who=None, folder=None):
     """`shepherdr-task _guard <program> <args…>`: exit 0 to run it, 77 refused or held (the words on stderr), 3 when
     it can't decide (the stand-in's own sh rules decide then). Judged with the caller's own HC_SESSION, which
-    shepherdr-task replaced with its own at import (base.CALLER_SESSION)."""
+    shepherdr-task replaced with its own at import (base.CALLER_SESSION). folder: where the agent ran it (the stand-in
+    starts this in the agent's own folder)."""
     from . import base
     if env is None:
         env = {k: v for k, v in os.environ.items() if k != "HC_SESSION"}
@@ -500,7 +518,7 @@ def cmd_guard(words, env=None, look=live_look, storage=None, caller=None, who=No
         return 0
     words = v.words.rstrip("\n")
     if v.kind == HOLD and (v.need or {}).get("command"):
-        failed = ask_developer(v, env, storage, who)
+        failed = ask_developer(v, env, storage, who, folder or _here())
         words += ("\nIt waits under Needs you for the developer." if failed is None else
                   f"\nShepherdr couldn't put it under Needs you ({failed}): tell the developer yourself, with the "
                   "command and why.")
