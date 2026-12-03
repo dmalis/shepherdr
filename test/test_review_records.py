@@ -310,6 +310,20 @@ class ReviewedStartsAndRecords(unittest.TestCase):
             self.assertEqual(f.read(), argv[-1], "#255: the prompt is kept beside the launch")
         self.assertEqual(self.task.get("reviews"), None, "no round until its reviewer answered")
 
+    def test_the_waiting_words_say_what_its_first_turn_does(self):
+        # layer 6 (#830): "hasn't finished its first answer" never said whether it was at work or stuck before it
+        self.commit("fixed")
+        self.reviewed()
+        k = self.hc.terms[self.task["review_launches"][-1]["address"]]
+        k["status_ms"] = int(datetime.datetime(2026, 12, 3, 14, 2).timestamp() * 1000)
+        v, text = self.reviewed()
+        self.assertIn("is working since 14:02 (first turn)", text)
+        k["labels"]["shepherdr.agent"] = "claude"   # Claude Code reports its trust screen; Codex's shows only on screen
+        k["status"] = {"state": "blocked", "kind": "permission", "msg": "trust this folder"}
+        v, text = self.reviewed()
+        self.assertIn("is on its start screen since 14:02: Asks to trust this folder", text)
+        self.assertIn("never press keys in it yourself", text)
+
     def test_a_reviewer_blocked_before_its_first_turn_is_no_round(self):
         self.commit("fixed")
         self.reviewed()

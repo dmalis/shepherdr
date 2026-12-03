@@ -31,6 +31,7 @@ import time
 from .agent_menu import menu_of, note as menu_note  # loaded now: an install may swap the zipapp mid-wait
 from .base import Fail, run
 from .launch import HELPER  # a worker's own helpers, as it may wait on them (<its key>-review, -helper)
+from .reviewer_start import first_turn, next_step
 from .wait_words import WAIT_S  # #562, #584: a wait (plus its one screen read) that fits a CLI's 2-minute command limit
 
 PAUSE_S = 2  # before waiting again on an agent still at its startup idle, or after a message
@@ -104,6 +105,11 @@ def wait_for(name, timeout, clock=time.monotonic, sleep=time.sleep):
         got = {**res, "startup": seen, **({"messages": whom} if messages else {}),
                **({"menu": menu["id"]} if menu else {}), **more}
         got["why"] = why(got, menu)
+        # layer 6 (#830): before its first turn ended, what its agent word says it does, never "turn 0" alone
+        if got["why"] in ("timeout", "blocked") and not got.get("turn") and clock() < end + READ_S:
+            first = first_turn(hc("get", res.get("terminal") or name), text)
+            if first:
+                got["first_turn"] = first
         if got["why"] == "blocked" and text:
             got["screen"] = shown(text)   # what it waits on, for the caller to tell the person
         said = note(name, got, menu)
@@ -160,7 +166,15 @@ def line(name, got, timeout, secs):
     """The one plain line wait-for ends with: why it returned, and what to do next."""
     n, after = got.get("turn") or 0, f"after {round(secs)} s"
     w = got.get("why")
-    if w == "done":
+    first = None if got.get("menu") else got.get("first_turn")
+    if first and (w == "timeout" or first["state"] == "start-screen"):
+        step = next_step(first["state"], name)
+        if w == "blocked":
+            said = (f"blocked: {name} {first['words']}. {step} (The screen is in the answer's \"screen\".)")
+        else:
+            over = "" if first["state"] in ("start-screen", "stopped") else "Nothing ended: "
+            said = f"timeout: the {timeout} s ran out and {name} {first['words']}. {over}{step}"
+    elif w == "done":
         said = f"done: {name}'s turn ended (turn {n}) {after}. Its answer is in its terminal (`hc read {name} --lines 400`)."
     elif w == "timeout":
         doing = "is still starting (turn 0)" if got.get("still_startup") else "is still working"
@@ -251,10 +265,15 @@ def note(name, out, menu=None):
     if menu:
         # its turn ended (it may have given its findings), or it stopped mid-turn on the menu
         said.append(menu_note(name, menu, findings=out.get("status") in ("idle", "done") and not out.get("still_working")))
-    if out.get("still_startup"):
+    first = None if menu else out.get("first_turn")
+    if first:
+        step = next_step(first["state"], name)
+        dot = ". " if step.startswith("`") else ": "
+        said.append(f"{name} {first['words']}{dot}{step}")
+    elif out.get("still_startup"):
         said.append(f"{name} is still at turn 0 after the whole wait: `hc read {name}` to see why (a startup screen is "
                     "the person's to answer: tell them).")
-    if out.get("still_working") and not menu:
+    if out.get("still_working") and not menu and not first:
         said.append(f"{name} is still working after the whole wait: wait for it again.")
     if out.get("messages"):
         n = len(out["messages"])
