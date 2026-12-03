@@ -3,6 +3,8 @@ one real flow that records its messages there, behind the `outbox` switch. ask_w
 .asks-told.json) and asks this module for the outbox's side:
 
 - record(ask_id): the ask as a `question` from its worker to its space's Assistant, under its natural key.
+- before_send(batch), never_held(batch): the news pass's side: no ask's line is typed before its row is committed, and
+  none goes to the six-hour held queue (it stays in the news outbox, sent again until it reaches an Assistant).
 - typed(ask_id), starting(ask_id, to, space), unreachable(batch): its Assistant's mark moved (switch on).
 - told_at(ref, ask_id), held(ref, ask_id), starting_asks(): what the marks say, read whatever the switch says.
 - held_words(look): a held ask said with its cause and since when, for wait-for."""
@@ -67,29 +69,61 @@ def record(ask_id):
                           sender=f"worker:{ref}", payload=payload, made=outbox.iso(int(a.get("at") or 0)))
 
 
+def before_send(batch):
+    """The news pass is about to type batch: each typed ask's line in it recorded first (switch on). -> the lines whose
+    row couldn't be committed: they aren't typed this pass, and stay in the news outbox for the next."""
+    if not outbox.on():
+        return []
+    from .news import ask_of
+    out = []
+    for x in batch:
+        i = ask_of(x)
+        if not i:
+            continue
+        try:
+            record(i)
+        except outbox.Refused:
+            pass   # recorded already with other words (the ask was edited): its first row stands, the line goes
+        except durable.NotSaved:
+            out.append(x)
+    return out
+
+
+def never_held(batch):
+    """batch's typed ask lines, switch on: never into the held queue, which drops a line when its Assistant's terminal
+    ends or after six hours; the news outbox keeps them while the ask is open, sent to whichever Assistant is there."""
+    if not outbox.on():
+        return []
+    from .news import ask_of
+    return [x for x in batch if ask_of(x)]
+
+
 def _mark(ask_id, state, cause=None, evidence=None):
-    """The ask's question recorded (record) and its Assistant's mark moved. A move the outbox refuses (it went further
-    already) changes nothing; a write that didn't commit is said, and the mark stays as it was (not yet confirmed)."""
+    """The ask's question recorded (record) and its Assistant's mark moved -> whether the outbox holds it now (False:
+    not switched on, no task has it, or the write didn't commit). A move the outbox refuses (it went further already)
+    changes nothing; a write that didn't commit is said."""
     try:
         rec = record(ask_id)
         if rec is None:
-            return
+            return False
         outbox.mark(rec["id"], rec["envelope"]["to"][0], state, cause=cause, evidence=evidence)
+        return True
     except outbox.Refused:
-        pass
+        return True
     except durable.NotSaved as e:
         from .ask_wait import say
-        say(f"Your question {ask_id}: its delivery wasn't recorded ({e}); it shows as not yet confirmed.")
+        say(f"Your question {ask_id}: its delivery wasn't recorded in the message store ({e}); kept in the old file.")
+        return False
 
 
 def typed(ask_id):
-    """Its line went into its Assistant's terminal."""
-    _mark(ask_id, Mark.TYPED)
+    """Its line went into its Assistant's terminal -> whether the outbox recorded it."""
+    return _mark(ask_id, Mark.TYPED)
 
 
 def starting(ask_id, to=None, space=None):
     """Its Assistant was started again with it as its first message: held until it takes it up (ask_wait.confirm)."""
-    _mark(ask_id, Mark.HELD, cause=HeldCause.STARTING, evidence={"to": to} if to else {"space": space})
+    return _mark(ask_id, Mark.HELD, cause=HeldCause.STARTING, evidence={"to": to} if to else {"space": space})
 
 
 def unreachable(batch):

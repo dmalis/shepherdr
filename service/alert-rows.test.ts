@@ -29,6 +29,8 @@ test("two rows pending at once, one with no terminal, show beside the old label;
   const deploy = out.find((a) => a.id === "n1")!;
   expect(deploy).toMatchObject({ what: "Deploy is down", body: "Checks fail on main", task: "SHOP-1", notify: true });
   expect(deploy.ended).toBeUndefined();
+  // an agent's row stands too, until its clear (layer 7 part 2: the bell keeps it open past its 7 days)
+  expect(deploy.stands).toBe(true);
   // the machine's own: from its machine as Settings names it, a warning that stands until its source clears it
   expect(out.find((a) => a.id === "n2")).toMatchObject({ title: "Build Box · Disk almost full", ops: true, stands: true });
 });

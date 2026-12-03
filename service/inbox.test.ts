@@ -288,3 +288,20 @@ test("a task Ready again is a new row; the old round's row closes", () => {
   expect(rows.map((x) => [x.action, !!x.closed])).toEqual([["review:HERD-4:2", false], ["review:HERD-4:1", true]]);
   expect(rows[0].url).toContain("action=review%3AHERD-4%3A2");
 });
+
+test("an agent's alert row stands, so it stays open in the bell past 7 days; a row made before it stood is opened", () => {
+  let t = 10 * KEEP_MS;
+  const file = join(dir(), "inbox.json");
+  const box = new Inbox(file, () => t);
+  const plain = { title: "Deploy is down", body: "checks fail", tag: "alert:n1", topic: "needs" };
+  // made by an older service: no stands
+  box.record(new Map(), new Map([["alert:n1", plain]]));
+  expect(box.list()[0].waits).toBeUndefined();
+  // this one reads it again from its durable row (alert-rows.ts: every row stands)
+  const now = new Map<string, Made>([["alert:n1", { ...plain, stands: true }]]);
+  box.record(new Map([["alert:n1", plain]]), now);
+  expect(box.list()[0].waits).toBe(true);
+  t += 3 * KEEP_MS;
+  box.record(now, now);
+  expect(box.list().map((x) => x.key)).toEqual(["alert:n1"]);
+});

@@ -544,12 +544,28 @@ def news_pass(report, folder=None):
             batch = [x for x in batch if x not in done]
         if not batch:
             continue
+        # layer 7's outbox (switch on): no typed ask's line is typed before its row is committed; one not recorded
+        # waits in the outbox for the next pass
+        try:
+            from . import ask_outbox
+            unrecorded = ask_outbox.before_send(batch)
+        except Exception:  # never stops the news
+            unrecorded = []
+        batch = [x for x in batch if x not in unrecorded]
+        if not batch:
+            continue
         # dmalis/shepherdr#119: urgent tasks' lines first, each marked as its task is now, led by what urgent means
         # for a running chat not told yet
         batch = urgent.first(batch, marks, k)
         lead = urgent.lead(k, batch) if to else None
-        # dmalis/shepherdr#646: a closed question's line never goes to the held queue (a shell found in front after all)
+        # dmalis/shepherdr#646: a closed question's line never goes to the held queue (a shell found in front after all);
+        # nor, switched on, a typed ask's (layer 7: the held queue drops it with its terminal or after six hours)
         keep = ask_closed.never_held(batch)
+        try:
+            from .ask_outbox import never_held
+            keep += never_held(batch)
+        except Exception:  # never stops the news
+            pass
         got = news_send(to, "\n".join(([lead[0]] if lead else []) + [x["text"] for x in batch]),
                         unheld=[x["text"] for x in keep]) if to else False
         if got:

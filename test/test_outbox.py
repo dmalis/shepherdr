@@ -423,6 +423,38 @@ class Flow(unittest.TestCase):
         self.assertEqual(got["state"], "delivered")
         self.assertEqual(got["told_at"], rec["marks"][ASSISTANT]["since"])
 
+    def test_no_line_is_typed_before_its_row_is_committed(self):
+        """The news pass records each ask's question before it types its line; one whose row didn't commit isn't typed
+        this pass (it stays in the news outbox for the next)."""
+        line = {"ask": self.ASK, "text": "a typed ask"}
+        other = {"key": "SHOP-8", "text": "a plain notice"}
+        self.assertIsNone(outbox.state(self.mid()))
+        self.assertEqual(ask_outbox.before_send([line, other]), [])
+        self.assertEqual(outbox.state(self.mid())["marks"][ASSISTANT]["state"], "pending", "recorded before the try")
+        with mock.patch.object(outbox, "deliver", side_effect=outbox.NotSaved("Not saved: disk full")):
+            self.assertEqual(ask_outbox.before_send([line, other]), [line])
+        self.switch(False)
+        self.assertEqual(ask_outbox.before_send([line]), [], "off: as today")
+
+    def test_a_typed_ask_line_never_goes_to_the_held_queue(self):
+        """The held queue drops a line when its Assistant's terminal ends or after six hours: switched on, an ask's line
+        stays in the news outbox instead, sent to whichever Assistant is there next."""
+        line, other = {"ask": self.ASK, "text": "a typed ask"}, {"key": "SHOP-8", "text": "a plain notice"}
+        self.assertEqual(ask_outbox.never_held([line, other]), [line])
+        self.switch(False)
+        self.assertEqual(ask_outbox.never_held([line, other]), [])
+
+    def test_a_receipt_the_store_couldnt_commit_is_kept_in_the_old_file(self):
+        """Its line went, then the typed mark failed to commit: the file keeps the receipt, so wait-for says delivered
+        and the line is never typed again."""
+        ask_outbox.record(self.ASK)
+        with mock.patch.object(outbox, "mark", side_effect=outbox.NotSaved("Not saved: disk full")), \
+                mock.patch("shepherdr_task.ask_wait.say"):
+            ask_wait.told([{"ask": self.ASK}], True, 1_700_000_100_000)
+        self.assertEqual(outbox.state(self.mid())["marks"][ASSISTANT]["state"], "pending")
+        self.assertEqual(ask_wait.told_at(self.ASK, "SHOP-7"), 1_700_000_100_000)
+        self.assertEqual(ask_wait.look(self.ASK)["state"], "delivered")
+
     def test_no_live_assistant_is_held_and_said(self):
         ask_outbox.unreachable([{"ask": self.ASK}])
         ask_outbox.unreachable([{"ask": self.ASK}])

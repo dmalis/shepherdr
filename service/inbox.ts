@@ -45,6 +45,8 @@ export class Inbox {
   /** layer 7: whether the list's last save was kept (saved, or in place but not confirmed); an alert goes out only once
    *  its row is (main.ts alertNew) */
   saved = true;
+  /** layer 7: whether that save was confirmed on disk; an alert is owed (told again after a restart) until it is */
+  confirmed = true;
   /** told when the list changed (the snapshot is built again) */
   onChange: (() => void) | null = null;
 
@@ -57,7 +59,11 @@ export class Inbox {
   }
 
   // dmalis/shepherdr#599: what the person read and resolved, confirmed on disk (saves.ts)
-  private save() { this.saved = keep("alerts", "Alerts list", this.file, JSON.stringify(this.items), 0o600) !== "not saved"; }
+  private save() {
+    const r = keep("alerts", "Alerts list", this.file, JSON.stringify(this.items), 0o600);
+    this.saved = r !== "not saved";
+    this.confirmed = r === "saved";
+  }
 
   /** older than 7 days, or past the newest 200: gone, unless still open */
   private prune() {
@@ -76,10 +82,13 @@ export class Inbox {
   record(before: Map<string, Made> | null, now: Map<string, Made>, held: (x: InboxItem) => boolean = () => false,
          owed: Map<string, number> = new Map()): boolean {
     // a save that wasn't kept is tried again, even with nothing new
-    let changed = this.prune() || !this.saved;
+    let changed = this.prune() || !this.confirmed;
     const at = this.clock();
     if (before) for (const [id, a] of now) {
       // fork Needs you 4/6: the same key about another action (a new round) is new
+      // layer 7: an alert that now stands (a durable row) whose bell row was made before it did: open from here on, so
+      // its 7 days never drop it while its source keeps it
+      if (a.stands || a.waits) for (const x of this.items) if ((x.key ?? x.id) === id && !x.waits && !x.closed) { x.waits = true; changed = true; }
       if (before.has(id) && (!a.action || !before.get(id)!.action || before.get(id)!.action === a.action)) {
         // dmalis/shepherdr#783: a machine's warning said again in new words (shepherdr-task alert, the same title) is
         // that row, updated: on top again and unread, as GitHub's notifications do with a thread that moved on; one

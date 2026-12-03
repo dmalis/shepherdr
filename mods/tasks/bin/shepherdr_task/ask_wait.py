@@ -63,18 +63,16 @@ def ids_in(text):
 def note(ids, now, to=None, space=None):
     """These asks' lines reached their Assistant now; with to (its new address) or space: it was started again with
     them as its first message, so they are delivered only once it takes them up (confirm). Layer 7's outbox switched
-    on: the ask's question's mark records it (typed; held, cause starting), and the file isn't written."""
+    on: the ask's question's mark records it (typed; held, cause starting), and the file isn't written, but for one
+    whose mark couldn't be committed after its line went: the file keeps that receipt, which every reader reads too."""
     ids = [i for i in dict.fromkeys(ids) if i]
     if not ids:
         return
     from . import ask_outbox, outbox
     if outbox.on():
-        for i in ids:
-            if to or space:
-                ask_outbox.starting(i, to, space)
-            else:
-                ask_outbox.typed(i)
-        return
+        ids = [i for i in ids if not (ask_outbox.starting(i, to, space) if to or space else ask_outbox.typed(i))]
+        if not ids:
+            return
     with record(now) as rec:
         for i in ids:
             if i in rec["told"]:

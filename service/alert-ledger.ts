@@ -31,6 +31,9 @@ export const CLOSE_AFTER_MS = 20_000;
 export type Kept = { action?: string; muted?: true; stale?: true; sent?: true; gone?: number };
 /** an action of the person's: what it was, since when this service knows it, and, once gone, since when and how */
 type Rec = { what: string; kind?: string; task?: string; place?: string; chat?: string; card: string | null; seen: number; missing?: number; closed?: number; outcome?: Outcome["outcome"] };
+/** an owed alert not made again within a week (its source cleared it while we were down) is owed no more */
+export const OWED_KEEP_MS = 7 * 86_400_000;
+
 type File = { v: 1; sent: Record<string, Kept>; actions: Record<string, Rec>; touched: Record<string, number>; alerted?: Record<string, number>; owed?: Record<string, number> };
 
 /** a made alert as push.ts alertsOf has it (only what is kept) */
@@ -101,8 +104,9 @@ export class AlertLedger {
       const was = this.sent.get(k);
       if (!was || was.gone || was.action !== v.action || !!was.muted !== !!v.muted || !!was.stale !== !!v.stale || !!was.sent !== !!v.sent) { this.sent.set(k, v); this.dirty = true; }
     }
-    // one owed that is no longer made has nothing left to tell
-    for (const k of this.owed.keys()) if (!now.has(k)) { this.owed.delete(k); this.dirty = true; }
+    // one owed stays owed while it is not made (its machine away, a restart's first read before it can see it): told
+    // when it comes back; one gone a week has nothing left to tell
+    for (const [k, t] of this.owed) if (!now.has(k) && at - t > OWED_KEEP_MS) { this.owed.delete(k); this.dirty = true; }
     if (!this.known && !this.primed) this.dirty = true;
     this.primed = true;
   }
@@ -116,11 +120,9 @@ export class AlertLedger {
   /** what is owed, since when (the bell's `owed`: a row it made since then is this alert's, not a second one) */
   owing(): Map<string, number> { return new Map(this.owed); }
 
-  /** every alert owed was told this tick (its bell row saved; sent, or judged not to go): owed no more */
-  paid() {
-    if (!this.owed.size) return;
-    this.owed.clear();
-    this.dirty = true;
+  /** these alerts were told (their bell row saved and confirmed; their push settled, or none was to go): owed no more */
+  paid(keys: Iterable<string>) {
+    for (const k of keys) if (this.owed.delete(k)) this.dirty = true;
   }
 
   /** an alert gone 10 minutes is gone, unless its action is still open: not seen closed (its machine away) */

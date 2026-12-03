@@ -197,7 +197,12 @@ reader (rebuild.md): typing into an agent stays today's path until layer 9's sen
 - **The one real flow: a worker's typed ask** (`shepherdr-task ask`, "one question, its answer, one recipient"; `shepherdr_task/ask_outbox.py`, the outbox's side of it, apart from `ask_wait.py`'s old path so that file keeps no enum import beside its old words). On,
   the ask is recorded as a `question` from `worker:<task>` to `assistant:<space>` under `question:<task>:<ask id>`,
   first by `ask` after its save, and again (the same message) by the news pass before it types the line, so a crash
-  between the task's save and the row's commit is replayed once. The news pass then marks it: `typed` once the line
+  between the task's save and the row's commit is replayed once. **No line is typed before its row is committed**
+  (`ask_outbox.before_send`): one whose row didn't commit waits in the news outbox for the next pass. **An ask's line
+  never goes to the held queue** (`ask_outbox.never_held`), which drops a line with its Assistant's terminal or after
+  six hours: it stays in the news outbox while its ask is open, sent to whichever Assistant is there. A mark that
+  can't be committed after the line went is kept in `.asks-told.json` instead, which every reader reads too, so the
+  line is never typed twice. The news pass then marks it: `typed` once the line
   went in; `held`, cause `starting`, when its Assistant was started again with it, then `typed` once it took it up;
   `held`, cause `no-agent`, while its space has no live Assistant ("no live Assistant reachable", a held, visible
   state). These marks are the record `.asks-told.json`'s `told` and `pending` were: **on, the outbox is their one
@@ -221,12 +226,17 @@ reader (rebuild.md): typing into an agent stays today's path until layer 9's sen
 ### Part 1's follow-ups, so `alert-rows` can go on
 
 - **Unconfirmed until the bell is durable:** the ledger (`alert-ledger.ts`) keeps each new alert `owed` from the
-  moment it is made; the bell's row is saved first, then the push goes, and only then is the alert paid. An alert
-  still owed after a restart is made again once: its push goes once more, and the bell, which has its row already
-  (`Inbox.record`'s `owed`), adds no second.
+  moment it is made, every new bell row too (a muted one included); the bell's row is saved first, then the push goes.
+  An alert is paid one by one: a pushed one once its push settled, the rest once the bell's save is confirmed. One
+  owed but not shown (its machine away, a restart's first read) stays owed and is told when it shows again, for a
+  week (`OWED_KEEP_MS`). An alert still owed after a restart is made again once: its push goes once more, and the
+  bell, which has its row already (`Inbox.record`'s `owed`), adds no second. A push under way isn't sent again by the
+  next tick (`main.ts`'s `alertsSending`).
 - **The rows within the read budget:** the task-list read sends the rows file within its own budget (`NEEDS_BUDGET`,
   1 MiB), counted in the read's whole cap; past it, the longest bodies are cut in the read (`cut`), never in the file.
-- **An open alert stays in the bell:** the bell's 7 days and 200 rows bound only rows that are no longer open.
+- **An open alert stays in the bell:** the bell's 7 days and 200 rows bound only rows that are no longer open. Every
+  durable row stands until its source clears it (an agent's as a machine's), and a bell row made before it stood is
+  opened when it is read again.
 - **The guard counts raises and clears apart** (`NeedRowsGuard`).
 
 ### Must-adds, each to its test
@@ -240,6 +250,7 @@ reader (rebuild.md): typing into an agent stays today's path until layer 9's sen
 | The space in the envelope, stamped by `deliver` | `Table.test_a_task_address_gets_its_space` |
 | "Told" after the commit; a pending row never overwritten | `Table.test_marks_move_forward_only` |
 | A held message reports to its sender; "no live Assistant reachable" held and visible | `Flow.test_no_live_assistant_is_held_and_said` |
+| No line before its row; never into the held queue; a receipt that didn't commit kept | `Flow.test_no_line_is_typed_before_its_row_is_committed`, `test_a_typed_ask_line_never_goes_to_the_held_queue`, `test_a_receipt_the_store_couldnt_commit_is_kept_in_the_old_file` |
 | Enums for kinds, marks and conversation states | the generated `Kind`, `Mark`, `HeldCause` in every compare `outbox.py` and the flow make |
 | An interrupted migration runs again and changes nothing | `Files.test_a_migration_cut_half_way_runs_again` |
 | Switched off and rolled back after writes: none lost | `Switch.test_off_reads_what_on_wrote`, `Files.test_the_down_step_from_a_populated_copy` |

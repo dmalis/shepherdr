@@ -33,8 +33,9 @@ export function rowAlert(machine: string | null, r: NeedRow) {
     id: machine ? `${machine}/${r.id}` : r.id, at: Number(r.at) || 0, title: String(r.why ?? ""), body: String(r.body ?? ""),
     ...(r.task ? { task: r.task } : {}), ...(r.about ? { about: true } : {}), ...(Array.isArray(r.tasks) && r.tasks.length ? { tasks: r.tasks } : {}),
     ...(Array.isArray(r.waits) && r.waits.length ? { waits: r.waits } : {}), ...(Array.isArray(r.restart) && r.restart.length ? { restart: r.restart } : {}),
-    // a machine's own alert stands until its source clears it (as shepherdr.machine-alerts' do): the bell says Resolved then
-    ...(ops ? { ops: true, stands: true } : {}),
+    // every row stands until its source clears it (as shepherdr.machine-alerts' do; layer 7 part 2: an agent's too, so
+    // the bell never drops one still open by its 7 days): the bell says Resolved then
+    ...(ops ? { ops: true } : {}), stands: true,
   };
 }
 
