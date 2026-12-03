@@ -209,3 +209,14 @@ sh function in `guard.py`'s `SCRIPT`, against the table row in `guard_intent.py`
 | 11c: a held command is a pinned question in its task's and space's trays | `web/shared/open-questions.test.ts` ("a held command is a pinned question …") |
 | 11c review round 1: every held command stays pinned (two on a task, under a newer alert, its task done) | `web/shared/open-questions.test.ts` ("every held command stays pinned …") |
 | 11c review round 1: the same command held in another session or folder is another question | `test_guard_intent.HeldAsk.test_the_same_command_held_in_another_session_or_folder_is_another_question` |
+
+## The Feedback page's rows before the checkpoint (2026-12-03)
+
+- **A prompt on an agent's screen is the person's** (Feedback 296b6a2db0, promise 5): a `needs-you` news line ends
+  with `news.PERSONS_OWN` ("only the person answers it, in its agent's own terminal: never answer it, press its keys or
+  offer to"), which the person's own row leaves off (`core/chat-view.js` `newsWords`); templates/assistant.md says the
+  same where it reads that news.
+- **A refusal waits for its fix** (Feedback be3eb38d8f): templates/assistant.md: a refused command is said with why and
+  what fixes it, and the task waits; never an offer to do its work outside Shepherdr. `test_repo.AssistantLeavesThePersonsOwn`
+  keeps both lines.
+- Still open for 11b, before guard-intent goes on (Feedback d0cdf7ea6f): the follow-ups its PR lists.

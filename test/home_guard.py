@@ -556,15 +556,20 @@ def end_run(run, shared, before, pid, exit=os._exit, shared_with=False, runtime=
 
 
 # Feedback 66b22543d2: our variables were HERDR_<x> before 3.2.27 (Herdr's own keep theirs: shepherdr_task/rename.py).
+OLD_ON_PURPOSE = "SHEPHERDR_TEST_OLD_NAMES"
 _OLD_VAR = re.compile(r"^HERDR_(?!APP_HOME$|RELEASES_URL$)([A-Z][A-Z0-9_]*)$")
 
 
 def _old_name(env):
-    """An old name of ours set in env without its new one beside it -> (old, new), else None."""
-    for k in list(env.keys()) if hasattr(env, "keys") else ():
-        m = _OLD_VAR.match(os.fsdecode(k))
-        if m and "SHEPHERDR_" + m.group(1) not in env and os.fsencode("SHEPHERDR_" + m.group(1)) not in env:
-            return os.fsdecode(k), "SHEPHERDR_" + m.group(1)
+    """An old name of ours set in env without its new one beside it -> (old, new), else None. A test of an older
+    install's terminal sets one on purpose, and says so: OLD_ON_PURPOSE in the same env."""
+    names = {os.fsdecode(k) for k in env.keys()} if hasattr(env, "keys") else set()
+    if OLD_ON_PURPOSE in names:
+        return None
+    for k in sorted(names):
+        m = _OLD_VAR.match(k)
+        if m and "SHEPHERDR_" + m.group(1) not in names:
+            return k, "SHEPHERDR_" + m.group(1)
     return None
 
 

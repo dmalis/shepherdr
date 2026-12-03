@@ -306,3 +306,13 @@ Built smaller than sections 1 to 7; what differs, and why:
   demo screenshots and the timing rerun (proof off).
 - **The ratchet:** 3d stands about 61 code lines above the ceiling (main 2 more), within the rebuild's shared open
   budget (SD-727), never by folding unrelated duplicates.
+
+## The Feedback page's rows before the checkpoint (2026-12-03)
+
+- **An added task is never called started** (Feedback f073dac835): a plain `add` says "Not started: nothing starts it
+  until a start (shepherdr-task start "<title>", or add --start …)" with start-intent's switch on or off (off, nothing
+  starts a To do task either), and templates/assistant.md says `add` alone starts nothing. Not built: a turn-end warning
+  for a task an Assistant added and left To do (a hook; a follow-up on #829).
+- **An old variable name in a test** (Feedback 66b22543d2): test/home_guard.py fails a program a test starts with an
+  old `HERDR_<x>` of ours and no `SHEPHERDR_<x>` beside it; a test of an older install's terminal says so with
+  `SHEPHERDR_TEST_OLD_NAMES`. The written name was already caught (`test_repo` `test_no_old_herdr_names_of_ours`).

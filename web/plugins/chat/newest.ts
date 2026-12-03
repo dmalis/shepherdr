@@ -102,14 +102,14 @@ export function pillOf(off: OffEnd | null, past: boolean, jumping: boolean): 'as
   return 'end'
 }
 
-/** keeps a jumped-to row where jumpBy put it while still() holds and the reader hasn't touched the chat: the view
+/** keeps a jumped-to row where jumpBy put it while holds() says so and the reader hasn't touched the chat: the view
  *  shrinks after the jump as the box's tray and reply line come in, and the row grows as its card fills in, either of
  *  which pushed a tall card's buttons back below the fold (Feedback 41a72cfa85). -> stop. */
-export function keepPlaced(sc: HTMLElement, el: HTMLElement, still: () => boolean): () => void {
+export function keepPlaced(sc: HTMLElement, el: HTMLElement, holds: () => boolean): () => void {
   if (typeof ResizeObserver === 'undefined') return () => {}
   const INPUT = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
   const ro = new ResizeObserver(() => {
-    if (!still() || !sc.contains(el)) return stop()
+    if (!holds() || !sc.contains(el)) return stop()
     const by = jumpBy(el.getBoundingClientRect(), sc.getBoundingClientRect())
     if (Math.abs(by) >= 1) sc.scrollBy({ top: by, behavior: 'instant' })
   })

@@ -816,6 +816,8 @@ class TestsOnAThrowawayHome(unittest.TestCase):
         # with its new name beside it (an older install's terminal, kept on purpose), or Herdr's own names: fine
         subprocess.run(["true"], env={**env, "SHEPHERDR_TASK_SETTINGS": "/x/settings.json"}, check=True)
         subprocess.run(["true"], env={**os.environ, "HERDR_RELEASES_URL": "x", "HERDR_APP_HOME": "y"}, check=True)
+        # an older install's terminal, tested on purpose (test_rename's stand-in), says so
+        subprocess.run(["true"], env={**env, home_guard.OLD_ON_PURPOSE: "1"}, check=True)
 
 
 class ATestsCoreNeverTakesALiveName(unittest.TestCase):
