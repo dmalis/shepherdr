@@ -374,7 +374,7 @@ def merge_of(repo, sha):
     ok, out, _ = git(repo, "log", "-1", "--format=%ct %s", sha)
     stamp, _, said = out.strip().partition(" ") if ok else ("", "", "")
     m = re.search(r"\s*\(#(\d+)\)\s*$", said)
-    return {"title": subject(repo, sha), **({"pr": int(m[1])} if m else {}),
+    return {"title": name(subject(repo, sha)), **({"pr": int(m[1])} if m else {}),
             **({"merged": int(stamp)} if stamp.isdigit() else {})}
 
 

@@ -180,7 +180,7 @@ class CiLines(syncworld.World):
         code, out = self.finish_then_ci()
         self.assertEqual(code, 0, out)
         self.assertEqual(out["told"], "The button works GitHub's checks on main haven't finished for the install of "
-                                      "“Fix 0: a plain title” yet: a later install tells you if they fail.")
+                                      "“A plain title” yet: a later install tells you if they fail.")
 
     def test_a_red_result_names_the_fix_by_title_never_a_hash(self):
         a, b = self.merges(2)
@@ -191,7 +191,7 @@ class CiLines(syncworld.World):
         told = out["told"]
         # report 0a72ec49c3: "CI on main failed after 18 installs of …" read as 18 failed installs; one plain line
         # names the merge that turned main red, its pull request, and since when
-        self.assertRegex(told, r"Main has been red since “Fix 1: a plain title” \(#101\) merged at \d\d:\d\d; "
+        self.assertRegex(told, r"Main has been red since “A plain title” \(#101\) merged at \d\d:\d\d; "
                                r"installs go on\.")
         self.assertNotIn("installs of", told)
         for sha in (a, b, self.main0):
