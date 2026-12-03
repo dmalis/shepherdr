@@ -82,6 +82,9 @@ export const onOwnMenu = (compat: Compat, addr: string) => {
 /** One page's message to its agent, its files' paths after its words. -> { ok, at } once it is in the agent's terminal
  *  (Claude Code's box clear: core/send.js settleBox), or { waiting } held for the agent's turn or for the answer to
  *  its question; else it throws. */
+/** core/send.js's io for typing into one agent's terminal from the app */
+const typeIo = (hub: Hub, compat: Compat, a: string) =>
+  ({ hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(a) as any)?.status?.state ?? null, card: () => carded(compat, a), asking: () => asking(hub, compat, a) });
 async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   const a = addr(b.addr);
   const text = str(b.text ?? "").trim();
@@ -91,8 +94,7 @@ async function sendNow(hub: Hub, b: any, compat: Compat, again = false) {
   // dmalis/shepherdr#59: asking, checked again right before it goes (it may have waited behind another send): its agent
   // asks something, so nothing is typed; card: a card in its chat shows the question
   const asks = () => asking(hub, compat, a);
-  // layer 9c: the send gate (switch safe-delivery) asked again at the moment of typing, as its question is
-  const io = { hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(a) as any)?.status?.state ?? null, card: () => carded(compat, a), asking: () => asks() || !!gate(hub, a) };
+  const io = typeIo(hub, compat, a);
   // files sent with it: their paths after the words (copied first to another machine)
   const sent: string[] = Array.isArray(b.attachments) ? b.attachments : [];
   // never some of them quietly
@@ -1123,8 +1125,7 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       if (asking(hub, compat, w.addr)) throw new Error(ASKS);
       if ((await boxWatch.again(w.cid)) === "entered") return { ok: true };
       // its box no longer holds it: typed afresh, the same message, watched again from now
-      const io = { hc: asPerson(hub), sleep: (ms: number) => Bun.sleep(ms), status: () => (hub.terminals.get(w.addr) as any)?.status?.state ?? null, card: () => carded(compat, w.addr), asking: () => asking(hub, compat, w.addr) };
-      const r: any = await sendFromChat(io, w.addr, w.kind, w.body);
+      const r: any = await sendFromChat(typeIo(hub, compat, w.addr), w.addr, w.kind, w.body);
       if (r.code !== 0) throw new Error(r.asking ? ASKS : refusal(r).message);
       watchBox(w.addr, w.kind, w.cid, w.body, w.text, w.at);
       return { ok: true };

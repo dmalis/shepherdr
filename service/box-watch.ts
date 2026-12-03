@@ -32,7 +32,10 @@ export type Watched = { addr: string; kind: string; cid: string; body: string; t
 /** what one look saw: the box (null: none shows, undefined: unreadable), the agent's word, a dialog of its own open,
  *  whether its log has an answer after the message */
 export type Look = { box: string | null | undefined; state: AgentState; dialog: boolean; replied: boolean };
-export type Verdict = "taken" | "gone" | "unknown" | "clear" | "seen" | "submit" | "left";
+/** what one look says of a watched send: taken (its agent answered after it), gone (its agent ended), unknown (the box
+ *  couldn't be read), clear (not in the box), seen (in the box, once), submit (its Enter, once), left (Not sent) */
+export const Verdict = { TAKEN: "taken", GONE: "gone", UNKNOWN: "unknown", CLEAR: "clear", SEEN: "seen", SUBMIT: "submit", LEFT: "left" } as const;
+export type Verdict = (typeof Verdict)[keyof typeof Verdict];
 
 /** two looks this far apart before words in the box count: Codex shows a message in its composer for a moment while it
  *  steers it in, and Claude Code while it reads its pictures */
@@ -44,14 +47,14 @@ export const KEEP = 24 * 60 * 60_000;
 
 /** The rule for one watched send at one look. Pure. */
 export function judge(w: Watched, look: Look, now: number): Verdict {
-  if (look.state === AgentState.GONE) return "gone";
+  if (look.state === AgentState.GONE) return Verdict.GONE;
   const held = look.box ? inBox(look.box, w.body) : null;
-  if (look.replied && !held) return "taken";
-  if (look.box === undefined) return "unknown";
-  if (!held) return "clear";
-  if (w.seen === undefined || now - w.seen < STEADY) return "seen";
-  if (held === "exact" && look.state === AgentState.RESTING && !look.dialog && !w.submitted && !w.discarded) return "submit";
-  return "left";
+  if (look.replied && !held) return Verdict.TAKEN;
+  if (look.box === undefined) return Verdict.UNKNOWN;
+  if (!held) return Verdict.CLEAR;
+  if (w.seen === undefined || now - w.seen < STEADY) return Verdict.SEEN;
+  if (held === "exact" && look.state === AgentState.RESTING && !look.dialog && !w.submitted && !w.discarded) return Verdict.SUBMIT;
+  return Verdict.LEFT;
 }
 
 export type BoxIo = {
@@ -132,14 +135,14 @@ export class BoxWatch {
         const dialog = screen !== undefined && dialogOpen(screen);
         for (const w of ws) {
           const v = judge(w, { box, state: word.state, dialog, replied: io.replied(w) }, now);
-          if (v === "taken" || v === "gone") this.drop(w.cid);
-          else if (v === "clear") { w.seen = undefined; w.left = undefined; }
-          else if (v === "seen") { w.seen ??= now; this.next.set(addr, Math.min(this.next.get(addr) ?? Infinity, w.seen + STEADY)); }
-          else if (v === "submit") {
+          if (v === Verdict.TAKEN || v === Verdict.GONE) this.drop(w.cid);
+          else if (v === Verdict.CLEAR) { w.seen = undefined; w.left = undefined; }
+          else if (v === Verdict.SEEN) { w.seen ??= now; this.next.set(addr, Math.min(this.next.get(addr) ?? Infinity, w.seen + STEADY)); }
+          else if (v === Verdict.SUBMIT) {
             // its Enter, once: the box holds exactly it and nothing else
             const r = await io.hc(["keys", addr, "enter"]).catch(() => null);
             if (r?.code === 0) { w.submitted = now; w.seen = undefined; w.left = undefined; this.next.set(addr, now + STEADY); }
-          } else if (v === "left") {
+          } else if (v === Verdict.LEFT) {
             const held = (inBox(box, w.body) ?? "edited") as Held;
             w.left = { since: w.left?.since ?? w.seen ?? now, held, busy: word.state !== AgentState.RESTING };
           }
@@ -249,6 +252,8 @@ export class BoxWatch {
 export const boxWatch = new BoxWatch();
 
 const said = (v: string) => String(v ?? "").replace(/^\s*<hc\b[^>]*\/>\s*$/gm, "").replace(/^\s*<hc task=[^\n]*<\/hc>\s*$/gm, "").replace(/\s+/g, " ").trim();
+/** what the agent says in its log (core/chat-log.js item kinds): an answer after the message */
+const REPLIES: ReadonlySet<string> = new Set(["agent", "tools", "ask", "artifact"]);
 /** how much earlier than the service's clock an agent's log may stamp a message (another machine's clock) */
 const CLOCKS = 60_000;
 /** Its agent answered after it: the log (core/chat-log.js's items) has the developer's message, from when it went in,
@@ -262,5 +267,5 @@ export function repliedIn(items: any[] | undefined, w: Pick<Watched, "text" | "a
     const x = items[j];
     if (x?.kind === "user" && !x.from && (x.at ?? 0) >= w.at - CLOCKS && said(x.text).includes(want)) { i = j; break; }
   }
-  return i >= 0 && items.slice(i + 1).some((x) => x && ["agent", "tools", "ask", "artifact"].includes(x.kind));
+  return i >= 0 && items.slice(i + 1).some((x) => x && REPLIES.has(x.kind));
 }
