@@ -21,7 +21,8 @@ after them was never reviewed) goes by `tasks.review_not_green`:
 - `decides` (the default): one decision request to the task's Assistant, as its typed wait, at ready (while the task
   still runs): Merge, Merge and file a follow-up, or One targeted fix (then fresh checks and a new decision on the new
   commit; a second fix is never offered: Put it on hold instead). It is bound to the commit and the pull request's base
-  branch: a new push or a new base asks again.
+  branch: a new push or a new base asks again, but a rebase that leaves the task's own changes as they were keeps it
+  (carry_rebase, dmalis/shepherdr#832).
 - `ask`: the person's card, as before (Add a review round, Move it to a follow-up issue, Merge anyway).
 - `merge`: merges anyway, which waives only the review result: every hold above still holds.
 
@@ -451,11 +452,9 @@ def fixes(t):
 def decision(s, t, head, carried=None):
     """The decision bound to head (or Herdr's restack of it, or a commit it carries over to) and the base it was made
     for, made in this run, or None."""
-    d = t.get("landing_decision")
-    if not isinstance(d, dict) or (d.get("at") or 0) < (t.get("started") or 0):
-        return None
-    if d.get("base", "") != base_of(t):
-        return None   # a new base: asked again
+    d = this_run(t)
+    if not d or d.get("base", "") != base_of(t):
+        return None   # none this run, or a new base: asked again
     d = carry_rebase(s, t, d, head, carried)
     if d.get("point") and d.get("head") == head:
         now_at = point(s, t, head)
@@ -477,15 +476,12 @@ def carry_rebase(s, t, d, head, carried=None):
     and naming the commit it was made on; its checks are head's own, unseen yet. Any changed or new line of its own asks
     again; the person's own answer binds only its commit (#923). -> the decision, moved or as it was."""
     wt, was = t.get("worktree"), d.get("head")
-    if (not head or not was or head == was or head != t.get("head") or d.get("by") == "person" or s is None
-            or not (wt and os.path.isdir(wt)) or not (carried or review_ledger.carried_over)(s, t, wt, {was}, head)):
-        return d
-    at = point(s, t, head)
-    if not at:
-        return d
-    d = t["landing_decision"] = {**d, "head": head, "point": at, "base_at": at, "product": product_blobs(t, head),
-                                 "checks_seen": False, "rebased_from": d.get("rebased_from") or was}
-    s.dirty = True
+    if head and was and head != was and head == t.get("head") and d.get("by") != "person" and s is not None and wt \
+            and os.path.isdir(wt) and (carried or review_ledger.carried_over)(s, t, wt, {was}, head) \
+            and (at := point(s, t, head)):
+        d = t["landing_decision"] = {**d, "head": head, "point": at, "base_at": at, "product": product_blobs(t, head),
+                                     "checks_seen": False, "rebased_from": d.get("rebased_from") or was}
+        s.dirty = True
     return d
 
 
@@ -1440,6 +1436,13 @@ def on_hold_line(t):
     return "On hold: " + (" ".join(str(h.get("why") or "").split()) or UNDECIDED)
 
 
+def hold_it(t, why):
+    """A merge Herdr makes on its own, held: its queued merge dropped, its card saying why. -> HELD."""
+    t.pop("auto_merge", None)
+    t["waits_why"] = why
+    return HELD
+
+
 def merge_hold(s, t, head, accept=False):
     """At GitHub's merge call itself (merge_guard.pr_merge): -> the wait's words, or None. The person's own Accept merges
     what they accepted (Accept's caller guard keeps an agent's out: refused); every merge Herdr makes on its own is
@@ -1452,9 +1455,7 @@ def merge_hold(s, t, head, accept=False):
         head = head or t.get("head")
         if r or accept or s is None or accepted(t, head) or not proof_missing(s, t):
             return r
-        t.pop("auto_merge", None)
-        t["waits_why"] = proof_missing(s, t)
-        return HELD
+        return hold_it(t, proof_missing(s, t))
     head = head or t.get("head")
     if accept or accepted(t, head):
         # the person's Accept of this commit (kept by merge_gate.cmd_accept as landing_accepted, so a merge that first
@@ -1464,40 +1465,28 @@ def merge_hold(s, t, head, accept=False):
             t.pop(k, None)
         return None
     if t.get("landing_held") or on_hold_line(t):
-        t.pop("auto_merge", None)
-        t["waits_why"] = (t.get("landing_held") or {}).get("why") or on_hold_line(t) + "."
-        return HELD
+        return hold_it(t, (t.get("landing_held") or {}).get("why") or on_hold_line(t) + ".")
     checked = t.get("landing_checked")
     if checked and head and head != checked:
         from .review_ledger import moved_reviewed
         if head not in moved_reviewed(t, {checked}):
-            t.pop("auto_merge", None)
-            t["waits_why"] = MOVED + "."
-            return HELD
+            return hold_it(t, MOVED + ".")
     if shown(t) != base_of(t):
         # #730, dmalis/shepherdr#882: its card shows a merge into another branch (its Assistant's decision withdrawn for
         # it too): the developer's Accept, never Herdr's own merge, before GitHub is read
         return base_held(t, shown(t))
     if s is not None and head and undecided(s, t, head):
-        t.pop("auto_merge", None)
-        t["waits_why"] = UNBOUND + "."
-        return HELD
+        return hold_it(t, UNBOUND + ".")
     if s is not None and head and merge_undecided(s, t, head):
-        t.pop("auto_merge", None)
-        t["waits_why"] = (MERGE_UNBOUND if merge_decides(s, t) else SWITCHED) + "."
-        return HELD
+        return hold_it(t, (MERGE_UNBOUND if merge_decides(s, t) else SWITCHED) + ".")
     if s is not None and head and ban_open(s, t, head):
         # Ban risk: My Assistant decides, and no decision to merge, shown the flag, for head: held from the Assistant's
         # --land hold on (On hold), before its worker hands in again
-        t.pop("auto_merge", None)
-        t["waits_why"] = (ban_held(s, t, head) or BAN_UNBOUND) + "."
-        return HELD
+        return hold_it(t, (ban_held(s, t, head) or BAN_UNBOUND) + ".")
     if s is not None and head and proof_missing(s, t):
         # SD-576 (dmalis/shepherdr#750): Proof asked for and none yet holds every merge Herdr makes on its own, read now
         # (not only ready's flag: a merge before ready, or with its proof line changed since)
-        t.pop("auto_merge", None)
-        t["waits_why"] = proof_missing(s, t)
-        return HELD
+        return hold_it(t, proof_missing(s, t))
     return None
 
 
@@ -1694,9 +1683,7 @@ def view_hold(t, v, accept=False, s=None):
             if now() - (owe.get("since") or 0) < vh.FETCH_GRACE_MS:
                 return vh.fetching(t)
         if base_moved(s, t, d["base_at"], head, on):
-            t.pop("auto_merge", None)
-            t["waits_why"] = BASE_COMMIT_MOVED + "."
-            return HELD
+            return hold_it(t, BASE_COMMIT_MOVED + ".")
     if s is not None and not accept and not accepted(t, head) and assistant_merges(s, t, head):
         why = checks_now_hold(t, v, d)   # dmalis/shepherdr#882: its Assistant's Merge, read again at the merge
         if why:
@@ -1761,8 +1748,7 @@ def undecided(s, t, head):
     """At the merge itself, for a task ready took on a landing decision: review isn't fully green on head, yet that
     decision doesn't speak for head and the base it merges into now (a push, or its pull request moved to another base,
     since), or it wasn't to merge."""
-    d = t.get("landing_decision")
-    if not isinstance(d, dict) or (d.get("at") or 0) < (t.get("started") or 0):
+    if not this_run(t):
         return False   # ready took it on its own rules (rounds left, the person's word): nothing decided to recheck
     if not_green(s, t)[0] == "merge" or result(s, t, head) in ("off", "passed"):
         return False
