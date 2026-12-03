@@ -79,7 +79,8 @@ class WordsReachTheWorkerWhole(unittest.TestCase):
     def test_land_hold_reaches_the_worker_and_the_task_whole(self):
         self.landing_wait()
         self.answer(LONG, land="hold")
-        self.assertIn(f"on hold for the person: {LONG}. Say ready again", self.reached())
+        # whole, and its own closing period not doubled (Feedback 0742d09781)
+        self.assertIn(f"on hold for the person: {LONG} Say ready again", self.reached())
         self.assertEqual(self.show()["landing_decision"]["words"], LONG)
 
     def test_a_typed_answer_reaches_the_worker_and_the_task_whole(self):
