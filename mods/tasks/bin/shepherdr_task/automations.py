@@ -506,7 +506,7 @@ def set_auto_fields(s, a, args, adding=False):
             else:
                 sets[key] = v
         from .overrides import schedule_sets
-        schedule_sets(a, args.set)   # dmalis/shepherdr#617: its Review, Merge... are the person's to set
+        schedule_sets(a, args.set, s)   # dmalis/shepherdr#617: its Review, Merge... are the person's to set
         a["set"] = sets
         if not sets:
             a.pop("set")

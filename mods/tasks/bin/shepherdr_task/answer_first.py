@@ -314,13 +314,14 @@ def decide(s, t, more, final, me, wait=None, why=None):
             raise Fail(f"Final check doesn't apply to {s.name(t)} (its reviews aren't recorded by Herdr). Nothing was "
                        "answered.")
         from . import overrides   # dmalis/shepherdr#617: a task's Final check is the person's
-        overrides.authority(me, f"A task's Final check is the person's to change: {s.name(t)}'s stays as its settings "
-                                "say, and nothing was answered. Answer with a round (as your settings allow) or a "
-                                "follow-up issue, or hand it up to them.")
+        refused = (f"A task's Final check is the person's to change: {s.name(t)}'s stays as its settings say, and "
+                   "nothing was answered. Answer with a round (as your settings allow) or a follow-up issue, or hand it "
+                   "up to them.")
+        auth = overrides.final_check_auth(s, t, final, me, refused)
         fc = final == "on"
         set_task(t, "final_check", final)
         said = " ".join(str(why or "").split())   # the person's own words, as they answered, whole (#598)
-        overrides.keep(t, ["final_check"], {**overrides.authority(me, ""), **({"words": said} if said else {})})
+        overrides.keep(t, ["final_check"], {**auth, **({"words": said} if said else {})})
         t.pop("review_out", None)
         s.dirty = True
         words.append("Final check is " + ("on" if fc else "off: once your rounds are used, ready takes your last commit "

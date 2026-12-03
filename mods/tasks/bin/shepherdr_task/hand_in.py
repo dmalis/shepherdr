@@ -309,6 +309,9 @@ def cmd_ready(args):
             from . import review_decide   # dmalis/shepherdr#558: and names a must-fix moved to a follow-up
             if review_decide.with_note(t.get("details"), t) != t.get("details"):
                 t["details"] = review_decide.with_note(t.get("details"), t)
+            from .overrides import with_assistant_note   # 10b part 2 (#920): what its Assistant set, listed
+            if with_assistant_note(t, t.get("details")) != t.get("details"):
+                t["details"] = with_assistant_note(t, t.get("details"))
             banned = landing.with_ban_note(s, t, t.get("details"))
             if banned != t.get("details"):
                 t["details"] = banned

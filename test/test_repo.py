@@ -2436,6 +2436,34 @@ class AuthorityGuard(unittest.TestCase):
         self.assertTrue(self.RAW_THERE.search('cat > "$f.sync-tmp"'))
         self.assertTrue(self.RAW_THERE.search('`${SH}f="$SHEP_SETTINGS"; mkdir -p'))
 
+    # 10b part 2 (#920): who may set a task's Review, rounds and proof is one rule, authority.may_set, asked only by
+    # overrides.py (every path: add/edit --set, answer --final-check, a schedule's --set, a move); who set each value
+    # (a task's `overrides`) is written only there; a guarded field is set by name only through it (answer_first's
+    # Final check asks overrides.final_check_auth first)
+    MAY_SET = re.compile(r"\bmay_set\(")
+    OVERRIDE_RECORD = re.compile(r"""setdefault\(\s*["']overrides["']|\[\s*["']overrides["']\s*\]\s*=""")
+    GUARDED_SET = re.compile(r"""\bset_task\([^,()]+,\s*["'](review|review_rounds|final_check|proof|merge|decides|review_not_green)["']""")
+
+    def test_who_may_set_a_tasks_review_is_one_rule(self):
+        files = ClosedSets.code_files()
+        asked = sorted(rel for rel, text in files.items() if self.MAY_SET.search(text))
+        self.assertEqual(asked, ["mods/tasks/bin/shepherdr_task/authority.py", "mods/tasks/bin/shepherdr_task/overrides.py"],
+                         "a path that sets a task's Review, rounds or proof asks overrides.py, which asks authority.may_set")
+        kept = sorted(rel for rel, text in files.items() if self.OVERRIDE_RECORD.search(text))
+        self.assertEqual(kept, ["mods/tasks/bin/shepherdr_task/overrides.py"], "who set a task's value: overrides.keep only")
+        named = sorted(rel for rel, text in files.items() if self.GUARDED_SET.search(text))
+        self.assertEqual(named, ["mods/tasks/bin/shepherdr_task/answer_first.py"],
+                         "a guarded field set by name goes through overrides first (answer_first: final_check_auth)")
+        with open(J("mods", "tasks", "bin", "shepherdr_task", "answer_first.py"), encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertLess(text.index("overrides.final_check_auth("), text.index('set_task(t, "final_check", final)'))
+
+    def test_the_guard_sees_each_way_of_setting_who_set_it(self):
+        for line in ('t.setdefault("overrides", {})', "t['overrides'] = {}", 'authority.may_set(fields, sp, who, f)'):
+            self.assertTrue(self.OVERRIDE_RECORD.search(line) or self.MAY_SET.search(line), line)
+        self.assertTrue(self.GUARDED_SET.search('set_task(t, "proof", "on")'))
+        self.assertFalse(self.GUARDED_SET.search('set_task(t, "model", "opus")'))
+
 
 class SendGateGuard(unittest.TestCase):
     """Layer 9, part 9c (docs/specs/layers/9-safe-delivery-and-settlement.md): the send gate. Whether text may be typed

@@ -15,7 +15,7 @@ Started early, beside layer 9's last two parts and 5b's owner, so it is cut wher
 | Part | What | Builds on | State |
 |---|---|---|---|
 | **10a** | The rules, pure, from data: Needs' `may_settle(need, caller, authority)`, a second column of the Needs table, in both readers, played from one file; Delivery's `fan_out(event, agents, open)`, one message to a scope once, coalesced and superseded by the kind's own keys, refused outside the sender's reach; a hold's wider scope in `protocol/`; the guard | merged layers only (2, 3a, 3c) | merged (#955) |
-| **10b** (part 1: this one) | The authority keys' boundary: Settings' `change` for the keys `needs-rule.json` names as `authority`, under the conversation store's write lock, with the settings file's revision; every writer through it (the page, the CLI, `service/sync.ts`, `service/settings-keeper.ts`), the older peer's fence, the crash check; the guard that fails on a write outside it. Part 2: who may set a task's Review, rounds and proof (#920's cases) | 7's conversation store; part 2 on 5b's `caller()` | part 1: this pull request; part 2 next |
+| **10b** (part 1: this one) | The authority keys' boundary: Settings' `change` for the keys `needs-rule.json` names as `authority`, under the conversation store's write lock, with the settings file's revision; every writer through it (the page, the CLI, `service/sync.ts`, `service/settings-keeper.ts`), the older peer's fence, the crash check; the guard that fails on a write outside it. Part 2: who may set a task's Review, rounds and proof (#920's cases) | 7's conversation store; part 2 on 5b's `caller()` | part 1: #971; part 2: built (below) |
 | **10c** | Settlement's cutover behind `settlement` (off): every answer path to 9b's `settle`, which asks `may_settle` inside its transaction on the store's copy; the wait record's open waits migrated; the tray, voice and Radar to `needsOf`; the rollback after writes | 9b, 9c, 10b | once 9b and 9c merge |
 | **10d** | Live policy and wakeups: covered questions settled, durable marks published, the sends through `fan_out`, keyed reconciliation, the stall display and repair counts, the token rules' filter and the budget replay; the tick becomes the sweep, and every clock that drops, sends or closes goes | 10c | last |
 
@@ -196,12 +196,40 @@ switch. **Off, every writer saves as before, byte for byte** (pinned).
   warnings line as too old to sync settings with. 10c keeps settlement off on a machine with such a peer linked.
 - **Lock order:** the store's write lock, then the file's (`<file>.lock`); a settle never takes the file's.
 
-### Who may set a task's Review, rounds and proof
+### Who may set a task's Review, rounds and proof (10b, part 2)
 
-Not in this part: #920's authority cases (the Assistant may set them within the developer's settings for the task's
-folder; checked again at the destination after a move; never clearing a hold "When review isn't fully green: Ask me"
-gives the developer) change `overrides.py`'s rule and each of its paths, and land as **10b, part 2**, on the same
-`authority.py`, before 10c switches settlement on. Today every task override stays the developer's (as on main).
+Built after part 1 (#920's authority cases; the reviewer-fallback items stay with layer 13, as review-start
+behaviour). Behind the same switch, `settlement` (off): **off, every path is as on main** (`test_settings_are_law`,
+and `test_assistant_decides`'s switch-off case). On:
+
+- **One rule, pure: `authority.may_set(fields, space, who, facts)`** -> developer, assistant, card or allowance, with
+  why (`authority.NOT_OWN`). `who` is caller.caller()'s answer (5b part 3), never an argument a caller writes; the facts
+  are read by `overrides.set_facts` from the task's folder's settings at that moment.
+  - The developer: always. Staff (a worker, reviewer, helper, an unplaced terminal): a card, as today (#882's stricter
+    Merge stays apart, `overrides.stricter`). Another project's Assistant (by project id, never folder): a card.
+  - The task's own Assistant sets **Review, Final check, Review rounds and Proof** (`authority.ASSISTANT_SETS`; Merge,
+    Who decides and When review isn't fully green stay the developer's) itself, no card, when all hold: Who decides
+    there is the Assistant; the task hasn't said ready; the same edit moves it to no other project or folder; no review
+    hold of the developer's is open (When review isn't fully green: Ask me's wait, or a review wait handed up to them);
+    and it adds no rounds once review is used up (allowance: review-more's, `overrides.plan`, as today).
+  - **Decided (the developer, #920: "i accept and approve everything"):** the proposal's third condition (Merge there
+    doesn't land on its own) is dropped. Under a Merge that lands on its own the Assistant's choice stands, and every
+    place says so plainly. Turned down: keeping it, which left the developer a card for a choice their Assistant may make.
+- **Every path asks it, in `overrides.py`:** add's and edit's `--set` (`guard_new`, `check_edit`), `answer
+  --final-check` (`final_check_auth`), a schedule's `--set` (`schedule_sets`, for the schedule's own project). With the
+  switch on, Proof is guarded too (`GUARDED_ON`), so a worker's Proof change is a card like its Review change.
+- **Listed as its own** (VISION promise 4): kept as `overrides[<field>] = {by: assistant, how: own}`; the Settings line
+  says "(set by the Assistant)"; add's reply (what the Start card shows) and edit's say "Set by the Assistant: Review
+  off"; the hand-in's details get one line, "- Set by the Assistant: …" (`with_assistant_note`, at ready).
+- **A move** (edit `--space`, `--move-to`, only before a task starts): each value its Assistant set is checked again at
+  the destination, as that project's Assistant setting it now (`after_move`); one that fails goes back to the
+  destination's setting, the move's reply says so, and the hand-in's line names it.
+- **The guard** (`AuthorityGuard.test_who_may_set_a_tasks_review_is_one_rule`): `may_set` is asked only in
+  `overrides.py`; who set a task's value (`overrides`) is written only there; a guarded field is set by name only after
+  it (answer_first asks `final_check_auth` first).
+- **Not proven here:** that the developer's own task edits from Shepherdr's page read as the developer through
+  caller() (the tests fake caller()'s answer; test_caller proves caller() itself): 10c's switch-on proof checks it on a
+  throwaway service before settlement goes on.
 
 ### The guard (`AuthorityGuard`, widened)
 
@@ -248,7 +276,7 @@ gives the developer) change `overrides.py`'s rule and each of its paths, and lan
 | Edge case 3: settlement authority never outlives its switch | The rule stores nothing (the revoked case in `may-settle.cases.json`); the boundary: 10b |
 | Edge case 6: quiet tests and builds keep their protection in the stall table | 10d |
 | The developer's words on workers and the Assistant (#834, 2026-12-02): a worker's question goes to its Assistant first, a worker never addresses the developer, the developer may be brought to a worker by the Assistant | The contract's `staff-never-to-developer` (layer 2); `may_settle` refuses staff; being brought to a worker: 10c's answer paths |
-| Who decides covers what it covers; an Assistant may set a task's Review, rounds and proof, listed on the Start card and hand-in; #920's items | `may_settle` reads Who decides live; who may set Review, rounds and proof on one authority record, with #920's must-keeps: 10b (its `change`) |
+| Who decides covers what it covers; an Assistant may set a task's Review, rounds and proof, listed on the Start card and hand-in; #920's items | `may_settle` reads Who decides live; who may set Review, rounds and proof on one authority record, with #920's must-keeps: 10b part 2 (`authority.may_set`, `test/test_assistant_decides.py`); the reviewer-fallback items: layer 13 |
 | #928's project-setting request under Needs you | 10c (an `override` need, row 1: `developer-only` here) |
 | #883's must-keeps (Needs you holds only what is the developer's; the hand-up group's take-back) | Unchanged here; 10c moves those paths onto `settle` and keeps each test |
 | Proof: the settle under a revocation, the synced revocation, the Stable peer's fence, the crash between save and copy, the keeper's stale whole file | 10b |

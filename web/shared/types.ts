@@ -359,7 +359,7 @@ export interface HandUp {
  *  asked for: it applies only once the person says yes on the task's card (shepherdr-task override) */
 export interface OverrideAsk {
   id: string
-  field: 'review' | 'review_rounds' | 'final_check' | 'merge' | 'decides'
+  field: 'review' | 'review_rounds' | 'final_check' | 'merge' | 'decides' | 'proof'
   /** the value it would set (as shepherdr-task keeps it); null: back to its settings' */
   value: string | number | null
   /** who asked: the Assistant, its worker, an agent */
@@ -2094,7 +2094,7 @@ export interface TaskSettingFacts {
   roundGrants?: { by: 'assistant' | 'person'; n?: number; of?: number }[]
   /** dmalis/shepherdr#617: who set each of its own Review, Review rounds, Final check, Merge and Who decides
    *  (shepherdr-task's overrides; never an agent's words) */
-  overrides?: Partial<Record<'review' | 'review_rounds' | 'final_check' | 'merge' | 'decides', { by: 'person' | 'triage' | 'schedule' | 'assistant' | 'agent'; how?: 'direct' | 'confirmed' | 'stricter'; asked?: 'shepherdr' | 'agent'; said?: string; rule?: string; title?: string }>>
+  overrides?: Partial<Record<'review' | 'review_rounds' | 'final_check' | 'merge' | 'decides' | 'proof', { by: 'person' | 'triage' | 'schedule' | 'assistant' | 'agent'; how?: 'direct' | 'confirmed' | 'stricter' | 'own'; asked?: 'shepherdr' | 'agent'; said?: string; rule?: string; title?: string }>>
   /** dmalis/shepherdr#617: changes an agent asked for, waiting for the person's yes on its card */
   overrideAsks?: OverrideAsk[]
   /** the Review rounds its brief's own words set (shepherdr-task brief_rounds): set.review_rounds equal to it is that cap */
