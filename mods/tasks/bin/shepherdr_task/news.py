@@ -256,7 +256,7 @@ def behind(address):
 
 
 def _label(address, value):
-    run(["hc", "label", address, f"{HELD_LABEL}={value}"])
+    run(["hc", "label", address, f"{HELD_LABEL}={value}"], check=True)  # a failed write raises: tried again next pass
 
 
 def held_marks(state, at=None):
@@ -287,27 +287,27 @@ def held_marks(state, at=None):
 def respace(s, t, key, outbox, told_in):
     """#965: a task kept with a space that names none ("null": its Assistant's SPACE line found no label) is told
     nowhere: no Assistant has that space. Its space is read again from the Assistant that started it, kept, and its
-    lines already queued go there too. True when it changed."""
+    lines already queued go there too, on every pass (one whose outbox save was lost is moved again). True when the
+    task's space changed."""
     from .launch import real_space, space_of_parent
-    if t.get("space") is None or real_space(t["space"]) is not None:
-        return False
-    sp = space_of_parent(t, get=lambda a: hc_json("get", a))
-    if not sp:
-        return False
-    t["space"] = sp
-    s.dirty = True
-    for x in outbox:
-        if x.get("key") == key and real_space(x.get("space")) is None:
-            x["space"] = told_in(sp)
-    return True
+    changed = False
+    if t.get("space") is not None and real_space(t["space"]) is None:
+        sp = space_of_parent(t, get=lambda a: hc_json("get", a), tasks=s.data.get("tasks") or [])
+        if sp:
+            t["space"], s.dirty, changed = sp, True, True
+    if real_space(t.get("space")):
+        for x in outbox:
+            if x.get("key") == key and real_space(x.get("space")) is None:
+                x["space"] = told_in(bare(t["space"]))
+    return changed
 
 
 def delivery_checked(s, t, ask, space, outbox):
     """#965: the late typed ask's delivery checked (delivery_check.py), kept on its wait as `check`. True: send its line
-    again now, once."""
+    again now (until one retry is typed in: ask_wait.retold)."""
     from . import delivery_check as dc
     from .agent_word import RESTING
-    from .ask_wait import told_at
+    from .ask_wait import retold_at, told_at
     from .launch import real_space
     to = coordinator_in(space) if real_space(space) else None
     k = hc_json("get", to) if to else None
@@ -316,7 +316,7 @@ def delivery_checked(s, t, ask, space, outbox):
     queued = any(ask_of(x) == ask["id"] and real_space(x.get("space")) for x in outbox)
     idle = bool(k) and agent_state(k).state is RESTING
     w = wait_record.open_wait(t)
-    chk, again = dc.step(w, found, idle, queued, now())
+    chk, again = dc.step(w, found, idle, queued, now(), retold_at(ask["id"]))
     if w.get("check") != chk:
         w["check"] = chk
         s.dirty = True
@@ -548,9 +548,11 @@ def news_pass(report, folder=None):
                 # #965: late while its Assistant rests: what became of its question is kept on its wait, and an idle
                 # Assistant that has it (or lost it) gets the same question once more, under its id (before the
                 # stall line, which a newer line of the task would replace in the outbox)
+                retry = None
                 if s.write and ask and wait == ask["id"] and stall and str(stall[0]).startswith("late-wait:") \
                         and delivery_checked(s, t, ask, told_in(bare(t["space"])), outbox):
-                    lines.append(("waiting", ask_line(s, t)))
+                    retry = ask_line(s, t)  # its outbox line says so (retry), and its delivery is kept apart
+                    lines.append(("waiting", retry))
                 if stall and stall[0] != (prev or {}).get("stall"):
                     lines.append(("stalled", news_line(s, t, v, "stalled", stall[1])))
                 # dmalis/shepherdr#45: a prompt herdr-core told its Assistant about, answered (answered.py)
@@ -584,6 +586,7 @@ def news_pass(report, folder=None):
                                                            and ask_of(x) in ((mark,) if text is apart else (None, mark)))]
                     outbox.append({"key": key, "space": told_in(bare(t["space"])), "folder": os.path.basename(s.loc["folder"]), "event": ev, "status": v["status"],
                                    "stall": stall[0] if ev == "stalled" else None, "text": text, "at": now(), "urgent": marks[key],
+                                   **({"retry": True} if retry is not None and text is retry else {}),
                                    **({"ask": mark, "wait": mark} if mark else
                                       {"wait": wait} if wait and ev in ("waiting", "failed") else {})})
             ids = {str(t["id"]) for t in s.data["tasks"]}

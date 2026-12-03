@@ -144,13 +144,14 @@ def went(batch):
     """batch's typed ask lines that went in already: their question was told after this very line was queued (read
     whatever the switch says), so a pass that died before saving the news outbox never types it again. A line queued
     after it was told (the ask is the task's wait again, after a conflict) is a new telling, and goes."""
-    from .ask_wait import find, told_at
+    from .ask_wait import find, retold_at, told_at
     from .news import ask_of
     out = []
     for x in batch:
         i = ask_of(x)
         got = find(i) if i else None
-        at = told_at(i, got[3]) if got and got[3] else None
+        # #965: a retry is told by its own record (its first telling is older than the retry's line)
+        at = (retold_at(i) if x.get("retry") else told_at(i, got[3])) if i and (x.get("retry") or got and got[3]) else None
         if at and at >= (x.get("at") or 0):
             out.append(x)
     return out

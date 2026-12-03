@@ -31,9 +31,9 @@ const FOUND = new Set<DeliveryCheck["found"]>(["no-assistant", "developer-typing
 /** #965: a late typed ask's delivery check (shepherdr_task/delivery_check.py), checked */
 export function checkOf(raw: unknown): DeliveryCheck | undefined {
   if (!raw || typeof raw !== "object") return undefined;
-  const c = raw as Record<string, unknown>, since = Number(c.since), resent = Number(c.resent);
+  const c = raw as Record<string, unknown>, since = Number(c.since), at = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
   if (!FOUND.has(c.found as DeliveryCheck["found"]) || !Number.isFinite(since) || since <= 0) return undefined;
-  return { found: c.found as DeliveryCheck["found"], since, ...(Number.isFinite(resent) && resent > 0 ? { resent } : {}) };
+  return { found: c.found as DeliveryCheck["found"], since, ...(at(c.retry) ? { retry: at(c.retry) } : {}), ...(at(c.resent) ? { resent: at(c.resent) } : {}) };
 }
 
 /** fork "Needs you 6b": the wait's hand-up (shepherdr_task/hand_up.py), checked */

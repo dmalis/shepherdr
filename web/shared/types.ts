@@ -309,10 +309,11 @@ export interface WaitRecord {
 
 /** #965: a late typed ask's delivery, as shepherdr-task checked it: no live Shepherdr to type it into; held behind
  *  someone's unsent words in its message box; typed in with no answer; never typed in. `since` is when it first found
- *  that, `resent` when its question went once more, under its own id */
+ *  that, `retry` when its question was queued once more, under its own id, `resent` when that retry was typed in */
 export interface DeliveryCheck {
   found: 'no-assistant' | 'developer-typing' | 'typed' | 'not-typed'
   since: number
+  retry?: number
   resent?: number
 }
 

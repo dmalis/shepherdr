@@ -46,20 +46,21 @@ export const heldWords = (since: string) => ({
   body: "Unsent words in Shepherdr's message box hold its messages. Send or clear them in its terminal.",
 })
 
-/** #965: a late wait is stalled once its delivery check sent the question again, or found it can't go: no Shepherdr to
- *  reach, or unsent words in its box holding it. Checked and not yet sent again: only late (Waiting on Shepherdr) */
+/** #965: a late wait is stalled once its delivery check queued the question again (typed in or not), or found it can't
+ *  go: no Shepherdr to reach, or unsent words in its box holding it. Checked and not sent again: only late */
 export function stalledBy<C extends DeliveryFound>(c: C | undefined): C | undefined {
-  return c && (c.resent || c.found === 'no-assistant' || c.found === HeldCause.DEVELOPER_TYPING) ? c : undefined
+  return c && (c.resent || c.retry || c.found === 'no-assistant' || c.found === HeldCause.DEVELOPER_TYPING) ? c : undefined
 }
 
-type DeliveryFound = { found: 'no-assistant' | 'developer-typing' | 'typed' | 'not-typed'; since: number; resent?: number }
+type DeliveryFound = { found: 'no-assistant' | 'developer-typing' | 'typed' | 'not-typed'; since: number; retry?: number; resent?: number }
 
 /** #965: what its delivery check found, as the cause of the stall (shepherdr_task/delivery_check.py). at: a time's words */
 export function stallCause(c: DeliveryFound, at: (ms: number) => string): string {
   if (c.found === HeldCause.DEVELOPER_TYPING) return `unsent words in its message box since ${at(c.since)} hold its messages: send or clear them in its terminal`
   if (c.found === 'no-assistant') return 'no Shepherdr could be reached for its space'
-  const again = c.resent ? at(c.resent) : ''
-  return c.found === Mark.TYPED ? `it is idle: the question reached it and was sent again at ${again}` : `the question never reached it; sent again at ${again}`
+  // sent again: typed in at (resent); not yet: being sent again since it was queued (retry)
+  const again = c.resent ? `sent again at ${at(c.resent)}` : c.retry ? `sending it again since ${at(c.retry)}` : 'not sent again yet'
+  return c.found === Mark.TYPED ? `it is idle: the question reached it and was ${again}` : `the question never reached it; ${again}`
 }
 
 /** a machine its last known row comes from, that can't be read now */

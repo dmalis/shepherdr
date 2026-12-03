@@ -130,8 +130,8 @@ test("a machine back on the list reads as connecting until its task list is read
 });
 
 test("#965: a late typed ask's delivery check comes through as shepherdr-task kept it; a garbled one never does", () => {
-  const w = { ...rec("w1", 1, NOW - 20 * min), check: { found: "typed", since: NOW - 10 * min, resent: NOW - 9 * min } };
-  expect(waitRecordOf(w, "reply")?.check).toEqual({ found: "typed", since: NOW - 10 * min, resent: NOW - 9 * min });
+  const w = { ...rec("w1", 1, NOW - 20 * min), check: { found: "typed", since: NOW - 10 * min, retry: NOW - 9 * min, resent: NOW - 8 * min } };
+  expect(waitRecordOf(w, "reply")?.check).toEqual({ found: "typed", since: NOW - 10 * min, retry: NOW - 9 * min, resent: NOW - 8 * min });
   expect(waitRecordOf({ ...w, check: { found: "developer-typing", since: NOW - 3 * min } }, "reply")?.check).toEqual({ found: "developer-typing", since: NOW - 3 * min });
   for (const bad of [{ found: "lost", since: NOW }, { found: "typed" }, "typed", null]) expect(waitRecordOf({ ...w, check: bad }, "reply")?.check).toBeUndefined();
 });

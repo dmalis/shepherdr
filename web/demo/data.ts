@@ -695,7 +695,7 @@ const WAIT_OF = (id: string, first: number, o: Record<string, unknown> = {}) => 
 const waitingOnDay = (s: Snapshot): Snapshot => {
   const rows: [string, string, string, string, number, Record<string, unknown>][] = [
     ['SHOP-31', 'Access step 1: sign-in table', P.shop, 'Done; waiting for steps 2-4', NOW - 20 * min, { statement: true }],
-    ['SHOP-32', 'Release the queued fixes', P.shop, "Waiting for Shepherdr's decision", NOW - 41 * min, { check: { found: 'typed', since: NOW - 30 * min, resent: NOW - 29 * min } }],
+    ['SHOP-32', 'Release the queued fixes', P.shop, "Waiting for Shepherdr's decision", NOW - 41 * min, { check: { found: 'typed', since: NOW - 30 * min, retry: NOW - 29 * min, resent: NOW - 29 * min } }],
     ['GARD-4', 'Amazon two owner days', P.garden, "Waiting for Shepherdr's decision", NOW - 57 * min, { check: { found: 'developer-typing', since: NOW - 46 * min } }],
   ]
   return {

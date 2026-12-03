@@ -77,6 +77,11 @@ describe('a late wait whose question was sent again, or cannot be sent, is stall
       .toBe(`Stalled · Shepherdr hasn't answered since ${day(first)} · the question never reached it; sent again at ${day(NOW - 3 * MIN)}`)
   })
 
+  test('its retry queued and not typed in yet: stalled, saying it is being sent again', () => {
+    expect(taskLine(rowOf(one(check({ found: 'not-typed', retry: NOW - 4 * MIN })), 'BD-201')))
+      .toBe(`Stalled · Shepherdr hasn't answered since ${day(first)} · the question never reached it; sending it again since ${day(NOW - 4 * MIN)}`)
+  })
+
   test("behind the developer's own unsent words: stalled at once, naming the one thing that's theirs", () => {
     expect(taskLine(rowOf(one(check({ found: 'developer-typing', since: NOW - 8 * MIN })), 'BD-201')))
       .toBe(`Stalled · Shepherdr hasn't answered since ${day(first)} · unsent words in its message box since ${day(NOW - 8 * MIN)} hold its messages: send or clear them in its terminal`)

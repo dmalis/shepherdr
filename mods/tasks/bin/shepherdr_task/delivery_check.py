@@ -11,8 +11,11 @@ its line, and keeps what it found on the wait record (`check`), which the app re
 - not-typed: it never went in.
 
 An idle Assistant that has it, or lost it (never typed and no longer queued), gets it once more, the same line under the
-same wait id (`resent`): a message sent again is the same message, never acted on twice. Only after that, or when it
-can't be sent at all, does the app show the wait as stalled, with its cause. A check only reads; it presses nothing.
+same wait id: a message sent again is the same message, never acted on twice. `retry` is when that line was queued,
+`resent` when it was typed in (ask_wait.retold, its own record, written as it goes in: a save lost after it never sends
+it twice). A retry lost before it went in (the outbox's save failed, a held queue dropped it) is queued again; once one
+went in, never again. Once a retry is queued, or when it can't be sent at all, the app shows the wait as stalled, with
+its cause. A check only reads; it presses nothing.
 The kept fields are web/shared/types.ts DeliveryCheck's."""
 
 NO_ASSISTANT, DEVELOPER_TYPING, TYPED, NOT_TYPED = "no-assistant", "developer-typing", "typed", "not-typed"
@@ -29,16 +32,17 @@ def found(to, k, typing_why, told_at):
     return TYPED if told_at else NOT_TYPED
 
 
-def step(w, now_found, idle, queued, at):
+def step(w, now_found, idle, queued, at, retold=None):
     """(the wait's check as it is now, whether to send its line again). w: the open wait record (its `check` read);
-    idle: its Assistant rests at its prompt; queued: its line still waits in the news outbox. Its `since` stays while it
-    finds the same; `resent` stays for the wait's life, so it is sent again once."""
+    idle: its Assistant rests at its prompt; queued: a line of its question still waits in the news outbox; retold: when
+    its retry was typed in (ask_wait.retold_at), else None. Its `since` stays while it finds the same."""
     prev = w.get("check") if isinstance(w.get("check"), dict) else {}
     chk = {"found": now_found, "since": prev["since"] if prev.get("found") == now_found and prev.get("since") else at}
-    if prev.get("resent"):
-        chk["resent"] = prev["resent"]
-    again = (not chk.get("resent") and bool(idle)
-             and (now_found == TYPED or (now_found == NOT_TYPED and not queued)))
+    if prev.get("retry"):
+        chk["retry"] = prev["retry"]
+    if retold:
+        chk["resent"] = retold
+    again = not retold and not queued and bool(idle) and now_found in (TYPED, NOT_TYPED)
     if again:
-        chk["resent"] = at
+        chk["retry"] = at
     return chk, again

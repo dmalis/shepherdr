@@ -1466,16 +1466,20 @@ def real_space(space):
     return None if space is None or str(space).strip().lower() in NO_SPACE else space
 
 
-def space_of_parent(t, get=None):
-    """#965: a task kept with a space that names none: the space of the live Assistant that started it (its agents'
-    `parent`, by that terminal's own space label), else None. get(address): its hc get."""
+def space_of_parent(t, get=None, tasks=()):
+    """#965: a task kept with a space that names none: the space of the Assistant that started it (its agents'
+    `parent`), by that terminal's own space label, live or ended (its labels outlast it), else by another task the same
+    Assistant started that has a real space (tasks: the list's), else None. get(address): its hc get."""
     get = get or (lambda a: hc_json("get", a))
-    for a in reversed(t.get("agents") or []):
-        p = a.get("parent") if isinstance(a, dict) else None
-        k = get(p) if p else None
-        labels = (k or {}).get("labels") or {}
+    parents = [a.get("parent") for a in reversed(t.get("agents") or []) if isinstance(a, dict) and a.get("parent")]
+    for p in dict.fromkeys(parents):
+        labels = (get(p) or {}).get("labels") or {}
         sp = real_space(labels.get("shepherdr.space") or labels.get("shepherdr.coordinator.space"))
-        if (k or {}).get("state") == "live" and sp:
+        if sp:
+            return bare(sp)
+    for o in tasks:
+        sp = real_space(o.get("space")) if o is not t else None
+        if sp and any(isinstance(a, dict) and a.get("parent") in parents for a in o.get("agents") or []):
             return bare(sp)
     return None
 

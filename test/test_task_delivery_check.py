@@ -40,9 +40,15 @@ class CheckRules(unittest.TestCase):
     def test_one_resend_only_to_an_idle_assistant_that_has_it_or_lost_it(self):
         dc = self.dc
         chk, again = dc.step({}, dc.TYPED, idle=True, queued=False, at=100)
-        self.assertEqual((chk, again), ({"found": dc.TYPED, "since": 100, "resent": 100}, True))
-        chk2, again = dc.step({"check": chk}, dc.TYPED, idle=True, queued=False, at=200)
-        self.assertEqual((chk2, again), (chk, False), "once per wait")
+        self.assertEqual((chk, again), ({"found": dc.TYPED, "since": 100, "retry": 100}, True))
+        # queued: never twice while it waits in the outbox
+        self.assertEqual(dc.step({"check": chk}, dc.TYPED, idle=True, queued=True, at=150), (chk, False))
+        # typed in (its own record): resent, and never again, even with the wait's check lost to a failed save
+        chk2, again = dc.step({"check": chk}, dc.TYPED, idle=True, queued=False, at=200, retold=160)
+        self.assertEqual((chk2, again), ({**chk, "resent": 160}, False), "once per wait")
+        self.assertFalse(dc.step({}, dc.TYPED, idle=True, queued=False, at=300, retold=160)[1])
+        # gone from the outbox and never typed in (a lost save, a held queue that dropped it): queued again
+        self.assertEqual(dc.step({"check": chk}, dc.TYPED, idle=True, queued=False, at=400), ({**chk, "retry": 400}, True))
         # a line never typed and no longer queued is lost: sent again; one still queued waits its turn
         self.assertTrue(dc.step({}, dc.NOT_TYPED, idle=True, queued=False, at=1)[1])
         self.assertFalse(dc.step({}, dc.NOT_TYPED, idle=True, queued=True, at=1)[1])
@@ -126,8 +132,31 @@ class OverdueAskToAnIdleAssistant(unittest.TestCase):
         again = self.asked(self.tick())
         self.assertEqual(len(again), 1, "late, its Assistant idle: the same question again")
         chk = self.task["wait"]["check"]
-        self.assertEqual((chk["found"], bool(chk.get("resent"))), ("typed", True))
+        self.assertEqual((chk["found"], bool(chk.get("retry"))), ("typed", True))
         self.assertEqual(self.asked(self.tick()), [], "one resend only")
+        self.assertTrue(self.task["wait"]["check"].get("resent"), "its retry's delivery kept apart")
+        # the task list's save lost after it went: its own record keeps it from going twice
+        self.task["wait"].pop("check")
+        self.assertEqual(self.asked(self.tick()), [], "never twice")
+
+    def test_a_retry_lost_before_it_went_is_queued_again(self):
+        self.begin()
+        self.tick()
+        self.late()
+        self.hc = {"asst-1": WORKING}
+        self.tick()  # at work: nothing yet
+        self.hc = {"asst-1": IDLE}
+        with self.mock.patch.object(self.news, "news_send", lambda *a, **k: False):
+            self.tick()  # queued, and not typed in
+        import json
+        with open(self.news.NEWS) as f:
+            state = json.load(f)
+        self.assertEqual([x.get("retry") for x in state["outbox"] if x.get("ask") == ASK], [True])
+        state["outbox"] = []  # lost: the outbox's save failed
+        with open(self.news.NEWS, "w") as f:
+            json.dump(state, f)
+        self.assertEqual(len(self.asked(self.tick())), 1, "queued again and sent")
+        self.assertEqual(self.asked(self.tick()), [])
         self.assertEqual(self.task["wait"]["id"], ASK, "the same wait, under the same id")
 
     def test_an_assistant_at_work_gets_no_resend_yet(self):
@@ -136,7 +165,7 @@ class OverdueAskToAnIdleAssistant(unittest.TestCase):
         self.hc = {"asst-1": WORKING}
         self.late()
         self.assertEqual(self.asked(self.tick()), [])
-        self.assertNotIn("resent", self.task["wait"]["check"])
+        self.assertNotIn("retry", self.task["wait"]["check"])
         self.hc = {"asst-1": IDLE}
         self.assertEqual(len(self.asked(self.tick())), 1, "sent again once it rests")
 
@@ -148,7 +177,7 @@ class OverdueAskToAnIdleAssistant(unittest.TestCase):
         self.tick()
         chk = self.task["wait"]["check"]
         self.assertEqual(chk["found"], "developer-typing")
-        self.assertNotIn("resent", chk)
+        self.assertNotIn("retry", chk)
 
     def test_a_task_in_space_null_finds_its_assistant_again(self):
         """#965's live case: never told, its Assistant idle. Its space is read again from the Assistant that started
@@ -157,6 +186,43 @@ class OverdueAskToAnIdleAssistant(unittest.TestCase):
         lines = self.tick()
         self.assertEqual(self.task["space"], "sp1")
         self.assertEqual(len(self.asked(lines)), 1)
+        self.assertEqual(self.sent[0][0], "asst-1")
+
+    def test_its_starting_assistant_ended_and_replaced_its_space_is_still_found(self):
+        """Review round 1: the Assistant that started it has ended (its labels outlast it); a new one runs in its
+        space. The task gets its space back and its question reaches the new one."""
+        self.begin(space="null")
+        self.task["agents"][0]["parent"] = "asst-0"
+        self.hc["asst-0"] = {"state": "ended", "labels": {"shepherdr.space": "sp1"}}
+        lines = self.tick()
+        self.assertEqual(self.task["space"], "sp1")
+        self.assertEqual(len(self.asked(lines)), 1)
+        self.assertEqual(self.sent[0][0], "asst-1")
+
+    def test_with_its_assistant_gone_another_task_it_started_names_the_space(self):
+        from shepherdr_task.launch import space_of_parent
+        t = {"space": "null", "agents": [{"parent": "asst-0"}]}
+        sibling = {"space": "sp1", "agents": [{"parent": "asst-0"}]}
+        stranger = {"space": "sp9", "agents": [{"parent": "asst-7"}]}
+        self.assertEqual(space_of_parent(t, get=lambda a: None, tasks=[t, stranger, sibling]), "sp1")
+        self.assertIsNone(space_of_parent(t, get=lambda a: None, tasks=[t, stranger]), "never a guess")
+
+    def test_a_line_left_in_space_null_moves_on_a_later_pass(self):
+        """The task's space was found and saved, the outbox's save lost: its line still says "null". It moves."""
+        self.begin()
+        self.tick()
+        self.late()
+        with self.mock.patch.object(self.news, "news_send", lambda *a, **k: False):
+            self.tick()
+        import json
+        with open(self.news.NEWS) as f:
+            state = json.load(f)
+        for x in state["outbox"]:
+            x["space"] = "null"
+        with open(self.news.NEWS, "w") as f:
+            json.dump(state, f)
+        self.hc = {"asst-1": WORKING}  # no new retry now: only the line moved can reach it
+        self.assertEqual(len(self.asked(self.tick())), 1)
         self.assertEqual(self.sent[0][0], "asst-1")
 
 
@@ -193,6 +259,20 @@ class HeldBehindTypedWords(unittest.TestCase):
         self.box.pop("asst-1")
         news.held_marks(state, at=300)
         self.assertEqual((self.labels[-1], state["behind"]), (("asst-1", ""), {}))
+
+    def test_a_label_write_that_failed_is_tried_again(self):
+        news, state = self.news, {}
+        self.box["asst-1"] = "input"
+
+        def fails(a, v):
+            raise RuntimeError("hc label failed")
+        with self.mock.patch.object(news, "_label", fails):
+            news.behind("asst-1")
+            news.held_marks(state, at=100)
+        self.assertEqual(state["behind"], {}, "not kept as marked")
+        news.behind("asst-1")
+        news.held_marks(state, at=200)
+        self.assertEqual((self.labels, state["behind"]), ([("asst-1", 200)], {"asst-1": 200}))
 
     def test_a_dialog_or_a_question_is_no_typed_words(self):
         news = self.news
