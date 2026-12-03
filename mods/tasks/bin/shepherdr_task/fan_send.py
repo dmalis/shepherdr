@@ -112,6 +112,23 @@ def withdraw(id, storage=None):
             outbox.mark(id, to, Mark.WITHDRAWN, storage=storage)
 
 
+def trying(id, recipient, terminal, storage=None):
+    """Right before the paste: the try claimed on its mark, `unknown` (a try made whose result isn't known yet), with
+    where and when. A pass that dies between the paste and its typed mark leaves it so: never owed, so never typed
+    again on its own, and read as Not yet confirmed (communication.md G3: Send again is someone's deliberate act). A
+    mark that failed before goes back to pending first (Send again), as the marks only move forward."""
+    rec = outbox.state(id, storage) or {}
+    if (rec.get("marks", {}).get(recipient) or {}).get("state") == Mark.FAILED.value:
+        outbox.mark(id, recipient, Mark.PENDING, storage=storage)
+    return outbox.mark(id, recipient, Mark.UNKNOWN, evidence={"trying": {"at": outbox.now(), "to": terminal}},
+                       storage=storage)
+
+
+def untried(id, recipient, storage=None):
+    """The paste didn't go after its claim (hc send failed, or the agent wasn't free after all): failed, owed again."""
+    return outbox.mark(id, recipient, Mark.FAILED, storage=storage)
+
+
 def typed(id, recipient, storage=None, **kw):
     """One try into the recipient's terminal, kept on its mark (Not yet confirmed until evidence: outbox.typed)."""
     return outbox.typed(id, recipient, storage=storage, **kw)

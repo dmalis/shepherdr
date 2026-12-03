@@ -202,6 +202,73 @@ class SettingNews(unittest.TestCase):
         self.assertIn("at most 4 rounds", self.sent[0][1])
         self.assertEqual(outbox.state("setting:sp1:review:5", self.store)["marks"]["assistant:sp1"]["state"], "withdrawn")
 
+    def pass_with(self, send):
+        """One settings pass whose typing is `send(addr, text, claim)`, as news_send's own (claim: right before the
+        paste)."""
+        from unittest import mock
+        with mock.patch.object(self.news, "news_send", lambda addr, text, **k: send(addr, text, k.get("claim"))):
+            self.aset.settings_pass({}, {})
+
+    def changed(self):
+        self.save(2, 4)
+        self.assistant()
+        self.aset.session_note("t5")
+        self.save(3, 5)
+
+    def mark_of(self):
+        return outbox.state("setting:sp1:review:5", self.store)["marks"]["assistant:sp1"]
+
+    def test_a_pass_that_dies_between_the_paste_and_its_mark_never_types_it_again(self):
+        """Part 1's review: the pass pasted the notice and died before its typed mark. The try was claimed on its mark
+        right before the paste (unknown: a try made, its result lost), so the next pass never types it again on its own;
+        the sender sees Not yet confirmed (communication.md G3: Send again is someone's deliberate act)."""
+        self.changed()
+
+        class Died(BaseException):
+            pass
+
+        def dies(addr, text, claim):
+            self.assertTrue(claim(), "the try is claimed before the paste")
+            self.sent.append((addr, text))
+            raise Died()
+        with self.assertRaises(Died):
+            self.pass_with(dies)
+        self.assertEqual(self.mark_of()["state"], "unknown")
+        self.save(3, 5)
+        self.aset.settings_pass({}, {})
+        self.assertEqual(len(self.sent), 1, "typed once: its claimed try is never typed again on its own")
+        self.assertEqual(self.mark_of()["state"], "unknown")
+        self.assertEqual(outbox.seen_of(self.mark_of()["state"]), "not-yet-confirmed")
+
+    def test_a_paste_that_failed_after_its_claim_stays_owed_and_goes_next_time(self):
+        self.changed()
+        self.pass_with(lambda addr, text, claim: claim() and False)   # hc send failed after the claim
+        self.assertEqual(self.mark_of()["state"], "failed")
+        self.save(3, 5)
+        self.pass_with(lambda addr, text, claim: claim() and (self.sent.append((addr, text)) or True))
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(self.mark_of()["state"], "typed")
+
+    def test_a_claim_that_could_not_be_saved_types_nothing_and_stays_owed(self):
+        from unittest import mock
+        self.changed()
+        report = {}
+
+        def send(addr, text, claim):
+            if claim():
+                self.sent.append((addr, text))
+                return True
+            return False
+        with mock.patch.object(outbox, "mark", mock.Mock(side_effect=outbox.NotSaved("disk full"))), \
+                mock.patch.object(self.news, "news_send", lambda addr, text, **k: send(addr, text, k.get("claim"))):
+            self.aset.settings_pass(report, {})
+        self.assertEqual(self.sent, [], "no paste without its claim kept")
+        self.assertIn("disk full", report.get("settings_error", ""))
+        self.assertEqual(self.mark_of()["state"], "pending")
+        self.save(3, 5)
+        self.pass_with(send)
+        self.assertEqual((len(self.sent), self.mark_of()["state"]), (1, "typed"))
+
     def test_switched_off_records_nothing(self):
         self.save(2, 4, on=False)
         self.assistant()

@@ -757,14 +757,16 @@ def news_read(quiet):
             break
 
 
-def news_send(address, text, check=True, unheld=(), mark=None, for_task=None):
+def news_send(address, text, check=True, unheld=(), mark=None, for_task=None, claim=None):
     """Delivers news with herdr-core's own send (paste + Enter), only while the agent is idle: never pushed into a turn
     (no key of its own, AGENTS.md "Nothing that risks a ban"). Not as a message from this terminal: no <hc from>.
     False when it can't take it now (it works, a dialog of its own is open, or the person is writing to it:
     typing()): tried again next time. check=False: typing() was just asked. Never typed into a terminal
     whose agent isn't in front (SHEP-324: not_typed()): then "restarted" (an Assistant started again with it as its first
     message: delivered, #653) or "held" (held, not delivered: dmalis/shepherdr#639), the lines `unheld` never held
-    (dmalis/shepherdr#646: the caller keeps them). mark: the held one's (held_marks, dmalis/shepherdr#741)."""
+    (dmalis/shepherdr#646: the caller keeps them). mark: the held one's (held_marks, dmalis/shepherdr#741). claim: asked
+    right before the paste, once every check passed (layer 10d: a recorded try kept as unknown, fan_send.trying);
+    falsy, nothing is pasted (False)."""
     k = hc_json("get", address)
     f = front(k)
     if f == "shell":
@@ -783,6 +785,8 @@ def news_send(address, text, check=True, unheld=(), mark=None, for_task=None):
         return False  # Stalls 2d: a question or permission its chat hook holds (#995): never pasted onto it
     env = {k: v for k, v in os.environ.items() if k != "HC_TERMINAL_ID"}
     guard(["hc"])
+    if claim is not None and not claim():
+        return False
     from .ask_closed import sent_to
     sent_to(text, address)  # dmalis/shepherdr#653: its notices are for this agent
     r = subprocess.run(["hc", "send", address, text], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)

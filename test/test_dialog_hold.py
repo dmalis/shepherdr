@@ -88,6 +88,17 @@ class SendsWaitOnItsOwnDialog(unittest.TestCase):
         self.assertTrue(news.news_send("t3", "news line"))
         self.assertEqual(self.sent, ["news line"])
 
+    def test_its_claim_is_asked_only_right_before_the_paste(self):
+        """Layer 10d: a recorded try is claimed (unknown) only once every check passed, and never pasted without it."""
+        asked = []
+        self.assertFalse(news.news_send("t3", "news line", claim=lambda: asked.append(1) or True))
+        self.assertEqual((asked, self.sent), ([], []), "a dialog open: no try, so nothing claimed")
+        self.close_it()
+        self.assertFalse(news.news_send("t3", "news line", claim=lambda: asked.append(1) or False))
+        self.assertEqual((asked, self.sent), ([1], []), "a claim that couldn't be kept: nothing pasted")
+        self.assertTrue(news.news_send("t3", "news line", claim=lambda: asked.append(2) or True))
+        self.assertEqual((asked, self.sent), ([1, 2], ["news line"]))
+
     def test_the_persons_reply_is_held_not_delivered_then_goes_once(self):
         self.assertEqual(news.person_send("t3", "and the next step"), "held")
         self.assertEqual(self.sent, [])
