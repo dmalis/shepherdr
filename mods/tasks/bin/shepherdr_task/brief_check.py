@@ -73,7 +73,7 @@ class _Parsed(Exception):
 
 
 # what cli.main answers before its parser (another machine, a job, a held note, the version): never passed to it
-BEFORE_PARSER = ("--on", "--detach", "_hold", "_held-state", "_on-menu", "_may-wait", "_job", "--version")
+BEFORE_PARSER = ("--on", "--detach", "_hold", "_held-state", "_on-menu", "_may-wait", "_guard", "_job", "--version")
 
 
 def parsed(argv, retry=True):

@@ -1677,6 +1677,59 @@ class ClosedSets(unittest.TestCase):
         self.assertEqual(now, allowed, "fewer raw compares now: write the file again (see ClosedSets)")
 
 
+class OneGuardDecision(unittest.TestCase):
+    """Layer 11 (docs/specs/layers/11-guards-and-prompts.md): whether an agent's command runs, is refused or is held for
+    the developer is decided in one place, shepherdr_task/guard_intent.py's guard(), over its one rule table. Its
+    adapters are the PATH stand-in (guard.py, whose words to ask on come from the table) and `shepherdr-task _guard`
+    (cli.py); nothing else imports it. The Assistant's yes word, the decision's other input, is read only where it is
+    pinned here: a new reader is a second rule for the same decision. Pins only go down (the contract part deletes the
+    stand-in's own sh rules, and the installer's run by its path)."""
+
+    OWNER = "mods/tasks/bin/shepherdr_task/guard_intent.py"
+    ADAPTERS = {"mods/tasks/bin/shepherdr_task/guard.py", "mods/tasks/bin/shepherdr_task/cli.py"}
+    YES_WORD = {"mods/tasks/bin/shepherdr_task/guard.py": 5, "bin/shepherdr": 3,
+                "mods/tasks/bin/shepherdr_task/self_update.py": 1}
+
+    def files(self):
+        out = subprocess.run(["git", "-C", ROOT, "ls-files", "--cached", "--others", "--exclude-standard",
+                              "mods/tasks/bin", "bin", "service", "core", "tools", "hooks"],
+                             capture_output=True, text=True).stdout
+        return [p for p in out.split() if os.path.isfile(J(p)) and not re.search(r"\.test\.|/test_", p)
+                and p != self.OWNER and (p.endswith((".py", ".ts", ".js", ".sh")) or p.startswith("bin/"))]
+
+    @staticmethod
+    def text(path):
+        with open(J(path), encoding="utf-8", errors="replace") as f:
+            return f.read()
+
+    def test_only_its_adapters_ask_it(self):
+        users = {p for p in self.files() if re.search(r"\bguard_intent\b", self.text(p))}
+        self.assertEqual(users - self.ADAPTERS, set(), "decide through the stand-in or `_guard`, never a second caller")
+
+    def test_the_yes_word_is_read_only_where_pinned(self):
+        now = {}
+        for p in self.files():
+            n = self.text(p).count("SHEPHERDR_GUARD_ASKED")
+            if n:
+                now[p] = n
+        over = {p: (n, self.YES_WORD.get(p, 0)) for p, n in now.items() if n > self.YES_WORD.get(p, 0)}
+        self.assertEqual(over, {}, "file: (yes-word reads now, pinned): the decision is guard_intent.guard()'s")
+        fewer = {p: (now.get(p, 0), n) for p, n in self.YES_WORD.items() if now.get(p, 0) < n}
+        self.assertEqual(fewer, {}, "fewer now: lower their pins in OneGuardDecision.YES_WORD")
+
+    def test_the_stand_in_asks_on_the_tables_words(self):
+        import sys
+        sys.path.insert(0, J("mods", "tasks", "bin"))
+        from shepherdr_task import guard, guard_intent
+        self.assertNotIn("@RISKY@", guard.SCRIPT)
+        self.assertIn(guard_intent.risky_sh(), guard.SCRIPT)
+        for name, words in guard_intent.RISKY.items():
+            with self.subTest(name):
+                self.assertIn(name, guard.GUARDED)
+                for w in words or ():
+                    self.assertIn(f" {w} ", guard_intent.risky_sh())
+
+
 class OneAgentWord(unittest.TestCase):
     """Layer 6 (docs/specs/layers/6-agent-state.md): whether an agent is starting, working, asking, resting or gone is
     worked out in one place, shepherdr_task/agent_word.py's agent_state() and its twin service/agent-state.ts's
@@ -1848,7 +1901,7 @@ class ChannelRoot(unittest.TestCase):
               "mods/artifacts/bin/shepherdr-artifact": 14, "mods/tasks/bin/shepherdr_task/base.py": 4,
               "mods/tasks/bin/shepherdr_task/channel_install.py": 2, "mods/tasks/bin/shepherdr_task/cli.py": 5,
               "mods/tasks/bin/shepherdr_task/feedback.py": 1, "mods/tasks/bin/shepherdr_task/feedback_ship.py": 1,
-              "mods/tasks/bin/shepherdr_task/guard.py": 5, "mods/tasks/bin/shepherdr_task/held_there.py": 1,
+              "mods/tasks/bin/shepherdr_task/guard.py": 4, "mods/tasks/bin/shepherdr_task/held_there.py": 1,
               "mods/tasks/bin/shepherdr_task/home.py": 1, "mods/tasks/bin/shepherdr_task/launch.py": 1,
               "mods/tasks/bin/shepherdr_task/layout.py": 28, "mods/tasks/bin/shepherdr_task/link.py": 1,
               "mods/tasks/bin/shepherdr_task/machine.py": 1, "mods/tasks/bin/shepherdr_task/machine_alert.py": 1,

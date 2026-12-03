@@ -42,7 +42,8 @@ template (an Assistant revived or restarted from the stock one), and writing a f
 import os
 
 from . import durable
-from .base import SESSION
+from .base import SESSION, plugin_on
+from .guard_intent import SWITCH as INTENT, risky_sh
 from .wait_words import wait_line
 
 GUARDED = ("hc", "herdr-core", "systemctl", "launchctl", "pkill", "killall", "kill", "shepherdr", "cp", "mv", "install", "ln")
@@ -113,18 +114,24 @@ if [ "$me" = shepherdr-guard ]; then
   exec "$@"
 fi
 
-on_menu() {
-  # 0: terminal $1 shows its agent's own menu open now (shepherdr-task _on-menu, shepherdr_task/agent_menu.py)
+task_cli() {
+  # 0, and $ht: this machine's shepherdr-task (on PATH, else where the install puts it)
   ht=$(command -v shepherdr-task 2>/dev/null) || ht=$HOME/.local/bin/shepherdr-task
-  [ -x "$ht" ] || return 1
+  [ -x "$ht" ]
+}
+
+on_menu() {
+  # 0: terminal $1 shows its agent's own menu open now (shepherdr-task _on-menu, shepherdr_task/agent_menu.py). Not
+  # asked again once the decision (guard_intent.py) read that screen and let the call through (decided, below).
+  [ -n "$decided" ] && return 1
+  task_cli || return 1
   "$ht" _on-menu "$1" </dev/null >/dev/null 2>&1
 }
 
 may_wait() {
   # 0: the caller may wait on terminal $1 with wait-for, its own reviewer or helper (shepherdr-task _may-wait, wait-for's
   # own checks, dmalis/shepherdr#584). An older shepherdr-task, or none, says no: the refusal names no wait it can't run.
-  ht=$(command -v shepherdr-task 2>/dev/null) || ht=$HOME/.local/bin/shepherdr-task
-  [ -x "$ht" ] || return 1
+  task_cli || return 1
   "$ht" _may-wait "$1" </dev/null >/dev/null 2>&1
 }
 
@@ -448,6 +455,21 @@ while [ -n "$rest" ]; do
   real=$d/$me; break
 done
 
+# Layer 11 (docs/specs/layers/11-guards-and-prompts.md): with the switch guard-intent on (this folder's `intent` file,
+# guard_dir), a call whose words could match a rule asks the one decision (shepherdr_task/guard_intent.py) first: 77
+# stops it with its words, 0 lets it on to the sh rules below, which still run until the layer's contract part
+# deletes them; any other answer (an older shepherdr-task, a crash) leaves the sh rules to decide alone.
+@RISKY@
+decided=
+if [ -f "$here/intent" ] && risky "$@"; then
+  if task_cli; then
+    "$ht" _guard "$me" "$@" </dev/null >/dev/null
+    rc=$?
+    [ "$rc" = 77 ] && exit 77
+    [ "$rc" = 0 ] && decided=1
+  fi
+fi
+
 wrap=
 case "$me" in
   hc|herdr-core) hc_check "$@" ;;
@@ -484,6 +506,8 @@ exec "$real" "$@"
 # inside an echo's double quotes
 SCRIPT = SCRIPT.replace("@WAIT_T@", wait_line("$t").replace("`", "\\`")).replace(
     "@WAIT_SUB@", wait_line("$sub").replace("`", "\\`"))
+# layer 11: the words a call must hold before the decision is asked come from its rule table (guard_intent.RISKY)
+SCRIPT = SCRIPT.replace("@RISKY@", risky_sh())
 
 
 def guard_dir(store=None):
@@ -505,6 +529,7 @@ def guard_dir(store=None):
             f.write(SCRIPT)
         os.chmod(tmp, 0o755)
         durable.move(tmp, main)
+    _intent(os.path.join(d, "intent"))
     for name in (*GUARDED, "shepherdr-guard"):
         p = os.path.join(d, name)
         if os.path.islink(p) and os.readlink(p) == "guard.sh":
@@ -515,6 +540,20 @@ def guard_dir(store=None):
             pass
         os.symlink("guard.sh", p)
     return d
+
+
+def _intent(flag):
+    """The switch guard-intent (Settings › Plugins, off) as the stand-in reads it: its `intent` file here, written or
+    removed at each agent's start on this machine. One that can't be changed leaves the folder as it was."""
+    try:
+        if plugin_on(INTENT):
+            if not os.path.exists(flag):
+                with open(flag, "w") as f:
+                    f.write("on\n")
+        elif os.path.exists(flag):
+            os.remove(flag)
+    except OSError:
+        pass
 
 
 # Run after the person's interactive shell (in_shell) has read its rc files, which put ~/.local/bin (the real hc)

@@ -34,11 +34,13 @@ SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
 PROMPTS = frozenset(k.value for k in PromptKind)
 
 # the rule table's words: what a stand-in's call must hold before the decision is asked (RISKY, into the sh script)
-HC_VERBS = ("server", "serve", "hold", "update", "send", "keys")
+HC_SECOND_CORE = ("serve", "hold")   # hc verbs that start a core of their own on a session
+HC_VERBS = ("server", *HC_SECOND_CORE, "update", "send", "keys")
 SYSTEMCTL_VERBS = ("stop", "restart", "try-restart", "reload-or-restart", "try-reload-or-restart", "kill", "disable",
                    "mask", "isolate", "reload", "edit", "revert", "link", "set-property")
 SYSTEMCTL_UNITS = ("hc-serve*", "hc-hold*", "hc-shutdown*", "herdr-core*", "shepherdr*")
 LAUNCHCTL_VERBS = ("stop", "kill", "kickstart", "bootout", "unload", "remove", "disable")
+LAUNCHCTL_NAMES = ("shepherdr", "herdr")   # in a launchd label: dev.shepherdr.service and herdr-core's
 KILL_NAMES = ("*herdr-core*", "*shepherdr*", "*hc-serve*", "*hc-hold*", "*service/main.ts*")
 SHEPHERDR_VERBS = ("install", "update", "uninstall", "migrate", "web", "secrets")
 RISKY = {"hc": HC_VERBS, "herdr-core": HC_VERBS, "systemctl": SYSTEMCTL_VERBS, "launchctl": LAUNCHCTL_VERBS,
@@ -218,7 +220,7 @@ def _hc(args, env, look):
         return REFUSE, f'`hc server {sub}` here would {sub} the live session "{target}"', None
     if cmd == "update":
         return REFUSE, "`hc update` replaces the herdr-core every live session runs on", None
-    if cmd in ("serve", "hold") and live:
+    if cmd in HC_SECOND_CORE and live:
         return REFUSE, f'`hc {cmd}` here would start a second core on the live session "{target}"', None
     return None
 
@@ -261,13 +263,13 @@ def _typed_into(cmd, rest, look):
         word = agent_state(record, screen)
         asks = str(word.asks) if word.asks is not None else None
         if word.state is AgentState.ASKING and asks in PROMPTS:
-            what = "an agent's own menu" if asks == "menu" else f"a {asks} prompt"
+            what = "an agent's own menu" if asks == PromptKind.MENU.value else f"a {asks} prompt"
             return HOLD, (f"Shepherdr held: `hc {cmd} {t}` would answer {what} on that agent's screen. A trust, permission or "
                           "sign-in prompt, or an agent's own menu, is one only the developer answers, in that agent's own "
                           "terminal (it shows under Needs you); no agent answers it for them. Leave it until they have."), \
                 {"source": "prompt", "asks": asks, "terminal": t}
         labels = record.get("labels") or {}
-        role = labels.get("shepherdr.role") or labels.get("herdr.role")
+        role = labels.get("shepherdr.role") or labels.get("herdr.role")   # old name on purpose (rename.py relabels)
         if cmd == "keys" and role in ("reviewer", "helper"):
             return REFUSE, (f"Shepherdr refused: `hc keys {t}` would press keys in your reviewer's or helper's own screen. "
                             "Its trust, sign-in and start screens are the developer's to answer: tell them \"Your reviewer "
@@ -285,7 +287,7 @@ def _systemctl(args, env, look):
 
 def _launchctl(args, env, look):
     verb = next((a for a in args if a in LAUNCHCTL_VERBS), None)
-    hit = next((a for a in args if not a.startswith("-") and ("shepherdr" in a or "herdr" in a)), None)
+    hit = next((a for a in args if not a.startswith("-") and any(n in a for n in LAUNCHCTL_NAMES)), None)
     if verb and hit:
         return REFUSE, f"`launchctl {verb} {hit}` would touch the live herdr-core or Shepherdr", None
     return None
