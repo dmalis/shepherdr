@@ -404,10 +404,12 @@ throwaway sessions, free ports), then the switch-over's step 7:
 
 It builds on phase 1's one root and changes none of it. Two parts:
 - **Part 1, built:** Stable moves up by promote, goes back across channels, and takes the developer's yes for each run.
-- **Part 2, later** (named on #848): moving projects between channels (shepherdr-dev and others: drain, then switch,
-  their chats, tasks, open questions, schedules and settings carried over, resuming after a crash), the Mac and other
-  machines with the check of the exact tag on the real pair, Insiders on the tailnet, a browser page for Insiders, and
-  asks between Assistants on different channels.
+- **Part 2:** moving projects between channels (shepherdr-dev and others: drain, then switch, their chats, tasks, open
+  questions, schedules and settings carried over, resuming after a crash). Its first part, the move's records, is
+  built ([Part 2: a project moves](#part-2-a-project-moves)); the rest is named on #848: the project's agents started
+  again in the other channel on their own conversations, a Settings row, the Mac and other machines with the check of
+  the exact tag on the real pair, Insiders on the tailnet, a browser page for Insiders, and asks between Assistants on
+  different channels.
 
 ### Words
 
@@ -497,6 +499,86 @@ It builds on phase 1's one root and changes none of it. Two parts:
   rollback on the exact tag itself; these others are part 2's or the checkpoint's own work, not built here.
 - **Recover's down steps:** only a back runs them; a plain `recover` across a layout is unchanged (a follow-up).
 - **A Settings row the developer edits:** the rows are read only; the value changes by talking.
+
+### Part 2: a project moves
+
+**Words.** **Move:** a project's records go from the channel it runs on to the other, then its channel line changes.
+**The hold:** `git config --local shepherdr.moving <to>` in the project's repo; while it is there neither channel
+starts work in the project. **The move's record:** `<repo>/.git/shepherdr-move.json`, in the project's own repo, so
+whichever channel's command runs next finds it. A project is a repo (its channel line lives in its `.git/config`);
+a subfolder or a worktree names its repo, and a folder with no git can't move yet.
+
+**One command, two runs.** `shepherdr-task move-project [<folder>] --to <stable|insiders>` says what the move would
+do and changes nothing: the lists, tasks, schedules, open questions, settings rows, needs and spaces it carries, the
+agents it ends (by name), and what refuses it. With `--go` it moves: that is the developer's yes, refused for an
+agent's terminal by process ancestry (`shepherdr_task/caller.py`, as `allow-stable`; fails closed). Run again, it
+finds its record and carries on from the step it was at, so a crash at any step resumes. **Back is the same move
+the other way** (`--to stable`): nothing is special about going back. `shepherdr_task/project_move.py` is the one
+module that writes the channel line, the hold and the record (a `test/test_repo.py` guard).
+
+**Both channels' places from one command.** The move reads both channels' places through `layout.py`
+(`layout.Where` with and without the channel's root), so it runs the same from either channel's commands or a
+checkout. Refused, nothing written: the other channel isn't installed here (no root with its marker); the project
+runs there already with no move under way; a move under way to the other channel ("finish it first: `--to <it>`");
+the target holds a list for the project that this move didn't write; the settings boundary (Settings › Plugins) is
+on in either channel; Messages kept as records is on in the source, or its conversation store keeps any conversation
+of the project's spaces, whatever the switch says now (carried in a later part); or the two channels' cores can't be
+told apart (a socket pinned for every session in herdr-core's config.toml, a core not running, or one core id behind
+both sessions), checked before any write or ending.
+
+**The steps,** each written to the record before it is done, each safe to run again:
+1. **hold:** the record, then the hold line. From here neither channel's code starts work there (`runs_here`).
+2. **drain:** no task of the project is running and no agent of it is at work, waiting on the person or still
+   starting in the source's core (the one agent word, layer 6); a core whose terminals can't be read stops the move. `--wait <seconds>` waits that long (default: no wait); not drained, it says what it waits for and stops
+   (exit 3), the hold kept, and the next run goes on. Stable's old code doesn't read the hold, so step 4 checks again
+   under each list's own lock (the same `flock` its old code takes), and a task that started meanwhile sends the move
+   back to drain.
+3. **agents:** the project's agents in the source's core (its spaces' Assistants, its tasks' agents), all at rest
+   now, are ended. The plan named each before `--go`, and said that in the other channel a message starts a new
+   Assistant and a resume starts a task's agent again, neither on its own conversation yet. Starting them there on
+   their own conversations is part 2b; **no real project moves before it lands** (the Assistant, 2026-12-03).
+4. **lists:** each task list of the project (the repo's, and a subfolder project's under it) goes whole, its archive
+   with it, into the target's task store, saved and confirmed on disk under the list's lock; then the source's is
+   moved aside to `<store>/.moved/` (kept, never deleted). A list kept under the repo's id from before a rename
+   (`shepherdr.id`, the store's own lookup) is the project's too. The list carries the project's tasks, its schedules
+   and the Assistant's open questions (`person_asks`). The record names a list before its copy is written, so after a
+   crash the move knows its own file from a stranger's.
+5. **settings:** the project's rows, `repos[<folder>]` and `spaces[<its spaces>]`, are written into the target's
+   settings file (the project's own values win over a stale entry there), then removed from the source's, each by
+   the settings file's one safe write (`settings_safe.write_checked`, the entries named as the change). The removal
+   looks again under the file's lock: rows saved since their copy are copied again first. Everywhere's and the
+   machines' rows stay each channel's own.
+6. **needs:** the open Needs rows of the project's tasks are raised in the target's (same id, skipped when open there
+   already) and closed in the source's as moved on (`need_rows`).
+7. **spaces:** the project's spaces (this machine's entries of the shared document's `spaces`, by folder, those made
+   while the move drained too) and their `chat.history` entries (the conversation log each space's chat reads) are
+   added to the target core's document with the same id, then removed from the source's, each written at the
+   version read. A space keeps its id, so its chat, settings and tasks still find it.
+8. **switch:** once the target reads every list this move wrote as a task list, the channel line names the target
+   (`insiders`, or removed for Stable), the hold goes, and the record becomes `shepherdr-move.last.json`.
+
+**What reads the line.** `channel.runs_here` (shepherdr-task, asked wherever work begins): with the hold, either
+channel refuses in words ("This project is moving to Shepherdr Insiders: it takes work again once the move is
+done"). Under a channel's root, a project whose line names that channel is its own, outside the home folder too, in
+`runs_here` and in `service/channel.ts` (the app's notice and New space). Phase 1's rule stays for everything else: an
+Insiders agent in `~` still can't reach Stable's projects.
+
+**What stays where it is:** task worktrees (each task keeps its recorded folder), artifacts (their index stays in the
+source's store: a moved task's proof opens there until a later part carries it), agents' own conversation logs
+(under the shared home, read by both), and each channel's machine-wide records (seen marks, reactions, schedules'
+last fired).
+
+**Proven:** `test/test_project_move.py` on temp task stores and settings files with a fake core per channel (the
+real agent word): the move and back, a crash after each step and inside the lists step resumed, the old code's lock
+honoured, and the refusals; and the module's real core port (`HcCore`) on two throwaway herdr-core sessions with a
+scratch project, moved and back. Not proven: the command against a whole throwaway install (`install.sh --root`,
+`harness.Service`), and any real project.
+
+**Given up in part 2a:** the agents' restart in the other channel (2b, above), the conversation store's rows, the
+artifacts, a Settings row, another machine's projects, and the hold in the service: while a move drains, the app
+still shows the project as before and can send to its Assistant or start one (shepherdr-task refuses new work; the
+drain waits for an Assistant at work, and spaces made meanwhile move too). A project moved back out of Insiders' test
+folder stays Insiders' to Insiders' own code, which takes everything in that folder (a follow-up).
 
 ## Choices made for the developer
 

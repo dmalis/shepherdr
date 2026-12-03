@@ -900,6 +900,16 @@ def main():
     c.add_argument("--dry-run", action="store_true", help="only say which would be added")
     c.add_argument("--json", action="store_true")
     c.set_defaults(fn=cmd_machines)
+    c = sub.add_parser("move-project", help="move a project to the other channel (Stable or Insiders): says what moves; "
+                                            "with --go, the developer's yes from a terminal of their own, it drains and moves, and run "
+                                            "again it carries on after a crash. Back is the same move the other way")
+    c.add_argument("folder", nargs="?", help="the project's folder (a subfolder or worktree names its repo; default: here)")
+    c.add_argument("--to", required=True, choices=["stable", "insiders"])
+    c.add_argument("--go", action="store_true", help="move it (only from the developer's own terminal)")
+    c.add_argument("--wait", type=int, default=0, help="seconds to wait for its work to come to rest (default 0: say what it "
+                                                       "waits for and stop, exit 3)")
+    c.add_argument("--json", action="store_true")
+    c.set_defaults(fn=lambda a: __import__("shepherdr_task.project_move", fromlist=["cmd_move_project"]).cmd_move_project(a))
     c = sub.add_parser("carry-over", help="3.2's switch, safe to run again: what Shepherdr kept in the default herdr-core session (its documents, "
                                           "its machines, its idle agents) into its own session, and 3.1's scheduler there removed")
     c.add_argument("--dry-run", action="store_true", help="only say what it would do")

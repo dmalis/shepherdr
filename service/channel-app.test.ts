@@ -71,6 +71,20 @@ describe("a project's channel", () => {
     expect(made.indexOf("outsideWork(")).toBeGreaterThan(0);
     expect(made.indexOf("outsideWork(")).toBeLessThan(made.indexOf('"mkdir"'));
   });
+  test("a project the developer's move took to Insiders is Insiders' own; a line set by hand alone isn't", async () => {
+    const moved = join(root, "moved");
+    mkdirSync(moved, { recursive: true });
+    git(moved, "init", "-q");
+    git(moved, "config", "--local", "shepherdr.channel", "insiders");
+    const words = "Shepherdr Insiders works only in ~/development/shepherdr-test.";
+    expect(await outsideWork("Insiders", moved, notes, root)).toBe(words);
+    writeFileSync(join(moved, ".git", "shepherdr-move.last.json"), JSON.stringify({ from: "stable", to: "insiders" }));
+    expect(await outsideWork("Insiders", moved, notes, root)).toBeUndefined();
+    expect(await elsewhereLabel("insiders", moved, root, notes)).toBeUndefined();
+    expect(await elsewhereLabel("stable", moved, root)).toBe("Insiders");
+    git(moved, "config", "--local", "--unset", "shepherdr.channel");   // moved back: Stable's again
+    expect(await elsewhereLabel("insiders", moved, root, notes)).toBe("Stable");
+  });
   test("Stable labels the Insiders project, never its own or ~", async () => {
     expect(await elsewhereLabel("stable", notes, root)).toBe("Insiders");
     expect(await elsewhereLabel("stable", shop, root)).toBeUndefined();

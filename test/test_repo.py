@@ -2874,6 +2874,32 @@ class CallerGuard(unittest.TestCase):
         self.assertLessEqual(self.matching(r"import kind\b|\boverrides\.kind\(|kind\(caller_labels"), self.KIND)
 
 
+class ProjectMoveGuard(unittest.TestCase):
+    """#848 phase 2 part 2 (docs/specs/channels.md, "Part 2: a project moves"): a project's channel line, its hold and
+    the move's record are written only by shepherdr_task/project_move.py, the one module that moves a project. Others
+    read the line (`--get`) or ask project_move."""
+
+    OWNER = "mods/tasks/bin/shepherdr_task/project_move.py"
+
+    def test_only_the_move_writes_a_projects_channel_line_hold_or_record(self):
+        found = []
+        for p in text_files():
+            rel = os.path.relpath(p, ROOT)
+            if rel == self.OWNER or ".test." in rel or "/test_" in rel or not rel.endswith((".py", ".ts", ".js", ".sh", ".tsx")) and not rel.startswith("bin/"):
+                continue
+            try:
+                with open(p, encoding="utf-8") as f:
+                    lines = f.read().splitlines()
+            except (OSError, UnicodeDecodeError):
+                continue
+            for n, ln in enumerate(lines, 1):
+                code = ln.split("#", 1)[0] if rel.endswith(".py") or rel.startswith("bin/") else ln.split("//", 1)[0]
+                writes_line = re.search(r"config\b.*(shepherdr\.channel|GIT_KEY)", code) and "--get" not in code
+                if writes_line or "shepherdr.moving" in code or re.search(r"shepherdr-move\.json", code):
+                    found.append(f"{rel}:{n}")
+        self.assertEqual(found, [])
+
+
 class NeedsReadersGuard(unittest.TestCase):
     """Layer 10c, part 2 (docs/specs/layers/10-authority-fan-out-and-wakeups.md): with the switch settlement on, the
     service sets Needs' owners once where it builds the snapshot's attention (service/attention.ts attend, through

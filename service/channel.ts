@@ -35,17 +35,28 @@ async function repoFolder(folder: string): Promise<string | null> {
   }
 }
 
-/** a channel's own folder: inside its home folder, or a worktree of a repo there */
-async function inWork(folder: string, work: string) {
-  if (inside(folder, work)) return true;
-  const repo = await repoFolder(folder);
-  return !!repo && inside(repo, work);
+/** phase 2 part 2: the project at folder (its repo) moved to channel `mine` by the developer's move: its line names
+ *  `mine` and its last finished move (.git/shepherdr-move.last.json, shepherdr_task/project_move.py) went there.
+ *  shepherdr_task/channel.py moved_here's twin: a line set by hand alone isn't enough. */
+async function movedHere(folder: string, mine: string, repo: string | null) {
+  if (!repo || (await projectChannel(folder)) !== mine) return false;
+  try { return JSON.parse(readFileSync(join(repo, ".git", "shepherdr-move.last.json"), "utf8"))?.to === mine; } catch { return false; }
 }
 
-/** under a channel's root, the words that refuse work at folder (outside its home folder, `work`), else undefined:
- *  shepherdr_task/channel.py runs_here's for a channel */
+/** a channel's own folder: inside its home folder, a worktree of a repo there, or a project moved to it */
+async function inWork(folder: string, work: string, mine?: string) {
+  if (inside(folder, work)) return true;
+  const repo = await repoFolder(folder);
+  if (!!repo && inside(repo, work)) return true;
+  return !!mine && (await movedHere(folder, mine, repo));
+}
+
+const nameOf = (label: string) => Object.keys(LABELS).find((k) => LABELS[k] === label);
+
+/** under a channel's root, the words that refuse work at folder (outside its home folder, `work`, and not moved to
+ *  it), else undefined: shepherdr_task/channel.py runs_here's for a channel */
 export async function outsideWork(label: string, folder: string, work: string, home: string): Promise<string | undefined> {
-  if (folder && (await inWork(folder, work))) return undefined;
+  if (folder && (await inWork(folder, work, nameOf(label)))) return undefined;
   const h = home.replace(/\/+$/, "");
   return `Shepherdr ${label} works only in ${work.startsWith(h + "/") ? "~" + work.slice(h.length) : work}.`;
 }
@@ -54,7 +65,7 @@ export async function outsideWork(label: string, folder: string, work: string, h
  *  folder). For a channel, `work` is its home folder and anything outside it is Stable's. */
 export async function elsewhereLabel(mine: string, folder: string, home: string, work = home): Promise<string | undefined> {
   if (!folder) return undefined;
-  if (mine !== "stable") return (await inWork(folder, work)) ? undefined : LABELS.stable;
+  if (mine !== "stable") return (await inWork(folder, work, mine)) ? undefined : LABELS.stable;
   if (real(folder) === real(home)) return undefined;
   const theirs = await projectChannel(folder);
   return theirs === mine ? undefined : LABELS[theirs];

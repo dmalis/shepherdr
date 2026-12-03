@@ -4,11 +4,13 @@ A channel is one whole Shepherdr install on a machine: Stable (no root, today's 
 named by SHEPHERDR_ROOT and its marker). The places themselves are layout.py's; this module only says the channel's
 name, the labels the app shows, and whether a project runs here.
 
-A project's channel is one line in its repo's own config, `git config --local shepherdr.channel insiders`, set once by
-setup: a worktree and a subfolder share it with their repo. Anything else (no line, an unknown name, no repo) is
-Stable's, so an install without channels sees every project as before. Stable's home folder, where its home space
-Assistant works, is no project: Stable's own. A channel works only in its own home folder (layout.work_home, Insiders'
-test folder) and a task worktree of a repo there: an agent in ~ could act on Stable's projects.
+A project's channel is one line in its repo's own git settings (GIT_KEY, `insiders`), set once by setup for the notes
+project and by the developer's move (project_move.py) for any other: a worktree and a subfolder share it with their
+repo. Anything else (no line, an unknown name, no repo) is Stable's, so an install without channels sees every project
+as before. Stable's home folder, where its home space Assistant works, is no project: Stable's own. A channel works
+only in its own home folder (layout.work_home, Insiders' test folder), a task worktree of a repo there, and a project
+the developer's move took to it (moved_here): an agent in ~ could act on Stable's projects. While a move holds a
+project (project_move.holding), neither channel takes work there.
 """
 
 import os
@@ -58,13 +60,29 @@ def _repo_folder(folder):
     return os.path.dirname(common) if os.path.basename(common) == ".git" else None
 
 
+def moved_here(folder, ch):
+    """The project at folder runs on channel ch by the developer's move (project_move): its line names ch and its last
+    finished move went there. A line set by hand alone isn't enough outside a channel's home folder."""
+    repo = _repo_folder(folder)
+    if not repo or of_project(folder) != ch:
+        return False
+    from . import project_move
+    return project_move.moved_to(os.path.join(repo, ".git")) == ch
+
+
 def runs_here(folder):
     """None when this channel takes work for the project at folder, else the words that refuse it. Asked where work
     begins: add, start, a schedule firing, a new space, and every agent start (launch_gate.start)."""
     mine = name()
+    from . import project_move   # phase 2 part 2: a project moving, or moved here by the developer's move
+    to = project_move.holding(folder)
+    if to:
+        return f"This project is moving to Shepherdr {label(to)}: it takes work again once the move is done."
     if mine != "stable":
         work = layout.work_home()
         if folder and (_inside(folder, work) or _inside(_repo_folder(folder) or folder, work)):
+            return None
+        if folder and moved_here(folder, mine):
             return None
         home = os.path.expanduser("~").rstrip("/")
         shown = "~" + work[len(home):] if work.startswith(home + "/") else work
