@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,7 +43,8 @@ _PROJECTED = {}
 
 def projected(snapshot):
     """snapshot.ts's own "asked" over a snapshot (Needs' needsYou and acceptOf, the module the run reads): the real
-    projection, run once per distinct snapshot."""
+    projection, run once per distinct snapshot. Needs bun: only TheProjection runs it (the fork's tests run without
+    bun; web/shared/needs.test.ts covers the projection in the bun job)."""
     key = json.dumps(snapshot, sort_keys=True)
     if key not in _PROJECTED:
         r = subprocess.run(["bun", os.path.join(ROOT, "test", "e2e", "snapshot.ts"), "--asked", str(T_NOW)], input=key,
@@ -221,12 +223,20 @@ class World:
         self.branch_reads.append((branch, path, want))
         return self.use
 
+    def asked_person(self):
+        """What the projection makes of the world's raw snapshot (asked.person), in memory: a handed-up wait is the
+        person's need wait:<ask id>, and an Assistant's alert about no task is no one's need. TheProjection checks this
+        against the real projection (snapshot.ts) wherever bun is."""
+        if not (self.task and self.up):
+            return {}
+        ask_id, what = self.up
+        return {"E-1": [{"id": f"wait:{ask_id}", "source": "hand-up", "task": "E-1", "why": what}]}
+
     def snapshot(self):
-        """The snapshot the run reads: a hand-up or an alert goes through the real projection; the Accept and the other
-        needs some setups' tests give are theirs."""
+        """The snapshot the run reads: the in-memory projection of its hand-up and alerts, plus the Accept and the other
+        needs some setups' tests give."""
         person = dict(self.person) if self.task else {}
-        if self.up or self.alerts:
-            person.update(projected(self.raw_snapshot())["person"])
+        person.update(self.asked_person())
         return {"tasks": [{"id": "E-1"}] if self.task else [], "needs": self.needs,
                 "config": {"repos": [{"key": self.clone, "folder": self.clone, "machine": None,
                                       "applies": [dict(a) for a in self.applies]}]},
@@ -1131,6 +1141,7 @@ class SettingsChangedByTalking(unittest.TestCase):
         self.assertIn("Needs can't show it", o.result[1])
         self.assertEqual(r.snapshot()["asked"]["person"], {})
 
+
     def test_a_starting_value_that_couldnt_be_read_proves_nothing(self):
         w = World("settings-by-talk")
         w.config, w.config_from = {}, {}
@@ -1162,6 +1173,22 @@ class SettingsChangedByTalking(unittest.TestCase):
         self.assertEqual(verdict(o), "UNPROVEN")
         self.assertIn("stayed 1", o.result[1])
         self.assertLess(w.clock.now - w.start, run.STUCK_S, "it ends once quiet, not stuck")
+
+
+@unittest.skipUnless(shutil.which("bun"), "needs bun to run snapshot.ts's real projection (the fork-check job has none; "
+                                          "web/shared/needs.test.ts covers it in the bun job)")
+class TheProjection(unittest.TestCase):
+    """The driver's in-memory projection (World.asked_person) says what snapshot.ts's real one says over the same raw
+    snapshot: a handed-up wait, and an Assistant's alert about no task."""
+    def test_the_fake_matches_the_real_projection(self):
+        w = World("questions")
+        w.add_task()
+        alert = {"id": "9", "at": T_NOW - 10_000, "title": "Set Review rounds to 2", "what": "Set Review rounds to 2",
+                 "body": "In Settings", "place": "sp1", "notify": False}
+        for up, alerts in ((None, []), ((Q2, "Should plus accept strings?"), []), (None, [alert]),
+                           ((Q2, "Should plus accept strings?"), [alert])):
+            w.up, w.alerts = up, alerts
+            self.assertEqual(projected(w.raw_snapshot())["person"], w.asked_person(), (up, alerts))
 
 
 if __name__ == "__main__":
