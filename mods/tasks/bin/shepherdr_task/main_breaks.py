@@ -141,15 +141,18 @@ def rows_of(commit):
 
 
 def verdict(rows, sha, missing=False):
-    """One commit's rows as the base's state: red, else running, else missing (or a check neither green nor red),
-    else green."""
+    """One commit's rows as the base's state: red, else missing (a check it must report has no run at all, #913: never
+    "still being checked" because another one runs), else running (with the runs, each with its link), else missing (a
+    check neither green nor red), else green."""
     out = {"ci": True, "sha": sha}
     failed = [r for r in rows if r["state"] == "red"]
     if failed:
         return {**out, "state": "red", "failed": [{k: r[k] for k in ("name", "url", "at", "cancelled") if k in r} for r in failed]}
-    if any(r["state"] == "running" for r in rows):
-        return {**out, "state": "running"}
-    if missing or any(r["state"] != "green" for r in rows):
+    if missing:
+        return {**out, "state": "missing"}
+    if running := [{k: r[k] for k in ("name", "url") if r.get(k)} for r in rows if r["state"] == "running"]:
+        return {**out, "state": "running", "running": running}
+    if any(r["state"] != "green" for r in rows):
         return {**out, "state": "missing"}
     return {**out, "state": "green"}
 
@@ -401,7 +404,7 @@ def hold(s, t, base=None, head=None):
     if not why:
         _drop(s, t, "base_wait", "red_merge")
         return None
-    first = (lk.get("failed") or [{}])[0]
+    first = (lk.get("failed") or lk.get("running") or [{}])[0]   # #913: a run that exists carries its link
     kept = {"line": why, "base": base, "state": lk["state"],
             **({"check": first.get("name"), "url": first.get("url")} if first.get("url") or first.get("name") else {}),
             **({"since": lk["since"]} if lk.get("since") else {})}

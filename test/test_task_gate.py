@@ -194,5 +194,29 @@ class AFixForARedMain(unittest.TestCase):
                     self.assertEqual(self.task["red_merge"]["by"], "person", "its card: merged on your Accept")
 
 
+class AMissingRunIsMissing(unittest.TestCase):
+    """dmalis/shepherdr#913: main's newest commit got no run of its required check while another one ran: the wait
+    said "still being checked" for half an hour. A check with no run at all is missing, never pending; a run that
+    exists is running, with its link."""
+    _f = AFixForARedMain
+    setUp, setUp_base, setUp_flow, main_commit, merge, patch, git, commit, settings, check_run = _f.setUp, _f.setUp_base, \
+        _f.setUp_flow, _f.main_commit, _f.merge, _f.patch, _f.git, _f.commit, _f.settings, staticmethod(_f.check_run)
+    del _f
+
+    def test_a_required_check_with_no_run_is_missing_while_another_runs(self):
+        self.main_commit("merged", self.check_run("preview", None, 8, status="IN_PROGRESS", wf="preview.yml"))
+        ok, err, held = self.merge()
+        self.assertEqual((held, err), (True, "Waits: main's newest commit has no checks on GitHub yet"))
+        self.assertEqual(self.task["base_wait"]["state"], "missing")
+
+    def test_a_run_that_exists_is_running_with_its_link(self):
+        from test_main_breaks import RUN
+        self.main_commit("merged", self.check_run("check", None, 9, status="QUEUED"))
+        ok, err, held = self.merge()
+        self.assertEqual((held, err), (True, "Waits: main's newest commit is still being checked"))
+        bw = self.task["base_wait"]
+        self.assertEqual((bw["state"], bw.get("check"), bw.get("url")), ("running", "check", RUN.format(9)))
+
+
 if __name__ == "__main__":
     unittest.main()
