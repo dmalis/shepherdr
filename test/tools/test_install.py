@@ -579,6 +579,29 @@ class Outcomes(World):
         self.assertIn("failed at the update", fin["told"])
         self.assertIsNone(self.st()["lease"])
 
+    def test_a_rollback_names_the_task_on_stable_too(self):
+        """Layer 4a: the rollback records the merged tasks' titles for Stable as for a channel, and its words (the
+        report and the hand-in) name the tasks, not a commit; a title that isn't public falls back to the commit."""
+        self.set(plan=["failed", "ok"])
+        with self.assertRaises(Refused):
+            self.install()
+        with self.assertRaises(Refused):
+            self.health()
+        out = self.rollback()
+        self.assertEqual(self.st()["rollback"]["titles"], {"from": "3.2.22", "back": "3.2.21"})
+        self.assertIn("“3.2.22”", out["report"])
+        fin = self.finish()
+        self.assertEqual(fin["told"], "Rolled back: the install of “3.2.22” failed at the update; back on “3.2.21”.")
+
+    def test_a_title_that_isnt_public_is_never_told(self):
+        """The title is a commit's subject: one that carries a home path is dropped, and the words name the commit."""
+        from sync import channel as channel_mod
+        s = install.site(self.p, False)
+        git(self.folder, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "--allow-empty",
+            "-m", "Fix /home/someone/private/x (#5)")
+        tip = git(self.folder, "rev-parse", "HEAD")
+        self.assertIsNone(channel_mod.title(s, tip))
+
     SECRET = "s3cret-api-key"
 
     def mcp_rollback(self, codex_list):

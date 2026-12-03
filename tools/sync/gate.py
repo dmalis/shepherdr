@@ -682,8 +682,10 @@ def rolled_back_words(q, candidate, base, channel=None, first=False, titles=None
         return channel_mod.first_failed_words(channel, titles, step)
     if channel:
         return channel_mod.rolled_back_words(channel, titles, step)
-    return (f"Rolled back: the install of {str(q.get('sha') or candidate or '')[:12]} failed at "
-            f"{step}; back on {base.get('version') or 'the last healthy install'}.")
+    titles = titles or {}       # a Stable rollback records them since layer 4a; an older one names the commit
+    what = f"“{titles['from']}”" if titles.get("from") else str(q.get("sha") or candidate or "")[:12]
+    back = f"“{titles['back']}”" if titles.get("back") else base.get("version") or "the last healthy install"
+    return f"Rolled back: the install of {what} failed at {step}; back on {back}."
 
 
 def earlier_round(snap, rnd, channel=None):

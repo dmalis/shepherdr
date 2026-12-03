@@ -1743,8 +1743,8 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
         if s.channel:       # the fallback it activated failed doctor too: stopped by the installing runner (#846)
             said = channel.held_stopping(s, run_key, folder, said)
         raise Refused(said, outcome="broken", lines=words)
-    # a channel's words name the merged tasks, never a commit (channel.rolled_back_words)
-    titles = {"from": channel.title(s, cand), "back": channel.title(s, base_sha)} if s.channel else None
+    # the words name the merged tasks, a channel's never a commit (channel.rolled_back_words)
+    titles = {"from": channel.title(s, cand), "back": channel.title(s, base_sha)}
     with state.locked(p) as st:
         step = (st.get("install") or {}).get("failed") or "health"
         st["rollback"] = dict(st.get("rollback") or {}, health=words, **({"titles": titles} if titles else {}),
@@ -1755,7 +1755,7 @@ def rollback(p, run_key, folder, live=True, hostname=None, env=None, now=time.ti
     return {"outcome": "rolled-back", "baseline": base_sha, "quarantined": cand, "lines": words,
             **({"mcp": mcp, "mcp_file": p.show(mcp_file)} if mcp else {}),
             "report": (channel.rolled_back_words(s.channel, titles, step) + " It is quarantined." if s.channel
-                       else report(ins, base, step))}
+                       else report(ins, base, step, titles))}
 
 
 def stand_down(p, run_key, folder, live=True, hostname=None, sleep=time.sleep):
@@ -2069,9 +2069,12 @@ def recover_broken(p, left, target, step, health=None, why=None):
         state.set_phase(st, "broken")
 
 
-def report(ins, base, step):
-    """The pipeline issue's comment, in fixed words from the state (public-check still runs on it)."""
-    return (f"The install of {ins.get('version') or 'the candidate'} ({str(ins.get('sha'))[:12]}) failed at {step}. "
+def report(ins, base, step, titles=None):
+    """The pipeline issue's comment, in fixed words from the state (public-check still runs on it): the merged task
+    by its title when the checkout has a public one, with the version and the commit."""
+    task = (titles or {}).get("from")
+    return (f"The install of {f'“{task}”, ' if task else ''}{ins.get('version') or 'the candidate'} "
+            f"({str(ins.get('sha'))[:12]}) failed at {step}. "
             f"Rolled back to {ins.get('base_version') or base.get('version') or 'the baseline'} "
             f"({str(ins.get('baseline') or base.get('sha'))[:12]}), verified healthy. The failed commit is "
             "quarantined.")
