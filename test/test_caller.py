@@ -1,0 +1,86 @@
+"""caller() (layer 5b part 3, docs/specs/layers/5b-the-owner.md, "caller()"): who is calling, from evidence the caller
+can't forge, never an argument. A process table (pid, name, environment, from the caller up) and herdr-core's
+terminal records stand in for the kernel's and herdr-core's; nothing here reads the real ones."""
+import home_guard  # noqa: F401  (first: every test on a throwaway home, never the real one)
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "mods", "tasks", "bin"))
+from shepherdr_task import caller  # noqa: E402
+
+SHELL = [(40, "zsh", {"LANG": "C"}), (30, "sshd", {}), (1, "systemd", {})]
+WORKER = {"pid": 21, "labels": {"shepherdr.task": "shop#4", "shepherdr.agent": "claude", "shepherdr.task.space": "sp1"}}
+REVIEWER = {"pid": 22, "labels": {"shepherdr.task": "shop#4", "shepherdr.role": "reviewer", "shepherdr.agent": "codex"}}
+ASSISTANT = {"pid": 23, "labels": {"shepherdr.role": "coordinator", "shepherdr.coordinator.space": "sp1",
+                                   "shepherdr.agent": "claude"}}
+HELPER = {"pid": 24, "labels": {"shepherdr.task": "shop#4", "shepherdr.role": "helper"}}
+OWN_SHELL = {"pid": 25, "labels": {"shepherdr.shell": "1"}}     # a shell the app's drawer opened (service/shells.ts)
+TERMINALS = {"t1": WORKER, "t2": REVIEWER, "t3": ASSISTANT, "t4": HELPER, "t5": OWN_SHELL}
+
+
+def in_terminal(tid, said=None):
+    """A process table for a command run in terminal tid's shell (its root pid TERMINALS gives), under herdr-core.
+    said: the HC_TERMINAL_ID the command itself sets (whatever it passes)."""
+    root = TERMINALS[tid]["pid"]
+    own = {"HC_TERMINAL_ID": said} if said else {"HC_TERMINAL_ID": tid}
+    return [(50, "python3", own), (root + 100, "zsh", {"HC_TERMINAL_ID": tid}), (root, "zsh", {"HC_TERMINAL_ID": tid}),
+            (7, "herdr-core", None), (1, "systemd", {})]
+
+
+def who(procs):
+    return caller.caller(procs=procs, terminal=TERMINALS.get)
+
+
+class Caller(unittest.TestCase):
+
+    def test_the_developers_own_shell_outside_herdr_core_is_the_developer(self):
+        self.assertEqual(who(SHELL), "developer")
+
+    def test_a_process_in_a_workers_terminal_is_that_worker(self):
+        self.assertEqual(who(in_terminal("t1")), "worker:shop#4")
+
+    def test_a_reviewer_and_an_assistant_are_named_by_their_terminals(self):
+        self.assertEqual(who(in_terminal("t2")), "reviewer:shop#4")
+        self.assertEqual(who(in_terminal("t3")), "assistant:sp1")
+
+    def test_a_worker_is_that_worker_whatever_terminal_it_names(self):
+        """A process that sets HC_TERMINAL_ID to another terminal (an Assistant's) is still its own terminal's: a
+        terminal counts only when its root process is one of the caller's ancestors."""
+        self.assertEqual(who(in_terminal("t1", said="t3")), "worker:shop#4")
+
+    def test_a_terminal_named_but_not_above_it_is_unplaced(self):
+        forged = [(50, "python3", {"HC_TERMINAL_ID": "t3"})] + SHELL
+        self.assertEqual(who(forged), "unplaced")
+
+    def test_a_terminal_with_no_agent_is_unplaced_even_the_apps_shell(self):
+        """No terminal's labels prove the developer opened it (hc label sets any, hc run --no-parent leaves no
+        parent): a shell in herdr-core with no agent is unplaced (the Assistant's call, 2026-12-03)."""
+        self.assertEqual(who(in_terminal("t5")), "unplaced")
+        self.assertEqual(who(in_terminal("t4")), "unplaced", "a helper is no role that may act for the developer")
+
+    def test_under_herdr_core_with_no_terminal_said_is_unplaced(self):
+        """env -i, or a command another machine sent over herdr-core's link (hc exec): never the developer."""
+        bare = [(50, "python3", {}), (7, "herdr-core", None), (1, "systemd", {})]
+        self.assertEqual(who(bare), "unplaced")
+
+    def test_under_an_agents_cli_is_unplaced(self):
+        self.assertEqual(who([(50, "python3", {}), (45, "claude", {})] + SHELL), "unplaced")
+
+    def test_ancestry_that_cant_be_read_is_unplaced(self):
+        self.assertEqual(who(None), "unplaced")
+
+    def test_a_terminal_herdr_core_doesnt_know_is_unplaced(self):
+        self.assertEqual(caller.caller(procs=in_terminal("t1"), terminal=lambda tid: None), "unplaced")
+
+    def test_this_process_is_read_from_the_kernel(self):
+        """No table given: the caller's own chain from /proc (Linux), whatever it says."""
+        if not os.path.isdir("/proc"):
+            self.skipTest("no /proc here")
+        got = caller.caller(terminal=lambda tid: None)
+        self.assertIn(got.split(":")[0], ("developer", "unplaced"))
+
+
+if __name__ == "__main__":
+    unittest.main()

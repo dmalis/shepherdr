@@ -2404,6 +2404,32 @@ class TaskStoreGuard(unittest.TestCase):
         self.assertEqual(bad, [], "a list's archive is written by store.Store only")
 
 
+class CallerGuard(unittest.TestCase):
+    """Layer 5b part 3 (docs/specs/layers/5b-the-owner.md, "caller()"): who calls is worked out in one place,
+    caller.py, from the kernel's evidence. Another process's environment is read only there (and by the two that
+    read it for other ends, named), and the old rule (overrides.kind, labels only) gains no new users: a new check of
+    who calls uses caller.caller."""
+
+    FOLDER = TaskStoreGuard.FOLDER
+    ENVIRON = {"caller.py", "leftovers.py", "sessions.py"}      # leftovers: stray processes; sessions: an agent's log
+    KIND = {"launch_gate.py", "overrides.py", "vision_hold.py"}  # the old rule's users: only ever fewer
+
+    def matching(self, pattern):
+        out = set()
+        for f in sorted(os.listdir(self.FOLDER)):
+            if f.endswith(".py"):
+                with open(os.path.join(self.FOLDER, f), encoding="utf-8") as fh:
+                    if re.search(pattern, fh.read(), re.M):
+                        out.add(f)
+        return out
+
+    def test_only_caller_reads_another_process_environment_to_tell_who_calls(self):
+        self.assertLessEqual(self.matching(r"[\"/]environ\b"), self.ENVIRON)
+
+    def test_the_old_labels_only_rule_gains_no_users(self):
+        self.assertLessEqual(self.matching(r"import kind\b|\boverrides\.kind\(|kind\(caller_labels"), self.KIND)
+
+
 class OwnerGuard(unittest.TestCase):
     """Layer 5b (docs/specs/layers/5b-the-owner.md): the owner's API has one server, one client and one start rule.
     Only owner.py serves a Unix socket or reads a peer's credentials, names the owner's socket or the rollback's mark,

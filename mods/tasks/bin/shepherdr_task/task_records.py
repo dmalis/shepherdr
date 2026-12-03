@@ -6,6 +6,7 @@ import os
 import sys
 import time
 
+from . import owner
 from .agent_state import back_to_work, workers
 from .agents import busy_again, clear_stopped, detail, live_agents, status_word, task_agents
 from .archive import unarchive
@@ -22,18 +23,11 @@ from .store import is_task_list, locate, open_store, OtherRepo, quoted, read_lis
 from .task_store import set_archived
 
 
-def read_here():
-    """How list and show open a list: a read that saves what it learns where it can ("try"); with the task owner on
-    (layer 5b), a plain read here, and what it learned goes to the owner (learned)."""
-    from . import owner
-    return False if owner.client() else "try"
-
-
 def learned(s, t, name, **kw):
     """What a read learned about a task (a session, back at work: kw, when any), saved by the owner as a named change,
     where it can: as the "try" read, a busy list or an owner down leaves it for the next read, and the read goes on;
     it never waits on a busy list, and a save not confirmed is said."""
-    from . import durable, owner, task_changes, task_store
+    from . import durable, task_changes, task_store
     if owner.client() and all(kw.values()):
         with contextlib.suppress(Fail, durable.NotSaved):
             task_store.change(s.ref(t), task_changes.Change(name, **kw), wait=0)
@@ -65,7 +59,7 @@ def cmd_list(args):
             continue
         with contextlib.ExitStack() as held:
             try:
-                s = held.enter_context(Store(locate(folder), write=read_here()))
+                s = held.enter_context(Store(locate(folder), write=not owner.client() and "try"))
             except OtherRepo as e:  # dmalis/shepherdr#599: that one left out, the rest still listed
                 if not args.all:
                     raise
@@ -112,7 +106,9 @@ def cmd_list(args):
 def cmd_show(args):
     from .review_ledger import REVIEWED, rounds_used  # a later module's: imported when called
     show_moved(args)  # dmalis/shepherdr#54: by an old key, the task where it moved to
-    with open_store(args, write=read_here()) as s:
+    # a read that saves what it learns where it can ("try"); with the task owner on (layer 5b), a plain read here, and
+    # what it learned goes to the owner (learned)
+    with open_store(args, write=not owner.client() and "try") as s:
         t = s.find(args.id)
         live = [detail(k) for k in live_agents(s.key(t))]
         learned(s, t, "sessions", seen=refresh_sessions(s, t, live))

@@ -72,3 +72,45 @@ def agent_caller(env=None, procs=None, live=True):
         if found:
             return f"process {pid} ({name}) above it is an agent's terminal ({found[0]})"
     return None
+
+
+# ---- caller() (layer 5b part 3, docs/specs/layers/5b-the-owner.md, "caller()") ----------------------------------
+
+DEVELOPER, UNPLACED = "developer", "unplaced"
+
+
+def _terminal(tid):
+    from .base import hc_json
+    return hc_json("get", tid)
+
+
+def role_of(labels):
+    """The agent a terminal's labels name: worker:<task>, reviewer:<task>, assistant:<project>; else unplaced (a
+    helper, a shell, a terminal with no agent)."""
+    task, role = labels.get("shepherdr.task"), labels.get("shepherdr.role") or "worker"
+    space = labels.get("shepherdr.coordinator.space") or labels.get("shepherdr.space")
+    return {"coordinator": space and f"assistant:{space}", "reviewer": task and f"reviewer:{task}",
+            "worker": task and f"worker:{task}"}.get(role) or UNPLACED
+
+
+def caller(pid=None, procs=None, terminal=None):
+    """Who is calling, from evidence it can't forge, never an argument -> DEVELOPER, worker:<task>,
+    reviewer:<task>, assistant:<project> or UNPLACED. procs: the process chain from pid (default: this process) up,
+    from the kernel (chain()); terminal: herdr-core's record of a terminal id.
+
+    - A herdr-core terminal counts only when its root process (its record's pid) is one of the caller's ancestors:
+      the terminal ids the chain's environments name are only where to look, so a process that names another
+      terminal is still its own terminal's. That terminal's labels name the agent (role_of).
+    - No such terminal: outside herdr-core's family and every agent's CLI (agent_caller) is the developer's own
+      shell; under them, or with ancestry that can't be read, unplaced. A terminal with no agent is unplaced too,
+      the app's own shell included: herdr-core records nothing a process can't set about who opened a terminal (its
+      labels and its parent are set by whoever starts it), so no terminal is proof of the developer."""
+    procs, terminal = chain(pid=pid) if procs is None else procs, terminal or _terminal
+    if not procs:
+        return UNPLACED
+    pids = {p for p, _, _ in procs}
+    for tid in dict.fromkeys((env or {}).get("HC_TERMINAL_ID") for _, _, env in procs):
+        k = terminal(tid) if tid else None
+        if k and k.get("pid") in pids:
+            return role_of(k.get("labels") or {})
+    return UNPLACED if agent_caller(env={}, procs=procs) else DEVELOPER

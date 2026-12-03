@@ -12,8 +12,8 @@
   and each list put back. A list made after the backup is left as it is; a task number is never given twice. Run by
   the owner when its switch is on (task_store.restore); the keys file (.task-keys) is never put back: a prefix
   claimed since stays claimed.
-- The person's only (person_only): refused from an agent's terminal, by its process ancestry (caller.agent_caller,
-  fail closed), in the CLI and again in the owner by its caller's pid. Part 3's caller() replaces it.
+- The developer's only (person_only): caller() must be the developer, in the CLI and again in the owner by its
+  caller's pid from the kernel; an agent, or anyone unplaced, is refused.
 """
 
 import hashlib
@@ -50,16 +50,11 @@ def _read_manifest(folder):
 
 
 def listing():
-    """The backups kept, newest first: [{name, at, why, lists}]."""
+    """The backups kept, newest first: [{name, at, why, lists}] (a copy cut short, `.partial`, has no manifest)."""
     root = where()
-    out = []
-    for name in sorted(os.listdir(root), reverse=True) if os.path.isdir(root) else []:
-        if name.endswith(".partial"):
-            continue
-        m = _read_manifest(os.path.join(root, name))
-        if m:
-            out.append({"name": name, "at": m.get("at"), "why": m.get("why"), "lists": len(m.get("lists") or {})})
-    return out
+    names = sorted(os.listdir(root), reverse=True) if os.path.isdir(root) else []
+    return [{"name": n, "at": m.get("at"), "why": m.get("why"), "lists": len(m.get("lists") or {})}
+            for n, m in ((n, _read_manifest(os.path.join(root, n))) for n in names) if m and not n.endswith(".partial")]
 
 
 def take(why="daily", clock=time.time):
@@ -99,11 +94,12 @@ def daily(clock=time.time):
 
 
 def person_only(pid=None):
-    """Why a restore is refused here (an agent's terminal, or a caller whose processes can't be read), or None for the
-    person's own: this process's ancestry, or the process pid's (the owner's caller, from the kernel)."""
-    from .caller import agent_caller, chain
-    why = agent_caller() if pid is None else agent_caller(env={}, procs=chain(pid=pid))
-    return f"A restore is the person's own, and {why}. Nothing was restored." if why else None
+    """Why a restore is refused here, or None for the developer's own call (caller(): this process's, or the process
+    pid's, the owner's caller from the kernel)."""
+    from .caller import caller, DEVELOPER
+    who = caller(pid=pid)
+    return None if who == DEVELOPER else (f"A restore is the person's own, and this call is {who}'s, not theirs. "
+                                          "Nothing was restored.")
 
 
 def restore(name):
