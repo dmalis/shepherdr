@@ -10,7 +10,7 @@ import { Compat } from "./compat.ts";
 import { Hub } from "./hub.ts";
 import { act, forgetHeld } from "./actions.ts";
 import { forgetAll } from "./send-once.ts";
-import { boxWatch } from "./box-watch.ts";
+import { boxWatch, wholeIn } from "./box-watch.ts";
 import { recipientOf, Sends, sends } from "./sends.ts";
 import { spawnSync } from "./spawn.ts";
 
@@ -146,7 +146,10 @@ test("on: a send the store refuses is refused, with its words, and nothing is ty
   forgetAll();
   rmSync(join(dir, "data", "sent.json"), { force: true });
   const other = space();
-  await expect(send(other, "Other words under the same id", "s-5")).rejects.toThrow(/Not sent/);
+  // a plain no that says nothing was typed: the page shows it Not delivered, with Send again
+  const r: any = await send(other, "Other words under the same id", "s-5");
+  expect(r).toMatchObject({ ok: false, notSent: true });
+  expect(r.error).toContain("Not sent");
   expect(other.sent).toEqual([]);
 });
 
@@ -169,4 +172,17 @@ test("off, or a chat on another machine: the store is never asked", async () => 
   expect(await new Sends(run, () => true).record("p:mini:sp1", "c", "hi")).toBe(false);
   await new Sends(run, () => false).move("c", "typed");
   expect(calls).toEqual([]);
+});
+
+test("Delivered only on the log's message of these very words, never a longer one that starts with them", () => {
+  const words = "Please rename the checkout button to Pay now and keep its colour the same as before";
+  const w = { text: words, body: words, at: 1_000_000, prior: undefined };
+  const longer = [{ id: "u1", kind: "user", text: `${words}, and also move it to the top of the page`, at: 1_000_100 }, { id: "a1", kind: "agent", text: "On it.", at: 1_000_200 }];
+  expect(wholeIn(longer, w)).toBe(false);
+  expect(wholeIn([{ ...longer[0]!, text: words }, longer[1]!], w)).toBe(true);
+  // what was typed (a reply's quote above the words): that is this send's too
+  const body = `> an earlier line\n\n${words}`;
+  expect(wholeIn([{ ...longer[0]!, text: body }, longer[1]!], { ...w, body })).toBe(true);
+  // the message of these words from before it went (its receipt) is not this one
+  expect(wholeIn([{ ...longer[0]!, text: words }], { ...w, prior: "u1" })).toBe(false);
 });

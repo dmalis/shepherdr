@@ -10,7 +10,9 @@
 //   recipientOf(chat)          the store's address of a chat's agent (web/shared/marks.ts, the page's rule too); null for
 //                              another machine's chat (its store is that machine's: not yet)
 //   sends.record(chat, cid, body)   recorded before it is typed -> whether it was (off, no id, another machine: false);
-//                              a refusal or a store that couldn't keep it throws its words, and nothing is typed
+//                              a refusal or a store that couldn't keep it throws its words (marked notSent), and
+//                              nothing is typed: act answers {ok: false, notSent, error}, which the page shows as Not
+//                              delivered with Send again
 //   sends.move(cid, how, o)    its mark moved, in order per message; never stops or slows the send
 //   sends.idle()               once the moves asked for so far are in the store
 //   causeOf(hold)              the held cause for the send gate's hold
@@ -56,7 +58,8 @@ export class Sends {
     const r = await this.run(["record", cid, "--to", to], body);
     let out: { ok?: boolean; error?: string } = {};
     try { out = JSON.parse(r.stdout || "{}"); } catch {}
-    if (r.code !== 0 || !out.ok) throw new Error(out.error || NOT_KEPT);
+    // nothing was typed: the page says Not delivered, with Send again (notSent), never Not yet confirmed
+    if (r.code !== 0 || !out.ok) throw Object.assign(new Error(out.error || NOT_KEPT), { notSent: true });
     this.moved();
     return true;
   }

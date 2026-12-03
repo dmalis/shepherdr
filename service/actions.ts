@@ -1139,7 +1139,10 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
       if (w) return { ok: true, waiting: true, waitsFor: w.answer ? WAITS_ANSWER : "turn", ...(w.dialog ? { dialogSince: w.dialog } : {}) };
       // dmalis/shepherdr#731: out of the held line and going in right now (a Retry meanwhile): that one, never a second
       if (onItsWay.has(cid)) return { ok: true, waiting: true, waitsFor: "turn" };
-      return await once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || said(await sendNow(hub, b, compat, again)));
+      // layer 12c: refused before anything was typed (Delivery's record refused it): said so, never kept as its answer
+      // (once keeps no failure), so Send again under the same id tries afresh
+      try { return await once(cid, async (again) => (typeof b.was === "string" && arrived(b, compat)) || said(await sendNow(hub, b, compat, again))); }
+      catch (e) { if ((e as { notSent?: boolean })?.notSent) return { ok: false, notSent: true, error: (e as Error).message }; throw e; }
     }
     case "unsent": {
       // #965: Send again or Discard on the developer's words left in an agent's box (box-watch.ts)

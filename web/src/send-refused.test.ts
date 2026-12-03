@@ -59,3 +59,11 @@ test('a generic HTTP error and an answer that cannot be read are not yet confirm
 test('a plain yes is sent', async () => {
   expect(await sentWith(() => Response.json({ ok: true, at: 1 }))).toMatchObject({ state: 'sent', dispatch: 'maybe', asked: 1 })
 })
+
+test("layer 12c: refused before anything was typed (notSent) is not delivered, with Send again under the same id", async () => {
+  const o = await sentWith(() => Response.json({ ok: false, notSent: true, error: 'Not sent: a message chat:x with other words is recorded already.' }))
+  expect(o).toMatchObject({ state: 'failed', dispatch: 'none', error: 'Not sent: a message chat:x with other words is recorded already.', asked: 1 })
+  expect(showsAs(o)).toEqual({ failed: 'Not sent: a message chat:x with other words is recorded already.' })
+  // only that plain no: notSent that isn't true stays not yet confirmed
+  expect(await sentWith(() => Response.json({ ok: false, notSent: 'yes', error: 'x' }))).toMatchObject({ state: 'unsure', asked: 1 })
+})

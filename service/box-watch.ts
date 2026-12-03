@@ -171,7 +171,9 @@ export class BoxWatch {
         const dialog = screen !== undefined && dialogOpen(screen);
         for (const w of ws) {
           const v = judge(w, { box, state: word.state, dialog, replied: repliedIn(io.items(addr), w) }, now);
-          if (v === Verdict.TAKEN) this.onTaken?.(w.cid);
+          // layer 12c: Delivered in the store only when the log holds these very words, never a longer message that
+          // starts with them (lastSaid's match is by the first words)
+          if (v === Verdict.TAKEN && wholeIn(io.items(addr), w)) this.onTaken?.(w.cid);
           if (v === Verdict.TAKEN || v === Verdict.GONE) this.drop(w.cid);
           else if (v === Verdict.CLEAR) { w.seen = undefined; w.left = undefined; }
           else if (v === Verdict.SEEN) { w.seen ??= now; this.next.set(addr, Math.min(this.next.get(addr) ?? Infinity, w.seen + STEADY)); }
@@ -323,6 +325,14 @@ export function priorIn(items: any[] | undefined, text: string): string | undefi
 export function loggedIn(items: any[] | undefined, w: Pick<Watched, "text" | "at" | "prior">): boolean {
   const i = lastSaid(items, w.text, w.at - CLOCKS);
   return i >= 0 && !(w.prior && idOf(items![i]) === w.prior);
+}
+/** Layer 12c: the log's message that counts for this send holds exactly its words (what was typed, or the developer's
+ *  own words), not only its first ones: the receipt Delivery records as taken. */
+export function wholeIn(items: any[] | undefined, w: Pick<Watched, "text" | "body" | "at" | "prior">): boolean {
+  const i = lastSaid(items, w.text, w.at - CLOCKS);
+  if (i < 0 || (w.prior && idOf(items![i]) === w.prior)) return false;
+  const got = said(items![i].text);
+  return got === said(w.body) || got === said(w.text);
 }
 /** Its agent answered after it: the log has this message (newer than its receipt) and anything of the agent's after
  *  it. Claude Code's log keeps a message it handed back to its box, with nothing after it: that is not taken. Nor is
