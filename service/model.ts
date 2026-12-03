@@ -72,7 +72,7 @@ export const sh = (hub: Hub, script: string, args: string[], on: string | null, 
 
 type List = any;
 /** a warnings-line entry (Snapshot["warnings"]) */
-export type ListWarning = { id: string; kind: "machine"; text: string };
+export type ListWarning = { id: string; kind: "machine"; text: string; list: true };
 const missingDoc = (e: unknown) => ["not_found", "document_not_found", "doc_not_found"].includes(String((e as any)?.kind ?? ""));
 /** set once the main machine's own ~ space was made (3.2.8): a removed one stays removed */
 const TILDE_MADE = "spaces.tilde.made";
@@ -544,7 +544,7 @@ export class Model {
     const personAsks = readAsks(lists);
     // dmalis/shepherdr#820: a list that couldn't be read whole is named on the warnings line, never just missing
     const listWarnings: ListWarning[] = [null, ...this.machines].flatMap((m) => (this.cut.get(m) ?? []).map((c) => ({
-      id: `lists:${m ?? ""}:${c.name ?? ""}:${c.why}`, kind: "machine" as const, text: `${m ? `${m}: ` : ""}${listCut(c)}` })));
+      id: `lists:${m ?? ""}:${c.name ?? ""}:${c.why}`, kind: "machine" as const, text: `${m ? `${m}: ` : ""}${listCut(c)}`, list: true as const })));
     this.onBuild?.({ spaces, sections: bar.sections, rows, machines: this.machines, known, automations, personAsks, listWarnings });
   }
 }

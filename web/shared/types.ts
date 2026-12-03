@@ -1526,7 +1526,8 @@ export interface Snapshot {
   everything?: string
   /** 3.2: warnings for the line above Everything's message box: a plan over 75%, a machine running low or out of reach;
    *  save (dmalis/shepherdr#599): a record of the person's the service couldn't save or confirm on disk */
-  warnings?: { id: string; kind: 'usage' | 'machine' | 'save'; text: string }[]
+  /** list: a task list that couldn't be read whole (dmalis/shepherdr#820), named in Tasks › Now too, whatever its filter */
+  warnings?: { id: string; kind: 'usage' | 'machine' | 'save'; text: string; list?: true }[]
   terminalTransport?: 'core'
   name: string
   /** Main machine's stable key; its human-facing name is in machines. */

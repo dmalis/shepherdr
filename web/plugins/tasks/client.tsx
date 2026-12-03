@@ -860,6 +860,24 @@ function RepoHead({ snap, r }: { snap: Snapshot; r: Repo }) {
   )
 }
 
+/** Layer 5 (#844, Feedback bf62be784f): each task list the service couldn't read whole (dmalis/shepherdr#820), named
+ *  above the list whatever its filter or view, and when no task shows at all: a panel never looks empty with no word
+ *  why. The warnings line above Everything's box says it too; this one can't be closed, as the lists are still missing */
+function UnreadLists({ snap }: { snap: Snapshot }) {
+  const lists = (snap.warnings ?? []).filter((w) => w.list)
+  if (!lists.length) return null
+  return (
+    <>
+      {lists.map((w) => (
+        <div key={w.id} className="row row2" role="note">
+          <I n="warn" c="c-ask" />
+          <span className="n"><span className="l1">{w.text}</span><span className="l2">Its tasks may be missing below</span></span>
+        </div>
+      ))}
+    </>
+  )
+}
+
 /** fork UI 13: a view with nothing in it says so, and offers All */
 const EMPTY_VIEW: Record<View, string> = { needs: 'Nothing needs you', working: 'Nothing working', stopped: 'Nothing stopped', today: 'Nothing done today yet', urgent: 'Nothing urgent' }
 
@@ -873,6 +891,7 @@ function Now({ snap, place }: { snap: Snapshot; place: string }) {
   // and the quiet lines other plugins put over the groups (stalls: an install held, dmalis/shepherdr#488)
   const top = <>
     {repo && <RepoHead snap={snap} r={repo} />}
+    <UnreadLists snap={snap} />
     {registry.tasksTop.map((x, i) => <x.View key={i} snap={snap} place={place} />)}
   </>
   const alerts = taskAlerts(snap)
@@ -899,7 +918,10 @@ function Now({ snap, place }: { snap: Snapshot; place: string }) {
         )}
       </>
     ) : (
-      <Empty title="No tasks yet" act={{ label: 'Ask in the chat', run: askInChat }}>Ask in a chat to add one.</Empty>
+      <>
+        <UnreadLists snap={snap} />
+        <Empty title="No tasks yet" act={{ label: 'Ask in the chat', run: askInChat }}>Ask in a chat to add one.</Empty>
+      </>
     )
   return (
     <>
