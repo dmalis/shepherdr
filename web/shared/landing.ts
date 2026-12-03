@@ -74,9 +74,12 @@ export const cardOf = (c: { head?: unknown; into?: unknown } | null | undefined)
   typeof c?.head === 'string' && typeof c.into === 'string' && SHA.test(c.head) && BRANCH.test(c.into) ? { head: c.head, into: c.into } : null
 
 /** shepherdr-task accept's flags for the record an Accept from the app sent (service/actions.ts): --card always, so one
- *  that names no whole record (an old tab or alert) accepts nothing while its pull request can merge */
-export const cardArgs = (b: { commit?: unknown; into?: unknown } | null | undefined): string[] =>
-  ((c) => ['--card', ...(c ? ['--commit', c.head, '--into', c.into] : [])])(cardOf({ head: b?.commit, into: b?.into }))
+ *  that names no whole record (an old tab or alert) accepts nothing while its pull request can merge. Layer 8 (#832):
+ *  a red base's Accept (redMain, main-breaks.ts redAcceptAction) is its own kind, --red-main: shepherdr-task reads
+ *  that commit, its branch and every other hold again before it records it */
+export const cardArgs = (b: { commit?: unknown; into?: unknown; redMain?: unknown } | null | undefined): string[] =>
+  ((c) => ['--card', ...(c ? ['--commit', c.head, '--into', c.into] : []),
+    ...(typeof b?.redMain === 'string' && SHA.test(b.redMain) ? ['--red-main', b.redMain] : [])])(cardOf({ head: b?.commit, into: b?.into }))
 
 /** what every Accept sends: the record its card shows, and a vision hold's pair (vision-changes.ts acceptPair) */
 export const acceptCard = (t: { card?: LandingCard; visionHeld?: VisionPair }) =>

@@ -9,6 +9,7 @@ prompts, a provider's refusal, releases, anything upstream). The Assistant hears
 
 KEY, LABEL = "decides", "Who decides"
 DEFAULT = "person"
+ASSISTANT = "assistant"   # the value that leaves a task's questions to its Assistant (landing.ask_again reads it)
 VALUES = {"person": "person", "me": "person", "the person": "person", "assistant": "assistant",
           "the assistant": "assistant", "shepherdr": "assistant"}
 # What only the person may decide, whoever decides the rest

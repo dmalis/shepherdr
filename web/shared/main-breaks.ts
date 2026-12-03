@@ -69,6 +69,12 @@ export function redAccept(t: { status?: string; accepting?: unknown; archived?: 
 }
 const WAITING = new Set(['work', 'need'])
 
+/** layer 8 (#832): what the red-main card's Merge sends (service/actions.ts accept): the commit and branch it shows,
+ *  and that it is a red base's Accept (redMain), its own kind: shepherdr-task reads that commit, that branch and every
+ *  other hold again before it records it, and it passes only the red base (landing.red_main_moved) */
+export const redAcceptAction = (t: { id: string; baseWait?: BaseWait }, a: BaseWaitAccept) =>
+  ({ type: 'accept' as const, task: t.id, commit: a.head, into: t.baseWait?.base ?? '', redMain: a.head })
+
 /** a merge the hold let through (main_breaks.bypass, GitHub's admin bypass): only the person's own Accept of that
  *  commit; kept on the task as red_merge, the base's state at the merge */
 export type RedMerge = Omit<BaseWait, 'line' | 'accept'> & { by: 'person' }

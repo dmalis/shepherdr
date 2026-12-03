@@ -133,8 +133,7 @@ def _layered(s, t, space, key, read, default):
 def not_green(s, t=None, space=None):
     """(value, by): the task's own --set review_not_green, else its brief's (kept at ready, so a change later is for
     tasks added later), else tasks.review_not_green (its repo's, then Everywhere's), else NOT_GREEN_DEFAULT."""
-    own = not_green_of(((t or {}).get("set") or {}).get(NOT_GREEN_KEY))
-    if own:
+    if own := not_green_of(((t or {}).get("set") or {}).get(NOT_GREEN_KEY)):
         return own, "task"
     kept = (t or {}).get("brief_landing") or {}
     if not_green_of(kept.get("not_green")):
@@ -296,8 +295,7 @@ def person_hold(s, t, head, carried=None):
     refused = [a for a, h in held(t).items() if not h.get("waived")]
     if refused and review_on(s, t):
         return f"{THEIRS} ({' and '.join(cli(a) for a in refused)})."
-    gone = skipped(t)
-    if gone:
+    if gone := skipped(t):
         return f"{SKIPPED} ({' and '.join(cli(a) for a in gone)})."
     if review_on(s, t):
         if rec and "ask_first" in rec and rec["ask_first"] is None:
@@ -456,6 +454,8 @@ def decision(s, t, head, carried=None):
     if not d or d.get("base", "") != base_of(t):
         return None   # none this run, or a new base: asked again
     d = carry_rebase(s, t, d, head, carried)
+    if d.get("by") == "person" and d.get("head") != head:
+        return None   # the developer's own answer (Merge anyway) binds its exact commit: no rebase, restack or carry
     if d.get("point") and d.get("head") == head:
         now_at = point(s, t, head)
         if now_at and now_at != d["point"]:
@@ -873,8 +873,7 @@ def at_ready(s, t, head, carried=None, rounds_left=False):
         # SD-576: the person's Merge anyway binds to the base it was asked on too (answer() checks it, keep_decision
         # keeps it), from the first ask on: a base that moves under it in what it touches asks again
         asked.setdefault("landing_base", base_of(t))
-        base_now = base_at(s, t)
-        if base_now:
+        if base_now := base_at(s, t):
             asked.setdefault("landing_base_at", base_now)
         return (f"All review rounds are used and {what}, so it waits for the person at ready (When review isn't fully "
                 "green: Ask me)." + review_decide.asked_words(asked))
@@ -907,8 +906,7 @@ def request(s, t, head, state, ban=False, rounds_left=False, merge=False, checks
     base_now = base_at(s, t)
     from . import review_slots
     last = (review_records.records(t) or [{}])[-1]
-    prev = decided_before(t, head)
-    if prev:
+    if prev := decided_before(t, head):
         # asked once: what its last answer settled isn't asked again; only what changed since, never the old findings
         findings, diff = "", since_words(s, t, prev, head)
     else:
@@ -1386,8 +1384,7 @@ def answer(s, t, wid, how, words, by):
     if a.get("person") and by != "person":
         raise Fail(f"Wait {wid} on {s.name(t)} is the person's to decide (When review isn't fully green: Ask me, or Who "
                    "decides: the person): only their own answer from its card lands it. Nothing was answered.")
-    head = a.get("landing")
-    if not head:   # the person's card (`ask`): the commit its worktree is at now
+    if not (head := a.get("landing")):   # the person's card (`ask`): the commit its worktree is at now
         wt = t.get("worktree")
         ok, out, _ = git(wt, "rev-parse", "HEAD") if wt and os.path.isdir(wt) else (False, "", "")
         head = out.strip() if ok else t.get("head")
@@ -1519,6 +1516,10 @@ def merge_hold(s, t, head, accept=False):
         for k in ("landing_held", "on_hold"):
             t.pop(k, None)
         return None
+    if s is not None and accepted(t, head, red=True) and (why := persons(s, t)):
+        # layer 8 review: a red base's Accept passes that red base only: the developer's holds now, read live at every
+        # retry (Merge changed to Ask the developer first since, On hold, Ask me first, proof), still hold
+        return hold_it(t, why.rstrip(".") + ".")
     if t.get("landing_held") or on_hold_line(t):
         return hold_it(t, (t.get("landing_held") or {}).get("why") or on_hold_line(t) + ".")
     checked = t.get("landing_checked")
@@ -1531,7 +1532,7 @@ def merge_hold(s, t, head, accept=False):
         # it too): the developer's Accept, never Herdr's own merge, before GitHub is read
         return base_held(t, shown(t))
     if s is not None and head and undecided(s, t, head):
-        return hold_it(t, UNBOUND + ".")
+        return ask_again(s, t, head) or hold_it(t, UNBOUND + ".")
     if s is not None and head and merge_undecided(s, t, head):
         return hold_it(t, (MERGE_UNBOUND if merge_decides(s, t) else SWITCHED) + ".")
     if s is not None and head and ban_open(s, t, head):
@@ -1551,11 +1552,35 @@ def proof_missing(s, t):
     return proof_hold.WHY if not t.get("proof") and proof_hold.asked(s, t) else None
 
 
-def accepted(t, head, into=None):
+def accepted(t, head, into=None, red=False):
     """The person's Accept (merge_gate.cmd_accept's landing_accepted) is of head and the base its pull request has now:
-    into, the branch GitHub shows (view_hold), else the one its card shows (shown)."""
+    into, the branch GitHub shows (view_hold), else the one its card shows (shown). A red base's Accept (RED_MAIN) is
+    an Accept of that red base only (red: main_breaks.bypass asks), never of a hold it wasn't given for."""
     a = t.get("landing_accepted")
-    return bool(head) and isinstance(a, dict) and a.get("head") == head and a.get("base", "") == (into or shown(t))
+    return bool(head) and isinstance(a, dict) and a.get("head") == head and a.get("base", "") == (into or shown(t)) \
+        and (red or a.get("only") != RED_MAIN)
+
+
+# layer 8 (#832, #934): the Accept a red base offers (main_breaks.hold's base_wait.accept, while only that red base holds
+# a task whose own checks pass), kept as landing_accepted's "only": it passes that hold, and every other still holds
+RED_MAIN = "main-red"
+
+
+def red_main_moved(s, t, args):
+    """merge_gate.cmd_accept, under each lock it holds: a red base's Accept (accept --red-main <commit>) is recorded
+    only for the commit and branch its offer names now (the card's), and only while nothing else holds it for the
+    developer (persons(), read now): a click never clears a hold its card didn't show. -> the words, or None."""
+    named, w, now = str(getattr(args, "red_main", None) or ""), t.get("base_wait") or {}, card(t)
+    offer = str((w.get("accept") or {}).get("head") or "")
+    if named and not (len(named) >= 7 and offer.startswith(named) and offer == now["head"] and w["base"] == now["into"]):
+        return (f"Its card offered a merge while its base is red for commit {named[:7]}; it is commit {now['head'][:7]} "
+                f"into {now['into']} now: nothing accepted. Look at its card again and decide there.")
+    # layer 8 review: an app from before the red base's Accept had its kind sends only its card: while that Accept is
+    # offered for the card's commit, a hold its red-main card never showed refuses it too
+    why = persons(s, t) if named else getattr(args, "card", False) and not getattr(args, "on_hold", None) and offer \
+        and offer == now["head"] and held_now(t)
+    return (f"Its card offered a merge while its base is red, and it waits for you for another reason now: "
+            f"{why.rstrip('.')}. Nothing accepted. Look at its card again and decide there.") if why else None
 
 
 BASE_MOVED = ("Waits for your Accept: its pull request on GitHub merges into another branch than the one Shepherdr "
@@ -1802,16 +1827,41 @@ UNBOUND = ("Waits for your Accept: review isn't fully green on this commit, and 
            "its base")
 
 
-def undecided(s, t, head):
+def undecided(s, t, head, run=True):
     """At the merge itself, for a task ready took on a landing decision: review isn't fully green on head, yet that
     decision doesn't speak for head and the base it merges into now (a push, or its pull request moved to another base,
     since), or it wasn't to merge."""
-    if not this_run(t):
-        return False   # ready took it on its own rules (rounds left, the person's word): nothing decided to recheck
-    if not_green(s, t)[0] == "merge" or result(s, t, head) in ("off", "passed"):
+    # run: this run's decision only (ready took it on its own rules, rounds left or the person's word: nothing to
+    # recheck); current() asks with run=False, for any decision
+    if run and not this_run(t) or not_green(s, t)[0] == "merge" or result(s, t, head) in ("off", "passed"):
         return False
     d = decision(s, t, head)
     return not (d and d.get("answer") in LANDS)
+
+
+def ask_again(s, t, head):
+    """Layer 8 (dmalis/shepherdr#832): at a merge Herdr makes on its own, undecided() found that its Assistant's
+    decision to land it no longer speaks for head and its base (main moved in what it touches, a rewritten base).
+    When Who decides leaves the task's questions to its Assistant and no hold on head is the developer's, it goes back
+    to its Assistant, never to the developer: the same request ready opens (request()), for head and its base now, the
+    task Working while it decides (to_decide), its queued merge dropped; its worker says ready again on the answer.
+    Merge: Your Assistant decides asks through its checks (checks_done), its wait its Assistant's (MERGE_UNBOUND).
+    -> the hold's words (a wait), or None: the developer's Accept, as before (UNBOUND)."""
+    from .overrides import routes
+    from .who_decides import ASSISTANT
+    d = this_run(t)
+    if not (d and d.get("by") != "person" and d.get("answer") in LANDS) or routes(s, t) != ASSISTANT \
+            or not DECIDING_STATES.get(t.get("state")) or ban_flags(s, t) or not_green(s, t)[0] != SHEPHERDR_DECIDES \
+            or person_hold(s, t, head):
+        return None
+    if merge_decides(s, t):
+        return hold_it(t, MERGE_UNBOUND + ".")
+    if not to_decide(s, t, f"its landing decision no longer speaks for {head[:7]} on {base_of(t) or 'main'}: its "
+                           "Assistant decides again"):
+        return None
+    t.pop("auto_merge", None)
+    request(s, t, head, result(s, t, head), rounds_left=has_rounds_left(s, t))
+    return HELD
 
 
 # ---- #274: an agent can't merge around a hold that is the person's ----------------------------------------------
@@ -1819,13 +1869,17 @@ def undecided(s, t, head):
 AGENT = "Only the person's own Accept merges it: nothing accepted from an agent's terminal."
 
 
+def held_now(t):
+    """The holds that are the person's as ready and the merge kept them on the task (its card's why, a risk, the vision
+    file, proof, On hold), else None."""
+    return (card_words(t) or review_risk.card_words(t) or (t.get("vision_held") or {}).get("why")
+            or (proof_hold.WHY if t.get("proof_held") else None) or on_hold_line(t))
+
+
 def persons(s, t):
     """Why task t's merge waits for the person now, or None."""
     from .settings import merge_policy
-    why = (card_words(t) or review_risk.card_words(t) or (t.get("vision_held") or {}).get("why")
-           or (__import__(__package__ + ".proof_hold", fromlist=["WHY"]).WHY if t.get("proof_held") else None)
-           or on_hold_line(t))
-    if why:
+    if why := held_now(t):
         return why
     a = t.get("ask") if isinstance(t.get("ask"), dict) else None
     if a and a.get("review") and a.get("review") != "landing" and not a.get("outcome") and t.get("state") == "running":
@@ -1850,15 +1904,12 @@ def current(s, t, head):
     asked for and none yet, review not fully green with no decision for head and its base. -> the words, or None."""
     if not head:
         return None
-    why = person_hold(s, t, head)
-    if why:
+    if why := person_hold(s, t, head):
         return why
     if proof_missing(s, t):
         return proof_missing(s, t)
-    if not_green(s, t)[0] != "merge" and result(s, t, head) not in ("off", "passed"):
-        d = decision(s, t, head)
-        if not (d and d.get("answer") in LANDS):
-            return UNBOUND
+    if undecided(s, t, head, run=False):
+        return UNBOUND
     if merge_undecided(s, t, head):
         return MERGE_UNBOUND
     return ban_held(s, t, head) or BAN_UNBOUND if ban_open(s, t, head) else None
@@ -1868,8 +1919,7 @@ def refused(s, t, args):
     """merge_gate.cmd_accept, before anything is accepted: an agent's Accept of a task that waits for the person (any of
     the holds above, On hold, Merge = Ask me first) is refused. -> the words, or None."""
     from .vision_hold import by_person
-    stale = held_moved(t, getattr(args, "on_hold", None)) or card_moved(t, args)
-    if stale:
+    if stale := held_moved(t, getattr(args, "on_hold", None)) or card_moved(t, args) or red_main_moved(s, t, args):
         return stale
     if by_person(args):
         return None
@@ -1946,29 +1996,20 @@ def review_kind(s, t, head, accept):
     if state in ("off", "passed"):
         return state
     d = decision(s, t, head)
-    if d and d.get("answer") in LANDS and d.get("by") != "person" and not accept:
-        return "unreviewed_fix"
-    return "merged_anyway"
+    return "unreviewed_fix" if d and d.get("answer") in LANDS and d.get("by") != "person" and not accept else "merged_anyway"
 
 
 def deferred(t):
-    out = []
-    for f in t.get("follow_ups") or []:
-        if not isinstance(f, dict):
-            continue
-        out.append({"finding": f.get("finding"), "issue": f.get("issue") if f.get("state") in ("filed", "started") else None,
-                    "state": f.get("state")})
     from .review_decide import moved
     m = moved(t)
-    if m:
-        out.append({"finding": "its reviewer's must-fix", "issue": m.get("issue"), "state": "filed"})
-    return out
+    return [{"finding": f.get("finding"), "issue": f.get("issue") if f.get("state") in ("filed", "started") else None,
+             "state": f.get("state")} for f in t.get("follow_ups") or [] if isinstance(f, dict)] + (
+        [{"finding": "its reviewer's must-fix", "issue": m.get("issue"), "state": "filed"}] if m else [])
 
 
 def deferred_words(d):
-    where = f"#{str(d['issue']).lstrip('#')}" if d.get("issue") else "filing pending"
-    if d.get("state") == "started":
-        where += ", started"
+    where = (f"#{str(d['issue']).lstrip('#')}" if d.get("issue") else "filing pending") + \
+        (", started" if d.get("state") == "started" else "")
     return f"{d.get('finding') or 'a finding'} ({where})"
 
 
@@ -2027,9 +2068,7 @@ def merged_by(t, accept=False):
     """Who merges: "person" (their own Accept or Merge, as merge_gate.cmd_accept/cmd_merge told the caller apart:
     merge_by), "agent" (an agent's Merge or Accept where nothing was the person's), else "shepherdr" (on its own)."""
     who = t.get("merge_by")
-    if who in ("person", "agent"):
-        return who
-    return "person" if accept else "shepherdr"
+    return who if who in ("person", "agent") else "person" if accept else "shepherdr"
 
 
 def record(s, t, head, accept=False):
@@ -2040,11 +2079,9 @@ def record(s, t, head, accept=False):
     by = merged_by(t, accept)
     rec = {"head": head, "base": shown(t), "review": review_kind(s, t, head, by == "person"), "deferred": deferred(t),
            "by": by, "at": now()}
-    ban = ban_landed(decision(s, t, head)) if by != "person" else None
-    if ban:
+    if ban := by != "person" and ban_landed(decision(s, t, head)):
         rec["ban_risk"] = ban   # dmalis/shepherdr#730: Ban risk: My Assistant decides, said with what landed
-    wait = red_wait(t)
-    if wait >= 60000:
+    if (wait := red_wait(t)) >= 60000:
         rec["red_wait_ms"] = wait   # dmalis/shepherdr#730 slice 4: the daily note says how long it waited on a red main
     t["landings"] = [r for r in t.get("landings") or [] if isinstance(r, dict) and r.get("head") != head] + [rec]
     s.dirty = True
@@ -2074,17 +2111,16 @@ def _put(rec, pr, run=None):
     run = run or github.gh
     n, repo = str(pr["number"]), pr["repo"]
     ok, body, err = body_now(n, repo, run)
-    if not ok:
-        return f"{RECORD_WAITS} to pull request #{n} ({' '.join(str(err or 'gh failed').split())}); tried again.", False
-    want = text(rec)
-    a, b = body.find(REC_START), body.find(REC_END)
-    new_body = body[:a] + want + body[b + len(REC_END):] if a >= 0 and b > a else appended(body, [want])
-    if new_body == body:
-        return None, False
-    ok, _, err = run("pr", "edit", n, "--repo", repo, "--body", new_body)
-    if not ok:
-        return f"{RECORD_WAITS} to pull request #{n} ({' '.join(str(err or 'gh failed').split())}); tried again.", False
-    return None, True
+    if ok:
+        want = text(rec)
+        a, b = body.find(REC_START), body.find(REC_END)
+        new_body = body[:a] + want + body[b + len(REC_END):] if a >= 0 and b > a else appended(body, [want])
+        if new_body == body:
+            return None, False
+        ok, _, err = run("pr", "edit", n, "--repo", repo, "--body", new_body)
+        if ok:
+            return None, True
+    return f"{RECORD_WAITS} to pull request #{n} ({' '.join(str(err or 'gh failed').split())}); tried again.", False
 
 
 def local_record(s, t, accept=False, exact=False, tip=None):
@@ -2107,8 +2143,7 @@ def local_record(s, t, accept=False, exact=False, tip=None):
     if rec is not None and ok and at:
         rec["base_at"] = at   # SD-576: where its base was, so landed() finds the rebased commit after it
     s.dirty = True
-    why = saved_first(s, t)
-    if why:
+    if why := saved_first(s, t):
         raise Fail(f"{s.name(t)} isn't merged. {why}")
 
 
@@ -2173,8 +2208,7 @@ def rebased(folder, rec, base):
     `done`): the commit on the base since its record that is its handed-in tip, rebased (the same author, author date
     and subject; a rebase keeps them), else that tip itself when the base holds it (nothing to rebase). None when
     neither is found (squashed or reworded on the way): the record then says no landed commit rather than a wrong one."""
-    head = rec.get("head")
-    if not head:
+    if not (head := rec.get("head")):
         return None
     fmt = "%an%x00%ae%x00%at%x00%s"
     ok, want, _ = git(folder, "show", "-s", f"--format={fmt}", head)
