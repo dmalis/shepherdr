@@ -1091,7 +1091,10 @@ def stopped_pass(report):
                         owed_stop(s, t)
                         if t.get("automation") and have and provider_stop.restricted(*have):
                             renewed_stop(s, t)  # dmalis/shepherdr#754: a later line, its words the same
-                progress_clock(s, t, task_status(t, running, running_helpers(s.key(t)))[0])
+                # its reviewer too (feedback 8f54e1fcf7): one on its start screen pauses the clock; looked up only when a
+                # clock is kept
+                if t.get("progress") and s.write:
+                    progress_clock(s, t, task_status(t, running, running_helpers(s.key(t)))[0])
 
 
 def owed_stop(s, t):
