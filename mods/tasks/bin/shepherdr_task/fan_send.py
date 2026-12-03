@@ -97,6 +97,13 @@ def newest(kind, scope, keys, storage=None):
     return None
 
 
+def _never_tried(rec):
+    """Every mark withdrawn, none ever tried: the record was taken back before anyone could have read it."""
+    marks = (rec or {}).get("marks", {}).values()
+    return bool(marks) and all(m["state"] == Mark.WITHDRAWN.value and not (m.get("evidence") or {}).get("tries")
+                               and not (m.get("evidence") or {}).get("trying") for m in marks)
+
+
 def _owes(rec):
     return [to for to, m in (rec or {}).get("marks", {}).items() if m["state"] in OWED]
 
@@ -108,7 +115,13 @@ def send(event, agents, *, id, made=None, storage=None):
     conversation it names (a heads-up's task, required by the contract). Nothing is typed here: the caller types
     each of `owes`."""
     kind = event["kind"]
-    had = outbox.state(id, storage)
+    had, base, n = outbox.state(id, storage), id, 1
+    while had is not None and _never_tried(had):
+        # withdrawn before any try (a newer record of its cause superseded it): the cause back again is told anew,
+        # under the next id of its key (as a carried question's .2), never taken as told (the review's blocker)
+        n += 1
+        id = f"{base}.{n}"
+        had = outbox.state(id, storage)
     if had is not None:
         return {"record": had, "same": id, "supersedes": None, "refused": None, "owes": _owes(had)}
     payload = dict(event.get("payload") or {})

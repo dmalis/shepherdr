@@ -72,6 +72,21 @@ class Record(Base):
         self.assertIsNone(outbox.state("task:SHOP-1", self.store))
 
 
+class AfterItsQuestions(Base):
+    """The review's first blocker: a task from before the switch has open questions naming `task:<task>` already; its
+    conversation recorded after them (ensure) must leave each one open and answerable, as it was when recorded."""
+
+    def test_a_question_recorded_before_its_task_stays_open_and_answerable(self):
+        from shepherdr_task.ask_outbox import question_of
+        outbox.deliver(**question_of("SHOP-1", {"id": "w1", "q": "Keep the old prices?", "at": 1_796_000_000_000}, "sp1"),
+                       storage=self.store)
+        task_conversation.ensure("SHOP-1", dict(T, prompt="Move it."), "sp1", storage=self.store)
+        got = outbox.messages_of(None, only=["question:SHOP-1:w1"], storage=self.store)["conversations"]
+        self.assertEqual(got[0]["state"], "open")
+        done = outbox.settle("question:SHOP-1:w1", "answered", "Keep them", by="assistant:sp1", storage=self.store)
+        self.assertEqual(done["state"], "closed")
+
+
 class WhatNamesIt(Base):
     """With the task's conversation recorded, a direct to it (hold, resume, amend) and a heads-up naming it are the
     contract's to check: the right sender passes, the wrong one is refused."""

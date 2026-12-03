@@ -615,8 +615,9 @@ def _family(db, start):
 
 
 def _rooted(m, known):
-    """m as the book replays it: a parent it names outside the store (a task, which no message records yet) left out,
-    so it is an opener of its own."""
+    """m as the book replays it: a parent it names that wasn't recorded before it (a task whose conversation was
+    recorded only later, layer 10d's task_conversation.ensure, or not at all) left out, so it is an opener of its own,
+    as it was when it was recorded."""
     m = dict(m)
     for k in ("re", "supersedes"):
         if m.get(k) and m[k] not in known:
@@ -630,9 +631,10 @@ def _book(db, start, may_settle=None):
     10c wires it) is asked only of what is taken next."""
     fam = _family(db, start)
     book = contract().conversations()
-    closer = {}
+    closer, before = {}, set()
     for mid, (_rowid, env, _at) in sorted(fam.items(), key=lambda kv: kv[1][0]):
-        ans = book.take(_rooted(env, fam), env["from"])
+        ans = book.take(_rooted(env, before), env["from"])
+        before.add(mid)
         for cid, st in ans.state.items():
             if cid != mid and st not in contract().live and cid not in closer:
                 closer[cid] = mid

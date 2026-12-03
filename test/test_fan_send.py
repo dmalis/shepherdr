@@ -298,14 +298,28 @@ class SettingNews(unittest.TestCase):
         self.assertIsNone(outbox.state("setting:sp1:review:6", self.store))
 
     def test_an_unrelated_save_after_it_was_typed_is_nothing_new(self):
-        self.told()
+        self.save(2, 4)
+        self.assistant()
+        self.aset.session_note("t5")
         labels = self.terminals["t5"]["labels"]
-        before = self.aset.parse(labels["shepherdr.settings"])
-        before["review"] = "000000"   # its label lost
-        labels["shepherdr.settings"] = ",".join(f"{k}:{v}" for k, v in before.items())
+        old = labels["shepherdr.settings"]   # what it showed before the pass
+        self.save(3, 5)
+        self.aset.settings_pass({}, {})
+        labels["shepherdr.settings"] = old   # the pass died after the typed mark, before its label was saved
         self.save(3, 7)
         self.aset.settings_pass({}, {})
         self.assertEqual(len(self.sent), 1)
+
+    def test_a_value_learned_through_its_session_hook_makes_the_return_a_new_change(self):
+        """The review's third blocker: told 3 rounds, the setting moved to 4 and the Assistant read 4 through its
+        session hook (a /clear: no record of it), then back to 3: the Assistant knows 4, so 3 is news again."""
+        self.told()   # 3 rounds, typed at revision 5
+        self.save(4, 6)
+        self.aset.session_note("t5")   # its hook told it 4: its label says so, no record does
+        self.save(3, 7)
+        self.aset.settings_pass({}, {})
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn("at most 3 rounds", self.sent[1][1])
 
     def test_a_value_that_comes_back_is_a_new_change(self):
         self.told()   # 3 rounds, at revision 5
@@ -430,6 +444,25 @@ class HeadsUps(unittest.TestCase):
         (old, _, old_marks), (new, env, new_marks) = self.records()
         self.assertEqual((old_marks, new_marks, env["supersedes"]),
                          ({"worker:SHEP-2": "withdrawn"}, {"worker:SHEP-2": "typed"}, old))
+
+    def test_a_collision_that_comes_back_after_it_was_withdrawn_is_told(self):
+        """The review's second blocker: a collision queued, superseded by a wider one before any try (withdrawn), then
+        back as it was (the worker undid the other file): its old record is withdrawn, never a try, so it is told
+        anew, not taken as told."""
+        self.typing(lambda addr, text, claim: False)
+        self.pass_()
+        self.write(self.b["worktree"], "other.txt", "mine\n")
+        self.commit(self.b["worktree"], "task 2 more")
+        self.move_main("Touches other.txt again (#525)")
+        self.pass_()
+        self.write(self.b["worktree"], "other.txt", "Touches other.txt again (#525)\n")
+        self.commit(self.b["worktree"], "task 2 takes main's other.txt")
+        self.typing(lambda addr, text, claim: claim() and (self.sent.append((addr, text)) or True))
+        self.pass_()
+        self.assertEqual(len(self.sent), 1, "told once, of the collision as it is now")
+        self.assertIn("collide with origin/main: app.txt.", self.sent[0][1])
+        marks = [m for _, _, m in self.records()]
+        self.assertEqual(marks, [{"worker:SHEP-2": "withdrawn"}, {"worker:SHEP-2": "withdrawn"}, {"worker:SHEP-2": "typed"}])
 
     def test_switched_off_records_nothing_and_types_as_before(self):
         self.on.stop()

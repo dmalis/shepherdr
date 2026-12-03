@@ -406,7 +406,7 @@ def _fan_out_sends(d, found):
         return None
     agents = fan_send.agents_of([dict(k, address=addr) for addr, k in found])
 
-    def sends(space, changed, report):
+    def sends(space, changed, report, had=None):
         out, recorded = [], []
         for r in changed:
             if not space or r["key"] == "instructions":   # Shepherdr's own line, no setting of its own: as before
@@ -414,17 +414,19 @@ def _fan_out_sends(d, found):
                 continue
             me = f"assistant:{bare(space)}"
             try:
-                # keyed by this setting's own change (10d part 3): the same value as its newest record is that change,
-                # whatever the file's revision moved for since (another setting's save), so its words never go twice
-                # (by what its line says, its body: a value alone can stay the same while its words change, as Review's
-                # "on" does when its rounds move)
+                # keyed by this setting's own change (10d part 3): its newest record is that change while it says the
+                # same (its line, the body: Review's value stays "on" while its rounds move) and its Assistant's label
+                # still shows what it showed when that record was made (`was`): its telling may have gone, unconfirmed,
+                # so another save never types the same words again. A label that moved since (its session hook told
+                # it another value, no record did) makes this a change of its own (the review's blocker).
                 said = notice([r])
+                knew = (had or {}).get(r["key"])
                 was = fan_send.newest("setting", {"space": bare(space)}, {"key": r["key"]})
                 at = was[1]["payload"]["seq"] if was and was[1].get("body") == said and \
-                    was[1]["payload"].get("value") == r.get("value") else seq
+                    was[1]["payload"].get("value") == r.get("value") and was[1]["payload"].get("was") == knew else seq
                 got = fan_send.send({"kind": "setting", "from": "shepherdr", "scope": {"space": bare(space)},
                                      "concerns": ["assistant"], "body": said, "payload": {
-                                         "key": r["key"], "value": r.get("value"), "seq": at,
+                                         "key": r["key"], "value": r.get("value"), "seq": at, "was": knew,
                                          "changed_by": "developer"}},   # who changed it: Settings' change record, layer 13
                                     agents, id=f"setting:{bare(space)}:{r['key']}:{at}")
             except Exception as e:  # noqa: BLE001: the store never stops the news: the line goes as before
@@ -526,7 +528,7 @@ def settings_pass(report, quiet):
             if changed is None:
                 continue
             if changed and sends:   # layer 10d: each line one record, typed once (behind settlement)
-                changed, recorded = sends(space_of(k), changed, report)
+                changed, recorded = sends(space_of(k), changed, report, had)
             if not changed:  # a line no longer said (or typed already, its record says): just note it
                 run(["hc", "label", addr, f"{LABEL}={digest(rs)}"])
                 continue

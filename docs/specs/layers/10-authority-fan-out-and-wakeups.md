@@ -671,6 +671,33 @@ one record typed once, a dying pass never typing it again, a paste that failed o
 `test_fan_send.SettingNews` (an unrelated save after a claim and after a try, a value that comes back), the guard.
 **Not proven here:** a live two-core run of the heads-up (the two-core proof stays the settings pass's).
 
+### The review's three blockers (fixed after the one round, not reviewed again)
+
+- **A question recorded before its task's conversation stays answerable.** A task from before the switch has open
+  questions naming `task:<task>` already; recording the task later (`ensure`) made the book replay each question
+  before its parent, refused, so it could not be settled. The book now leaves out a parent recorded after the message
+  that names it (`outbox._rooted`, by recorded order), as it did for one not recorded at all: each message replays as
+  it was when recorded (`test_task_conversation.AfterItsQuestions`).
+- **A collision back after it was withdrawn is told anew.** A record under its natural key whose every mark was
+  withdrawn before any try is no longer that record: the cause back again gets the key's next id (`.2`, `.3`, as a
+  carried question), never taken as told (`HeadsUps.test_a_collision_that_comes_back_…`).
+- **A value learned through the session hook makes its return news.** Each setting record keeps what its Assistant's
+  label showed for that line when it was made (the payload's `was`); its newest record is reused only while the label
+  still shows that. A label that moved since (a `/clear` read the setting through the hook, no record did) makes the
+  value now a change of its own (`SettingNews.test_a_value_learned_through_its_session_hook_…`).
+
+### Follow-ups from the review (below the blocker bar, also on #834)
+
+- A store read that fails on the next pass after a claimed heads-up falls back to the old path and types it again:
+  with `settlement` on, leave it queued until Delivery can read its claim.
+- A recorded hold doesn't govern the heads-up's send yet (an idle held worker still gets it): honour the contract's
+  held reach at the send, with the hold's live command (part 4).
+- The contract lets another space's Assistant record a hold or amend on a task (only a resume of another's hold is
+  refused): check the task's own space for all three before wiring their live sends.
+- A start the gate refused and then started in another space keeps the first record's sender and brief, and `typed`
+  marks it whatever the switch says: bind the mark to the brief and space of the launch that went.
+- The worker's address from its terminal's labels (`caller.role_of`), above.
+
 ### Left for 10d, part 4 (also on #834)
 
 - **The hand-up card recorded with the sends,** so `alert --settled` withdraws it through settle: the contract's
