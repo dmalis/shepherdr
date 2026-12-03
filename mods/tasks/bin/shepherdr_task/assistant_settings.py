@@ -402,7 +402,11 @@ def settings_pass(report, quiet):
     if not pass_due(SETTINGS, STATE):
         return
     from .news import news_send, READ
-    d = read_settings()
+    from .effective_settings import read, trusted
+    r = read(SETTINGS)
+    if not trusted(r):
+        return  # #711: a file that can't be trusted is never a set of defaults: nobody is told, nothing recorded
+    d = r.d
     for addr in coordinators():
         k = hc_json("get", addr) or {}
         if k.get("state") != "live" or not is_coordinator(k):
