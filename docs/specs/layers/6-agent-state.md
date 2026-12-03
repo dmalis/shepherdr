@@ -298,6 +298,32 @@ stated wait outrank fresh progress; `turn_end()` can take a Codex commentary mes
 an async question as answered once the tool acknowledges it, and starts a turn at a user item that mixes injected
 context with typed words.
 
+## The Feedback page's open problems (2026-12-03)
+
+The triage (`docs/specs/feedback-triage-2026-12-03.md`, problems 42 to 44) left this layer eleven rows. Each fix below
+is a test through its module's interface, in the order the developer feels them:
+
+| Rows | What the developer saw | Now | Test |
+|---|---|---|---|
+| d171be5298 | A worker whose own permissions blocked a command ended its turn "Needed from you: allow … or run it yourself" (no question mark) while its status line said it waited on its own work: Working for 15 minutes | Last words that name a need of the person's (`agents.NEEDS_PERSON`: "needed from you", "please allow", "run it yourself", "blocked by its permissions") ask as a question does (`needs_the_person()`), so its status line no longer holds it in Working; its card's words are its last ones, never a line that says it waits on its own work | `test_task_agent_state.OwnBackgroundWork.test_its_last_words_need_the_person_whatever_its_status_line_says` |
+| 6782222e63, 09c962e817 | A Codex reviewer on its trust screen: the task was under Needs you at once, but its words were its worker's status line ("Committed, starting review") for minutes, and its Assistant read the reviewer as running | `startup_asked()` names a reviewer's start screen as its own ("Its reviewer asks to trust this folder"), and `output.view()` keeps a start screen's words over any agent's own line; `task.waits` carries them to the page (`core/tasks.js` place()) | `test_task_delivery…test_a_reviewers_trust_screen_is_named_as_its_own_from_the_first_sighting` |
+| 8f54e1fcf7 | `task_status()` was called with the workers alone in two places (the scheduler's progress clock, automations' task facts), so a reviewer held on its start screen counted nowhere there | both pass the task's helpers (`agents.running_helpers()`); `test_repo.TaskStatusSeesItsReviewer` fails on any call of `task_status()` without them | the guard |
+| a3272533e0 | Four `wait-for` rounds on a reviewer past its first turn said only "still working" | its timeout says since when it works and its screen's last step ("is still working since 14:02 (turn 2), its last step “Ran pytest …”"; `reviewer_start.activity()`), in its line, note and JSON (`activity`) | `WaitSaysWhatItsFirstTurnDoes.test_a_later_turn_says_since_when_and_its_last_step` |
+| e648c03419, ef59c9f004 | A real agent's first message lost behind its trust screen; a wait for `idle` that never ended on a worker resting as `done` | docs/develop.md, "A real agent on a throwaway core" | docs |
+| 85f0886a35 (part) | 6c's review: a pane so short its menu's heading scrolled off had its send refused, but no Needs you card | `ScreenWatch` reads a short pane (under 12 rows) again with `MENU_HISTORY` lines of history when its visible rows show no known menu | `core/agent-menu.test.js` "a pane so short its first choice scrolled off …" |
+| 85f0886a35 (part) | 6c's review: an expired stated wait outranked fresh progress in `stall()` | a sign of work after the wait ran out, within the limit, is no stall | `test_turn_end.Stall.test_fresh_progress_after_its_stated_wait_ran_out_is_no_stall` |
+| 8f99698187, e11a3663f9 | 6's and 6b's follow-ups: the guard's direct and single-quoted reads, #925's Auto mode screen, the switch decision, the Hub's recovery snapshot and screen-only prompts, the narrow-pane reset time | already built in 6b and 6c ("Part 6b, as built", "Part 6c, as built") | theirs |
+
+**Left, named on #830** (none loses a message or saved work, or merges unapproved code): a Claude Code reviewer whose
+sandbox can't start on Ubuntu's restricted bubblewrap (e3cd812d49, #605) needs a real probe of Claude's sandbox before
+the Reviewer line or Settings › Agents may claim it, as `sandbox.check()` probes Codex's; and 6c's findings on code
+nothing reads yet: the Hub's word without the screen watch's own CLI and trust reading, a cached screen card's ask told
+as known after a recovery, and `turn_end()`'s Codex commentary as a failed turn's result, an async question read as
+answered once its tool acknowledges it, and a user item that mixes injected context with typed words.
+
+No switch: each change makes a word more cautious (Needs you sooner, a named prompt, more said on a wait); none
+types anything new into an agent beyond the news a Needs you already brings its Assistant.
+
 ## A reviewer before its first turn ends
 
 `wait-for` said only "turn 0, still working" about a Codex reviewer that had been running commands for minutes, so
