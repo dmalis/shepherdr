@@ -205,6 +205,9 @@ export function forgetHeld(wipe = false) {
 /** a page asking about its send by its id (dmalis/shepherdr#59): waiting here, on its way in now (sending), went in,
  *  failed, or unknown (a restart that lost it). Never sends anything itself, so no Enter goes for a stuck one. */
 export function sendState(cid: string) {
+  // a new Assistant's first message, held until it is idle: past its limit, stalled since it was held
+  const f = firstOf(cid);
+  if (f) return { ok: true, state: "waiting", waitsFor: "start", ...(Date.now() - f.at >= FIRST_LIMIT_MS ? { stalledSince: f.at } : {}) };
   const h = held.find((x) => x.cid === cid);
   if (h) return { ok: true, state: "waiting", waitsFor: h.answer ? WAITS_ANSWER : "turn", ...(h.dialog ? { dialogSince: h.dialog } : {}) };
   // dmalis/shepherdr#671: out of the held line, not yet noted as went in: it is going in now
@@ -303,31 +306,89 @@ function startWhenBack() {
 // available", "Hooks need review") its first message was dropped and it sat idle without its instructions (SHEP-263).
 // A turn counts only once its session log is there (core/chat-log.js FIND: a conversation was written).
 // It is kept until a send goes (layer 6c): one refused (its own menu open, the Auto mode screen: only the developer
-// answers it) is tried again at the next look, and a menu still open keeps it 15 minutes past the refusal.
-export function firstWhenIdle(hub: Hub, addr: string, text: string, every = 2000) {
-  let until = Date.now() + 15 * 60_000;
+// answers it) is tried again at the next look.
+// Layer 7 (Codex's audit of the rebuild, 2026-12-03): no time limit drops it (one busy past 15 minutes was dropped
+// before its wait could be extended). It is kept on disk (first-held.json) until it goes, its Assistant ends, or a send
+// fails midway (it may have gone: never twice); a restart takes it up again (restoreFirsts). The page asks about it by
+// its id (sendState): waiting for its start, and past FIRST_LIMIT_MS stalled since it was held (VISION promise 1).
+// Turned down: moving it into the held line (`held`): that line types through core/send.js's checks for a running
+// agent's box, while this one must first tell whether the CLI took a turn of its own.
+/** past this, a first message still held shows as stalled, since when it was held (it still goes once it can) */
+export const FIRST_LIMIT_MS = 15 * 60_000;
+type First = { addr: string; text: string; at: number; cid?: string };
+const firsts: First[] = [];
+const firstTimers = new Map<First, ReturnType<typeof setInterval>>();
+const FIRST_FILE = () => join(process.env.SHEPHERDR_DATA || DATA, "first-held.json");
+function saveFirsts() {
+  save("first-held", "First messages held", FIRST_FILE(), JSON.stringify(firsts), 0o600);
+}
+/** the held first message of this page's send (its id), if any */
+const firstOf = (cid: string) => firsts.find((f) => f.cid === cid);
+/** a first message held for its Assistant, from `at` (a restart's: when it was first held) */
+function holdFirst(hub: Hub, f: First, every: number) {
+  firsts.push(f);
   let busy = false;
+  const done = (went: boolean, why = "") => {
+    clearInterval(timer);
+    firstTimers.delete(f);
+    const i = firsts.indexOf(f);
+    if (i >= 0) { firsts.splice(i, 1); saveFirsts(); }
+    if (f.cid && went) noteWent(f.cid, Date.now());
+    else if (f.cid && why) noteFailed(f.addr, f.cid, why, false);
+  };
   const timer = setInterval(async () => {
-    const t: any = hub.terminals.get(addr);
-    if (!t || t.state !== "live" || Date.now() > until) return clearInterval(timer);
-    if (t.status?.state !== "idle" || busy) return;
+    const t: any = hub.terminals.get(f.addr);
+    // not known here (a restart's first look, its machine away): it waits
+    if (!t || busy) return;
+    if (t.state !== "live") return done(false, "Its Assistant ended before its first message went in.");
+    if (t.status?.state !== "idle") return;
     busy = true;
     try {
       if ((t.turn ?? 0) > 0) {
         const kind = kindOf(t), pid = t.foreground?.pid;
-        const f = kind && pid ? await exec(hub, ["sh", "-c", FIND, "chat", kind, String(pid)], addr.includes("/") ? addr.split("/")[0] : null).catch(() => null) : null;
+        const found = kind && pid ? await exec(hub, ["sh", "-c", FIND, "chat", kind, String(pid)], f.addr.includes("/") ? f.addr.split("/")[0] : null).catch(() => null) : null;
         // (its log couldn't be looked for now: asked again at the next look)
-        if (kind && pid && !f) return;
-        const path = String(f?.stdout ?? "").trim().split("\n").pop() ?? "";
-        if (path && path !== "pending") return clearInterval(timer);
+        if (kind && pid && !found) return;
+        const path = String(found?.stdout ?? "").trim().split("\n").pop() ?? "";
+        // it took a turn (hc got it in after all, or the person typed): nothing is sent; the chat shows it if it went
+        if (path && path !== "pending") return done(false);
       }
       // only a refusal that typed nothing is tried again (a call that failed midway may have gone: never twice)
-      const r = await hub.send(addr, text), kind = r.code === 0 ? null : refusal(r).kind;
-      if (!["blocked", "no_agent", "unavailable"].includes(kind as string)) clearInterval(timer);
-      else if (kind === "blocked") until = Math.max(until, Date.now() + 15 * 60_000);
+      const r = await hub.send(f.addr, f.text), kind = r.code === 0 ? null : refusal(r).kind;
+      if (r.code === 0) done(true);
+      else if (!["blocked", "no_agent", "unavailable"].includes(kind as string)) done(false, refusal(r).message);
     } finally { busy = false; }
   }, every);
+  firstTimers.set(f, timer);
   return timer;
+}
+/** An Assistant's first message, held until it is idle past its own screens; cid: the page's id for the send */
+export function firstWhenIdle(hub: Hub, addr: string, text: string, every = 2000, cid?: string) {
+  const timer = holdFirst(hub, { addr, text, at: Date.now(), ...(cid ? { cid } : {}) }, every);
+  saveFirsts();
+  return timer;
+}
+let firstsRestored = false;
+/** the first messages a stopped service held, taken up again (its start, and the first action after it) */
+export function restoreFirsts(hub: Hub, every = 2000) {
+  if (firstsRestored) return;
+  firstsRestored = true;
+  try {
+    if (!existsSync(FIRST_FILE())) return;
+    for (const f of JSON.parse(readFileSync(FIRST_FILE(), "utf8")) as First[]) {
+      if (!f || typeof f.addr !== "string" || typeof f.text !== "string" || typeof f.at !== "number") continue;
+      if (firsts.some((x) => x.addr === f.addr && x.at === f.at)) continue;
+      holdFirst(hub, { addr: f.addr, text: f.text, at: f.at, ...(typeof f.cid === "string" ? { cid: f.cid } : {}) }, every);
+    }
+  } catch {}
+}
+/** tests: a service restart (what is held is read from disk again); wipe: and nothing on disk either */
+export function forgetFirsts(wipe = false) {
+  for (const t of firstTimers.values()) clearInterval(t);
+  firstTimers.clear();
+  firsts.length = 0;
+  firstsRestored = false;
+  if (wipe) saveFirsts();
 }
 
 async function run(cmd: string[]) {
@@ -399,7 +460,8 @@ function taskOf(b: any) {
 }
 
 /** A space's Assistant chat with no Assistant yet: the first message starts it (the assistant template) with the
- *  message as its task, labelled for its space. -> { ok, started, at, addr }, or { waiting } for an offline machine. */
+ *  message as its task, labelled for its space. -> { ok, started, at, addr } (waiting for its start too, when hc
+ *  couldn't hand it its first message yet: firstWhenIdle), or { waiting } for an offline machine. */
 async function startFresh(hub: Hub, b: any, compat: Compat): Promise<any> {
   // a space's Assistant chat with no Assistant yet: the first message starts it (the assistant template) with the
   // message as its task, labelled for its space
@@ -431,14 +493,17 @@ async function startFresh(hub: Hub, b: any, compat: Compat): Promise<any> {
   // what the person asked, for its chat to show apart from the template (data/chat-first)
   const first = join(appHome(), "data", "chat-first");
   const addr = sp.machine && !String(out.address).includes("/") ? `${sp.machine}/${out.address}` : String(out.address);
-  if (out.first_message?.sent === false && tpl.words) firstWhenIdle(hub, addr, `${tpl.words}\n\n${task}`);
+  // not sent yet (a screen of its own came first): held until it is idle, and the page told it waits for its start
+  const cid = typeof b.cid === "string" ? b.cid.slice(0, 80) : undefined;
+  const holding = out.first_message?.sent === false && !!tpl.words;
+  if (holding) firstWhenIdle(hub, addr, `${tpl.words}\n\n${task}`, 2000, cid);
   try { mkdirSync(first, { recursive: true }); writeFileSync(writable(join(first, `${String(addr).replace(/[^\w.-]/g, "_")}.txt`)), text); } catch {}
   // it started on the choice made in its chat (assistantPick): that choice is spent, the next start is Settings' again
   if (compat.shared && choiceOf(compat.shared.value(CHOICE_KEY), sp.id)) void compat.shared.set(CHOICE_KEY, withChoice(compat.shared.value(CHOICE_KEY), sp.id, null)).catch(() => null);
   // the page's own id for it (SHEP-263): the chat gives its message back with that id, so the page's pending copy
   // goes once the log has it (it stayed under the reply, said twice, until it gave up on it two minutes later)
-  if (typeof b.cid === "string") compat.noteSend?.(addr, { cid: b.cid.slice(0, 80), text, files, at });
-  return { ok: true, started: true, at, addr };
+  if (cid) compat.noteSend?.(addr, { cid, text, files, at });
+  return { ok: true, started: true, at, addr, ...(holding && cid ? { waiting: true, waitsFor: "start" } : {}) };
 }
 
 // A space's Assistant that ended, started again for its next message (SHEP-297): one start per space at a time, so
@@ -524,8 +589,9 @@ async function sendToEnded(hub: Hub, b: any, compat: Compat, old: string): Promi
 }
 
 export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
-  // what waited for an answer before a restart goes on waiting (dmalis/shepherdr#59)
+  // what waited for an answer before a restart goes on waiting (dmalis/shepherdr#59), and a first message held
   restoreHeld(hub, compat);
+  restoreFirsts(hub);
   if (b?.type === "send-state" && typeof b.cid === "string") return sendState(b.cid.slice(0, 80));
   // 2.1's screen names a chat by its key (compat.ts): its terminal here.
   const chat = (key: unknown) => {
@@ -759,7 +825,11 @@ export async function act(hub: Hub, b: any, compat: Compat): Promise<unknown> {
   }
   if (b?.type === "restart-all" && typeof b.alert === "string") return restartAll(hub, b.alert, compat);
   if ((b?.type === "held-now" || b?.type === "held-drop") && typeof b.cid === "string") {
-    // a queued message (Send now and ×): sent at once, or taken back unsent
+    // a queued message (Send now and ×): sent at once, or taken back unsent. A first message held for its Assistant
+    // can only be taken back: it goes once its Assistant is idle
+    const f = firstOf(b.cid);
+    if (f && b.type === "held-drop") { clearInterval(firstTimers.get(f)); firstTimers.delete(f); firsts.splice(firsts.indexOf(f), 1); saveFirsts(); return { ok: true }; }
+    if (f) throw new Error("It goes once its Assistant is ready.");
     const m = held.find((x) => x.cid === b.cid);
     if (!m) throw new Error("That message has gone in already.");
     if (b.type === "held-drop") { held.splice(held.indexOf(m), 1); saveHeld(); }

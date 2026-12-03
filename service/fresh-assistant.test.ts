@@ -8,14 +8,14 @@
 // not "Can't find this conversation".
 // A hub whose machine.exec runs here with HOME a throwaway: its Codex stand-in names the models, its templates folder
 // holds the Assistant's, and PATH has stand-in CLIs. hc is a script that records what it was asked to run.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, utimesSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Agents } from "./agents.ts";
 import { Compat } from "./compat.ts";
 import { Live, FRESH_AFTER_MS } from "./live.ts";
-import { act, firstWhenIdle } from "./actions.ts";
+import { act, firstWhenIdle, forgetFirsts, restoreFirsts, sendState } from "./actions.ts";
 import { ChatReader } from "../core/chat-reader.js";
 import * as AG from "../core/agents.js";
 const { CHOICE_KEY, choiceOf } = AG as any;
@@ -254,6 +254,56 @@ test("a first message refused while its own menu is open is kept, and goes once 
   await Bun.sleep(80);
   expect(sent).toEqual(["the template\n\nhello"]);
   clearInterval(timer);
+});
+
+// Codex's audit of the rebuild (2026-12-03): a first message whose Assistant was still busy 15 minutes after it started
+// was dropped (its wait ended before it could go). It is held until it goes, shown stalled with since when past its
+// limit, and kept on disk across a restart.
+test("a first message to an Assistant still busy after 15 minutes is delivered once when it's idle", async () => {
+  const sent: string[] = [];
+  const t: any = { address: "t1", state: "live", status: { state: "working", app: "claude-code" }, turn: 0, foreground: { name: "claude", pid: 9 } };
+  const hub: any = { terminals: new Map([["t1", t]]), send: async (_a: string, text: string) => (sent.push(text), { code: 0, stdout: "", stderr: "" }) };
+  const start = Date.now();
+  try {
+    firstWhenIdle(hub, "t1", "the template\n\nhello", 10, "first-busy");
+    await Bun.sleep(40);
+    expect(sendState("first-busy")).toEqual({ ok: true, state: "waiting", waitsFor: "start" });
+    // 16 minutes on, still working: still held, and shown stalled since it was held
+    setSystemTime(new Date(start + 16 * 60_000));
+    await Bun.sleep(40);
+    expect(sent).toEqual([]);
+    expect(sendState("first-busy")).toMatchObject({ state: "waiting", waitsFor: "start", stalledSince: expect.any(Number) });
+    expect((sendState("first-busy") as any).stalledSince).toBeLessThanOrEqual(start + 1000);
+    // idle at last: it goes, once
+    t.status = { state: "idle", app: "claude-code" };
+    await Bun.sleep(80);
+    expect(sent).toEqual(["the template\n\nhello"]);
+    expect(sendState("first-busy")).toMatchObject({ state: "went" });
+  } finally { setSystemTime(); forgetFirsts(true); }
+});
+
+test("a held first message is kept on disk: after a restart it still goes once its Assistant is idle", async () => {
+  const sent: string[] = [];
+  const t: any = { address: "t1", state: "live", status: { state: "working", app: "claude-code" }, turn: 0, foreground: { name: "claude", pid: 9 } };
+  const hub: any = { terminals: new Map([["t1", t]]), send: async (_a: string, text: string) => (sent.push(text), { code: 0, stdout: "", stderr: "" }) };
+  try {
+    firstWhenIdle(hub, "t1", "the template\n\nhello", 10, "first-kept");
+    await Bun.sleep(30);
+    // the service stops: nothing in memory; a new one starts before its terminals are known
+    forgetFirsts();
+    const fresh: any = { terminals: new Map(), send: hub.send };
+    restoreFirsts(fresh, 10);
+    expect(sendState("first-kept")).toMatchObject({ state: "waiting", waitsFor: "start" });
+    await Bun.sleep(40);
+    fresh.terminals.set("t1", { ...t, status: { state: "idle", app: "claude-code" } });
+    await Bun.sleep(80);
+    expect(sent).toEqual(["the template\n\nhello"]);
+    // gone from disk: a second restart sends nothing
+    forgetFirsts();
+    restoreFirsts(fresh, 10);
+    await Bun.sleep(60);
+    expect(sent).toHaveLength(1);
+  } finally { forgetFirsts(true); }
 });
 
 test("dmalis/shepherdr#94: Post it that starts the Assistant carries its hidden feedback line; the chat keeps the words alone", async () => {

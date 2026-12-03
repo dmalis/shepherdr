@@ -237,6 +237,13 @@ reader (rebuild.md): typing into an agent stays today's path until layer 9's sen
   row. An alert still owed after a restart is made again once: its push goes once more, and the
   bell, which has its row already (`Inbox.record`'s `owed`), adds no second. A push under way isn't sent again by the
   next tick (`main.ts`'s `alertsSending`).
+- **A new Assistant's first message is never dropped** (Codex's audit, 2026-12-03): `firstWhenIdle` (service/actions.ts)
+  ended its wait after 15 minutes while the Assistant was still busy. It is now kept on disk (`first-held.json`)
+  until it goes, its Assistant ends, or a send fails midway (it may have gone: never twice); a restart takes it up
+  again (`restoreFirsts`). The page holds it over the box ("Sends once its Assistant is ready.", no Send now) and asks
+  about it by its id (`send-state`, `waitsFor: "start"`); past `FIRST_LIMIT_MS` it reads "Not delivered yet: its
+  Assistant isn't ready · since 14:02". Turned down: putting it in the held line, which types through core/send.js's
+  checks for a running agent's box. A row in the stall view for it is a follow-up.
 - **The rows within the read budget:** the task-list read sends the rows file within its own budget (`NEEDS_BUDGET`,
   1 MiB), counted in the read's whole cap; past it, the longest bodies are cut in the read (`cut`), never in the file.
 - **An open alert stays in the bell:** the bell's 7 days and 200 rows bound only rows that are no longer open. Every

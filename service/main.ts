@@ -41,7 +41,7 @@ import { buildSnapshot, stagesOf } from "./snapshot.ts";
 import { catalogOf, configOf, enrich, offPlugins, pluginOn, plansOf, reposOf, scheduleAgentArgs, scheduleOf, setConfig, spaceRepo } from "./next.ts";
 import { ensureShell, type ShellAt } from "./shells.ts";
 import { Chats, withForeground } from "./chats.ts";
-import { act, findMachines, hc as hcRun, sendState } from "./actions.ts";
+import { act, findMachines, hc as hcRun, restoreFirsts, sendState } from "./actions.ts";
 import * as handUpAnswer from "./hand-up-answer.ts";
 import { feedback } from "./feedback.ts";
 import { answerBatch, answerCard, followLevel, TriageView, triageRun, triageWhy } from "./triage.ts";
@@ -163,6 +163,8 @@ noteVersion(VERSION);
 await Promise.race([host.start(), Bun.sleep(10_000)]);
 const store = new Store(hub, host);
 new Sync(hub, host).start();
+// layer 7: a new Assistant's first message held before a restart goes once it is idle (service/actions.ts firstWhenIdle)
+restoreFirsts(hub);
 // #539: this machine's settings file kept safe from an older Shepherdr on a linked machine (its fence, and what an
 // unchecked write took out put back); the warnings line names each machine to update
 const keeper = new Keeper(settingsFile, join(DATA, "settings-last.json"), () => oldPeers(host).map((p) => p.name));

@@ -4,7 +4,7 @@
 // the card reached the page waits the same way. Only its terminal can answer (a CLI's own menu, a prompt no card shows):
 // the line says its terminal instead.
 import type { Chat, Question } from '@shared/types.ts'
-import { AFTER, AFTER_TERMINAL, dialogWords } from '@core/asking.js'
+import { AFTER, AFTER_TERMINAL, START, dialogWords, stalledWords } from '@core/asking.js'
 import type { Outgoing } from '@client/outbox.ts'
 import { timeWords } from '@client/states.ts'
 import { terminalQuestion } from '@shared/alerts.ts'
@@ -30,6 +30,10 @@ export const afterOf = (chat?: Chat) => (!openCard(chat) && (openCard(chat, fals
 /** a held row's line while it waits for an answer: on its agent's own dialog (not delivered, since when: the server's
  *  screen read before it was typed, core/send.js sendTyped), else where its question is answered */
 export const heldLine = (o: Pick<Outgoing, 'dialogSince'>, chat?: Chat) => (o.dialogSince ? dialogWords(timeWords(o.dialogSince)) : afterOf(chat))
+
+/** a new Assistant's first message held until it is ready (service/actions.ts firstWhenIdle): past its limit, not
+ *  delivered yet, since when it was held */
+export const startLine = (o: Pick<Outgoing, 'stalledSince'>) => (o.stalledSince ? stalledWords(timeWords(o.stalledSince)) : START)
 
 /** The box's line while its agent asks: what Send does now, or null (no card waits, or nothing is typed). */
 export function boxLine(chat: Chat | undefined, filled: boolean): string | null {

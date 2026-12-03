@@ -33,6 +33,9 @@ export interface Outgoing {
   /** the agent's own dialog was open when it was to go (the server's clock): not delivered since then, and it goes once
    *  the person closes it in its terminal (core/send.js sendTyped) */
   dialogSince?: number
+  /** a new Assistant's first message held past its limit (waitsFor start, the server's clock): not delivered yet, since
+   *  it was held (service/actions.ts firstWhenIdle) */
+  stalledSince?: number
   /** the chat shows it waiting for the agent (and this one stays hidden behind it) */
   queued?: boolean
   /** when it went in after waiting, by this screen's clock */
@@ -139,7 +142,7 @@ const SLACK = 5000
 const sameFile = (a: string | undefined, b: string) => a === b || (!!a && a.split('/').pop() === b.split('/').pop())
 
 /** not yet confirmed: what it says and why; it stays until you remove it (dmalis/shepherdr#598) */
-export const unsure = (o: Outgoing, why: string): Outgoing => ({ ...o, state: 'unsure', error: why, waiting: undefined, waitsFor: undefined, dialogSince: undefined, queued: undefined, offline: undefined, pastAt: undefined, askAgain: undefined })
+export const unsure = (o: Outgoing, why: string): Outgoing => ({ ...o, state: 'unsure', error: why, waiting: undefined, waitsFor: undefined, dialogSince: undefined, stalledSince: undefined, queued: undefined, offline: undefined, pastAt: undefined, askAgain: undefined })
 
 /** what this chat now shows of the pending ones Shepherdr said it sent. One that came back from the agent's log goes:
  *  by its id, or (from a machine on an older Shepherdr, or after its restart) by the very same message of yours: its
@@ -278,8 +281,9 @@ export function expire(out: Outgoing[], now: number, working: (chat: string) => 
       return { ...o, busyAt: now }
     }
     if (o.state === 'sent' && !o.waiting && now - Math.max(o.wentAt ?? o.at, o.busyAt ?? 0) > KEEP_SENT) return fail("It didn't show up in the chat.")
-    // (one waiting for its agent's answer waits as long as the question does: the page asks the server about it)
-    if (o.state === 'sent' && o.waiting && !o.queued && o.waitsFor !== 'answer' && now - o.at > KEEP_WAITING) return fail('Still waiting after 30 minutes.')
+    // (one waiting for its agent's answer waits as long as the question does, and a first message as long as its
+    // Assistant isn't ready: the page asks the server about each)
+    if (o.state === 'sent' && o.waiting && !o.queued && o.waitsFor !== 'answer' && o.waitsFor !== 'start' && now - o.at > KEEP_WAITING) return fail('Still waiting after 30 minutes.')
     return o
   })
   return changed ? next : out

@@ -4,9 +4,10 @@
 import type { Chat, Question } from '@shared/types.ts'
 import type { Outgoing } from '@client/outbox.ts'
 
-/** one held for its turn, or for the answer to its agent's question (dmalis/shepherdr#59), not one that failed or is
+/** one held for its turn, for the answer to its agent's question (dmalis/shepherdr#59), or a new Assistant's first
+ *  message for it to be ready (layer 7), not one that failed or is
  *  not yet confirmed (dmalis/shepherdr#598: it shows in the chat with its line) */
-export const isHeld = (o: Outgoing) => o.state !== 'failed' && o.state !== 'unsure' && (!!o.hold || o.waitsFor === 'turn' || o.waitsFor === 'answer')
+export const isHeld = (o: Outgoing) => o.state !== 'failed' && o.state !== 'unsure' && (!!o.hold || o.waitsFor === 'turn' || o.waitsFor === 'answer' || o.waitsFor === 'start')
 
 /** this chat's held ones, oldest first, until the chat has them (they went in) */
 export function heldOf(outbox: Outgoing[], key: string, chat?: Chat): Outgoing[] {

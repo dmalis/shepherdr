@@ -749,7 +749,7 @@
   "act: switch (b?.type) case \"accept\"": 1,
   "act: switch (b?.type) case \"close\"": 1,
   "act: switch (b?.type) case \"follow-up\"": 1,
-  "firstWhenIdle: path !== \"pending\"": 1
+  "holdFirst: path !== \"pending\"": 1
  },
  "service/agent-update.ts": {
   "Updates.update: state === \"working\"": 1
@@ -1540,7 +1540,6 @@
   "deliver.notDelivered: x.dispatch === 'none'": 1,
   "deliver: first.dispatch !== 'none'": 1,
   "deliver: now.dispatch === 'none'": 2,
-  "recheckWaiting.mine: x.waitsFor === 'answer'": 1,
   "recheckWaiting: o.waitsFor === 'answer'": 1,
   "recheckWaiting: s?.state === 'failed'": 1,
   "recheckWaiting: s?.state === 'unknown'": 1,
