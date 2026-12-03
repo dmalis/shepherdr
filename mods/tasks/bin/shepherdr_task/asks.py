@@ -317,6 +317,9 @@ def cmd_answer(args):
     # layer 9b: settle computes beside this path (safe-delivery on), every difference logged; the cutover is layer 10's
     from .settle_shadow import answered as shadow
     shadow(ref, args.wait, how, None if settled else text, by)
+    # layer 9d: answered by the ask's id, its question reached its Assistant (evidence 3, cited: outbox.confirm)
+    from .ask_outbox import cited
+    cited(ref, args.wait)
     if not line:
         if worker:  # dmalis/shepherdr#580: what waited for this wait (review-more's notice) goes now
             from .news import held_pass

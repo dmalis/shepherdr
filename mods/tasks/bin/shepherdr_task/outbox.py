@@ -55,6 +55,11 @@ MIGRATIONS = (
          seq integer primary key autoincrement, kind text not null, subject text not null, revision integer not null,
          at integer not null);
        create index changes_at on changes(at)""",
+    # layer 9d: what a message made happen, one row per operation of a command run with --re (communication.md G3)
+    """create table operations (
+         op text primary key, message text not null, caller text not null, command text not null, n integer not null,
+         target text not null, label text not null, pass integer not null, result text, at integer not null);
+       create index operations_message on operations(message)""",
 )
 
 FINAL = (Mark.TAKEN, Mark.WITHDRAWN)
@@ -371,26 +376,41 @@ def state(id, storage=None):
 def mark(id, recipient, to_state, cause=None, evidence=None, storage=None):
     """Moves one recipient's mark -> the record as saved. Forward only (MOVES): a move back, out of a final state, of a
     message or recipient it doesn't know, or a held mark without its cause, is refused. The same state again changes
-    nothing, and a held mark keeps its since when it is held again for the same cause."""
+    nothing, and a held mark keeps its since when it is held again for the same cause. Never to typed or taken (layer
+    9d): a try is recorded by typed(), and taken only by confirm() on evidence.judge's verdict."""
     to_state = Mark(to_state)
+    if to_state in (Mark.TYPED, Mark.TAKEN):
+        raise Refused(Refusal.INVALID, f"A mark moves to {to_state.value} only through "
+                      f"{'typed(), which keeps each try' if to_state == Mark.TYPED else 'confirm(), on evidence'}. "
+                      "Nothing was changed.")
     cause = HeldCause(cause).value if cause else None
     if (to_state == Mark.HELD) != bool(cause):
         raise Refused(Refusal.INVALID, "A held mark says why (its cause), and only a held one does. Nothing was changed.")
+    return _move(id, recipient, lambda was, was_cause, ev: (to_state, cause, evidence or None), storage)
 
+
+def _move(id, recipient, step, storage):
+    """One mark moved in one transaction: step(state, cause, evidence) as recorded -> (state, cause, evidence) to
+    write, or None to leave it. Its since moves only with its state or cause. -> the record as saved."""
     def write(db):
-        row = db.execute("select state, since, cause from marks where message = ? and recipient = ?",
+        row = db.execute("select state, since, cause, evidence from marks where message = ? and recipient = ?",
                          (id, recipient)).fetchone()
         if row is None:
             raise Refused(Refusal.WRONG_TARGET, f"No message {id} to {recipient} is recorded here. Nothing was changed.")
-        was = Mark(row[0])
-        if was == to_state and (row[2] or None) == cause:
+        was, was_cause, ev = Mark(row[0]), row[2] or None, json.loads(row[3]) if row[3] else None
+        got = step(was, was_cause, ev or {})
+        if got is None:
+            return _record(db, id), False
+        to_state, cause, evidence = got
+        if (was, was_cause) == (to_state, cause) and (evidence is None or evidence == ev):
             return _record(db, id), False
         if was != to_state and to_state not in MOVES[was]:
             raise Refused(Refusal.CLOSED, f"{id} to {recipient} is {was.value} already: it never goes back to "
                           f"{to_state.value}. Nothing was changed.")
         at = now()
         db.execute("update marks set state = ?, since = ?, cause = ?, evidence = ? where message = ? and recipient = ?",
-                   (to_state.value, at, cause, json.dumps(evidence, sort_keys=True) if evidence else None, id, recipient))
+                   (to_state.value, row[1] if (was, was_cause) == (to_state, cause) else at, cause,
+                    json.dumps(evidence, sort_keys=True) if evidence else None, id, recipient))
         db.execute("update messages set revision = revision + 1 where id = ?", (id,))
         rev = db.execute("select revision from messages where id = ?", (id,)).fetchone()[0]
         _log(db, "mark", id, rev, at)
@@ -399,6 +419,141 @@ def mark(id, recipient, to_state, cause=None, evidence=None, storage=None):
     if moved:
         _wake()
     return rec
+
+
+# ---- the marks through evidence (layer 9d; communication.md "The marks", G3) -----------------------------------------
+def seen_of(mark_state):
+    """What a sender sees of a mark: delivered, not-delivered, not-yet-confirmed or withdrawn (the contract's seen)."""
+    return contract().seen(mark_state).value
+
+
+def typed(id, recipient, *, log=None, started=False, to=None, storage=None):
+    """One try went into the recipient's terminal -> the record. The mark turns typed (Not yet confirmed: a try is no
+    delivery) and keeps this try beside the earlier unresolved ones, each with the log it was typed under ({session,
+    file, size}, or None), when, and whether herdr-core's answer to this very try said it started a turn. to: the
+    terminal it went to. A final mark is left as it is."""
+    def step(was, cause, ev):
+        if was in FINAL:
+            return None
+        kept = {k: v for k, v in ev.items() if k != "why"}
+        try_ = {"log": log, "started": bool(started), "at": now()}
+        return Mark.TYPED, None, {**kept, "tries": [*(ev.get("tries") or []), try_],
+                                  **({"to": to} if to else {})}
+    return _move(id, recipient, step, storage)
+
+
+def confirm(id, recipient, seen, storage=None):
+    """Delivery's one check of one recipient's mark against evidence -> (the record, evidence.judge's verdict). seen is
+    what was read at the check, judge's `now`: {"log": the log read now, or None; "rested"; "cited"}. Taken only on the
+    verdict's evidence (turn-started, in-log, cited), kept with it; else the mark stays as it is, with the verdict's
+    cause (`why`) on it. The verdict's `retype` is the only leave to type it again on its own. Taken already: the same
+    again, nothing written."""
+    from .evidence import judge
+    rec = state(id, storage)
+    if rec is None or recipient not in rec["marks"]:
+        raise Refused(Refusal.WRONG_TARGET, f"No message {id} to {recipient} is recorded here. Nothing was changed.")
+    bare, out = rec["envelope"]["kind"] == Kind.CHAT.value, {}   # the developer's chat is typed bare, with no id
+
+    def step(was, cause, ev):
+        if was in FINAL:
+            out["v"] = {"taken": was == Mark.TAKEN, "by": ev.get("by"), "retype": False, "why": None}
+            return None
+        v = out["v"] = judge({"bare": bare, "tries": ev.get("tries") or []}, seen)
+        kept = {k: x for k, x in ev.items() if k != "why"}
+        if v["taken"]:
+            return Mark.TAKEN, None, {**kept, "by": str(v["by"])}
+        return was, cause, {**kept, **({"why": str(v["why"])} if v["why"] else {})}
+    rec = _move(id, recipient, step, storage)
+    v = out["v"]
+    return rec, {**v, "by": str(v["by"]) if v["by"] else None, "why": str(v["why"]) if v["why"] else None}
+
+
+# ---- what a message made happen, applied once (layer 9d; communication.md G3, edge case 7) --------------------------
+def _target(target):
+    """A command's natural key, normalised: case and spacing (an add's title "Fix  Login" is "fix login")."""
+    return " ".join(str(target).split()).casefold()
+
+
+def _pass(db, re, caller):
+    """The pass a command with --re belongs to: the number of tries of that message typed to its caller (1 when the
+    store doesn't record the message, or none was typed yet: then rule 2 never applies)."""
+    row = db.execute("select evidence from marks where message = ? and recipient = ?", (re, caller)).fetchone()
+    tries = (json.loads(row[0]) or {}).get("tries") if row and row[0] else None
+    return max(1, len(tries or []))
+
+
+def _did(rows):
+    return "; ".join(f"{c} #{n} {label}" + (f" ({', '.join(str(v) for v in json.loads(r).values())})" if r else
+                                            " (its result wasn't recorded)") for _, c, n, label, r in rows)
+
+
+def operation(re, command, target, *, caller, new=False, storage=None):
+    """One operation of a command run with --re <message id> (add, start, close, merge, accept, ask, answer), found or
+    begun -> {"op": "<message id>:<command>:<n>", "n", "again": True with the first "result" when this message did it
+    already, False when it is new and the caller applies it, then records its result with applied()}. What a message
+    did is the message's, whoever runs it again; caller: the address of whom runs it, whose tries of the message make
+    its pass. new: --op new, a deliberate another.
+
+    In this order (communication.md G3, "How a command finds its operation"):
+    1. The same command and target (normalised) from any pass: that operation, never applied again. One begun whose
+       result was never recorded (a crash between its effect and its record) may have been applied: refused.
+    2. A target new to this message, while an earlier pass already made this pass's k-th with another: the agent may
+       be redoing it in other words: refused, with the list of what the message already did.
+    3. Else a new operation with the next number. --op new skips 1 and 2."""
+    if not re or not str(command):
+        raise Refused(Refusal.INVALID, "An operation names its message (--re) and its command. Nothing was changed.")
+    key = _target(target)
+
+    def write(db):
+        rows = db.execute("select op, command, n, label, result, target, pass from operations where message = ? "
+                          "order by at, n", (re,)).fetchall()
+        mine = [r for r in rows if r[1] == command]
+        now_pass = _pass(db, re, caller)
+        said = lambda: _did([(r[0], r[1], r[2], r[3], r[4]) for r in rows])
+        if not new:
+            same = next((r for r in mine if r[5] == key), None)
+            if same and same[4] is None:
+                raise Refused(Refusal.SAME_ID_OTHER_PRINT, f"Not done: {command} #{same[2]} for {re} began and its result "
+                              f"wasn't recorded, so it may have been applied. Check it first; run it again with --op new "
+                              f"only if you truly want another. This message did: {said()}. Nothing was changed.")
+            if same:
+                return {"op": same[0], "n": same[2], "again": True, "result": json.loads(same[4])}
+            k = 1 + sum(1 for r in mine if r[6] == now_pass)
+            earlier = [r for r in mine if r[6] < now_pass]
+            by_pass = {}
+            for r in earlier:
+                by_pass.setdefault(r[6], []).append(r)
+            if any(len(made) >= k for made in by_pass.values()):
+                raise Refused(Refusal.SAME_ID_OTHER_PRINT, f"Not done: {re} was typed to you again, and an earlier pass "
+                              f"already made a {command} #{k} with another target. This message did: {said()}. If you "
+                              f"truly want another, run it again with --op new. Nothing was changed.")
+        n = 1 + max((r[2] for r in mine), default=0)
+        op = f"{re}:{command}:{n}"
+        db.execute("insert into operations (op, message, caller, command, n, target, label, pass, result, at) values "
+                   "(?, ?, ?, ?, ?, ?, ?, ?, null, ?)", (op, re, caller, command, n, key, " ".join(str(target).split()),
+                                                          now_pass, now()))
+        return {"op": op, "n": n, "again": False, "result": None}
+    return (storage or DbFile()).transaction(write)
+
+
+def applied(op, result, storage=None):
+    """The operation's effect is applied: its result recorded (a dict), returned to whoever runs it again."""
+    def write(db):
+        if db.execute("select 1 from operations where op = ?", (op,)).fetchone() is None:
+            raise Refused(Refusal.WRONG_TARGET, f"No operation {op} is recorded here. Nothing was changed.")
+        db.execute("update operations set result = ? where op = ?", (json.dumps(result, sort_keys=True), op))
+    (storage or DbFile()).transaction(write)
+
+
+def operations_of(re, storage=None):
+    """What a message made happen, in order: [{"op", "caller", "command", "n", "target", "result"}] (result None: begun,
+    not recorded)."""
+    with (storage or DbFile()).reading() as db:
+        if db is None or db.execute("pragma user_version").fetchone()[0] < 2:
+            return []
+        return [{"op": o, "caller": c, "command": m, "n": n, "target": label, "result": json.loads(r) if r else None}
+                for o, c, m, n, label, r in db.execute(
+                    "select op, caller, command, n, label, result from operations where message = ? order by at, n", (re,))]
 
 
 # ---- settlement (layer 9b) ------------------------------------------------------------------------------------------

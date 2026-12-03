@@ -196,19 +196,27 @@ def look(ask_id):
     from .ask_outbox import stored as stored_
     stored = stored_(ref, ask_id) if ref else None
     if stored and not out:
-        return {**now, **stored}
+        return {**now, **stored, **(_typed(ref, ask_id) if stored["state"] == "answered" else {})}
     if stored and stored["state"] != {"answered": "answered", "settled": "settled"}.get(out.get("how"), "closed"):
         from .settle_shadow import differs
         differs("wait-for", f"question:{ref}:{ask_id}", out.get("how"), stored["state"])
     if out.get("how") == "answered":
         at_ = out.get("at")
         return {**now, "state": "answered", "answer": answer_of(t, ask_id),
-                **({"answered_at": at_} if isinstance(at_, (int, float)) else {})}
+                **({"answered_at": at_} if isinstance(at_, (int, float)) else {}), **_typed(ref, ask_id)}
     if out.get("how") == "settled":
         return {**now, "state": "settled"}
     if out:
         return {**now, "state": "closed", "how": out.get("how")}
     return {**now, "state": "delivered" if at else "queued"}
+
+
+def _typed(ref, ask_id):
+    """Layer 9d, U2's delivery mark (#861): {"answer_typed_at": when the answer first went into its worker's terminal,
+    by its mark}, or {} when no mark says so."""
+    from .ask_outbox import answer_typed_at
+    at = answer_typed_at(ref, ask_id) if ref else None
+    return {"answer_typed_at": at} if at else {}
 
 
 def say(text):
@@ -247,6 +255,9 @@ def wait(ask_id, timeout, mine=None, clock=None, sleep=None):
             say(f"wait-for: your question (wait {ask_id}) is {held_words(got) or SAYS[got['state']]}.")
         last = shown
         if got["state"] in ("answered", "settled"):
+            if ref and got["state"] == "answered":
+                from .ask_outbox import answer_reached   # layer 9d: its asker has the answer (evidence 3, cited)
+                answer_reached(ref, ask_id)
             return {**got, "why": "done"}
         if got["state"] == "closed":
             return {**got, "why": "gone"}

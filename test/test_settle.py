@@ -139,7 +139,7 @@ class Table(Base):
     def test_messages_of_a_task_in_order_with_what_each_recipient_sees(self):
         self.ask()
         self.ask(Q8, WORKER8)
-        outbox.mark(Q7, ASSISTANT, "taken", storage=self.storage)
+        outbox.confirm(Q7, ASSISTANT, {"log": None, "rested": False, "cited": True}, storage=self.storage)
         self.settle(pick="rename")
         got = outbox.messages_of("task:SHOP-7", storage=self.storage)
         self.assertEqual(got["left_out"], 0)
@@ -495,6 +495,61 @@ class Shadow(Flow):
         self.switch(False)
         settle_shadow.answered("SHOP-7", self.ASK, "answered", "Rename it", ASSISTANT)
         self.assertEqual(outbox.messages_of("task:SHOP-7")["conversations"][0]["state"], "open")
+
+
+class Delivered(Flow):
+    """Layer 9d: the marks of the ask's two messages through evidence.judge, and U2's delivery mark (#861)."""
+
+    def answer(self, words="Rename it"):
+        settle_shadow.answered("SHOP-7", self.ASK, "answered", words, ASSISTANT)
+        return f'<shepherdr-answer task="SHOP-7" wait="{self.ASK}">{words}</shepherdr-answer>'
+
+    def answer_mark(self):
+        return outbox.state(f"answer:{self.mid()}")["marks"][WORKER]
+
+    def test_an_answer_typed_into_the_workers_terminal_carries_a_mark_tied_to_its_ask(self):
+        """#861: U2's "reaches its asker" read from a mark, not only from its effect."""
+        line = self.answer()
+        self.assertEqual(self.answer_mark()["state"], "pending")
+        self.assertNotIn("answer_typed_at", ask_wait.look(self.ASK))
+        ask_outbox.answers_typed(f"before\n\n{line}\n\nafter")
+        m = self.answer_mark()
+        self.assertEqual(m["state"], "typed")
+        self.assertEqual(ask_wait.look(self.ASK)["answer_typed_at"], m["evidence"]["tries"][0]["at"])
+        self.assertLessEqual(abs(m["evidence"]["tries"][0]["at"] - m["since"]), 1000)
+        # typed again (a second try): one more try kept, the mark the same
+        ask_outbox.answers_typed(line)
+        self.assertEqual(len(self.answer_mark()["evidence"]["tries"]), 2)
+
+    def test_an_answer_line_with_no_recorded_answer_marks_nothing(self):
+        ask_outbox.answers_typed(f'<shepherdr-answer task="SHOP-7" wait="{self.ASK}">x</shepherdr-answer>')
+        self.assertIsNone(outbox.state(f"answer:{self.mid()}"))
+        ask_outbox.answers_typed('<shepherdr-answer task="SHOP-9" wait="ffffffffffffffff">x</shepherdr-answer>')
+
+    def test_the_workers_wait_for_returning_its_answer_is_evidence_it_has_it(self):
+        """Evidence 3 (cited): the asker used the ask's id in a typed command, and got the answer back."""
+        self.answer()
+        self.write_task(outcome={"how": "answered", "at": 1_700_000_100_000})
+        got = ask_wait.wait(self.ASK, 1, clock=iter(range(100)).__next__, sleep=lambda s: None)
+        self.assertEqual(got["why"], "done")
+        m = self.answer_mark()
+        self.assertEqual((m["state"], m["evidence"]["by"]), ("taken", "cited"))
+
+    def test_the_assistant_answering_by_the_asks_id_is_evidence_it_had_the_question(self):
+        ask_wait.told([{"ask": self.ASK}], True, 1_700_000_100_000)
+        self.assertEqual(outbox.state(self.mid())["marks"][ASSISTANT]["state"], "typed")
+        ask_outbox.cited("SHOP-7", self.ASK)
+        m = outbox.state(self.mid())["marks"][ASSISTANT]
+        self.assertEqual((m["state"], m["evidence"]["by"]), ("taken", "cited"))
+        self.assertEqual(ask_wait.look(self.ASK)["state"], "delivered")
+
+    def test_switched_off_nothing_is_marked(self):
+        line = self.answer()
+        self.switch(False)
+        ask_outbox.answers_typed(line)
+        ask_outbox.cited("SHOP-7", self.ASK)
+        self.assertEqual(self.answer_mark()["state"], "pending")
+        self.assertEqual(outbox.state(self.mid())["marks"][ASSISTANT]["state"], "pending")
 
 
 FAKE_HC = """#!/bin/sh

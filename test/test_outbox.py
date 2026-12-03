@@ -126,21 +126,155 @@ class Table:
         held_since = got["marks"][ASSISTANT]["since"]
         again = outbox.mark(mid, ASSISTANT, Mark.HELD, cause=HeldCause.NO_AGENT, storage=self.storage)
         self.assertEqual(again["marks"][ASSISTANT]["since"], held_since, "held again keeps since when")
-        got = outbox.mark(mid, ASSISTANT, Mark.TYPED, evidence={"to": "t3"}, storage=self.storage)
-        self.assertEqual((got["marks"][ASSISTANT]["state"], got["marks"][ASSISTANT]["evidence"]), ("typed", {"to": "t3"}))
+        got = outbox.typed(mid, ASSISTANT, to="t3", storage=self.storage)
+        self.assertEqual(got["marks"][ASSISTANT]["state"], "typed")
+        self.assertEqual(got["marks"][ASSISTANT]["evidence"]["to"], "t3")
         self.assertNotIn("cause", got["marks"][ASSISTANT])
         for back in (Mark.PENDING, Mark.HELD):
             with self.subTest(back=back), self.assertRaises(outbox.Refused):
                 outbox.mark(mid, ASSISTANT, back, cause=HeldCause.WORKING, storage=self.storage)
-        outbox.mark(mid, ASSISTANT, Mark.TYPED, storage=self.storage)   # typed again: no change, no refusal
-        outbox.mark(mid, ASSISTANT, Mark.TAKEN, storage=self.storage)
+        outbox.confirm(mid, ASSISTANT, {"log": None, "rested": False, "cited": True}, storage=self.storage)
         with self.assertRaises(outbox.Refused):
             outbox.mark(mid, ASSISTANT, Mark.FAILED, storage=self.storage)
         self.assertEqual(outbox.state(mid, self.storage)["marks"][ASSISTANT]["state"], "taken")
         with self.assertRaises(outbox.Refused):
-            outbox.mark(mid, "assistant:other", Mark.TYPED, storage=self.storage)   # not a recipient
+            outbox.typed(mid, "assistant:other", storage=self.storage)   # not a recipient
         with self.assertRaises(outbox.Refused):
-            outbox.mark("question:none", ASSISTANT, Mark.TYPED, storage=self.storage)
+            outbox.typed("question:none", ASSISTANT, storage=self.storage)
+
+    # ---- layer 9d: the marks through judge -----------------------------------------------------------------------
+    def test_typed_and_taken_are_never_set_by_hand(self):
+        """A try is recorded by typed(), and taken only by confirm() on evidence.judge's verdict (9a's follow-up)."""
+        self.deliver()
+        for state in (Mark.TYPED, Mark.TAKEN):
+            with self.subTest(state=state), self.assertRaises(outbox.Refused) as e:
+                outbox.mark("question:SHOP-7:1", ASSISTANT, state, storage=self.storage)
+            self.assertEqual(e.exception.reason, Refusal.INVALID)
+        self.assertEqual(outbox.state("question:SHOP-7:1", self.storage)["marks"][ASSISTANT]["state"], "pending")
+
+    def test_each_try_keeps_its_place(self):
+        self.deliver()
+        log = {"session": "s1", "file": "f1", "size": 100}
+        outbox.typed("question:SHOP-7:1", ASSISTANT, log=log, storage=self.storage)
+        got = outbox.typed("question:SHOP-7:1", ASSISTANT, log=dict(log, size=180), started=True, storage=self.storage)
+        tries = got["marks"][ASSISTANT]["evidence"]["tries"]
+        self.assertEqual([(t["log"]["size"], t["started"]) for t in tries], [(100, False), (180, True)])
+
+    def test_a_later_turn_is_no_evidence(self):
+        """The mark stays Not yet confirmed, with judge's cause, on a turn alone: nothing turns it green on a guess."""
+        self.deliver()
+        outbox.typed("question:SHOP-7:1", ASSISTANT, log={"session": "s1", "file": "f1", "size": 100}, storage=self.storage)
+        now = {"log": {"session": "s1", "file": "f1", "size": 400, "from": 0, "whole": False, "holds": False},
+               "rested": True, "cited": False}
+        rec, verdict = outbox.confirm("question:SHOP-7:1", ASSISTANT, now, storage=self.storage)
+        self.assertEqual((verdict["taken"], verdict["retype"], verdict["why"]), (False, False, "part-read"))
+        m = rec["marks"][ASSISTANT]
+        self.assertEqual((m["state"], m["evidence"]["why"]), ("typed", "part-read"))
+        self.assertEqual(outbox.seen_of(m["state"]), "not-yet-confirmed")
+
+    def test_evidence_turns_it_taken_once(self):
+        for by, now, tries in (
+                ("turn-started", {"log": None, "rested": False, "cited": False}, [True]),
+                ("in-log", {"log": {"session": "s1", "file": "f1", "size": 300, "from": 0, "whole": True, "holds": True},
+                            "rested": False, "cited": False}, [False]),
+                ("cited", {"log": None, "rested": False, "cited": True}, [False])):
+            with self.subTest(by=by):
+                mid = f"question:SHOP-7:{by}"
+                self.deliver(mid=mid)
+                for started in tries:
+                    outbox.typed(mid, ASSISTANT, log={"session": "s1", "file": "f1", "size": 10}, started=started,
+                                 storage=self.storage)
+                rec, verdict = outbox.confirm(mid, ASSISTANT, now, storage=self.storage)
+                self.assertEqual((verdict["taken"], verdict["by"]), (True, by))
+                m = rec["marks"][ASSISTANT]
+                self.assertEqual((m["state"], m["evidence"]["by"]), ("taken", by))
+                # asked again: the same, and nothing more is written
+                n = len(outbox.changes(0, self.storage)["rows"])
+                rec2, v2 = outbox.confirm(mid, ASSISTANT, {"log": None, "rested": False, "cited": False}, storage=self.storage)
+                self.assertEqual((v2["taken"], rec2["marks"][ASSISTANT]["state"]), (True, "taken"))
+                self.assertEqual(len(outbox.changes(0, self.storage)["rows"]), n)
+
+    def test_a_retype_only_when_the_log_covers_every_try(self):
+        self.deliver()
+        outbox.typed("question:SHOP-7:1", ASSISTANT, log={"session": "s1", "file": "f1", "size": 100}, storage=self.storage)
+        whole = {"session": "s1", "file": "f1", "size": 300, "from": 100, "whole": True, "holds": False}
+        _, v = outbox.confirm("question:SHOP-7:1", ASSISTANT, {"log": whole, "rested": True, "cited": False}, storage=self.storage)
+        self.assertEqual((v["taken"], v["retype"]), (False, True))
+        _, v = outbox.confirm("question:SHOP-7:1", ASSISTANT, {"log": dict(whole, session="s2"), "rested": True,
+                                                               "cited": False}, storage=self.storage)
+        self.assertEqual((v["retype"], v["why"]), (False, "log-replaced"))
+
+    def test_a_bare_chat_is_never_typed_again_on_its_own(self):
+        """Edge case 1 through the store: the developer's chat carries no id, so a whole log without it proves nothing."""
+        rec = outbox.deliver("chat:shop:1", "chat", [ASSISTANT], "Rename the flag.", sender="developer",
+                             made="2026-12-01T09:12:00Z", storage=self.storage, tasks=tasks())
+        outbox.typed(rec["id"], ASSISTANT, log={"session": "s1", "file": "f1", "size": 100}, storage=self.storage)
+        whole = {"session": "s1", "file": "f1", "size": 300, "from": 0, "whole": True, "holds": False}
+        _, v = outbox.confirm(rec["id"], ASSISTANT, {"log": whole, "rested": True, "cited": False}, storage=self.storage)
+        self.assertEqual((v["retype"], v["why"]), (False, "bare-text"))
+
+    # ---- layer 9d: --re and --op new (communication.md G3, edge case 7) ---------------------------------------------
+    def op(self, command, target, re="chat:shop:1", caller=ASSISTANT, new=False):
+        return outbox.operation(re, command, target, caller=caller, new=new, storage=self.storage)
+
+    def test_two_adds_with_two_titles_make_two_and_again_none_more(self):
+        a = self.op("add", "Fix login")
+        outbox.applied(a["op"], {"key": "SHOP-7"}, storage=self.storage)
+        b = self.op("add", "Fix cart")
+        outbox.applied(b["op"], {"key": "SHOP-8"}, storage=self.storage)
+        self.assertEqual((a["op"], b["op"]), ("chat:shop:1:add:1", "chat:shop:1:add:2"))
+        self.assertFalse(a["again"] or b["again"])
+        # both run again, in either order: none more, and each returns its first result
+        for title, key in (("Fix cart", "SHOP-8"), (" fix   LOGIN ", "SHOP-7")):
+            got = self.op("add", title)
+            self.assertEqual((got["again"], got["result"]), (True, {"key": key}))
+        self.assertEqual(len(outbox.operations_of("chat:shop:1", storage=self.storage)), 2)
+
+    def test_a_reworded_add_after_a_resend_is_refused_with_the_list(self):
+        a = self.op("add", "Fix login")
+        outbox.applied(a["op"], {"key": "SHOP-7"}, storage=self.storage)
+        # the developer's chat, typed to its Assistant twice: the second try is a second pass
+        outbox.deliver("chat:shop:1", "chat", [ASSISTANT], "Make a task to fix login.", sender="developer",
+                       made="2026-12-01T09:12:00Z", storage=self.storage, tasks=tasks())
+        outbox.typed("chat:shop:1", ASSISTANT, storage=self.storage)
+        self.assertTrue(self.op("add", "Fix login")["again"], "its first pass's own target: the same operation")
+        outbox.typed("chat:shop:1", ASSISTANT, storage=self.storage)
+        with self.assertRaises(outbox.Refused) as e:
+            self.op("add", "Repair the login")
+        self.assertIn("Fix login", str(e.exception))
+        self.assertIn("SHOP-7", str(e.exception))
+        self.assertIn("--op new", str(e.exception))
+        made = self.op("add", "Repair the login", new=True)
+        self.assertEqual((made["op"], made["again"]), ("chat:shop:1:add:2", False))
+
+    def test_one_title_twice_in_one_pass_makes_two_only_with_op_new(self):
+        a = self.op("add", "Fix login")
+        outbox.applied(a["op"], {"key": "SHOP-7"}, storage=self.storage)
+        self.assertTrue(self.op("add", "Fix login")["again"], "the same target: the same operation")
+        b = self.op("add", "Fix login", new=True)
+        self.assertEqual((b["op"], b["again"]), ("chat:shop:1:add:2", False))
+
+    def test_start_twice_with_one_re_starts_once(self):
+        a = self.op("start", "SHOP-7")
+        outbox.applied(a["op"], {"started": "SHOP-7"}, storage=self.storage)
+        self.assertEqual(self.op("start", "SHOP-7")["result"], {"started": "SHOP-7"})
+
+    def test_an_operation_whose_result_was_never_recorded_is_refused_not_redone(self):
+        """A crash between the command's effect and its result: the same operation again may have been applied, so it
+        is never applied a second time silently."""
+        self.op("add", "Fix login")
+        with self.assertRaises(outbox.Refused) as e:
+            self.op("add", "Fix login")
+        self.assertIn("may have", str(e.exception))
+        self.assertEqual(self.op("add", "Fix login", new=True)["op"], "chat:shop:1:add:2")
+
+    def test_what_the_message_did_is_the_messages_whoever_runs_it_again(self):
+        """n counts the message's operations of that command: a second recipient adding the same task gets the first's
+        result, never a second task."""
+        a = self.op("add", "Fix login")
+        outbox.applied(a["op"], {"key": "SHOP-7"}, storage=self.storage)
+        b = self.op("add", "Fix login", caller="assistant:other")
+        self.assertEqual((b["op"], b["again"], b["result"]), (a["op"], True, {"key": "SHOP-7"}))
 
     def test_a_held_mark_needs_its_cause(self):
         self.deliver()
@@ -149,7 +283,7 @@ class Table:
 
     def test_the_change_log_points_at_each_change(self):
         self.deliver()
-        outbox.mark("question:SHOP-7:1", ASSISTANT, Mark.TYPED, storage=self.storage)
+        outbox.typed("question:SHOP-7:1", ASSISTANT, storage=self.storage)
         got = outbox.changes(0, self.storage)
         self.assertEqual([(r["kind"], r["subject"], r["revision"]) for r in got["rows"]],
                          [("message", "question:SHOP-7:1", 1), ("mark", "question:SHOP-7:1", 2)])
@@ -175,7 +309,7 @@ class Table:
         with self.assertRaises(outbox.NotSaved):
             self.deliver(mid="question:SHOP-7:2", body="Lost?")
         with self.assertRaises(outbox.NotSaved):
-            outbox.mark("question:SHOP-7:1", ASSISTANT, Mark.TYPED, storage=self.storage)
+            outbox.typed("question:SHOP-7:1", ASSISTANT, storage=self.storage)
         self.stop_failing()
         self.assertIsNone(outbox.state("question:SHOP-7:2", self.storage))
         self.assertEqual(outbox.state("question:SHOP-7:1", self.storage)["marks"][ASSISTANT]["state"], "pending")
@@ -325,7 +459,7 @@ class Files(Table, unittest.TestCase):
         cursor = outbox.changes(0, self.storage)["seq"]
         self.assertEqual(cursor, 1)
         self.deliver(mid="question:SHOP-7:2", body="After the backup")
-        outbox.mark("question:SHOP-7:1", ASSISTANT, Mark.TYPED, storage=self.storage)
+        outbox.typed("question:SHOP-7:1", ASSISTANT, storage=self.storage)
         reader = outbox.changes(0, self.storage)["seq"]
         outbox.restore(dest, self.storage)
         self.assertIsNone(outbox.state("question:SHOP-7:2", self.storage))
@@ -342,7 +476,7 @@ class Files(Table, unittest.TestCase):
                 outbox.mark(f"question:SHOP-7:a{i}", ASSISTANT, m, cause=HeldCause.STARTING, evidence={"to": "t9"},
                             storage=self.storage)
             elif m:
-                outbox.mark(f"question:SHOP-7:a{i}", ASSISTANT, m, storage=self.storage)
+                outbox.typed(f"question:SHOP-7:a{i}", ASSISTANT, storage=self.storage)
         told = os.path.join(self.dir, ".asks-told.json")
         with open(told, "w") as f:
             json.dump({"told": {"old1": 5}, "pending": {}}, f)
@@ -417,7 +551,9 @@ class Flow(unittest.TestCase):
         ask_wait.told([{"ask": self.ASK}], True, 1_700_000_200_000)
         rec = outbox.state(self.mid())
         self.assertEqual(rec["marks"][ASSISTANT]["state"], "typed")
-        self.assertEqual(len(outbox.changes(0)["rows"]), 2, "one message, one mark: the second pass changed nothing")
+        self.assertEqual(len(outbox.changes(0)["rows"]), 3, "one message, its mark typed, and the second try kept beside "
+                         "the first (layer 9d: every try keeps its place)")
+        self.assertEqual(len(rec["marks"][ASSISTANT]["evidence"]["tries"]), 2)
         self.assertFalse(os.path.exists(ask_wait.record_path()), "on: the outbox is the one writer of the told mark")
         got = ask_wait.look(self.ASK)
         self.assertEqual(got["state"], "delivered")
@@ -448,7 +584,7 @@ class Flow(unittest.TestCase):
         """Its line went, then the typed mark failed to commit: the file keeps the receipt, so wait-for says delivered
         and the line is never typed again."""
         ask_outbox.record(self.ASK)
-        with mock.patch.object(outbox, "mark", side_effect=outbox.NotSaved("Not saved: disk full")), \
+        with mock.patch.object(outbox, "typed", side_effect=outbox.NotSaved("Not saved: disk full")), \
                 mock.patch("shepherdr_task.ask_wait.say"):
             ask_wait.told([{"ask": self.ASK}], True, 1_700_000_100_000)
         self.assertEqual(outbox.state(self.mid())["marks"][ASSISTANT]["state"], "pending")
