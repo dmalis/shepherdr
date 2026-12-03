@@ -438,6 +438,23 @@ class Promote(syncworld.World):
         w, again = self.walk(start="finish", sha=pinned)
         self.assertEqual(again, out, "a call after it gives the same line")
 
+    def test_a_held_run_started_again_after_the_yes_settles_and_installs_the_pinned_commit(self):
+        """Review round 1: the run that ended held is started again once the developer gave the yes (its worktree
+        kept): it begins again and its settle takes the yes, never the held line it ended with."""
+        pinned = self.our_merge("a.txt", "one, ours, pinned\n")
+        self.our_merge("a.txt", "one, ours, newer\n")
+        self.walk(sha=pinned)
+        self.hold_for_the_yes(pinned)
+        w, done = self.walk(start="finish", sha=pinned)
+        self.assertEqual(done["outcome"], "done", done)
+        self.allow_main(pinned)
+        w, out = self.walk(sha=pinned)
+        self.assertEqual([s[0] for s in out["steps"]], ["preflight", "baseline", "settle"], out)
+        self.assertEqual((out["outcome"], out["line"]["candidate"]), ("agent", pinned), "on to its rehearsal")
+        st = self.st()
+        self.assertEqual((st["phase"], st["candidate"]), ("settled", pinned))
+        self.assertEqual(st["stable_yes"]["used"]["run"], self.RUN)
+
     def test_a_merge_that_came_while_the_run_was_held_still_sends_it_round_once(self):
         """A merge recorded after the held settle's pin is a new one: finish sends the run to settle again, which
         holds again and takes it; the next finish ends."""

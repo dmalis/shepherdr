@@ -198,7 +198,12 @@ class Walk:
     # --- the walk ---
     def go(self, start=None):
         if self.progress.get("done"):
-            return self.progress["done"]        # the run ended: its completion line again, never a second finish
+            if start is None and self.progress.get("ended") == "held":
+                # a run that ended held, started again (the developer's yes given since): it begins again, so its
+                # settle takes the yes; `--from finish` still gives the same line (review, round 1)
+                self.progress = {"run": self.run, "items": [], "device": [], "told_for": []}
+            else:
+                return self.progress["done"]    # the run ended: its completion line again, never a second finish
         nxt = start or (self.progress.pop("next", None) or {})
         step, cand = nxt.get("step"), nxt.get("candidate")
         if step == "finish":
@@ -407,7 +412,7 @@ class Walk:
             return self.agent("7. Finish", out, f"{SKILL}'s Calling tools/pipeline table", **self.to_finish())
         line = self.line(outcome="done", before=out.get("before") or [], command=out.get("command"),
                          **({"told": out["told"]} if out.get("told") else {}))
-        self.progress = {"run": self.run, "done": line}
+        self.progress = {"run": self.run, "done": line, "ended": out.get("outcome")}
         self.save()
         return line
 

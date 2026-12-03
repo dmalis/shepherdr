@@ -490,7 +490,8 @@ It builds on phase 1's one root and changes none of it. Two parts:
   A yes for another commit isn't taken. A settle held in words takes the merges pending before its pin with it, as a
   settle that pins does (the hold is their answer), so after the agent's hold `--from finish` ends the run once: it
   never sends it round again for its own title, which preflight keeps pending. A merge recorded after the pin still
-  sends it round, once. Turned down: leaving preflight's pending out for a run's own fresh lease (a takeover needs it,
+  sends it round, once. Started again after the yes (its worktree kept), the run begins again rather than replaying
+  the held line it ended with; `--from finish` still gives that line. Turned down: leaving preflight's pending out for a run's own fresh lease (a takeover needs it,
   test_merged's), and a finish that skips its own title (the same title can be another run's merge).
 - The schedule's `may_update` stays: Stable's installed code (its updater) still asks for it. The yes is the
   install step's gate in front of it, given per run.
