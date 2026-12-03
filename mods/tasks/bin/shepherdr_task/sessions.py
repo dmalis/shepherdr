@@ -6,7 +6,7 @@ import re
 import shutil
 import time
 
-from .base import HOME, now, run
+from .base import HOME, lsof_path, now, run
 from .agents import agent_running, detail
 
 
@@ -128,8 +128,7 @@ def session_of(pid):
                     files.append(os.readlink(os.path.join(fd, n)))
                 except OSError:
                     pass
-        # On macOS herdr-core can run commands with no /usr/sbin on PATH.
-        elif lsof := shutil.which("lsof") or shutil.which("/usr/sbin/lsof"):
+        elif lsof := lsof_path():
             files = [l[1:] for l in run([lsof, "-p", p, "-Fn"]).stdout.split("\n") if l.startswith("n")]
         for f in files:
             m = re.search(r"/rollout-.*?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$", f)

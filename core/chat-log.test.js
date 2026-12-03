@@ -378,7 +378,7 @@ test("odd characters and quotes in a suggestion come through as written; a repea
 // GitHub #1201: a Codex process holds its approval reviewer's ("guardian") and its spawned helpers' rollouts open
 // beside its own; the chat must show its own, whichever the process opened first.
 import { FIND } from "./chat-log.js";
-import { mkdirSync, chmodSync } from "node:fs";
+import { mkdirSync, chmodSync, symlinkSync } from "node:fs";
 const meta = (id, source) => JSON.stringify({ timestamp: "2026-11-21T10:00:00.000Z", type: "session_meta",
   payload: { id, timestamp: "2026-11-21T10:00:00.000Z", cwd: "/w", originator: "codex-tui", source } }) + "\n";
 function rollouts() {
@@ -416,6 +416,22 @@ test("FIND: the same through lsof, as on macOS (#1201)", async () => {
   writeFileSync(join(bin, "lsof"), `#!/bin/sh\nprintf 'p999999\\nf3\\nn${r.guardian}\\nf4\\nn${r.helper}\\nf5\\nn${r.own}\\n'\n`);
   chmodSync(join(bin, "lsof"), 0o755);
   expect(await find(999999, `${bin}:${process.env.PATH}`, "bash")).toBe(r.own);
+  rmSync(r.dir, { recursive: true });
+});
+
+// GitHub #948: herdr-core's PATH can lack /usr/sbin. A PATH with no lsof on it, and a stand-in in /usr/sbin/lsof's
+// place that really runs.
+test("FIND: lsof is found with none on PATH, where macOS keeps it (#948)", async () => {
+  const r = rollouts();
+  const bin = join(r.dir, "bin");
+  mkdirSync(bin);
+  for (const tool of ["env", "bash", "cat", "awk", "sort", "ps", "sed", "grep", "head"]) symlinkSync(Bun.which(tool), join(bin, tool));
+  const sbin = join(r.dir, "sbin-lsof");
+  writeFileSync(sbin, `#!/bin/sh\nprintf 'p999999\\nf3\\nn${r.guardian}\\nf4\\nn${r.own}\\n'\n`);
+  chmodSync(sbin, 0o755);
+  const script = FIND.replaceAll("/usr/sbin/lsof", sbin);
+  const p = Bun.spawn(["env", "-i", `PATH=${bin}`, "bash", "-c", script, "chat", "codex", "999999"], { stdout: "pipe", stderr: "ignore" });
+  expect((await new Response(p.stdout).text()).trim()).toBe(r.own);
   rmSync(r.dir, { recursive: true });
 });
 

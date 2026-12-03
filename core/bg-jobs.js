@@ -10,7 +10,7 @@
 //   runs (/ps in its terminal lists the same), shown once two looks in a row have seen it.
 // JOBS runs on the agent's machine; `run(script, args)` -> Promise<{ stdout }> runs it there (sh -c script x args).
 
-import { cmdWords } from "./chat-log.js";
+import { cmdWords, LSOF } from "./chat-log.js";
 
 //   jobs alive <kind> <pid>          "ok", then the agent's process tree as "<pid> <ppid> <args>" (codex) or
 //                                    the output files its processes hold open, one "F <path>" each (claude)
@@ -18,6 +18,7 @@ import { cmdWords } from "./chat-log.js";
 //   jobs stop codex <pid> <child>    ends that shell of the agent's, and its own processes
 //   jobs tail <path>                 the last lines a task's output file holds
 export const JOBS = String.raw`
+${LSOF}
 mode="$1"; kind="$2"; pid="$3"
 # The processes under $1 (and $1 itself): "<pid> <ppid> <args>".
 tree() {
@@ -32,7 +33,7 @@ held() {
   if [ -d /proc/self/fd ]; then
     for p in $pids; do for d in /proc/$p/fd/*; do f=$(readlink "$d" 2>/dev/null) && echo "$p $f"; done; done
   else
-    lsof -n -p "$(echo $pids | tr ' ' ',')" -Fpn 2>/dev/null | awk '/^p/ { p = substr($0, 2) } /^n/ { print p " " substr($0, 2) }'
+    "$lsof" -n -p "$(echo $pids | tr ' ' ',')" -Fpn 2>/dev/null | awk '/^p/ { p = substr($0, 2) } /^n/ { print p " " substr($0, 2) }'
   fi
 }
 case "$mode" in

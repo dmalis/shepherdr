@@ -7,7 +7,7 @@ import re
 import shutil
 import time
 
-from .base import Fail, GH, git, hc_json, now, run, STORE
+from .base import Fail, GH, git, hc_json, lsof_path, now, run, STORE
 from .agents import agent_running, detail, fit, live_agents, live_helpers, mid_turn_agents
 from .after_accept import start as after_accept
 from . import issue_link, rebased_push
@@ -1718,7 +1718,8 @@ def _cwds():
             name = st[st.index("(") + 1:st.rindex(")")]
             out.append((int(n), int(st[st.rindex(")") + 2:].split()[1]), name, cwd))
         return out
-    if not shutil.which("lsof"):
+    lsof = lsof_path()
+    if not lsof:
         return out
     parent = {}
     for line in run(["ps", "-axo", "pid=,ppid=,comm="]).stdout.splitlines():
@@ -1726,7 +1727,7 @@ def _cwds():
         if len(w) == 3 and w[0].isdigit() and w[1].isdigit():
             parent[int(w[0])] = (int(w[1]), os.path.basename(w[2]))
     pid = None
-    for line in run(["lsof", "-w", "-d", "cwd", "-Fpn"]).stdout.splitlines():
+    for line in run([lsof, "-w", "-d", "cwd", "-Fpn"]).stdout.splitlines():
         if line.startswith("p") and line[1:].isdigit():
             pid = int(line[1:])
         elif line.startswith("n") and pid in parent:

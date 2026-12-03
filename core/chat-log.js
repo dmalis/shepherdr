@@ -16,7 +16,13 @@ import { codexQuestions } from "./asks.js";
 import { plainSuggests } from "./plain-suggests.js";
 import { modernNames } from "./legacy-names.js";
 
+// macOS keeps lsof in /usr/sbin, which herdr-core's PATH can lack (GitHub #948): a script that reads a process's open
+// files holds this and runs "$lsof", never lsof by name.
+export const LSOF = `lsof=lsof
+command -v lsof >/dev/null 2>&1 || lsof=/usr/sbin/lsof`;
+
 export const FIND = `
+${LSOF}
 kind="$1"; pid="$2"
 procs() { if [ -r /proc/self/stat ]; then cat /proc/[0-9]*/stat 2>/dev/null | awk '{ p = $1; sub(/.*\\) /, ""); print p, $2 }'; else ps -axo pid=,ppid= 2>/dev/null; fi; }
 # The first open rollout that is not a subagent's: its first line (session_meta) names the source.
@@ -38,9 +44,6 @@ for p in "$pid" $(kids "$pid"); do
     if [ -d "/proc/$p/fd" ]; then
       f=$(for d in /proc/$p/fd/*; do readlink "$d"; done 2>/dev/null | grep '/rollout-.*\\.jsonl$' | main)
     else
-      # On macOS herdr-core can run commands with no /usr/sbin on PATH.
-      lsof=lsof
-      command -v lsof >/dev/null 2>&1 || lsof=/usr/sbin/lsof
       f=$("$lsof" -p "$p" -Fn 2>/dev/null | sed -n 's/^n//p' | grep '/rollout-.*\\.jsonl$' | main)
     fi
     [ -n "$f" ] && { echo "$f"; exit 0; }

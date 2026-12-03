@@ -522,6 +522,39 @@ def shell_scripts():
             yield f
 
 
+class LsofNeverByNameAlone(unittest.TestCase):
+    """GitHub #948: on a Mac herdr-core's PATH can lack /usr/sbin, where lsof is, so a bare lsof finds nothing and says
+    nothing. Shipped code runs core/chat-log.js's "$lsof" (shell, its LSOF) or shepherdr_task.base.lsof_path (Python);
+    any other line that names the program also names /usr/sbin/lsof."""
+
+    NAMED = re.compile(r"""(["'`])lsof\1""")                       # ["lsof", …], which("lsof")
+    RUN = re.compile(r"(?<![\w$/.-])lsof\s+-|(?:\$\(|[|;&]|^)\s*lsof\s+[\"'$]")   # lsof -p …, $(lsof "$f")
+
+    @classmethod
+    def bare(cls, line):
+        if line.lstrip().startswith(("#", "//", "/*", "*")) or "/usr/sbin/lsof" in line:
+            return False
+        return bool(cls.NAMED.search(line) or cls.RUN.search(line))
+
+    def test_no_bare_lsof(self):
+        bad = []
+        for p in text_files():
+            if p.endswith(".md") or re.search(r"\.test\.[tj]sx?$", p):
+                continue
+            with open(p, encoding="utf-8", errors="replace") as f:
+                bad += [f"{os.path.relpath(p, ROOT)}:{n}: {line.strip()[:120]}" for n, line in enumerate(f, 1) if self.bare(line)]
+        self.assertEqual(bad, [], "a bare lsof: on a Mac it may not be on PATH")
+
+    def test_the_rule_sees_each_way_of_running_it_bare(self):
+        for line in ('      f=$(lsof -p "$p" -Fn 2>/dev/null)', '    lsof -n -p "$pids" -Fpn', '    if not shutil.which("lsof"):',
+                     '    run(["lsof", "-p", p, "-Fn"])', "exec(`lsof -iTCP`)", 'x=$(lsof "$file")'):
+            self.assertTrue(self.bare(line), line)
+        for line in ('      f=$("$lsof" -p "$p" -Fn)', "command -v lsof >/dev/null 2>&1 || lsof=/usr/sbin/lsof",
+                     'return shutil.which("lsof") or shutil.which("/usr/sbin/lsof")', "// lsof -F's sockets",
+                     'say("lsof didn\'t see the connection either")'):
+            self.assertFalse(self.bare(line), line)
+
+
 class NoTaskNumbers(unittest.TestCase):
     """SHEP-322: the person never sees or types a task number. The agents' instructions name a task by its title;
     its key (SHOP-2) is for commands only, and the prefix is nobody's to pick any more."""

@@ -6,6 +6,7 @@ import json
 import os
 import pwd
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -393,6 +394,12 @@ def run(args, cwd=None, check=False, env=None, stdin=None, new_session=False, ti
     if check and r.returncode != 0:
         raise Fail((r.stderr or r.stdout).strip() or f"{args[0]} failed")
     return r
+
+
+def lsof_path():
+    """lsof's path, or None. macOS keeps it in /usr/sbin, which herdr-core's PATH can lack (#948): the one way to name
+    it here."""
+    return shutil.which("lsof") or shutil.which("/usr/sbin/lsof")
 
 
 # git never asks anyone for a password (#1260): a fetch or push to an HTTPS remote with no

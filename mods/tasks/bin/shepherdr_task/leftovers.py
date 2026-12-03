@@ -27,7 +27,7 @@ import sys
 import time
 
 from . import durable, logs
-from .base import WHERE
+from .base import WHERE, lsof_path
 
 DIR = os.environ.get("SHEPHERDR_TASK_LEFTOVERS") or os.path.join(WHERE.roots["state"], "leftovers")
 GRACE_S = 10 * 60      # a finished task's process seen this long before it's stopped
@@ -285,7 +285,9 @@ def ports_of(pids):
             except OSError:
                 pass
         return out
-    lsof = shutil.which("lsof") or "/usr/sbin/lsof"
+    lsof = lsof_path()
+    if not lsof:
+        return set()
     try:
         text = subprocess.run([lsof, "-nP", "-a", "-p", ",".join(map(str, pids)), "-iTCP", "-sTCP:LISTEN", "-Fn"],
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True, timeout=20).stdout

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LOG, Conversation, records } from "./chat-log.js";
@@ -118,6 +118,23 @@ test("JOBS sees the output file a job's process holds open, stops it, and reads 
     agent.kill();
     rmSync(dir, { recursive: true });
   }
+});
+
+// GitHub #948: herdr-core's PATH can lack /usr/sbin. The macOS way (no /proc), with a PATH that has no lsof on it and
+// a stand-in in /usr/sbin/lsof's place that really runs.
+test("JOBS finds a job's output file with no lsof on PATH (#948)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "bg-jobs-"));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  for (const tool of ["env", "bash", "ps", "awk", "tr", "sort"]) symlinkSync(Bun.which(tool), join(bin, tool));
+  const out = join(dir, "tasks", "b948.output");
+  const sbin = join(dir, "sbin-lsof");
+  writeFileSync(sbin, `#!/bin/sh\nprintf 'p${process.pid}\\nf1\\nn${out}\\n'\n`);
+  chmodSync(sbin, 0o755);
+  const script = JOBS.replaceAll("/usr/sbin/lsof", sbin).replaceAll("-d /proc/self/fd", "-d /no-proc-here");
+  const p = Bun.spawn(["env", "-i", `PATH=${bin}`, "bash", "-c", script, "jobs", "alive", "claude", String(process.pid)], { stdout: "pipe", stderr: "ignore" });
+  expect((await new Response(p.stdout).text()).trim()).toBe(`ok\nF ${out}`);
+  rmSync(dir, { recursive: true });
 });
 
 test("#1101: a background agent whose end note names it by its task id alone ends", async () => {
