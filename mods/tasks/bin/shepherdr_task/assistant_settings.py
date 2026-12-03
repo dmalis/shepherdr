@@ -394,6 +394,58 @@ def cmd_session_note(args):
         sys.stdout.write(json.dumps(" " + text, ensure_ascii=False)[1:-1])
 
 
+def _fan_out_sends(d, found):
+    """Layer 10d (docs/specs/layers/10-authority-fan-out-and-wakeups.md, "Part 10d"): with `settlement` on and the
+    settings file carrying its revision (10b's counter), each changed line goes through Delivery's fan-out send: one
+    `setting` record per space, key and revision, to the Assistants fan_out finds in that space (by id, never folder),
+    typed once. -> sends(space, changed, report) -> (the lines to type now, [(record id, recipient)] to mark typed
+    once they went), or None: switched off, or a file with no revision yet, which goes as before."""
+    from . import authority, fan_send
+    seq = d.get(authority.REVISION) if isinstance(d, dict) else None
+    if not (authority.on(SETTINGS) and isinstance(seq, int) and seq >= 1):
+        return None
+    agents = fan_send.agents_of([dict(k, address=addr) for addr, k in found])
+
+    def sends(space, changed, report):
+        out, recorded = [], []
+        for r in changed:
+            if not space or r["key"] == "instructions":   # Shepherdr's own line, no setting of its own: as before
+                out.append(r)
+                continue
+            me = f"assistant:{bare(space)}"
+            try:
+                got = fan_send.send({"kind": "setting", "from": "shepherdr", "scope": {"space": bare(space)},
+                                     "concerns": ["assistant"], "payload": {
+                                         "key": r["key"], "value": r.get("value"), "seq": seq,
+                                         "changed_by": "developer"}},   # who changed it: Settings' change record, layer 13
+                                    agents, id=f"setting:{bare(space)}:{r['key']}:{seq}")
+            except Exception as e:  # noqa: BLE001: the store never stops the news: the line goes as before
+                report.setdefault("settings_error", str(e)[:200])
+                out.append(r)
+                continue
+            if got["refused"]:
+                continue   # an older revision (stale): never typed over a newer one
+            rec = got["record"]
+            if rec is None or me not in rec["marks"]:
+                out.append(r)   # not recorded for it (it started after the record): as before
+            elif me in got["owes"]:
+                out.append(r)
+                recorded.append((rec["id"], me))
+            # else typed already, its record says: never again
+        return out, recorded
+    return sends
+
+
+def _typed(recorded, report):
+    """Each record's line went into its Assistant's terminal: one try kept on its mark (Not yet confirmed)."""
+    from . import fan_send
+    for mid, to in recorded:
+        try:
+            fan_send.typed(mid, to)
+        except Exception as e:  # noqa: BLE001
+            report.setdefault("settings_error", str(e)[:200])
+
+
 def settings_pass(report, quiet):
     """Tells each live Assistant here what changed in its settings since it was last told (its
     LABEL), in one message. One without the label (started before this) gets the whole block once
@@ -407,14 +459,16 @@ def settings_pass(report, quiet):
     if not trusted(r):
         return  # #711: a file that can't be trusted is never a set of defaults: nobody is told, nothing recorded
     d = r.d
-    for addr in coordinators():
-        k = hc_json("get", addr) or {}
+    found = [(addr, hc_json("get", addr) or {}) for addr in coordinators()]
+    sends = _fan_out_sends(d, found)
+    for addr, k in found:
         if k.get("state") != "live" or not is_coordinator(k):
             continue
         labels = k.get("labels") or {}
         rs = rows(space_of(k), d)
         had = parse(labels.get(LABEL))
         now_digest = parse(digest(rs))
+        recorded = []
         if had == now_digest:
             continue
         if had is None:
@@ -438,12 +492,15 @@ def settings_pass(report, quiet):
             changed = who_decides.not_new(changed, had)  # dmalis/shepherdr#551: a new row at its default just noted
             if changed is None:
                 continue
-            if not changed:  # a line no longer said: just note it
+            if changed and sends:   # layer 10d: each line one record, typed once (behind settlement)
+                changed, recorded = sends(space_of(k), changed, report)
+            if not changed:  # a line no longer said (or typed already, its record says): just note it
                 run(["hc", "label", addr, f"{LABEL}={digest(rs)}"])
                 continue
             text = notice(changed)
         if not news_send(addr, text):
             continue  # busy with the person: next time
+        _typed(recorded, report)
         run(["hc", "label", addr, f"{LABEL}={digest(rs)}"])
         on = next(r for r in rs if r["key"] == "reactions")["value"]
         run(["hc", "label", addr, f"{reactions.LABEL}={on}"])

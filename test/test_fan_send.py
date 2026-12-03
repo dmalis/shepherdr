@@ -107,5 +107,100 @@ class Agents(unittest.TestCase):
                                {"address": "reviewer:SHOP-1", "space": "sp1", "task": "SHOP-1", "terminal": "t-r1"}])
 
 
+import test_task_needs as needs_tests  # noqa: E402  (its fixture borrowed, never its tests rerun)
+
+ON = {"everywhere": {"plugins_on": ["settlement"]}}
+
+
+class SettingNews(unittest.TestCase):
+    """The Assistants' setting news (assistant_settings.settings_pass) through the fan-out send, behind `settlement`:
+    each changed line is one record to the space's Assistant under the settings file's revision, typed once. hc and
+    the typing are the fixture's fakes; the store is in memory."""
+    A = needs_tests.AssistantSettings
+    setUp_settings, write, assistant = A.setUp, A.write, A.assistant
+
+    def setUp(self):
+        from unittest import mock
+        self.setUp_settings()
+        self.store = MemoryConversations()
+        p = mock.patch.object(outbox, "DbFile", lambda folder=None: self.store)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def save(self, rounds, revision, on=True):
+        self.write({**(ON if on else {}), "revision": revision, "everywhere": {
+            **(ON["everywhere"] if on else {}), "tasks": {"review_rounds": rounds}}})
+
+    def told(self):
+        self.save(2, 4)
+        self.assistant()
+        self.aset.session_note("t5")
+        self.save(3, 5)
+        self.aset.settings_pass({}, {})
+
+    def test_a_change_is_one_record_to_its_spaces_assistant_typed_once(self):
+        self.told()
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn('name="review"', self.sent[0][1])
+        rec = outbox.state("setting:sp1:review:5", self.store)
+        self.assertEqual(rec["envelope"]["to"], ["assistant:sp1"])
+        self.assertEqual((rec["envelope"]["payload"]["seq"], rec["marks"]["assistant:sp1"]["state"]), (5, "typed"))
+
+    def test_typed_once_even_when_its_label_was_lost(self):
+        self.told()
+        before = self.aset.parse(self.terminals["t5"]["labels"]["shepherdr.settings"])
+        before["review"] = "000000"   # the pass died after typing, before its label was saved
+        self.terminals["t5"]["labels"]["shepherdr.settings"] = ",".join(f"{k}:{v}" for k, v in before.items())
+        self.save(3, 5)
+        self.aset.settings_pass({}, {})
+        self.assertEqual(len(self.sent), 1, "its record says it was typed: never again")
+
+    def test_busy_stays_owed_and_goes_next_time_from_the_same_record(self):
+        from unittest import mock
+        self.save(2, 4)
+        self.assistant()
+        self.aset.session_note("t5")
+        self.save(3, 5)
+        with mock.patch.object(self.news, "news_send", lambda addr, text: False):
+            self.aset.settings_pass({}, {})
+        self.assertEqual(outbox.state("setting:sp1:review:5", self.store)["marks"]["assistant:sp1"]["state"], "pending")
+        self.save(3, 5)
+        self.aset.settings_pass({}, {})
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(outbox.state("setting:sp1:review:5", self.store)["marks"]["assistant:sp1"]["state"], "typed")
+
+    def test_a_newer_change_before_the_try_withdraws_the_older(self):
+        from unittest import mock
+        self.save(2, 4)
+        self.assistant()
+        self.aset.session_note("t5")
+        self.save(3, 5)
+        with mock.patch.object(self.news, "news_send", lambda addr, text: False):
+            self.aset.settings_pass({}, {})
+        self.save(4, 6)
+        self.aset.settings_pass({}, {})
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("at most 4 rounds", self.sent[0][1])
+        self.assertEqual(outbox.state("setting:sp1:review:5", self.store)["marks"]["assistant:sp1"]["state"], "withdrawn")
+
+    def test_switched_off_records_nothing(self):
+        self.save(2, 4, on=False)
+        self.assistant()
+        self.aset.session_note("t5")
+        self.save(3, 5, on=False)
+        self.aset.settings_pass({}, {})
+        self.assertEqual(len(self.sent), 1)
+        self.assertIsNone(outbox.state("setting:sp1:review:5", self.store))
+
+    def test_a_file_with_no_revision_yet_goes_as_before(self):
+        self.save(2, 4)
+        self.assistant()
+        self.aset.session_note("t5")
+        self.write({**ON, "everywhere": {**ON["everywhere"], "tasks": {"review_rounds": 3}}})
+        self.aset.settings_pass({}, {})
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(fan_send.open_of("setting", self.store), [])
+
+
 if __name__ == "__main__":
     unittest.main()
